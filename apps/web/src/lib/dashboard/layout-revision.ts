@@ -19,7 +19,7 @@ import type { LayoutView } from "./types";
 export const LAYOUT_SAVE_TRIES = 4;
 
 export interface RevisionSaverOptions {
-  /** PUT the layout; `baseRevision` null stores without a compare (no row read yet, or an older server). */
+  /** PUT the layout; `baseRevision` null stores without a compare (a row this screen read without a revision: none yet). */
   save: (name: string, layout: TerminalLayout, baseRevision: number | null) => Promise<Pick<LayoutView, "revision">>;
   /** The layout name and the layout this screen shows now. */
   name: () => string;
@@ -92,6 +92,12 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
   let handle: unknown = null;
   let base: LayoutBase | null = null;
   let dirty = false;
+  /**
+   * A save of THIS layout is on its way. ⚠ Per layout, not per saver: `reset` clears it. A save that
+   * left before a switch answers into its own epoch only; while it counted here, the next layout's
+   * `synced` was dropped as "a save is on its way", that save's answer returned on the epoch check,
+   * and the next layout had no base: its next save went out uncompared over another screen's pane.
+   */
   let inflight = false;
   let again = false;
   let disposed = false;
@@ -115,6 +121,12 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
       again = true;
       return;
     }
+    if (!base) {
+      // ⚠ Never uncompared: without the revision this screen read, the save would be stored over
+      // whatever another screen saved. The read answers with a revision (`rebase`), then this saves.
+      options.reread?.();
+      return;
+    }
     const layout = options.current();
     if (base && same(layout, base.layout)) {
       dirty = false;
@@ -125,7 +137,7 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
     const sentEpoch = epoch;
     inflight = true;
     lastSent = layout;
-    void options.save(name, layout, sentOn?.revision ?? null).then(
+    void options.save(name, layout, sentOn.revision).then(
       (stored) => {
         options.onSaved?.(name);
         if (sentEpoch !== epoch) return;
@@ -137,19 +149,21 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
       },
       (cause: unknown) => {
         const refused = refusal(cause);
+        // The screen moved to another layout, or left the dashboard (`dispose`), before the answer.
+        const away = sentEpoch !== epoch || disposed;
         if (!refused) {
           // Gone from the server (deleted on another screen): nothing to keep it for.
           const gone = cause instanceof ApiError && cause.code === "LAYOUT_NOT_FOUND";
-          if (sentEpoch !== epoch && sentOn && !gone) options.keep?.({ name, base: sentOn.layout, revision: sentOn.revision, edit: layout, sent: true });
+          if (away && !gone) options.keep?.({ name, base: sentOn.layout, revision: sentOn.revision, edit: layout, sent: true });
           stalled = true;
-          if (sentEpoch === epoch) options.onError?.(cause);
+          if (!away) options.onError?.(cause);
           return;
         }
         const theirs = options.remote(refused.payload);
-        if (sentEpoch !== epoch) {
-          // The screen moved to another layout meanwhile: put the edit on top once, without showing it,
+        if (away) {
+          // The screen moved to another layout or left the dashboard meanwhile: put the edit on top once, without showing it,
           // and keep it for that layout's next load when that is refused or fails too.
-          const merged = rebaseLayout(sentOn?.layout ?? theirs, layout, theirs);
+          const merged = rebaseLayout(sentOn.layout, layout, theirs);
           // Kept as refused before the retry leaves: refused is known now, and a page closed before
           // the retry's answer still has the edit on its next load. A retry that lands forgets it.
           options.keep?.({ name, base: theirs, revision: refused.revision, edit: merged, sent: false, refused: true });
@@ -160,7 +174,7 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
           return;
         }
         tries += 1;
-        const merged = rebaseLayout(sentOn?.layout ?? theirs, options.current(), theirs);
+        const merged = rebaseLayout(sentOn.layout, options.current(), theirs);
         options.refused?.({ name, base: theirs, revision: refused.revision, edit: merged });
         base = { layout: theirs, revision: refused.revision };
         options.show(merged);
@@ -169,8 +183,8 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
         else stalled = true;
       },
     ).finally(() => {
-      inflight = false;
       if (sentEpoch !== epoch || disposed) return;
+      inflight = false;
       const next = again;
       again = false;
       if (next && dirty) write();
@@ -213,7 +227,9 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
         again = true;
         return;
       }
-      if (base) options.show(rebaseLayout(base.layout, options.current(), theirs));
+      // No base (nothing read since a switch): this screen's edit cannot be told from the server's
+      // layout, so the server's arrangement is taken whole and only this screen's view state stays.
+      options.show(rebaseLayout(base?.layout ?? options.current(), options.current(), theirs));
       base = { layout: theirs, revision };
       dirty = true;
       tries = 0;
@@ -226,6 +242,8 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
       epoch += 1;
       base = null;
       dirty = false;
+      inflight = false;
+      lastSent = null;
       again = false;
       tries = 0;
       stalled = false;

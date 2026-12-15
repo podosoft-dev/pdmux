@@ -1,3 +1,4 @@
+import { LAYOUT_SAVES_KEY, readLayoutSaves, withLayoutSave } from "@pdmux/core";
 import { Not, Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { assertStorable } from "../common/text-cut";
@@ -68,6 +69,14 @@ export function cleanLayoutLabel(raw: unknown): string {
     throw new AppException("LAYOUT_LABEL_INVALID", `A layout name is 1 to ${LAYOUT_LABEL_MAX} characters`, 400);
   }
   return label;
+}
+
+/** A payload as a client sent it, without the list only the server writes (`LAYOUT_SAVES_KEY`). */
+function withoutSaves(payload: Record<string, unknown>): Record<string, unknown> {
+  if (!(LAYOUT_SAVES_KEY in payload)) return payload;
+  const rest = { ...payload };
+  delete rest[LAYOUT_SAVES_KEY];
+  return rest;
 }
 
 /** When the payload was written, for "the newer write wins" (`chooseLayoutChange`). */
@@ -165,10 +174,18 @@ export class PrefsService {
     if (!existing && !createMissing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     if (!existing) await this.assertRoom(userId);
     const kept = existing?.payload[LAYOUT_LABEL_KEY];
-    const nextPayload = typeof kept === "string" && !(LAYOUT_LABEL_KEY in payload) ? { ...payload, [LAYOUT_LABEL_KEY]: kept } : payload;
+    const given = withoutSaves(payload);
+    const labelled = typeof kept === "string" && !(LAYOUT_LABEL_KEY in given) ? { ...given, [LAYOUT_LABEL_KEY]: kept } : given;
+    // The row's list of landed saves is the server's (`readLayoutSaves`): every write keeps it, a
+    // compared save that lands adds itself in the same statement, and a payload sent never sets it.
+    const saves = readLayoutSaves(existing?.payload);
+    const nextPayload = saves ? { ...labelled, [LAYOUT_SAVES_KEY]: saves } : labelled;
     const nextDefault = isDefault ?? existing?.isDefault ?? name === DEFAULT_LAYOUT_NAME;
     let saved: UserLayout;
-    if (existing && baseRevision !== undefined) saved = await this.replaceAt(existing, baseRevision, nextPayload, nextDefault);
+    if (existing && baseRevision !== undefined) {
+      const noted = writer ? { ...labelled, [LAYOUT_SAVES_KEY]: withLayoutSave(saves, writer, baseRevision) } : nextPayload;
+      saved = await this.replaceAt(existing, baseRevision, noted, nextDefault);
+    }
     else if (existing) saved = await this.writeRow(existing.id, { payload: nextPayload, isDefault: nextDefault });
     else saved = await this.layouts.save(this.layouts.create({ userId, name, payload: nextPayload, isDefault: nextDefault, revision: 0 }));
     // Demote the others only after the write succeeds, so a failure cannot leave a
@@ -259,7 +276,7 @@ export class PrefsService {
     await this.assertLabelFree(userId, clean, null);
     const name = `layout-${crypto.randomUUID().slice(0, 8)}`;
     const row = this.layouts.create({ userId, name, isDefault: false, revision: 0 });
-    row.payload = { ...payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
+    row.payload = { ...withoutSaves(payload), [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
     const saved = await this.layouts.save(row);
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);

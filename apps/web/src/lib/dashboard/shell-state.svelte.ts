@@ -98,7 +98,7 @@ export interface ShellSeed {
  * the user cannot keep — and it is keyed on "nothing stored" rather than "every cell is
  * empty" so a grid the user deliberately emptied is not re-seeded on every load.
  */
-export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh: boolean; name: string; revision: number | null } {
+export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh: boolean; name: string; revision: number | null; stored: unknown } {
   /**
    * Server first, and the cache ONLY when the server could not be asked.
    *
@@ -128,6 +128,8 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
     fresh: !stored && fleetKnown,
     name: picked?.name ?? LAYOUT_NAME,
     revision: typeof picked?.revision === "number" ? picked.revision : null,
+    // The row as stored, for the list of saves that landed on it (`settleUnsaved`).
+    stored: picked?.payload,
   };
 }
 
@@ -209,6 +211,8 @@ export class ShellState {
   private adoptions = 0;
   /** Bumped by every switch, so a re-read that a switch overtook does not land. */
   private layoutEpoch = 0;
+  /** A new layout is being made: an edit meanwhile belongs to it, not to the one it was made from. */
+  private creating = false;
 
   private readonly saver: RevisionSaver;
   /** `layout-unsaved.ts`: null outside a browser. */
@@ -249,7 +253,10 @@ export class ShellState {
         this.layout = next;
       },
       remote: (payload: unknown) => this.remoteLayout(payload),
-      reread: () => void this.rereadLayouts(null),
+      // Not while a layout is being made: the edit waits for the new one (`createLayout`).
+      reread: () => {
+        if (!this.creating) void this.rereadLayouts(null);
+      },
       onSaved: (name: string) => forgetUnsavedLayout(storage, this.userId, name, this.writer),
       keep: (record) => keepUnsavedLayout(storage, { ...record, userId: this.userId, page: this.writer, at: Date.now() }),
       refused: (record) => markUnsavedRefused(storage, this.userId, this.writer, record),
@@ -262,7 +269,7 @@ export class ShellState {
     this.saver.synced(initial.layout, initial.revision);
     // An edit a closed page could not be sure was saved (a reload within the debounce): done if it
     // landed, else put on top of what the server has now.
-    if (seed.prefsOk !== false) this.takeKept(initial.revision);
+    if (seed.prefsOk !== false) this.takeKept(initial.revision, initial.stored);
     if (browser && initial.fresh) this.saver.queue(initial.layout);
   }
 
@@ -497,17 +504,17 @@ export class ShellState {
     rememberActiveLayout(this.userId, name);
     const entry = prefs.layouts.find((candidate) => candidate.name === name);
     this.adopt(entry?.payload ?? null, prefs, entry?.revision ?? null);
-    if (entry) this.takeKept(entry.revision ?? null);
+    if (entry) this.takeKept(entry.revision ?? null, entry.payload);
   }
 
   /**
    * This person's kept edits of the layout on screen (`layout-unsaved.ts`): one whose save landed
    * is done; one that did not goes on top of the layout just taken in and is saved.
    */
-  private takeKept(revision: number | null): void {
+  private takeKept(revision: number | null, stored: unknown): void {
     let changed = false;
     for (const record of takeUnsavedLayouts(this.storage, this.userId, this.activeName)) {
-      if (settleUnsaved(record, this.layout, revision) === "landed") continue;
+      if (settleUnsaved(record, this.layout, revision, stored) === "landed") continue;
       this.layout = rebaseLayout(record.base, record.edit, this.layout);
       changed = true;
     }
@@ -527,12 +534,29 @@ export class ShellState {
   /** Save what is on screen as a new layout and show it from now on. */
   async createLayout(label: string): Promise<void> {
     this.saver.flush();
-    const created = await prefsApi.createLayout(label, this.layout as unknown as Record<string, unknown>, this.writer);
+    const sent = this.layout;
+    const before = this.saver.base();
+    // ⚠ The saver holds no base meanwhile, so an edit made while the new layout is being made is
+    // not saved into the old one; it was dropped by the reset below and the new row never had it.
+    this.saver.reset();
+    this.creating = true;
+    let created: Awaited<ReturnType<typeof prefsApi.createLayout>>;
+    try {
+      created = await prefsApi.createLayout(label, sent as unknown as Record<string, unknown>, this.writer);
+    } catch (cause) {
+      // Not made: the screen stays on its layout, and an edit made meanwhile is saved there.
+      if (before) this.saver.synced(before.layout, before.revision);
+      if (this.layout !== sent) this.saver.queue(this.layout);
+      throw cause;
+    } finally {
+      this.creating = false;
+    }
     this.layoutEpoch += 1;
     this.saver.reset();
-    this.saver.synced(this.layout, created.revision ?? null);
+    this.saver.synced(sent, created.revision ?? null);
     this.activeName = created.name;
     rememberActiveLayout(this.userId, created.name);
+    if (this.layout !== sent) this.saver.queue(this.layout);
     await this.refreshPresets();
   }
 

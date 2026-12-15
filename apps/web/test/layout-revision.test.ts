@@ -381,3 +381,167 @@ describe("[TC-PDWEB-401] kept edits are per person, layout and page, and storage
     expect(takeUnsavedLayouts(full, "u1", "default", 2000).map((entry) => entry.page)).toEqual(["p2"]);
   });
 });
+
+describe("[TC-PDWEB-406] a layout switch while a save is on its way keeps the next layout's revision", () => {
+  const lay = (...names: string[]): TerminalLayout => ({
+    ...defaultLayout(),
+    mode: "split4",
+    slots: names.map((session, at) => ({ id: `p${at + 1}`, hostId: "h1", kind: "attach" as const, session })),
+    focusId: null,
+  });
+
+  /** Two layouts on a server that compares revisions; the first save waits until `release`. */
+  function rig() {
+    let shown = lay("a");
+    let name = "one";
+    const rows: Record<string, { layout: TerminalLayout; revision: number }> = { one: { layout: lay("a"), revision: 1 }, two: { layout: lay("b"), revision: 7 } };
+    const calls: Array<{ name: string; base: number | null }> = [];
+    let release: () => void = () => undefined;
+    let hold = false;
+    const timers: Array<() => void> = [];
+    const reread = vi.fn();
+    const saver = createRevisionSaver({
+      save: async (target, layout, base) => {
+        calls.push({ name: target, base });
+        if (hold) {
+          hold = false;
+          await new Promise<void>((resolve) => (release = resolve));
+        }
+        const row = rows[target]!;
+        if (base !== null && base !== row.revision) throw refused(row.layout, row.revision);
+        row.layout = layout;
+        row.revision += 1;
+        return { revision: row.revision };
+      },
+      name: () => name,
+      current: () => shown,
+      show: (next) => (shown = next),
+      remote: (payload) => payload as TerminalLayout,
+      reread,
+      schedule: (fn) => timers.push(fn),
+      cancel: () => undefined,
+    });
+    saver.synced(shown, 1);
+    const edit = (next: TerminalLayout): void => {
+      shown = next;
+      saver.queue(next);
+    };
+    /** `switchLayout`: flush, the read answers before the PUT does, `showLayout` resets and takes "two" in. */
+    const switchBeforeAnswer = async (): Promise<void> => {
+      edit({ ...shown, mode: "split2" });
+      hold = true;
+      saver.flush();
+      saver.reset();
+      name = "two";
+      shown = rows.two!.layout;
+      saver.synced(rows.two!.layout, 7);
+      release();
+      await settle();
+    };
+    return { saver, rows, calls, reread, edit, switchBeforeAnswer, shown: () => shown, tick: () => timers.splice(0).forEach((fn) => fn()) };
+  }
+
+  it("names the next layout's revision on its next save", async () => {
+    const r = rig();
+    await r.switchBeforeAnswer();
+    r.edit({ ...r.shown(), mode: "split2" });
+    r.saver.flush();
+    await settle();
+    expect(r.calls[1]).toEqual({ name: "two", base: 7 });
+  });
+
+  it("keeps the pane another screen added to the next layout while this screen's edit waited", async () => {
+    const r = rig();
+    await r.switchBeforeAnswer();
+    r.edit({ ...r.shown(), mode: "split2" });
+    r.rows.two = { layout: lay("b", "c"), revision: 8 };
+    r.saver.rebase(r.rows.two.layout, 8);
+    await settle();
+    expect(sessions(r.rows.two.layout)).toContain("c");
+    expect(r.rows.two.layout.mode).toBe("split2");
+  });
+
+  it("does not store a save with no base: it reads first, and the server's panes stay", async () => {
+    const r = rig();
+    r.saver.reset();
+    r.edit({ ...r.shown(), mode: "split2" });
+    r.tick();
+    expect(r.calls).toHaveLength(0);
+    expect(r.reread).toHaveBeenCalledTimes(1);
+    r.rows.one = { layout: lay("a", "c"), revision: 3 };
+    r.saver.rebase(r.rows.one.layout, 3);
+    await settle();
+    expect(sessions(r.shown())).toEqual(["a", "c"]);
+    r.edit({ ...r.shown(), mode: "split2" });
+    r.saver.flush();
+    await settle();
+    expect(r.calls).toEqual([{ name: "one", base: 3 }]);
+    expect(sessions(r.rows.one!.layout)).toEqual(["a", "c"]);
+  });
+});
+
+describe("[TC-PDWEB-407] a rename or a default change moves the revision, and a kept edit is still settled right", () => {
+  // Kept at close: page "p1" sent its edit on revision 5. The row's payload lists the saves that
+  // landed on it (`saves`), and a rename or a default change moves the revision without one.
+  const stored = (layout: TerminalLayout, list: Array<{ page: string; on: number }> | null, from: number | null = null): Record<string, unknown> =>
+    list ? { ...layout, saves: { from, list } } : { ...layout };
+
+  it("puts on top an edit whose save never arrived, after a rename and a default change", () => {
+    const kept = record({});
+    // 6 is the rename, 7 the default change: no save landed on the row.
+    expect(settleUnsaved(kept, start, 7, stored(start, null))).toBe("apply");
+  });
+
+  it("puts on top an edit refused unseen, when the one other write after it was a rename", () => {
+    const kept = record({});
+    const theirs = addPane(start, "theirs");
+    expect(settleUnsaved(kept, theirs, 7, stored(theirs, [{ page: "p2", on: 5 }]))).toBe("apply");
+  });
+
+  it("does nothing for a save that landed, followed by a rename, or by another screen closing its pane", () => {
+    const kept = record({});
+    expect(settleUnsaved(kept, kept.edit, 7, stored(kept.edit, [{ page: "p1", on: 5 }]))).toBe("landed");
+    expect(settleUnsaved(kept, start, 7, stored(start, [{ page: "p1", on: 5 }, { page: "p2", on: 6 }]))).toBe("landed");
+  });
+
+  it("counts revisions as before when the list no longer reaches back to the save", () => {
+    const kept = record({});
+    expect(settleUnsaved(kept, start, 30, stored(start, [{ page: "p2", on: 29 }], 20))).toBe("landed");
+    expect(settleUnsaved(kept, start, 6, stored(start, [{ page: "p2", on: 29 }], 20))).toBe("apply");
+  });
+});
+
+describe("[TC-PDWEB-410] a save refused or failed after the dashboard was left keeps its edit", () => {
+  for (const failure of ["refused", "offline"] as const) {
+    it(`keeps the edit of a save ${failure === "refused" ? "refused" : "not answered"} after dispose`, async () => {
+      let shown = start;
+      const theirs = addPane(start, "theirs");
+      const kept: Array<{ edit: TerminalLayout; sent: boolean; refused?: boolean }> = [];
+      const save = vi.fn(async (_name: string, _layout: TerminalLayout, base: number | null) => {
+        if (failure === "offline") throw new TypeError("Failed to fetch");
+        if (base === 0) throw refused(theirs, 1);
+        return { revision: 2 };
+      });
+      const saver = createRevisionSaver({
+        save,
+        name: () => "default",
+        current: () => shown,
+        show: (next) => (shown = next),
+        remote: (payload) => payload as TerminalLayout,
+        keep: (record) => kept.push(record),
+        schedule: () => 0,
+        cancel: () => undefined,
+      });
+      saver.synced(start, 0);
+      shown = addPane(start, "mine");
+      saver.queue(shown);
+      saver.flush();
+      saver.dispose();
+      await settle();
+      expect(kept).toHaveLength(1);
+      const names = sessions(kept[0]!.edit).filter((name) => name !== null).sort();
+      expect(names).toEqual(failure === "refused" ? ["mine", "one", "theirs"] : ["mine", "one"]);
+      expect(kept[0]).toMatchObject(failure === "refused" ? { sent: false, refused: true } : { sent: true });
+    });
+  }
+});

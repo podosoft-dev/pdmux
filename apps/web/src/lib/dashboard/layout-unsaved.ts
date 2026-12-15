@@ -14,7 +14,7 @@
  * drops that person's records older than a day; a person keeps at most `UNSAVED_PER_PERSON_MAX`.
  * Blocked or full storage costs the record, never an error.
  */
-import { sameArrangement, type TerminalLayout } from "@pdmux/core";
+import { layoutSaveLanded, readLayoutSaves, sameArrangement, type TerminalLayout } from "@pdmux/core";
 import type { LayoutStorage } from "./layout-store";
 
 export const UNSAVED_LAYOUT_PREFIX = "pdmux.layout.unsaved.v2/";
@@ -173,8 +173,15 @@ export function takeUnsavedLayouts(storage: UnsavedStorage, userId: string, name
 
 /**
  * What a kept edit means against the layout the server has now: `landed` (nothing to do) or
- * `apply` (put it on top). A save names the revision it was made on and moves the row exactly
- * one on, so:
+ * `apply` (put it on top).
+ *
+ * The row's list of the saves that landed on it (`stored`, the payload as read; `readLayoutSaves`)
+ * answers first: the page and the revision of this save are on it or not. ⚠ The count below alone
+ * is wrong once a rename or a default change moved the revision too: a save that never arrived,
+ * then a rename and a default change, read as "landed, then one more write", and the edit was gone.
+ *
+ * Without that list (or one that no longer reaches back so far), a save names the revision it was
+ * made on and moves the row exactly one on, so:
  * - refused (the page saw the refusal and wrote it into the record): it did not land, however
  *   many writes followed;
  * - not sent, or the server is still on that revision: it did not land;
@@ -185,9 +192,11 @@ export function takeUnsavedLayouts(storage: UnsavedStorage, userId: string, name
  *   before the answer came back) followed by two more writes: the screen then shows what the
  *   server has. A refusal a page saw is in the record (`refused`) and goes on top.
  */
-export function settleUnsaved(record: UnsavedLayout, server: TerminalLayout, revision: number | null): "landed" | "apply" {
+export function settleUnsaved(record: UnsavedLayout, server: TerminalLayout, revision: number | null, stored?: unknown): "landed" | "apply" {
   if (!record.sent || record.refused === true) return "apply";
   if (record.revision === null || revision === null) return sameArrangement(server, record.edit) ? "landed" : "apply";
+  const landed = stored === undefined ? null : layoutSaveLanded(readLayoutSaves(stored), record.page, record.revision);
+  if (landed !== null) return landed ? "landed" : "apply";
   if (revision <= record.revision) return "apply";
   if (revision === record.revision + 1) return sameArrangement(server, record.edit) ? "landed" : "apply";
   return "landed";

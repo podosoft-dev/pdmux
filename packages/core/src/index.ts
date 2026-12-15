@@ -15,6 +15,7 @@ export * from './cards.js';
 export * from './terminal-grid.js';
 export * from './layout-sync.js';
 export * from './layout-rebase.js';
+export * from './layout-saves.js';
 export * from './run-tags.js';
 export * from './session-activity.js';
 export * from './terminal-history.js';

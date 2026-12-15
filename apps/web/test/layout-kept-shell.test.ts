@@ -5,11 +5,12 @@ import type { HostView, PrefsView } from "../src/lib/dashboard/types";
 
 const read = vi.fn();
 const putLayout = vi.fn();
+const createLayout = vi.fn();
 vi.mock("../src/lib/dashboard/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/dashboard/api")>();
   return {
     ...actual,
-    prefsApi: { ...actual.prefsApi, read: () => read(), putLayout: (...args: unknown[]) => putLayout(...args) },
+    prefsApi: { ...actual.prefsApi, read: () => read(), putLayout: (...args: unknown[]) => putLayout(...args), createLayout: (...args: unknown[]) => createLayout(...args) },
   };
 });
 
@@ -61,6 +62,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+const withSaves = (prefs: PrefsView, list: Array<{ page: string; on: number }>): PrefsView => {
+  (prefs.layouts[0]!.payload as Record<string, unknown>).saves = { from: null, list };
+  return prefs;
+};
+
 describe("[TC-PDWEB-400] the shell keeps, settles and saves an edit around a reload, a notice and a switch", () => {
   /** A page that added a pane and closed inside the debounce; its save is still on its way. */
   function closedPage(): { storage: Storage; edit: TerminalLayout } {
@@ -86,11 +92,12 @@ describe("[TC-PDWEB-400] the shell keeps, settles and saves an edit around a rel
     vi.useFakeTimers();
     const landed = closedPage();
     putLayout.mockReset().mockResolvedValue({ revision: 9 });
-    const next = screen(landed.storage, prefsWith(landed.edit.slots, 8));
+    // The row lists the saves that landed on it, as the server writes it (`saves`; this page's id is "").
+    const next = screen(landed.storage, withSaves(prefsWith(landed.edit.slots, 8), [{ page: "", on: 7 }]));
     expect(sessions(next)).toEqual(["one", "mine"]);
     const closed = closedPage();
     putLayout.mockReset().mockResolvedValue({ revision: 10 });
-    const after = screen(closed.storage, prefsWith([ONE], 9));
+    const after = screen(closed.storage, withSaves(prefsWith([ONE], 9), [{ page: "", on: 7 }, { page: "other", on: 8 }]));
     expect(sessions(after)).toEqual(["one"]);
     await vi.advanceTimersByTimeAsync(2000);
     expect(putLayout).not.toHaveBeenCalled();
@@ -135,6 +142,17 @@ describe("[TC-PDWEB-400] the shell keeps, settles and saves an edit around a rel
     expect(putLayout.mock.calls[0]?.[3]).toBe(8);
   });
 
+  it("[TC-PDWEB-407] puts the edit on top when its save never landed and a rename and a default change moved the revision twice", async () => {
+    vi.useFakeTimers();
+    const { storage } = closedPage();
+    putLayout.mockReset().mockResolvedValue({ revision: 10 });
+    // Revision 8 is a rename, 9 a default change; the row lists no save (its payload has no `saves`).
+    const next = screen(storage, prefsWith([ONE], 9));
+    expect(sessions(next)).toEqual(["one", "mine"]);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(putLayout.mock.calls[0]?.[3]).toBe(9);
+  });
+
   it("puts a pending edit on top of the newer layout a change notice brings", async () => {
     putLayout.mockResolvedValue({ revision: 9 });
     const state = screen(memoryStorage(), prefsWith([ONE], 7));
@@ -158,5 +176,27 @@ describe("[TC-PDWEB-400] the shell keeps, settles and saves an edit around a rel
     expect(putLayout.mock.calls[0]?.[0]).toBe("default");
     expect(putLayout.mock.invocationCallOrder[0]!).toBeLessThan(read.mock.invocationCallOrder[0]!);
     expect(state.activeName).toBe("desk");
+  });
+});
+
+describe("[TC-PDWEB-409] an edit made while a new layout is being made", () => {
+  it("is saved into the new layout and not into the one it was made from, also past the debounce", async () => {
+    vi.useFakeTimers();
+    putLayout.mockReset().mockResolvedValue({ revision: 4 });
+    read.mockResolvedValue(prefsWith([ONE], 7));
+    let answer: (value: unknown) => void = () => undefined;
+    createLayout.mockReset().mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    const page = screen(memoryStorage(), prefsWith([ONE], 7));
+    const making = page.createLayout("Desk");
+    page.apply(addPane(page.layout, "mine"));
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(putLayout).not.toHaveBeenCalled();
+    answer({ name: "layout-desk", isDefault: false, payload: payload([ONE]), updatedAt: "", revision: 3 });
+    await making;
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(putLayout).toHaveBeenCalledTimes(1);
+    expect(putLayout.mock.calls[0]?.[0]).toBe("layout-desk");
+    expect(putLayout.mock.calls[0]?.[3]).toBe(3);
+    expect((putLayout.mock.calls[0]?.[1] as TerminalLayout).slots.map((slot) => slot?.session ?? null)).toContain("mine");
   });
 });

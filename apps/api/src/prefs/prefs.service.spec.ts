@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "bun:test";
+import type { Repository } from "typeorm";
 import { AppException } from "../common/app-exception";
 import { FleetSetting } from "../fleet/fleet-setting.entity";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
@@ -18,6 +19,23 @@ const ORG_B = "org-b";
 const ALICE = "user-alice";
 const BOB = "user-bob";
 
+/**
+ * A database read hands out a copy of the row, never the stored object. A fake that shares it lets
+ * a check made in JS on what was read pass for the compare in the UPDATE's WHERE: [TC-PDWEB-389]
+ * stayed green with the revision taken out of that WHERE (2026-12-15 review). Every read and
+ * save of these fakes answers with a copy.
+ */
+function copyingRows<T extends object>(repo: Repository<T>): Repository<T> {
+  const copied = new Set<PropertyKey>(["find", "findOne", "save"]);
+  return new Proxy(repo, {
+    get: (target, key) => {
+      const value = Reflect.get(target, key) as unknown;
+      if (!copied.has(key) || typeof value !== "function") return value;
+      return async (...args: unknown[]) => structuredClone(await (value as (...rest: unknown[]) => Promise<unknown>).apply(target, args));
+    },
+  });
+}
+
 function build(): { prefs: PrefsService; hosts: HostsService; changes: LayoutChange[]; layouts: FakeRepository<UserLayout> } {
   const hostRepo = new FakeRepository<Host>({ tags: [], capabilities: [], sortOrder: 0, enabled: true });
   const settings = new FleetSettingsService(new FakeRepository<FleetSetting>().asRepository());
@@ -35,7 +53,7 @@ function build(): { prefs: PrefsService; hosts: HostsService; changes: LayoutCha
   const hostPrefs = new FakeRepository<UserHostPref>({ updatedAt: new Date() });
   const changes: LayoutChange[] = [];
   const events = { publishLayoutChanged: (change: LayoutChange): void => { changes.push(change); } };
-  return { prefs: new PrefsService(layouts.asRepository(), hostPrefs.asRepository(), hosts, events), hosts, changes, layouts };
+  return { prefs: new PrefsService(copyingRows(layouts.asRepository()), copyingRows(hostPrefs.asRepository()), hosts, events), hosts, changes, layouts };
 }
 
 describe("PrefsService", () => {
@@ -204,21 +222,29 @@ describe("PrefsService", () => {
     expect((refused[0]!.details as { layout: { payload: unknown } }).layout.payload).toEqual(row.payload);
   });
 
+  it("[TC-PDWEB-407] lists each compared save that lands; a refusal, a rename, a default change and a sent list do not touch it", async () => {
+    const { prefs } = build();
+    const forged = { from: null, list: [{ page: "forged", on: 1 }] };
+    const desk = await prefs.createLayout(ALICE, "Desk", { slots: [], saves: forged }, "page-a");
+    const savesOf = async (): Promise<{ revision: number; saves: unknown }> => {
+      const row = (await prefs.read(ALICE)).layouts.find((entry) => entry.name === desk.name)!;
+      return { revision: row.revision, saves: (row.payload as Record<string, unknown>).saves };
+    };
+    expect((await savesOf()).saves).toBeUndefined();
+    const r0 = desk.revision;
+    await prefs.saveScreenLayout(ALICE, desk.name, { slots: ["a"] }, undefined, "page-a", r0);
+    const refusedSave = await prefs.saveScreenLayout(ALICE, desk.name, { slots: ["b"] }, undefined, "page-b", r0).catch((error: unknown) => error);
+    expect((refusedSave as AppException).code).toBe("LAYOUT_REVISION_CHANGED");
+    await prefs.renameLayout(ALICE, desk.name, "Desk 2");
+    // Made the default without a revision (a key, the desktop sync), then demoted by another default.
+    await prefs.putLayout(ALICE, desk.name, { slots: ["a"], saves: forged }, true);
+    await prefs.putLayout(ALICE, "default", { slots: [] }, true);
+    expect(await savesOf()).toEqual({ revision: r0 + 4, saves: { from: null, list: [{ page: "page-a", on: r0 }] } });
+  });
+
   it("[TC-PDWEB-402] every write moves the revision, also two at once without one, and a layout made again never reuses a number", async () => {
-    const { layouts, hosts } = build();
-    // A database read hands out a copy of the row, not the stored object: a count made from what
-    // was read is lost when another write read the same row (the fake would otherwise share it).
-    const repo = layouts.asRepository();
-    const copying = new Proxy(repo, {
-      get: (target, key) =>
-        key === "findOne"
-          ? async (...args: Parameters<typeof repo.findOne>) => {
-            const row = await target.findOne(...args);
-            return row ? { ...row } : row;
-          }
-          : Reflect.get(target, key),
-    });
-    const prefs = new PrefsService(copying, new FakeRepository<UserHostPref>({ updatedAt: new Date() }).asRepository(), hosts, { publishLayoutChanged: () => undefined });
+    // A count made from what was read is lost when another write read the same row (`copyingRows`).
+    const { prefs, layouts } = build();
     const r0 = (await prefs.saveScreenLayout(ALICE, "default", { slots: [] }, undefined)).revision;
     // An older page, a key and the desktop sync store without a revision: two at the same moment are two writes.
     await Promise.all([
