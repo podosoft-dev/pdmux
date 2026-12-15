@@ -784,17 +784,31 @@ func TestSendLockWaitIsReported(t *testing.T) {
 
 func TestManagerTmuxVersionGate(t *testing.T) {
 	type run struct {
-		tmux *fakeTmux
-		// The manager appends from its own goroutines (the window pin runs beside the
-		// attach), so the lists are read only through seen, under the same lock.
-		mu    sync.Mutex
+		tmux  *fakeTmux
+		mu    sync.Mutex // guards specs and order: tmux calls arrive from goroutines the manager starts
 		specs []Spec
 		order []string
 	}
-	seen := func(r *run) ([]Spec, []string) {
+	// snapshot copies what the callbacks recorded; read through it, never the fields.
+	snapshot := func(r *run) ([]Spec, []string) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return slices.Clone(r.specs), slices.Clone(r.order)
+	}
+	// await polls under the lock until the recorded calls satisfy ready.
+	await := func(t *testing.T, r *run, what string, ready func(specs []Spec, order []string) bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			specs, order := snapshot(r)
+			if ready(specs, order) {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s; specs=%+v order=%q", what, specs, order)
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
 	}
 	open := func(t *testing.T, version string, pinFails bool, targets ...protocol.TerminalTarget) *run {
 		t.Helper()
@@ -840,13 +854,15 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 		for i, target := range targets {
 			manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: string(rune('a' + i)), Target: target})
 		}
+		want := len(targets)
+		await(t, r, "every open to spawn its client", func(specs []Spec, _ []string) bool { return len(specs) >= want })
 		return r
 	}
 	args := func(spec Spec) string { return strings.Join(spec.Args, " ") }
 
 	t.Run("[TC-PDAGENT-168] tmux before 2.9 keeps the window following its largest client", func(t *testing.T) {
 		r := open(t, "tmux 2.8\n", false)
-		specs, _ := seen(r)
+		specs, _ := snapshot(r)
 		if len(specs) != 2 || args(specs[0]) != "attach-session -t $4 ; set-window-option -t $4: window-size largest" {
 			t.Fatalf("spawned %+v", specs)
 		}
@@ -856,18 +872,23 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 	})
 	t.Run("[TC-PDAGENT-168] tmux 2.9 and later pins the windows before the client attaches", func(t *testing.T) {
 		r := open(t, "tmux 3.4\n", false)
-		specs, order := seen(r)
+		const pin = "set-option -w -t @9 @pdmux-window-size inherit ; resize-window -t @9 -x 100 -y 30"
+		await(t, r, "the window to be pinned", func(_ []Spec, order []string) bool { return slices.Contains(order, pin) })
+		specs, order := snapshot(r)
 		if len(specs) != 2 || args(specs[0]) != "attach-session -t $4" {
 			t.Fatalf("spawned %+v", specs)
 		}
-		pinned := slices.Index(order, "set-option -w -t @9 @pdmux-window-size inherit ; resize-window -t @9 -x 100 -y 30")
+		pinned := slices.Index(order, pin)
 		if pinned < 0 || pinned > slices.Index(order, "SPAWN") {
 			t.Fatalf("the window was not pinned before the first client: %q", order)
 		}
 	})
 	t.Run("[TC-PDAGENT-168] a tmux whose resize-window fails is sized as before from then on", func(t *testing.T) {
 		r := open(t, "tmux 3.4\n", true)
-		specs, _ := seen(r)
+		await(t, r, "the failed pin to be tried", func(_ []Spec, order []string) bool {
+			return slices.ContainsFunc(order, func(line string) bool { return strings.Contains(line, "resize-window") })
+		})
+		specs, _ := snapshot(r)
 		for _, spec := range specs {
 			if !strings.HasSuffix(args(spec), "window-size largest") {
 				t.Fatalf("spawned %+v after resize-window failed", specs)
@@ -882,7 +903,7 @@ func TestManagerTmuxVersionGate(t *testing.T) {
 		stale := sessionTarget(nil)
 		stale.TmuxID = &gone
 		r := open(t, "tmux 3.4\n", false, stale, sessionTarget(&main))
-		specs, _ := seen(r)
+		specs, _ := snapshot(r)
 		if len(specs) != 2 || args(specs[1]) != "attach-session -t $4" {
 			t.Fatalf("spawned %+v after a stale session id", specs)
 		}

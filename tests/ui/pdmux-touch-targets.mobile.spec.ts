@@ -232,8 +232,9 @@ test("[TC-PDFLOW-070] the editor's tabs stay 34px drawn and are pressed in 44px 
       // A second manual trigger is a problem: the problems chip is the notice nearest the tabs (8px into the canvas).
       await page.getByTestId("workflow-add-node").click();
       await page.locator("[data-testid='workflow-palette-item'][data-node-type='trigger.manual']").click();
-      await expect(page.getByTestId("workflow-problems")).toBeVisible();
+      // The notices are hidden while the node panel is open, so close it first.
       await page.keyboard.press("Escape");
+      await expect(page.getByTestId("workflow-problems")).toBeVisible();
       const tabs = await editorTabs(page);
       await page.screenshot({ path: test.info().outputPath(`editor-tabs-${width}x${height}.png`) });
       // Three tabs and the six controls around them.
