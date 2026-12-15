@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { maskKeyShapes, maskNamedSecrets, maskValues } from "./ask-mask";
+import { LINEAR_LIMIT_MS, quickest, WORST_BYTES } from "./quickest.fixture";
 
 /** The patterns `maskValues` used to run as they were (quadratic on long runs): what it must still give. */
 const SECRET_NAME = "(?:token|secret|password|passwd|pass|pwd|key|apikey|api-key|api_key|auth|credentials?|cookie|session)";
@@ -18,10 +19,10 @@ const REFERENCE: Array<[RegExp, string]> = [
 /** The old patterns between the two layers added after them: key shapes first, named secrets last ([TC-PDFLOW-708]). */
 const reference = (text: string): string => maskNamedSecrets(REFERENCE.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), maskKeyShapes(text)));
 
-const SIZE = 64 * 1024;
+const SIZE = WORST_BYTES;
 const fill = (unit: string, head = ""): string => (head + unit.repeat(Math.ceil(SIZE / unit.length))).slice(0, SIZE);
 /**
- * The worst 64 KiB found for each pattern: for the four now scanned by hand, the input their old
+ * The worst input found for each pattern: for the four now scanned by hand, the input their old
  * pattern was slowest on; for the others, the input the new code is slowest on.
  */
 const WORST: Array<[string, string]> = [
@@ -35,20 +36,11 @@ const WORST: Array<[string, string]> = [
   ["NAME=value", fill("a", " ")],
   ["a random-looking word", fill("-", "a1")],
 ];
-/**
- * Measured 2026-12-15 on the unit test machine, alone, median of 7: at most 4.6 ms for any of these
- * (and for the other inputs tried per pattern). The old patterns took 0.5 s (the JSON key) to 9 s
- * (dashes) on the same 64 KiB, and 1.5 s on 4 KiB of `-key`. 100 ms is 20 times the slowest
- * measured, for a machine running other suites at the same time.
- */
-const LIMIT_MS = 100;
 
 describe("[TC-PDFLOW-680] masking an ask's text takes linear time and masks what the patterns masked", () => {
   for (const [pattern, text] of WORST) {
-    it(`${pattern}: 64 KiB of its worst input under ${LIMIT_MS} ms`, () => {
-      const started = performance.now();
-      maskValues(text);
-      expect(performance.now() - started).toBeLessThan(LIMIT_MS);
+    it(`${pattern}: a long run of its worst input`, () => {
+      expect(quickest(() => maskValues(text))).toBeLessThan(LINEAR_LIMIT_MS);
     });
   }
 

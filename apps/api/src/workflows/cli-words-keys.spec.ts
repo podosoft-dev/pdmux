@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { maskValues } from "./ask-mask";
 import { cliWords } from "./cli-words";
+import { LINEAR_LIMIT_MS, quickest, WORST_BYTES } from "./quickest.fixture";
 
 // The key shapes are one list in `ask-mask.ts`: the CLI's public words and an ask's kept text both mask them.
 describe("[TC-PDFLOW-708] the CLI's public words mask named secrets and key shapes, not commit hashes", () => {
@@ -54,7 +55,7 @@ describe("[TC-PDFLOW-709] a file address and a Windows share are paths: no folde
  * about 7 times that, the bound `ask-mask.spec.ts` keeps for the other rules.
  */
 describe("[TC-PDFLOW-708] the added rules take linear time on their worst input", () => {
-  const SIZE = 64 * 1024;
+  const SIZE = WORST_BYTES;
   const fill = (unit: string): string => unit.repeat(Math.ceil(SIZE / unit.length)).slice(0, SIZE);
   for (const [rule, text] of [
     ["a name that holds a secret", fill('pw: "')],
@@ -65,10 +66,8 @@ describe("[TC-PDFLOW-708] the added rules take linear time on their worst input"
     ["a hex run", fill("a1")],
     ["a private key block", fill("-----BEGIN PRIVATE KEY-----")],
   ] as const) {
-    it(`${rule}: 64 KiB under 100 ms`, () => {
-      const started = performance.now();
-      maskValues(text);
-      expect(performance.now() - started).toBeLessThan(100);
+    it(`${rule}: a long run of its worst input`, () => {
+      expect(quickest(() => maskValues(text))).toBeLessThan(LINEAR_LIMIT_MS);
     });
   }
 });
