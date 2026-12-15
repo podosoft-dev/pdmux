@@ -22,10 +22,19 @@ import { runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } fr
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
 
+/** The personal API key a request came with, as the auth layer records it; null for a person signed in. */
+function keyOf(session: AuthSession): { id: string; name: string | null } | null {
+  return session.apiKey ? { id: session.apiKey.keyId, name: session.apiKey.name } : apiKeyOfSession(session);
+}
+
 export function actorOf(session: AuthSession): WorkflowActor {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
+  const key = keyOf(session);
   // A personal API key is a program, whoever made it: it may not choose an answer that grants something.
-  return { ...approvalReaderOf(session), name: cutText(name, 255), person: !session.apiKey };
+  // ⚠ AND IT IS NAMED, as over MCP: the same key reaches both, and it never answers an approval of a
+  // run it started, whichever way either request came (`WorkflowsService.decide`).
+  const viaKey = key ? { viaKey: { id: key.id, name: cutText(key.name ?? key.id, 255), over: "api" as const } } : {};
+  return { ...approvalReaderOf(session), name: cutText(name, 255), person: key === null, ...viaKey };
 }
 
 /** A run, or an answer holding one, as this person reads it (`runForReader`). */
@@ -214,7 +223,17 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowDecisionDto, body);
       return audit(pdmux, request, session, "workflow.approval.decide",
-        () => service.decide(resolveScopeId(session), params.stepId, actorOf(session), input.option),
+        async () => {
+          try {
+            return await service.decide(resolveScopeId(session), params.stepId, actorOf(session), input.option);
+          } catch (error) {
+            // As over MCP: a key that tries to answer for a run it started leaves a row.
+            if (error instanceof AppException && error.code === "APPROVAL_STARTED_BY_THIS_KEY") {
+              await pdmux.audit.recordRequest("workflow.approval.decide", request, session, { type: "workflow-step", id: params.stepId, metadata: { option: input.option, refused: error.code } });
+            }
+            throw error;
+          }
+        },
         (result) => ({ type: "workflow-run", id: result.runId, metadata: { stepId: result.stepId, option: result.option, ...(result.namedApprover ? { namedApprover: true } : {}) } }));
     })
     .post("/workflows/hooks/:token", async ({ request, params, set }) => {

@@ -28,10 +28,11 @@ export interface WorkflowActor {
   name: string;
   canManage: boolean;
   /**
-   * The MCP key the request came through; absent for a person on the page. A run started
-   * this way remembers the key, and that key is refused on the run's approvals.
+   * The key the request came through, over MCP or the REST API (`over`; MCP when absent); absent
+   * for a person on the page. A run started this way remembers the key, and that key is refused on
+   * the run's approvals whichever way either request came.
    */
-  viaKey?: { id: string; name: string };
+  viaKey?: { id: string; name: string; over?: "mcp" | "api" };
   /**
    * A person signed in to the web app: not a personal API key, not an MCP key. Only this actor
    * may choose an approval's answer that grants a permission to a session. Absent is no.
@@ -823,7 +824,7 @@ export class WorkflowsService {
   }
 
   /**
-   * An approval's answer, from the page, a notification button or an MCP key.
+   * An approval's answer, from the page, a notification button or a key (over MCP or the REST API).
    *
    * ⚠ A KEY NEVER ANSWERS FOR A RUN IT STARTED. Whether the key may approve at all is the MCP
    * gateway's question (it holds the key's permission); this one needs the run, so it is here,
@@ -855,7 +856,7 @@ export class WorkflowsService {
     await this.engine.decide(step, option, {
       id: actor.id,
       name: actor.name,
-      ...(actor.viaKey ? { via: { kind: "mcp" as const, keyId: actor.viaKey.id, keyName: cutText(actor.viaKey.name, 255) } } : {}),
+      ...(actor.viaKey ? { via: { kind: actor.viaKey.over ?? ("mcp" as const), keyId: actor.viaKey.id, keyName: cutText(actor.viaKey.name, 255) } } : {}),
       // A key always rides as `via`, and the engine refuses a grant to any answer that has one.
       person: actor.person === true,
     });

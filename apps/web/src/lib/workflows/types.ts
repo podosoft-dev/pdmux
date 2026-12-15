@@ -116,12 +116,12 @@ export interface WorkflowStepView {
 }
 
 /**
- * Where an answer came from when it was not this site's run pages: an MCP key (its id and the
- * name its person gave it, never the key itself), or a notification's button in a Telegram chat
- * or on its link page.
+ * Where an answer came from when it was not this site's run pages: a key, over MCP or the REST API
+ * (`api`) (its id and the name its person gave it, never the key itself), or a notification's
+ * button in a Telegram chat or on its link page.
  */
 export type WorkflowDecisionVia =
-  | { kind: "mcp"; keyId: string; keyName: string }
+  | { kind: "mcp" | "api"; keyId: string; keyName: string }
   | { kind: "telegram" }
   | { kind: "link" };
 

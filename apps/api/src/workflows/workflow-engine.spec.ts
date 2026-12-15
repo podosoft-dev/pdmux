@@ -5741,7 +5741,9 @@ describe("[TC-PDFLOW-157] only a person signed in to the web app chooses an answ
   it("[TC-PDFLOW-157] a key on the HTTP API is not a person", () => {
     const user = { id: "owner", name: "Owner", email: "o@example.com", role: "admin" } as never;
     expect(actorOf({ user, session: {} } as never).person).toBe(true);
-    expect(actorOf({ user, session: {}, apiKey: { id: "k", tier: "admin" } } as never).person).toBe(false);
+    // The key as the auth layer gives it (`ApiKeyIdentity`): it is also named, as over MCP (TC-PDFLOW-672).
+    const key = actorOf({ user, session: {}, apiKey: { keyId: "k", name: "ci", userId: "owner", tier: "admin", scopes: [], organizationId: null } } as never);
+    expect([key.person, key.viaKey]).toEqual([false, { id: "k", name: "ci", over: "api" }]);
   });
 });
 

@@ -579,6 +579,7 @@ export function decisionText(
   const words = { option: optionLabelOf(output, decision.option, locale, start), name: decision.byName };
   switch (decision.via?.kind) {
     case "mcp":
+    case "api":
       return fmt(copy.decisionViaKey, { ...words, key: decision.via.keyName });
     case "telegram":
       return fmt(copy.decisionViaTelegram, words);

@@ -903,7 +903,8 @@ export function approvalDecided(step: Pick<WorkflowStep, "decision" | "output">)
   const label = isRecord(chosen) && typeof chosen.label === "string" && chosen.label ? chosen.label : decision.option;
   // The label in the author's other languages too, so each screen names the answer in its reader's.
   const labels = isRecord(chosen) && isRecord(chosen.labels) ? chosen.labels : null;
-  const via = decision.via?.kind === "mcp" ? { kind: "mcp" as const, keyName: decision.via.keyName } : decision.via;
+  // A key is named, never identified, whichever way it answered.
+  const via = decision.via && "keyId" in decision.via ? { kind: decision.via.kind, keyName: decision.via.keyName } : decision.via;
   return new AppException("APPROVAL_DECIDED", `Already answered "${label}" by ${decision.byName}`, 409, {
     decision: { option: decision.option, label, ...(labels ? { labels } : {}), byName: decision.byName, at: decision.at, ...(via ? { via } : {}) },
   });

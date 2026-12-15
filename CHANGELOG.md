@@ -4,6 +4,10 @@
 
 ## 0.23.0
 
+- Fixed: a personal API key that started a run on the REST API could answer that run's approval
+  there, as the rule refusing it read only MCP; the key is now named on every workflow route, so
+  it is refused whichever way the run was started and answered, and an answer with a key over
+  the REST API is recorded as `via: { kind: "api" }` (#67).
 - New: a coding CLI can be started in its own auto mode (`permissionMode: "auto"`, Claude Code's
   `--permission-mode auto`): fewer questions, as the CLI judges each command itself, but it may run a
   risky one the prompt asks for; no `allowBypass`. The step says when the CLI came up in the mode that

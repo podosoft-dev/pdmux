@@ -480,3 +480,11 @@ describe("[TC-PDWEB-243] a claim step's record says what it claimed, released an
     expect(saidKeys("http.request").size).toBe(0);
   });
 });
+
+describe("[TC-PDFLOW-672] an answer given with a key over the REST API names the key, as one over MCP does", () => {
+  it("says which key answered in both languages", () => {
+    const byApiKey = { option: "go", byId: "u1", byName: "Dana", at: "2026-12-15T08:00:00.000Z", via: { kind: "api" as const, keyId: "key-1", keyName: "release bot" } };
+    expect(decisionText(byApiKey, english.workflows.runView)).toBe("Answered “go” by Dana with the key “release bot”");
+    expect(decisionText(byApiKey, korean.workflows.runView)).toBe("Dana 님이 「go」(으)로 답함 (키: release bot)");
+  });
+});

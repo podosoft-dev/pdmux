@@ -298,12 +298,12 @@ export class WorkflowRun {
 }
 
 /**
- * Where an approval was answered, when it was not a person on the run's own pages: through an MCP
- * key (its id and the name its person gave it, never the key), or with a notification's button,
- * in a Telegram chat or on its link page.
+ * Where an approval was answered, when it was not a person on the run's own pages: through a key,
+ * over MCP or the REST API (`api`) (its id and the name its person gave it, never the key), or with
+ * a notification's button, in a Telegram chat or on its link page.
  */
 export type WorkflowDecisionVia =
-  | { kind: "mcp"; keyId: string; keyName: string }
+  | { kind: "mcp" | "api"; keyId: string; keyName: string }
   | { kind: "telegram" }
   | { kind: "link" };
 

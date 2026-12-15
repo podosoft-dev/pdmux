@@ -449,9 +449,13 @@ tier would tell a model nothing about why.
 An allowed key still may not answer **a run it started** (`APPROVAL_STARTED_BY_THIS_KEY`,
 403). Each run records the key that started it (`startedViaKeyId`). Without this, one key
 both starts work and waves it through, and the approval is a formality between the key and
-itself. A person or another allowed key answers instead.
+itself. A person or another allowed key answers instead. The same key reaches the REST API
+(`X-API-Key`), and the rule does not depend on the way: a run the key started over MCP is
+refused to it on `POST /workflows/approvals/:stepId`, and one it started over the REST API is
+refused to it here. A refusal on either way leaves an audit row.
 
-A decision records the key with the person: `decision.via = { kind: "mcp", keyId, keyName }`.
+A decision records the key with the person: `decision.via = { kind: "mcp", keyId, keyName }`,
+or `kind: "api"` for an answer given with the key on the REST API.
 The run's page shows it ("Answered … by Dana with the key …"), because the person is who
 answered and the key is how a reader tells them from their automation. An answer given with a
 notification's button records `{ kind: "telegram" }` or `{ kind: "link" }` the same way; one

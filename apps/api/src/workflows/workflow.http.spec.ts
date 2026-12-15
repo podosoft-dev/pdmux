@@ -18,8 +18,8 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { WORKFLOW_DOCUMENTED_HTTP_ROUTES, WORKFLOW_HTTP_ROUTES } from "./workflow.contract";
-import type { WorkflowEngine } from "./workflow-engine";
-import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { approvalDecided, type WorkflowEngine } from "./workflow-engine";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion, type WorkflowDecisionVia } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
 import { runForReader, WEBHOOK_BODY_MAX, WorkflowsService, type RunDetail } from "./workflows.service";
@@ -89,6 +89,7 @@ async function fixture(): Promise<Fixture> {
           id, organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
           ownerTier: null, trigger: input.trigger, deliveryId: input.deliveryId, status: "pending", revision: 0, inputs: input.inputs, triggerData: null,
           code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null, dryRun: input.dryRun === true,
+          startedViaKeyId: input.startedViaKeyId ?? null,
         });
       } catch {
         const existing = await repos.runs.findOneOrFail({ where: { workflowId: input.workflow.id, deliveryId: input.deliveryId ?? "" } });
@@ -108,6 +109,12 @@ async function fixture(): Promise<Fixture> {
       });
       queued.push(id);
       return repos.runs.findOneOrFail({ where: { id } });
+    },
+    // As the real one records an answer: the first wins, and a later one is told who gave it.
+    decide: async (step: WorkflowStep, option: string, by: { id: string; name: string; via?: WorkflowDecisionVia }) => {
+      const current = await repos.steps.findOneOrFail({ where: { id: step.id } });
+      if (current.decision) throw approvalDecided(current);
+      await repos.steps.update({ id: step.id }, { status: "succeeded", wakeKind: null, decision: { option, byId: by.id, byName: by.name, at: new Date().toISOString(), ...(by.via ? { via: by.via } : {}) } });
     },
     // A person's changes to a running run. The real ones move the run; these only answer, so a
     // test can read what each route gives back.
@@ -823,9 +830,9 @@ async function runWithScreen(f: Fixture): Promise<string> {
   return id;
 }
 
-function mcpOf(f: Fixture, tier: "read" | "admin"): ApiFleetGateway {
+function mcpOf(f: Fixture, tier: "read" | "admin", key: { keyId: string; keyName: string; canApprove: boolean } = { keyId: "tok-1", keyName: "laptop", canApprove: false }): ApiFleetGateway {
   return new ApiFleetGateway(
-    { keyId: "tok-1", userId: "owner", organizationId: ORG, tier, effectiveTier: tier, keyName: "laptop", canApprove: false, credential: "api-key" },
+    { userId: "owner", organizationId: ORG, tier, effectiveTier: tier, credential: "api-key", ...key },
     { hosts: {} as never, hostServices: {} as never, metrics: {} as never, git: {} as never, enrollments: {} as never, exec: {} as never, updates: {} as never, origin: "https://pdmux.example.test", scopeLabel: "my fleet", audit: () => undefined,
       workflows: { service: f.service, enabled: async () => true, programs: { catalog: async () => [] } as never, connections: { list: async () => [] } as never, nameOf: async () => "Owner" } },
   );
@@ -1000,5 +1007,104 @@ describe("[TC-PDFLOW-624] the workflow list takes a period over REST and MCP and
     expect(refused.status).toBe(400);
     expect(JSON.stringify(await mcpOf(f, "read").workflowsList(30))).toContain("\"days\":30");
     await expect(mcpOf(f, "read").workflowsList(14)).rejects.toThrow("1, 7 or 30 days");
+  });
+});
+
+/** A turned-on workflow that asks before it goes on. */
+async function asking(f: Fixture): Promise<string> {
+  const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+    schema: WORKFLOW_SCHEMA,
+    name: "Ask first",
+    inputs: [],
+    nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }, { id: "hold", label: "Hold" }] }, position: at }],
+    edges: [{ id: "e1", from: "start", to: "ask", when: "success" }],
+  });
+  return workflow.id;
+}
+
+/** The approval a run waits on, as the engine leaves it (the stand-in engine runs no step). */
+async function waitingApproval(f: Fixture, runId: string): Promise<string> {
+  const id = crypto.randomUUID();
+  await f.db.getRepository(WorkflowStep).insert({
+    id, runId, organizationId: ORG, nodeId: "ask", nodeType: "approval", status: "waiting", branch: null, code: null, message: null, attempt: 1, wakes: 0, wakeKey: null,
+    wakeAt: null, dispatchId: null, hostId: null, wakeKind: "approval", deadlineAt: null, decision: null, carriedFromRunId: null, cleanup: false, pass: 0,
+    output: { title: "Ship?", options: [{ id: "go", label: "Ship" }, { id: "hold", label: "Hold" }] }, startedAt: new Date(), finishedAt: null,
+  });
+  return id;
+}
+
+/** The session a personal API key gets on the REST API, as the auth layer builds it (`AuthService`). */
+function withKey(f: Fixture, keyId: string, name: string): void {
+  const identity = { keyId, name, userId: "owner", tier: "write" as const, scopes: [], organizationId: ORG };
+  f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: apiKeySessionRecord(identity, new Date(Date.now() + 60_000)), apiKey: identity };
+}
+
+async function startOverRest(f: Fixture, workflowId: string): Promise<string> {
+  const started = await f.handle(`/workflows/${workflowId}/runs`, "{}");
+  expect(started.status).toBe(202);
+  return ((await started.json()) as { run: { id: string } }).run.id;
+}
+
+const answer = (f: Fixture, stepId: string, option = "go"): Promise<Response> => f.handle(`/workflows/approvals/${stepId}`, JSON.stringify({ option }));
+
+describe("[TC-PDFLOW-672] a key never answers an approval of a run it started over the REST API", () => {
+  it("records the key on the run, refuses its answer with an audit row, and takes another key's as given over the API", async () => {
+    const f = await fixture();
+    const person = f.state.session;
+    const workflowId = await asking(f);
+    withKey(f, "key-a", "ci runner");
+    const runId = await startOverRest(f, workflowId);
+    expect((await f.db.getRepository(WorkflowRun).findOneByOrFail({ id: runId })).startedViaKeyId).toBe("key-a");
+    const stepId = await waitingApproval(f, runId);
+
+    const own = await answer(f, stepId);
+    expect([own.status, await own.json()]).toEqual([403, { error: { code: "APPROVAL_STARTED_BY_THIS_KEY" } }]);
+    expect(f.audited.at(-1)).toEqual({ action: "workflow.approval.decide", target: { type: "workflow-step", id: stepId, metadata: { option: "go", refused: "APPROVAL_STARTED_BY_THIS_KEY" } } });
+    expect((await f.db.getRepository(WorkflowStep).findOneByOrFail({ id: stepId })).decision).toBeNull();
+
+    withKey(f, "key-b", "reviewer bot");
+    expect((await answer(f, stepId)).status).toBe(200);
+    expect((await f.db.getRepository(WorkflowStep).findOneByOrFail({ id: stepId })).decision?.via).toEqual({ kind: "api", keyId: "key-b", keyName: "reviewer bot" });
+    // Whoever comes later is told which key answered by its name, never by its id.
+    f.state.session = person;
+    const later = await f.service.decide(ORG, stepId, { id: "owner", name: "Owner", canManage: true, person: true }, "hold").catch((error: unknown) => error);
+    expect(later).toMatchObject({ code: "APPROVAL_DECIDED", details: { decision: { via: { kind: "api", keyName: "reviewer bot" } } } });
+    expect(JSON.stringify((later as { details: unknown }).details)).not.toContain("key-b");
+  });
+
+  it("lets a person answer a run they started on the page, and records no key", async () => {
+    const f = await fixture();
+    const runId = await startOverRest(f, await asking(f));
+    expect((await f.db.getRepository(WorkflowRun).findOneByOrFail({ id: runId })).startedViaKeyId).toBeNull();
+    const stepId = await waitingApproval(f, runId);
+    expect((await answer(f, stepId)).status).toBe(200);
+    expect((await f.db.getRepository(WorkflowStep).findOneByOrFail({ id: stepId })).decision?.via).toBeUndefined();
+  });
+});
+
+describe("[TC-PDFLOW-673] a key is one key over MCP and the REST API: its own run's approval is refused either way", () => {
+  it("refuses over the REST API a run the key started over MCP, and over MCP a run it started over the REST API", async () => {
+    const f = await fixture();
+    const workflowId = await asking(f);
+    // The same key as the MCP endpoint reads it (`podokit-key-identity.ts`), allowed to approve.
+    const mcp = mcpOf(f, "admin", { keyId: "key-a", keyName: "ci runner", canApprove: true });
+
+    const viaMcp = (await mcp.workflowRunStart(workflowId, {})).run.id;
+    const mcpStep = await waitingApproval(f, viaMcp);
+    withKey(f, "key-a", "ci runner");
+    const overRest = await answer(f, mcpStep);
+    expect([overRest.status, await overRest.json()]).toEqual([403, { error: { code: "APPROVAL_STARTED_BY_THIS_KEY" } }]);
+
+    const viaRest = await startOverRest(f, workflowId);
+    const restStep = await waitingApproval(f, viaRest);
+    await expect(mcp.workflowApprovalDecide(restStep, "go")).rejects.toMatchObject({ code: "APPROVAL_STARTED_BY_THIS_KEY" });
+
+    // Another key answers both, each recorded with the way it came.
+    withKey(f, "key-b", "reviewer bot");
+    expect((await answer(f, mcpStep)).status).toBe(200);
+    await mcpOf(f, "admin", { keyId: "key-b", keyName: "reviewer bot", canApprove: true }).workflowApprovalDecide(restStep, "go");
+    const steps = f.db.getRepository(WorkflowStep);
+    expect((await steps.findOneByOrFail({ id: mcpStep })).decision?.via).toEqual({ kind: "api", keyId: "key-b", keyName: "reviewer bot" });
+    expect((await steps.findOneByOrFail({ id: restStep })).decision?.via).toEqual({ kind: "mcp", keyId: "key-b", keyName: "reviewer bot" });
   });
 });
