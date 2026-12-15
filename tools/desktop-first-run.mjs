@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
+import { sentCommand } from "./desktop-typed-input.mjs";
 
 /** Exercise the rendered desktop menu and the actual terminal relay. */
 export async function verifyDesktopFirstRun(page, screenshot, { fresh = true } = {}) {
@@ -66,8 +67,10 @@ export async function verifyDesktopFirstRun(page, screenshot, { fresh = true } =
     await page.keyboard.type(command, { delay: 20 });
     await page.keyboard.press("Enter");
     const inputDeadline = Date.now()+5_000;
-    while ((!input.includes(command) || !input.endsWith("\r")) && Date.now()<inputDeadline) await new Promise(resolve => setTimeout(resolve,50));
-    assert.ok(input.includes(command) && input.endsWith("\r"), "[TC-PDDESKTOP-017] terminal forwards the typed command and Enter");
+    while (!sentCommand(input,command) && Date.now()<inputDeadline) await new Promise(resolve => setTimeout(resolve,50));
+    // What went out, the terminal's own answers among it: only this smoke's command is ever typed here.
+    console.log(JSON.stringify({ stage:"first-run-input", sent:input.slice(-400) }));
+    assert.ok(sentCommand(input,command), `[TC-PDDESKTOP-017] terminal forwards the typed command and Enter; sent: ${JSON.stringify(input.slice(-400))}`);
     const deadline = Date.now()+15_000;
     while (!output.includes("PDMUX_DESKTOP_READY") && Date.now()<deadline) await new Promise(resolve => setTimeout(resolve,100));
     assert.ok(output.includes("PDMUX_DESKTOP_READY"),"[TC-PDDESKTOP-017] #1 accepts input and receives actual shell output");
