@@ -1,11 +1,11 @@
 import { SaveSlots } from "../issue-trackers/issue-save-step";
 import { approvalOpening, type WorkflowMembers } from "./approval-named";
 import { approvalForReadKey } from "./run-redaction";
-import { afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
+import { afterAll, afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { createHash, randomUUID } from "node:crypto";
 import { runForReadKey } from "./run-redaction";
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { In, type DataSource } from "typeorm";
@@ -674,11 +674,42 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
   });
 });
 
+/**
+ * The schema every harness starts from, built once for this file.
+ *
+ * Building it with `synchronize` cost 60 of the 65 ms a harness database took, and this file makes
+ * 591 of them (measured 2026-12-15: 45 s of a 150 s run in set-up). Each harness still gets its own
+ * file, a copy of this one, so no row of one test can reach another.
+ */
+let schema: Promise<{ root: string; file: string }> | null = null;
+function schemaFile(): Promise<{ root: string; file: string }> {
+  schema ??= (async () => {
+    const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-schema-"));
+    const file = join(root, "schema.sqlite");
+    const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: file, entities: APP_ENTITIES, synchronize: true });
+    await db.initialize();
+    await db.destroy();
+    return { root, file };
+  })();
+  return schema;
+}
+
+afterAll(async () => {
+  if (schema) await rm((await schema).root, { recursive: true, force: true });
+});
+
 async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-test-"));
+  const database = join(root, "test.sqlite");
+  await copyFile((await schemaFile()).file, database);
   const db = createAppDataSource({
-    type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"),
-    entities: APP_ENTITIES, synchronize: true,
+    type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database,
+    entities: APP_ENTITIES, synchronize: false,
+    // A test's database is thrown away after it: waiting for the disk on every commit buys nothing.
+    prepareDatabase: (raw: { pragma: (source: string) => unknown }) => {
+      raw.pragma("synchronous = OFF");
+      raw.pragma("journal_mode = MEMORY");
+    },
   });
   await db.initialize();
   const clock = { now: Date.parse("2026-12-09T00:00:00Z") };
