@@ -1,0 +1,12 @@
+# cursor 0 0 Claude Code 2.1.346, 100 columns, the question about a project MCP server that follows the folder-trust question in a folder with a .mcp.json, 2026-12-14; the server name is generic, the cursor was not recorded
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  New MCP server found in this project: zz-probe
+
+  MCP servers may execute code or access system resources. All tool calls require approval. Learn
+  more in the MCP documentation.
+
+    Use this MCP server
+    Use this and all future MCP servers in this project
+  ❯ Continue without using this MCP server
+
+  enter to confirm · esc to reject

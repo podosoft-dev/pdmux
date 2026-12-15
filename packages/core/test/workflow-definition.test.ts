@@ -769,6 +769,6 @@ describe('[TC-PDFLOW-378] a notify step holds a key back for a minimum interval'
 		expect(notifying({ key: 'k', minIntervalMinutes: 5, message: 'Held: {{ notify.held }}' })).toEqual([]);
 		expect(notifying({ key: 'k', minIntervalMinutes: 5, message: '{{ notify.sent }}' })).toEqual(['TEMPLATE_SYNTAX nodes[8].config.message']);
 		expect(notifying({ key: 'k', minIntervalMinutes: 5, message: '{{ notify }}' })).toEqual(['TEMPLATE_SYNTAX nodes[8].config.message']);
-		expect(renderTemplate('{{ notify.held }}', { inputs: {}, trigger: {}, nodes: {}, notify: { held: 4 } })).toEqual({ ok: true, value: '4' });
+		expect(renderTemplate('{{ notify.held }}', { inputs: {}, trigger: {}, nodes: {}, notify: { held: 4 } })).toEqual({ ok: true, value: '4', emptyParts: 0 });
 	});
 });

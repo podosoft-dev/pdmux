@@ -49,12 +49,20 @@ func (s *scripted) write(_ context.Context, _ dispatchLook, text string, _, _ bo
 	return nil
 }
 
+// at is a look in state; an AI CLI's is the process 600 its shell ran.
 func at(state, profile string) dispatchLook {
 	look := dispatchLook{activity: &protocol.MuxActivity{State: state, Source: "screen"}}
 	if profile != "" {
 		look.activity.Profile = &profile
+		look.aiPID = 600
 	}
 	return look
+}
+
+// starting is a CLI in front that has drawn nothing yet, as a real one is for
+// half a second or more before its first question.
+func starting(profile string) dispatchLook {
+	return at("unknown", profile)
 }
 
 func quick() dispatcher {

@@ -53,7 +53,12 @@ function looseMiss(context: TemplateContext, path: readonly string[]): boolean {
 export type TemplateErrorCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING';
 
 export type TemplateResult =
-	| { ok: true; value: string }
+	/**
+	 * `emptyParts`: how many filled-in parts came out empty or blank. A path made of parts
+	 * names its parent when one is empty (`~/work/{{ inputs.x }}` with no `x`), which a reader
+	 * of the result alone cannot see.
+	 */
+	| { ok: true; value: string; emptyParts: number }
 	| { ok: false; code: TemplateErrorCode; path: string; message: string };
 
 export type TemplatePathsResult =
@@ -160,17 +165,23 @@ export function renderTemplate(
 	if (!parsed.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: parsed.raw, message: parsed.message };
 	const encode = options.encode ?? ((value: string) => value);
 	let out = '';
+	let emptyParts = 0;
 	for (const token of parsed.tokens) {
 		out += token.literal;
 		if (!token.path) continue;
 		const found = lookup(context, token.path);
 		if (!found.found) {
-			if (options.missing === 'empty' || looseMiss(context, token.path)) continue;
+			if (options.missing === 'empty' || looseMiss(context, token.path)) {
+				emptyParts++;
+				continue;
+			}
 			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: `Nothing at ${token.raw}` };
 		}
-		out += encode(stringify(found.value));
+		const value = stringify(found.value);
+		if (value.trim() === '') emptyParts++;
+		out += encode(value);
 	}
-	return { ok: true, value: out };
+	return { ok: true, value: out, emptyParts };
 }
 
 /**

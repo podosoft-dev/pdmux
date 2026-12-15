@@ -1,8 +1,8 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, UpdateDateColumn } from "typeorm";
 
-import type { DispatchKey, MuxActivity } from "@pdmux/protocol";
+import type { DispatchKey, FolderTrustDeclare, FolderTrustWhy, MuxActivity } from "@pdmux/protocol";
 import { Host } from "../hosts/host.entity";
-import { WELL_FORMED_JSON } from "../common/text-cut";
+import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 
 export type DispatchStatus = "queued" | "sent" | "done" | "refused" | "failed" | "needs-attention" | "expired";
 
@@ -34,6 +34,23 @@ export interface DispatchRequest {
    * on the run's first start or prompt in a session, never in a dry run.
    */
   noteFolder?: boolean;
+  /**
+   * `start`: judge both of those questions as a start with both consents would, and press
+   * nothing (a dry run's start). Kept under the same condition; sent in place of both.
+   */
+  judgeStartQuestions?: boolean;
+  /**
+   * `start`: the engine's own note, never sent: the folder the step named had a part that
+   * filled in empty (`~/work/{{ inputs.x }}` with no `x` names `~/work`), so the start did not
+   * consent to trusting it. Kept under the same condition.
+   */
+  folderTrustHeld?: boolean;
+  /**
+   * `start`: the service's own note, never sent and never taken from a caller: the host's agent
+   * was older than `AGENT_FLOOR.folderLookBelow` when the start was sent, so it was sent none
+   * of the consents nor the judge-only field (`SessionDispatchService`).
+   */
+  startConsentWithheld?: boolean;
 }
 
 /**
@@ -110,6 +127,34 @@ export class SessionDispatch {
   /** A `start` whose agent pressed accept on the CLI's folder-trust question, whatever came after. */
   @Column({ type: "boolean", default: false })
   folderTrustAccepted!: boolean;
+
+  /**
+   * Why a `start` left its folder-trust question to a person, the words this server knows
+   * (`settings`, `hooks`, `mcp`): what the question named and what the agent found in the
+   * folder. Null when it did not, for any other dispatch, and on older rows.
+   */
+  @Column({ type: "jsonb", nullable: true })
+  folderTrustDeclares!: FolderTrustDeclare[] | null;
+
+  /**
+   * The folder a `start` judged for that question, every link resolved, as its agent reported it
+   * (`folderTrustFolder`): when it pressed accept, and when it left the question to a person or
+   * only judged it. Null for an agent older than the field, for any other dispatch, and on older
+   * rows: nothing is then said about which folder was trusted.
+   */
+  @Column({ type: "varchar", length: 1024, nullable: true, transformer: WELL_FORMED_TEXT })
+  folderTrustFolder!: string | null;
+
+  /**
+   * Why a `start` left that question to a person when the declares words do not say it: a word
+   * from `FOLDER_TRUST_WHY`, or `other` for a word this server does not know. Null otherwise.
+   */
+  @Column({ type: "varchar", length: 32, nullable: true })
+  folderTrustWhy!: FolderTrustWhy | "other" | null;
+
+  /** A dry run's `start` saw the CLI's bypass warning a start with the consent would have accepted. */
+  @Column({ type: "boolean", default: false })
+  bypassWarningWouldAccept!: boolean;
 
   @Column({ type: "varchar", length: 8 })
   via!: "web" | "mcp" | "flow";

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { In, LessThan, type Repository } from "typeorm";
 
 import { asksBeforeNothing } from "@pdmux/core";
-import type { AgentDownstream, AgentTerminalAbility, DispatchResult, MuxActivity, MuxSession } from "@pdmux/protocol";
+import { FOLDER_TRUST_DECLARES, FOLDER_TRUST_WHY, type AgentDownstream, type AgentTerminalAbility, type DispatchResult, type FolderTrustDeclare, type FolderTrustWhy, type MuxActivity, type MuxSession } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
@@ -171,15 +171,50 @@ export interface DispatchRepositories {
 type Outcome = "done" | "refused" | "failed" | "needs-attention" | "retry";
 
 /** An agent's result, or this process's own verdict, which never accepted anything. */
-type SettledResult = Omit<DispatchResult, "bypassWarningAccepted" | "folderTrustAccepted"> & Partial<Pick<DispatchResult, "bypassWarningAccepted" | "folderTrustAccepted">>;
+type AcceptedFields = "bypassWarningAccepted" | "folderTrustAccepted" | "folderTrustDeclares" | "folderTrustFolder" | "folderTrustWhy" | "bypassWarningWouldAccept";
+type SettledResult = Omit<DispatchResult, AcceptedFields> & Partial<Pick<DispatchResult, AcceptedFields>>;
 
 /** What a start's agent accepted before it answered; nothing for any other dispatch. */
 interface StartAccepted {
   bypassWarningAccepted: boolean;
   folderTrustAccepted: boolean;
+  /** Why the start left the folder-trust question to a person (`folderTrustDeclares`); null when it did not. */
+  folderTrustDeclares: FolderTrustDeclare[] | null;
+  /** The folder it judged, links resolved (`folderTrustFolder`); null when its agent did not say. */
+  folderTrustFolder: string | null;
+  /** Why it left the question when the words do not say it (`knownWhy`). */
+  folderTrustWhy: FolderTrustWhy | "other" | null;
+  /** A dry run's start saw the bypass warning a start with the consent would accept. */
+  bypassWarningWouldAccept: boolean;
 }
 
-const NOTHING_ACCEPTED: StartAccepted = { bypassWarningAccepted: false, folderTrustAccepted: false };
+const NOTHING_ACCEPTED: StartAccepted = {
+  bypassWarningAccepted: false,
+  folderTrustAccepted: false,
+  folderTrustDeclares: null,
+  folderTrustFolder: null,
+  folderTrustWhy: null,
+  bypassWarningWouldAccept: false,
+};
+
+/**
+ * The word of `folderTrustWhy` as this server keeps it: one it knows, `other` for one a newer
+ * agent adds (the start still left the question to a person; the page says so with no cause,
+ * and never shows the word), or null when none came.
+ */
+export function knownWhy(word: string | undefined): FolderTrustWhy | "other" | null {
+  if (word === undefined) return null;
+  return (FOLDER_TRUST_WHY as readonly string[]).includes(word) ? (word as FolderTrustWhy) : "other";
+}
+
+/**
+ * The words of `folderTrustDeclares` this server knows, in the contract's order, or null when
+ * none. A word a newer agent adds is dropped here rather than stored or shown.
+ */
+export function knownDeclares(words: readonly string[] | undefined): FolderTrustDeclare[] | null {
+  const known = FOLDER_TRUST_DECLARES.filter((word) => words?.includes(word));
+  return known.length > 0 ? known : null;
+}
 
 /** Nothing reached the session, and trying again later may work. */
 const RETRY_CODES = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY"]);
@@ -648,16 +683,25 @@ export class SessionDispatchService {
     })));
     // Held by another dispatch: its release wakes this row.
     if (!claimed) return;
+    // ⚠ CONSENTS GO ONLY TO AN AGENT THAT LOOKS AT THE FOLDER FIRST, judged by the version
+    // the host reports when the start is sent, not when it was asked for.
+    const withheld = await this.consentWithheld(row);
     const moved = await this.repos.dispatches.update(
       { id: row.id, status: "queued" },
-      { status: "sent", sentAt: new Date(this.now()), attempts: row.attempts + 1 },
+      {
+        status: "sent",
+        sentAt: new Date(this.now()),
+        attempts: row.attempts + 1,
+        // Set or cleared on every send: a start sent again after a retry is judged again.
+        ...(withheld !== (row.request?.startConsentWithheld === true) ? { request: noted(row.request, withheld) } : {}),
+      },
     );
     if (!moved.affected) {
       await this.releaseAndWake(row.id);
       return;
     }
     this.changed(row.hostId);
-    const frame = dispatchFrame(row, timeoutMs);
+    const frame = dispatchFrame(row, timeoutMs, withheld);
     if (!this.transport.sendToHost(row.hostId, frame)) {
       // Never left this process, so sending it later cannot type it twice.
       await this.settle(row.hostId, { commandId: row.id, code: "HOST_OFFLINE", message: "The host's agent is not connected", lines: [] });
@@ -702,6 +746,10 @@ export class SessionDispatchService {
     const accepted: StartAccepted = {
       bypassWarningAccepted: row.action === "start" && result.bypassWarningAccepted === true,
       folderTrustAccepted: row.action === "start" && result.folderTrustAccepted === true,
+      folderTrustDeclares: row.action === "start" ? knownDeclares(result.folderTrustDeclares) : null,
+      folderTrustFolder: row.action === "start" ? result.folderTrustFolder ?? null : null,
+      folderTrustWhy: row.action === "start" ? knownWhy(result.folderTrustWhy) : null,
+      bypassWarningWouldAccept: row.action === "start" && result.bypassWarningWouldAccept === true,
     };
     await this.close(row, status, result.code, result.message || null, result.activity ?? null, row.action === "screen" ? result.lines : null, "sent", accepted);
   }
@@ -772,6 +820,20 @@ export class SessionDispatchService {
     if (!floor) return;
     const host = await this.hosts.get(organizationId, hostId, target.backend === "native");
     if (!agentAtLeast(host.agentVersion, floor)) throw new AppException(AGENT_TOO_OLD, agentTooOldMessage(floor), 409);
+  }
+
+  /**
+   * Whether a start's consents and its judge-only field are kept from this host's agent: it
+   * reports a version older than `AGENT_FLOOR.folderLookBelow`, or none that reads as one. Such
+   * an agent trusts any folder it is told to, a parent of every work folder or the home folder
+   * included, and ignores the judge-only field and presses; sent none of them, its start waits
+   * at the CLI's first question for a person.
+   */
+  private async consentWithheld(row: SessionDispatch): Promise<boolean> {
+    const request = row.request ?? {};
+    if (row.action !== "start" || !(request.acceptFolderTrust === true || request.acceptBypassWarning === true || request.judgeStartQuestions === true)) return false;
+    const host = await this.hosts.get(row.organizationId, row.hostId, row.backend === "native");
+    return !agentAtLeast(host.agentVersion, "folderLookBelow");
   }
 
   private async gate(
@@ -877,6 +939,10 @@ export class SessionDispatchService {
         lines,
         bypassWarningAccepted: accepted.bypassWarningAccepted,
         folderTrustAccepted: accepted.folderTrustAccepted,
+        folderTrustDeclares: accepted.folderTrustDeclares,
+        folderTrustFolder: accepted.folderTrustFolder,
+        folderTrustWhy: accepted.folderTrustWhy,
+        bypassWarningWouldAccept: accepted.bypassWarningWouldAccept,
         finishedAt: new Date(this.now()),
         // ⚠ THE TEXT GOES THE MOMENT IT IS NO LONGER NEEDED.
         request: withoutText(row.request),
@@ -924,8 +990,9 @@ export function toView(row: SessionDispatch): DispatchView {
   };
 }
 
-function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream {
+function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld: boolean): AgentDownstream {
   const request = row.request ?? {};
+  const consents = !withheld && request.judgeStartQuestions !== true;
   return {
     type: "dispatch",
     dispatch: {
@@ -942,8 +1009,11 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
       keys: request.keys ?? [],
       ...(request.cwd ? { cwd: request.cwd } : {}),
       timeoutMs,
-      acceptBypassWarning: request.acceptBypassWarning === true,
-      acceptFolderTrust: request.acceptFolderTrust === true,
+      // ⚠ A START THAT JUDGES ACCEPTS NOTHING, whatever else the row holds; an agent too old to
+      // look at the folder is sent none of the three (`consentWithheld`).
+      acceptBypassWarning: consents && request.acceptBypassWarning === true,
+      acceptFolderTrust: consents && request.acceptFolderTrust === true,
+      judgeStartQuestions: !withheld && request.judgeStartQuestions === true,
       // An agent that predates the field ignores it and notes nothing.
       noteFolder: request.noteFolder === true,
     },
@@ -957,13 +1027,16 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number): AgentDownstream
  * person's start, a REST call or an MCP tool never carries them, whatever they send.
  */
 export function consentKept(action: DispatchAction, request: DispatchRequest, via: DispatchVia): DispatchRequest {
-  if (request.acceptBypassWarning === undefined && request.acceptFolderTrust === undefined) return request;
-  const { acceptBypassWarning, acceptFolderTrust, ...rest } = request;
+  // `startConsentWithheld` is the service's note, set when the start is sent: never a caller's.
+  const { acceptBypassWarning, acceptFolderTrust, judgeStartQuestions, folderTrustHeld, startConsentWithheld: _withheld, ...rest } = request;
+  if (acceptBypassWarning === undefined && acceptFolderTrust === undefined && judgeStartQuestions === undefined && folderTrustHeld === undefined) return rest;
   if (action !== "start" || via !== "flow" || !asksBeforeNothing(request.permissionMode)) return rest;
   return {
     ...rest,
     ...(acceptBypassWarning === true ? { acceptBypassWarning } : {}),
     ...(acceptFolderTrust === true ? { acceptFolderTrust } : {}),
+    ...(judgeStartQuestions === true ? { judgeStartQuestions } : {}),
+    ...(folderTrustHeld === true ? { folderTrustHeld } : {}),
   };
 }
 
@@ -976,6 +1049,12 @@ export function noteKept(action: DispatchAction, request: DispatchRequest, via: 
   const { noteFolder, ...rest } = request;
   if (noteFolder !== true || via !== "flow" || (action !== "start" && action !== "send")) return rest;
   return { ...rest, noteFolder };
+}
+
+/** The request with the service's note that its consents were withheld, set or cleared. */
+function noted(request: DispatchRequest | null, withheld: boolean): DispatchRequest {
+  const { startConsentWithheld: _withheld, ...rest } = request ?? {};
+  return withheld ? { ...rest, startConsentWithheld: true } : rest;
 }
 
 function withoutText(request: DispatchRequest | null): DispatchRequest | null {

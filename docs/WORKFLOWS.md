@@ -169,7 +169,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
-| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, or `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` and `bypassWarningAccepted: true` when the step accepted those; `conversationId` and `transcriptPath` (below) |
+| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, or `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there and the folder has nothing for it to load (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` with `trustedFolder` and `bypassWarningAccepted: true` when the step accepted those; `folderTrustDeclares` when it left the folder's question to a person; `startConsentFloor`, the agent release a start needs, when the server sent no consent because the host's agent was older; `conversationId` and `transcriptPath` (below) |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `conversationId` and `transcriptPath`, the conversation current when it settled (below); `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null; `humanInputBy`, what that was (`source`: `keys` or `prompt`, and for a prompt `tag` and `origin`; never its text), or null when nobody typed or the host's agent is older than 0.1.49. The run's step says it in a sentence |
@@ -767,12 +767,35 @@ the session its `session.pick` holds.
    Each is matched whole against the program profile, and only its accept option is chosen
    (`Yes, I trust this folder`, `Yes, I accept`; [AUTOMATION.md](AUTOMATION.md) §5). Anything else
    stops the step with `START_WAITING` for a person, as before: a question about another folder,
-   a folder whose project settings declare hooks (the question then also asks to run them), a
-   reworded dialog, or a question after these. The step's output says
-   `folderTrustAccepted: true` or `bypassWarningAccepted: true`, the run page says it in a
-   sentence, and one audit row records each (§9). Where the CLI asks neither, nothing is shown and
-   nothing is recorded. The host's agent must be 0.1.48 or newer; an older one stops at the first
-   question.
+   a reworded dialog, or a question after these. **The folder-trust question is accepted only for
+   a folder with nothing for the CLI to load**: never when the question names something
+   (project settings, hooks, MCP servers), and never when the folder or a folder above it, up to
+   the home folder, has a `.claude/settings.json`, `.claude/settings.local.json` or `.mcp.json`
+   (agent 0.1.49 looks before any key, whatever the question says; an older agent only leaves
+   every wording but the plain one to a person). That start waits, its output names what the
+   folder has (`folderTrustDeclares`: `settings`, `hooks`, `mcp`), and the run page says why.
+   Agent 0.1.49 also waits for the home folder and every folder above it, for a folder with a
+   `.claude` entry or an `.mcp.json` anywhere below it (in any letter case), for a folder another
+   user could change, and when its bounded look below cannot finish (`folderTrustWhy`: `home`,
+   `below`, `shared`, `unlooked`; [AUTOMATION.md](AUTOMATION.md) §5). It reads a question only
+   from the CLI's own screen, never from text the shell printed before the CLI came to the front. A
+   `cwd` with a template part that filled in empty is never answered for either
+   (`folderTrustHeld`). The CLI keeps a trusted folder for that host account for good, with every
+   folder that will ever be below it, so settings that run commands, added there later, load at
+   every later start, by a run or by a person, with no question. **To run real repositories
+   hands-free, a person trusts the folder that holds the work folders once on the host**: the CLI
+   then asks nothing below it, and the start has nothing to answer. That covers hooks too: a
+   repository cloned there later has its hooks run at the next start with no question. pdmux's own
+   answer is only for a new, empty kind of folder. The step's output says
+   `folderTrustAccepted: true` with the folder the agent judged, links resolved (`trustedFolder`), or `bypassWarningAccepted: true`,
+   the run page says it in a sentence, and one audit row records each (§9). Where the CLI asks
+   neither, nothing is shown and nothing is recorded. The host's agent must be 0.1.49 or newer: an
+   older one does not look at the folder, so the server sends it neither consent, its start waits
+   at the first question, and the run page says to update the agent or answer in the session.
+   ⚠ **Name the folder with a fixed path or values the author controls.** `cwd` is a template, and
+   trigger data (a webhook body, an issue's text) can fill it; the start then answers the question
+   for whatever folder it names, if that folder passes the rules above. A dry run starts the CLI
+   the same way and answers neither question; it says what a run would do (§5.6).
 4. **`agent.prompt`** gives the task.
 5. **`agent.wait`** with a `waiting` branch. In `planBypass` the CLI writes a plan and asks to
    approve it: the wait follows `waiting`, with the plan in `ask.text`.
@@ -1778,6 +1801,15 @@ webhook body that says `dryRun` is a body, not an option).
 - **No note of the folder.** A dry run's starts and prompts do not ask the host to note the folder,
   so a `session.check` rule on what the run changed (§3.9) answers `run-start-unknown` and takes the
   `no-record` branch; the run page says a dry run does not note the folder.
+- **A dry run never answers a coding CLI's start questions on a host.** An `agent.start` starts
+  the same CLI in the same folder, but it neither trusts the folder nor accepts the bypass warning:
+  both stay on the host for good. It asks the agent to judge them and press nothing
+  (`judgeStartQuestions`), and records what a run would do (`dryRunStart`: `would-answer`,
+  `would-wait` with why, or `could-not-tell` for an agent before 0.1.49, which is sent nothing to act on). So a dry run stops at the
+  first start in a folder or on a host where nobody answered them before, until a person answers in
+  the session or trusts a parent folder once on the host ([AUTOMATION.md](AUTOMATION.md) §5). The
+  CLI itself runs for real, so in a folder already trusted on that host account its project's start
+  hooks run in a dry run as in a run; only the start questions are never answered.
 - **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run, `host.exec`
   runs, reads are sent (`issue.find`, `issue.get`, `claim.check`, `GET` and `HEAD` requests, a Jira search even though it is a
   `POST`), and approvals ask a person and notify as usual. **A dry run protects the outside
@@ -2033,8 +2065,10 @@ the run, step, host, session and the names) and its end (`lease.grant.ended`: th
 session, the names, who had decided and whether the lease was released or expired); each bypass
 warning and each folder-trust question a start accepted (`workflow.run.bypass-warning-accepted`,
 `workflow.run.folder-trust-accepted`: the run, the version, the node, the host, the program, the
-permission mode and `consent: "allowBypass"`; never the screen, and never the folder, as no audit
-row records a working folder). A run a
+permission mode and `consent: "allowBypass"`, and for the folder `folder`, the folder the agent
+judged with every link resolved, with control and format characters shown as `�` and cut on a
+whole character after 512 UTF-16 units; none when the agent did not report it; never the screen).
+A dry run's start records no such row: it accepts nothing. A run a
 hand-over ended is `workflow.run.handed-over`. A dry run's start carries `dryRun: true`, and each
 write it held back is `workflow.not-sent` (the run, the step, the kind and an HTTP method), not
 `workflow.http`. A `lease can` check is not audited.

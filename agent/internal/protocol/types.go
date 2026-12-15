@@ -1069,6 +1069,18 @@ type AiProfileDialog struct {
 	Accept  string   `json:"accept"`
 	Cursor  string   `json:"cursor"`
 	Footer  string   `json:"footer"`
+	// Declares is what the folder-trust question says its folder declares, a
+	// pattern for each word of FolderTrustDeclares searched for in the dialog's
+	// text. It never accepts anything.
+	Declares *AiProfileDeclares `json:"declares,omitempty"`
+}
+
+// AiProfileDeclares holds one pattern for each word of FolderTrustDeclares;
+// an absent one is never reported.
+type AiProfileDeclares struct {
+	Settings *string `json:"settings,omitempty"`
+	Hooks    *string `json:"hooks,omitempty"`
+	Mcp      *string `json:"mcp,omitempty"`
 }
 
 // AiProfileRule maps a line of the screen to a state; the first match wins.
@@ -1218,6 +1230,11 @@ type AgentDispatch struct {
 	// NoteFolder, on a start, asks the agent to note the folder's state before it
 	// types the command line, for a later check's scope "run" rules.
 	NoteFolder bool `json:"noteFolder"`
+
+	// JudgeStartQuestions, on a start in a dry run, has the agent judge the
+	// folder-trust question and the bypass warning as a start with both
+	// consents would, report what it would do, and press nothing.
+	JudgeStartQuestions bool `json:"judgeStartQuestions"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why
@@ -1234,7 +1251,45 @@ type DispatchResult struct {
 	// FolderTrustAccepted says a start pressed accept on the CLI's folder-trust
 	// question, whatever came after it.
 	FolderTrustAccepted bool `json:"folderTrustAccepted"`
+	// FolderTrustDeclares is why a start did not answer the folder-trust
+	// question, words from FolderTrustDeclares: what the question named and what
+	// the agent found in the folder and its parents. Always beside
+	// FolderTrustAccepted false; empty otherwise.
+	FolderTrustDeclares []string `json:"folderTrustDeclares"`
+	// FolderTrustWhy says why a start left the folder-trust question to a
+	// person when FolderTrustDeclares does not: one of FolderTrustWhyHome,
+	// FolderTrustWhyBelow, FolderTrustWhyShared, FolderTrustWhyUnlooked.
+	FolderTrustWhy *string `json:"folderTrustWhy,omitempty"`
+	// FolderTrustFolder is the folder a start judged for the folder-trust
+	// question, every link resolved: the one it pressed accept for, or the one
+	// it left to a person. Empty when it cannot be resolved or reported.
+	FolderTrustFolder *string `json:"folderTrustFolder,omitempty"`
+	// BypassWarningWouldAccept, with JudgeStartQuestions, says the CLI showed
+	// its bypass warning and a start with the consent would have accepted it.
+	BypassWarningWouldAccept *bool `json:"bypassWarningWouldAccept,omitempty"`
 }
+
+// The words of DispatchResult.FolderTrustWhy (FOLDER_TRUST_WHY).
+const (
+	// FolderTrustWhyHome: the folder is the home folder or a folder above it.
+	FolderTrustWhyHome = "home"
+	// FolderTrustWhyBelow: what FolderTrustDeclares names is only in a folder
+	// below this one.
+	FolderTrustWhyBelow = "below"
+	// FolderTrustWhyShared: another user could change the folder or a folder
+	// below it: it is not the agent user's, or others, or a group other than
+	// that user's own primary group, may write in it.
+	FolderTrustWhyShared = "shared"
+	// FolderTrustWhyUnlooked: the look below the folder reached its bound,
+	// could not read a folder, or met a link to a folder.
+	FolderTrustWhyUnlooked = "unlooked"
+)
+
+// FolderTrustDeclares is the closed list of words a start's result may name in
+// DispatchResult.FolderTrustDeclares, in order: project settings the CLI
+// loads, hooks in them that run commands, and MCP servers
+// (FOLDER_TRUST_DECLARES).
+var FolderTrustDeclares = []string{"settings", "hooks", "mcp"}
 
 // LocalSession is the session a local request comes from, as the agent found it
 // from the calling process: a native session by SessionID, tmux by TmuxID.

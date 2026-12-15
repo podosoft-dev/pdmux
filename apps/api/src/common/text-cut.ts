@@ -48,6 +48,24 @@ export function cutText(text: string, max: number): { text: string; truncated: b
   return { text: clean.slice(0, end), truncated: true };
 }
 
+/**
+ * What would make a path read as something else on a screen or in a record: control characters, the line and
+ * paragraph separators, and every format character: the marks and overrides that reorder text (U+061C, U+200E,
+ * U+202A to U+202E, U+2066 to U+2069) and the ones that draw nothing (U+200B to U+200D, U+2060, U+FEFF), which
+ * would make two different folders read the same.
+ */
+const UNSAFE_IN_PATH = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * A host path as a record or a page shows it: each character `UNSAFE_IN_PATH` names as U+FFFD, well-formed, and
+ * cut with `cutText` to at most `max` UTF-16 units, with `…` after a cut. What it returns is for reading, never a
+ * path to use.
+ */
+export function shownPath(path: string, max: number): string {
+  const cut = cutText(wellFormed(path.replace(UNSAFE_IN_PATH, "\ufffd")), max);
+  return cut.truncated ? `${cut.text}…` : cut.text;
+}
+
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]|\u0000/g;
 
 /** `text` with every lone surrogate and every NUL (`jsonb` refuses both) replaced by U+FFFD. */

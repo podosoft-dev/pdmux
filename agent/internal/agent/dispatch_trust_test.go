@@ -16,8 +16,14 @@ import (
 // recordedTrust is the folder-trust question as Claude Code 2.1.346 drew it at
 // 100 columns, naming folder.
 func recordedTrust(t *testing.T, folder string) []string {
+	return recordedScreen(t, "cl-folder-trust", folder)
+}
+
+// recordedScreen is a recorded screen (activity/testdata/screens) with its
+// generic folder replaced by folder.
+func recordedScreen(t *testing.T, name, folder string) []string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "activity", "testdata", "screens", "cl-folder-trust.txt"))
+	data, err := os.ReadFile(filepath.Join("..", "activity", "testdata", "screens", name+".txt"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +76,9 @@ type dialogsCLI struct {
 	moved func([]string) []string
 	keyed bool
 	// deaf is how many arrow keys the CLI drops, as one starting slowly did.
-	deaf   int
+	deaf int
+	// drawn is set once the CLI was seen in front before its first draw.
+	drawn  bool
 	writes []string
 }
 
@@ -79,6 +87,10 @@ func (c *dialogsCLI) look(context.Context) (dispatchLook, error) {
 	defer c.mu.Unlock()
 	if !c.started || c.exited {
 		return at("shell", ""), nil
+	}
+	if !c.drawn {
+		c.drawn = true
+		return starting("claude"), nil
 	}
 	if c.at >= len(c.stages) {
 		return c.after, nil
@@ -372,4 +384,177 @@ func quoted(t *testing.T, text string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// trustQuestion is a recorded folder-trust question naming folder, as a stage.
+func trustQuestion(t *testing.T, name, folder string) *stage {
+	return newStage(recordedScreen(t, name, folder), "No, exit", "Yes, I trust this folder")
+}
+
+// place makes each path under root: a name ending in "/" a folder, any other an
+// empty file.
+func place(t *testing.T, root string, paths ...string) {
+	t.Helper()
+	for _, path := range paths {
+		full := filepath.Join(root, path)
+		if strings.HasSuffix(path, "/") {
+			if err := os.MkdirAll(full, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// startIn starts claude in bypass with both consents in folder, the CLI asking
+// stages, and returns the result and the keys pressed after the command line.
+func startIn(t *testing.T, folder string, stages ...*stage) (protocol.DispatchResult, []string) {
+	t.Helper()
+	cli := &dialogsCLI{stages: stages, after: at("idle", "claude")}
+	seen, err := quick().start(context.Background(), cli, "claude", "haiku", "", "bypass", folder, startConsent{bypassWarning: true, folderTrust: true})
+	return dispatchResult(protocol.AgentDispatch{CommandID: "c", Action: "start"}, seen, err), cli.keysAfterStart(t)
+}
+
+// wordings are the folder-trust questions Claude Code 2.1.346 asks about a folder
+// that declares something, and what each names (activity's trustWordings).
+var wordings = map[string][]string{
+	"cl-folder-trust-settings":       {"settings"},
+	"cl-folder-trust-plugin":         {"settings"},
+	"cl-folder-trust-local":          {"settings"},
+	"cl-folder-trust-hooks-settings": {"settings", "hooks"},
+	"cl-folder-trust-hooks":          {"settings", "hooks"},
+	"cl-folder-trust-two":            {"settings", "hooks"},
+	"cl-folder-trust-two-hooks":      {"settings", "hooks"},
+	"cl-folder-trust-mcp":            {"mcp"},
+	"cl-folder-trust-hooks-mcp":      {"settings", "hooks", "mcp"},
+	"cl-folder-trust-local-mcp":      {"settings", "hooks", "mcp"},
+}
+
+// ownHome gives the test a home folder of its own, where the walk up from a
+// project stops, and a maker of new project folders in it.
+func ownHome(t *testing.T) (string, func(*testing.T) string) {
+	home := physicalDir(t)
+	t.Setenv("HOME", home)
+	return home, func(t *testing.T) string {
+		t.Helper()
+		folder, err := os.MkdirTemp(home, "project-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return folder
+	}
+}
+
+func TestDispatchStartFolderTrustDeclared(t *testing.T) {
+	home, project := ownHome(t)
+
+	t.Run("[TC-PDAGENT-295] a question that names anything to load waits for a person, the plugin's settings too, and nothing is pressed", func(t *testing.T) {
+		folder := project(t)
+		for name, want := range wordings {
+			result, keys := startIn(t, folder, trustQuestion(t, name, folder), warningStage(t))
+			if result.Code != "START_WAITING" || len(keys) != 0 || result.FolderTrustAccepted || result.BypassWarningAccepted || !slices.Equal(result.FolderTrustDeclares, want) {
+				t.Errorf("%s: keys %q, result %+v", name, keys, result)
+			}
+		}
+		// The plain question in a folder that declares nothing is still answered.
+		result, keys := startIn(t, folder, trustQuestion(t, "cl-folder-trust", folder), warningStage(t))
+		if result.Code != "ok" || !result.FolderTrustAccepted || len(keys) != 4 || len(result.FolderTrustDeclares) != 0 {
+			t.Fatalf("the plain question: keys %q, result %+v", keys, result)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-296] before any key it looks in the folder and each folder above it, up to the home folder, whatever the screen says", func(t *testing.T) {
+		for _, c := range []struct {
+			name  string
+			files []string
+			want  []string
+		}{
+			{"settings in the folder", []string{"p/.claude/settings.json"}, []string{"settings"}},
+			{"local settings in the folder", []string{"p/.claude/settings.local.json"}, []string{"settings"}},
+			{"settings above it", []string{".claude/settings.local.json", "p/"}, []string{"settings"}},
+			{"servers in the folder", []string{"p/.mcp.json"}, []string{"mcp"}},
+			{"servers above it", []string{".mcp.json", "p/"}, []string{"mcp"}},
+			{"both", []string{"p/.claude/settings.json", ".mcp.json"}, []string{"settings", "mcp"}},
+		} {
+			above := project(t)
+			place(t, above, c.files...)
+			folder := filepath.Join(above, "p")
+			result, keys := startIn(t, folder, trustQuestion(t, "cl-folder-trust", folder), warningStage(t))
+			if result.Code != "START_WAITING" || len(keys) != 0 || result.FolderTrustAccepted || !slices.Equal(result.FolderTrustDeclares, c.want) {
+				t.Errorf("%s: keys %q, result %+v", c.name, keys, result)
+			}
+		}
+
+		// The home folder's own .claude is the account's settings: not the project's.
+		place(t, home, ".claude/settings.json", ".claude/settings.local.json")
+		folder := project(t)
+		if result, keys := startIn(t, folder, trustQuestion(t, "cl-folder-trust", folder)); result.Code != "ok" || !result.FolderTrustAccepted || len(keys) != 2 {
+			t.Fatalf("the account's settings: keys %q, result %+v", keys, result)
+		}
+		// A .mcp.json in the home folder is above every project in it.
+		place(t, home, ".mcp.json")
+		result, keys := startIn(t, folder, trustQuestion(t, "cl-folder-trust", folder))
+		if result.Code != "START_WAITING" || len(keys) != 0 || !slices.Equal(result.FolderTrustDeclares, []string{"mcp"}) {
+			t.Fatalf("servers in the home folder: keys %q, result %+v", keys, result)
+		}
+		if err := os.Remove(filepath.Join(home, ".mcp.json")); err != nil {
+			t.Fatal(err)
+		}
+
+		// Outside the home folder, up to the file system root: a .claude above counts there.
+		outside := physicalDir(t)
+		place(t, outside, ".claude/settings.json", "srv/p/")
+		folder = filepath.Join(outside, "srv", "p")
+		if result, keys := startIn(t, folder, trustQuestion(t, "cl-folder-trust", folder)); result.Code != "START_WAITING" || len(keys) != 0 || !slices.Equal(result.FolderTrustDeclares, []string{"settings"}) {
+			t.Fatalf("outside the home folder: keys %q, result %+v", keys, result)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-299] the result names what the question named and what the folder holds, beside accepted false, and the reason says it", func(t *testing.T) {
+		folder := project(t)
+		place(t, folder, ".mcp.json")
+		result, _ := startIn(t, folder, trustQuestion(t, "cl-folder-trust-hooks", folder))
+		if !slices.Equal(result.FolderTrustDeclares, []string{"settings", "hooks", "mcp"}) || result.FolderTrustAccepted ||
+			!strings.Contains(result.Message, "(a folder-trust question: the folder declares project settings, hooks that run commands and MCP servers, and a start answers it only for a folder that declares nothing)") {
+			t.Fatalf("%+v", result)
+		}
+		// No consent to answer it: the folder is not looked in, and nothing is said about it.
+		cli := &dialogsCLI{stages: []*stage{trustQuestion(t, "cl-folder-trust-hooks", folder)}, after: at("idle", "claude")}
+		seen, err := quick().start(context.Background(), cli, "claude", "", "", "bypass", folder, startConsent{bypassWarning: true})
+		codeIs(t, err, "START_WAITING")
+		got := dispatchResult(protocol.AgentDispatch{CommandID: "c", Action: "start"}, seen, err)
+		if data, _ := json.Marshal(got); got.FolderTrustAccepted || !strings.Contains(string(data), `"folderTrustDeclares":[]`) || strings.Contains(got.Message, "declares") {
+			t.Fatalf("without the consent: %s", data)
+		}
+		// Accepted, so it declared nothing.
+		plain := project(t)
+		if result, _ := startIn(t, plain, trustQuestion(t, "cl-folder-trust", plain)); !result.FolderTrustAccepted || len(result.FolderTrustDeclares) != 0 {
+			t.Fatalf("accepted: %+v", result)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-300] a wording no CLI has drawn yet waits, and says what the folder holds", func(t *testing.T) {
+		newer := func(folder string) *stage {
+			lines := recordedScreen(t, "cl-folder-trust", folder)
+			for i, line := range lines {
+				lines[i] = strings.Replace(line, " Security guide", " Trusting this folder loads .claude/agents. Security guide", 1)
+			}
+			return newStage(lines, "No, exit", "Yes, I trust this folder")
+		}
+		folder := project(t)
+		place(t, folder, ".claude/settings.json")
+		if result, keys := startIn(t, folder, newer(folder)); result.Code != "START_WAITING" || len(keys) != 0 || !slices.Equal(result.FolderTrustDeclares, []string{"settings"}) {
+			t.Fatalf("with settings: keys %q, result %+v", keys, result)
+		}
+		empty := project(t)
+		if result, keys := startIn(t, empty, newer(empty)); result.Code != "START_WAITING" || len(keys) != 0 || result.FolderTrustAccepted || len(result.FolderTrustDeclares) != 0 {
+			t.Fatalf("with nothing: keys %q, result %+v", keys, result)
+		}
+	})
 }

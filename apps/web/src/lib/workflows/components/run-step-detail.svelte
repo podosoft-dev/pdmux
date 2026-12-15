@@ -13,7 +13,7 @@
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import { checkLines, nodeTitle, typeLabel } from "../node-form";
-  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, stepElapsedMs, stepShownStatus, type RunSession } from "../run-model";
+  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepElapsedMs, stepShownStatus, type FolderSentence, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
@@ -47,6 +47,8 @@
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
   const claimed = $derived(step ? claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage) : []);
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
+  /** A start that left the folder-trust question to a person says why, and what a person can do, in the reader's words. */
+  const refused = $derived(startWaitingText(step?.output ?? null, copy.runView));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
   /** Said as a sentence above (`acceptedText`), not as a row. */
@@ -92,6 +94,9 @@
   const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
 </script>
 
+<!-- A host folder inside a sentence: its direction isolated, so a path in another script cannot reorder the words around it. -->
+{#snippet withFolder(sentence: FolderSentence)}{sentence.before}{#if sentence.folder !== null}<bdi dir="ltr" class="font-mono" data-testid="workflow-step-folder">{sentence.folder}</bdi>{/if}{sentence.after}{/snippet}
+
 <section class="grid min-w-0 gap-2" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
   {#if !step && !node}
     <p class="text-muted-foreground text-sm">{copy.runView.stepHint}</p>
@@ -117,13 +122,14 @@
         {#if granted}<p class="break-words" data-testid="workflow-step-granted">{grantedText(granted, copy.approval)}</p>{/if}
         {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}
         {#if timed?.timedOut}<p class="break-words" data-testid="workflow-step-timed-out">{timed.timedOut}</p>{/if}
-        {#each accepted as sentence (sentence)}<p class="break-words" data-testid="workflow-step-accepted">{sentence}</p>{/each}
-        <!-- `wrap-anywhere`, not `break-words`: an issue key is one long word, and only this lets the grid narrow below it. -->
+        <!-- `wrap-anywhere`, not `break-words`: an issue key or a trusted folder is one long word, and only this lets the grid narrow below it. -->
+        {#each accepted as sentence, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-accepted">{@render withFolder(sentence)}</p>{/each}
         {#each claimed as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-claim">{line}</p>{/each}
       </div>
       {#if step.message || step.code}
-        <p class={["text-ui break-words", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
-          {failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}
+        <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->
+        <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
+          {#if refused}{@render withFolder(refused)}{:else}{failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
         </p>
       {/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}

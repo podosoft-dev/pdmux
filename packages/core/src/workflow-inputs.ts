@@ -32,6 +32,8 @@ export interface RenderedField {
 	field: string;
 	/** The text as a step would send it; a request's body is its JSON text. With a problem, the text as far as it can be filled. */
 	value: string;
+	/** As a step fills it (`first`): how many filled-in parts came out empty or blank (`renderTemplate`), so a folder with an empty part is told apart. */
+	emptyParts?: number;
 }
 
 export interface RenderedNode {
@@ -140,7 +142,7 @@ export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'>, co
 		const missing = missingIsEmpty(node, name) ? 'empty' : 'error';
 		if (options.first) {
 			const rendered = renderTemplate(template, ctx, { missing, ...(encode ? { encode } : {}) });
-			if (rendered.ok) fields.push({ field, value: rendered.value });
+			if (rendered.ok) fields.push({ field, value: rendered.value, emptyParts: rendered.emptyParts });
 			else problems.push({ field, expression: `{{ ${rendered.path} }}`, code: rendered.code, message: rendered.message });
 			return;
 		}

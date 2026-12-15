@@ -160,7 +160,7 @@ describe('[TC-PDFLOW-182] an outcome pattern cannot burn time', () => {
 describe('[TC-PDFLOW-183] only the task names its result file', () => {
 	it('lets its prompt and reminder name task.resultPath, and fills it in', () => {
 		expect(codes(flow(lineTask({ nudge: 'Now write {{ task.resultPath }}' })))).toEqual([]);
-		expect(renderTemplate('Write {{ task.resultPath }}', { inputs: {}, trigger: {}, nodes: {}, task: { resultPath: 'a/b.txt' } })).toEqual({ ok: true, value: 'Write a/b.txt' });
+		expect(renderTemplate('Write {{ task.resultPath }}', { inputs: {}, trigger: {}, nodes: {}, task: { resultPath: 'a/b.txt' } })).toEqual({ ok: true, value: 'Write a/b.txt', emptyParts: 0 });
 	});
 
 	it('refuses it anywhere else, and in a task that reads no result', () => {

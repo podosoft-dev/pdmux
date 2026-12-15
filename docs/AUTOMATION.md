@@ -89,7 +89,7 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   organization's profiles to its connected agents at once, and keeps a built-in's screen rules
   when a definition with that id leaves the patterns empty; deleting that definition restores
   the built-in. The built-in's `bypassWarning` and `folderTrust` (the dialogs the agent may
-  accept, §5) are kept the same way. A definition with its own screen patterns has neither, so
+  accept, §5, with `folderTrust.declares`, which only names what a question declares) are kept the same way. A definition with its own screen patterns has neither, so
   both are left for a person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
 - **An empty model, effort or permission sends no flag.** The CLI then runs on its own default
@@ -534,7 +534,7 @@ who started the CLI:
   not move, a person's typing, a second question after the warning. The dispatch result carries
   `bypassWarningAccepted`: true when the agent pressed accept, even if a second question then
   stopped the start. The step's record and the audit say so ([WORKFLOWS.md](WORKFLOWS.md) §9).
-  An older agent ignores the field and answers `START_WAITING` at the warning, as before.
+  The server sends this consent only to an agent from 0.1.49, as it does the folder's (below).
 
 The first start in a folder the CLI has never worked in asks a question of its own, in every mode
 and before the warning when both show (measured 2026-12-14 on 2.1.346: 0.1 to 0.5 seconds after the
@@ -553,31 +553,147 @@ command line, the same question in `default`, `bypass` and `planBypass`):
  enter to confirm · esc to cancel
 ```
 
-Claude Code writes the folder as an absolute path with every link resolved, and keeps the answer
-in its own settings file in the home folder (`~/.claude.json`, `projects["<folder>"].hasTrustDialogAccepted`).
-A folder inside one it already trusts is not asked about. A folder whose project settings declare
-hooks gets a longer question (`⚠ This folder configures hooks that can run commands without asking`,
-and that trusting it runs them). That one is never answered for you: it would also consent to the
-hooks. Again it depends on who started the CLI:
+Claude Code writes the folder as an absolute path with every link resolved. A folder with its own
+settings gets one more sentence before `Security guide`, saying what trusting it loads, and a
+folder whose settings declare hooks also gets a warning naming the files that declare them:
+
+```
+ ⚠ This folder configures hooks that can run commands without asking, declared in
+ .claude/settings.local.json
+
+ Trusting this folder loads .claude/settings.local.json (runs commands).
+```
+
+A `.mcp.json` in the folder or above it adds `.mcp.json here or above (MCP servers)`. Trusting a
+folder loads everything it declares: hooks run, and settings can enable a plugin whose own hooks
+and MCP servers start with it. A settings file that only enables a plugin gets the plain
+`Trusting this folder loads .claude/settings.json.`, so the wording does not say what will run.
+
+**pdmux answers the question only where it names nothing to load.** The profile's `folderTrust.text`
+is the plain question above and nothing else; it is the key every agent reads, an older one
+included, so no agent accepts a wording that names anything. The profile's `folderTrust.declares`
+(one pattern for each of `settings`, `hooks` and `mcp`, searched for in the question; an agent
+before 0.1.49 ignores it) only says what a wording named. The wording is not relied on either: a
+newer CLI may say it differently. Before any key, the agent looks in the folder and in each folder
+above it, up to the home folder or the file system root, for `.claude/settings.json`,
+`.claude/settings.local.json` and `.mcp.json`. It only checks that a name is there (`lstat`) and
+never opens or reads a file. The home folder's own `.claude` is the account's settings and is not
+counted there; a `.mcp.json` in the home folder is. If any is there, or the question names
+anything, the start waits for a person, whatever the screen said.
+
+**The CLI keeps the answer for good.** Claude Code stores it for the host account in its own
+settings file in the home folder (`~/.claude.json`, `projects["<folder>"].hasTrustDialogAccepted`)
+and never asks about that folder, or any folder inside it, again. Measured on 2.1.346
+(2026-12-14): after a person trusted a folder by hand, a new folder inside it started with no
+question, and a `SessionStart` hook in that new folder's `.claude/settings.json` ran; a
+`.mcp.json` there brought only the CLI's separate question about the project's MCP servers
+(`New MCP server found in this project`), which no start answers. So settings that run commands,
+added later to a trusted folder or to a new folder inside one, load at every later start, by a
+run or by a person, with no question. **Trust lasts for good on that host account and covers
+every folder that will ever be below the trusted one.** So the practical way to run real
+repositories hands-free is that a person trusts the folder that holds the work folders once on
+the host, after reading what is in it: the CLI then asks nothing below it, and pdmux has nothing
+to answer. That covers hooks too: a repository cloned there later has its hooks run at the next
+start with no question. pdmux's own answer is only for a new, empty kind of folder. Again it depends on who
+started the CLI:
 
 - **A route above, an MCP tool, a person, or a workflow in a mode that asks** (`default`,
   `acceptEdits`, `plan`). `start` answers `START_WAITING`; a person answers the question once,
   in the terminal, for each new folder.
 - **A workflow whose owner allowed bypass, in `bypass` or `planBypass`.** Its `agent.start` also
-  sends `acceptFolderTrust`, and an agent from 0.1.48 accepts the question with the same care as
-  the warning (the profile's `folderTrust` matched whole, the option found by its text
+  sends `acceptFolderTrust`, and an agent from 0.1.48 accepts the plain question with the same care
+  as the warning (the profile's `folderTrust` matched whole, the option found by its text
   `Yes, I trust this folder`, the screen read again before Enter), and one more condition: the
   folder the question names must be the step's `cwd`, with `~` expanded to the agent's home
   folder and every link resolved. Both reads compare it. A step with no `cwd`, a `cwd` that cannot
   be resolved, or a question about any other folder (a parent, a folder inside it, a path that
   wrapped onto a second row) gets no key and answers `START_WAITING`. A key the CLI drops is
   pressed again, at most three times, for either dialog: once, in a workflow on a loaded host,
-  Claude Code dropped the first Down it was sent. The result carries
-  `folderTrustAccepted`, the step's record and the audit say so, and when both dialogs show
-  the agent answers them in the order they come.
+  Claude Code dropped the first Down it was sent. A question is read only from the CLI's own
+  screen. Before any key, and at every read after, the program in front of the session must be
+  the CLI this start ran from the session's shell (for tmux the pane's foreground process, for
+  the native engine a child of the shell it started), or the start presses nothing and waits.
+  Rows that were on the screen when the CLI came to the front are never read as its question,
+  and a question already there at that moment is left to a person: a shell profile that prints
+  a file holding the question cannot be told from the CLI asking it. The result carries
+  `folderTrustAccepted`, and when both dialogs show the agent answers them in the order they
+  come. The step's record (`trustedFolder`), the run page and the audit row
+  `workflow.run.folder-trust-accepted` (`folder`) name the folder the agent judged, with every
+  link resolved, as its result reports it (`folderTrustFolder`), never the step's `cwd` text: with
+  a `cwd` that is a link, the CLI trusts the folder behind it. A result without the field (an
+  agent before 0.1.49) names no folder. Control characters, separators and format characters
+  (direction marks, U+061C, zero-width characters) show as `�`, the folder is cut on a whole
+  character after 512 UTF-16 units, and the run page draws it apart from the words around it with
+  its direction isolated.
+- **The same workflow, in a folder that declares something.** An agent from 0.1.49 presses
+  nothing and answers `START_WAITING` with `folderTrustDeclares` (`settings`, `hooks`, `mcp`: what
+  the question named and what the agent found) and the reason in its message (`a folder-trust
+  question: the folder declares project settings and MCP servers, and a start answers it only
+  for a folder that declares nothing`). The run page says it in the reader's language; an older
+  server shows the agent's message. Only those fixed words leave the host, never the screen's
+  text.
+- **The same workflow, where trusting the folder would trust more than a new folder.** An agent
+  from 0.1.49 also presses nothing, and says why in `folderTrustWhy` beside the folder:
+  - `home`: the folder is the home folder, a folder above it, or `/`. The CLI words that question
+    with a sentence of its own (`This is your home folder, so Yes lasts for this session only`,
+    Claude Code 2.1.346), which no pattern relies on: the rule is the folder, not the words.
+  - `below`, with the declares words: a folder below it holds a `.claude` entry (`settings`) or an
+    `.mcp.json` (`mcp`). Trusting the folder would trust them at a later start there. The agent
+    looks below the folder breadth first, by name only, opening nothing but folders, dot folders
+    included. It compares the two names in any letter case on every host: a case-insensitive
+    file system (the default on macOS) loads `.Claude/settings.json` as the CLI's own.
+  - `shared`: another user could change the folder or a folder below it, and what they put there
+    would load at a later start with no question. The agent waits when the folder (links
+    resolved) or any folder the look below visits belongs to another user, can be written by
+    every user (`/tmp`, `/dev/shm`), or can be written by a group other than the agent user's own
+    primary group. A person's own folders that only their own group may write (a clone made with
+    umask 002) are answered. It reads the owner and the mode bits, not access control lists, so a
+    folder an ACL opens to another user is not seen. On Windows it cannot read this, so a start
+    there always waits.
+  - `unlooked`: that look could not finish. It stops at 2,000 entries or 250 ms, at a folder it
+    cannot read or whose owner it cannot read, and at a link to a folder, which it does not follow. Nothing is skipped, `.git`
+    included, so a real checkout reaches the bound and waits: trust its parent once instead.
+    Measured 2026-12-14 on a host with load 17 on 8 cores: the CLI took 0.86 to 1.15 s to draw its
+    question, and 2,000 entries took 3 to 10 ms with the folders cached and 300 to 490 ms without.
 
-The server keeps `acceptBypassWarning` and `acceptFolderTrust` only on a workflow's `start` in one
-of those two modes. It drops both from every other request, whatever the caller sent.
+  The run page says why, and what a person can do: answer it in the session, or trust a parent
+  folder once on the host. A word the server does not know is kept as `other` and shown with no
+  cause; the word itself is never shown.
+- **The same workflow, when a part of its folder filled in empty.**
+  `~/work/{{ nodes.name.output.stdout }}` after a command that printed nothing names `~/work/`,
+  and trusting that would trust every folder below it. The engine then sends only the warning's
+  consent: the start still happens and waits at the question, and its record says
+  `folderTrustHeld: true`. A part that fills in blank (only spaces) counts as empty. An input
+  left empty is not in the run at all, so a folder that names it fails the step as
+  `TEMPLATE_MISSING` and nothing starts.
+
+A dry run's `agent.start` takes the session and starts the same CLI in the same folder
+([WORKFLOWS.md](WORKFLOWS.md) §5.6), and **answers neither question**: both answers stay on the
+host for good, outside the run. It sends `judgeStartQuestions` in place of both consents; an agent
+from 0.1.49 judges them as a run's start would and presses nothing. The step waits at the first
+question with `dryRunStart`: `would-answer` (with the folder, or for the warning), `would-wait`
+(with why), or `could-not-tell` (an agent before 0.1.49 is sent nothing to act on, below). No
+audit row says anything was accepted. The screen is left for a person, and the run page says the
+dry run stops there until a person answers in the session or trusts a parent folder once on the
+host. The folder of a start should be a fixed path, or come from values the workflow's author
+controls. Trigger data (a webhook body, an issue's text) can fill the template, and a run's start
+then trusts whatever folder it names, if that folder passes the rules above.
+
+The server keeps `acceptBypassWarning`, `acceptFolderTrust` and `judgeStartQuestions` only on a
+workflow's `start` in one of those two modes. It drops them from every other request, whatever
+the caller sent, and sends `judgeStartQuestions` in place of the other two.
+
+**It sends none of the three to an agent before 0.1.49.** An older agent does not look at the
+folder (not above it, not below it, not whether it is the home folder) and would trust a parent of
+every work folder; it ignores `judgeStartQuestions` and would press in a dry run. The server reads
+the version the host reports when it sends the start, compares it as release numbers (`0.1.100` is
+newer than `0.1.49`), and counts a version it cannot read as older. Such a start still happens and
+waits at the CLI's first question, the bypass warning included; its record says
+`startConsentFloor: "0.1.49"`, and the run page says that the host's agent is older than that
+release and cannot check the folder: update the agent, or a person answers in the session. A dry
+run's start there says the same, and that it stops for a person. An agent built from the main line
+before these checks were complete also reports 0.1.49 and would be sent the consents; such builds
+were only ever made for testing, and none may be shipped.
 
 The host list (`GET /hosts`) carries `automation: { enabled, lease, pending }` on each session a
 person has allowed.

@@ -1,0 +1,21 @@
+# cursor 0 0 Claude Code 2.1.346, 100 columns, the folder-trust question when the CLI starts in the home folder, default mode, 2026-12-14 (a fake home); the CLI adds its own sentence about the home folder to the plain question (cl-folder-trust); the folder is generic, the cursor was not recorded
+user@host:~$ claude --model haiku
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /home/user
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team). If not, take a moment to review what's in
+ this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here. This is your home folder, so Yes
+ lasts for this session only.
+
+ Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

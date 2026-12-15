@@ -1,0 +1,21 @@
+# cursor 0 0 Claude Code 2.1.346, 100 columns, the folder-trust question at its first start in a folder with a .mcp.json naming one server, 2026-12-14; the folder and the shell rows above it are generic, the cursor was not recorded
+user@host:~/work/issue-42$ claude --model haiku
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /home/user/work/issue-42
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team). If not, take a moment to review what's in
+ this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ Trusting this folder loads .mcp.json here or above (MCP servers).
+ Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

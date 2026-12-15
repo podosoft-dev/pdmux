@@ -14,6 +14,7 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
+import { knownWhy } from "../automation/session-dispatch.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import { ClaimsService, type ClaimSessionRef } from "../claims/claims.service";
 import { WorkClaim } from "../claims/work-claim.entity";
@@ -144,6 +145,13 @@ class FakeDispatch {
       activity: null,
       code: null,
       message: null,
+      // As a stored row: these columns read null or false until an agent's result fills them.
+      bypassWarningAccepted: false,
+      folderTrustAccepted: false,
+      folderTrustDeclares: null,
+      folderTrustFolder: null,
+      folderTrustWhy: null,
+      bypassWarningWouldAccept: false,
     } as unknown as SessionDispatch;
     this.rows.set(id, row);
     return row;
@@ -946,19 +954,19 @@ describe("[TC-PDFLOW-152] an accepted folder-trust question is on the step's rec
   );
   const rows = (h: Harness): string[] => h.audits.map((entry) => entry.action).filter((action) => action.endsWith("-accepted"));
 
-  it("[TC-PDFLOW-152] records it alone, and with the warning as two audit rows, folder first, neither naming the folder", async () => {
+  it("[TC-PDFLOW-152] records it alone, and with the warning as two audit rows, folder first, the first naming the folder", async () => {
     const h = await current();
     const { workflowId, runId } = await started(h, flow());
-    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true });
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, folderTrustFolder: "/home/u/work/issue-42" });
     const output = (await h.steps(runId)).get("launch")?.output ?? {};
-    expect(output).toMatchObject({ state: "idle", folderTrustAccepted: true });
+    expect(output).toMatchObject({ state: "idle", folderTrustAccepted: true, trustedFolder: "/home/u/work/issue-42" });
     expect(output).not.toHaveProperty("bypassWarningAccepted");
     expect(h.audits.filter((entry) => entry.action === "workflow.run.folder-trust-accepted")).toEqual([
       expect.objectContaining({
         actorId: OWNER.id,
         targetType: "workflow",
         targetId: workflowId,
-        metadata: { runId, version: 1, nodeId: "launch", hostId: HOST, program: "claude", permissionMode: "planBypass", consent: "allowBypass" },
+        metadata: { runId, version: 1, nodeId: "launch", hostId: HOST, program: "claude", permissionMode: "planBypass", consent: "allowBypass", folder: "/home/u/work/issue-42" },
       }),
     ]);
 
@@ -967,6 +975,7 @@ describe("[TC-PDFLOW-152] an accepted folder-trust question is on the step's rec
     await both.finish(both.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, bypassWarningAccepted: true });
     expect((await both.steps(second.runId)).get("launch")?.output).toMatchObject({ folderTrustAccepted: true, bypassWarningAccepted: true });
     expect(rows(both)).toEqual(["workflow.run.folder-trust-accepted", "workflow.run.bypass-warning-accepted"]);
+    expect(both.audits.find((entry) => entry.action === "workflow.run.bypass-warning-accepted")?.metadata).not.toHaveProperty("folder");
   });
 
   it("[TC-PDFLOW-152] records it when a question after it stopped the start, or the CLI quit after it, and not when it was never asked", async () => {
@@ -987,6 +996,229 @@ describe("[TC-PDFLOW-152] an accepted folder-trust question is on the step's rec
     await trusted.finish(trusted.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: false });
     expect((await trusted.steps(third.runId)).get("launch")?.output).not.toHaveProperty("folderTrustAccepted");
     expect(rows(trusted)).toEqual([]);
+  });
+});
+
+describe("[TC-PDFLOW-411] why a start left the folder-trust question to a person is on the step's record, with no audit row", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/work/issue-42" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+
+  it("[TC-PDFLOW-411] names the words beside a waiting start, and an accepted one has none", async () => {
+    for (const words of [["settings"], ["settings", "hooks", "mcp"], ["mcp"]]) {
+      const h = await current();
+      const { runId } = await started(h, flow());
+      await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", {
+        code: "START_WAITING",
+        message: "claude started and is asking something first (a folder-trust question: the folder declares MCP servers, and a start answers it only for a folder that declares nothing)",
+        folderTrustDeclares: words,
+      });
+      const step = (await h.steps(runId)).get("launch");
+      expect(step).toMatchObject({ status: "needs-attention", code: "START_WAITING", output: { folderTrustDeclares: words } });
+      expect(step?.output).not.toHaveProperty("folderTrustAccepted");
+      expect(step?.output).not.toHaveProperty("trustedFolder");
+      expect(h.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+    }
+    const plain = await current();
+    const { runId } = await started(plain, flow());
+    await plain.finish(plain.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, folderTrustDeclares: null });
+    expect((await plain.steps(runId)).get("launch")?.output).not.toHaveProperty("folderTrustDeclares");
+  });
+});
+
+describe("[TC-PDFLOW-477] an accepted folder-trust question names the folder, cleaned and cut, in its audit row and on the step's record", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/work/issue-42" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+  /** The folder the record and the audit row say for a dispatch whose agent reported `folder`. */
+  const said = async (folder: string | undefined): Promise<{ output: unknown; audit: unknown }> => {
+    const h = await current();
+    const { runId } = await started(h, flow());
+    const row = h.dispatch.rows.get(h.dispatch.submits[0]?.id ?? "");
+    await h.finish(row?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, folderTrustFolder: folder ?? null });
+    const output = (await h.steps(runId)).get("launch")?.output as Record<string, unknown> | undefined;
+    const audit = h.audits.find((entry) => entry.action === "workflow.run.folder-trust-accepted")?.metadata as Record<string, unknown> | undefined;
+    return { output: output?.trustedFolder, audit: audit?.folder };
+  };
+
+  it("[TC-PDFLOW-477] shows each control character, separator and direction mark as U+FFFD", async () => {
+    const shown = "~/work/a\ufffdb\ufffdc\ufffdd\ufffde";
+    expect(await said("~/work/a\u0007b\u202ec\u2028d\u2066e")).toEqual({ output: shown, audit: shown });
+    expect(await said("/srv/mes données 😀")).toEqual({ output: "/srv/mes données 😀", audit: "/srv/mes données 😀" });
+  });
+
+  it("[TC-PDFLOW-477] cuts a long folder on a whole character, an emoji at the cut included, and says it was cut", async () => {
+    const long = `/${"a".repeat(510)}😀${"b".repeat(400)}`;
+    // The shared cut counts characters (code points), so the emoji that ends the 512th character is kept whole.
+    const cut = `/${"a".repeat(510)}😀…`;
+    expect(await said(long)).toEqual({ output: cut, audit: cut });
+    const lone = await said(`/${"a".repeat(511)}😀`);
+    expect(lone).toEqual({ output: `/${"a".repeat(511)}…`, audit: `/${"a".repeat(511)}…` });
+  });
+
+  it("[TC-PDFLOW-477] names none when the agent did not report one, and never the step's folder in its place", async () => {
+    expect(await said(undefined)).toEqual({ output: undefined, audit: undefined });
+  });
+});
+
+describe("[TC-PDFLOW-531] a start's record and audit row name the folder its agent judged, links resolved, and never the step's", () => {
+  const flow = (cwd: string): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+
+  it("[TC-PDFLOW-531] the step named a link; the record, the audit row and the page say the folder behind it", async () => {
+    const h = await current();
+    const { runId } = await started(h, flow("~/link-to-work"));
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, folderTrustFolder: "/srv/work/issue-42" });
+    expect((await h.steps(runId)).get("launch")?.output).toMatchObject({ trustedFolder: "/srv/work/issue-42" });
+    expect(h.audits.find((entry) => entry.action === "workflow.run.folder-trust-accepted")?.metadata).toMatchObject({ folder: "/srv/work/issue-42" });
+  });
+
+  it("[TC-PDFLOW-531] a start that waits names the folder and why, a why it does not know as other, and no audit row", async () => {
+    for (const [result, said] of [
+      [{ folderTrustFolder: "/home/u", folderTrustWhy: "home" }, { folderTrustFolder: "/home/u", folderTrustWhy: "home" }],
+      [{ folderTrustFolder: "/w", folderTrustWhy: "below", folderTrustDeclares: ["settings", "mcp"] }, { folderTrustFolder: "/w", folderTrustWhy: "below", folderTrustDeclares: ["settings", "mcp"] }],
+      [{ folderTrustFolder: "/w", folderTrustWhy: "other" }, { folderTrustFolder: "/w", folderTrustWhy: "other" }],
+    ] as Array<[Json, Json]>) {
+      const h = await current();
+      const { runId } = await started(h, flow("~/work/issue-42"));
+      await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first", ...result });
+      const output = (await h.steps(runId)).get("launch")?.output ?? {};
+      expect(output).toMatchObject(said);
+      expect(output).not.toHaveProperty("trustedFolder");
+      expect(output).not.toHaveProperty("dryRunStart");
+      expect(h.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+    }
+  });
+
+  it("[TC-PDFLOW-591] a start that waits because another user can change the folder says shared, as the service keeps the agent's word", async () => {
+    const h = await current();
+    const { runId } = await started(h, flow("~/work/issue-42"));
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first", folderTrustFolder: "/srv/work/issue-42", folderTrustWhy: knownWhy("shared") });
+    const output = (await h.steps(runId)).get("launch")?.output ?? {};
+    expect(output).toMatchObject({ folderTrustFolder: "/srv/work/issue-42", folderTrustWhy: "shared" });
+    expect(output).not.toHaveProperty("trustedFolder");
+    expect(h.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+  });
+});
+
+describe("[TC-PDFLOW-532] a start whose folder has a part that filled in empty does not consent to trusting it", () => {
+  const flow = (cwd: string): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true, inputs: [{ key: "issue", label: "Issue", type: "string", default: "" }, { key: "space", label: "Space", type: "string", default: " " }] },
+  );
+
+  // A command before the start that printed nothing: `~/work/{{ nodes.name.output.stdout }}` is `~/work/`.
+  const fromCommand = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "name", type: "host.exec", config: { command: "branch-name" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/work/{{ nodes.name.output.stdout }}" } },
+    ],
+    [["start", "pick"], ["pick", "name"], ["name", "launch"]],
+    { allowBypass: true },
+  );
+  const held = async (h: Harness, runId: string, cwd: string): Promise<void> => {
+    const request = h.dispatch.submits[0]?.request;
+    expect(request).toMatchObject({ cwd, acceptBypassWarning: true, folderTrustHeld: true });
+    expect(request).not.toHaveProperty("acceptFolderTrust");
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first" });
+    expect((await h.steps(runId)).get("launch")?.output).toMatchObject({ folderTrustHeld: true });
+  };
+
+  it("[TC-PDFLOW-532] still starts, with the warning's consent only, and its record says the folder was held", async () => {
+    for (const [cwd, inputs, sent] of [
+      ["~/work/{{ inputs.issue }}", { issue: " " }, "~/work/ "],
+      ["~/work/{{ inputs.space }}", {}, "~/work/ "],
+      ["~/work/{{ inputs.issue }}/x", { issue: "  " }, "~/work/  /x"],
+    ] as Array<[string, Json, string]>) {
+      const h = await current();
+      const { runId } = await started(h, flow(cwd), inputs);
+      await held(h, runId, sent);
+    }
+    const h = await current();
+    const { runId } = await started(h, fromCommand());
+    await h.answer(0, { exitCode: 0, stdout: "" });
+    await held(h, runId, "~/work/");
+    // Filled in: both consents, and no note.
+    const filled = await current();
+    await started(filled, flow("~/work/{{ inputs.issue }}"), { issue: "42" });
+    expect(filled.dispatch.submits[0]?.request).toMatchObject({ cwd: "~/work/42", acceptBypassWarning: true, acceptFolderTrust: true });
+    expect(filled.dispatch.submits[0]?.request).not.toHaveProperty("folderTrustHeld");
+  });
+
+  it("[TC-PDFLOW-532] an input left empty is not in the run, so a folder naming it starts nothing", async () => {
+    const h = await current();
+    const { runId } = await started(h, flow("~/work/{{ inputs.issue }}"), { issue: "" });
+    expect(h.dispatch.submits).toEqual([]);
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "failed", code: "TEMPLATE_MISSING" });
+  });
+});
+
+describe("[TC-PDFLOW-571] a start whose agent was too old to be sent its consents says which release it needs", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/work/issue-42" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+
+  it("[TC-PDFLOW-571] a run's and a dry run's start that waited name the release; one sent its consents names none", async () => {
+    for (const [dry, withheld] of [[false, true], [true, true], [false, false], [true, false]] as Array<[boolean, boolean]>) {
+      const h = await current();
+      const { runId } = dry ? await startedDry(h, flow()) : await started(h, flow());
+      const id = h.dispatch.submits[0]?.id ?? "";
+      const row = h.dispatch.rows.get(id);
+      // As the service records it when it sends the start (SessionDispatchService.consentWithheld).
+      if (row && withheld) row.request = { ...row.request, startConsentWithheld: true };
+      await h.finish(id, "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first" });
+      const output = (await h.steps(runId)).get("launch")?.output ?? {};
+      if (withheld) expect([dry, output]).toMatchObject([dry, { startConsentFloor: "0.1.49" }]);
+      else expect(output).not.toHaveProperty("startConsentFloor");
+      if (dry) expect(output).toMatchObject({ dryRunStart: "could-not-tell" });
+      expect(h.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+    }
+  });
+});
+
+describe("[TC-PDFLOW-534] a folder shown on a record has every format character cleaned", () => {
+  it("[TC-PDFLOW-534] U+061C, the zero-width ones and every other format character read as U+FFFD", async () => {
+    const h = await current();
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/w" } },
+      ],
+      [["start", "pick"], ["pick", "launch"]],
+      { allowBypass: true },
+    );
+    const { runId } = await started(h, raw);
+    const folder = "/w/a\u061cb\u200bc\u200dd\u2060e\ufeff\u00adf\u{e0041}g\u200eh";
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen" }, folderTrustAccepted: true, folderTrustFolder: folder });
+    const shown = "/w/a\ufffdb\ufffdc\ufffdd\ufffde\ufffd\ufffdf\ufffdg\ufffdh";
+    expect((await h.steps(runId)).get("launch")?.output).toMatchObject({ trustedFolder: shown });
+    expect(h.audits.find((entry) => entry.action === "workflow.run.folder-trust-accepted")?.metadata).toMatchObject({ folder: shown });
   });
 });
 
@@ -4662,6 +4894,132 @@ describe("a dry run keeps its own pattern budget", () => {
 });
 
 const notSentAudits = (h: Harness): unknown[] => h.audits.filter((entry) => entry.action === "workflow.not-sent").map((entry) => entry.metadata);
+
+describe("[TC-PDFLOW-478] a dry run's agent.start answers none of the CLI's start questions", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/work/issue-42" } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true },
+  );
+
+  it("[TC-PDFLOW-478] starts the same CLI in the same folder, asks the agent to judge in place of both consents, and audits nothing as accepted", async () => {
+    const real = await current();
+    await started(real, flow());
+    const dry = await current();
+    const { runId } = await startedDry(dry, flow());
+    expect((await dry.run(runId)).dryRun).toBe(true);
+    const request = dry.dispatch.submits[0]?.request;
+    const { acceptFolderTrust: _trust, acceptBypassWarning: _warning, ...same } = real.dispatch.submits[0]?.request ?? {};
+    expect(request).toEqual({ ...same, judgeStartQuestions: true });
+    expect(request).not.toHaveProperty("acceptFolderTrust");
+    expect(request).not.toHaveProperty("acceptBypassWarning");
+    await dry.finish(dry.dispatch.submits[0]?.id ?? "", "needs-attention", {
+      code: "START_WAITING",
+      message: "claude started and is asking something first (a folder-trust question: a start with the consent would answer it; this one only judges, so a person answers it)",
+      folderTrustFolder: "/home/u/work/issue-42",
+    });
+    const step = (await dry.steps(runId)).get("launch");
+    expect(step).toMatchObject({ status: "needs-attention", code: "START_WAITING", output: { dryRunStart: "would-answer", folderTrustFolder: "/home/u/work/issue-42" } });
+    expect(step?.output).not.toHaveProperty("trustedFolder");
+    expect(step?.output).not.toHaveProperty("folderTrustAccepted");
+    expect(dry.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+    expect(notSentAudits(dry)).toEqual([]);
+  });
+});
+
+describe("[TC-PDFLOW-522] a dry run's start sends the judge for every mode that asks before nothing, and nothing for one that asks", () => {
+  it("[TC-PDFLOW-522] sends judgeStartQuestions for bypass and plan then bypass, with the empty-part note, and no consent field for a mode that asks", async () => {
+    const flow = (mode: string, cwd = "~/work/issue-42"): Json => definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: mode, cwd } },
+      ],
+      [["start", "pick"], ["pick", "launch"]],
+      { allowBypass: true, inputs: [{ key: "issue", label: "Issue", type: "string", default: "" }] },
+    );
+    for (const mode of ["bypass", "planBypass"]) {
+      const h = await current();
+      await startedDry(h, flow(mode));
+      expect(h.dispatch.submits[0]?.request).toMatchObject({ permissionMode: mode, judgeStartQuestions: true });
+      const held = await current();
+      await startedDry(held, flow(mode, "~/work/{{ inputs.issue }}"), { issue: " " });
+      expect(held.dispatch.submits[0]?.request).toMatchObject({ cwd: "~/work/ ", judgeStartQuestions: true, folderTrustHeld: true });
+      expect(held.dispatch.submits[0]?.request).not.toHaveProperty("acceptFolderTrust");
+    }
+    for (const mode of ["default", "acceptEdits", "plan"]) {
+      const h = await current();
+      await startedDry(h, flow(mode));
+      for (const field of ["judgeStartQuestions", "acceptFolderTrust", "acceptBypassWarning", "folderTrustHeld"]) expect(h.dispatch.submits[0]?.request).not.toHaveProperty(field);
+    }
+  });
+});
+
+describe("[TC-PDFLOW-523] a dry run's start says what a run would have done at the first question, and leaves it for a person", () => {
+  const flow = (cwd = "~/work/issue-42"): Json => definition(
+    [
+      { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+      { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd } },
+    ],
+    [["start", "pick"], ["pick", "launch"]],
+    { allowBypass: true, inputs: [{ key: "issue", label: "Issue", type: "string", default: "" }] },
+  );
+  const judged = async (result: Json, raw: Json = flow(), inputs: Json = {}): Promise<Record<string, unknown>> => {
+    const h = await current();
+    const { runId } = await startedDry(h, raw, inputs);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first", ...result });
+    const step = (await h.steps(runId)).get("launch");
+    expect(step).toMatchObject({ status: "needs-attention", code: "START_WAITING" });
+    expect(h.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+    return (step?.output ?? {}) as Record<string, unknown>;
+  };
+
+  it("[TC-PDFLOW-523] would answer the folder, or the warning", async () => {
+    expect(await judged({ folderTrustFolder: "/home/u/work/issue-42" })).toMatchObject({ dryRunStart: "would-answer", folderTrustFolder: "/home/u/work/issue-42" });
+    const warning = await judged({ bypassWarningWouldAccept: true });
+    expect(warning).toMatchObject({ dryRunStart: "would-answer" });
+    expect(warning).not.toHaveProperty("folderTrustFolder");
+  });
+
+  it("[TC-PDFLOW-523] would wait, with why: what the folder declares, below it, home, a look that stopped, an empty part", async () => {
+    expect(await judged({ folderTrustFolder: "/w", folderTrustDeclares: ["mcp"] })).toMatchObject({ dryRunStart: "would-wait", folderTrustFolder: "/w", folderTrustDeclares: ["mcp"] });
+    expect(await judged({ folderTrustFolder: "/w", folderTrustDeclares: ["settings"], folderTrustWhy: "below" })).toMatchObject({ dryRunStart: "would-wait", folderTrustWhy: "below" });
+    expect(await judged({ folderTrustFolder: "/home/u", folderTrustWhy: "home" })).toMatchObject({ dryRunStart: "would-wait", folderTrustWhy: "home" });
+    expect(await judged({ folderTrustWhy: "unlooked" })).toMatchObject({ dryRunStart: "would-wait", folderTrustWhy: "unlooked" });
+    // [TC-PDFLOW-591] Another user can change the folder: the word as the service keeps it.
+    expect(await judged({ folderTrustFolder: "/srv/w", folderTrustWhy: knownWhy("shared") })).toMatchObject({ dryRunStart: "would-wait", folderTrustWhy: "shared" });
+    expect(await judged({ folderTrustFolder: "/w", folderTrustWhy: "other" })).toMatchObject({ dryRunStart: "would-wait", folderTrustWhy: "other" });
+    // The agent would answer, and a run would not: the step's folder had an empty part.
+    expect(await judged({ folderTrustFolder: "/home/u/work" }, flow("~/work/{{ inputs.issue }}"), { issue: " " })).toMatchObject({ dryRunStart: "would-wait", folderTrustHeld: true });
+  });
+});
+
+describe("[TC-PDFLOW-524] a dry run's start whose agent does not know the judge says it could not tell", () => {
+  it("[TC-PDFLOW-524] an agent that stops at the first question with nothing more to say: could not tell, and nothing accepted", async () => {
+    const flow = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku", permissionMode: "bypass", cwd: "~/work/issue-42" } },
+      ],
+      [["start", "pick"], ["pick", "launch"]],
+      { allowBypass: true },
+    );
+    const h = await current();
+    const { runId } = await startedDry(h, flow);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first" });
+    const output = (await h.steps(runId)).get("launch")?.output ?? {};
+    expect(output).toMatchObject({ dryRunStart: "could-not-tell" });
+    expect(output).not.toHaveProperty("folderTrustFolder");
+    expect(h.audits.filter((entry) => entry.action.endsWith("-accepted"))).toEqual([]);
+    // A real run's start that waits says nothing about a dry run.
+    const real = await current();
+    const second = await started(real, flow);
+    await real.finish(real.dispatch.submits[0]?.id ?? "", "needs-attention", { code: "START_WAITING", message: "claude started and is asking something first" });
+    expect((await real.steps(second.runId)).get("launch")?.output ?? {}).not.toHaveProperty("dryRunStart");
+  });
+});
 
 describe("[TC-PDFLOW-261] a dry run's http.request records a write and sends only what reads", () => {
   const servers: Array<{ stop: () => void }> = [];

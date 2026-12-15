@@ -509,3 +509,31 @@ func TestRecordedTurnEnds(t *testing.T) {
 		}
 	})
 }
+
+func TestFrontAI(t *testing.T) {
+	now := time.Unix(1_784_000_000, 0)
+	shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "bash"}
+
+	t.Run("[TC-PDAGENT-340] the CLI in front is the one the terminal's shell ran, a child or a grandchild, and no other", func(t *testing.T) {
+		for _, c := range []struct {
+			name  string
+			procs []Proc
+			want  int
+		}{
+			{"the shell's child", []Proc{shell, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}}, 600},
+			{"a wrapper's child", []Proc{shell, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "env"}, {PID: 650, PPID: 600, PGID: 600, TPGID: 600, Comm: "claude"}}, 650},
+			{"a CLI the shell did not run", []Proc{shell, {PID: 600, PPID: 1, PGID: 600, TPGID: 600, Comm: "claude"}}, 0},
+			{"a program that is not an AI CLI", []Proc{shell, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "less"}}, 0},
+			{"the CLI in the background", []Proc{{PID: 100, PPID: 1, PGID: 100, TPGID: 100, Comm: "bash"}, {PID: 600, PPID: 100, PGID: 600, TPGID: 100, Comm: "claude"}}, 0},
+		} {
+			pass := observerAt(t, fakeTable{procs: c.procs}, &now, nil).Begin()
+			if got := pass.FrontAI(Target{Key: "t-a-1", ShellPID: 100}); got != c.want {
+				t.Errorf("%s: %d, want %d", c.name, got, c.want)
+			}
+		}
+		pass := observerAt(t, fakeTable{procs: []Proc{shell}}, &now, nil).Begin()
+		if got := pass.FrontAI(Target{Key: "t-a-1", ShellPID: 999}); got != 0 {
+			t.Errorf("a terminal whose process is gone: %d", got)
+		}
+	})
+}

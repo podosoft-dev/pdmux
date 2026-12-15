@@ -1389,8 +1389,10 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  *   screen whole; anything else it asks answers `START_WAITING`. With `acceptFolderTrust`,
  *   in the same modes, it also accepts the CLI's question about trusting the folder it
  *   starts in (the profile's `folderTrust`), only when the folder the question names is the
- *   `cwd` this start named. An agent older than 0.1.48 ignores both fields and answers
- *   `START_WAITING` at the first of those questions.
+ *   `cwd` this start named, is not the home folder or a folder above it, and holds nothing the
+ *   CLI loads in it, above it or below it. An agent older than 0.1.48 ignores both fields and
+ *   answers `START_WAITING` at the first of those questions. With `judgeStartQuestions` (a dry
+ *   run) it judges both questions the same way and presses nothing.
  * - `screen` returns the session's screen as plain text.
  * - `keys` answers an AI CLI that is `waiting`: it presses `keys` in order, then types
  *   `text` (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
@@ -1443,6 +1445,15 @@ export const agentDispatchSchema = z.object({
 	 * predates the field ignores it and notes nothing.
 	 */
 	noteFolder: z.boolean().default(false),
+	/**
+	 * `start`, in a dry run: judge each start question whose answer would stay on the host (the
+	 * folder-trust question and the bypass warning) exactly as a start with both consents would,
+	 * report what that start would do (`folderTrustFolder`, `folderTrustDeclares`,
+	 * `folderTrustWhy`, `bypassWarningWouldAccept`), and press nothing: the start answers
+	 * `START_WAITING` at the first such question and leaves it for a person. The accept fields
+	 * are not sent beside it. An agent before 0.1.49 ignores it, and judges nothing.
+	 */
+	judgeStartQuestions: z.boolean().default(false),
 });
 export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
 
@@ -1452,6 +1463,35 @@ export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
  * newer agent adds must reach an older server as a value it can show, not as a frame
  * it rejects. `activity` is the session as the agent saw it last.
  */
+/** The most bytes a reported folder may hold (`dispatchResult.folderTrustFolder`). */
+const FOLDER_TRUST_FOLDER_BYTES = 1024;
+
+/** A control or format character: one that is not drawn, or that changes how text around it is drawn. */
+const CONTROL_OR_FORMAT_CHAR = /[\p{Cc}\p{Cf}]/u;
+
+/** How many bytes `text` takes in UTF-8, counted by code point (no encoder needed). */
+function byteLengthOf(text: string): number {
+	let bytes = 0;
+	for (const char of text) {
+		const point = char.codePointAt(0) ?? 0;
+		bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+	}
+	return bytes;
+}
+
+/**
+ * Why a start left the folder-trust question to a person when the declares words alone do not
+ * say it (`dispatchResult.folderTrustWhy`): `home`, the folder is the home folder or a folder
+ * above it, which a start never answers for; `below`, what it found (`folderTrustDeclares`) is
+ * in a folder below this one, not in it or above it; `shared`, another user could change the
+ * folder or a folder below it (it is not the agent user's, or every user, or a group other than
+ * that user's own primary group, may write in it); `unlooked`, the look below the folder
+ * reached its bound, could not read a folder or who may change it, or met a link to a folder
+ * it does not follow.
+ */
+export const FOLDER_TRUST_WHY = ['home', 'below', 'shared', 'unlooked'] as const;
+export type FolderTrustWhy = (typeof FOLDER_TRUST_WHY)[number];
+
 export const dispatchResultSchema = z.object({
 	commandId: z.guid(),
 	code: z.string().min(1).max(64),
@@ -1468,6 +1508,45 @@ export const dispatchResultSchema = z.object({
 	 * `start`: the agent pressed accept on the CLI's folder-trust question, whatever came after.
 	 */
 	folderTrustAccepted: z.boolean().default(false),
+	/**
+	 * `start`, beside `folderTrustAccepted: false`: why a start did not answer the folder-trust
+	 * question, as words from `FOLDER_TRUST_DECLARES`: what the question named
+	 * (`folderTrust.declares`) and what the agent found in the folder and its parents (`settings`
+	 * for a `.claude/settings.json` or `.claude/settings.local.json`, `mcp` for a `.mcp.json`).
+	 * The start answers `START_WAITING`. Empty when it declared nothing, when there was no such
+	 * question, when the start had no consent to answer it, and from an agent before 0.1.49. Open
+	 * strings on the wire, so a word a newer agent adds does not reject the frame; the server
+	 * keeps the known ones.
+	 */
+	folderTrustDeclares: z.array(z.string().min(1).max(32)).max(8).default([]),
+	/**
+	 * `start`: the folder the agent judged for the folder-trust question, as it resolved it
+	 * (absolute, every symbolic link resolved): the folder it pressed accept for, or the one it
+	 * left to a person. What a record says was trusted is this, never the step's `cwd`. Absent
+	 * when there was no such question or no consent to answer it, when the folder could not be
+	 * resolved or does not fit here, and from an agent before 0.1.49.
+	 */
+	folderTrustFolder: z
+		.string()
+		.min(1)
+		.max(FOLDER_TRUST_FOLDER_BYTES)
+		.regex(/^\/[^\x00-\x1f\x7f-\x9f]*$/)
+		.refine((folder) => byteLengthOf(folder) <= FOLDER_TRUST_FOLDER_BYTES && !CONTROL_OR_FORMAT_CHAR.test(folder), {
+			message: 'A trusted folder is at most 1024 bytes and holds no control or format character',
+		})
+		.optional(),
+	/**
+	 * `start`, beside `folderTrustAccepted: false`: why the agent left the folder-trust question
+	 * to a person when `folderTrustDeclares` alone does not say it, one of `FOLDER_TRUST_WHY`.
+	 * `below` goes with the declares words when what it found was only in a folder below this
+	 * one. A word the server does not know reads as no cause; it is never shown.
+	 */
+	folderTrustWhy: z.string().regex(/^[a-z][a-z-]{0,31}$/).optional(),
+	/**
+	 * `start` with `judgeStartQuestions`: the CLI showed its bypass warning and a start with the
+	 * consent would have accepted it here. Nothing was pressed. Absent otherwise.
+	 */
+	bypassWarningWouldAccept: z.boolean().optional(),
 });
 export type DispatchResult = z.infer<typeof dispatchResultSchema>;
 

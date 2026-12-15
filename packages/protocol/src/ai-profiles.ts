@@ -70,6 +70,15 @@ export const aiProfileDialogSchema = z.object({
 	accept: patternSchema,
 	cursor: z.string().min(1).max(8),
 	footer: patternSchema,
+	/**
+	 * What the dialog says its folder declares, one pattern for each word of
+	 * `FOLDER_TRUST_DECLARES`, each searched for anywhere in the same joined text as `text`. It
+	 * never accepts anything: a start that waits says with it what the question named. Only the
+	 * folder-trust question has it, and an agent before it ignores the key.
+	 */
+	declares: z
+		.object({ settings: patternSchema.optional(), hooks: patternSchema.optional(), mcp: patternSchema.optional() })
+		.optional(),
 });
 export type AiProfileDialog = z.infer<typeof aiProfileDialogSchema>;
 
@@ -102,12 +111,24 @@ export const aiProfileSchema = z.object({
 	 * The question the CLI asks the first time it starts in a folder: may it work on the files
 	 * there. Absent means the agent never answers it. `text` names the folder in a group called
 	 * `path`, `(?<path>…)`: the agent answers only when that is the folder the start itself
-	 * named, as the CLI writes it.
+	 * named, as the CLI writes it, and only when that is the whole question: a wording that names
+	 * something trusting the folder loads is never accepted. `declares` says what such a wording
+	 * named.
 	 */
 	folderTrust: aiProfileDialogSchema.optional(),
 });
 export type AiProfile = z.infer<typeof aiProfileSchema>;
 export type AiProfileInput = z.input<typeof aiProfileSchema>;
+
+/**
+ * What a folder a start would not trust declares: `settings`, project settings the CLI loads;
+ * `hooks`, hooks in them that run commands; `mcp`, MCP servers. Read off the question
+ * (`folderTrust.declares`) and, for `settings` and `mcp`, off the files the agent finds in the
+ * folder and its parents. A closed list the agent and the server each keep to; a word outside
+ * it is dropped, never a reason to refuse a frame.
+ */
+export const FOLDER_TRUST_DECLARES = ['settings', 'hooks', 'mcp'] as const;
+export type FolderTrustDeclare = (typeof FOLDER_TRUST_DECLARES)[number];
 
 /**
  * The profiles every agent ships. The screen rules were read off real screens
@@ -185,6 +206,18 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 		// question each time, before the bypass warning. It writes the folder as an absolute
 		// path, also under the home folder. A path that does not fit one row wraps, and then
 		// the folder in `path` is not the one the start named: a person answers it.
+		//
+		// A folder with its own settings or a `.mcp.json` adds what trusting it loads, in the nine
+		// wordings measured the same day (testdata/screens/cl-folder-trust-*): a settings file, a
+		// local settings file or both, each with or without hooks (`(runs commands)`, after a
+		// warning naming the files that declare them), and `.mcp.json here or above (MCP
+		// servers)`, alone or after them. Trusting such a folder loads what it names, and a
+		// settings file can enable a plugin whose hooks and MCP servers start with it (a review
+		// measured that on 2026-12-14 behind the plain settings wording).
+		//
+		// ⚠ `text` IS THE PLAIN QUESTION AND NOTHING ELSE. It is the key every agent reads, an
+		// older one included, so a wording that names anything is never accepted by any agent.
+		// `declares` only says what a wording named, for a start that waits.
 		folderTrust: {
 			top: '^─{8,}$',
 			text:
@@ -194,6 +227,11 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				"If not, take a moment to review what's in this folder first\\. " +
 				"Claude Code'll be able to read, edit, and execute files here\\. " +
 				'Security guide$',
+			declares: {
+				settings: 'Trusting this folder loads .*\\.claude/settings(?:\\.local)?\\.json',
+				hooks: 'This folder configures hooks|\\(runs commands\\)',
+				mcp: 'Trusting this folder loads .*\\(MCP servers\\)',
+			},
 			options: ['^No, exit$', '^Yes, I trust this folder$'],
 			accept: '^Yes, I trust this folder$',
 			cursor: '❯',

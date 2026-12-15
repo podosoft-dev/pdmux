@@ -16,11 +16,13 @@ import { AddLeaseRunTags1792870000000 } from "../migrations/1792870000000-AddLea
 import { AddDispatchKeys1792690000000 } from "../migrations/1792690000000-AddDispatchKeys";
 import { AddDispatchBypassWarningAccepted1792760000000 } from "../migrations/1792760000000-AddDispatchBypassWarningAccepted";
 import { AddDispatchFolderTrustAccepted1792765000000 } from "../migrations/1792765000000-AddDispatchFolderTrustAccepted";
+import { AddDispatchFolderTrustDeclares1792910000000 } from "../migrations/1792910000000-AddDispatchFolderTrustDeclares";
+import { AddDispatchFolderTrustFolder1792930000000 } from "../migrations/1792930000000-AddDispatchFolderTrustFolder";
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { SessionAutomation } from "./session-automation.entity";
 import { SessionDispatch } from "./session-dispatch.entity";
-import { automationKey, DISPATCH_JOB, outcomeOf, SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
+import { automationKey, DISPATCH_JOB, knownWhy, outcomeOf, SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
 
 const ORG = "personal:owner";
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -512,7 +514,7 @@ describe("[TC-PDFLOW-105] the consent to accept a CLI's bypass warning reaches t
   it("[TC-PDFLOW-105] keeps it for a workflow's start that asks before nothing, and drops it from every other request", async () => {
     const h = await harness();
     await allowed(h, A);
-    h.state.agentVersion = "0.1.48";
+    h.state.agentVersion = "0.1.49"; // an agent that looks at the folder first (TC-PDFLOW-571)
     const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], boolean]> = [
       [consenting("flow", "bypass"), true],
       [consenting("flow", "planBypass"), true],
@@ -639,7 +641,7 @@ describe("[TC-PDFLOW-153] the consent to accept a CLI's folder-trust question re
   it("[TC-PDFLOW-153] keeps it for a workflow's start that asks before nothing, and drops it from every other request", async () => {
     const h = await harness();
     await allowed(h, A);
-    h.state.agentVersion = "0.1.48";
+    h.state.agentVersion = "0.1.49"; // an agent that looks at the folder first (TC-PDFLOW-571)
     const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], boolean]> = [
       [consenting("flow", "bypass"), true],
       [consenting("flow", "planBypass"), true],
@@ -693,6 +695,208 @@ describe("[TC-PDFLOW-154] the dispatch folder-trust migration", () => {
     const down: string[] = [];
     await new AddDispatchFolderTrustAccepted1792765000000().down(runner(down));
     expect(down).toEqual([`ALTER TABLE "session_dispatches" DROP COLUMN "folderTrustAccepted"`]);
+  });
+});
+
+describe("[TC-PDFLOW-411] why a start left its folder-trust question to a person is kept on its dispatch", () => {
+  const consenting = (action: "start" | "send" = "start"): Parameters<SessionDispatchService["submit"]>[0] => ({
+    ...start(A),
+    action,
+    request: { program: "claude", permissionMode: "bypass", cwd: "/work/a", acceptFolderTrust: true, ...(action === "send" ? { text: "hi" } : {}) },
+    caller: { ...caller, via: "flow" },
+  });
+
+  it("[TC-PDFLOW-411] keeps the known words of a start's answer, in the contract's order, and nothing else", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.49";
+    const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], string, Partial<DispatchResult>, string[] | null]> = [
+      [consenting(), "START_WAITING", { folderTrustDeclares: ["mcp", "hooks", "settings"] }, ["settings", "hooks", "mcp"]],
+      [consenting(), "START_WAITING", { folderTrustDeclares: ["settings", "skills"] }, ["settings"]],
+      [consenting(), "START_WAITING", { folderTrustDeclares: ["mcp"] }, ["mcp"]],
+      [consenting(), "ok", { folderTrustAccepted: true, folderTrustDeclares: [] }, null],
+      [consenting(), "START_WAITING", { folderTrustDeclares: ["skills"] }, null],
+      // An agent before the field.
+      [consenting(), "ok", { folderTrustAccepted: true }, null],
+      [consenting("send"), "ok", { folderTrustDeclares: ["hooks"] }, null],
+    ];
+    for (const [request, code, extra, kept] of cases) {
+      const row = await h.service.submit(request);
+      await h.drain();
+      await h.answer(row.id, code, extra);
+      const stored: string[] | null = (await h.row(row.id)).folderTrustDeclares;
+      expect([extra, stored]).toEqual([extra, kept]);
+    }
+  });
+
+  it("[TC-PDFLOW-411] the migration adds a nullable column the entity has, and takes it back", async () => {
+    const runner = (queries: string[]): QueryRunner => ({ query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) }) as unknown as QueryRunner;
+    const up: string[] = [];
+    await new AddDispatchFolderTrustDeclares1792910000000().up(runner(up));
+    expect(up).toEqual([`ALTER TABLE "session_dispatches" ADD COLUMN "folderTrustDeclares" jsonb`]);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === SessionDispatch && entry.propertyName === "folderTrustDeclares");
+    expect(column?.options).toMatchObject({ type: "jsonb", nullable: true });
+    const down: string[] = [];
+    await new AddDispatchFolderTrustDeclares1792910000000().down(runner(down));
+    expect(down).toEqual([`ALTER TABLE "session_dispatches" DROP COLUMN "folderTrustDeclares"`]);
+  });
+});
+
+describe("[TC-PDFLOW-533] the folder a start judged, why it waited, and what a judging start found are kept on its dispatch", () => {
+  type Submitted = Parameters<SessionDispatchService["submit"]>[0];
+  const consenting = (request: Partial<Submitted["request"]>, via: DispatchCaller["via"] = "flow", action: "start" | "send" = "start"): Submitted => ({
+    ...start(A),
+    action,
+    request: { program: "claude", permissionMode: "bypass", cwd: "/work/a", ...request, ...(action === "send" ? { text: "hi" } : {}) },
+    caller: { ...caller, via },
+  });
+
+  it("[TC-PDFLOW-590] knows the word for a folder another user can change, and keeps it", () => {
+    expect(["home", "below", "shared", "unlooked", "network-share", "", undefined].map((word) => knownWhy(word))).toEqual(["home", "below", "shared", "unlooked", "other", "other", null]);
+  });
+
+  it("[TC-PDFLOW-533] keeps the folder as the agent sent it, a why it knows, other for one it does not, and nothing for another dispatch", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.49";
+    type Kept = { folder: string | null; why: SessionDispatch["folderTrustWhy"]; would: boolean };
+    const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], string, Partial<DispatchResult>, Kept]> = [
+      [consenting({ acceptFolderTrust: true }), "ok", { folderTrustAccepted: true, folderTrustFolder: "/home/u/work/a" }, { folder: "/home/u/work/a", why: null, would: false }],
+      [consenting({ acceptFolderTrust: true }), "START_WAITING", { folderTrustFolder: "/home/u", folderTrustWhy: "home" }, { folder: "/home/u", why: "home", would: false }],
+      [consenting({ acceptFolderTrust: true }), "START_WAITING", { folderTrustFolder: "/w", folderTrustWhy: "below", folderTrustDeclares: ["settings"] }, { folder: "/w", why: "below", would: false }],
+      [consenting({ acceptFolderTrust: true }), "START_WAITING", { folderTrustFolder: "/w", folderTrustWhy: "unlooked" }, { folder: "/w", why: "unlooked", would: false }],
+      // [TC-PDFLOW-590] Another user can change the folder.
+      [consenting({ acceptFolderTrust: true }), "START_WAITING", { folderTrustFolder: "/srv/w", folderTrustWhy: "shared" }, { folder: "/srv/w", why: "shared", would: false }],
+      // A word a newer agent adds: the wait is kept, the word is not.
+      [consenting({ acceptFolderTrust: true }), "START_WAITING", { folderTrustFolder: "/w", folderTrustWhy: "network-share" }, { folder: "/w", why: "other", would: false }],
+      [consenting({ judgeStartQuestions: true }), "START_WAITING", { bypassWarningWouldAccept: true }, { folder: null, why: null, would: true }],
+      // An agent before the fields.
+      [consenting({ acceptFolderTrust: true }), "ok", { folderTrustAccepted: true }, { folder: null, why: null, would: false }],
+      [consenting({}, "flow", "send"), "ok", { folderTrustFolder: "/w", folderTrustWhy: "home", bypassWarningWouldAccept: true }, { folder: null, why: null, would: false }],
+    ];
+    for (const [request, code, extra, kept] of cases) {
+      const row = await h.service.submit(request);
+      await h.drain();
+      await h.answer(row.id, code, extra);
+      const stored = await h.row(row.id);
+      expect([extra, { folder: stored.folderTrustFolder, why: stored.folderTrustWhy, would: stored.bypassWarningWouldAccept }]).toEqual([extra, kept]);
+    }
+  });
+
+  it("[TC-PDFLOW-533] sends the judge in place of both consents, only for a workflow's start that asks before nothing, and never sends the held note", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.49";
+    const cases: Array<[Parameters<SessionDispatchService["submit"]>[0], { judge: boolean; held: boolean }]> = [
+      [consenting({ judgeStartQuestions: true, folderTrustHeld: true }), { judge: true, held: true }],
+      [consenting({ judgeStartQuestions: true, acceptFolderTrust: true, acceptBypassWarning: true }), { judge: true, held: false }],
+      [consenting({ judgeStartQuestions: true, folderTrustHeld: true }, "mcp"), { judge: false, held: false }],
+      [consenting({ judgeStartQuestions: true, folderTrustHeld: true }, "web"), { judge: false, held: false }],
+      [consenting({ judgeStartQuestions: true, permissionMode: "plan" }), { judge: false, held: false }],
+    ];
+    for (const [input, kept] of cases) {
+      const row = await h.service.submit(input);
+      expect([input.caller.via, row.request?.judgeStartQuestions === true, row.request?.folderTrustHeld === true]).toEqual([input.caller.via, kept.judge, kept.held]);
+      await h.drain();
+      const frame = agentDownstreamSchema.parse(h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id));
+      if (frame.type !== "dispatch") throw new Error("not a dispatch");
+      expect([frame.dispatch.judgeStartQuestions, frame.dispatch.acceptFolderTrust, frame.dispatch.acceptBypassWarning]).toEqual([kept.judge, false, false]);
+      expect(frame.dispatch).not.toHaveProperty("folderTrustHeld");
+      await h.answer(row.id, "ok");
+    }
+  });
+
+  it("[TC-PDFLOW-533] the migration adds three columns the entity has, and takes them back", async () => {
+    const runner = (queries: string[]): QueryRunner => ({ query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) }) as unknown as QueryRunner;
+    const up: string[] = [];
+    await new AddDispatchFolderTrustFolder1792930000000().up(runner(up));
+    expect(up).toEqual([
+      `ALTER TABLE "session_dispatches" ADD COLUMN "folderTrustFolder" character varying(1024)`,
+      `ALTER TABLE "session_dispatches" ADD COLUMN "folderTrustWhy" character varying(32)`,
+      `ALTER TABLE "session_dispatches" ADD COLUMN "bypassWarningWouldAccept" boolean NOT NULL DEFAULT false`,
+    ]);
+    const column = (name: string): unknown => getMetadataArgsStorage().columns.find((entry) => entry.target === SessionDispatch && entry.propertyName === name)?.options;
+    expect(column("folderTrustFolder")).toMatchObject({ type: "varchar", length: 1024, nullable: true });
+    expect(column("folderTrustWhy")).toMatchObject({ type: "varchar", length: 32, nullable: true });
+    expect(column("bypassWarningWouldAccept")).toMatchObject({ type: "boolean", default: false });
+    const down: string[] = [];
+    await new AddDispatchFolderTrustFolder1792930000000().down(runner(down));
+    expect(down).toEqual([
+      `ALTER TABLE "session_dispatches" DROP COLUMN "bypassWarningWouldAccept"`,
+      `ALTER TABLE "session_dispatches" DROP COLUMN "folderTrustWhy"`,
+      `ALTER TABLE "session_dispatches" DROP COLUMN "folderTrustFolder"`,
+    ]);
+  });
+});
+
+describe("[TC-PDFLOW-571] a start's consents go only to an agent that looks at the folder first", () => {
+  type Submitted = Parameters<SessionDispatchService["submit"]>[0];
+  const consenting = (request: Partial<Submitted["request"]>): Submitted => ({
+    ...start(A),
+    action: "start",
+    request: { program: "claude", permissionMode: "bypass", cwd: "/work/a", ...request },
+    caller: { ...caller, via: "flow" },
+  });
+  const sent = async (h: Harness, version: string | null, request: Partial<Submitted["request"]>, before?: string | null) => {
+    if (before !== undefined) h.state.agentVersion = before;
+    else h.state.agentVersion = version;
+    const row = await h.service.submit(consenting(request));
+    h.state.agentVersion = version;
+    await h.drain();
+    const frame = agentDownstreamSchema.parse(h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id));
+    if (frame.type !== "dispatch") throw new Error("not a dispatch");
+    const stored = await h.row(row.id);
+    await h.answer(row.id, "ok");
+    return { frame: [frame.dispatch.acceptFolderTrust, frame.dispatch.acceptBypassWarning, frame.dispatch.judgeStartQuestions], withheld: stored.request?.startConsentWithheld === true };
+  };
+
+  it("[TC-PDFLOW-571] an older agent, or one whose version does not read, is sent no consent, and the row says so; a newer one is sent both", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const both = { acceptFolderTrust: true, acceptBypassWarning: true };
+    // Compared as numbers: 0.1.100 is newer than 0.1.49, though it sorts before it as text.
+    for (const version of ["0.1.49", "0.1.49-dev.3+g1a2b3c4", "0.1.50", "0.1.100", "0.2.0", "1.0.0"]) {
+      expect([version, await sent(h, version, both)]).toEqual([version, { frame: [true, true, false], withheld: false }]);
+    }
+    for (const version of ["0.1.48", "0.1.48-dev.9", "0.1.9", "0.0.99", null, "", "garbage", "v0.1.49", "0.1"]) {
+      expect([version, await sent(h, version, both)]).toEqual([version, { frame: [false, false, false], withheld: true }]);
+    }
+    // The version when the start is sent decides, not the one when it was asked for.
+    expect(await sent(h, "0.1.48", both, "0.1.49")).toEqual({ frame: [false, false, false], withheld: true });
+    expect(await sent(h, "0.1.49", both, "0.1.48")).toEqual({ frame: [true, true, false], withheld: false });
+    // A start with no consent is not marked, whatever the agent.
+    expect(await sent(h, "0.1.48", {})).toEqual({ frame: [false, false, false], withheld: false });
+    // A caller cannot set the note: it is gone from the row before the start is sent.
+    expect(await sent(h, "0.1.49", { ...both, startConsentWithheld: true })).toEqual({ frame: [true, true, false], withheld: false });
+    for (const request of [{ ...both, startConsentWithheld: true }, { startConsentWithheld: true }]) {
+      const row = await h.service.submit(consenting(request));
+      expect([request, row.request]).toEqual([request, expect.not.objectContaining({ startConsentWithheld: expect.anything() })]);
+      await h.drain();
+      await h.answer(row.id, "ok");
+    }
+  });
+
+  it("[TC-PDFLOW-571] a start sent again after a retry is judged again, and its note follows", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    h.state.agentVersion = "0.1.48";
+    const row = await h.service.submit(consenting({ acceptFolderTrust: true, acceptBypassWarning: true }));
+    await h.drain();
+    expect((await h.row(row.id)).request?.startConsentWithheld).toBe(true);
+    await h.answer(row.id, "AGENT_BUSY");
+    // The agent was updated before the start went out again.
+    h.state.agentVersion = "0.1.49";
+    await h.elapse();
+    const frames = h.frames.filter((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id);
+    expect(frames.map((frame) => frame.type === "dispatch" && [frame.dispatch.acceptFolderTrust, frame.dispatch.acceptBypassWarning])).toEqual([[false, false], [true, true]]);
+    expect((await h.row(row.id)).request).not.toHaveProperty("startConsentWithheld");
+  });
+
+  it("[TC-PDFLOW-572] a dry run's start to an older agent is sent nothing to act on: no consent and no judge", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    expect(await sent(h, "0.1.48", { judgeStartQuestions: true })).toEqual({ frame: [false, false, false], withheld: true });
+    expect(await sent(h, "0.1.49", { judgeStartQuestions: true })).toEqual({ frame: [false, false, true], withheld: false });
   });
 });
 

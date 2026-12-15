@@ -43,9 +43,9 @@ type warningCLI struct {
 	// moved is what the warning reads like once the cursor moved; nil keeps it.
 	moved func([]string) []string
 	// redrawing is how many looks after Enter still show the warning.
-	redrawing                int
-	started, entered, exited bool
-	after                    dispatchLook
+	redrawing                       int
+	started, drawn, entered, exited bool
+	after                           dispatchLook
 	// refuse makes the n-th key refused (1-based), as a person's typing would.
 	refuse int
 	keys   int
@@ -85,6 +85,9 @@ func (c *warningCLI) look(context.Context) (dispatchLook, error) {
 	switch {
 	case !c.started || c.exited:
 		return at("shell", ""), nil
+	case !c.drawn:
+		c.drawn = true
+		return starting("claude"), nil
 	case c.entered && c.redrawing == 0:
 		return c.after, nil
 	case c.entered:

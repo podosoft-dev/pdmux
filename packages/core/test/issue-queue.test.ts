@@ -75,7 +75,7 @@ describe('[TC-PDFLOW-163] a clean-up can put an issue back, reading the subject 
 	it('[TC-PDFLOW-165] fills {{ subject.key }} and {{ subject.url }} once the run has a subject, and names a missing one', () => {
 		expect(templatePaths('{{ subject.key }} {{ subject.url }}')).toEqual({ ok: true, paths: [['subject', 'key'], ['subject', 'url']] });
 		const subject = { key: 'acme/app#7', url: 'https://example.test/acme/app/issues/7' };
-		expect(renderTemplate('{{ subject.key }} {{ subject.url }}', { inputs: {}, trigger: {}, nodes: {}, subject })).toEqual({ ok: true, value: 'acme/app#7 https://example.test/acme/app/issues/7' });
+		expect(renderTemplate('{{ subject.key }} {{ subject.url }}', { inputs: {}, trigger: {}, nodes: {}, subject })).toEqual({ ok: true, value: 'acme/app#7 https://example.test/acme/app/issues/7', emptyParts: 0 });
 		expect(renderTemplate('{{ subject.key }}', { inputs: {}, trigger: {}, nodes: {} })).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
 	});
 });

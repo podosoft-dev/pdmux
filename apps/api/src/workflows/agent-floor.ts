@@ -23,6 +23,13 @@ export const AGENT_FLOOR = {
   execStdin: "0.1.47-0",
   /** `sessionCheck`, and the record of tool calls it reads. */
   sessionCheck: "0.1.49-0",
+  /**
+   * A start's consents (`acceptFolderTrust`, `acceptBypassWarning`) and its judge-only field:
+   * the first agent that looks at the folder before trusting it (the home folder and above,
+   * what lies below). An older one would trust a parent of every work folder, or ignore the
+   * judge and press, so it is sent none of them (`SessionDispatchService`).
+   */
+  folderLookBelow: "0.1.49-0",
 } as const;
 
 export type AgentFloor = keyof typeof AGENT_FLOOR;
@@ -33,11 +40,16 @@ export function agentAtLeast(version: string | null | undefined, floor: AgentFlo
   return (compareVersionStrings(version, AGENT_FLOOR[floor]) ?? -1) >= 0;
 }
 
+/** The release a floor names, as a person reads it: `0.1.49` for `0.1.49-0`. */
+export function agentFloorRelease(floor: AgentFloor): string {
+  return AGENT_FLOOR[floor].replace(/-0$/, "");
+}
+
 export const AGENT_TOO_OLD = "AGENT_TOO_OLD";
 
 /** The message a step fails with when the host's agent is older than the floor. */
 export function agentTooOldMessage(floor: AgentFloor): string {
-  return `This step needs agent ${AGENT_FLOOR[floor].replace(/-0$/, "")} or newer on the host. Update the agent from the Hosts screen.`;
+  return `This step needs agent ${agentFloorRelease(floor)} or newer on the host. Update the agent from the Hosts screen.`;
 }
 
 /**

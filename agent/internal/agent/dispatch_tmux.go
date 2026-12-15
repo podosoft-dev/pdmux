@@ -74,12 +74,13 @@ func (t tmuxDispatch) look(ctx context.Context) (dispatchLook, error) {
 	}
 	screen, read := activity.CapturePane(ctx, t.tmux, pane)
 	pass := t.observer.Begin()
-	judged := pass.Observe(activity.Target{
+	target := activity.Target{
 		Key:      pane.Key(),
 		ShellPID: pane.PID,
 		Screen:   func() (activity.Screen, bool) { return screen, read },
-	})
-	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key()}
+	}
+	judged := pass.Observe(target)
+	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target)}
 	if judged != nil && judged.Profile != nil {
 		for _, profile := range t.profiles {
 			if profile.ID == *judged.Profile && profile.Launch != nil {

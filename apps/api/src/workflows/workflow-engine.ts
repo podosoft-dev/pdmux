@@ -92,6 +92,7 @@ import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchSe
 import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
 import { interventionBasis } from "../automation/intervention";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
+import { shownPath } from "../common/text-cut";
 import { claimAuditMetadata } from "../claims/claim-audit";
 import type { ClaimOverlapView, ClaimSessionRef, ClaimView } from "../claims/claims.service";
 import { AppException } from "../common/app-exception";
@@ -123,7 +124,7 @@ import { saveIssue, SaveSlots, saveSettings, type SaveContext, type SaveSettings
 import { checkedFolder } from "../issue-trackers/issue-save";
 import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
-import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
+import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, NotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
@@ -171,6 +172,40 @@ const AUTO_RETRY_DELAY_MS = 5_000;
 /** What a step keeps of a command's output, from the end. */
 const OUTPUT_TAIL = 16 * 1024;
 const SCREEN_LINES = 200;
+/** How much of a trusted folder's path a start's record and audit row keep (`shownPath`), in characters (code points). */
+const TRUSTED_FOLDER_SHOWN = 512;
+
+/**
+ * What an agent.start in a mode that asks before nothing lets its agent answer for the owner.
+ * The owner's allowBypass, checked before, is also the consent to accept the CLI's own
+ * first-time warning about the mode on a host that never saw it, and its question about
+ * trusting the folder the step named; an agent older than 0.1.48 ignores both and stops at the
+ * first. `held`: the folder had an empty part, so its question is left to a person.
+ *
+ * ⚠ A DRY RUN ANSWERS NEITHER. Both answers stay on the host for good, outside the run. It asks
+ * the agent to judge them as a run would and press nothing (`judgeStartQuestions`); an agent
+ * that does not know the field stops at the first question, and the dry run says it could not
+ * tell what a run would do.
+ */
+export function startConsents(dryRun: boolean, held: boolean): Pick<DispatchRequest, "acceptBypassWarning" | "acceptFolderTrust" | "judgeStartQuestions" | "folderTrustHeld"> {
+  const note = held ? { folderTrustHeld: true } : {};
+  if (dryRun) return { judgeStartQuestions: true, ...note };
+  return held ? { acceptBypassWarning: true, ...note } : { acceptBypassWarning: true, acceptFolderTrust: true };
+}
+
+/**
+ * What a dry run's start found its agent would do at the CLI's first start question, from what
+ * the agent reported when it only judged (`judgeStartQuestions`): answer it (the folder, with
+ * nothing that keeps it waiting; or the bypass warning), wait (with why), or nothing it could
+ * tell, which is what an agent that does not know the field leaves.
+ */
+export function dryRunStartOf(row: Pick<SessionDispatch, "folderTrustFolder" | "folderTrustWhy" | "folderTrustDeclares" | "bypassWarningWouldAccept" | "request">): "would-answer" | "would-wait" | "could-not-tell" {
+  const left = row.folderTrustWhy !== null || (row.folderTrustDeclares ?? []).length > 0;
+  if (row.request?.folderTrustHeld === true && (row.folderTrustFolder !== null || left)) return "would-wait";
+  if (row.folderTrustFolder !== null) return left ? "would-wait" : "would-answer";
+  if (left) return "would-wait";
+  return row.bypassWarningWouldAccept ? "would-answer" : "could-not-tell";
+}
 /**
  * An event-started run may lead to another this many times in a row (run A fails, its
  * `workflow.run.failed` starts B, B fails …); the next event in the chain starts nothing.
@@ -2260,7 +2295,7 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
     const rendered = renderTemplate(text, { ...(await this.context(run)), ...extra }, { missing, ...(encode ? { encode } : {}) });
     if (rendered.ok) return rendered;
     return { ok: false, result: fail(rendered.code, rendered.message) };
@@ -2360,18 +2395,21 @@ export class WorkflowEngine {
     }
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
-    const cwd = fieldOf(filled.rendered, "cwd");
+    const folder = filled.rendered.fields.find((item) => item.field === "cwd");
+    const cwd = folder?.value;
+    // ⚠ A FOLDER WITH AN EMPTY PART NAMES ITS PARENT. `~/work/{{ nodes.name.output.stdout }}`
+    // after a command that printed nothing is `~/work/`, and trusting that trusts every folder
+    // below it, for good: the start still happens, and leaves the question to a person. A blank
+    // value counts as empty. (An input left empty is not in the run, so naming it fails here as
+    // TEMPLATE_MISSING and nothing starts.)
+    const emptyPart = (folder?.emptyParts ?? 0) > 0;
     const request: DispatchRequest = {
       program: String(node.config.program),
       ...(typeof node.config.model === "string" ? { model: node.config.model } : {}),
       ...(typeof node.config.effort === "string" ? { effort: node.config.effort } : {}),
       permissionMode: mode,
       ...(cwd ? { cwd } : {}),
-      // The owner's allowBypass, checked above, is also the consent to accept the CLI's own
-      // first-time warning about the mode on a host that never saw it, and its question about
-      // trusting the folder this step named. An agent older than 0.1.48 ignores both and
-      // stops at the first, as it always did.
-      ...(asksBeforeNothing(mode) ? { acceptBypassWarning: true, acceptFolderTrust: true } : {}),
+      ...(asksBeforeNothing(mode) ? startConsents(run.dryRun, emptyPart) : {}),
       ...((await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {}),
     };
     return this.send(run, step, session, "start", request);
@@ -2523,12 +2561,36 @@ export class WorkflowEngine {
   /**
    * What a start's record and audit say when its agent accepted the CLI's folder-trust
    * question or its bypass warning: the step's output says so, and one audit row for each
-   * names the host, the program, the workflow and the consent it acted on. Never the
-   * screen's text, and never the folder: no audit row records a working folder.
+   * names the host, the program, the workflow and the consent it acted on. The folder's row
+   * and the output (`trustedFolder`) also name the folder, as the agent judged it with every
+   * link resolved (`folderTrustFolder`), shown with `shownPath`: a path, never the screen's
+   * text, and never the step's `cwd`, which may name it through a link. An agent that does not
+   * report it names none.
+   *
+   * Why a start left the question to a person is in the output with no row: the words from a
+   * closed list (`folderTrustDeclares`), the cause they do not say (`folderTrustWhy`), the
+   * folder (`folderTrustFolder`), and `folderTrustHeld` when the step's folder had an empty
+   * part. A dry run's start answered nothing: `dryRunStart` says what a run would have done.
+   * `startConsentFloor` names the agent release a start's consents need, when the host's agent
+   * was older and was sent none.
    */
   private dialogsAccepted(run: WorkflowRun, step: WorkflowStep, session: HeldSession, row: SessionDispatch): { output: Record<string, unknown>; audits?: { audits: AuditEntry[] } } {
     const output: Record<string, unknown> = {};
     const audits: AuditEntry[] = [];
+    const declares = row.folderTrustDeclares ?? [];
+    if (declares.length > 0) output.folderTrustDeclares = declares;
+    if (row.folderTrustWhy) output.folderTrustWhy = row.folderTrustWhy;
+    const judged = row.folderTrustFolder ? shownPath(row.folderTrustFolder, TRUSTED_FOLDER_SHOWN) : null;
+    const folder = row.folderTrustAccepted ? judged : null;
+    if (folder !== null) output.trustedFolder = folder;
+    else if (judged !== null) output.folderTrustFolder = judged;
+    if (row.code === "START_WAITING") {
+      if (row.request?.folderTrustHeld === true) output.folderTrustHeld = true;
+      // The host's agent was too old to look at the folder, and was sent no consent: the
+      // release it needs, for the page to name.
+      if (row.request?.startConsentWithheld === true) output.startConsentFloor = agentFloorRelease("folderLookBelow");
+      if (run.dryRun) output.dryRunStart = dryRunStartOf(row);
+    }
     const record = (key: "folderTrustAccepted" | "bypassWarningAccepted", action: string): void => {
       if (!row[key]) return;
       output[key] = true;
@@ -2546,6 +2608,7 @@ export class WorkflowEngine {
           program: row.request?.program ?? null,
           permissionMode: row.request?.permissionMode ?? null,
           consent: "allowBypass",
+          ...(key === "folderTrustAccepted" && folder !== null ? { folder } : {}),
         },
       });
     };

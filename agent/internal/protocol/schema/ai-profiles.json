@@ -25,6 +25,11 @@
       "folderTrust": {
         "accept": "^Yes, I trust this folder$",
         "cursor": "❯",
+        "declares": {
+          "hooks": "This folder configures hooks|\\(runs commands\\)",
+          "mcp": "Trusting this folder loads .*\\(MCP servers\\)",
+          "settings": "Trusting this folder loads .*\\.claude/settings(?:\\.local)?\\.json"
+        },
         "footer": "^enter to confirm · esc to cancel$",
         "options": [
           "^No, exit$",

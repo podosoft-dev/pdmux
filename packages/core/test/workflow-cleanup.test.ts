@@ -183,7 +183,7 @@ describe('[TC-PDFLOW-081] when a clean-up runs, for how long, and what a continu
 			nodes: { build: { output: { exitCode: 2 } } },
 			end: { status: 'failed', code: 'EXIT_NONZERO', message: 'build: exit 2', nodeId: 'build' },
 		});
-		expect(rendered).toEqual({ ok: true, value: 'build: build: exit 2 (2)' });
+		expect(rendered).toEqual({ ok: true, value: 'build: build: exit 2 (2)', emptyParts: 0 });
 	});
 
 	it('does not carry the clean-up into a continued run, nor continue from it', () => {

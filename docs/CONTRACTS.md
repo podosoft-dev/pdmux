@@ -657,9 +657,11 @@ server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?
                                                   text, submit, keys[], program?, model?, effort?,
                                                   permissionMode, cwd?, timeoutMs,
                                                   acceptBypassWarning, acceptFolderTrust,
-                                                  noteFolder } }
+                                                  noteFolder, judgeStartQuestions } }
 agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[],
-                                                      bypassWarningAccepted, folderTrustAccepted } }
+                                                      bypassWarningAccepted, folderTrustAccepted,
+                                                      folderTrustDeclares[], folderTrustWhy?,
+                                                      folderTrustFolder?, bypassWarningWouldAccept? } }
 ```
 
 - `action` is `send` (paste `text`, Enter when `submit`), `start` (start `program` in an empty
@@ -684,19 +686,53 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   for a workflow whose owner allowed bypass ([`AUTOMATION.md`](AUTOMATION.md) §5). Anything else
   on the screen still ends the start with `START_WAITING`. `bypassWarningAccepted` (default
   `false`) says the agent pressed accept, also when a second question then stopped the start.
-  An agent before 0.1.48 drops the field and stops at the warning; a server before it drops the
-  result's field.
+  The server sends it, `acceptFolderTrust` and `judgeStartQuestions` only to an agent from 0.1.49
+  (`AGENT_FLOOR.folderLookBelow`), the first that looks at the folder; an older one gets none of
+  them. A server before it drops the result's field.
 - `acceptFolderTrust` (default `false`), under the same condition, lets that `start` accept the
   CLI's question about trusting the folder it starts in, when the screen matches the profile's
   `folderTrust` as a whole and the folder its `text` captures in the group `path` is the `cwd`
   this start named, with `~` expanded and links resolved, on every read. `folderTrustAccepted`
   (default `false`) says the agent pressed accept. Either dialog may come alone, in either order.
-  An agent before 0.1.48 drops the field and stops at the question.
+  Sent only to an agent from 0.1.49, as `acceptBypassWarning` is.
 - `noteFolder` (default `false`) asks the agent, on a `start` or a `send`, to note the session's
   folder under the dispatch's `commandId` before it marks and types, for a later `sessionCheck`
   rule on what the run changed (C6-8). The server sets it only on a run's first start or prompt to
   a session that such a rule checks. The note stays on the host ([`AUTOMATION.md`](AUTOMATION.md)
   §2.4). An agent that does not know the field ignores it, and the check then cannot tell.
+- `folderTrustDeclares` (default `[]`) is why a start left the folder-trust question to a person,
+  beside `folderTrustAccepted: false` and `START_WAITING`: words from the closed list
+  `FOLDER_TRUST_DECLARES` (`settings`, `hooks`, `mcp`) for what the question named and what the
+  agent found in the folder and the folders above it (`.claude/settings.json` and
+  `.claude/settings.local.json` are `settings`, `.mcp.json` is `mcp`; looked for with `lstat`
+  only). An agent answers the question only where both are empty. On the wire the words are open
+  strings (at most 8, each at most 32 characters): a word a newer agent adds does not reject the
+  frame, and the server keeps only the words it knows. A server before the field drops it; an
+  agent before 0.1.49 sends none.
+- `folderTrustWhy` (optional) is why a start left the question to a person when the declares
+  words do not say it: `home` (the folder is the home folder, a folder above it or `/`), `below`
+  (beside the declares words: what was found is in a folder below, not in the folder or above),
+  `shared` (another user could change the folder or a folder below it: it belongs to another
+  user, or every user or a group other than the agent user's own primary group may write in it),
+  `unlooked` (the look below could not finish: 2,000 entries, 250 ms, a folder or its owner it
+  could not read, a link to a folder). Lowercase letters and dashes, at most 32 characters: a word a newer agent
+  adds does not reject the frame; the server keeps it as `other` and never shows it. No path of
+  what was found goes over the wire.
+- `folderTrustFolder` (optional) is the folder the agent judged, with `~` expanded and every link
+  resolved: set when it pressed accept and when it left the question to a person or only judged
+  it. An absolute path of at most 1024 bytes with no control or format character; an agent never
+  sends one it cannot (it then leaves the question to a person). The server's record, the audit
+  row and the run page read this field and nothing else; a result without it names no folder.
+- `judgeStartQuestions` (default `false`) has a `start` judge the bypass warning and the
+  folder-trust question as a start with both consents would, and press nothing (a dry run's
+  start). The agent answers `START_WAITING` at the first one, with the folder fields as above and
+  `bypassWarningWouldAccept: true` when it was the warning a start with the consent would accept.
+  It wins over the two accept fields; the server sends it in their place, and only to an agent
+  from 0.1.49: an older one would ignore it and press.
+- The profile's `folderTrust.text` is the plain question alone, the key every agent reads, so no
+  agent accepts a wording that names something to load. `folderTrust.declares` holds one pattern
+  for each word, searched for in the question's text; it never accepts anything, and an agent
+  before 0.1.49 ignores the key.
 - ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
   tmux. A name can change under a running workflow; the id cannot.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of

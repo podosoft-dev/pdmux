@@ -149,6 +149,7 @@ func NewAgentDispatch() AgentDispatch {
 func (x *AgentDispatch) applyDefaults() {
 	x.AcceptBypassWarning = false
 	x.AcceptFolderTrust = false
+	x.JudgeStartQuestions = false
 	x.Keys = []string{}
 	x.NoteFolder = false
 	x.PermissionMode = "default"
@@ -749,6 +750,7 @@ func NewDispatchResult() DispatchResult {
 func (x *DispatchResult) applyDefaults() {
 	x.BypassWarningAccepted = false
 	x.FolderTrustAccepted = false
+	x.FolderTrustDeclares = []string{}
 	x.Lines = []string{}
 	x.Message = ""
 }

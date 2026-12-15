@@ -6,6 +6,7 @@
  * and the approval inbox all read a run through these and never decide it twice.
  */
 import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, TASK_TYPE, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
@@ -572,25 +573,159 @@ export function decisionText(
 
 export interface AcceptedCopy {
   acceptedFolderTrust: string;
+  /** The same, naming the folder (`{folder}`), for a record that has it (`trustedFolder`). */
+  acceptedFolderTrustIn: string;
   acceptedBypassWarning: string;
 }
 
-/** What an agent.start step's output says it accepted for its owner; the run view says it in words. */
-export const ACCEPTED_KEYS = ["folderTrustAccepted", "bypassWarningAccepted"] as const;
+/**
+ * A sentence that may name a host folder: the folder is drawn apart from the words around it,
+ * its direction isolated (`<bdi dir="ltr">`), so a path in another script cannot reorder them.
+ * `folder` is null for a sentence that names none; `after` then is empty.
+ */
+export interface FolderSentence {
+  before: string;
+  folder: string | null;
+  after: string;
+}
+
+/** `template` filled in from `values`, split where it names `{folder}`. */
+function withFolder(template: string, values: Record<string, string>, folder: string | null): FolderSentence {
+  const filled = fmt(template, values);
+  if (folder === null) return { before: filled, folder: null, after: "" };
+  const at = filled.indexOf("{folder}");
+  if (at < 0) return { before: filled, folder: null, after: "" };
+  return { before: filled.slice(0, at), folder, after: filled.slice(at + "{folder}".length) };
+}
+
+/** The whole sentence as one string, for a test or a line with no room to draw the folder apart. */
+export function sentenceText(sentence: FolderSentence): string {
+  return `${sentence.before}${sentence.folder ?? ""}${sentence.after}`;
+}
+
+/**
+ * What an agent.start step's output says about the CLI's start questions: what it accepted for
+ * its owner, the folder, why it left the folder's question to a person, and what a dry run
+ * found. The run view says them in words, never as rows: `folderTrustWhy` in particular is a
+ * word for the code, not for a person.
+ */
+export const ACCEPTED_KEYS = [
+  "folderTrustAccepted",
+  "trustedFolder",
+  "folderTrustDeclares",
+  "folderTrustWhy",
+  "folderTrustFolder",
+  "folderTrustHeld",
+  "dryRunStart",
+  "startConsentFloor",
+  "bypassWarningAccepted",
+] as const;
+
+const folderOf = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
 
 /**
  * The questions an agent.start step answered for its workflow's owner under the workflow's
  * `allowBypass` (`setting` is that switch's name on screen), as sentences in the order the CLI
- * asks them: the folder first, then the warning. Nothing when the output does not say so.
+ * asks them: the folder first, naming it when the record has it (`trustedFolder`, the folder
+ * the agent judged with every link resolved), then the warning. Nothing when the output does
+ * not say so.
  */
-export function acceptedText(output: WorkflowStepView["output"], copy: AcceptedCopy, setting: string): string[] {
+export function acceptedText(output: WorkflowStepView["output"], copy: AcceptedCopy, setting: string): FolderSentence[] {
   if (!output) return [];
-  const sentences: string[] = [];
-  if (output.folderTrustAccepted === true) sentences.push(fmt(copy.acceptedFolderTrust, { setting }));
-  if (output.bypassWarningAccepted === true) sentences.push(fmt(copy.acceptedBypassWarning, { setting }));
+  const sentences: FolderSentence[] = [];
+  if (output.folderTrustAccepted === true) {
+    const folder = folderOf(output.trustedFolder);
+    sentences.push(folder !== null ? withFolder(copy.acceptedFolderTrustIn, { setting }, folder) : withFolder(copy.acceptedFolderTrust, { setting }, null));
+  }
+  if (output.bypassWarningAccepted === true) sentences.push(withFolder(copy.acceptedBypassWarning, { setting }, null));
   return sentences;
 }
 
+export interface TrustWaitCopy {
+  asked: string;
+  /** `{folder}`. */
+  askedIn: string;
+  mayAsk: string;
+  /** `{what}`. */
+  declaresHere: string;
+  /** `{what}`. */
+  declaresBelow: string;
+  home: string;
+  /** Another user can change the folder or a folder in it (`shared`). */
+  shared: string;
+  unlooked: string;
+  held: string;
+  noCause: string;
+  answerInSession: string;
+  trustParent: string;
+  dryWouldAnswer: string;
+  dryWouldWait: string;
+  dryWarning: string;
+  dryCouldNotTell: string;
+  dryStops: string;
+  /** `{version}`: the host's agent was older than it, and was sent no consent. */
+  olderAgent: string;
+}
+
+export interface RefusedCopy {
+  trustWait: TrustWaitCopy;
+  declaresSettings: string;
+  declaresHooks: string;
+  declaresMcp: string;
+}
+
+/** The cause of a wait the output names, in the reader's words; null when it names none. */
+function waitCause(output: Record<string, unknown>, copy: RefusedCopy): string | null {
+  const words = Array.isArray(output.folderTrustDeclares) ? output.folderTrustDeclares : [];
+  const named: Record<string, string> = { settings: copy.declaresSettings, hooks: copy.declaresHooks, mcp: copy.declaresMcp };
+  const what = FOLDER_TRUST_DECLARES.filter((word) => words.includes(word)).map((word) => named[word]).join(", ");
+  const why = output.folderTrustWhy;
+  if (why === "below" && what !== "") return fmt(copy.trustWait.declaresBelow, { what });
+  if (what !== "") return fmt(copy.trustWait.declaresHere, { what });
+  if (why === "home") return copy.trustWait.home;
+  if (why === "shared") return copy.trustWait.shared;
+  if (why === "unlooked") return copy.trustWait.unlooked;
+  // `below` with no word this page knows, `other`, or a word a newer server adds.
+  if (typeof why === "string" || words.length > 0) return copy.trustWait.noCause;
+  return null;
+}
+
+/**
+ * Why an agent.start step waits at the CLI's start questions, and what a person can do, in the
+ * reader's words in place of the agent's English message: the folder the agent judged (drawn
+ * apart), why it left the question (`waitCause`), or what a dry run found a run would do
+ * (`dryRunStart`). `named: false` leaves the folder out, for a line too short to draw it apart.
+ * Null for any other step, and for a record that says none of it.
+ */
+export function startWaitingText(output: WorkflowStepView["output"], copy: RefusedCopy, named = true): FolderSentence | null {
+  if (!output) return null;
+  const words = copy.trustWait;
+  const folder = named ? folderOf(output.folderTrustFolder) : null;
+  const asked = (rest: string[]): FolderSentence =>
+    folder !== null ? withFolder(`${words.askedIn} ${rest.join(" ")}`, {}, folder) : withFolder([words.asked, ...rest].join(" "), {}, null);
+  const cause = waitCause(output, copy);
+  const dry = output.dryRunStart;
+  // The host's agent was too old to look at the folder and was sent no consent: that is the
+  // whole reason, in a run and in a dry run alike. Only a release number is drawn.
+  const floor = typeof output.startConsentFloor === "string" && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(output.startConsentFloor) ? output.startConsentFloor : null;
+  if (floor !== null) {
+    return withFolder([words.mayAsk, fmt(words.olderAgent, { version: floor }), dry !== undefined ? words.dryStops : words.trustParent].join(" "), {}, null);
+  }
+  if (dry === "would-answer") {
+    // A folder named is the folder's question; none, the warning's (`bypassWarningWouldAccept`).
+    return folderOf(output.folderTrustFolder) !== null
+      ? asked([words.dryWouldAnswer, words.dryStops, words.trustParent])
+      : withFolder([words.dryWarning, words.dryStops].join(" "), {}, null);
+  }
+  if (dry === "would-wait") {
+    if (output.folderTrustHeld === true) return asked([words.held, words.dryWouldWait, words.dryStops, words.trustParent]);
+    return asked([cause ?? words.noCause, words.dryWouldWait, words.dryStops, words.trustParent]);
+  }
+  if (dry === "could-not-tell") return withFolder([words.dryCouldNotTell, words.dryStops].join(" "), {}, null);
+  if (cause !== null) return asked([cause, words.answerInSession, words.trustParent]);
+  if (output.folderTrustHeld === true) return withFolder([words.mayAsk, words.held, words.answerInSession, words.trustParent].join(" "), {}, null);
+  return null;
+}
 /**
  * Which status chip a run or a step wears (docs/DESIGN.md "Status"). A person is waiting to be
  * asked (`pending`, `waiting`), has paused it, or was handed the run (`handed-over`): warning.

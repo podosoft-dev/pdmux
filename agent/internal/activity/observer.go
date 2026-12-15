@@ -587,6 +587,50 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	return activity
 }
 
+// FrontAI is the AI CLI a dispatch started in the terminal, as this pass sees
+// it: the first member of the terminal's foreground group that an AI profile
+// knows and that descends from the terminal's first process (a native
+// session's shell, a tmux pane's process), so a program run from that shell.
+// 0 when no such process is in front, or this pass cannot say.
+func (p *Pass) FrontAI(target Target) int {
+	if !p.ok || target.ShellPID <= 0 {
+		return 0
+	}
+	first, ok := p.table.Proc(target.ShellPID)
+	if !ok {
+		return 0
+	}
+	foreground := target.ForegroundPgid
+	if foreground <= 0 {
+		foreground = first.TPGID
+	}
+	if foreground <= 0 {
+		return 0
+	}
+	for _, member := range p.table.Members(foreground) {
+		names := ProcessNames(member.Comm, p.table.Argv(member.PID))
+		if _, known := Match(p.o.Profiles(), names); known && p.descends(member.PID, target.ShellPID) {
+			return member.PID
+		}
+	}
+	return 0
+}
+
+// descends says pid is a child of ancestor, or a child of one of its children.
+func (p *Pass) descends(pid, ancestor int) bool {
+	for range 64 {
+		proc, ok := p.table.Proc(pid)
+		if !ok || proc.PPID <= 0 || proc.PPID == pid {
+			return false
+		}
+		if proc.PPID == ancestor {
+			return true
+		}
+		pid = proc.PPID
+	}
+	return false
+}
+
 // findAI is the first member of the foreground group an AI profile knows.
 func (p *Pass) findAI(members []Proc) (Profile, int, bool) {
 	for _, member := range members {

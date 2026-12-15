@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
@@ -58,10 +62,24 @@ type dispatchLook struct {
 	pane string
 	// key names the terminal for the observer (activity.NativeKey, TmuxKey).
 	key string
+	// aiPID is the AI CLI in front that the session's shell started
+	// (activity.Pass.FrontAI); 0 when there is none or it cannot be told.
+	aiPID int
 	// bypassWarningAccepted says a start pressed accept on the CLI's bypass
 	// warning before this look, whatever the look shows; folderTrustAccepted the
 	// same for its folder-trust question.
 	bypassWarningAccepted, folderTrustAccepted bool
+	// folderTrustDeclares is why a start left its folder-trust question to a
+	// person: what the question named and what the folder holds
+	// (protocol.FolderTrustDeclares); folderTrustWhy says it when those words do
+	// not (protocol.FolderTrustWhy).
+	folderTrustDeclares []string
+	folderTrustWhy      string
+	// folderTrustFolder is the folder a start judged for that question, resolved.
+	folderTrustFolder string
+	// bypassWarningWouldAccept says a start that only judges (a dry run) saw the
+	// bypass warning a start with the consent would have accepted.
+	bypassWarningWouldAccept bool
 }
 
 func (l dispatchLook) state() string {
@@ -582,9 +600,28 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 			warning = &startDialog{dialog: warningDialog, what: "bypass warning"}
 		}
 	}
+	// judged is what the start found about the folder-trust question, once it
+	// showed (trustLeft): the folder it pressed accept for, or why it left it.
+	var judged trustVerdict
+	// wouldAnswerTrust and wouldAcceptWarning say what a start that only judges
+	// found a start with the consent would answer (judgeDialog).
+	var wouldAnswerTrust, wouldAcceptWarning bool
+	// cli is the CLI this start ran, as the first look that showed it in front
+	// saw it; a start question is read only from its own screen (cliSight).
+	var cli *cliSight
 	finish := func(look dispatchLook, err error) (dispatchLook, error) {
 		look.folderTrustAccepted = trust != nil && trust.accepted
+		if judged.reason != "" {
+			look.folderTrustDeclares, look.folderTrustWhy = judged.words, judged.why
+		}
+		// The folder goes in the result only with what was decided about it: accepted,
+		// left with a reason, or judged one a start would answer. A question the start
+		// left for another reason (a wording it does not take, another folder) names none.
+		if (trust != nil && trust.accepted) || judged.reason != "" || wouldAnswerTrust {
+			look.folderTrustFolder = judged.folder
+		}
 		look.bypassWarningAccepted = warning != nil && warning.accepted
+		look.bypassWarningWouldAccept = wouldAcceptWarning
 		return look, err
 	}
 	began := time.Now()
@@ -602,6 +639,9 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 			idleSince = time.Time{}
 		}
 		if now.profile() == program {
+			if cli == nil {
+				cli = sightOf(now, trust, warning)
+			}
 			switch now.state() {
 			case activity.StateIdle:
 				// ⚠ THE FIRST PROMPT IS NOT READY. Measured with Codex 0.175.0: its
@@ -614,11 +654,39 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 					return finish(now, nil)
 				}
 			case activity.StateWaiting:
+				// ⚠ ONLY A FOLDER THAT DECLARES NOTHING. Trusting a folder loads what
+				// it declares: settings whose hooks run commands, plugins they enable,
+				// MCP servers. The profile's text is the plain question alone, so a
+				// wording that names anything is never accepted; and the CLI's wording
+				// is not relied on, as a newer one may say it differently: before any
+				// key, the folder and its parents are looked in (folderFiles).
+				lines := now.screen.Lines
+				if trust != nil || warning != nil {
+					own, why := cli.own(now)
+					if why != "" {
+						return finish(now, refuse("START_WAITING", "%s started and is asking something first (%s)", program, why))
+					}
+					lines = own
+				}
+				if trust != nil && !trust.accepted {
+					if verdict, shown := trustLeft(trust.dialog, lines, cwd); shown {
+						judged = verdict
+						if verdict.reason != "" {
+							return finish(now, refuse("START_WAITING", "%s started and is asking something first (a %s: %s)", program, trust.what, verdict.reason))
+						}
+					}
+				}
 				// Claude Code 2.1.346 asks about the folder first and warns about the
 				// mode after; either may come alone, and the order is not relied on.
-				step := shownDialog(now.screen.Lines, trust, warning)
+				step := shownDialog(lines, trust, warning)
+				// ⚠ A START THAT JUDGES PRESSES NOTHING. Both answers stay on the host
+				// for good, so a dry run says what a real start would do here and leaves
+				// the question for a person.
+				if consent.judge {
+					return finish(now, judgeDialog(lines, step, trust, &wouldAnswerTrust, &wouldAcceptWarning, program))
+				}
 				if step != nil && !step.accepted {
-					answered, err := d.acceptDialog(ctx, target, now, step, program)
+					answered, err := d.acceptDialog(ctx, target, now, lines, cli, step, program)
 					if err != nil {
 						return finish(answered, err)
 					}
@@ -643,12 +711,124 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	}
 }
 
+// judgeDialog is how a start that only judges ends at a question the screen
+// shows: START_WAITING, saying what a start with the consent would have done.
+// The folder-trust question reached here passed trustLeft, so a real start
+// would answer it once the folder it names is the one this start named
+// (step.check); the bypass warning matched the profile whole.
+func judgeDialog(lines []string, step, trust *startDialog, wouldAnswerTrust, wouldAcceptWarning *bool, program string) error {
+	if step == nil {
+		return refuse("START_WAITING", "%s started and is asking something first", program)
+	}
+	if step.check != nil {
+		if match, ok := step.dialog.Match(lines); ok {
+			if why := step.check(match); why != "" {
+				return refuse("START_WAITING", "%s started and is asking something first (a %s: %s)", program, step.what, why)
+			}
+		}
+	}
+	if step == trust {
+		*wouldAnswerTrust = true
+	} else {
+		*wouldAcceptWarning = true
+	}
+	return refuse("START_WAITING", "%s started and is asking something first (a %s: a start with the consent would answer it; this one only judges, so a person answers it)", program, step.what)
+}
+
 // startConsent is what a start may answer for its caller's owner: the CLI's
 // warning about a mode that asks before nothing, and its question about trusting
 // the folder the start named. The server sets both only for a workflow whose
 // owner allowed such a mode (allowBypass).
 type startConsent struct {
 	bypassWarning, folderTrust bool
+	// judge has the start judge both questions as a start with both consents
+	// would, and press nothing: a dry run's start (judgeStartQuestions).
+	judge bool
+}
+
+// startConsentOf is what a start dispatch lets the agent answer. A start that
+// judges is given both consents to judge with, and presses nothing.
+func startConsentOf(command protocol.AgentDispatch) startConsent {
+	if command.JudgeStartQuestions {
+		return startConsent{bypassWarning: true, folderTrust: true, judge: true}
+	}
+	return startConsent{bypassWarning: command.AcceptBypassWarning, folderTrust: command.AcceptFolderTrust}
+}
+
+// cliSight is the CLI a start ran, as the first look that showed it in front
+// saw it: its process, the rows above the cursor then, and whether a start
+// question was already on screen.
+//
+// ⚠ A QUESTION IS READ ONLY FROM THE CLI'S OWN SCREEN. What the shell printed
+// before the CLI came to the front stays above the CLI's first draw: the
+// shell's old output, the command line, and anything the shell ran first, such
+// as a profile or a cd hook printing a file, which can hold the question word
+// for word. Measured in review (Claude Code 2.1.346): a cd hook that printed a
+// file holding the plain question made a start press Down twice before the CLI
+// drew anything. So the rows above the cursor at that first look are never
+// read as the CLI's, a question already on screen then is left to a person
+// (nothing tells it from one the shell printed; the CLI took 0.5 s or more to
+// draw its first question, two looks), and every look before a key must show
+// the same process in front, run from the session's shell (FrontAI).
+type cliSight struct {
+	pid    int
+	before []string
+	asked  bool
+}
+
+// sightOf is the CLI as look first shows it in front: the rows above the
+// cursor, blank rows at their end dropped, and whether any of steps' dialogs
+// is framed on the screen.
+func sightOf(look dispatchLook, steps ...*startDialog) *cliSight {
+	lines := look.screen.Lines
+	rows := len(lines)
+	if y := look.screen.CursorY; y >= 0 && y < rows {
+		rows = y
+	}
+	for rows > 0 && strings.TrimSpace(lines[rows-1]) == "" {
+		rows--
+	}
+	sight := &cliSight{pid: look.aiPID, before: slices.Clone(lines[:rows])}
+	for _, step := range steps {
+		if step == nil {
+			continue
+		}
+		if _, framed := step.dialog.Declared(lines); framed {
+			sight.asked = true
+		}
+	}
+	return sight
+}
+
+// own is look's screen with the rows left from before the CLI's first draw
+// blanked, or why a question on it is not the CLI's to be answered.
+func (c *cliSight) own(look dispatchLook) ([]string, string) {
+	switch {
+	case c.asked:
+		return nil, "the question was already on the screen when the CLI came to the front, and nothing tells it from text the shell printed"
+	case look.aiPID == 0 || look.aiPID != c.pid:
+		return nil, "the program in front is not the CLI this start ran from the session's shell"
+	}
+	lines := slices.Clone(look.screen.Lines)
+	for i := range beforeRows(c.before, lines) {
+		lines[i] = ""
+	}
+	return lines, ""
+}
+
+// beforeRows is how many rows at the top of lines are rows of before, in
+// order: the CLI's output scrolls them up, and a row it draws over ends them.
+// The longest such run, from any row of before, is taken.
+func beforeRows(before, lines []string) int {
+	most := 0
+	for from := range before {
+		run := 0
+		for run < len(lines) && from+run < len(before) && lines[run] == before[from+run] {
+			run++
+		}
+		most = max(most, run)
+	}
+	return most
 }
 
 // startDialog is a dialog a start may answer, and whether it did.
@@ -672,6 +852,174 @@ func shownDialog(lines []string, steps ...*startDialog) *startDialog {
 		}
 	}
 	return nil
+}
+
+// trustVerdict is what a start found before it answers the folder-trust
+// question: the folder, and why it leaves the question to a person, if it does.
+type trustVerdict struct {
+	// folder is the folder the question would trust, every link resolved, as
+	// the result reports it (protocol.DispatchResult.FolderTrustFolder); "" when
+	// it cannot be resolved or reported.
+	folder string
+	// words are protocol.FolderTrustDeclares words: what the question named and
+	// what the folder, a folder above it or a folder below it holds.
+	words []string
+	// why is a protocol.FolderTrustWhy word, when the words alone do not say it.
+	why string
+	// reason says in English why the start leaves the question to a person; ""
+	// when it may answer.
+	reason string
+}
+
+// trustLeft judges the folder-trust question the screen shows, before any key.
+// ok is false when the screen does not show that question.
+//
+// ⚠ TRUSTING A FOLDER TRUSTS EVERYTHING THAT WILL EVER BE BELOW IT, FOR GOOD,
+// on that host account: a later start in a folder below asks nothing and loads
+// what that folder declares. So a start answers only for a folder that is not
+// the home folder or above it, that holds nothing the CLI loads in it, in a
+// folder above it (folderFiles) or in a folder below it (lookBelow), and that
+// no other user can change, nor any folder below it (folderShared). A look
+// that cannot finish leaves the question to a person too.
+func trustLeft(dialog *activity.Dialog, lines []string, cwd string) (trustVerdict, bool) {
+	named, ok := dialog.Declared(lines)
+	if !ok {
+		return trustVerdict{}, false
+	}
+	folder, err := namedFolder(cwd)
+	if err != nil {
+		// folderNamed refuses it before any key, with its own reason.
+		return trustVerdict{}, true
+	}
+	home, err := resolvedHome()
+	if err != nil {
+		return trustVerdict{why: protocol.FolderTrustWhyUnlooked, reason: "the home folder could not be resolved"}, true
+	}
+	if !reportableFolder(folder) {
+		return trustVerdict{reason: "the folder's name cannot be put in the record"}, true
+	}
+	verdict := trustVerdict{folder: folder}
+	// The CLI words its question about the home folder differently, and that
+	// wording is not relied on: the home folder and every folder above it wait.
+	if folder == home || folder == filepath.Dir(folder) || strings.HasPrefix(home, folder+string(filepath.Separator)) {
+		verdict.why, verdict.reason = protocol.FolderTrustWhyHome, "it is the home folder or a folder above it, and trusting it trusts every folder below it"
+		return verdict, true
+	}
+	above, aboveErr := folderFiles(folder, home)
+	below := lookBelow(folder, lookBelowEntries, lookBelowFor)
+	here := slices.Concat(named, above, below.in)
+	for _, word := range protocol.FolderTrustDeclares {
+		if slices.Contains(here, word) || slices.Contains(below.below, word) {
+			verdict.words = append(verdict.words, word)
+		}
+	}
+	switch {
+	case aboveErr != nil:
+		verdict.why, verdict.reason = protocol.FolderTrustWhyUnlooked, "the folder and the folders above it could not be looked in"
+	case len(here) > 0:
+		verdict.reason = "the folder declares " + declaresPhrase(verdict.words) + ", and a start answers it only for a folder that declares nothing"
+	case len(verdict.words) > 0:
+		verdict.why, verdict.reason = protocol.FolderTrustWhyBelow, "a folder below it holds "+declaresPhrase(verdict.words)+", which trusting the folder would load at a later start there"
+	case below.shared != "":
+		verdict.why, verdict.reason = protocol.FolderTrustWhyShared, below.shared+", and what another user puts there would load at a later start with no question"
+	case below.unlooked != "":
+		verdict.why, verdict.reason = protocol.FolderTrustWhyUnlooked, below.unlooked
+	}
+	return verdict, true
+}
+
+// resolvedHome is the home folder with every link resolved.
+func resolvedHome() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(home)
+}
+
+// reportableFolder says whether folder can go in a result as the folder a start
+// judged (dispatchResult.folderTrustFolder): absolute, at most
+// folderTrustFolderBytes, and only characters that are drawn (no control or
+// format character, no line separator). A folder that cannot is not answered
+// for: the record would not say what was trusted.
+func reportableFolder(folder string) bool {
+	if !strings.HasPrefix(folder, "/") || len(folder) > folderTrustFolderBytes || !utf8.ValidString(folder) {
+		return false
+	}
+	for _, r := range folder {
+		if !unicode.IsGraphic(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// folderTrustFolderBytes is the longest folder a result reports (the contract's
+// FOLDER_TRUST_FOLDER_BYTES).
+const folderTrustFolderBytes = 1024
+
+// declaresPhrase names words of protocol.FolderTrustDeclares in English.
+func declaresPhrase(words []string) string {
+	said := map[string]string{"settings": "project settings", "hooks": "hooks that run commands", "mcp": "MCP servers"}
+	var names []string
+	for _, word := range words {
+		names = append(names, said[word])
+	}
+	if len(names) < 2 {
+		return strings.Join(names, "")
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// projectFiles are the files a folder, or a folder above it, holds that the CLI
+// loads once that folder is trusted, and the word each one declares. Claude
+// Code 2.1.346 named each in its question (testdata/screens/cl-folder-trust-*),
+// the last one "here or above".
+var projectFiles = []struct{ name, word string }{
+	{filepath.Join(".claude", "settings.json"), "settings"},
+	{filepath.Join(".claude", "settings.local.json"), "settings"},
+	{".mcp.json", "mcp"},
+}
+
+// folderFiles names what folder, and each folder above it up to home or the
+// file system root, declares by holding one of projectFiles, in
+// protocol.FolderTrustDeclares order. It errs when it cannot tell.
+//
+// ⚠ LSTAT ONLY. Nothing is opened or read: what a file says is the CLI's to
+// read once a person trusts the folder, and opening a FIFO there would hang the
+// start. Anything at the name counts, a directory or a broken link too. The
+// file system compares the name as it does for the CLI's own open: one that
+// ignores case finds .Claude/settings.json here as the CLI would.
+//
+// The home folder's own .claude is the account's settings, not a project's, so
+// at the home folder only .mcp.json is looked for.
+func folderFiles(folder, home string) ([]string, error) {
+	found := map[string]bool{}
+	for dir := folder; ; dir = filepath.Dir(dir) {
+		for _, file := range projectFiles {
+			if dir == home && file.word == "settings" {
+				continue
+			}
+			_, err := os.Lstat(filepath.Join(dir, file.name))
+			switch {
+			case err == nil:
+				found[file.word] = true
+			case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+			default:
+				return nil, err
+			}
+		}
+		if dir == home || dir == filepath.Dir(dir) {
+			break
+		}
+	}
+	var words []string
+	for _, word := range protocol.FolderTrustDeclares {
+		if found[word] {
+			words = append(words, word)
+		}
+	}
+	return words, nil
 }
 
 // acceptedDialogs names the dialogs a start accepted, for its message.
@@ -736,7 +1084,7 @@ func namedFolder(cwd string) (string, error) {
 // Code 2.1.346 redraws a moved cursor in under 20 ms (measured in tmux on the plan
 // dialog), so the second read waits a key gap and gives the redraw up to
 // keysSettle; a read where the dialog is not the one matched ends it at once.
-func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, seen dispatchLook, step *startDialog, program string) (dispatchLook, error) {
+func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, seen dispatchLook, lines []string, cli *cliSight, step *startDialog, program string) (dispatchLook, error) {
 	stop := func(look dispatchLook, why string) (dispatchLook, error) {
 		return look, refuse("START_WAITING", "%s started and is asking something first (%s)", program, why)
 	}
@@ -747,7 +1095,7 @@ func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, see
 		return step.check(match)
 	}
 	dialog := step.dialog
-	match, ok := dialog.Match(seen.screen.Lines)
+	match, ok := dialog.Match(lines)
 	if !ok {
 		return stop(seen, "not the "+step.what+" this agent knows")
 	}
@@ -790,7 +1138,11 @@ moves:
 			if err != nil {
 				return stop(seen, "the session could not be read again")
 			}
-			again, ok := dialog.Match(now.screen.Lines)
+			own, why := cli.own(now)
+			if why != "" {
+				return stop(now, why)
+			}
+			again, ok := dialog.Match(own)
 			if !ok || now.profile() != program || now.state() != activity.StateWaiting {
 				return stop(now, "the "+step.what+" changed before it was accepted")
 			}
@@ -884,15 +1236,16 @@ func (n nativeDispatch) look(ctx context.Context) (dispatchLook, error) {
 	facts := info.Activity
 	screen := activity.Screen{Lines: reply.Lines, CursorX: facts.CursorX, CursorY: facts.CursorY}
 	pass := n.observer.Begin()
-	judged := pass.Observe(activity.Target{
+	target := activity.Target{
 		Key:            activity.NativeKey(n.id),
 		ShellPID:       *info.PID,
 		ForegroundPgid: facts.ForegroundPgid,
 		LastOutputAt:   facts.LastOutputAt,
 		HumanInputAt:   facts.LastInputAt,
 		Screen:         func() (activity.Screen, bool) { return screen, true },
-	})
-	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id)}, nil
+	}
+	judged := pass.Observe(target)
+	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target)}, nil
 }
 
 // press writes the key's bytes through the helper's guarded send. A helper
@@ -928,6 +1281,16 @@ func dispatchResult(command protocol.AgentDispatch, seen dispatchLook, err error
 	result.Activity = seen.activity
 	result.BypassWarningAccepted = seen.bypassWarningAccepted
 	result.FolderTrustAccepted = seen.folderTrustAccepted
+	result.FolderTrustDeclares = append([]string{}, seen.folderTrustDeclares...)
+	if seen.folderTrustWhy != "" {
+		result.FolderTrustWhy = ptr(seen.folderTrustWhy)
+	}
+	if seen.folderTrustFolder != "" {
+		result.FolderTrustFolder = ptr(seen.folderTrustFolder)
+	}
+	if seen.bypassWarningWouldAccept {
+		result.BypassWarningWouldAccept = ptr(true)
+	}
 	if err != nil {
 		result.Code, result.Message = codeOf(err)
 	}
@@ -1090,7 +1453,7 @@ func (d dispatcher) run(ctx context.Context, target dispatchTarget, command prot
 	case "interrupt":
 		return d.interrupt(ctx, target, deref(command.Program))
 	case "start":
-		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd), startConsent{bypassWarning: command.AcceptBypassWarning, folderTrust: command.AcceptFolderTrust})
+		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd), startConsentOf(command))
 	}
 	return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not know the action %q", command.Action)
 }

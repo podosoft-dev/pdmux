@@ -263,9 +263,9 @@ describe('[TC-PDFLOW-103] continuing from a step inside a group restarts its pas
 
 	it('fills the pass, and reads a step of the group that has not run yet as empty', () => {
 		const rendered = renderTemplate('{{ repeat.review.pass }} of {{ repeat.review.max }}', { inputs: {}, trigger: {}, nodes: {}, repeat: { review: { pass: 2, max: 3 } } });
-		expect(rendered).toEqual({ ok: true, value: '2 of 3' });
+		expect(rendered).toEqual({ ok: true, value: '2 of 3', emptyParts: 0 });
 		const text = 'Plan. {{ nodes.check.output.comment }}';
-		expect(renderTemplate(text, { inputs: {}, trigger: {}, nodes: {}, loose: ['plan', 'wait', 'check'] })).toEqual({ ok: true, value: 'Plan. ' });
+		expect(renderTemplate(text, { inputs: {}, trigger: {}, nodes: {}, loose: ['plan', 'wait', 'check'] })).toEqual({ ok: true, value: 'Plan. ', emptyParts: 1 });
 		expect(renderTemplate(text, { inputs: {}, trigger: {}, nodes: {} })).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
 		expect(renderTemplate('{{ nodes.pick.output.x }}', { inputs: {}, trigger: {}, nodes: {}, loose: ['check'] })).toMatchObject({ ok: false, code: 'TEMPLATE_MISSING' });
 	});

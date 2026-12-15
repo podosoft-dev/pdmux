@@ -18,6 +18,8 @@ import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "./text-cut";
 const EXCEPTIONS: Record<string, string> = {
   // Typed by a person: refused at the service (`assertStorable`, 400 TEXT_NOT_STORABLE), never changed.
   "Host.tags": "typed: HostsService.create/update refuse it",
+  // An agent's words: SessionDispatchService keeps only those of FOLDER_TRUST_DECLARES (knownDeclares).
+  "SessionDispatch.folderTrustDeclares": "words of ours: knownDeclares keeps only the contract's closed list",
   "Host.accountLabels": "typed: HostsService.update refuses it",
   "Workflow.description": "typed: WorkflowsService.create/update refuse it",
   "FileTransfer.basePath": "typed: `transferPath` refuses a NUL",
@@ -88,6 +90,8 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "HostService.probe", "AgentAuthFailure.sourceIp", "AgentEnrollment.consumedIp",
     "SessionAutomation.backend", "AutomationSlot.kind", "SessionDispatch.backend",
     "SessionDispatch.action", "SessionDispatch.status", "SessionDispatch.via",
+    // knownWhy: a word of FOLDER_TRUST_WHY, else `other`.
+    "SessionDispatch.folderTrustWhy",
     "UserMcpKey.tier", "DesktopRecord.kind", "DesktopRecord.origin",
     "Workflow.triggerType", "WorkflowRun.ownerTier", "WorkflowRun.trigger",
     "WorkflowRun.status", "WorkflowRun.cleanupStatus", "WorkflowStep.nodeType",
@@ -172,7 +176,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
 /** Varchar columns fed from outside (a host, a provider, a chat): each must carry the transformer. */
 const FED_VARCHARS = [
   "HostVm.externalId", "HostVm.name", "HostVm.operationTask", "HostConnector.externalId", "HostConnector.name", "VmProvider.lastErrorCode",
-  "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",
+  "SessionDispatch.folderTrustFolder", "WorkflowRun.subjectKey", "WorkflowRun.subjectUrl", "ServiceExposure.externalDnsRecordId", "ServiceExposure.externalAccessAppId", "ServiceExposure.errorCode",
 ];
 
 const SRC = join(__dirname, "..");

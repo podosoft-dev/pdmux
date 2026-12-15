@@ -1,0 +1,100 @@
+{
+  "about": "What the Claude profile's folder-trust patterns read in each recorded question (screens/cl-folder-trust*.txt, Claude Code 2.1.346, 100 columns, 2026-12-14; cl-folder-trust-plugin is the settings wording a review reported for settings that enable a plugin). `text` is the dialog's rows as the agent joins them. The agent's test (Go) and the contract's test (JavaScript) both read this file, so the two engines must agree on it: `accepts` and `path` from `text`, which is the plain question alone, and `declares` from the patterns under `declares`, each searched for in the text.",
+  "cases": [
+    {
+      "screen": "cl-folder-trust",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. Security guide",
+      "accepts": true,
+      "path": "/home/user/work/issue-42",
+      "declares": []
+    },
+    {
+      "screen": "cl-folder-trust-settings",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. Trusting this folder loads .claude/settings.json. Security guide",
+      "accepts": false,
+      "declares": [
+        "settings"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-plugin",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. Trusting this folder loads .claude/settings.json. Security guide",
+      "accepts": false,
+      "declares": [
+        "settings"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-local",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. Trusting this folder loads .claude/settings.local.json. Security guide",
+      "accepts": false,
+      "declares": [
+        "settings"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-hooks-settings",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.json Trusting this folder loads .claude/settings.json (runs commands). Security guide",
+      "accepts": false,
+      "declares": [
+        "settings",
+        "hooks"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-hooks",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.local.json Trusting this folder loads .claude/settings.local.json (runs commands). Security guide",
+      "accepts": false,
+      "declares": [
+        "settings",
+        "hooks"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-two",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.local.json Trusting this folder loads .claude/settings.json and .claude/settings.local.json (runs commands). Security guide",
+      "accepts": false,
+      "declares": [
+        "settings",
+        "hooks"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-two-hooks",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.json and .claude/settings.local.json Trusting this folder loads .claude/settings.json (runs commands) and .claude/settings.local.json (runs commands). Security guide",
+      "accepts": false,
+      "declares": [
+        "settings",
+        "hooks"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-mcp",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. Trusting this folder loads .mcp.json here or above (MCP servers). Security guide",
+      "accepts": false,
+      "declares": [
+        "mcp"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-hooks-mcp",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.json Trusting this folder loads .claude/settings.json (runs commands) and .mcp.json here or above (MCP servers). Security guide",
+      "accepts": false,
+      "declares": [
+        "settings",
+        "hooks",
+        "mcp"
+      ]
+    },
+    {
+      "screen": "cl-folder-trust-local-mcp",
+      "text": "Accessing workspace: /home/user/work/issue-42 Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source project, or work from your team). If not, take a moment to review what's in this folder first. Claude Code'll be able to read, edit, and execute files here. ⚠ This folder configures hooks that can run commands without asking, declared in .claude/settings.local.json Trusting this folder loads .claude/settings.local.json (runs commands) and .mcp.json here or above (MCP servers). Security guide",
+      "accepts": false,
+      "declares": [
+        "settings",
+        "hooks",
+        "mcp"
+      ]
+    }
+  ]
+}
