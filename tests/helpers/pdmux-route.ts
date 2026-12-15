@@ -21,12 +21,27 @@ export function routeFailure(call: string, error: unknown): string {
   return `${call} failed: ${clean}`.slice(0, LINE);
 }
 
+/** Playwright's sentences for a call that outlived its test: the test ended, or its page is gone. */
+const OVER = /^(?:route\.\w+:\s*)?(?:Test ended\.?|Target page, context or browser has been closed)\s*$/;
+
+/**
+ * Throws the failure as one line, except for a call that outlived its test. A page still polls when the last
+ * assertion has passed, so its handler can be waiting at that moment; nobody needs that answer, and throwing made a
+ * passed test fail (2026-12-15, one exclusive spec of 156). Such a handler stays pending: there is nothing left to
+ * answer, and whatever the test had to say it said in its assertions.
+ */
+async function failed(call: string, error: unknown): Promise<never> {
+  const message = error instanceof Error ? error.message : String(error);
+  if (OVER.test(message.split("\n", 1)[0] ?? "")) return new Promise<never>(() => {});
+  throw new Error(routeFailure(call, error));
+}
+
 /** `route.fetch()`, whose failure is one line with no request header in it (`routeFailure`). */
 export async function fetchRoute(route: Route, options?: FetchOptions): Promise<APIResponse> {
   try {
     return await route.fetch(options);
   } catch (error) {
-    throw new Error(routeFailure("route.fetch", error));
+    return failed("route.fetch", error);
   }
 }
 
@@ -35,6 +50,6 @@ export async function continueRoute(route: Route, options?: ContinueOptions): Pr
   try {
     await route.continue(options);
   } catch (error) {
-    throw new Error(routeFailure("route.continue", error));
+    return failed("route.continue", error);
   }
 }

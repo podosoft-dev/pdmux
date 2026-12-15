@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { onceMoreAfterNetworkChange } from "../tests/helpers/pdmux-hydration.ts";
-import { routeFailure } from "../tests/helpers/pdmux-route.ts";
+import { continueRoute, fetchRoute, routeFailure } from "../tests/helpers/pdmux-route.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const LOCK = JSON.parse(readFileSync(join(ROOT, ".podokit/files.lock"), "utf8"));
@@ -64,6 +64,28 @@ describe("[TC-PDWEB-325] a failed route call reaches the reporter as one line wi
           .flatMap((text, index) => (/(^|[^`.\w])route\.(fetch|continue)\(/.test(text) ? [`${path}:${index + 1}`] : [])),
       );
     expect(direct, "use fetchRoute() or continueRoute() from tests/helpers/pdmux-route.ts").toEqual([]);
+  });
+});
+
+describe("[TC-PDWEB-414] a request left over at a test's end does not fail the test", () => {
+  const refusing = (message) => {
+    const refuse = () => Promise.reject(new Error(message));
+    return { fetch: refuse, continue: refuse };
+  };
+  const settled = (promise) =>
+    Promise.race([promise.then(() => "answered", (error) => error.message), new Promise((resolve) => setTimeout(resolve, 20, "pending"))]);
+
+  test("a call that outlived its test or its page stays pending", async () => {
+    for (const message of [ENDED, "route.continue: Target page, context or browser has been closed"]) {
+      expect(await settled(fetchRoute(refusing(message))), message).toBe("pending");
+      expect(await settled(continueRoute(refusing(message))), message).toBe("pending");
+    }
+  });
+
+  test("a failure during the test is still told, in one line", async () => {
+    const refused = "route.fetch: connect ECONNREFUSED 127.0.0.1:1\nCall log:\n  - cookie: secret";
+    expect(await settled(fetchRoute(refusing(refused)))).toBe("route.fetch failed: connect ECONNREFUSED 127.0.0.1:1");
+    expect(await settled(continueRoute(refusing("route.continue: the test ended the route twice")))).toBe("route.continue failed: the test ended the route twice");
   });
 });
 
