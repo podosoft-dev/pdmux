@@ -105,6 +105,9 @@ test("[TC-PDWEB-204] the editor shows a task's outcomes as branches and edits th
       await expect(panel.getByTestId("workflow-outcome-row")).toHaveCount(3);
       await panel.getByTestId("workflow-outcome-row").last().scrollIntoViewIfNeeded();
       await page.screenshot({ path: test.info().outputPath(`task-panel-${width}.png`) });
+      // ⚠ The row measured is the one on screen. Each outcome has its names in other languages under it, so at a
+      // phone's height the list is taller than the panel and the last row scrolled in leaves the first above it.
+      await panel.getByTestId("workflow-outcome-row").first().scrollIntoViewIfNeeded();
 
       const box = await rects(page, {
         panel: '[data-testid="workflow-node-panel"]',
