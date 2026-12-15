@@ -1358,6 +1358,23 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
     ({ workflowId, version }) => call(() => gateway.workflowExport(workflowId, version)),
   );
   server.registerTool(
+    "workflow_trace",
+    {
+      description: "Where a workflow would go with the outputs it is given, and the exact text each step would send: the command and its arguments, a prompt, a notice's title and text, an HTTP request's path and body. Read-only, and it SENDS NOTHING: no host, tracker, notifier, connection or queue is asked, no run, hold, claim or notice is made, and nothing is saved or audited. It is not a dry run (workflow_run_start with dryRun runs the steps that read the world). Use it for \"where would version 3 go with last night's outputs\": give fromRunId (a past run of THIS workflow, of any version; its outputs are matched to nodes by id and, for a repeat, by pass; the trace takes of the run only what the run page shows you, so the payload a webhook delivered is NOT taken: a text that reads {{ trigger.* }} is listed unfilled with a TRIGGER_WITHHELD note until you give trigger yourself) and version (default: the current one), or a definition not yet saved. outputs gives more by hand and wins over the run: [{ nodeId, pass?, branch?, output? }], where a branch is the name of an edge (a host.exec may be given failure) and an output is an object like the step's. Conditions, delays, repeat frames and handoffs are worked out from the context. A step that reads the world takes the output it is given; with none, it is assumed to end the ORDINARY way with an EMPTY output (stated once as the premise), and a later text that needs a value it was not given is listed unfilled and shown as written: NOT GIVEN IS NOT A FAILURE, and the walk goes on. The trace NEVER CHOOSES between named branches: at a step whose next step depends on an answer it was not given (an approval's option, a judge's verdict, a pattern, found or not, a check's result, a task's reading, a wait's outcome, a repeat's end) that path stops, the step is named, and the end is cannot-tell (give that node's branch, with outputs, to go on). A reference it was not given (a trigger value, an input, a key of an assumed step) is NOT GIVEN through every operator, exists included: a condition on it cannot be told, names its step, and a branch you give for that step is used. A step fails only where that is certain from the definition and what the trace worked out (a value a worked-out step does not have). The answer: visits in order (node, pass, source computed | past-run | given | assumed, branch taken, the text each field would send, code and message when the step would fail), unfilled (every template naming a value not given: node, field, expression, and fails: true only where it is certain), undecided (the steps waiting for an answer), end (succeeded, failed, handed-over, or visit-cap, time-cap, too-large, cannot-tell or unfollowable, with the node; succeeded with an assumed step means: IF every step ends the ordinary way) and the clean-up when the run would certainly fail into one. A secret is never read: a connection's headers and a notice's targets are named, not shown. It cannot tell what the world would answer, how long a step takes, or whether a host is there; an assumed step is a guess. Bounds: 300 visits, 2 seconds, 256 KiB of request, 50,000 values and 32 levels of depth (413 over any; checked first, before anything else is done with it), 20 traces a minute per key (429), 512 KiB of text filled in in all and 1 MiB of the whole answer (its unfilled list holds 200 entries and unfilledMore counts the rest), counted in bytes of the JSON encoding (past it the trace stops as too-large and keeps the steps so far), 8000 characters of one text shown.",
+      inputSchema: {
+        workflowId: WORKFLOW_ID,
+        version: z.number().int().min(1).optional().describe("A saved version; the current one by default"),
+        definition: z.record(z.string(), z.unknown()).optional().describe("A definition not saved yet, instead of a version"),
+        fromRunId: z.string().min(1).max(64).optional().describe("A past run of this workflow whose outputs and inputs are used (not its webhook payload; give trigger)"),
+        outputs: z.array(z.object({ nodeId: z.string().min(1).max(64), pass: z.number().int().min(0).max(10).optional(), branch: z.string().min(1).max(64).optional(), output: z.record(z.string(), z.unknown()).optional() })).max(200).optional().describe("Outputs given by hand; they win over the past run's"),
+        inputs: z.record(z.string(), z.unknown()).optional().describe("The workflow's inputs, over the run's"),
+        trigger: z.record(z.string(), z.unknown()).optional().describe("The trigger's payload"),
+        maxVisits: z.number().int().min(1).max(300).optional(),
+      },
+    },
+    ({ workflowId, ...input }) => call(() => gateway.workflowTrace(workflowId, input)),
+  );
+  server.registerTool(
     "workflow_runs_list",
     {
       description: "Recent runs, newest first, with status and revision. Read-only. needs-attention means a step stopped and waits for a decision; pending means the run waits for its start approval; handed-over means a handoff step ended the run for a person to take on (neither a success nor a failure). A failed or cancelled run may still have cleanup.status running: it holds its place until that ends. A run has a subject (the issue it is about: key and url) once an issue.find found one, an issue.get read one or it was started with one; pass subject to list the runs about one issue, by its exact key.",
@@ -1602,6 +1619,7 @@ const WORKFLOW_READ_TOOLS = [
   "workflow_list",
   "workflow_get",
   "workflow_export",
+  "workflow_trace",
   "workflow_runs_list",
   "workflow_run_get",
   "workflow_approvals_list",

@@ -28,6 +28,7 @@
   import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import WandSparklesIcon from "@lucide/svelte/icons/wand-sparkles";
   import PlayIcon from "@lucide/svelte/icons/play";
+  import RouteIcon from "@lucide/svelte/icons/route";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import type { WorkflowDefinition } from "@pdmux/core";
   import ListToggle from "#lib/workflows/components/list-toggle.svelte";
@@ -51,7 +52,9 @@
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
-  import type { WorkflowDetail } from "#lib/workflows/types.js";
+  import type { TraceView, WorkflowDetail } from "#lib/workflows/types.js";
+  import TracePanel from "#lib/workflows/components/trace-panel.svelte";
+  import { traceMarks } from "#lib/workflows/trace-view.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import type { PageData } from "./$types";
 
@@ -91,6 +94,10 @@
   let problemsOpen = $state(false);
   let jsonOpen = $state(false);
   let runOpen = $state(false);
+  /** The trace beside the graph; its answer draws the path on the canvas. Only one of the trace and the node panel is open. */
+  let traceOpen = $state(false);
+  let traceResult = $state<TraceView | null>(null);
+  const marks = $derived(traceOpen && traceResult ? traceMarks(traceResult, copy) : undefined);
   let saving = $state(false);
   let fitKey = $state(0);
   let runsKey = $state(0);
@@ -121,10 +128,22 @@
   /** Opens the panel on a node. Moving from another node keeps what was typed there (apply). */
   function select(id: string): void {
     editor.selected = id;
+    traceOpen = false;
+    traceResult = null;
     if (panelNode === id) return;
     panelNode = id;
     opened = editor.draft;
     revealKey++;
+  }
+
+  function openTrace(): void {
+    if (panelNode) closePanel();
+    traceOpen = true;
+  }
+
+  function closeTrace(): void {
+    traceOpen = false;
+    traceResult = null;
   }
 
   function closePanel(): void {
@@ -292,6 +311,9 @@
       </div>
     {/if}
     <div class="ml-auto flex shrink-0 items-center gap-1 min-[900px]:gap-2">
+      <Button variant="outline" class="max-[899px]:hidden" onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} title={copy.trace.openHint} data-testid="workflow-trace">
+        <RouteIcon class="size-4" aria-hidden="true" />{copy.trace.open}
+      </Button>
       {#if editable}
         <Button variant="outline" class="max-[899px]:hidden" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
           <PlayIcon class="size-4" aria-hidden="true" />{copy.editor.testRun}
@@ -300,7 +322,7 @@
           Save is the page's one filled button, and only when there is something to save: idle it
           always wears the same disabled outline. With the node panel open, Apply is the filled one.
         -->
-        <Button variant={canSave && !panelNode ? "default" : "outline"} class="tap-area pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
+        <Button variant={canSave && !panelNode && !traceOpen ? "default" : "outline"} class="tap-area pointer-coarse:h-9" disabled={!canSave} onclick={save} data-testid="workflow-save">
           {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}
@@ -315,6 +337,7 @@
         <DropdownMenu.Content align="end" class="min-w-48">
           <DropdownMenu.Label class="text-muted-foreground flex items-center gap-2 text-xs font-normal"><PopupIcon icon={TagIcon} /><span>{fmt(copy.editor.version, { version: detail.currentVersion })}</span></DropdownMenu.Label>
           <DropdownMenu.Separator />
+          <DropdownMenu.Item class="min-[900px]:hidden" onSelect={() => (traceOpen ? closeTrace() : openTrace())} data-testid="workflow-trace-menu"><PopupIcon icon={RouteIcon} />{copy.trace.open}</DropdownMenu.Item>
           {#if editable}
             <DropdownMenu.Item class="min-[900px]:hidden" disabled={editor.dirty} onSelect={() => (runOpen = true)} data-testid="workflow-test-run-menu"><PopupIcon icon={PlayIcon} />{copy.editor.testRun}</DropdownMenu.Item>
           {/if}
@@ -333,7 +356,8 @@
         {editable}
         {fitKey}
         {reveal}
-        zoomCard={!(phone.current && panelNode)}
+        statuses={marks}
+        zoomCard={!(phone.current && (panelNode || traceOpen))}
         tools={editable ? canvasTools : undefined}
         arranged={arranged}
         crowded={crowdedCount}
@@ -348,13 +372,15 @@
         onEdgeMain={(edgeId, on) => change(setEdgeMain(editor.draft, edgeId, on))}
       />
       <!-- ⚠ Not while the node panel is open: the panel shrinks the canvas to a strip and the chips then sit on a card's title. Save's state says the same. -->
-      {#if phone.current && !panelNode}
+      {#if phone.current && !panelNode && !traceOpen}
         <div class="pointer-events-none absolute top-2 right-2 flex flex-wrap justify-end gap-1.5 [&>*]:pointer-events-auto">
           {@render notices()}
         </div>
       {/if}
     </div>
-    {#if panelNode}
+    {#if traceOpen}
+      <TracePanel workflowId={detail.id} definition={editor.draft} dirty={editor.dirty} placement={phone.current ? "bottom" : "side"} onClose={closeTrace} onResult={(result) => (traceResult = result)} />
+    {:else if panelNode}
       <NodePanel
         {editor}
         nodeId={panelNode}

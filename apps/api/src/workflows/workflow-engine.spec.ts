@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { In, type DataSource } from "typeorm";
 
-import { layoutPositions, prepareMatch, WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { layoutPositions, parseWorkflow, prepareMatch, traceWorkflow, WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
 import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -8129,5 +8129,138 @@ describe("[TC-PDFLOW-381] agent.start and agent.wait name the CLI's conversation
     expect(Object.keys(steps.get("wait")?.output ?? {})).not.toContain("transcriptPath");
     expect(steps.get("report")).toMatchObject({ status: "failed", code: "TEMPLATE_MISSING" });
     expect(h.execs).toHaveLength(0);
+  });
+});
+
+/** A reader at `operate` and above: given a run as the run page gives it. */
+const FULL_READER = { hostPaths: true, readKey: false };
+
+describe("[TC-PDFLOW-564] what a trace puts on the trigger step and the clean-up entry is what a run puts there", () => {
+  const traced = (raw: Json, given: Array<{ nodeId: string; branch?: string; output?: Record<string, unknown> }> = []) => {
+    const parsed = parseWorkflow(raw);
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    return traceWorkflow({ definition: parsed.definition as WorkflowDefinition, given });
+  };
+  const trigger = (type: string, config: Json, nodes: Json[] = [{ id: "later", type: "delay", config: { ms: 1_000 } }]): Json => {
+    const raw = definition(nodes, [["start", String(nodes[0]?.id)]]);
+    (raw.nodes as Json[])[0] = { id: "start", type, config, position: at };
+    return raw;
+  };
+  /** The trigger step of `runId` as the engine stored it, and as the service's trace gives it from that run. */
+  const startOf = async (h: Harness, workflowId: string, runId: string): Promise<{ stored: Json | null | undefined; traced: Json | undefined }> => {
+    const stored = (await h.steps(runId)).get("start")?.output;
+    const view = await h.service.trace(ORG, workflowId, { fromRunId: runId }, FULL_READER);
+    return { stored, traced: view.visits.find((visit) => visit.nodeId === "start")?.output };
+  };
+
+  it("manual: {type:'manual'}, from a run and without one", async () => {
+    const h = await harness();
+    const raw = trigger("trigger.manual", {});
+    const { workflowId, runId } = await started(h, raw);
+    const { stored, traced: fromRun } = await startOf(h, workflowId, runId);
+    expect(stored).toEqual({ type: "manual" });
+    expect(fromRun).toEqual({ type: "manual" });
+    expect(traced(raw).visits[0]?.output).toEqual({ type: "manual" });
+  });
+
+  it("schedule: {type:'schedule'} from the run; without one, the kind is not given", async () => {
+    const h = await harness();
+    const raw = trigger("trigger.schedule", { cron: "*/5 * * * *" });
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    await h.engine.start({ workflowId: workflow.id, scheduled: true });
+    await h.drain();
+    const [run] = await h.db.getRepository(WorkflowRun).find({ where: { workflowId: workflow.id } });
+    const { stored, traced: fromRun } = await startOf(h, workflow.id, String(run?.id));
+    expect(stored).toEqual({ type: "schedule" });
+    expect(fromRun).toEqual({ type: "schedule" });
+    expect(traced(raw).visits[0]?.output).toEqual({});
+  });
+
+  it("webhook once a person has approved the start: the step keeps the approval, and the trace reads exactly that from the run", async () => {
+    const h = await harness();
+    const raw = trigger("trigger.webhook", {});
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    const { token } = await h.service.rotateWebhook(ORG, workflow.id, OWNER);
+    const { run } = await h.service.receiveWebhook(token, new Headers(), "{}", async () => true);
+    await h.drain();
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "approve");
+    await h.drain();
+    const { stored, traced: fromRun } = await startOf(h, workflow.id, run.id);
+    expect(stored).toEqual({
+      type: "webhook",
+      trigger: "webhook",
+      start: true,
+      title: "Start Flow?",
+      message: "A webhook wants to start this workflow.",
+      options: [{ id: "approve", label: "Start" }, { id: "reject", label: "Do not start" }],
+    });
+    expect(fromRun).toEqual(stored as Json);
+  });
+
+  it("a key the start approval keeps is never a certain failure for a trace with no run: it is not given", async () => {
+    const h = await harness();
+    const raw = trigger("trigger.webhook", {}, [{ id: "tell", type: "notify", config: { title: "{{ nodes.start.output.title }}" } }]);
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    const view = await h.service.trace(ORG, workflow.id, {}, FULL_READER);
+    expect(view.visits.find((visit) => visit.nodeId === "tell")).toMatchObject({ status: "succeeded" });
+    expect(view.unfilled.map((item) => [item.expression, item.fails])).toEqual([["{{ nodes.start.output.title }}", false]]);
+  });
+
+  it("event: {type:'event'} from the run", async () => {
+    const h = await harness();
+    const raw = onEvent({ event: "session.waiting", program: "claude" });
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    await h.engine.noteNotice(waiting());
+    await h.drain();
+    const [run] = await eventRuns(h, workflow.id);
+    const { stored, traced: fromRun } = await startOf(h, workflow.id, String(run?.id));
+    expect(stored).toEqual({ type: "event" });
+    expect(fromRun).toEqual({ type: "event" });
+  });
+
+  it("a webhook workflow started by hand stores the manual kind, and the trace says the same from that run and is silent without it", async () => {
+    const h = await harness();
+    const raw = trigger("trigger.webhook", {}, [{ id: "c", type: "condition", config: { left: "{{ nodes.start.output.type }}", op: "eq", right: "webhook" } }]);
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    const pending = await h.service.pendingApprovals(ORG, OWNER);
+    if (pending[0]) {
+      await h.service.decide(ORG, pending[0].stepId, OWNER, "approve");
+      await h.drain();
+    }
+    const stored = (await h.steps(run.id)).get("start")?.output;
+    expect(stored?.type).toBe("manual");
+    const withRun = await h.service.trace(ORG, workflow.id, { fromRunId: run.id }, FULL_READER);
+    expect(withRun.visits.find((visit) => visit.nodeId === "start")?.output.type).toBe("manual");
+    expect(withRun.visits.find((visit) => visit.nodeId === "c")).toMatchObject({ source: "computed", branch: "false" });
+    const without = await h.service.trace(ORG, workflow.id, {}, FULL_READER);
+    expect(without.end).toMatchObject({ kind: "cannot-tell", nodeId: "c" });
+  });
+
+  it("the clean-up entry: every field the trace gives is the run's, and the ones it does not know are left out", async () => {
+    const h = await harness();
+    const { runId } = await failedWithCleanup(h);
+    const real = (await h.steps(runId)).get("clean")?.output ?? {};
+    const result = traced(withCleanup(), [{ nodeId: "build", output: { exitCode: 0, stdout: "v1" } }, { nodeId: "tests", branch: "failure", output: { exitCode: 1 } }]);
+    const entry = result.visits.find((visit) => visit.nodeId === "clean")?.output ?? {};
+    expect(entry).toEqual({ status: "failed", nodeId: "tests" });
+    for (const [key, value] of Object.entries(entry)) expect(real[key], key).toEqual(value);
+    expect(Object.keys(real).sort()).toEqual(["code", "message", "nodeId", "status"]);
+  });
+});
+
+describe("[TC-PDFLOW-584] the clean-up's message is cut at 512 characters, a whole character at a time", () => {
+  it("keeps 512 code points of a cancel by a person with a long name, an emoji at the cut", async () => {
+    const h = await harness();
+    const long: WorkflowActor = { id: "owner", name: `${"a".repeat(498)}${"\u{1F600}".repeat(10)}`, canManage: true };
+    const made = await started(h, withCleanup());
+    await h.service.cancelRun(ORG, made.runId, long);
+    await h.drain();
+    const message = String((await h.steps(made.runId)).get("clean")?.output?.message);
+    expect(Array.from(message)).toHaveLength(512);
+    expect(message.endsWith("\u{1F600}")).toBe(true);
+    expect(message.startsWith("Cancelled by aaaa")).toBe(true);
   });
 });

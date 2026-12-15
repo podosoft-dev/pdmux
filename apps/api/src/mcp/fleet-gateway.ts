@@ -36,6 +36,7 @@ import type {
   WorkflowRunEditInput,
   WorkflowRunStarted,
   WorkflowScheduleInput,
+  WorkflowTraceInput,
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hostHooksReport } from "./host-hooks-report";
@@ -66,6 +67,7 @@ import type { WorkflowRunStatus } from "../workflows/workflow.entity";
 import { approvalForReadKey, runForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
+import { assertTraceCaller, MCP_TRACE_METER, traceGivenOf } from "../workflows/trace-input";
 import { assertGateKept, NO_WORKFLOW } from "./approval-gate";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 
@@ -184,7 +186,7 @@ export interface FleetWorkflowTools {
   service: Pick<
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
-    | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals"
+    | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
     | "decide"
   >;
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
@@ -923,6 +925,15 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
 
   async workflowExport(workflowId: string, version?: number): Promise<unknown> {
     return this.workflows.service.definition(this.scope, workflowId, version);
+  }
+
+  /** Reads only: the service's trace touches no engine, writes nothing and audits nothing, as the route's. */
+  async workflowTrace(workflowId: string, input: WorkflowTraceInput): Promise<unknown> {
+    // ⚠ FIRST: the walk over what the caller gave and the key's own budget, before the service does anything with either.
+    assertTraceCaller(input);
+    MCP_TRACE_METER.take(this.identity.keyId);
+    const { outputs, ...rest } = input;
+    return { trace: await this.workflows.service.trace(this.scope, workflowId, { ...rest, given: traceGivenOf(outputs) }, { hostPaths: readsHostPaths(this.tier), readKey: this.tier === "read" }) };
   }
 
   /**

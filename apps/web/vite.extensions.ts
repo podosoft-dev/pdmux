@@ -147,7 +147,7 @@ export const UI_ICONS = ["arrow-down", "arrow-left", "arrow-left-to-line", "arro
  * that keeps its dependency cache does not scan again while the lockfile and this config are unchanged, so an icon
  * a newer commit imports is found by the first page that draws it.
  */
-const LATE_ICONS = ["brush-cleaning", "file-search", "flag", "flag-off", "hand-helping", "repeat", "scan-search", "split", "step-forward", "ticket", "timer-off"];
+const LATE_ICONS = ["brush-cleaning", "file-search", "flag", "flag-off", "hand-helping", "repeat", "route", "scan-search", "shield-check", "split", "step-forward", "ticket", "timer-off"];
 /** The commit view's highlighter loads its languages on demand, so the scan never sees them. */
 const HIGHLIGHT_LANGUAGES = ["bash", "css", "diff", "go", "ini", "javascript", "json", "markdown", "python", "shell", "sql", "typescript", "xml", "yaml"];
 

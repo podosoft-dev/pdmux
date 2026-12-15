@@ -198,6 +198,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowsList: () => note("workflowsList", { workflows: [] }),
     workflowGet: (workflowId) => note(`workflowGet:${workflowId}`, { id: workflowId }),
     workflowExport: (workflowId) => note(`workflowExport:${workflowId}`, { schema: "pdmux.workflow/v1" }),
+    workflowTrace: (workflowId, input) => note(`workflowTrace:${workflowId}:${JSON.stringify(input)}`, { trace: { visits: [] } }),
     workflowCreate: () => {
       calls.push("workflowCreate");
       // How the API refuses a document: a code, and the issues as details.
@@ -491,6 +492,7 @@ const FLEET_READ_TOOLS = [
   "workflow_list",
   "workflow_get",
   "workflow_export",
+  "workflow_trace",
   "workflow_runs_list",
   "workflow_run_get",
   "workflow_approvals_list",
@@ -841,6 +843,7 @@ const WORKFLOW_READ = [
   "workflow_list",
   "workflow_get",
   "workflow_export",
+  "workflow_trace",
   "workflow_runs_list",
   "workflow_run_get",
   "workflow_approvals_list",
@@ -998,6 +1001,58 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(gated).toMatchObject({ waitingForPerson: true, decideAt: "https://pdmux.example.test/workflows/runs/run-1" });
     const plain = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain" } }));
     expect(plain.waitingForPerson).toBeUndefined();
+  });
+});
+
+describe("[TC-PDMCP-154] workflow_trace is a read tool that says it sends nothing", () => {
+  it("is offered to the read tier, passes what it is asked and carries the sends-nothing words", async () => {
+    const { client, gateway } = await connectFleet("read");
+    const tools = (await client.listTools()).tools;
+    const tool = tools.find((candidate) => candidate.name === "workflow_trace");
+    expect(tool?.description).toContain("SENDS NOTHING");
+    expect(tool?.description).toContain("not a dry run");
+    expect(tool?.description).toContain("last night's outputs");
+    expect(tool?.annotations?.readOnlyHint ?? true).toBe(true);
+    await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", fromRunId: "run-1", version: 3, outputs: [{ nodeId: "tests", branch: "failure", output: { exitCode: 2 } }] } });
+    expect(gateway.calls.filter((call) => call.startsWith("workflowTrace:")).map((call) => call.replace(/^workflowTrace:w1:/, "")).map((text) => JSON.parse(text))).toEqual([{ fromRunId: "run-1", version: 3, outputs: [{ nodeId: "tests", branch: "failure", output: { exitCode: 2 } }] }]);
+  });
+
+  it("refuses an output without a node and a visit cap above the server's", async () => {
+    const { client } = await connectFleet("read");
+    const bad = await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", outputs: [{ branch: "x" }] } });
+    expect(bad.isError).toBe(true);
+    const high = await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", maxVisits: 1000 } });
+    expect(high.isError).toBe(true);
+  });
+});
+
+describe("[TC-PDMCP-157] workflow_trace tells its caller what it will not take or pick", () => {
+  it("says the webhook payload is not taken, that a pattern is never picked for, and that its request and text are bounded", async () => {
+    const { client } = await connectFleet("read");
+    const tool = (await client.listTools()).tools.find((candidate) => candidate.name === "workflow_trace");
+    const text = tool?.description ?? "";
+    expect(text).toContain("NOT taken");
+    expect(text).toContain("TRIGGER_WITHHELD");
+    expect(text).toContain("cannot-tell");
+    expect(text).toContain("NEVER CHOOSES between named branches");
+    expect(text).toContain("too-large");
+    expect(text).toContain("512 KiB");
+    expect(text).not.toContain("else false");
+    expect(text).toContain("of THIS workflow");
+    expect(JSON.stringify(tool?.inputSchema)).toContain("not its webhook payload");
+  });
+});
+
+describe("[TC-PDMCP-160] workflow_trace tells its caller that not given is not failed, and the bounds it is held to", () => {
+  it("says a value not given is not a failure, what the end means after an assumed step, and the walk, the depth and the rate bound", async () => {
+    const { client } = await connectFleet("read");
+    const text = (await client.listTools()).tools.find((candidate) => candidate.name === "workflow_trace")?.description ?? "";
+    expect(text).toContain("NOT GIVEN IS NOT A FAILURE");
+    expect(text).toContain("IF every step ends the ordinary way");
+    expect(text).toContain("32 levels of depth");
+    expect(text).toContain("20 traces a minute per key");
+    expect(text).toContain("bytes of the JSON encoding");
+    expect(text).toContain("undecided");
   });
 });
 

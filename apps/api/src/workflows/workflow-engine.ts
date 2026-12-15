@@ -14,18 +14,24 @@ import {
   cleanupGraph,
   cleanupLimitMs,
   cleanupRunsAfter,
+  claimBranch,
   compareCondition,
+  type ConditionOperator,
+  dispatchTextProblem,
+  fieldOf,
+  findBranch,
+  localizedOf,
+  renderNodeFields,
+  type RenderedNode,
   connectionRequestUrl,
   continueCarriesStep,
   followedEdges,
   HANDOFF_TYPE,
   hasBranchEdge,
   hostInWorkflowScope,
-  httpMethodHasBody,
   nextApprovalReminder,
   parseWorkflow,
   planRunContinue,
-  renderJsonTemplate,
   renderTemplate,
   REPEAT_PASSES,
   REPEAT_TYPE,
@@ -50,7 +56,6 @@ import {
   triggerOf,
   workflowFrontier,
   type ApprovalReminders,
-  type ConditionOperator,
   type ContinuePlan,
   type RunEdit,
   type StepState,
@@ -74,6 +79,9 @@ import {
   cutText,
   ruleLooksAtRun,
   textLength,
+  stepFailureMessage,
+  cleanupEntryOutput,
+  triggerOutput,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
@@ -156,7 +164,6 @@ const AUTO_RETRY_DELAY_MS = 5_000;
 /** What a step keeps of a command's output, from the end. */
 const OUTPUT_TAIL = 16 * 1024;
 const SCREEN_LINES = 200;
-const DISPATCH_TEXT_MAX = 4084;
 /**
  * An event-started run may lead to another this many times in a row (run A fails, its
  * `workflow.run.failed` starts B, B fails …); the next event in the chain starts nothing.
@@ -1305,7 +1312,7 @@ export class WorkflowEngine {
     if (opened?.decision) this.event((events) => events.run(run, "running", null));
     if (trigger && !opened) {
       // The body stays on the run, where templates read it; a step's output is shown on screens.
-      await this.insertStep(run, trigger, { status: "succeeded", startedAt: this.date(), finishedAt: this.date(), output: { type: run.trigger } });
+      await this.insertStep(run, trigger, { status: "succeeded", startedAt: this.date(), finishedAt: this.date(), output: triggerOutput(run.trigger) });
     }
     this.deps.audit({
       action: "workflow.run.start",
@@ -1499,7 +1506,7 @@ export class WorkflowEngine {
           branch: end.kind === "succeeded" ? end.branch : null,
           output: { pass, max, ...(end.kind === "failed" ? { nodeId: end.nodeId } : {}) },
           code: end.kind === "failed" ? (failed?.code ?? "STEP_FAILED") : null,
-          message: end.kind === "failed" ? cutText(`${end.nodeId}: ${failed?.message ?? "failed"}`, 512) : null,
+          message: end.kind === "failed" ? stepFailureMessage(end.nodeId, failed?.message) : null,
           finishedAt: this.date(),
           wakeKind: null,
           wakeKey: null,
@@ -1741,7 +1748,7 @@ export class WorkflowEngine {
         status: approved ? "succeeded" : "failed",
         branch: null,
         code: approved ? null : "START_REJECTED",
-        output: { ...(step.output ?? {}), type: run.trigger },
+        output: { ...(step.output ?? {}), ...triggerOutput(run.trigger) },
         finishedAt: this.date(),
         wakeKind: null,
         wakeKey: null,
@@ -2249,6 +2256,16 @@ export class WorkflowEngine {
     return { ok: false, result: fail(rendered.code, rendered.message) };
   }
 
+  /**
+   * The templates of a node's settings, filled in from the run: the first one that cannot be is the step's failure.
+   * ⚠ ONE FUNCTION FILLS THEM FOR A STEP AND FOR A TRACE (`renderNodeFields`); a trace shows what this sends.
+   */
+  private async fields(run: WorkflowRun, node: WorkflowNode, only?: readonly string[], extra?: Pick<TemplateContext, "task">): Promise<{ ok: true; rendered: RenderedNode } | { ok: false; result: StepResult }> {
+    const rendered = renderNodeFields(node, await this.context(run), { first: true, ...(only ? { only } : {}), ...(extra ? { extra } : {}) });
+    const [problem] = rendered.problems;
+    return problem ? { ok: false, result: fail(problem.code, problem.message) } : { ok: true, rendered };
+  }
+
   private async held(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<HeldSession | null> {
     const pickId = sessionNodeOf(definition, node);
     if (!pickId) return null;
@@ -2331,12 +2348,9 @@ export class WorkflowEngine {
       if (deadline.getTime() <= this.now()) return fail("HOST_BUSY", `The host stayed too busy to start an AI CLI (${held})`);
       return { kind: "wait", wakeKind: "time", hostId: session.hostId, deadlineAt: deadline, wakeAt: this.date(LOAD_RECHECK_MS), output: { heldFor: held } };
     }
-    let cwd: string | undefined;
-    if (typeof node.config.cwd === "string") {
-      const rendered = await this.render(run, node.config.cwd);
-      if (!rendered.ok) return rendered.result;
-      cwd = rendered.value;
-    }
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const cwd = fieldOf(filled.rendered, "cwd");
     const request: DispatchRequest = {
       program: String(node.config.program),
       ...(typeof node.config.model === "string" ? { model: node.config.model } : {}),
@@ -2357,13 +2371,13 @@ export class WorkflowEngine {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "send");
-    const rendered = await this.render(run, String(node.config.text ?? ""));
-    if (!rendered.ok) return rendered.result;
-    if (Buffer.byteLength(rendered.value, "utf8") > DISPATCH_TEXT_MAX) {
-      return fail("TEXT_TOO_LONG", `A prompt is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
-    }
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const text = fieldOf(filled.rendered, "text") ?? "";
+    const tooLong = dispatchTextProblem(node.type, text);
+    if (tooLong) return fail(tooLong.code, tooLong.message);
     const note = (await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {};
-    return this.send(run, step, session, "send", { text: rendered.value, submit: node.config.submit !== false, ...note });
+    return this.send(run, step, session, "send", { text, submit: node.config.submit !== false, ...note });
   }
 
   /**
@@ -2377,13 +2391,11 @@ export class WorkflowEngine {
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "keys");
     const tooOld = agentTooOld(await this.deps.hosts.getView(run.organizationId, session.hostId), "keys", {});
     if (tooOld) return tooOld;
-    let text = "";
-    if (typeof node.config.text === "string") {
-      const rendered = await this.render(run, node.config.text);
-      if (!rendered.ok) return rendered.result;
-      text = rendered.value;
-    }
-    if (Buffer.byteLength(text, "utf8") > DISPATCH_TEXT_MAX) return fail("TEXT_TOO_LONG", `An answer's text is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const text = fieldOf(filled.rendered, "text") ?? "";
+    const tooLong = dispatchTextProblem(node.type, text);
+    if (tooLong) return fail(tooLong.code, tooLong.message);
     const submit = typeof node.config.submit === "boolean" ? node.config.submit : typeof node.config.text === "string";
     const request: DispatchRequest = {
       keys: answerKeys(node.config) as DispatchKey[],
@@ -2690,15 +2702,22 @@ export class WorkflowEngine {
             return fail("TASK_RESULT_UNSUPPORTED", "This host's agent cannot read files, so the result file could not be read; update it from the dashboard");
           }
         }
-        const words = state.phase === "prompt" ? String(node.config.text ?? "") : typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
-        const rendered = await this.render(run, words, "error", path !== null ? { task: { resultPath: path } } : {});
-        if (!rendered.ok) return rendered.result;
-        if (Buffer.byteLength(rendered.value, "utf8") > DISPATCH_TEXT_MAX) {
-          return fail("TEXT_TOO_LONG", `A prompt is at most ${DISPATCH_TEXT_MAX} bytes once filled in`);
+        const extra = path !== null ? { task: { resultPath: path } } : {};
+        let words: string;
+        if (state.phase === "prompt") {
+          const filled = await this.fields(run, node, ["text"], extra);
+          if (!filled.ok) return filled.result;
+          words = fieldOf(filled.rendered, "text") ?? "";
+        } else {
+          const rendered = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", extra);
+          if (!rendered.ok) return rendered.result;
+          words = rendered.value;
         }
+        const tooLong = dispatchTextProblem(node.type, words);
+        if (tooLong) return fail(tooLong.code, tooLong.message);
         // A reminder never takes the note: the work began with the prompt.
         const note = state.phase === "prompt" && (await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {};
-        return waiting(await this.send(run, step, session, "send", { text: rendered.value, submit: true, ...note }));
+        return waiting(await this.send(run, step, session, "send", { text: words, submit: true, ...note }));
       }
       const delivered = await this.awaitDispatch(run, step, session, "send");
       // The one limit covers a send still under way as well as a turn.
@@ -2855,18 +2874,10 @@ export class WorkflowEngine {
     const target = await this.execTarget(run, definition, node);
     if ("result" in target) return target.result;
     const { hostId } = target;
-    const args: string[] = [];
-    for (const raw of Array.isArray(node.config.args) ? node.config.args : []) {
-      const rendered = await this.render(run, String(raw));
-      if (!rendered.ok) return rendered.result;
-      args.push(rendered.value);
-    }
-    let cwd: string | undefined;
-    if (typeof node.config.cwd === "string") {
-      const rendered = await this.render(run, node.config.cwd);
-      if (!rendered.ok) return rendered.result;
-      cwd = rendered.value;
-    }
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const args = filled.rendered.fields.filter((item) => item.field.startsWith("args.")).map((item) => item.value);
+    const cwd = fieldOf(filled.rendered, "cwd");
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
     return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs);
   }
@@ -3119,16 +3130,11 @@ export class WorkflowEngine {
     if (!agentAtLeast(host.agentVersion, "execStdin")) return fail(AGENT_TOO_OLD, agentTooOldMessage("execStdin"));
     const choices = (Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[];
     const ids = choices.map((choice) => choice.id);
-    const prompt = await this.render(run, String(node.config.prompt ?? ""));
-    if (!prompt.ok) return prompt.result;
-    const stdin = judgeStdin(prompt.value, choices);
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const stdin = judgeStdin(fieldOf(filled.rendered, "prompt") ?? "", choices);
     if (stdin === null) return fail("JUDGE_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
-    let cwd: string | undefined;
-    if (typeof node.config.cwd === "string") {
-      const rendered = await this.render(run, node.config.cwd);
-      if (!rendered.ok) return rendered.result;
-      cwd = rendered.value;
-    }
+    const cwd = fieldOf(filled.rendered, "cwd");
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
     const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
     const seconds = typeof node.config.timeoutSec === "number" ? node.config.timeoutSec : JUDGE_DEFAULT_TIMEOUT_SEC;
@@ -3168,19 +3174,15 @@ export class WorkflowEngine {
     if (!connection) return fail("CONNECTION_NOT_FOUND", `No connection is named ${name}`);
     const method = String(node.config.method ?? "");
     if (!connection.methods.includes(method)) return fail("HTTP_METHOD_NOT_ALLOWED", `The connection ${name} does not allow ${method}`);
-    const context = await this.context(run);
-    // ⚠ EVERY FILLED-IN VALUE IS ENCODED: a value may name a resource, never a host,
+    // ⚠ EVERY FILLED-IN VALUE IS ENCODED (`renderNodeFields`): a value may name a resource, never a host,
     // a query or a segment of its own.
-    const path = renderTemplate(String(node.config.path ?? ""), context, { encode: encodeURIComponent });
-    if (!path.ok) return fail(path.code, path.message);
-    const target = connectionRequestUrl(connection.target, path.value);
+    const path = await this.fields(run, node, ["path"]);
+    if (!path.ok) return path.result;
+    const target = connectionRequestUrl(connection.target, fieldOf(path.rendered, "path") ?? "");
     if (!target.ok) return fail(target.code, target.message);
-    let body: string | undefined;
-    if (node.config.body !== undefined && httpMethodHasBody(method)) {
-      const rendered = renderJsonTemplate(node.config.body, context);
-      if (!rendered.ok) return fail(rendered.code, rendered.message);
-      body = JSON.stringify(rendered.value);
-    }
+    const filledBody = await this.fields(run, node, ["body"]);
+    if (!filledBody.ok) return filledBody.result;
+    const body = fieldOf(filledBody.rendered, "body");
     const timeoutMs = Math.min(HTTP_TIMEOUT_MAX_MS, Math.max(1_000, node.timeoutMs ?? HTTP_TIMEOUT_MS));
     const requestId = randomUUID();
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
@@ -3327,9 +3329,9 @@ export class WorkflowEngine {
         return this.findPassingOver(run, client, query, rule, limit);
       };
     } else if (node.type === "issue.get") {
-      const issue = await this.render(run, String(node.config.issue ?? ""));
+      const issue = await this.fields(run, node, ["issue"]);
       if (!issue.ok) return issue.result;
-      key = issue.value.trim();
+      key = (fieldOf(issue.rendered, "issue") ?? "").trim();
       const block = isRecord(node.config.save) ? node.config.save : null;
       const listed = node.config.attachments === true;
       const read: IssueRead = {
@@ -3376,17 +3378,16 @@ export class WorkflowEngine {
         return { ...kept, saved: outcome.saved, skipped: outcome.skipped };
       };
     } else {
-      const issue = await this.render(run, String(node.config.issue ?? ""));
+      const issue = await this.fields(run, node, ["issue", "comment"]);
       if (!issue.ok) return issue.result;
-      key = issue.value.trim();
-      const comment = typeof node.config.comment === "string" ? await this.render(run, node.config.comment) : null;
-      if (comment && !comment.ok) return comment.result;
+      key = (fieldOf(issue.rendered, "issue") ?? "").trim();
+      const comment = fieldOf(issue.rendered, "comment");
       const change: IssueChange = {
         addLabels: strings(node.config.addLabels),
         removeLabels: strings(node.config.removeLabels),
         assignee: text(node.config.assignee),
         status: text(node.config.status),
-        comment: comment?.ok ? comment.value : null,
+        comment: comment ?? null,
       };
       const target = key;
       operation = async () => ({ ...(await client.update(target, change)) });
@@ -3645,7 +3646,7 @@ export class WorkflowEngine {
       return done("succeeded", { output: { key, url: null, added: [], removed: [], assignee: null, status: null, comment: null, sent: false, wouldSend: result.notSent } });
     }
     const output = isRecord(result.output) ? result.output : {};
-    if (node.type === "issue.find") return done("succeeded", { branch: output.found === true ? "found" : "none", output });
+    if (node.type === "issue.find") return done("succeeded", { branch: findBranch(output.found), output });
     return done("succeeded", { output });
   }
 
@@ -3692,7 +3693,7 @@ export class WorkflowEngine {
           const would = error.wouldSend;
           const overlaps = await claims.check(run.organizationId, { repo: would.repo, paths: would.paths, asking: ref });
           return done("succeeded", {
-            branch: overlaps.length > 0 ? "overlap" : "clear",
+            branch: claimBranch(overlaps.length),
             output: {
               claimId: null, repo: would.repo, issue: would.issue, branch: would.branch, paths: would.paths, stage: would.stage,
               created: null, changed: null, adopted: null,
@@ -3704,7 +3705,7 @@ export class WorkflowEngine {
         audited("claim.set", result.claim, { created: result.created, adopted: result.adopted });
         const { claim } = result;
         return done("succeeded", {
-          branch: result.overlaps.length > 0 ? "overlap" : "clear",
+          branch: claimBranch(result.overlaps.length),
           output: {
             claimId: claim.id, repo: claim.repo, issue: claim.issue, branch: claim.branch, paths: claim.paths, stage: claim.stage,
             created: result.created, changed: result.changed, adopted: result.adopted,
@@ -3715,12 +3716,12 @@ export class WorkflowEngine {
       if (node.type === "claim.check") {
         if (repo !== null) {
           const overlaps = await claims.check(run.organizationId, { repo, paths, asking: ref });
-          return done("succeeded", { branch: overlaps.length > 0 ? "overlap" : "clear", output: { repo, claims: [], ...claimOverlapsOutput(overlaps) } });
+          return done("succeeded", { branch: claimBranch(overlaps.length), output: { repo, claims: [], ...claimOverlapsOutput(overlaps) } });
         }
         const current = await claims.current(run.organizationId, ref);
         const overlaps = current.flatMap((entry) => entry.overlaps);
         return done("succeeded", {
-          branch: overlaps.length > 0 ? "overlap" : "clear",
+          branch: claimBranch(overlaps.length),
           output: { repo: null, claims: current.map(({ claim }) => ({ claimId: claim.id, repo: claim.repo, issue: claim.issue, branch: claim.branch, stage: claim.stage })), ...claimOverlapsOutput(overlaps) },
         });
       }
@@ -3794,30 +3795,14 @@ export class WorkflowEngine {
   private async claimFields(run: WorkflowRun, node: WorkflowNode): Promise<
     { ok: true; value: { repo: string | null; issue: string | null; branch: string | null; paths: string[] } } | { ok: false; result: StepResult }
   > {
-    const text = async (name: string): Promise<{ ok: true; value: string | null } | { ok: false; result: StepResult }> => {
-      const raw = node.config[name];
-      // Not given (the editor drops an emptied field): a check or a release reads the session's claims.
-      if (typeof raw !== "string") return { ok: true, value: null };
-      const rendered = await this.render(run, raw, name === "repo" ? "error" : "empty");
-      if (!rendered.ok) return rendered;
-      // ⚠ A TEMPLATE THAT RENDERS BLANK STAYS BLANK. The claim rules refuse a blank repository;
-      // made "not given" here, a check would quietly read the session's own claims instead.
-      return { ok: true, value: rendered.value };
-    };
-    const repo = await text("repo");
-    if (!repo.ok) return repo;
-    const issue = await text("issue");
-    if (!issue.ok) return issue;
-    const branch = await text("branch");
-    if (!branch.ok) return branch;
-    const paths: string[] = [];
-    for (const raw of Array.isArray(node.config.paths) ? node.config.paths : []) {
-      if (typeof raw !== "string") continue;
-      const rendered = await this.render(run, raw, "empty");
-      if (!rendered.ok) return rendered;
-      if (rendered.value.trim() !== "") paths.push(rendered.value);
-    }
-    return { ok: true, value: { repo: repo.value, issue: issue.value, branch: branch.value, paths } };
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled;
+    // Not given (the editor drops an emptied field): a check or a release reads the session's claims.
+    // ⚠ A TEMPLATE THAT RENDERS BLANK STAYS BLANK. The claim rules refuse a blank repository;
+    // made "not given" here, a check would quietly read the session's own claims instead.
+    const text = (name: string): string | null => fieldOf(filled.rendered, name) ?? null;
+    const paths = filled.rendered.fields.filter((item) => item.field.startsWith("paths.")).map((item) => item.value).filter((value) => value.trim() !== "");
+    return { ok: true, value: { repo: text("repo"), issue: text("issue"), branch: text("branch"), paths } };
   }
 
   private async approval(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
@@ -3841,13 +3826,12 @@ export class WorkflowEngine {
       if (limitMs === null) return fail("APPROVAL_TIMEOUT", "Nobody decided before the approval's timeout");
       return this.timedOut(definition, node, step);
     }
-    const title = await this.render(run, String(node.config.title ?? ""));
-    if (!title.ok) return title.result;
-    const message = typeof node.config.message === "string" ? await this.render(run, node.config.message) : { ok: true as const, value: "" };
-    if (!message.ok) return message.result;
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const title = { value: fieldOf(filled.rendered, "title") ?? "" };
+    const message = { value: fieldOf(filled.rendered, "message") ?? "" };
     const options = Array.isArray(node.config.options) ? node.config.options : [];
-    const localized = await this.localizedWords(run, node.config.localized);
-    if (!localized.ok) return localized.result;
+    const localized = { value: localizedOf(filled.rendered) };
     // Which session an answer's grants would go to, so the card can say so before anyone chooses.
     const grantsTo = options.some((option) => optionGrants(option).length > 0) ? await this.grantSession(run, definition, node) : null;
     const output: Record<string, unknown> = {
@@ -3975,39 +3959,14 @@ export class WorkflowEngine {
     return { ok: true, value: { names, session: session.view } };
   }
 
-  /**
-   * The approval's words in the author's other languages, rendered like the words they translate,
-   * so each reader's card and notification shows them (`approvalWords` of `@pdmux/core`).
-   */
-  private async localizedWords(
-    run: WorkflowRun,
-    raw: unknown,
-  ): Promise<{ ok: true; value: Record<string, { title?: string; message?: string }> | null } | { ok: false; result: StepResult }> {
-    if (!isRecord(raw)) return { ok: true, value: null };
-    const value: Record<string, { title?: string; message?: string }> = {};
-    for (const [language, words] of Object.entries(raw)) {
-      if (!isRecord(words)) continue;
-      const rendered: { title?: string; message?: string } = {};
-      for (const part of ["title", "message"] as const) {
-        const text = words[part];
-        if (typeof text !== "string") continue;
-        const result = await this.render(run, text);
-        if (!result.ok) return result;
-        rendered[part] = result.value;
-      }
-      value[language] = rendered;
-    }
-    return { ok: true, value: Object.keys(value).length > 0 ? value : null };
-  }
-
   private async notify(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {
     const { notifier } = this.outward(run, node);
     // Until PodoKit's notifier is wired in, a notify step says so and the run goes on.
     if (!notifier) return done("skipped", { code: "NOTIFIER_UNAVAILABLE", message: "No notifier is configured on this server" });
-    const title = await this.render(run, String(node.config.title ?? ""));
-    if (!title.ok) return title.result;
-    const message = typeof node.config.message === "string" ? await this.render(run, node.config.message) : { ok: true as const, value: "" };
-    if (!message.ok) return message.result;
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const title = { value: fieldOf(filled.rendered, "title") ?? "" };
+    const message = { value: fieldOf(filled.rendered, "message") ?? "" };
     const level = node.config.level === "warning" || node.config.level === "error" ? node.config.level : "info";
     try {
       await notifier.notify({ organizationId: run.organizationId, ownerId: run.ownerId, workflowId: run.workflowId, runId: run.id, nodeId: node.id, title: title.value, message: message.value, level });
@@ -4034,10 +3993,10 @@ export class WorkflowEngine {
    * which steps led here. The run's advance ends the run `handed-over` once this has finished.
    */
   private async handoff(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
-    const message = await this.render(run, String(node.config.message ?? ""));
-    if (!message.ok) return message.result;
-    const localized = await this.localizedWords(run, node.config.localized);
-    if (!localized.ok) return localized.result;
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const message = { value: fieldOf(filled.rendered, "message") ?? "" };
+    const localized = { value: localizedOf(filled.rendered) };
     const steps = await this.repos.steps.find({ where: { runId: run.id, cleanup: false } });
     const states = new Map<string, StepState>(steps.map((step) => [step.nodeId, { phase: phaseOf(step.status), branch: step.branch }] as const));
     const from = followedEdges(definition, states).filter((edge) => edge.to === node.id).map((edge) => ({ nodeId: edge.from, when: edge.when }));
@@ -4296,7 +4255,7 @@ export class WorkflowEngine {
     await this.refreshWatch();
     // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
     // clean-up neither delays it nor sends one of its own.
-    if (entry) await this.startCleanup(run, entry, { status, code, message: message ? cutText(message, 512) : null, nodeId: nodeId ?? null });
+    if (entry) await this.startCleanup(run, entry, cleanupEntryOutput({ status, code, message: message ?? null, nodeId: nodeId ?? null }));
     await this.wakeQueuedRuns(run);
     return true;
   }

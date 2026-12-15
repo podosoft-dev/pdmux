@@ -1,4 +1,4 @@
-import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, MaxLength, Min } from "class-validator";
+import { IsArray, ArrayMaxSize, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, MaxLength, Min } from "class-validator";
 
 /**
  * A definition to save. Its shape is `pdmux.workflow/v1`, checked by `parseWorkflow`
@@ -103,4 +103,45 @@ export class WorkflowRunEditDto extends WorkflowRunRevisionDto {
   @IsOptional()
   @IsObject()
   node?: Record<string, unknown>;
+}
+
+/**
+ * A trace of a definition (`docs/WORKFLOWS.md` §5.7): a saved version (`version`, the current one by
+ * default) or a draft (`definition`), with outputs taken from a past run (`fromRunId`) and given by
+ * hand (`outputs`, which win). Each item of `outputs` is checked by `traceGivenOf`.
+ */
+export class WorkflowTraceDto {
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  version?: number;
+
+  @IsOptional()
+  @IsObject()
+  definition?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  fromRunId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  outputs?: unknown[];
+
+  /** The workflow's inputs; with a past run, the run's are the base. */
+  @IsOptional()
+  @IsObject()
+  inputs?: Record<string, unknown>;
+
+  /** The trigger's payload; with a past run, the run's is the base. */
+  @IsOptional()
+  @IsObject()
+  trigger?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  maxVisits?: number;
 }

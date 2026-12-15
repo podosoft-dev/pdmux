@@ -25,6 +25,7 @@ export const WORKFLOW_HTTP_ROUTES = [
   "GET /workflows/:workflowId/export",
   "POST /workflows/:workflowId/webhook",
   "POST /workflows/:workflowId/runs",
+  "POST /workflows/:workflowId/trace",
 ] as const;
 
 /** The public route a sender calls; it carries its own token and has no session. */
@@ -52,6 +53,16 @@ export const WORKFLOW_CONTINUE_BUDGET = {
   method: "POST",
   pathPrefix: "/workflows/runs/:runId/continue",
   profile: { name: "workflow-continues", limit: 30, ttlSeconds: 60 },
+} as const;
+
+/**
+ * A trace is a read that costs the server up to its time cap of one core (2 s); a script in a loop is held to this: at most
+ * twenty a minute, which a person editing a workflow does not come near. Registered with the other workflow budgets (`RATE_LIMIT_ROUTES`).
+ */
+export const WORKFLOW_TRACE_BUDGET = {
+  method: "POST",
+  pathPrefix: "/workflows/:workflowId/trace",
+  profile: { name: "workflow-traces", limit: 20, ttlSeconds: 60 },
 } as const;
 
 export const WORKFLOW_DOCUMENTED_HTTP_ROUTES = WORKFLOW_HTTP_ROUTES.map((route) => route.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}"));

@@ -10,6 +10,7 @@
  * the workflow's default branches give. A run takes a default exactly as it takes a drawn edge.
  */
 import { MATCH_SUBJECT_MAX, matchPatternProblem, simplifyMatchPattern, type PatternAsk } from './workflow-match.js';
+import { cutText } from './workflow-task.js';
 import { edgeConditions, effectiveEdges, isTriggerType, outerGraph, repeatBody, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
@@ -300,4 +301,26 @@ export function repeatFrontier(definition: WorkflowGraph, groupId: string, state
 	else if (again) end = pass < max ? { kind: 'again' } : { kind: 'succeeded', branch: 'exhausted' };
 	else end = { kind: 'succeeded', branch: 'done' };
 	return { ready: [], dead: [...dead], end };
+}
+
+/**
+ * What a trigger step records as its output: the kind of the run (`manual`, `schedule`, `webhook`, `event`, `continue`).
+ * ONE FUNCTION for the engine's trigger step and a trace's, so `{{ nodes.start.output.type }}` reads the same in both.
+ */
+export function triggerOutput(kind: string): { type: string } {
+	return { type: kind };
+}
+
+/**
+ * What the clean-up's entry records: how the run ended. ONE FUNCTION for the engine and a trace. A field left `undefined` is
+ * left OUT (a trace that does not know it: a template reading it is "not given"); `null` is a recorded empty (the engine's).
+ * The message is cut to what a run keeps.
+ */
+export function cleanupEntryOutput(end: { status: string; code?: string | null; message?: string | null; nodeId?: string | null }): Record<string, unknown> {
+	return {
+		status: end.status,
+		...(end.code === undefined ? {} : { code: end.code }),
+		...(end.message === undefined ? {} : { message: end.message ? cutText(end.message, 512) : null }),
+		...(end.nodeId === undefined ? {} : { nodeId: end.nodeId }),
+	};
 }

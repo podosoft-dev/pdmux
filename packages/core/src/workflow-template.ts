@@ -30,7 +30,13 @@ export interface TemplateContext {
 	 * group, the steps of its group. On the first pass the steps after it have not run yet, and
 	 * a step reads what the pass before left (`nodes.<id>.output` is the latest pass's).
 	 */
-	loose?: readonly string[];
+	loose?: { includes(nodeId: string): boolean };
+	/**
+	 * For a trace only: whether the value at `path` is one the trace was NOT GIVEN (a real run may have it) as against one it
+	 * knows is absent. A missing path read as empty (`exists`, a claim's settings) is empty only where it is known absent; a
+	 * path not given stays a named gap, never a text that happens to compare.
+	 */
+	notGiven?: (path: readonly string[]) => boolean;
 	/** For an `agent.task`'s own prompt and reminder: the file this attempt's result goes in. */
 	task?: { resultPath: string };
 	/** The issue the run is about (`RunSubject`); absent until the run has one, so naming it then is a missing path. */
@@ -160,6 +166,116 @@ export function renderTemplate(
 		out += encode(stringify(found.value));
 	}
 	return { ok: true, value: out };
+}
+
+/**
+ * What a trace may spend filling in text: a count of characters and a clock, shared by every text it fills in.
+ * ⚠ A text is cut where the budget ends and the budget is then `spent`; the caller stops, it does not go on with
+ * half a text. Without one (a run), nothing is counted.
+ */
+export interface RenderBudget {
+	/** Bytes (of the JSON encoding) still to fill in. Below zero the budget is spent. */
+	bytes: number;
+	/** Why it ended: it ran out (`size`) or the clock did (`time`); null while it holds. */
+	spent: 'size' | 'time' | null;
+	/** True once the time is up; asked every few tokens, inside one text. */
+	expired?: () => boolean;
+}
+
+/**
+ * How many bytes a text is once it is a JSON string's content: UTF-8, and what JSON writes longer than that (a control character
+ * is up to six bytes, a quote or a backslash two, a lone surrogate six). ⚠ BYTES, NOT CHARACTERS: a budget that counts characters
+ * lets one control character cost six bytes of the answer for one of the budget.
+ */
+export function jsonBytes(text: string): number {
+	let bytes = 0;
+	for (let index = 0; index < text.length; index++) {
+		const code = text.charCodeAt(index);
+		if (code < 0x20) bytes += code === 8 || code === 9 || code === 10 || code === 12 || code === 13 ? 2 : 6;
+		else if (code === 0x22 || code === 0x5c) bytes += 2;
+		else if (code < 0x80) bytes += 1;
+		else if (code < 0x800) bytes += 2;
+		else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
+			bytes += 4;
+			index++;
+		} else if (code >= 0xd800 && code <= 0xdfff) bytes += 6;
+		else bytes += 3;
+	}
+	return bytes;
+}
+
+/** UTF-8 bytes of a text as it is (the length of an already written JSON text). A lone surrogate counts three, as the encoder writes it. */
+export function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (let index = 0; index < text.length; index++) {
+		const code = text.charCodeAt(index);
+		if (code < 0x80) bytes += 1;
+		else if (code < 0x800) bytes += 2;
+		else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length && text.charCodeAt(index + 1) >= 0xdc00 && text.charCodeAt(index + 1) <= 0xdfff) {
+			bytes += 4;
+			index++;
+		} else bytes += 3;
+	}
+	return bytes;
+}
+
+/** The most distinct unfilled paths one text lists; a text that names more is cut by the budget anyway. */
+export const PARTIAL_MISSING_MAX = 100;
+
+/** What `renderTemplatePartial` could not fill: the paths that named nothing, or the text's one syntax error. */
+export interface PartialTemplate {
+	/** The text with every path that could be filled filled in, and each one that could not left as written. */
+	value: string;
+	/** Each path that named nothing, in the order the text names them (`TEMPLATE_MISSING`), once each. */
+	missing: string[];
+	/** Set when the text is not a template at all; `value` is then the text as written. */
+	syntax: { path: string; message: string } | null;
+}
+
+/**
+ * `renderTemplate` that goes on past a path that names nothing: what a trace shows is the text as
+ * far as it can be filled, and every template that could not be, not only the first.
+ * ⚠ A step does not send this. A path that names nothing fails the step (`renderTemplate`).
+ */
+export function renderTemplatePartial(text: string, context: TemplateContext, options: { encode?: (value: string) => string; budget?: RenderBudget; empty?: boolean } = {}): PartialTemplate {
+	const parsed = tokenize(text);
+	if (!parsed.ok) return { value: text, missing: [], syntax: { path: parsed.raw, message: parsed.message } };
+	const encode = options.encode ?? ((value: string) => value);
+	const missing: string[] = [];
+	const budget = options.budget;
+	let out = '';
+	let ticks = 0;
+	for (const token of parsed.tokens) {
+		if (budget) {
+			if (budget.spent) break;
+			if ((++ticks & 63) === 0 && budget.expired?.()) {
+				budget.spent = 'time';
+				break;
+			}
+			budget.bytes -= jsonBytes(token.literal);
+		}
+		out += token.literal;
+		if (!token.path) continue;
+		const found = lookup(context, token.path);
+		let piece: string;
+		if (!found.found) {
+			if (looseMiss(context, token.path)) continue;
+			if (options.empty && !(context.notGiven?.(token.path) ?? false)) continue;
+			if (missing.length < PARTIAL_MISSING_MAX && !missing.includes(token.raw)) missing.push(token.raw);
+			piece = `{{ ${token.raw} }}`;
+		} else {
+			piece = encode(stringify(found.value));
+		}
+		if (budget) {
+			budget.bytes -= jsonBytes(piece);
+			if (budget.bytes < 0) {
+				budget.spent = 'size';
+				break;
+			}
+		}
+		out += piece;
+	}
+	return { value: out, missing, syntax: null };
 }
 
 export type JsonTemplateResult = { ok: true; value: unknown } | { ok: false; code: TemplateErrorCode; path: string; message: string };

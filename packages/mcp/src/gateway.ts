@@ -622,6 +622,16 @@ export interface SessionKeysSent {
   rows: number;
 }
 
+export interface WorkflowTraceInput {
+  version?: number;
+  definition?: Record<string, unknown>;
+  fromRunId?: string;
+  outputs?: Array<{ nodeId: string; pass?: number; branch?: string; output?: Record<string, unknown> }>;
+  inputs?: Record<string, unknown>;
+  trigger?: Record<string, unknown>;
+  maxVisits?: number;
+}
+
 export interface PdmuxFleetGateway {
   listHosts(filter: { onlineOnly?: boolean; tag?: string; query?: string }): Promise<HostBrief[]>;
 
@@ -687,6 +697,8 @@ export interface PdmuxFleetGateway {
   workflowGet(workflowId: string): Promise<unknown>;
   /** A version's definition exactly as saved; importing it gives the same workflow. */
   workflowExport(workflowId: string, version?: number): Promise<unknown>;
+  /** Where the workflow would go with the outputs given, and the text each step would send. Reads only. */
+  workflowTrace(workflowId: string, input: WorkflowTraceInput): Promise<unknown>;
   workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;
   workflowUpdate(workflowId: string, input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;
   workflowSetEnabled(workflowId: string, enabled: boolean): Promise<unknown>;

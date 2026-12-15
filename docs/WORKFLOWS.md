@@ -1720,6 +1720,115 @@ sending it. Read each step's *Would have sent* on the run page, then turn the wo
 { "inputs": {}, "dryRun": true }
 ```
 
+### 5.7 Traces: where a workflow would go, sending nothing
+
+A **trace** follows a definition with the outputs it is given and says which branch each step takes and the exact text
+each would send. It answers "where would version 3 go with last night's outputs" before anything runs. It is not a dry
+run (§5.6): a dry run starts a real run, takes a session, reads the host and the tracker, and holds back only what
+writes. **A trace reads nothing from the world.** It calls no host, tracker, notifier, connection, HTTP client or queue,
+and makes no run, step, hold, claim, tag, note or notification. A server test shows it: every outward adapter the engine
+has is replaced by one that throws, every write to the database is refused, the network is shut, and every table is the
+same afterwards (`[TC-PDFLOW-402]`).
+
+- **What goes in.** A saved version (`version`, the current one by default) or a draft (`definition`, which the editor
+  sends, saved or not, and which is checked as a save checks it); optionally `fromRunId`, a past run **of this workflow**
+  (a run of another workflow is not found), of **any version** of it; optionally `outputs` given by hand; optionally `inputs` and `trigger`
+  (a run's own are the base). The past run's outputs are matched to steps by node id, and inside a repeat group by pass.
+  Outputs given by hand win over the run's. An output is `{ nodeId, pass?, branch?, output? }`: the name of the edge to
+  take (`failure` makes a step fail), an object like the step's output, or both. A `pass` left out means every pass.
+- **What is worked out and what is taken.** A trigger, `cleanup.start`, `condition`, `delay`, `handoff` and `repeat`
+  are worked out from the context, with the engine's own code (the same function fills in a step's text for a run and
+  for a trace, and the next step is chosen by the functions a run uses); an output given for one of them is not used and
+  the answer says so. Every other kind takes the output given for it, else the past run's. A step with neither is
+  **assumed**, by one rule for every kind: it ends **the ordinary way** (success) with an **empty** output, and the
+  answer says so once, as its premise. **A trace never chooses between named branches.** Where the next step depends on
+  a choice it was not given (an approval's option, a judge's verdict, a pattern, found or not found, a check's result, a
+  task's reading, a wait's outcome, how a repeat ends, a condition whose values were not given) that path **stops**, the step is shown, and it is
+  named as the answer needed; the end is `cannot-tell` (`ANSWER_NEEDED`, or `PATTERN_NOT_RUN` for a pattern) when any
+  path stopped. Other paths go on. The per-kind rule is in the tests (`[TC-PDFLOW-538]`).
+- **A value not given is "not given" through every operator.** A reference to a trigger, an input or an assumed step's
+  output that the trace was not given is never turned into a text that happens to compare: `exists` and its opposite,
+  `eq`, `ne`, `contains`, `gt` and `lt` all treat it as not given, so the condition **cannot be told**, names its step
+  and lists the reference in `unfilled`. A trace given `trigger` (even `{ "body": {} }`) knows a key it lacks is absent
+  and takes the branch a run takes. Inside a repeat, a key missing from the output of a step the trace has not been given
+  reads empty only where the run's own rule would read it so; for an assumed step it is not given (`[TC-PDFLOW-558]`,
+  `[TC-PDFLOW-559]`). A branch the caller gives for a condition the trace cannot tell is used and marked `given`; one it can
+  tell keeps the trace's own, and a `GIVEN_NOT_USED` note says so (`[TC-PDFLOW-563]`).
+- **The trigger and the clean-up entry are the engine's, as far as the trace knows them.** Their outputs are built by
+  functions the engine and the trace both import (`triggerOutput`, `cleanupEntryOutput`). How a run was started is not in
+  the definition (a webhook workflow started by hand stores `manual`, and a start a person approved keeps the approval's
+  title and options on the step), so a trace takes the values of the trigger step from the past run when it has one, but the
+  traced version shapes its keys: the approval's keys exist only when that version asks, a key it produces and the run lacks
+  is not given, and a key it does not produce is absent whatever the run holds (`[TC-PDFLOW-579]`). Without a past run only a
+  manual trigger's `type` is known, and every other key is not given. The clean-up entry's `code` and `message` are not
+  given when the failure was given by hand and so recorded none. A trigger the caller did not give is not given to the
+  trace (not an empty one), over the route, the tool and the panel alike (`[TC-PDFLOW-560]`, `[TC-PDFLOW-564]`,
+  `[TC-PDFLOW-577]`, `[TC-PDFLOW-578]`). What is known of a step inside a repeat is kept per pass (`[TC-PDFLOW-581]`). A branch
+  given for a step is refused with `400` when the definition would refuse it as an edge's `when` from that node (its kind's
+  own branches and `failure`; a repeat's inner steps too), with a sentence naming the node and its branches
+  (`[TC-PDFLOW-580]`), and a given answer the trace
+  cannot use leaves a `GIVEN_NOT_USED` note (`[TC-PDFLOW-582]`).
+- **Not given is not failed.** A template that names a value the trace was not given (an output it assumed, a trigger
+  it was not handed) is listed in `unfilled` with `fails: false`, shown as written, and the walk goes on: a real run may
+  have the value. A step fails in a trace only where that is certain: it reads a key that a worked-out step does not have
+  (`fails: true`). Only a certain failure takes the failure edge and starts the clean-up (`[TC-PDFLOW-539]`,
+  `[TC-PDFLOW-540]`). The end message is built by the function the engine uses (`stepFailureMessage`), so `{{ end.message }}`
+  reads the same in both. A trace that ends `succeeded` after assuming a step is worded "if every step ends the ordinary
+  way", never a bare success.
+- **What comes back.** `visits`, in order: node, pass, `source` (`computed`, `past-run`, `given` or `assumed`), the branch
+  taken, and for each setting the text as the step would send it (`inputs`: the command and its arguments, a prompt, a
+  notice's title and text, an HTTP path and body). `unfilled`: every template that names a value not given, with its node,
+  field, expression and whether it fails for certain. `undecided`: the steps waiting for an answer. `end`: `succeeded`, `failed`, `handed-over`, `cannot-tell`, or `visit-cap`, `time-cap`, `too-large` or `unfollowable`
+  with the node. When the main path ends in failure the clean-up (§5.3) is traced as a run would start it, with
+  `{{ end.* }}` filled in.
+- **A pattern is never run.** A `condition` with `matches` is not worked out: a pattern can take a server thread for seconds, and a trace is open to everyone who may read the workflow. It takes the branch given or the past run's. With neither, **it picks nothing**: the walk stops on that path with `end.kind` `cannot-tell` (`PATTERN_NOT_RUN`) and the screen asks for that step's answer; a guessed `false` would have shown a path the run might not take. Where the branch is given or taken from the run, a note says the pattern was not run (`PATTERN_NOT_RUN`). `@pdmux/core` builds no regular expression: `compareCondition` asks its caller for the answer to `matches`, the engine answers it in its bounded pattern evaluator, off the server's thread, and a caller that supplies none gets `NO_PATTERN_ENGINE` (`[TC-PDFLOW-407]`).
+- **Secrets are never read.** A connection's headers and the targets a notice goes to are shown as a named placeholder.
+- **Bounds.** At most 300 visits, 2 seconds of walking, and for what the caller hands over, one walk with no recursion
+  that runs **first**, before anything stringifies or recurses over it: 256 KiB, 50,000 values and 32 levels of depth (`413`,
+  never `500`, for the route, the service **and** the MCP tool). A value nested sixty thousand deep once held the thread for
+  seconds and ended in a stack overflow before the trace's clock started (`[TC-PDFLOW-535]`, `[TC-PDFLOW-536]`). Budgets
+  count **bytes of the JSON encoding**, not characters: a control character is six bytes of answer for one of the request
+  (`[TC-PDFLOW-537]`); a number counts as long as it is written (`[TC-PDFLOW-562]`). 200 given outputs, and 8,000 characters of one text shown (cut on whole characters, with
+  `truncated: true`). The cost is what filling in text costs, so it is **budgeted on that**: all the texts of one trace
+  may come to 512 KiB once filled in, an object put in whole counts its JSON, the clock is read inside a text as well as
+  between steps, and the whole serialized answer (its own `unfilled` list included) is held to 1 MiB in bytes; that list holds at most 200 entries and `unfilledMore` counts the rest (every visit still carries its own) (`[TC-PDFLOW-561]`). Past the budget the trace stops as `too-large` (or `time-cap`),
+  drops the step it was filling in and keeps the steps before it; a trace never fails silently. A request of 71 KiB that
+  names its input in every field, and one of 230 KiB, each answer in under 250 ms (`[TC-PDFLOW-489]`, `[TC-PDFLOW-495]`).
+  The route has a rate budget of its own, 20 a minute (`WORKFLOW_TRACE_BUDGET`, refused with `429` in a test through the route, `[TC-PDFLOW-542]`); the MCP tool has the same number per key in the gateway (`[TC-PDMCP-159]`; in a process's memory, so per replica); a call refused for its size spends none of it (`[TC-PDMCP-164]`).
+- **A trace gives what the run page gives.** A past run is read through the same function as `GET /workflows/runs/:id`
+  (`runRead`), so a trace can show no more than that page does. There is one call site of it (`readRun`), so a narrower reader later narrows the trace with it (`[TC-PDFLOW-565]`). The trace takes the page's projections for its caller too: a read key gets no step output and no input, and a reader below `operate` no transcript path. The payload a webhook delivered (it may carry a token) is
+  not on that page, so a trace does not take it: a text that reads `{{ trigger.* }}` is listed unfilled with a
+  `TRIGGER_WITHHELD` note until the caller gives `trigger` (`[TC-PDFLOW-494]`); the panel has a field for the trigger and one for the inputs, each a JSON object checked before it is sent.
+- **How a run ended.** The clean-up reads `{{ end.code }}` and `{{ end.message }}` from the failed step as the run recorded
+  them (`EXIT_NONZERO`, `build: The command exited with 2`), and takes the clean-up steps the run recorded. Where the
+  failure was given by hand and so recorded none, those templates are unfilled; a code is never made up.
+- **Access and records.** Whoever may read the workflow may trace it, and may name a run of that workflow. A
+  workflow or run of another organization, or of another workflow, is not found. **A trace writes no audit entry, because it stores and sends
+  nothing**; nothing is logged either: a trace's text is a prompt's or a command's, and writing that anywhere would store
+  what the trace promises not to.
+- **Facts, not sentences.** Every note, failure and unfilled template carries a `code` and the fields it is about (the node,
+  the setting, the expression that names nothing); a screen words them from its own catalogue in the reader's language
+  (`[TC-PDWEB-296]`). `message` is one English sentence for a caller with no catalogue, such as the MCP tool.
+
+A worked example. Version 1 of a release builds, tests and deploys; version 2 adds an approval on the test step's
+`failure` edge. Last night's run (version 1) is traced into version 2:
+
+```json
+{ "fromRunId": "<last night's run>", "outputs": [{ "nodeId": "tests", "branch": "failure" }, { "nodeId": "ask", "branch": "retry" }] }
+```
+
+The answer visits `start` (computed), `build` (past run), `tests` (given: `failure`), `ask` (given: `retry`), then
+`deploy`. The deploy's `{{ nodes.build.output.url }}` is filled from last night's `build`; had `build` been missing from
+the run, the deploy would be listed in `unfilled` with that expression (not given, not a failure) and the trace would go on. The editor
+shows the same under *Trace*: a panel beside the graph (under it on a phone) that says nothing was sent, lists what is
+unfilled first, then the path with each step's text (long text folded, cut on whole characters), and marks the path on
+the canvas.
+
+**What a trace cannot tell you.** What a host or a service would answer, how long a step takes, whether a session is
+free or a host is there, or what a person would decide: those are the outputs you give or the ones it assumes, and an
+assumed step is a guess. A trace of a draft
+follows the draft as the server would parse it, not the editor's unsaved layout.
+
 ## 6. Safety
 
 - **Authority is read again at every step.** A run records its owner's tier on the MCP ladder
@@ -1799,6 +1908,7 @@ All except the webhook need a session.
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
+| `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
@@ -1870,6 +1980,7 @@ answers held in the API process.
 | `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
 | `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A repeat group (§5.5) is a frame with its steps inside, and "again" is a return mark on the step it leaves from, not a line. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
+| `/workflows/:id` — Trace | the *Trace* button opens a panel beside the graph (420 px on a wide screen, under it on a phone): a note that nothing was sent, a past run to take outputs from (or none), outputs given by hand (pick a step by its name, then how it ends and, if wanted, an output as JSON), what is unfilled, then the path, one item per step with its source, branch and text; the canvas marks the visited cards (§5.7) |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out |

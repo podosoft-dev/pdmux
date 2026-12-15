@@ -2,10 +2,12 @@ import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, asksBeforeNothing, cutText, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, WORKFLOW_JSON_DEPTH, stepHasStarted, triggerOf, type ProgramCaps, type RunEdit, type RunEditNode, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
+import { assertTraceCaller } from "./trace-input";
+import { runForReadKey } from "./run-redaction";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
@@ -40,6 +42,23 @@ export interface WorkflowRepositories {
   versions: Repository<WorkflowVersion>;
   runs: Repository<WorkflowRun>;
   steps: Repository<WorkflowStep>;
+}
+
+/** What a trace is asked: a saved version or a draft, the outputs to follow it with, and its bounds. */
+export interface TraceInput {
+  version?: number;
+  definition?: Record<string, unknown>;
+  fromRunId?: string;
+  given?: TraceGiven[];
+  inputs?: Record<string, unknown>;
+  trigger?: Record<string, unknown>;
+  maxVisits?: number;
+}
+
+/** A trace and what it was of: the saved version (null for a draft) and the past run its outputs came from. */
+export interface TraceView extends TraceResult {
+  workflow: { id: string; name: string; version: number | null };
+  from: { runId: string; workflowId: string; version: number; status: string; createdAt: string } | null;
 }
 
 export interface WorkflowSummary {
@@ -232,7 +251,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
  * `transcriptPath`, where the AI CLI keeps its conversation on the host, is left out, and the
  * conversation's id stays. Takes a run, or an answer that holds one as `run`.
  */
-export function runForReader<T extends RunDetail | { run: RunDetail }>(value: T, hostPaths: boolean): T {
+export function runForReader<T extends { steps: StepView[] } | { run: RunDetail }>(value: T, hostPaths: boolean): T {
   if (hostPaths) return value;
   if (!("steps" in value)) return { ...value, run: runForReader(value.run, false) };
   if (!value.steps.some((step) => step.output && "transcriptPath" in step.output)) return value;
@@ -242,6 +261,34 @@ export function runForReader<T extends RunDetail | { run: RunDetail }>(value: T,
     return { ...step, output };
   });
   return { ...value, steps };
+}
+
+/**
+ * What a run's read gives its reader (`GET /workflows/runs/:id`): the inputs, the steps as `stepView` shows them, the issue.
+ * ⚠ THE ONE PROJECTION. A trace taken from a past run reads the run through this and through nothing else, so it can
+ * show no more than the run page does. What the page does not give, such as the payload a webhook delivered (it may carry a
+ * token), a trace has not got: the caller gives it, or it is unfilled.
+ */
+export function runRead(run: WorkflowRun, steps: readonly WorkflowStep[]): { inputs: WorkflowRun["inputs"]; steps: StepView[]; subject: { key: string; url: string | null } | null } {
+  return {
+    inputs: run.inputs,
+    steps: steps.map(stepView),
+    subject: run.subjectKey ? { key: run.subjectKey, url: run.subjectUrl ?? null } : null,
+  };
+}
+
+/** Who reads a run, as the run page knows them: the projections `getRun`'s callers apply, in their order. */
+export interface RunReader {
+  /** At `operate` and above (`readsHostPaths`); below it a step's `transcriptPath` is left out (`runForReader`). */
+  hostPaths: boolean;
+  /** A read-tier key: no inputs and no step outputs (`runForReadKey`). */
+  readKey: boolean;
+}
+
+/** A run's read as `reader` is given it on the run page, through the page's own projections. */
+function readFor(reader: RunReader, read: ReturnType<typeof runRead>): ReturnType<typeof runRead> {
+  const shown = runForReader(read, reader.hostPaths);
+  return reader.readKey ? runForReadKey(shown) : shown;
 }
 
 function stepView(step: WorkflowStep): StepView {
@@ -466,9 +513,80 @@ export class WorkflowsService {
     return rows.map((row) => runView(row, names));
   }
 
+  /**
+   * Where a definition goes with the outputs it is given, and what each step would send. Reads the
+   * workflow (and the past run, when one is named), writes nothing and reaches nothing: the engine is
+   * not touched, no host, tracker, notifier or connection is asked, and nothing is audited, because
+   * a trace's text is a prompt's or a command's and the trace stores none of it.
+   *
+   * ⚠ ACCESS IS READING. Whoever may read the workflow (any member of its organization) may trace it,
+   * and may name a run of the same organization, as they may read it. A run of another organization
+   * is not found.
+   */
+  async trace(organizationId: string, id: string, input: TraceInput, reader: RunReader): Promise<TraceView> {
+    assertTraceCaller(input);
+    const workflow = await this.find(organizationId, id);
+    if (input.version !== undefined && input.definition !== undefined) {
+      throw new AppException("VALIDATION_ERROR", "Name a saved version or give a draft, not both", 400);
+    }
+    let definition: WorkflowDefinition;
+    let version: number | null = null;
+    if (input.definition !== undefined) {
+      const parsed = parseWorkflow(input.definition);
+      if (!parsed.ok) throw invalid(parsed.issues);
+      definition = parsed.definition;
+    } else {
+      version = input.version ?? workflow.currentVersion;
+      definition = await this.definition(organizationId, id, version);
+    }
+    const refused = givenBranchProblem(definition, input.given ?? []);
+    if (refused) throw new AppException("VALIDATION_ERROR", refused, 400);
+    let past: TracePastStep[] = [];
+    let from: TraceView["from"] = null;
+    let runInputs: Record<string, unknown> = {};
+    let subject: { key: string; url: string | null } | null = null;
+    let triggerWithheld = false;
+    if (input.fromRunId !== undefined) {
+      const run = await this.findRun(organizationId, input.fromRunId);
+      // ⚠ A RUN OF THIS WORKFLOW ONLY: the run page of a run of another workflow is not this caller's business here.
+      if (run.workflowId !== workflow.id) throw new AppException("RUN_NOT_FOUND", "Run not found", 404);
+      // ⚠ AS THE RUN PAGE GIVES IT TO THIS READER: a read key gets no step output and no input, below `operate` no transcript path.
+      const read = readFor(reader, await this.readRun(run));
+      past = read.steps.map((step) => ({ nodeId: step.nodeId, pass: step.pass, status: step.status, branch: step.branch, output: step.output ?? null, cleanup: step.cleanup, code: step.code, message: step.message }));
+      runInputs = read.inputs;
+      subject = read.subject;
+      triggerWithheld = run.triggerData !== null && run.triggerData !== undefined;
+      from = { runId: run.id, workflowId: run.workflowId, version: run.version, status: run.status, createdAt: run.createdAt.toISOString() };
+    }
+    const result = traceWorkflow({
+      definition,
+      inputs: { ...runInputs, ...(input.inputs ?? {}) },
+      // ⚠ UNCHANGED: a trigger the caller did not give is NOT GIVEN to the trace, not an empty one (a key of `{}` would be absent).
+      ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
+      subject,
+      past,
+      given: input.given ?? [],
+      ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
+    });
+    // The payload of the run is not given (see `runRead`); say so when a template wanted it.
+    const wanted = result.unfilled.find((item) => item.expression.startsWith("{{ trigger"));
+    if (triggerWithheld && input.trigger === undefined && wanted) {
+      result.notes.push({ kind: "withheld", code: "TRIGGER_WITHHELD", nodeId: wanted.nodeId, pass: null, message: "The run's trigger payload is not given to a trace: the run page does not show it. Give the trigger to fill it in" });
+    }
+    return { ...result, workflow: { id: workflow.id, name: definition.name, version }, from };
+  }
+
+  /**
+   * ⚠ THE ONE PLACE A RUN IS READ FOR A READER. The run page (`getRun`) and a trace taken from a past run both come through
+   * here and through nothing else, so whatever a reader is not given of a run (today the trigger's payload; a narrower
+   * reader later) is not given to the reader's trace either, with no second change. A test holds the single call site.
+   */
+  private async readRun(run: WorkflowRun): Promise<ReturnType<typeof runRead>> {
+    return runRead(run, await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } }));
+  }
+
   async getRun(organizationId: string, runId: string): Promise<RunDetail> {
     const run = await this.findRun(organizationId, runId);
-    const steps = await this.repos.steps.find({ where: { runId }, order: { createdAt: "ASC" } });
     const workflow = await this.repos.workflows.findOne({ where: { id: run.workflowId } });
     // Found by the workflow first: its index keeps this a short read without one of its own.
     const continuations = await this.repos.runs.find({
@@ -479,11 +597,12 @@ export class WorkflowsService {
     });
     const earlier = run.continuedFromRunId ? await this.repos.runs.findOne({ where: { id: run.continuedFromRunId, organizationId }, select: { id: true, createdAt: true } }) : null;
     const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []));
+    const read = await this.readRun(run);
     return {
       ...view,
       continuedFrom: view.continuedFrom ? { ...view.continuedFrom, createdAt: earlier?.createdAt.toISOString() ?? null } : null,
-      inputs: run.inputs,
-      steps: steps.map(stepView),
+      inputs: read.inputs,
+      steps: read.steps,
       definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
       changes: run.changes ?? [],
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),

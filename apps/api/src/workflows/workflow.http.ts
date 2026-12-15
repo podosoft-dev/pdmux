@@ -14,7 +14,8 @@ import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, isReadKey, runForReadKey } from "./run-redaction";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import { assertTraceSize, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
 import { runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
@@ -278,6 +279,21 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       return audit(pdmux, request, session, "workflow.webhook.rotate",
         () => service.rotateWebhook(resolveScopeId(session), params.workflowId, actorOf(session)),
         (credentials) => ({ type: "workflow", id: params.workflowId, metadata: { signed: credentials.secret !== null } }));
+    })
+    .post("/workflows/:workflowId/trace", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      assertTraceSize(request, body);
+      const input = dto(WorkflowTraceDto, body);
+      // ⚠ NOT AUDITED, NOT STORED, NOT LOGGED. A trace reads and answers; the text it fills in is a prompt's or a command's.
+      return { trace: await service.trace(resolveScopeId(session), params.workflowId, {
+        ...(input.version !== undefined ? { version: input.version } : {}),
+        ...(input.definition !== undefined ? { definition: input.definition } : {}),
+        ...(input.fromRunId !== undefined ? { fromRunId: input.fromRunId } : {}),
+        ...(input.inputs !== undefined ? { inputs: input.inputs } : {}),
+        ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
+        ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
+        given: traceGivenOf(input.outputs),
+      }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) };
     })
     .post("/workflows/:workflowId/runs", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);

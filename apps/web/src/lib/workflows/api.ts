@@ -2,9 +2,9 @@
  * Every workflow call the browser makes. Paths live here, not in components, for the
  * reason `dashboard/api.ts` gives: a route rename is one edit.
  */
-import type { WorkflowDefinition } from "@pdmux/core";
+import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
-import type { WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
+import type { TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
 
 const runPath = (runId: string): string => `/workflows/runs/${encodeURIComponent(runId)}`;
 
@@ -54,6 +54,12 @@ export const workflowsApi = {
     api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision }),
   skipStep: async (runId: string, stepId: string, revision: number): Promise<WorkflowRunDetail> =>
     (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/skip`, { revision })).run,
+  /**
+   * Where a definition goes with the outputs it is given. Reads only: nothing is sent or stored on the server.
+   * `definition` is the editor's draft, saved or not; `fromRunId` takes its outputs from a past run.
+   */
+  trace: async (id: string, request: { definition: WorkflowDefinition; fromRunId?: string; outputs?: TraceGiven[]; trigger?: Record<string, unknown>; inputs?: Record<string, unknown> }): Promise<TraceView> =>
+    (await api.post<{ trace: TraceView }>(`/workflows/${encodeURIComponent(id)}/trace`, request)).trace,
   /** The definition a run was started from: a run keeps its version while the workflow moves on. */
   version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>
     (await api.get<{ definition: WorkflowDefinition }>(`/workflows/${encodeURIComponent(workflowId)}/versions/${version}`)).definition,

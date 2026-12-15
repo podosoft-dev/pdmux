@@ -17,7 +17,7 @@ export function isReadKey(session: KeyBackedSession): boolean {
 }
 
 /** The same run, without anything a host or an outside caller wrote into it. */
-export function runForReadKey(run: RunDetail): RunDetail {
+export function runForReadKey<T extends { inputs: Record<string, unknown>; steps: StepView[] }>(run: T): T {
   return {
     ...run,
     inputs: {},

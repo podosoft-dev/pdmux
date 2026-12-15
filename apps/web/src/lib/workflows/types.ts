@@ -3,7 +3,7 @@
  * `workflows.service.ts` views; the definition itself is `@pdmux/core`'s type, so the
  * editor and the server agree on it by construction.
  */
-import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
+import type { TraceResult, WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 
 /** `handed-over`: a hand-over step ended the run for a person to take on; neither a success nor a failure. */
 export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
@@ -191,4 +191,10 @@ export interface WebhookCredentials {
   url: string;
   token: string;
   secret: string | null;
+}
+
+/** A trace and what it was of: the saved version (null for a draft) and the past run its outputs came from. */
+export interface TraceView extends TraceResult {
+  workflow: { id: string; name: string; version: number | null };
+  from: { runId: string; workflowId: string; version: number; status: string; createdAt: string } | null;
 }
