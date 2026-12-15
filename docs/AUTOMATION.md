@@ -586,6 +586,10 @@ above it, up to the home folder or the file system root, for `.claude/settings.j
 never opens or reads a file. The home folder's own `.claude` is the account's settings and is not
 counted there; a `.mcp.json` in the home folder is. If any is there, or the question names
 anything, the start waits for a person, whatever the screen said.
+A start folder whose path does not fit on one line of the CLI's question (about 98 characters in a
+100-column terminal) always waits for a person too: the question then wraps the path, and the agent
+answers only a question it read whole. An agent older than 0.1.49 is not asked to answer these
+questions at all, so its start waits for a person.
 
 **The CLI keeps the answer for good.** Claude Code stores it for the host account in its own
 settings file in the home folder (`~/.claude.json`, `projects["<folder>"].hasTrustDialogAccepted`)
