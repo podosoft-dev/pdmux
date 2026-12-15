@@ -73,15 +73,16 @@ func TestAnswerSubject(t *testing.T) {
 
 	t.Run("[TC-PDAGENT-370] P1: two dialogs queued, the record holds the other: nothing is pressed", func(t *testing.T) {
 		// Measured: the screen shows main's ./calc.sh (1 of 2) while the record holds the subagent's ./test.sh.
-		for _, text := range []string{"./test.sh", "./calc.sh", "rm -rf ~/work"} {
+		// The one it shows is pressed (TC-PDAGENT-386, answer_queued_test.go).
+		for _, text := range []string{"./test.sh", "rm -rf ~/work"} {
 			session := &scripted{looks: []dispatchLook{askLook(t, "q1-first", "Bash", text), at("busy", "claude")}}
 			_, err := quick().run(ctx, session, answerOf("allow", nil))
-			codeIs(t, err, "ANSWER_QUEUED")
+			codeIs(t, err, "ANSWER_SUBJECT")
 			if len(session.writes) != 0 {
 				t.Fatalf("pressed %q on a queued dialog", session.writes)
 			}
 		}
-		// The last of the batch (2 of 2) shows a counter too: a person's (TC-PDAGENT-375).
+		// A dialog that is not the judged ask.
 		wrong := &scripted{looks: []dispatchLook{askLook(t, "x1-dialog", "Bash", "rm -rf ~/work")}}
 		_, err := quick().run(ctx, wrong, answerOf("refuse", func(c *protocol.AgentDispatch) { c.Text = "no" }))
 		codeIs(t, err, "ANSWER_SUBJECT")

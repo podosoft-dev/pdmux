@@ -323,6 +323,14 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 			return seen, err
 		}
 	}
+	// ⚠ ONE KEY ON A QUEUED DIALOG, AND ONLY ON THE ONE JUDGED. The next dialog
+	// opens as soon as this one is answered, so no key may follow the one that
+	// answers (an Escape and words, a digit and Enter), and a dialog that closed
+	// by itself after the look must not take the key: pressQueued.
+	queued := queuedDialog(seen.screen.Lines, rows)
+	if queued && answer.Act != "allow" {
+		return seen, refuse("ANSWER_QUEUED", "More questions of the CLI wait behind this one, and this answer takes more than one key; a person answers")
+	}
 	if answer.Act == "allow" && fileTools[deref(ask.Tool)] != nil {
 		// The judge saw the path and never the content.
 		if err := writableForAI(folder, ask.Text); err != nil {
@@ -335,11 +343,26 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 			}
 		}
 	}
-	before := askSignature(seen)
 	d.marked(seen, seen.profile())
-	if err := target.press(ctx, seen, aim.key); err != nil {
+	if queued {
+		// The same dialog, still the record's ask, the cursor on row 1, nothing else open.
+		same := func(look dispatchLook) error {
+			now, err := open(look)
+			if err != nil {
+				return err
+			}
+			if now.cursor != 0 || !queuedDialog(look.screen.Lines, now) {
+				return refuse("ANSWER_SUBJECT", "The dialog on the screen changed before the answer went in; a person answers")
+			}
+			return dialogIsAsk(look.screen.Lines, now, look.activity.Ask, folder)
+		}
+		if seen, err = d.pressQueued(ctx, target, seen, aim.key, same); err != nil {
+			return seen, err
+		}
+	} else if err := target.press(ctx, seen, aim.key); err != nil {
 		return seen, err
 	}
+	before := askSignature(seen)
 	if d.observer != nil && seen.key != "" {
 		d.observer.NoteKeys(seen.key)
 	}
@@ -381,6 +404,44 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 		if askSignature(now) != before {
 			return now, nil
 		}
+	}
+}
+
+// queuedPressTries bounds how often a queued dialog's key is tried again after
+// the screen moved under it.
+const queuedPressTries = 5
+
+// pressQueued presses key on a dialog with others queued behind it, guarded
+// on the screen it was judged on: the CLI's output since that look refuses the
+// key (SEND_OUTPUT_CHANGED), and then it looks again and presses only while
+// same accepts the new look. It returns the look the key was pressed on.
+//
+// ⚠ THE GUARD, NOT A LOOK BEFORE THE KEY. A first dialog that closes by itself
+// between the look and the key leaves the next one in its place, and a digit
+// would answer it unjudged. The session engine checks the output count right
+// before the bytes go in; tmux compares the screen again right before its key.
+func (d dispatcher) pressQueued(ctx context.Context, target dispatchTarget, seen dispatchLook, key string, same func(dispatchLook) error) (dispatchLook, error) {
+	for try := 1; ; try++ {
+		guarded := seen
+		guarded.guardOutput = true
+		err := target.press(ctx, guarded, key)
+		if err == nil {
+			return seen, nil
+		}
+		if code, _ := codeOf(err); code != "SEND_OUTPUT_CHANGED" || try >= queuedPressTries {
+			return seen, err
+		}
+		if err := d.wait(ctx, d.keyGap); err != nil {
+			return seen, err
+		}
+		now, err := target.look(ctx)
+		if err != nil {
+			return now, err
+		}
+		if err := same(now); err != nil {
+			return now, err
+		}
+		seen = now
 	}
 }
 

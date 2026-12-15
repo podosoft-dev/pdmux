@@ -58,6 +58,9 @@ type dispatchLook struct {
 	inputSeq, outputSeq uint64
 	// paste says a multi-line text arrives as one paste.
 	paste bool
+	// guardOutput has press refuse SEND_OUTPUT_CHANGED when the program wrote
+	// since this look (pressQueued).
+	guardOutput bool
 	// pane is the tmux pane the look read; empty for a native session.
 	pane string
 	// key names the terminal for the observer (activity.NativeKey, TmuxKey).
@@ -1360,6 +1363,10 @@ func (n nativeDispatch) press(ctx context.Context, seen dispatchLook, key string
 		return refuse("KEY_UNKNOWN", "This agent does not know the key %q", key)
 	}
 	guard := &nativeSession.SendGuard{Pgid: seen.pgid, InputSeq: seen.inputSeq}
+	if seen.guardOutput {
+		output := seen.outputSeq
+		guard.OutputSeq = &output
+	}
 	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
 	if err != nil && err.Error() == "SEND_INVALID_KEY" && bytes != "\r" {
 		return refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session runs in an older session engine, which presses no key but Enter")

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
@@ -152,6 +153,12 @@ func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) 
 	pane, err := t.still(ctx, seen)
 	if err != nil {
 		return err
+	}
+	if seen.guardOutput {
+		// tmux keeps no count of the program's output: the screen itself, read again.
+		if screen, read := activity.CapturePane(ctx, t.tmux, pane); !read || !slices.Equal(screen.Lines, seen.screen.Lines) {
+			return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; the key was not pressed")
+		}
 	}
 	argv := append([]string{"send-keys", "-t", pane.ID}, args...)
 	if result := sys.Run(ctx, t.tmux, argv, sys.Options{TimeoutMs: 4000}); result.Code != 0 {

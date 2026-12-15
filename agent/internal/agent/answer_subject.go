@@ -64,6 +64,8 @@ var answerFolder = func(ctx context.Context, pid int) string {
 
 var (
 	dialogCounter = regexp.MustCompile(`\b\d+ of \d+\b`)
+	// queueCounter is the CLI's own counter of queued dialogs: the end of the title line.
+	queueCounter = regexp.MustCompile(`\s\d+ of \d+$`)
 	// dialogTitles are the titles of the measured dialogs, before any ` · `.
 	dialogTitles = map[string]bool{"Bash command": true, "Create file": true, "Edit file": true, "Fetch": true, "Tool use": true, "Ask": true, "Ready to code?": true}
 	rowLike      = regexp.MustCompile(`^(?:❯\s*)?[1-9]\.\s+\S`)
@@ -208,6 +210,30 @@ func (f dialogFrame) counted() bool {
 		}
 	}
 	return false
+}
+
+// queued is whether the frame's one counter is the CLI's own, at the end of
+// its title line: more dialogs wait behind this one (measured 2026-12-15, two
+// Bash calls of one message: `1 of 2`, then `2 of 2`). A counter anywhere else
+// is text that looks like one.
+func (f dialogFrame) queued() bool {
+	at := queueCounter.FindStringIndex(f.title)
+	if at == nil || dialogCounter.MatchString(f.title[:at[0]]) {
+		return false
+	}
+	for _, line := range f.body {
+		if dialogCounter.MatchString(line) {
+			return false
+		}
+	}
+	return true
+}
+
+// queuedDialog is whether the permission dialog on the screen is one of a
+// queue (queued): the one key that answers it opens the next at once.
+func queuedDialog(lines []string, rows dialogRows) bool {
+	frame, ok := frameOf(lines, rows, '─')
+	return ok && frame.queued()
 }
 
 // drawn says what in the frame the CLI did not draw as a dialog's own: a
@@ -376,7 +402,8 @@ func argumentLines(text string) ([]string, bool) {
 func collapse(text string) string { return strings.Join(strings.Fields(text), " ") }
 
 // dialogIsAsk refuses unless the dialog on the screen shows the ask's whole
-// subject, and only this dialog is open.
+// subject. A permission dialog may have others queued behind it (queued); any
+// other counter, or one on another kind of dialog, is a person's.
 func dialogIsAsk(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder string) error {
 	other := refuse("ANSWER_SUBJECT", "The dialog on the screen is not the one the AI judged, or shows it only in part; a person answers")
 	if ask == nil || ask.Truncated != nil && *ask.Truncated {
@@ -390,7 +417,7 @@ func dialogIsAsk(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder s
 	if !ok {
 		return cutDialog(lines, rows, ask, other)
 	}
-	if frame.counted() {
+	if frame.counted() && (ask.Kind != activity.AskPermission || !frame.queued()) {
 		return refuse("ANSWER_QUEUED", "More than one question of the CLI may be open (the dialog shows a counter); a person answers")
 	}
 	if ask.Kind == activity.AskPlan {

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,10 +140,10 @@ func TestOwnResultFilePress(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDAGENT-382] a second dialog waiting: nothing is pressed", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-382] a second dialog waiting: the one key that allows this one, and nothing after it", func(t *testing.T) {
 		writes, err := press(resultDialog(t, "Write", "Create file · 1 of 2", shown, path), withFile("~/"+resultRel))
-		codeIs(t, err, "ANSWER_QUEUED")
-		if len(writes) != 0 {
+		codeIs(t, err, "ok")
+		if fmt.Sprint(writes) != "[key:1]" {
 			t.Fatalf("pressed %q", writes)
 		}
 	})

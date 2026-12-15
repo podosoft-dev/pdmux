@@ -92,8 +92,12 @@ func TestAnswerDrawnText(t *testing.T) {
 		codeIs(t, subjectOf(t, question, ""), "ANSWER_DRAWN")
 	})
 
-	t.Run("[TC-PDAGENT-375] a counter anywhere in the frame, also 2 of 2, goes to a person", func(t *testing.T) {
-		notPressed(t, askLook(t, "q1-second", "Bash", "./test.sh"), "ANSWER_QUEUED")
+	t.Run("[TC-PDAGENT-375] a counter anywhere but at the end of the title goes to a person", func(t *testing.T) {
+		// The CLI's own `2 of 2` ends the title line (TC-PDAGENT-386); one in the body is text that looks like it.
+		second := askLook(t, "q1-second", "Bash", "./test.sh")
+		codeIs(t, subjectOf(t, second, ""), "ok")
+		second.screen.Lines = replaceLine(second.screen.Lines, " Do you want to proceed?", " Do you want to proceed? 1 of 3")
+		codeIs(t, subjectOf(t, second, ""), "ANSWER_QUEUED")
 		look := askLook(t, "x1-dialog", "Bash", "./test.sh")
 		look.screen.Lines = replaceLine(look.screen.Lines, " Do you want to proceed?", " Do you want to proceed? 1 of 3")
 		codeIs(t, subjectOf(t, look, ""), "ANSWER_QUEUED")
