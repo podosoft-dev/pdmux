@@ -2,37 +2,56 @@
 
 ## Unreleased
 
-- A `condition` with `matches` no longer stops the whole server on a slow pattern: a pattern such as `a*a*b` could take seconds to forever on a few KiB of text, and the text can come from a webhook. Patterns, and the outcome patterns of an `agent.task`, are now matched in a child process that is killed after 250 ms (a worker thread could not be stopped), and a step whose pattern takes longer fails as `PATTERN_TIMEOUT` (`PATTERN_BUSY`, which the engine tries again, when the server had no process free or the host never gave it the CPU; neither is a no-match; a workflow that keeps timing out is refused alone, and a starved host's tries add up so a slow pattern still ends as a timeout). A pattern that finished only after seconds on very long text now fails the same way. A pattern written out in the node is checked when the workflow is saved. A bare leading or trailing `.*` is left out of a condition's pattern, so `.*"id":"x"` on long JSON stays fast. A notify rule's `*` no longer builds a regular expression (a rule with many stars could take seconds). See `docs/WORKFLOWS.md` §3.12.
-- Security: read-tier API keys can no longer open a terminal, read host files, file transfers or Git content (diffs, patches, file blobs), and get a workflow run's status without its step outputs, trigger content or inputs (routes and MCP tools). No API key can open the desktop bridge, make, change or revoke an API key or an MCP token, or trade itself for a session (including the phone sign-in). The agent no longer serves its own config file or state folder through the file viewer, a transfer, a link check or Git content, including a tracked file that has become a hard link to the config. Review the API keys you have issued, and revoke any you do not need. See `docs/MCP.md`.
+- New: a workflow can be started as a dry run, by hand or with a key: issue changes,
+  notifications and requests other than GET or HEAD record what they would have sent and send
+  nothing, and an `issue.get` that saves reads the issue and records what it would have saved
+  without writing to the host (its `saved` holds the would-be folder and paths, so later steps
+  read it as in a real run), and `claim.set` and `claim.release` compare but set and release
+  nothing, so nobody is told of an overlap, while what runs on the host runs for real; continuing
+  a dry run and its clean-up stay dry. A dry run is no try at an issue: the issue queue neither
+  holds the issue for it nor counts it as an attempt or a cool-down, and it is left out of a
+  workflow's outcome counts and last run. A dry run answers neither of the CLI's start questions:
+  the agent judges them, the run page says what a real run would do, and the run stops for a
+  person.
+- A `condition` with `matches`, and the outcome patterns of an `agent.task`, run each pattern
+  under a time limit (250 ms) outside the server, so one slow pattern no longer holds up the
+  whole server. A pattern that runs past its time limit fails its step as `PATTERN_TIMEOUT`,
+  never as a no-match (`PATTERN_BUSY`, which the engine tries again, says the server had no room
+  to run it yet). Each workflow has a budget of timeouts a minute: past it only that workflow's
+  patterns fail until the minute ends, and other workflows run as usual. A pattern written out in
+  a node is checked when the workflow is saved, and a leading or trailing `.*` is left out of a
+  condition's pattern. A notify rule's `*` matches any text without a regular expression,
+  whatever the number of stars. See `docs/WORKFLOWS.md` §3.12.
+- Security: read-tier API keys can no longer open a terminal, read host files, file transfers or
+  Git content (diffs, patches, file blobs), and see a workflow run's status without its step
+  outputs, trigger content or inputs (routes and MCP tools). No API key can open the desktop
+  bridge, make, change or revoke an API key or an MCP token, or trade itself for a session
+  (including the phone sign-in). The agent refuses its own config files and state folder to the
+  file viewer, a transfer, a link check and Git content, under any name. Review the API keys you
+  have issued, and revoke any you do not need. See `docs/MCP.md`.
 - Changed: a read-tier API key or MCP token sees a workflow run's status only. Step outputs (captured screen lines, command output, trigger content), the run's inputs and a pending approval's title and message are withheld (the step's name stands in), and a terminal dispatch is shown as its state, code and times without the screen's rows; the approval's workflow name, state, times and option labels stay. See `docs/MCP.md`.
 - The workflow gallery has an **Issue to pull request** template: it takes the oldest open GitHub issue that no run holds, with no labels, saves it on the host, claims the work, has Claude Code work on it in a repeat of three passes each checked with `session.check`, asks a person before the push (granting `push`, handed over after an hour), and comments on the issue with the pull request. It starts the CLI in a mode that asks; a fleet administrator can allow bypass. See `docs/WORKFLOWS.md` §3.4.
 - A session a workflow run holds shows what the run is working on. Everyone sees one chip on it (the run's subject, else the workflow's name) in the pane head, the phone's head and the session list, and it goes when the run lets go (it stays when a person types, since the run still holds the session; a dry run shows nothing). The new `session.tag` node sets up to four tags of the run beside it (each cut to 32 characters, replaced on each call, ended with the hold; never logged or audited as text), and the issue-queue templates tag the session with the issue's title. One additive migration adds two columns to the lease row (#71). See `docs/WORKFLOWS.md` §3.12.
 - A workflow can be traced: `POST /workflows/:workflowId/trace`, MCP `workflow_trace` and the editor's *Trace* panel follow a saved version or a draft with the outputs of a past run (of any version) and outputs given by hand, and say which branch each step takes and the exact text each would send, with every template that names nothing listed first. A trace sends nothing and stores nothing (no run, hold, claim, notification or audit entry); it is not a dry run. A step's text is now filled in by one function in `@pdmux/core` that the engine and the trace both call (#73). A trace reads a past run through the run page's own projection (no webhook payload), only of the same workflow, is bounded on what it fills in (stops as too-large), never picks a branch for a pattern (cannot-tell) and reads a failure's code and message as the run recorded them. It chooses no branch for any step (an approval, a verdict, a search, a check: that path stops as cannot-tell and names the step), treats a value it was not given as not given and not as a failure, judges what a caller hands over by one non-recursive walk first (256 KiB, 50,000 values, 32 deep, 413 and never 500) and counts its budgets in bytes; the MCP tool has a rate budget of its own (a call refused for its size spends none of it). A reference it was not given is "not given" through every operator, `exists` included (the condition cannot be told and names its step), and so is a key of an assumed step inside a repeat; a branch given for a condition it cannot tell is used and marked given. The trigger step's and the clean-up entry's output are built by the functions the engine uses, the whole serialized answer is held to 1 MiB in bytes with a bounded `unfilled` list and a count of the rest, and a 413 gets a sentence in the editor. A trigger the caller left out is not given (not an empty one), the trigger step is taken from the past run (how a run started is not in the definition), a clean-up's code and message are not given when the failure was given by hand, what is known of a step is kept per pass of a repeat, and a branch a condition cannot take is refused. See `docs/WORKFLOWS.md` §5.7.
 - Workflow runs that only checked (succeeded without anyone starting them by hand, and sent, changed and asked nothing) are stored as such when they end, hidden from the run lists by default, and kept for a day (new organization setting `workflowQuietRunRetentionDays`, 1 to 30) instead of 30. The day and week numbers of the workflow list and the home counts leave these runs out too, so those numbers drop for a workflow that mostly checks. Every list says how many it hid and has one control that shows them; `GET /workflows/runs` and `workflow_runs_list` add `quietHidden` to their answer and take `checkOnly=show` / `includeCheckOnly`; a workflow's row says when it last checked, and the newest check of each workflow is never removed. A command node, and an `agent.judge` that names its own `command`, count as acting unless they say `readOnly: true`; a run about an issue is never check-only. Migration `1792900000000` adds the `checkOnly` column (additive, false for every existing run, nothing is backfilled: runs from before the upgrade stay visible and keep 30 days). See `docs/WORKFLOWS.md` §3.15 (#77)
 - The `notify` workflow node takes an optional `key` and `minIntervalMinutes` (both or neither): a notification whose key sent less than the interval ago is held back, the step still succeeds and records `held`, when the last one went out and how many were held, and the next one that is sent can say how many with `{{ notify.held }}`. The key is per workflow. New table `workflow_notify_memory` (migration `1792890000000`, additive; nothing is backfilled, a node without a key behaves as before) (#76)
-- A workflow start allowed to ask before nothing (`allowBypass`, `bypass` or `planBypass`) answers
-  the CLI's folder-trust question only for a folder with nothing for the CLI to load. A question
-  that names project settings, hooks or MCP servers, or a `.claude/settings.json`,
-  `.claude/settings.local.json` or `.mcp.json` in the folder or a folder above it, makes the start
-  wait for a person; the agent looks before any key and never opens those files. The step's
-  record and the run page say what the folder has (`folderTrustDeclares`), and the record, the run
-  page and the audit row of an accepted question now name the folder (`trustedFolder`, `folder`).
-  It also waits for the home folder and every folder above it, for a folder with a `.claude`
-  entry or an `.mcp.json` anywhere below it (the agent looks below, bounded to 2,000 entries and
-  250 ms, and waits when the look cannot finish), and for a step folder with a template part that
-  filled in empty. The record, the run page and the audit row name the folder the agent judged,
-  with every link resolved, never the step's `cwd` text, and the run page says why it waits and
-  what a person can do: answer it in the session, or trust the folder that holds the work folders
-  once on the host. A dry run now answers neither start question: it asks the agent to judge them,
-  says what a run would do, and stops for a person. The docs say that trust lasts for good and
-  covers every folder below. Needs agent 0.1.49: the server sends a start's consents and the dry
-  run's judge only to an agent from 0.1.49, so an older agent's start waits for a person, and the
-  run page says to update the agent or answer in the session. A start also waits for a folder
-  another user could change (`shared`: owned by another user, or writable by every user or by a
-  group other than the user's own), finds `.claude` and `.mcp.json` below in any letter case and
-  in dot folders, and reads a start question only from the CLI's own screen, never from text a
-  shell printed before the CLI came to the front. The advice to trust the parent folder now says
-  that it lets the hooks of repositories cloned there later run with no question (#51).
+- A workflow with `allowBypass` can start a coding CLI in a new folder with nobody at the keys:
+  the start answers the CLI's question about trusting a folder it has never worked in, only for a
+  folder with nothing for the CLI to load. It waits for a person when the question names project
+  settings, hooks or MCP servers; when the folder or a folder above it holds
+  `.claude/settings.json`, `.claude/settings.local.json` or `.mcp.json`, or a `.claude` entry or
+  an `.mcp.json` is anywhere below it (the agent only checks that a name is there and never opens
+  those files, and a look that cannot finish waits too); for the home folder and every folder
+  above it; for a folder another user could change; for a step folder whose template filled in
+  empty; for a folder whose path does not fit on one line of the question; and in every mode that
+  asks. The step's record, the run page and the audit row `workflow.run.folder-trust-accepted`
+  name the folder the agent judged, with every link resolved, and say what the folder has
+  (`folderTrustDeclares`); the run page says why a start waits and what a person can do: answer
+  in the session, or trust the folder that holds the work folders once on the host. The docs say
+  that such trust lasts for good on that host account and lets the hooks of repositories cloned
+  there later run with no question. A key the CLI drops while it starts is pressed again, at most
+  three times. Needs agent 0.1.49: an older agent's start waits for a person, and the run page
+  says to update the agent or answer in the session (#51).
 - A `host.exec` workflow step may list `outcomes` (at most 8) so the command chooses a named branch by its own result: an exit code or a list of them, a pattern tested against the first line of output (cut to 200 characters), or both, and up to 8 values set from templates. The first outcome that fits is the branch taken; with none the step is as before. The step's output gains `outcome` and `values` for a step after a join. A pattern follows the task pattern's bound (at most 3 repeats), and its match runs through one matcher that can be stopped at a deadline; a refused pattern says to prefer exit codes. The editor lists the outcomes in the node panel and marks the card, and the run page says which outcome was taken (#72).
 - Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
 - `tools/affected-tests.mjs` says which unit suites, Go packages, preflight gates and e2e spec files a change needs, from the diff and the tests' own tags and imports, and widens to everything of a kind when it does not know; CI and the release still run everything.
@@ -79,7 +98,9 @@
 - Work claims: a session can say which repository, issue, branch, paths and stage it is working
   on (`PUT /claims`, MCP `claim_set`), and pdmux shows where two sessions' paths can touch the
   same file, on the home page and as the `claim.overlap` notification. A claim is a signal, not a
-  lock: nothing waits for it or is refused because of it. See `docs/CLAIMS.md`.
+  lock: nothing waits for it or is refused because of it. See `docs/CLAIMS.md`. A claim whose
+  repository, issue, branch or paths hold control characters, characters that reorder text or are
+  not shown, or tag characters is refused, also when a workflow fills them in.
 - The host screen shows whether each coding CLI on the host has the hooks workflows rely on
   (installed, incomplete with `n of m` events, not installed, or unknown) with the CLI's version
   and, when something is missing, the command to run on the host; the hosts table and the home
@@ -105,19 +126,13 @@
 - A workflow with `allowBypass` starts a coding CLI in `bypass` or `planBypass` with nobody at the
   keys: on a host where the CLI never started in that mode, the start step accepts the CLI's own
   first-time warning (only that dialog, matched whole), records it on the step and writes the
-  audit row `workflow.run.bypass-warning-accepted`. Needs agent 0.1.48; anything else stops at
+  audit row `workflow.run.bypass-warning-accepted`. Needs agent 0.1.49; anything else stops at
   `START_WAITING` as before, and starts from a person, REST or MCP never accept it.
-- The same switch lets that start answer the CLI's question about trusting a folder it has never
-  worked in, so a workflow can make a new folder for each task (`host.exec`) and start the CLI
-  there: only when the question names the step's own `cwd`, recorded on the step, said in a
-  sentence on the run page, and in the audit row `workflow.run.folder-trust-accepted`. A folder
-  whose settings declare hooks, and every mode that asks, still wait for a person. A key the CLI
-  drops while it starts is pressed again, at most three times.
 - `agent.start`, the REST and MCP start and an organization's AI program take a `planBypass`
   permission mode: the built-in Claude Code starts in plan mode, and approving the plan with the
-  dialog's first choice switches the session to bypass. It needs what `bypass` needs (`allowBypass`
-  saved by a fleet administrator, an administrator owner, an admin token) and an agent of 0.1.48
-  or newer; an older one fails the step at once with `AGENT_TOO_OLD`.
+  dialog's first choice switches the session to bypass. It needs what `bypass` needs
+  (`allowBypass` saved by a fleet administrator, an administrator owner, an admin token) and
+  agent 0.1.49; an older one fails the step at once with `AGENT_TOO_OLD`.
 - A path to a file under the system temporary folder (a coding CLI's scratch file) is a terminal link when
   it is the agent user's own regular file: no symlink on the way, never another account's file, same
   size limits as the home, opened in the viewer by its full path (#63). Read only; `"tempFiles": false` in
@@ -128,14 +143,6 @@
 - A path with text glued to its end (a Korean particle, full-width punctuation, `:14-17` and then a
   particle) is also asked about cut where the glued text starts, so it links; a file with a
   non-ASCII name still links as the whole word. At most one more question per path.
-- A workflow can be started as a dry run, by hand or with a key: issue changes, notifications and
-  requests other than GET or HEAD record what they would have sent and send nothing, and an
-  `issue.get` that saves reads the issue and records what it would have saved without writing to
-  the host (its `saved` holds the would-be folder and paths, so later steps read it as in a real
-  run), and `claim.set` and `claim.release` compare but set and release nothing, so nobody is told
-  of an overlap, while what runs on the host runs for real; continuing a dry run and its clean-up stay dry.
-  A dry run is no try at an issue: the issue queue neither holds the issue for it nor counts it as an
-  attempt or a cool-down, and it is left out of a workflow's outcome counts and last run.
 - A workflow can give the coding CLI a task in one step: `agent.task` sends a prompt, waits for
   the turn, reads the result file it names (`{{ task.resultPath }}`, new for every try) and follows
   the outcome its first line or a JSON field matches, reminding the CLI up to `nudges` times before
@@ -148,7 +155,7 @@
   "again" is the only way back. Every pass keeps its own step rows (a new `pass` column), templates
   read `repeat.<id>.pass` and `.max`, and continuing from a step inside restarts its pass. The editor
   draws the frame with a return mark for "again"; a run says the pass it is on.
-- `issue.get` can save the issue to the host of a session: `issue.md` (the description and the comments) and, if asked, the attached files, in a folder under the account's home, through the file transfer and without replacing anything. Downloads come only from hosts the connection allows, follow at most three redirects, never send the connection's credentials elsewhere, and are cut at the limits (10 MiB a file, 50 files, 50 MiB in all by default). The run shows where it saved and what it left out.
+- `issue.get` can save the issue to the host of a session: `issue.md` (the description and the comments) and, if asked, the attached files, in a folder under the account's home (a template without `..`; a folder in the path that is a link is refused as `SAVE_LINK`, and attached files keep a cleaned name), through the file transfer and without replacing anything. Downloads come only from hosts the connection allows, follow at most three redirects, never send the connection's credentials elsewhere, and are cut at the limits (10 MiB a file, 50 files, 50 MiB in all by default). The run shows where it saved and what it left out.
 - A workflow that works a queue of issues can remember them. A run is about one issue (its
   subject, read as `{{ subject.key }}`), set by the first `issue.find` or `issue.get` that names
   one, by hand when starting a run, or inherited when a run is continued. `issue.find` can pass
@@ -165,7 +172,10 @@
   limit counts characters, as the cut does, where it used to count UTF-16 units.
 - A step no longer fails when a service answers 200 with JSON that holds an escaped NUL, and a
   webhook whose body holds one or half of a character pair starts its run: what a run stores has
-  both replaced by U+FFFD (inputs, the trigger's data, step outputs, decisions).
+  both replaced by U+FFFD (inputs, the trigger's data, step outputs, decisions). Text a person
+  types that cannot be stored (a key's name, a workflow's definition, a claim, a setting) is
+  refused with a sentence (400 `TEXT_NOT_STORABLE`), and so is a filter such as `?q=` or a path
+  part that holds a NUL or half of a character pair, which was a server error.
 - A workflow can name default branches: where a step goes on a branch it has no line for, for
   every step (`defaults.any`, such as every failure to one "blocked" step) or per node type
   (`defaults.kinds`, which wins; a step's own line always wins). A run takes a default like a drawn
@@ -223,14 +233,31 @@
 - On a touch screen, the controls of popups, the settings tabs, the host list and a host's page,
   the workflow list, node panel and run timeline, and the phone terminal's input row are 44px
   targets (many were 28 to 40px). Switches and checkboxes keep their look with a 44px hit area.
-- After the agent update, run `pdmux-agent hooks install` again on each host: it adds Claude
-  Code's `StopFailure` and `Interrupt` end hooks when the CLI knows them (2.1.78 and 2.1.335), and
-  the update does not rewrite hooks itself. Without them a plan declined with Escape ends 3 seconds
-  after the input box returns, and a turn that fails on an API error ends at the CLI's idle notice
-  about 60 seconds later as a normal end (or after 90 seconds of an unchanged screen when no hook
-  speaks), never as a failure.
-- Agent 0.1.48: the agent changes above. Hosts receive it when they reconnect to an updated
+- Agent 0.1.49: the agent changes above. Hosts receive it when they reconnect to an updated
   server.
+
+### Upgrade notes
+
+- Hosts update their agent to 0.1.49 by themselves when they reconnect to the updated server,
+  unless an organization turned automatic agent updates off. Hands-free starts, `session.check`,
+  conversation ids and keys typed in a tmux session stopping a hold need 0.1.49.
+- Run `pdmux-agent hooks install` again on each host after its agent updates; the update does not
+  rewrite hooks, and until then the host screen shows the hooks as Incomplete. It adds Claude
+  Code's `StopFailure` and `Interrupt` end hooks when the CLI knows them (2.1.78 and 2.1.335), and
+  the `PostToolUseFailure` hook that `session.check` reads. Without them a plan declined with Escape ends 3
+  seconds after the input box returns, and a turn that fails on an API error ends at the CLI's
+  idle notice about 60 seconds later as a normal end (or after 90 seconds of an unchanged screen
+  when no hook speaks), never as a failure.
+- A hands-free start (`allowBypass`) needs agent 0.1.49; with an older agent, and in a folder
+  another user could change, it waits for a person.
+- Read-tier API keys and MCP tokens read less than before (no terminal, host files, transfers or
+  Git content, and a run's status without its outputs). A tool that used one for those now gets a
+  refusal.
+- 21 database migrations run when the server starts. They add tables, columns and indexes and widen one column and two checks; they change no row
+  that existed before the upgrade.
+- Runs that only checked are hidden from run lists by default and removed after the
+  organization's `workflowQuietRunRetentionDays` (default 1 day). Runs from before the upgrade
+  stay visible and keep 30 days.
 
 ## 0.22.0
 
