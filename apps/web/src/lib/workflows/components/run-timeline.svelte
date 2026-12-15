@@ -25,7 +25,7 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { failureWords, stepSaid } from "../error-words";
-  import { decisionHeldText, stepActionText, taskActions, taskDecisions } from "../task-view";
+  import { decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions } from "../task-view";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -167,7 +167,7 @@
                     <span class="min-w-0 truncate" title={decision.question} data-testid="workflow-timeline-decision-question">{decision.question}</span>
                   </span>
                   {#if decision.answer}<span class="text-foreground min-w-0 break-words" data-testid="workflow-timeline-decision-answer">{decision.answer}</span>{/if}
-                  {#if decision.reason}<span class="min-w-0 break-words" data-testid="workflow-timeline-decision-reason">{decision.reason}</span>{/if}
+                  {#if decisionReasonText(decision, copy)}<span class="min-w-0 break-words" data-testid="workflow-timeline-decision-reason">{decisionReasonText(decision, copy)}</span>{/if}
                 </li>
               {/each}
               {#if decidedHeld}<li class="min-w-0 break-words" data-testid="workflow-timeline-decision-held">{decidedHeld}</li>{/if}

@@ -17,10 +17,10 @@ func TestNoteAnswers(t *testing.T) {
 		observer := activity.NewObserver(activity.Options{Now: func() time.Time { return start }, TranscriptRoots: []string{}})
 		profile := "claude"
 		asking := &protocol.MuxActivity{State: activity.StateWaiting, Source: activity.SourceHook, Profile: &profile}
-		noteAnswers(observer, "$1", asking, false, start)
+		noteAnswers(observer, "$1", asking, false, false, start)
 		observer.ViewerKeys("$1", "\r", start.Add(time.Second))
 		next := &protocol.MuxActivity{State: activity.StateWaiting, Source: activity.SourceHook, Profile: &profile}
-		noteAnswers(observer, "$1", next, false, start.Add(1500*time.Millisecond))
+		noteAnswers(observer, "$1", next, false, false, start.Add(1500*time.Millisecond))
 		if next.HumanInputAt != nil || next.HumanAnswerAt == nil || *next.HumanAnswerAt != start.Add(time.Second).Unix() {
 			t.Fatalf("an answer: humanInputAt %v humanAnswerAt %v", next.HumanInputAt, next.HumanAnswerAt)
 		}
@@ -28,13 +28,13 @@ func TestNoteAnswers(t *testing.T) {
 		observer.ViewerKeys("$1", "\r", start.Add(2*time.Second))
 		observer.ViewerKeys("$1", "x", start.Add(2100*time.Millisecond))
 		busy := &protocol.MuxActivity{State: activity.StateBusy, Source: activity.SourceHook, Profile: &profile}
-		noteAnswers(observer, "$1", busy, true, start.Add(2500*time.Millisecond))
+		noteAnswers(observer, "$1", busy, true, false, start.Add(2500*time.Millisecond))
 		if busy.HumanInputAt == nil || *busy.HumanInputAt != start.Add(2100*time.Millisecond).Unix() || busy.HumanInputBy == nil || busy.HumanInputBy.Source != activity.HumanKeys {
 			t.Fatalf("typing after the answer: humanInputAt %v by %v", busy.HumanInputAt, busy.HumanInputBy)
 		}
 		// A program that is not an AI CLI never asks: keys there are typing.
 		shell := &protocol.MuxActivity{State: activity.StateShell, Source: activity.SourceProcess}
-		noteAnswers(observer, "$2", shell, false, start)
+		noteAnswers(observer, "$2", shell, false, false, start)
 		if typing, _ := observer.ViewerKeys("$2", "\r", start.Add(time.Second)); !typing || shell.HumanAnswerAt != nil {
 			t.Fatal("a key in a shell must be typing")
 		}
@@ -49,10 +49,10 @@ func TestNoteAnswers(t *testing.T) {
 		var observer *activity.Observer
 		held := func(look *protocol.MuxActivity, boxText bool) *protocol.MuxActivity {
 			observer = activity.NewObserver(activity.Options{Now: func() time.Time { return start }, TranscriptRoots: []string{}})
-			noteAnswers(observer, "$1", frame(activity.StateWaiting), false, start)
+			noteAnswers(observer, "$1", frame(activity.StateWaiting), false, false, start)
 			observer.ViewerKeys("$1", "1", start.Add(100*time.Millisecond))
 			observer.ViewerKeys("$1", "\r", start.Add(300*time.Millisecond))
-			noteAnswers(observer, "$1", look, boxText, start.Add(600*time.Millisecond))
+			noteAnswers(observer, "$1", look, boxText, false, start.Add(600*time.Millisecond))
 			return look
 		}
 		for _, state := range []string{activity.StateBusy, activity.StateIdle} {
@@ -88,7 +88,7 @@ func TestNoteAnswers(t *testing.T) {
 		a.dispatched.note("tmux:$1", time.Now())
 		defer observer.LookedAt("$1", activity.Look{}, time.Now())
 		// The look before the key must be fresh (activity.FreshLook): this one is now.
-		noteAnswers(observer, "$1", frame(activity.StateWaiting), false, time.Now())
+		noteAnswers(observer, "$1", frame(activity.StateWaiting), false, false, time.Now())
 		keys := a.viewerKeys(observer)
 		// An arrow is held too (review of #69): in an input box the question left it recalls an old prompt.
 		keys("$1", "\x1b[B", time.Now())

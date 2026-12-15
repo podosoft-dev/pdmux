@@ -49,7 +49,8 @@ const WAIT_TYPE = "agent.wait";
 
 /** One answer the run gave to what the CLI asked, or the question it handed to a person. */
 export interface DecisionView {
-  by: "ai" | "person";
+  /** `pdmux`: pdmux itself allowed the result file it told the CLI to write; no judge was asked. */
+  by: "ai" | "person" | "pdmux";
   question: string;
   answer: string;
   reason: string;
@@ -61,9 +62,14 @@ export function taskDecisions(nodeType: string, output: Record<string, unknown> 
   return output.decisions.flatMap((entry): DecisionView[] => {
     if (typeof entry !== "object" || entry === null) return [];
     const { by, question, answer, reason } = entry as Record<string, unknown>;
-    if ((by !== "ai" && by !== "person") || typeof question !== "string") return [];
+    if ((by !== "ai" && by !== "person" && by !== "pdmux") || typeof question !== "string") return [];
     return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "" }];
   });
+}
+
+/** Why a decision was taken, in a sentence: the reader's language for pdmux's own file, else the words recorded. */
+export function decisionReasonText(decision: DecisionView, copy: Copy): string {
+  return decision.by === "pdmux" ? copy.runView.task.ownFile : decision.reason;
 }
 
 /** Why the last question went to a person, in a sentence; nothing for a step that held none back, or for a reason this screen does not know. */

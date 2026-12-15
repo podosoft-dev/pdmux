@@ -1103,6 +1103,10 @@ type DispatchAnswer struct {
 	Act     string  `json:"act"`
 	Label   *string `json:"label,omitempty"`
 	Approve *string `json:"approve,omitempty"`
+	// ResultFile, with allow only, is the result file the server told the CLI
+	// to write for this step and attempt, as `~/<path>`: a Write of exactly
+	// that file is allowed although it is outside the CLI's folder.
+	ResultFile *string `json:"resultFile,omitempty"`
 }
 
 // AiProfileDialog is a dialog the agent may answer for a caller, matched whole:

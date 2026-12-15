@@ -29,7 +29,8 @@ export interface AskDecision {
   question: string;
   answer: string;
   reason: string;
-  by: "ai" | "person";
+  /** `pdmux`: pdmux itself allowed its own result file (`ownResultFile`); no judge was asked. */
+  by: "ai" | "person" | "pdmux";
   costUsd: number | null;
   durationMs: number | null;
 }
@@ -335,6 +336,22 @@ export function askPress(act: Exclude<AskAct, { kind: "person" }>, ask: MuxAsk, 
       return { answer: { act: "choose", label }, text: "", answerText: cutText(`${choice}. ${label}`, QUESTION_MAX) };
     }
   }
+}
+
+/** The reason a decision gives when pdmux allowed its own result file; the run page says it in the reader's language. */
+export const OWN_FILE_REASON = "pdmux allowed it: it is the result file pdmux itself told the CLI to write for this step";
+
+/**
+ * Whether `ask` is the CLI's Write of the result file pdmux itself named for this step and attempt
+ * (`resultFile`, `~/<path>`, the very text the prompt was filled with). The server cannot see the
+ * host's home folder, so it matches the end of the absolute path; the agent decides the rest (the
+ * path from the home folder exactly, no link on the way, one hard link) and refuses everything else.
+ * ⚠ WRITE ONLY: an Edit, a Bash command or anything else keeps the judge (and the agent's rules).
+ */
+export function ownResultFile(ask: MuxAsk, resultFile: string | null): boolean {
+  if (!resultFile?.startsWith("~/") || ask.kind !== "permission" || ask.tool !== "Write") return false;
+  const rel = resultFile.slice(2);
+  return rel.length > 0 && ask.text.startsWith("/") && ask.text.endsWith(`/${rel}`);
 }
 
 /** Appends a decision, keeping the newest `DECISIONS_MAX`. */

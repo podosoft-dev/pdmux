@@ -150,11 +150,11 @@ func lookAtSessions(ctx context.Context, observer *activity.Observer, ids []stri
 	tmux := sys.ResolveBinary("tmux", "")
 	for _, id := range ids {
 		var judged *protocol.MuxActivity
-		boxText := false
+		boxText, field := false, false
 		if panes, ok := activity.ListSessionPanes(ctx, tmux, id); ok {
-			judged, boxText = judgeTmuxSession(ctx, observer, pass, tmux, id, panes)
+			judged, boxText, field = judgeTmuxSession(ctx, observer, pass, tmux, id, panes)
 		}
-		noteAnswers(observer, id, judged, boxText, began)
+		noteAnswers(observer, id, judged, boxText, field, began)
 	}
 }
 
@@ -162,17 +162,16 @@ func lookAtSessions(ctx context.Context, observer *activity.Observer, ids []stri
 // writes the answer time onto its activity. The CLI's own question is open when
 // an AI profile's session is `waiting`: its hooks hold an ask, or the profile
 // read the dialog on the screen. boxText says a pane of the session showed text
-// typed in the CLI's input box. Keys held since a key that could close the
+// typed in the CLI's input box; field says the cursor is in the dialog's own
+// text field (dialogField), where a frame of more than one key (words pasted
+// or sent at once by an input method) is an answer. Anywhere else such a frame
+// is typing (activity.oneKey). Keys held since a key that could close the
 // question that turned out to be typing are written onto this activity at once.
-//
-// ⚠ Look.Field (the cursor in a text field of the dialog itself, where a
-// pasted sentence is an answer) is not set: telling that field from the input
-// box needs a rule of its own in the AI profiles, which they do not have yet.
-// Until then a frame with more than one key in it is typing (activity.oneKey).
-func noteAnswers(observer *activity.Observer, id string, judged *protocol.MuxActivity, boxText bool, at time.Time) {
+func noteAnswers(observer *activity.Observer, id string, judged *protocol.MuxActivity, boxText, field bool, at time.Time) {
 	look := activity.Look{}
 	if judged != nil && judged.Profile != nil {
 		look.Open = judged.State == activity.StateWaiting
+		look.Field = look.Open && field
 		look.Settled = !boxText && (judged.State == activity.StateBusy || judged.State == activity.StateIdle)
 		if judged.HumanInputBy != nil && judged.HumanInputBy.Source == activity.HumanPrompt && judged.HumanInputAt != nil {
 			look.PromptAt = *judged.HumanInputAt

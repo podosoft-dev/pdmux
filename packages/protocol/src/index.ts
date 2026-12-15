@@ -1475,12 +1475,20 @@ export const agentDispatchSchema = z.object({
 	 * the row whose words are `label`; `own` opens the question's own-words row and submits `text`;
 	 * `approve` presses the plan row of the kind `approve` names; `revise` opens the plan's
 	 * send-back row and submits `text`.
+	 *
+	 * `resultFile`, with `allow` only: the result file the server itself told the CLI to write for
+	 * this step and attempt, as `~/<path>` from the home folder. The agent then allows a `Write`
+	 * whose path, after the home folder and every link are resolved, is exactly that file, with no
+	 * link below the home folder on the way and a file that does not exist yet or has one hard link,
+	 * although a part of it begins with a dot or it is outside the CLI's folder. Every other path
+	 * keeps the agent's rules. An agent that predates the field ignores it and refuses such a write.
 	 */
 	answer: z
 		.object({
 			act: z.enum(['allow', 'refuse', 'choose', 'own', 'approve', 'revise']),
 			label: z.string().min(1).max(256).optional(),
 			approve: z.enum(['manual', 'auto', 'acceptEdits', 'bypass']).optional(),
+			resultFile: z.string().min(3).max(1024).startsWith('~/').optional(),
 		})
 		.optional(),
 	/** Where `start` runs the program; absent keeps the shell's directory. */

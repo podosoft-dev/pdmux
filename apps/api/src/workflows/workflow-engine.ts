@@ -3448,7 +3448,7 @@ export class WorkflowEngine {
         actorName: run.ownerName,
         targetType: "host",
         targetId: hostId,
-        metadata: { runId: run.id, workflowId: run.workflowId, stepId: step.id, decision: entry.decision, subject: entry.subject, by: "ai" },
+        metadata: { runId: run.id, workflowId: run.workflowId, stepId: step.id, decision: entry.decision, subject: entry.subject, by: entry.by },
       }),
       resultFile: (run, node, step) => (node.type === TASK_TYPE && taskFormat(node.config) ? taskTemplateValues(taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt })).task.resultPath : null),
       hasBranch: (definition, node, branch) => branchLeaves(definition, node, branch),

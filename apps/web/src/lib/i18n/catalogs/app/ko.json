@@ -3151,7 +3151,8 @@
       "task": {
         "actions": "작업이 한 일",
         "decisions": "CLI가 물은 것과 답한 내용",
-        "by": { "ai": "AI", "person": "사람" },
+        "ownFile": "pdmux가 이 단계에서 CLI에게 쓰라고 한 결과 파일이라 pdmux가 허용했습니다.",
+        "by": { "ai": "AI", "person": "사람", "pdmux": "pdmux" },
         "held": {
           "no-hooks": "이 호스트의 CLI는 묻는 내용을 알려 주지 못해 사람이 답해야 합니다.",
           "multi": "여러 개를 한꺼번에 고르는 질문이라 사람이 답해야 합니다.",

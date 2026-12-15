@@ -831,11 +831,21 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   folder right below `/` or a system folder (`/etc`, `/usr`, `/var`, …), every write goes to a
   person. The agent checks it when it presses. A Write or Edit is never allowed from the memory of
   an earlier allow of the same path: each one is judged.
-- **The result file.** For a task, the judge is told, as a fact from pdmux and outside the data,
-  which file pdmux told the CLI to write its result to, so it can allow a command that only makes
-  that file's folder and writes that file; a command that does more than that is judged as a whole.
-  The file is in the home folder, outside the session's folder and below a dot folder, so the CLI's
-  own Write or Edit of it always goes to a person.
+- **The result file.** For a task, pdmux knows the one file it told the CLI to write its result to
+  (this step, this attempt; the node's `folder` can move it), and the CLI often writes it with its
+  Write tool. pdmux allows that Write itself, with no judge: it costs nothing, does not count
+  towards `max`, and the step's record says that pdmux allowed its own file. The rules before it
+  still come first: no hooks, a dry run, a permission in auto mode. The run sends the file with the
+  press, and the agent presses only when the Write's path, from the home folder with its links
+  resolved, is exactly that file, no part of it below the home folder is a link, the file does not
+  exist yet or has one hard link, and the dialog passes the checks of every press (its whole
+  subject on the screen, no other dialog waiting); then a part that begins with a dot does not
+  stop it. Any other path keeps the rules above. An Edit of the file, a file of the same name in
+  another folder and another step's or attempt's file go to the judge or to a person as before,
+  and so does the Write when the host's agent predates this. A command that only makes the file's
+  folder and writes the file (`mkdir -p … && printf … > …`) goes to the judge, who is told the file
+  as a fact from pdmux and outside the data; a command that does more than that is judged as a
+  whole.
 - **No values in the record.** The question, the judge's reason and a refusal's words are kept
   with values masked: `NAME=value`, secret flags and headers, an address's user and password,
   every value of a URL's query, `-u user:password`, the value after `-p`, a JSON key that names a
@@ -1730,7 +1740,9 @@ or of the end of the look running at it; typing found this way reaches the serve
 after an answer are held the same way, so `1` then Enter out of habit, or the "no, and tell it
 what to do" row with a sentence typed key by key and Enter, keep the run going. A frame that
 carries more than one key (a paste, a prompt and its Enter, a word an input method sends at once)
-is typing whatever the question. Esc, Ctrl+C and Ctrl+D stop the CLI and are typing, as before.
+is typing, unless the look before it found the cursor in the dialog's own text field: a question's
+own-words row or a plan's send-back row, the rows an AI's answer types into. Words sent there at
+once are an answer; a paste anywhere else is typing. Esc, Ctrl+C and Ctrl+D stop the CLI and are typing, as before.
 Keys still held when the agent restarts are reported as neither. An answer does not move
 `humanInputAt`, so it stops no lease and takes no `intervened` branch; the agent reports it as
 `humanAnswerAt`, and an `agent.wait` or `agent.task` that saw one keeps it in its output

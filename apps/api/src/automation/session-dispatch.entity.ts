@@ -21,7 +21,7 @@ export interface DispatchRequest {
   /** `keys`: the id of the ask this answer is for; the agent presses nothing once another is open (`ASK_CHANGED`). */
   askId?: string;
   /** `keys`: what an AI's answer means; the agent finds the rows by their words (`dispatch` `answer`). */
-  answer?: { act: "allow" | "refuse" | "choose" | "own" | "approve" | "revise"; label?: string; approve?: "manual" | "auto" | "acceptEdits" | "bypass" };
+  answer?: { act: "allow" | "refuse" | "choose" | "own" | "approve" | "revise"; label?: string; approve?: "manual" | "auto" | "acceptEdits" | "bypass"; resultFile?: string };
   /**
    * `start`: accept the CLI's first-time warning about a mode that asks before nothing.
    * Kept only for a workflow's start in such a mode (`SessionDispatchService.submit`).

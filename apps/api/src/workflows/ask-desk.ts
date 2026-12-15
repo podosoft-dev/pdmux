@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { QUESTIONS_REPEAT_LIMIT, readQuestions, type QuestionsConfig } from "@pdmux/core";
 import { muxAskSchema, type ExecResult, type MuxActivity, type MuxAsk } from "@pdmux/protocol";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
-import { allowedSubject, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
+import { allowedSubject, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OWN_FILE_REASON, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
 
@@ -34,7 +34,7 @@ interface DeskState {
   ask: MuxAsk | null;
   judgeUntil: number | null;
   press: AskPress | null;
-  verdict: { reason: string; costUsd: number | null; durationMs: number | null } | null;
+  verdict: { reason: string; costUsd: number | null; durationMs: number | null; by?: "pdmux" } | null;
   /** Judge calls in this step (`max`), failed ones too. */
   judged: number;
   /** How often each question or plan came, and how often each permission was refused, by `askKey`. */
@@ -112,7 +112,7 @@ export interface DeskPort<Run, Step extends DeskStep, Session> {
   launchJudge(run: Run, step: Step, hostId: string, command: string, args: string[], stdin: string, timeoutMs: number, read: (result: ExecResult) => AskVerdict): Promise<DeskResult>;
   send(run: Run, step: Step, session: Session, action: "keys" | "send", request: { keys?: string[]; text: string; submit: boolean; askId?: string; answer?: AskPress["answer"] }): Promise<DeskResult>;
   awaitDispatch(run: Run, step: Step, session: Session, action: "keys" | "send"): Promise<DeskResult>;
-  allowed(run: Run, step: Step, hostId: string, entry: { decision: "allow-once" | "refuse"; subject: string }): void;
+  allowed(run: Run, step: Step, hostId: string, entry: { decision: "allow-once" | "refuse"; subject: string; by: "ai" | "pdmux" }): void;
   hasBranch(definition: WorkflowDefinition, node: WorkflowNode, branch: string): boolean;
   /** The file pdmux itself told the CLI to write this step's result to (`~/…`), or null. */
   resultFile?(run: Run, node: WorkflowNode, step: Step): string | null;
@@ -249,7 +249,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     return { ...result, output: { ...output, ...deskPublic(this.desk) } };
   }
 
-  private decision(kind: AskDecision["kind"], question: string, by: "ai" | "person", answer: string, reason: string, cost: { costUsd: number | null; durationMs: number | null }): AskDecision {
+  private decision(kind: AskDecision["kind"], question: string, by: AskDecision["by"], answer: string, reason: string, cost: { costUsd: number | null; durationMs: number | null }): AskDecision {
     // ⚠ WITHOUT VALUES: the judge's reason and the refusal's words can repeat a token of the command.
     return { at: new Date(this.port.now()).toISOString(), kind, question, answer: maskValues(answer), reason: maskValues(reason), by, ...cost };
   }
@@ -272,6 +272,17 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (this.context.run.dryRun) return this.hold(ask, "dry-run", HELD_REASON["dry-run"], undefined, settled);
     const key = askKey(ask);
     const auto = ask.kind === "permission" && ask.mode === "auto";
+    const resultFile = this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null;
+    if (ownResultFile(ask, resultFile) && resultFile) {
+      // ⚠ PDMUX'S OWN FILE: no judge, no cost, not counted towards `max`. The agent checks the path itself.
+      if (auto) return this.hold(ask, "auto-mode", HELD_REASON["auto-mode"], undefined, settled);
+      if (!(await this.port.agentCanMatch(this.context.run, this.context.session.hostId))) return this.hold(ask, "agent-too-old", HELD_REASON["agent-too-old"], undefined, settled);
+      const allow = askPress({ kind: "allow" }, ask, "manual");
+      const press = { ...allow, answer: { ...allow.answer, resultFile } };
+      const verdict = { reason: OWN_FILE_REASON, costUsd: null, durationMs: null, by: "pdmux" as const };
+      if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null }))) return this.conflict();
+      return this.press(ask, press);
+    }
     if (ask.kind === "permission") {
       if ((this.desk.refused[key] ?? 0) + 1 >= QUESTIONS_REPEAT_LIMIT) return this.hold(ask, "repeated", HELD_REASON.repeated, undefined, settled);
       if (!auto && !NO_MEMORY_TOOLS.test(ask.tool ?? "") && this.desk.allowedKeys.includes(key)) {
@@ -364,11 +375,12 @@ class Desk<Run, Step extends DeskStep, Session> {
     }
     if (delivered.kind !== "done" || (delivered.status !== "succeeded" && !wordless) || !ask || !press) return this.finish(delivered);
     const reason = this.desk.verdict?.reason ?? "";
-    const entry = this.decision(askKind(ask), askLine(ask), "ai", press.answerText, wordless ? `${reason} (${NO_WORDS_NOTE})`.trim() : reason, cost);
+    const by = this.desk.verdict?.by ?? "ai";
+    const entry = this.decision(askKind(ask), askLine(ask), by, press.answerText, wordless ? `${reason} (${NO_WORDS_NOTE})`.trim() : reason, cost);
     const next: Partial<DeskState> = { decisions: withDecision(this.desk.decisions, entry), press: null, ask: null };
     if (ask.kind === "permission") {
       const refused = press.answer.act === "refuse";
-      this.port.allowed(this.context.run, this.step, this.context.session.hostId, { decision: refused ? "refuse" : "allow-once", subject: allowedSubject(ask) });
+      this.port.allowed(this.context.run, this.step, this.context.session.hostId, { decision: refused ? "refuse" : "allow-once", subject: allowedSubject(ask), by });
       const key = askKey(ask);
       if (refused) next.refused = bump(this.desk.refused, key);
       else if (!this.desk.allowedKeys.includes(key)) next.allowedKeys = [...this.desk.allowedKeys, key].slice(-50);

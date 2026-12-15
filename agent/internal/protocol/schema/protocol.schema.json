@@ -224,6 +224,13 @@
               "maxLength": 256,
               "minLength": 1,
               "type": "string"
+            },
+            "resultFile": {
+              "format": "starts_with",
+              "maxLength": 1024,
+              "minLength": 3,
+              "pattern": "^~\\/.*",
+              "type": "string"
             }
           },
           "required": [
