@@ -190,10 +190,15 @@ const STRING_KINDS = new Set(["varchar", "character varying", "char", "character
 const KINDS = new Set(["jsonb", "json", "simple-json", "simple-array", "text"]);
 
 async function columns(): Promise<{ name: string; kind: string; transformer: unknown; string: boolean }[]> {
+  // TypeORM keeps one store for the whole process, so another spec's probe entity is in it whenever that file ran
+  // first, and the order of the files differs between machines. Only the app's entities, and what they extend, count.
+  const own = new Set<unknown>();
   for await (const file of new Bun.Glob("**/*.entity.ts").scan({ cwd: SRC })) {
-    await import(join(SRC, file));
+    for (const value of Object.values((await import(join(SRC, file))) as Record<string, unknown>)) {
+      for (let target: unknown = value; typeof target === "function" && target !== Function.prototype; target = Object.getPrototypeOf(target)) own.add(target);
+    }
   }
-  return getMetadataArgsStorage().columns.map((column) => {
+  return getMetadataArgsStorage().columns.filter((column) => own.has(column.target)).map((column) => {
     const type = column.options.type;
     const kind = typeof type === "string" ? type : (type as { name?: string } | undefined)?.name ?? "";
     const text = column.options.array === true && kind === "text" ? "text" : kind;
@@ -237,6 +242,18 @@ describe("[TC-PDHOST-058] every jsonb and text column is classified, so a new on
     expect(undecided).toEqual([]);
     const gone = [...safe].filter((name) => !strings.some((column) => column.name === name && !CLEANING.includes(column.transformer as never)));
     expect(gone).toEqual([]);
+  });
+
+  it("counts the app's own entities only, not one another spec declared in the same process", async (): Promise<void> => {
+    class Stray {}
+    const before = (await columns()).length;
+    const stored = getMetadataArgsStorage().columns;
+    stored.push({ target: Stray, propertyName: "id", mode: "regular", options: { type: "varchar" } });
+    try {
+      expect((await columns()).length).toBe(before);
+    } finally {
+      stored.splice(stored.findIndex((column) => column.target === Stray), 1);
+    }
   });
 
   it("recognizes a bare varchar, a bare citext and an untyped string column", (): void => {
