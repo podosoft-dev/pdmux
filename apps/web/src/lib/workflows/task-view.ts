@@ -51,8 +51,11 @@ const WAIT_TYPE = "agent.wait";
 export interface DecisionView {
   /** `permission`, `plan` or `question`, as the engine recorded it; missing on a run before it did. */
   kind?: string;
-  /** `pdmux`: pdmux itself allowed the result file it told the CLI to write, or refused a command shown in part; no judge was asked. */
-  by: "ai" | "person" | "pdmux";
+  /**
+   * `pdmux`: pdmux itself allowed the result file it told the CLI to write, or refused a command shown in part; no judge was asked.
+   * `held`: handed to a person who has not answered (yet); a run of before recorded that as `person`.
+   */
+  by: "ai" | "person" | "pdmux" | "held";
   question: string;
   answer: string;
   reason: string;
@@ -71,9 +74,16 @@ export function taskDecisions(nodeType: string, output: Record<string, unknown> 
   return decisions.flatMap((entry): DecisionView[] => {
     if (typeof entry !== "object" || entry === null) return [];
     const { by, question, answer, reason, kind } = entry as Record<string, unknown>;
-    if ((by !== "ai" && by !== "person" && by !== "pdmux") || typeof question !== "string") return [];
+    if ((by !== "ai" && by !== "person" && by !== "pdmux" && by !== "held") || typeof question !== "string") return [];
     return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "", ...(typeof kind === "string" ? { kind } : {}) }];
   });
+}
+
+/** Who answered: for a question handed to a person, that they are waited for while the step runs, and that it went to them once it ended. */
+export function decisionByText(decision: DecisionView, stepStatus: string, copy: Copy): string {
+  const by = copy.runView.task.by;
+  if (decision.by !== "held") return by[decision.by];
+  return ["succeeded", "failed", "skipped", "cancelled"].includes(stepStatus) ? by.heldEnded : by.held;
 }
 
 /** Why a decision was taken, in a sentence: the reader's language for pdmux's own answers, else the words recorded. */

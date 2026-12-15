@@ -978,7 +978,7 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
   the credentials of an address become `***`), `answer` (what was pressed, in words),
-  `reason`, `by` (`ai`, `pdmux` for its own result file or its refusal of a command shown in part, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
+  `reason`, `by` (`ai`, `pdmux` for its own result file or its refusal of a command shown in part, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost; `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
   `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`, `partial`; the

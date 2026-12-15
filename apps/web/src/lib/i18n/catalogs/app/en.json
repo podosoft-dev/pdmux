@@ -3179,7 +3179,7 @@
         "decisions": "What the CLI asked and how it was answered",
         "ownFile": "pdmux allowed it: this is the result file pdmux itself asked the CLI to write for this step.",
         "partialRefused": "pdmux refused it: the CLI's question showed only part of the command, and pdmux allows only what it can check whole. It told the CLI to keep each command short.",
-        "by": { "ai": "AI", "person": "Person", "pdmux": "pdmux" },
+        "by": { "ai": "AI", "person": "Person", "pdmux": "pdmux", "held": "Waiting for a person", "heldEnded": "Went to a person" },
         "held": {
           "no-hooks": "This host's CLI cannot say what it asks, so a person answers.",
           "multi": "The CLI asks for several choices at once, so a person answers.",

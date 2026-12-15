@@ -30,8 +30,12 @@ export interface AskDecision {
   question: string;
   answer: string;
   reason: string;
-  /** `pdmux`: pdmux itself allowed its own result file (`ownResultFile`); no judge was asked. */
-  by: "ai" | "person" | "pdmux";
+  /**
+   * `pdmux`: pdmux itself allowed its own result file (`ownResultFile`); no judge was asked. `held`: handed to a
+   * person, who has not answered yet; when they do, a `person` record takes its place (`answeredByPerson`).
+   * A record of before has `person` for both.
+   */
+  by: "ai" | "person" | "pdmux" | "held";
   costUsd: number | null;
   durationMs: number | null;
 }
@@ -371,4 +375,15 @@ export function ownResultFile(ask: MuxAsk, resultFile: string | null): boolean {
 /** Appends a decision, keeping the newest `DECISIONS_MAX`. */
 export function withDecision(list: readonly AskDecision[], next: AskDecision): AskDecision[] {
   return [...list, next].slice(-DECISIONS_MAX);
+}
+
+/**
+ * The list once a person answered the question held for them: its `held` record, the newest, becomes theirs,
+ * at the time they answered; why it went to them and what judging it cost stay. Without one, the list as it was.
+ */
+export function answeredByPerson(list: readonly AskDecision[], at: string): AskDecision[] {
+  let index = list.length - 1;
+  while (index >= 0 && list[index]?.by !== "held") index -= 1;
+  if (index < 0) return [...list];
+  return list.map((entry, at_) => (at_ === index ? { ...entry, by: "person" as const, at } : entry));
 }

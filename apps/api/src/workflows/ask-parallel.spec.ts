@@ -39,6 +39,6 @@ describe("[TC-PDFLOW-706] a question asked while another command of the same mes
     expect(h.desk().held).toMatchObject({ id: "occ-1", why: "moved", since: h.now() });
     expect(h.held).toEqual(["occ-1"]);
     expect(h.calls.filter((c) => c === "judge")).toHaveLength(2);
-    expect(h.decisions().at(-1)?.by).toBe("person");
+    expect(h.decisions().at(-1)?.by).toBe("held");
   });
 });

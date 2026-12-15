@@ -86,3 +86,20 @@ describe("[TC-PDWEB-397] the decisions a task already made show under it while i
     expect(taskDecisions("agent.prompt", { desk })).toEqual([]);
   });
 });
+
+describe("[TC-PDFLOW-716] a question handed to a person reads as waiting for them, never as answered by them", () => {
+  const held = { at: "2026-12-14T01:02:00.000Z", kind: "permission", question: "Delete the build folder?", answer: "", reason: "A deletion needs a person.", by: "held", costUsd: 0.01, durationMs: 900 };
+  const by = (body: string) => [...body.matchAll(/data-testid="workflow-timeline-decision-by">([^<]*)</g)].map((match) => match[1]);
+  const at = (status: WorkflowStepView["status"], decisions: unknown[]) =>
+    render(RunTimeline, { props: { steps: [{ ...step("agent.task", { decisions }), status, ...(status === "running" ? { branch: null, finishedAt: null } : {}) }], definition: null, selected: null, now: Date.parse("2026-12-14T01:03:00.000Z"), onSelect: () => {} } }).body;
+
+  it("while the step runs it waits for a person; once it ended, it went to one; answered, it is the person's", () => {
+    expect(by(at("running", [held]))).toEqual([english.workflows.runView.task.by.held]);
+    expect(by(at("succeeded", [held]))).toEqual([english.workflows.runView.task.by.heldEnded]);
+    expect(by(at("succeeded", [{ ...held, by: "person" }]))).toEqual([english.workflows.runView.task.by.person]);
+    expect(taskDecisions("agent.task", { decisions: [held] }).map((entry) => entry.by)).toEqual(["held"]);
+    // A row of before, `person` with no answer, still reads.
+    expect(taskDecisions("agent.task", { decisions: [DECISIONS[1]] }).map((entry) => entry.by)).toEqual(["person"]);
+    expect(korean.workflows.runView.task.by.held).not.toBe(korean.workflows.runView.task.by.person);
+  });
+});

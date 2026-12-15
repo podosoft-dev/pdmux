@@ -52,7 +52,7 @@ describe("[TC-PDFLOW-668] a person's answer keeps the run", () => {
       const end = await h.go(); // the agent pressed nothing
       expect(end.kind).toBe("wait");
       const decisions = ((h.step.output?.desk as { decisions: Array<{ by: string; reason: string }> }).decisions);
-      expect(decisions.at(-1)?.by).toBe("person");
+      expect(decisions.at(-1)?.by).toBe(code === "NOT_WAITING" ? undefined : "held");
       // The turn then ends as any turn does.
       h.queue(idle);
       const done = await h.go();

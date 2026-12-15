@@ -124,7 +124,7 @@ describe("[TC-PDFLOW-685] at most two of pdmux's refusals per step; then a perso
     await allowedInPart(h, 3);
     expect(h.sent.filter((s) => s.act === "refuse")).toHaveLength(2);
     expect(h.desk().held?.why).toBe("partial");
-    expect(h.desk().decisions.at(-1)).toMatchObject({ by: "person", reason: HELD_REASON.partial });
+    expect(h.desk().decisions.at(-1)).toMatchObject({ by: "held", reason: HELD_REASON.partial });
     expect(h.desk().costUsd).toBeCloseTo(0.06);
   });
 });

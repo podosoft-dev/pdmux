@@ -67,7 +67,7 @@ describe("[TC-PDFLOW-663] no judge without the author's rules, and a judge that 
     await h.go();
     expect(h.calls).not.toContain("judge");
     expect(desk(h.step).held?.why).toBe("rules");
-    expect(desk(h.step).decisions.at(-1)).toMatchObject({ by: "person", reason: expect.stringContaining("trigger.body.repo") });
+    expect(desk(h.step).decisions.at(-1)).toMatchObject({ by: "held", reason: expect.stringContaining("trigger.body.repo") });
   });
 
   it("tells the judge that a file tool's ask is a path and not the content, and only for a file tool", () => {

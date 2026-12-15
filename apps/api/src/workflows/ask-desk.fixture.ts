@@ -1,5 +1,5 @@
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
-import type { MuxAsk } from "@pdmux/protocol";
+import type { MuxActivity, MuxAsk } from "@pdmux/protocol";
 import { withQuestions, type DeskPort, type DeskResult, type DeskStep } from "./ask-desk";
 
 type Run = { id: string; dryRun: boolean };
@@ -18,6 +18,7 @@ export function harness(options: { personMinutes?: number } = {}) {
   const step: DeskStep = { id: "s1", dispatchId: null, output: {} };
   let turns: DeskResult[] = [];
   let delivered: DeskResult[] = [];
+  let looks: MuxActivity[] = [];
   const port: DeskPort<Run, DeskStep, Session> = {
     now: () => now,
     agentCanMatch: async () => true,
@@ -33,13 +34,17 @@ export function harness(options: { personMinutes?: number } = {}) {
   };
   const node = { id: "task", type: "agent.task", config: { session: "pick", text: "x", questions: { by: "ai", ...(options.personMinutes !== undefined ? { personMinutes: options.personMinutes } : {}) } }, position: { x: 0, y: 0 } } as unknown as WorkflowNode;
   const definition = { nodes: [node], edges: [] } as unknown as WorkflowDefinition;
-  const go = () => withQuestions(port, { run: { id: "r", dryRun: false }, definition, node, step, session: { hostId: "h" }, deadline: new Date(now + 3_600_000) }, async () => turns.shift() ?? { kind: "wait", wakeKind: "session" });
-  const verdict = () => {
-    step.output = { ...step.output, deskResult: { commandId: step.dispatchId, verdict: { ok: true, act: { kind: "allow" }, reason: "reads the issue", costUsd: 0.01, durationMs: 1 } } };
+  const go = () => withQuestions(port, { run: { id: "r", dryRun: false }, definition, node, step, session: { hostId: "h" }, deadline: new Date(now + 3_600_000) }, async (gate) => {
+    const look = looks.shift();
+    if (look) gate?.seen?.(look);
+    return turns.shift() ?? { kind: "wait", wakeKind: "session" };
+  });
+  const verdict = (act: Record<string, unknown> = { kind: "allow" }) => {
+    step.output = { ...step.output, deskResult: { commandId: step.dispatchId, verdict: { ok: true, act, reason: "reads the issue", costUsd: 0.01, durationMs: 1 } } };
   };
-  const desk = () => step.output?.desk as { decisions: Array<{ by: string }>; held: { id: string; why: string; since?: number } | null };
+  const desk = () => step.output?.desk as { decisions: Array<{ by: string; at: string; costUsd: number | null }>; held: { id: string; why: string; since?: number } | null };
   const decisions = () => desk().decisions;
-  return { calls, held, go, verdict, decisions, desk, now: () => now, later: (ms: number) => (now += ms), queue: (...r: DeskResult[]) => (turns = r), deliver: (...r: DeskResult[]) => (delivered = r) };
+  return { calls, held, go, verdict, decisions, desk, now: () => now, later: (ms: number) => (now += ms), queue: (...r: DeskResult[]) => (turns = r), deliver: (...r: DeskResult[]) => (delivered = r), look: (...a: MuxActivity[]) => (looks = a) };
 }
 
 export const ask: MuxAsk = { kind: "permission", tool: "Bash", text: "cd ~/issues/7\nls -la\ncat issue.md", questions: [], id: "occ-1" };

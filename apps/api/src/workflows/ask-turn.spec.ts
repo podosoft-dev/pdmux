@@ -514,7 +514,7 @@ describe("[TC-PDFLOW-675] a wait the step cannot take up goes to a person after 
     expect(task?.status).toBe("waiting");
     expect((task?.output?.desk as Json | undefined)?.held).toMatchObject({ id: EDIT_TEST.id, why: "unseen" });
     const decisions = (task?.output?.desk as { decisions?: Json[] } | undefined)?.decisions ?? [];
-    expect(decisions.at(-1)).toMatchObject({ by: "person", reason: expect.stringContaining("a person answers it") });
+    expect(decisions.at(-1)).toMatchObject({ by: "held", reason: expect.stringContaining("a person answers it") });
     // Handed over once: no judge, no key, and the run is alive.
     h.clock.now += 60_000;
     await h.heartbeat();

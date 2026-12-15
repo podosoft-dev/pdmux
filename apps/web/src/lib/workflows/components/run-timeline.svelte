@@ -25,7 +25,7 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { failureWords, stepSaid } from "../error-words";
-  import { decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
+  import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
@@ -191,7 +191,7 @@
                 {@const questionOpen = openQuestions.has(questionKey)}
                 <li class="grid min-w-0 gap-0.5" data-testid="workflow-timeline-decision" data-by={decision.by}>
                   <span class="flex min-w-0 gap-2">
-                    <span class="text-foreground shrink-0 font-medium" data-testid="workflow-timeline-decision-by">{copy.runView.task.by[decision.by]}</span>
+                    <span class="text-foreground shrink-0 font-medium" data-testid="workflow-timeline-decision-by">{decisionByText(decision, step.status, copy)}</span>
                     <!-- One line until a click or a tap opens it whole; a second closes it. -->
                     <Button
                       variant="ghost"

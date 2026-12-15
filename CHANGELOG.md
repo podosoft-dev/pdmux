@@ -4,6 +4,9 @@
 
 ## 0.23.0
 
+- Fixed: a question handed to a person is recorded as waiting for them (`by: held`) instead of as
+  answered by them; when they answer, the record becomes theirs at that time. The run page says
+  "Waiting for a person" while the step runs and "Went to a person" after it ended unanswered.
 - Fixed: no gallery template ends a run as succeeded without its result. When the push of the issue
   template names no pull request (the CLI wrote BLOCKED, no address, or stopped), the issue gets a
   comment and a person takes over; a pass whose question waited out or was interrupted no longer goes

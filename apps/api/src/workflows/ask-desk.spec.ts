@@ -121,7 +121,7 @@ describe("[TC-PDFLOW-651] an answer never goes to another question, and some que
     h.judgeAnswers(answer("person"));
     const result = await h.go();
     expect(h.calls).toEqual(["judge"]);
-    expect(result.kind === "done" && result.output).toMatchObject({ held: "judge", costUsd: 0.02, decisions: [{ by: "person", reason: "because" }] });
+    expect(result.kind === "done" && result.output).toMatchObject({ held: "judge", costUsd: 0.02, decisions: [{ by: "held", reason: "because" }] });
   });
 
   it("gives a question with no ask (no hooks) to a person and waits as an open question did, without a waiting branch", async () => {

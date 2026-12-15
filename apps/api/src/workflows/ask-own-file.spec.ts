@@ -70,7 +70,7 @@ describe("[TC-PDFLOW-678] pdmux allows the CLI's Write of the result file it nam
     await h.go();
     await h.go();
     expect(h.desk().held?.why).toBe("not-pressed");
-    expect(h.desk().decisions.at(-1)?.by).toBe("person");
+    expect(h.desk().decisions.at(-1)?.by).toBe("held");
     expect(h.audited).toEqual([]);
   });
 

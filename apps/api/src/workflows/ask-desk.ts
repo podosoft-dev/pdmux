@@ -2,7 +2,8 @@ import { randomBytes } from "node:crypto";
 import { QUESTIONS_REPEAT_LIMIT, readQuestions, type QuestionsConfig } from "@pdmux/core";
 import { muxAskSchema, type ExecResult, type MuxActivity, type MuxAsk } from "@pdmux/protocol";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
-import { allowedSubject, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OWN_FILE_REASON, PARTIAL_REASON, PARTIAL_REFUSALS, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
+import { personAnswerOutput } from "./person-answer";
+import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OWN_FILE_REASON, PARTIAL_REASON, PARTIAL_REFUSALS, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
 
@@ -295,7 +296,11 @@ class Desk<Run, Step extends DeskStep, Session> {
       else if (!this.step.dispatchId && !(await this.save({ noAskSince: null }))) return this.conflict();
     }
     // Answered in the terminal or through pdmux: the question is no longer a person's, and the run goes on.
-    if (this.desk.held && reading.last && !stillHeld(this.desk.held, reading.last) && !(await this.save({ held: null, heldWhy: this.desk.held.why }))) return this.conflict();
+    // Its record becomes the person's, at the time the agent saw their keys, else now.
+    if (this.desk.held && reading.last && !stillHeld(this.desk.held, reading.last)) {
+      const at = personAnswerOutput(reading.last, this.desk.held.since ?? null).humanAnswerAt ?? new Date(this.port.now()).toISOString();
+      if (!(await this.save({ held: null, heldWhy: this.desk.held.why, decisions: answeredByPerson(this.desk.decisions, at) }))) return this.conflict();
+    }
     const open = this.desk.held ? this.whileHeld(this.desk.held, result) : null;
     if (open) return open;
     if (result.kind === "wait") return result.output ? { ...result, output: { ...withoutValues(result.output), desk: this.desk } } : result;
@@ -377,7 +382,8 @@ class Desk<Run, Step extends DeskStep, Session> {
 
   /** A question this step will not answer: a person's, by the `waiting` branch where the step has it, else as an open question always was. */
   private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
-    const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", reason, cost);
+    // ⚠ HELD, NOT ANSWERED: nobody has answered yet. A person's answer turns it into theirs (`turn`).
+    const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", reason, cost);
     const { held, fresh } = this.heldOf(ask, why, entry.kind);
     if (!(await this.save({ phase: "turn", ask: null, held, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
     if (this.port.hasBranch(this.context.definition, this.context.node, "waiting") && this.questions.personMinutes === null) {
@@ -551,13 +557,15 @@ class Desk<Run, Step extends DeskStep, Session> {
    * `ASK_CHANGED` names another occurrence: the one answered is a person's at once.
    */
   private async moved(ask: MuxAsk | null, cost: { costUsd: number | null; durationMs: number | null }, code?: string): Promise<DeskResult> {
-    const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", HELD_REASON.moved, cost);
+    const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", HELD_REASON.moved, cost);
     const id = occurrence(ask);
     const again = code === "NOT_WAITING" && Boolean(ask?.id) && this.desk.moved !== id;
     // ⚠ HELD AS EVERY HOLD IS (`heldOf`): told once, its person's time started once. Saved without a
     // start, it was told to nobody and its time began again at every look, until the step's own limit.
     const hold = again ? null : this.heldOf(ask, "moved", entry.kind);
-    if (!(await this.save({ phase: "turn", ask: null, held: hold?.held ?? null, moved: again ? id : (this.desk.moved ?? null), decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
+    // Taken up again, the question is judged once more and gets that record: none here that would wait for nobody.
+    const decisions = again ? this.desk.decisions : withDecision(this.desk.decisions, entry);
+    if (!(await this.save({ phase: "turn", ask: null, held: hold?.held ?? null, moved: again ? id : (this.desk.moved ?? null), decisions, press: null, verdict: null, judgeUntil: null }))) return this.conflict();
     if (hold?.fresh) this.tell(hold.held, entry.kind);
     return this.turn();
   }
