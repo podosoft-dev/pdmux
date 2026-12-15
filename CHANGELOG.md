@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.23.0
+
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved
