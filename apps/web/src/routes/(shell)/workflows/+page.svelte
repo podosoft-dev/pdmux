@@ -39,6 +39,7 @@
   import { DEFAULT_PERIOD, OUTCOME_PERIODS, outcomesFor, readPeriod, typicalText, writePeriod, type OutcomePeriodDays } from "#lib/workflows/outcome-period.js";
   import type { WorkflowOutcomes } from "#lib/workflows/types.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import LabelIcon from "#lib/components/label-icon.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import SearchIcon from "@lucide/svelte/icons/search";
   import { outcomeParts } from "#lib/workflows/queue-text.js";
@@ -194,8 +195,9 @@
   }
 </script>
 
+<!-- A column with its own head draws its icon itself (`DataTable` ignores `icon` then), as the table draws the others. -->
 {#snippet outcomesHead()}
-  <span class="inline-flex items-center gap-1">{copy.outcomes.title}<InfoHint label={copy.outcomes.title} text={copy.outcomes.help} /></span>
+  <span class="inline-flex items-center gap-1 align-top"><LabelIcon icon={HashIcon} class="text-muted-foreground size-3.5" />{copy.outcomes.title}<InfoHint label={copy.outcomes.title} text={copy.outcomes.help} /></span>
 {/snippet}
 
 <svelte:head><title>{copy.title} · PDMux</title></svelte:head>

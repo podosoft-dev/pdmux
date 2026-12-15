@@ -20,14 +20,16 @@ async function headers(table: Locator) {
       const range = document.createRange();
       if (label) range.selectNodeContents(label);
       const lines = label ? new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size : 0;
-      const control = (cell.querySelector("button") ?? cell) as HTMLElement;
+      // The sort control, not a help hint beside the label (an icon button named by its aria-label).
+      const sort = cell.querySelector("button:not([data-testid='info-hint'])");
+      const control = (sort ?? cell) as HTMLElement;
       return {
         text,
         icon: icon ? { hidden: icon.getAttribute("aria-hidden"), width: Math.round(icon.getBoundingClientRect().width), right: icon.getBoundingClientRect().right } : null,
         labelLeft: label ? range.getBoundingClientRect().left : null,
         lines,
         clipped: control.scrollWidth > control.clientWidth + 1 || cell.scrollWidth > cell.clientWidth + 1,
-        control: cell.querySelector("button")?.textContent?.trim() ?? null,
+        control: sort?.textContent?.trim() ?? null,
       };
     }),
   );
@@ -67,6 +69,7 @@ test.describe("[TC-PDWEB-066] pdmux's tables carry a header icon per concept", (
       await expect(workflows.locator("thead th").first()).toBeVisible();
       const actions = (await workflows.locator("thead th").last().textContent())?.trim() ?? null;
       await expectIconHeaders(workflows, actions);
+      await workflows.locator("thead").screenshot({ path: test.info().outputPath(`workflow-heads-${width}.png`) });
     });
   }
 
