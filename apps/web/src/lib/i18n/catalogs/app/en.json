@@ -3163,7 +3163,11 @@
           "max": "The step asked the AI as many times as it may, so a person answers.",
           "agent-too-old": "This host's agent is too old to be answered for, so a person answers. Update it.",
           "moved": "The CLI asked something else before the answer went in, so a person answers.",
-          "rules": "The rules name a value this run does not have, so a person answers."
+          "rules": "The rules name a value this run does not have, so a person answers.",
+          "not-pressed": "The AI's answer could not be pressed in the terminal, so a person answers.",
+          "auto-mode": "In auto mode the AI may not allow what the CLI still asks, so a person answers.",
+          "dry-run": "This is a dry run, so the AI was not asked and a person answers.",
+          "unseen": "After the last answer the step could not tell what the CLI asks now, so a person answers."
         },
         "promptSent": "Prompt sent",
         "nudgeSent": "Reminder sent",
