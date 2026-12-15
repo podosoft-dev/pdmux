@@ -155,15 +155,74 @@ function secretFlag(text: string, from: number): { start: number; end: number; w
   return null;
 }
 
+/**
+ * The well-known key shapes, masked whatever names them or stands around them. ⚠ THE ONE LIST: an
+ * ask's kept text (`maskValues`) and the CLI's public words (`cliWords`) both go through it.
+ * Each pattern starts only where a word starts and scans only its own run (linear in the text).
+ */
+const KEY_SHAPES: Array<[RegExp, (run: string) => boolean]> = [
+  // A private key block, to its end line or the end of the text.
+  [/-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]{0,30}PRIVATE KEY-----|$)/g, () => true],
+  // An AWS access key id: one digit is enough (`AKIAIOSFODNN7EXAMPLE`).
+  [/(?<![A-Za-z0-9])(?:AKIA|ASIA|ABIA|ACCA|AGPA|AIDA|AIPA|ANPA|ANVA|AROA|APKA)[A-Z0-9]{16}(?![A-Za-z0-9])/g, () => true],
+  // GitHub, GitLab, Slack, Stripe, Google and AI provider tokens, by their prefix.
+  [/(?<![A-Za-z0-9_-])(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|xox[abeprs]-[A-Za-z0-9-]{10,}|[rsp]k_(?:live|test)_[A-Za-z0-9]{10,}|AIza[A-Za-z0-9_-]{30,}|sk-[A-Za-z0-9_-]{20,})/g, () => true],
+  // A hex key: 32 or more hex digits holding a digit and a letter. ⚠ `cliWords` holds a bare commit hash back first.
+  [/(?<![A-Za-z0-9_-])[0-9A-Fa-f]{32,}(?![A-Za-z0-9_-])/g, (run) => /[0-9]/.test(run) && /[A-Fa-f]/.test(run)],
+  // 40 base64 characters with a `/` or `+` and both cases and a digit (an AWS secret access key).
+  [/(?<![A-Za-z0-9/+=])[A-Za-z0-9/+]{40}(?![A-Za-z0-9/+=])/g, (run) => /[/+]/.test(run) && /[0-9]/.test(run) && /[A-Z]/.test(run) && /[a-z]/.test(run) && !run.includes("//")],
+];
+/** `text` with every well-known key shape masked (`KEY_SHAPES`). */
+export function maskKeyShapes(text: string): string {
+  return KEY_SHAPES.reduce((out, [pattern, isKey]) => out.replace(pattern, (run) => (isKey(run) ? MASK : run)), text);
+}
+
+/** The parts of a name (`aws_secret_access_key`, `clientSecret`, `API.TOKEN`) that say it holds a secret. */
+const SECRET_PARTS = new Set(["token", "secret", "secrets", "password", "passwd", "passphrase", "pwd", "pw", "pass", "key", "apikey", "credential", "credentials", "cookie"]);
+const isNameChar = (char: string): boolean => /[A-Za-z0-9_.-]/.test(char);
+function namesSecret(name: string): boolean {
+  return name.split(/[_.-]+/).some((word) => (word.match(/[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])/g) ?? []).some((part) => SECRET_PARTS.has(part.toLowerCase())));
+}
+/** After a name: the sign and a value, quoted (up to 200 characters on one line) or bare. */
+const NAMED_TAIL = /(\s*)([:=])(\s*)("[^"\n]{0,200}"|'[^'\n]{0,200}'|[^\s'"]+)/y;
+/**
+ * `name = value`, `name: value` where the name holds a secret word as a part (`pw`, `api_key`,
+ * `clientSecret`): `$name$sign***`. After `:` a short word of letters stays (`Which key: the left`).
+ */
+function namedSecret(text: string, from: number): { start: number; end: number; with: string } | null {
+  let at = from;
+  while (at < text.length) {
+    while (at < text.length && !isNameChar(text.charAt(at))) at++;
+    let end = at;
+    while (end < text.length && isNameChar(text.charAt(end))) end++;
+    if (end > at && namesSecret(text.slice(at, end))) {
+      NAMED_TAIL.lastIndex = end;
+      const tail = NAMED_TAIL.exec(text);
+      const value = tail?.[4] ?? "";
+      const quoted = value.startsWith('"') || value.startsWith("'");
+      if (tail && value !== MASK && (tail[2] === "=" || quoted || value.length >= 12 || /[^A-Za-z?!.,]/.test(value))) {
+        return { start: at, end: NAMED_TAIL.lastIndex, with: `${text.slice(at, end)}${tail[1]}${tail[2]}${tail[3]}${MASK}` };
+      }
+    }
+    at = end;
+  }
+  return null;
+}
+
+/** `text` with the value after a name that holds a secret word masked (`namedSecret`). */
+export function maskNamedSecrets(text: string): string {
+  return replaceEach(text, namedSecret);
+}
+
 export function maskValues(text: string): string {
-  let out = text;
+  let out = maskKeyShapes(text);
   for (const [pattern, replacement] of PATTERNS) out = out.replace(pattern, replacement);
   out = replaceEach(out, jsonSecret);
   out = replaceEach(out, addressCredentials);
   out = replaceEach(out, secretHeader);
   out = replaceEach(out, secretFlag);
   for (const [pattern, replacement] of AFTER_HAND) out = out.replace(pattern, replacement);
-  return out;
+  return maskNamedSecrets(out);
 }
 
 /** An ask as a held step's output keeps it: its texts masked (`maskValues`). */

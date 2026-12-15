@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { maskValues } from "./ask-mask";
+import { maskKeyShapes, maskNamedSecrets, maskValues } from "./ask-mask";
 
 /** The patterns `maskValues` used to run as they were (quadratic on long runs): what it must still give. */
 const SECRET_NAME = "(?:token|secret|password|passwd|pass|pwd|key|apikey|api-key|api_key|auth|credentials?|cookie|session)";
@@ -15,7 +15,8 @@ const REFERENCE: Array<[RegExp, string]> = [
   [/(^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"]*"|'[^']*'|(?:\\[\s\S]|[^\s;&|)'"\\])*)/g, "$1$2=***"],
   [/(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]*[0-9])(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{24,}(?![A-Za-z0-9_-])/g, "***"],
 ];
-const reference = (text: string): string => REFERENCE.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), text);
+/** The old patterns between the two layers added after them: key shapes first, named secrets last ([TC-PDFLOW-708]). */
+const reference = (text: string): string => maskNamedSecrets(REFERENCE.reduce((out, [pattern, replacement]) => out.replace(pattern, replacement), maskKeyShapes(text)));
 
 const SIZE = 64 * 1024;
 const fill = (unit: string, head = ""): string => (head + unit.repeat(Math.ceil(SIZE / unit.length))).slice(0, SIZE);

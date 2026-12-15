@@ -699,8 +699,9 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
 - **The CLI's words (`words`, `detail`).** With `result: "line"`, the lines after the first are the
   CLI's words for whoever reads the outcome, and the output keeps them as `words`, made fit to quote
   in public: secrets masked as an ask's text is, and a long run of letters and digits that holds both
-  (a token, also one split over two lines) but a commit hash; a path from the root, the home or a
-  drive, or one that climbs (`../`), cut to its last part (`…/calc.py`) whatever stands before it; the
+  (a token, also one split over two lines) but a commit hash (7 to 12 hex digits, or 40); a path
+  from the root, the home, a drive, a Windows share (`\\server\share`) or a `file://` address, or
+  one that climbs (`../`), cut to its last part (`…/calc.py`) whatever stands before it; the
   host's names and addresses, an IP address (v4 or v6) and an e-mail address taken out (`…`); a link
   without its scheme or `www.` wherever they stand, `//` as one `/`; no HTML; of the characters nobody
   sees only the joiners a script or an emoji needs; `@ # [ ] < >` as look-alikes no tracker reads as a
@@ -918,7 +919,11 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   with values masked: `NAME=value`, secret flags and headers, an address's user and password,
   every value of a URL's query, `-u user:password`, the value after `-p`, a JSON key that names a
   secret, a value continued on the next line, and any random-looking word (24 or more of
-  `A-Z a-z 0-9 _ -` holding a letter and a digit). On purpose greedy: it also hides `?page=2`, the
+  `A-Z a-z 0-9 _ -` holding a letter and a digit). Also by shape, whatever names them: a private key
+  block, an AWS key id, a 40-character AWS secret key, GitHub, GitLab, Slack, Stripe, Google and AI
+  provider tokens by their prefix, and 32 or more hex digits; and the value after a name that holds a
+  secret word (`aws_secret_access_key = …`, `pw: …`; after `:` a short word of letters stays). The CLI's
+  public words above use the same list. On purpose greedy: it also hides `?page=2`, the
   folder of `mkdir -p`, commit hashes, UUIDs and long names with a number.
 - **Auto mode.** A permission asked while the CLI's mode (the ask's `mode`, the CLI's own word) is
   `auto` was blocked or left by the CLI's own classifier: the AI may refuse it or give it to a

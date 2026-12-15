@@ -4,6 +4,9 @@
 
 ## 0.23.0
 
+- Fixed: the coding CLI's words quoted in an issue's comment, and the questions and answers a run keeps,
+  now mask a secret named with spaces around its sign, AWS key ids and secret keys, well-known token
+  prefixes and hex keys of 32 or more digits; a `file://` address and a Windows share keep only their last part.
 - Fixed: a session whose AI CLI asks a question while another command of the same message runs no
   longer shows as working, and the question stays until it is answered, refused or the turn ends; an
   AI's answer refused while the same dialog is still open is judged once more before a person is called.
