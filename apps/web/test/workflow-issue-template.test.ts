@@ -7,11 +7,11 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CLEANUP_ENTRY_TYPE, REPEAT_TYPE, type WorkflowDefinition } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, REPEAT_TYPE, parseWorkflow, type WorkflowDefinition } from "@pdmux/core";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import { GALLERY_ISSUE_SKIP, workflowTemplate } from "../src/lib/workflows/templates";
+import { GALLERY_ISSUE_SKIP, TEMPLATE_RUNS, WORKFLOW_TEMPLATE_IDS, workflowTemplate, type TemplateAnswers } from "../src/lib/workflows/templates";
 
 const FIXTURE = fileURLToPath(new URL("../../api/src/workflows/fixtures/issue-template.json", import.meta.url));
 const QUEUE_FIXTURE = fileURLToPath(new URL("../../api/src/workflows/fixtures/queue-template.json", import.meta.url));
@@ -97,4 +97,50 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
       expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(JSON.parse(JSON.stringify(definition)));
     });
   }
+});
+
+describe("[TC-PDWEB-413] the pull request address and the claim follow the chosen GitHub connection", () => {
+  const words = english.workflows.templates;
+  const made = (connectionOrigin?: string, runs: TemplateAnswers["runs"] = "asks") =>
+    workflowTemplate("issueEndToEnd", words, "en", { ...ANSWERS, runs, ...(connectionOrigin === undefined ? {} : { connectionOrigin }) });
+  const pattern = (definition: WorkflowDefinition): RegExp => {
+    const outcomes = config(definition, "ship").outcomes as Array<{ name: string; pattern: string }>;
+    expect(outcomes.map((outcome) => outcome.name)).toEqual(["pushed"]);
+    return new RegExp(outcomes[0]!.pattern, "u");
+  };
+  const other = ["https://github.com/acme/other/pull/7", "https://github.com/acme/app/pull/7 closes #1", "https://evil.example/acme/app/pull/7", "https://github.com.evil.example/acme/app/pull/7"];
+
+  for (const runs of TEMPLATE_RUNS) {
+    it(`${runs}: github.com (https://api.github.com) takes github.com's addresses of the repository only`, () => {
+      const definition = made("https://api.github.com", runs);
+      expect(pattern(definition).test("https://github.com/acme/app/pull/7")).toBe(true);
+      for (const line of [...other, "https://ghe.example.com/acme/app/pull/7"]) expect(pattern(definition).test(line), line).toBe(false);
+      expect(config(definition, "claim").repo).toBe("github.com/acme/app");
+    });
+
+    it(`${runs}: a GitHub Enterprise server (its /api/v3) takes that server's addresses of the repository only`, () => {
+      const definition = made("https://ghe.example.com:8443", runs);
+      expect(parseWorkflow(definition).ok).toBe(true);
+      expect(pattern(definition).test("https://ghe.example.com:8443/acme/app/pull/7")).toBe(true);
+      const elsewhere = ["https://github.com/acme/app/pull/7", "https://ghe.example.com/acme/app/pull/7", "http://ghe.example.com:8443/acme/app/pull/7", "https://ghe.example.com:8443/acme/other/pull/7", "https://ghe.example.com:8443/acme/app/pull/7 closes #1", "https://ghe.example.com:8443.evil.example/acme/app/pull/7"];
+      for (const line of elsewhere) expect(pattern(definition).test(line), line).toBe(false);
+      expect(config(definition, "claim").repo).toBe("ghe.example.com:8443/acme/app");
+    });
+  }
+
+  it("names github.com nowhere in any template made for an Enterprise server", () => {
+    for (const id of WORKFLOW_TEMPLATE_IDS) {
+      for (const runs of TEMPLATE_RUNS) {
+        const text = JSON.stringify(workflowTemplate(id, words, "en", { ...ANSWERS, runs, connectionOrigin: "https://ghe.example.com" }));
+        expect(text, `${id} ${runs}`).not.toMatch(/github\\*\.com/u);
+      }
+    }
+  });
+
+  it("answers made before the connection's address was passed, and no answers, keep github.com", () => {
+    expect(made()).toEqual(made("https://api.github.com"));
+    const example = workflowTemplate("issueEndToEnd", words);
+    expect(pattern(example).test("https://github.com/owner/repo/pull/1")).toBe(true);
+    expect(config(example, "claim").repo).toBe("github.com/owner/repo");
+  });
 });

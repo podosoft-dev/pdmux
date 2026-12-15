@@ -46,6 +46,15 @@ export const ISSUE_TRACKER_DEFAULT_BASE_URL: Record<IssueTrackerKind, string> = 
 	jira: 'https://your-site.atlassian.net',
 };
 
+/**
+ * The web origin of the GitHub a connection reaches, from the origin of its API base: `https://api.github.com`
+ * is `https://github.com`; a GitHub Enterprise Server serves its API (`/api/v3`) and its pages from one origin.
+ * The server reads issues' attachments by it and the issue templates match a pull request's address by it.
+ */
+export function githubWebOrigin(apiOrigin: string): string {
+	return apiOrigin === 'https://api.github.com' ? 'https://github.com' : apiOrigin;
+}
+
 export function isIssueTrackerKind(kind: unknown): kind is IssueTrackerKind {
 	return (ISSUE_TRACKER_KINDS as readonly unknown[]).includes(kind);
 }

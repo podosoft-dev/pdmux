@@ -717,7 +717,7 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   (`DONE 1a2b3c4 5d6e7f8` gives `1a2b3c4 5d6e7f8`): 7 to 40 hexadecimal digits each, lower case, at most
   ten, and nothing else; no hashes, no `detail`. A template's comment, notification or question names
   only outputs made fit for it this way (`words`, `detail`, the issue's own key and number, and the
-  ship task's line, whose only outcome is a pull request address of the repository). The issue templates without a person ask the CLI for one to three
+  ship task's line, whose only outcome is a pull request address of the repository on the GitHub of the chosen connection: github.com for `https://api.github.com`, the server's own origin for a GitHub Enterprise `/api/v3` address; the claim names the repository on that host too). The issue templates without a person ask the CLI for one to three
   sentences there for the issue's writer, in the issue's language, and their comments quote them as
   the CLI's own words, with pdmux's sentence about the state (closed or open, pushed or not, the
   commits) around them; a condition (`exists`) keeps the general sentence when there are none, and

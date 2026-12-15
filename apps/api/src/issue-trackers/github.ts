@@ -15,7 +15,7 @@
  *   uploaded files are links in the text (`attachmentsIn`).
  */
 import { cutText } from "../common/text-cut";
-import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
 
@@ -149,10 +149,10 @@ function loginOf(value: unknown): string | null {
 
 /**
  * The web origin of the GitHub a connection reaches, from the connection and never from an address in an answer:
- * `api.github.com` is `https://github.com`; a GitHub Enterprise Server serves its API and its pages from one origin.
+ * the rule is `@pdmux/core`'s, which the issue templates follow too.
  */
 export function githubWebOrigin(target: { origin: string }): string {
-  return target.origin === "https://api.github.com" ? "https://github.com" : target.origin;
+  return webOriginOf(target.origin);
 }
 
 export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, webOrigin: string | null = null): IssueTrackerClient {

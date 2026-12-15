@@ -6,7 +6,7 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_TRACKER_DEFAULT_BASE_URL, githubWebOrigin, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
@@ -81,6 +81,11 @@ export interface TemplateAnswers {
   author?: string;
   /** Left out, the run asks as the templates always did (`asks`). */
   runs?: TemplateRuns;
+  /**
+   * The origin of the chosen connection's API base (`HttpConnectionRow.origin`): a pull request's address and the
+   * claim's repository are on the GitHub it reaches. Left out (answers made before it was passed), github.com.
+   */
+  connectionOrigin?: string;
 }
 
 export type TemplateAnswerField = "connection" | "project" | "label" | "author" | keyof ProgressLabels;
@@ -113,6 +118,7 @@ function trimmed(answers: TemplateAnswers): TemplateAnswers {
     label: answers.label.trim(),
     ...(answers.author !== undefined ? { author: answers.author.trim() } : {}),
     ...(answers.runs !== undefined ? { runs: answers.runs } : {}),
+    ...(answers.connectionOrigin !== undefined ? { connectionOrigin: answers.connectionOrigin } : {}),
     progress: progress ? { started: progress.started.trim(), done: progress.done.trim(), blocked: progress.blocked.trim() } : null,
   };
 }
@@ -442,18 +448,28 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
  * - In a dry run the save answers with the folder it would have used, so the task's prompt
  *   reads the same as in a real run (§5.6).
  */
+/** `text` matched as itself in a pattern. */
+const literally = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** The web origin of the GitHub the answers' connection reaches: github.com's when they name none. */
+function githubWeb(answers: TemplateAnswers): string {
+  return githubWebOrigin(answers.connectionOrigin ?? new URL(ISSUE_TRACKER_DEFAULT_BASE_URL.github).origin);
+}
+
 /**
- * The ship task's outcome: the address of a pull request of `repo` and nothing else on the line, so
- * the comment that quotes it (`nodes.ship.output.value`) links only there and says nothing more.
+ * The ship task's outcome: the address of a pull request of `repo` on the GitHub at `web` (an origin) and
+ * nothing else on the line, so the comment that quotes it (`nodes.ship.output.value`) links only there and
+ * says nothing more.
  */
-export function pullRequestPattern(repo: string): string {
-  return `^https://github\\.com/${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/pull/[0-9]+$`;
+export function pullRequestPattern(repo: string, web = "https://github.com"): string {
+  return `^${literally(web)}/${literally(repo)}/pull/[0-9]+$`;
 }
 
 function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
   const words = copy.issueEndToEnd;
   const connection = connectionOf(questions, answers);
   const repo = answers.project;
+  const web = githubWeb(answers);
   // Without a person: auto mode, an AI answers in both tasks, and no question before the push.
   const alone = answers.runs === "alone";
   const answered = alone ? AI_ANSWERS : {};
@@ -462,7 +478,7 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
     node("find", "issue.find", { connection, project: repo, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
     node("pick", "session.pick", { want: "shell", program: "claude" }),
     node("read", "issue.get", { connection, issue: "{{ subject.key }}", attachments: true, session: "pick", save: { attachments: true } }),
-    node("claim", "claim.set", { session: "pick", repo: `github.com/${repo}`, issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
+    node("claim", "claim.set", { session: "pick", repo: `${new URL(web).host}/${repo}`, issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
     node("launch", "agent.start", { session: "pick", program: "claude", permissionMode: alone ? "auto" : "default" }),
     node("tries", REPEAT_TYPE, { max: 3 }),
     // A `session.tag` that shows the pass goes first in the pass, before the task, once that
@@ -498,7 +514,7 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
           }),
         ]),
     // Every way but a pull request's address, a failure too, goes on to the issue's comment and the hand-over.
-    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: pullRequestPattern(repo), ...labelsIn(locale, words.outcomePushed) }], ...answered }, { onError: "continue" }),
+    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: pullRequestPattern(repo, web), ...labelsIn(locale, words.outcomePushed) }], ...answered }, { onError: "continue" }),
     ...(alone ? [node("saidShipped", "condition", { left: said("work"), op: "exists" })] : []),
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
     ...(alone ? [node("updateSaid", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneSaid })] : []),

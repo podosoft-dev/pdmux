@@ -75,7 +75,9 @@
   let list = $state<HTMLUListElement | null>(null);
   let body = $state<HTMLDivElement | null>(null);
 
-  const given = $derived<TemplateAnswers>({ ...answers, progress: progressOn ? answers.progress : null });
+  /** The chosen connection's API origin: the template's pull request address and claim are on that GitHub. */
+  const chosenOrigin = $derived(Array.isArray(connections) ? connections.find((row) => row.name === answers.connection)?.origin : undefined);
+  const given = $derived<TemplateAnswers>({ ...answers, progress: progressOn ? answers.progress : null, ...(chosenOrigin === undefined ? {} : { connectionOrigin: chosenOrigin }) });
   /** How many connections the select offers: with one or more, one must be chosen. */
   const offered = $derived(Array.isArray(connections) ? connections.length : 0);
   const problems = $derived(asking ? templateAnswerProblems(asking.questions, given, offered) : {});
