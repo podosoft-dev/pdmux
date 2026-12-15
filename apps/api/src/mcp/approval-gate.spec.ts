@@ -293,3 +293,82 @@ describe("[TC-PDMCP-138] a key cannot give an approval a time limit or a way out
     expect(approvalWeakening(timed, flow())?.reason).toMatch(/changes the approval gate/);
   });
 });
+
+describe("[TC-PDMCP-170] a way the group gives an approval inside it is the approval's own way out", () => {
+  /**
+   * start → review [ gate(ship: deploy; a time limit, so it may end `timeout`) ] → done: wrap
+   *
+   * ⚠ A STEP INSIDE A REPEAT LEAVES THROUGH THE GROUP. A branch the approval draws no edge for ends the
+   * group with it when the group has one, drawn or a default (`branchLeaves`, docs §5.5), and a failure it
+   * leaves unhandled fails the group. So `review --timeout--> x` is `gate --timeout--> x` for a run.
+   */
+  function grouped(extra: WorkflowEdge[] = [], more: Partial<WorkflowDefinition> = {}, nodes: WorkflowNode[] = []): WorkflowDefinition {
+    const parsed = parseWorkflow({
+      schema: WORKFLOW_SCHEMA,
+      name: "Ship in a loop",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        { id: "review", type: "repeat", config: { max: 3 }, position: { x: 0, y: 100 } },
+        { id: "gate", type: "approval", group: "review", config: { title: "Ship it?", timeLimitMinutes: 30, options: [{ id: "ship", label: "Ship" }] }, position: { x: 0, y: 140 } },
+        { id: "deploy", type: "notify", group: "review", config: { title: "deploying" }, position: { x: 0, y: 240 } },
+        { id: "wrap", type: "notify", config: { title: "wrapped" }, position: { x: 0, y: 400 } },
+        { id: "x", type: "notify", config: { title: "shipped anyway" }, position: { x: 200, y: 400 } },
+        ...nodes,
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "review", when: "success" },
+        { id: "e2", from: "gate", to: "deploy", when: "ship" },
+        { id: "e3", from: "review", to: "wrap", when: "done" },
+        { id: "e4", from: "wrap", to: "x", when: "success" },
+        ...extra,
+      ],
+      ...more,
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    return parsed.definition;
+  }
+  const WAY_OUT = "It adds a way out of the approval gate";
+
+  it("[TC-PDMCP-170] refuses the group's timeout or failure way, drawn or from a default, that the approval would take with nobody approving", () => {
+    const ways: Array<[string, WorkflowDefinition]> = [
+      ["review --timeout--> x", grouped([{ id: "t", from: "review", to: "x", when: "timeout" }])],
+      ["defaults.any.timeout", grouped([], { defaults: { any: { timeout: "x" } } })],
+      ["defaults.kinds.repeat.timeout", grouped([], { defaults: { kinds: { repeat: { timeout: "x" } } } })],
+      ["review --failure--> x", grouped([{ id: "f", from: "review", to: "x", when: "failure" }])],
+      ["defaults.any.failure", grouped([], { defaults: { any: { failure: "x" } } })],
+    ];
+    for (const [name, changed] of ways) expect(approvalWeakening(grouped(), changed), name).toMatchObject({ approval: "gate", reason: WAY_OUT });
+    // Pointed somewhere else once there, it is reconnected: the same way, another step.
+    const there = grouped([{ id: "t", from: "review", to: "x", when: "timeout" }]);
+    expect(approvalWeakening(there, grouped([{ id: "t", from: "review", to: "wrap", when: "timeout" }]))?.reason).toBe("It reconnects the approval gate");
+  });
+
+  it("[TC-PDMCP-170] refuses a new way to a step only the approval's answer leads to past the group", () => {
+    // review holds nothing but gate: the group's ship edge is gate's answer, so deploy2 is behind the approval.
+    const only = (extra: WorkflowEdge[] = []): WorkflowDefinition => {
+      const base = grouped();
+      const parsed = parseWorkflow({
+        schema: WORKFLOW_SCHEMA,
+        name: base.name,
+        inputs: [],
+        nodes: [...base.nodes.filter((node) => node.id !== "deploy"), { id: "deploy2", type: "notify", config: { title: "deploying too" }, position: { x: 400, y: 400 } }],
+        edges: [...base.edges.filter((edge) => edge.id !== "e2"), { id: "s", from: "review", to: "deploy2", when: "ship" }, ...extra],
+      });
+      if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+      return parsed.definition;
+    };
+    expect(approvalWeakening(only(), only())).toBeNull();
+    expect(approvalWeakening(only(), only([{ id: "r", from: "start", to: "deploy2", when: "success" }]))?.reason).toBe("It lets deploy2 run without passing the approval gate");
+  });
+
+  it("[TC-PDMCP-170] still allows an edit that gives the approval no new way", () => {
+    expect(approvalWeakening(grouped(), grouped())).toBeNull();
+    // After the group's own end, and a default for a kind no step inside has: no way of the approval's.
+    const after = grouped([{ id: "d", from: "review", to: "y", when: "done" }], { defaults: { kinds: { notify: { failure: "y" } } } }, [{ id: "y", type: "notify", config: { title: "later" }, position: { x: 400, y: 500 } }]);
+    expect(approvalWeakening(grouped(), after)).toBeNull();
+    // A way that was there before stays allowed when the edit is elsewhere.
+    const there = grouped([{ id: "t", from: "review", to: "x", when: "timeout" }]);
+    expect(approvalWeakening(there, grouped([{ id: "t", from: "review", to: "x", when: "timeout" }, { id: "d", from: "review", to: "y", when: "done" }], {}, [{ id: "y", type: "notify", config: { title: "later" }, position: { x: 400, y: 500 } }]))).toBeNull();
+  });
+});

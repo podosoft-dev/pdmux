@@ -1313,3 +1313,30 @@ describe('[TC-PDFLOW-579] the traced version shapes the trigger step\'s keys; th
 		expect(hook.end).toMatchObject({ kind: 'cannot-tell', nodeId: 'c' });
 	});
 });
+
+describe('[TC-PDFLOW-637] a way a default or a repeat group gives a step is a choice the trace does not make', () => {
+	const nodes = (grouped: boolean): Array<Record<string, unknown>> => [
+		{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+		{ id: 'pick', type: 'session.pick', config: { want: 'shell' }, position: at },
+		...(grouped ? [{ id: 'loop', type: 'repeat', config: { max: 2 }, position: at }] : []),
+		{ id: 'wait', type: 'agent.wait', config: {}, position: at, ...(grouped ? { group: 'loop' } : {}) },
+		{ id: 'done', type: 'notify', config: { title: 'idle' }, position: at },
+		{ id: 'note', type: 'notify', config: { title: 'interrupted' }, position: at },
+	];
+	const stopsAtWait = (raw: Raw): void => {
+		const result = traceWorkflow({ definition: parsed(raw) });
+		expect(result.end).toMatchObject({ kind: 'cannot-tell', nodeId: 'wait', code: 'ANSWER_NEEDED' });
+		expect(result.undecided.map((item) => item.nodeId)).toEqual(['wait']);
+		expect(result.visits.some((visit) => visit.nodeId === 'done' || visit.nodeId === 'note')).toBe(false);
+	};
+
+	it('stops at a wait outside a repeat that has interrupted only from defaults.any, where it used to walk through', () => {
+		stopsAtWait({ schema: WORKFLOW_SCHEMA, name: 'Wait', inputs: [], nodes: nodes(false), edges: [edge('start', 'pick'), edge('pick', 'wait'), edge('wait', 'done')], defaults: { any: { interrupted: 'note' } } });
+	});
+
+	it('stops at a wait inside a repeat whose group has an interrupted way, drawn or from its defaults', () => {
+		const base = [edge('start', 'pick'), edge('pick', 'loop'), edge('loop', 'done', 'done')];
+		stopsAtWait({ schema: WORKFLOW_SCHEMA, name: 'Wait', inputs: [], nodes: nodes(true), edges: [...base, edge('loop', 'note', 'interrupted')] });
+		stopsAtWait({ schema: WORKFLOW_SCHEMA, name: 'Wait', inputs: [], nodes: nodes(true), edges: base, defaults: { kinds: { repeat: { interrupted: 'note' } } } });
+	});
+});

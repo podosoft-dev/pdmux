@@ -339,8 +339,11 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	let unfilledMore = 0;
 	const undecided: TraceResult['undecided'] = [];
 
-	/** Whether the next step depends on a choice: an edge out of the node is named for something other than success or failure. */
-	const hasChoice = (node: WorkflowNode): boolean => definition.edges.some((edge) => edge.from === node.id && edge.when !== 'success' && edge.when !== 'failure') || execOutcomeLeaves(definition, node);
+	/**
+	 * Whether the next step depends on a choice: the node has a way (`branchLeaves`: its own edge, its group's, or a
+	 * default) for a branch other than success or failure.
+	 */
+	const hasChoice = (node: WorkflowNode): boolean => edgeConditions(node, definition).some((branch) => branch !== 'success' && branch !== 'failure' && branchLeaves(definition, node, branch)) || execOutcomeLeaves(definition, node);
 
 	/**
 	 * Whether a template that names nothing is a failure for certain. A value the trace was not given is not one: a real run

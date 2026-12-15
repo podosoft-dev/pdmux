@@ -1964,7 +1964,10 @@ same afterwards (`[TC-PDFLOW-402]`).
   a choice it was not given (an approval's option, a judge's verdict, a pattern, found or not found, a check's result, a
   task's reading, a wait's outcome, how a repeat ends, a condition whose values were not given) that path **stops**, the step is shown, and it is
   named as the answer needed; the end is `cannot-tell` (`ANSWER_NEEDED`, or `PATTERN_NOT_RUN` for a pattern) when any
-  path stopped. Other paths go on. The per-kind rule is in the tests (`[TC-PDFLOW-538]`).
+  path stopped. Other paths go on. The per-kind rule is in the tests (`[TC-PDFLOW-538]`). A step's named branch is a
+  choice when the step has a way for it, as a run asks (`branchLeaves`): its own edge, one a default gives, or, for a
+  step inside a repeat group, the group's (§5.5). So a wait whose `interrupted` comes only from `defaults.any`, or from
+  its group, stops the path there too, as a run could take it (`[TC-PDFLOW-637]`).
 - **A value not given is "not given" through every operator.** A reference to a trigger, an input or an assumed step's
   output that the trace was not given is never turned into a text that happens to compare: `exists` and its opposite,
   `eq`, `ne`, `contains`, `gt` and `lt` all treat it as not given, so the condition **cannot be told**, names its step

@@ -1,4 +1,4 @@
-import { approvalGrants, effectiveEdges, REPEAT_TYPE, repeatBody, sessionNodeOf, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { approvalGrants, branchLeaves, edgeConditions, effectiveEdges, hasBranchEdge, REPEAT_TYPE, repeatBody, sessionNodeOf, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
@@ -102,9 +102,10 @@ export function approvalWeakening(given: Graph, changed: Graph): { reason: strin
 }
 
 /**
- * The graph as a run follows it: its drawn edges, those its default branches give, and from each
- * repeat group into the step every pass starts at. No edge is drawn there, and without it the
- * steps in a group read as reached by nothing: a way past an approval inside one would go unseen.
+ * The graph as a run follows it: its drawn edges, those its default branches give, from each
+ * repeat group into the step every pass starts at, and a group's ways out from the steps inside
+ * that take them (`groupWays`). No edge is drawn into a group, and without it the steps in a group
+ * read as reached by nothing: a way past an approval inside one would go unseen.
  */
 function followed(graph: Graph): Graph {
   const entries = graph.nodes.flatMap((node): WorkflowEdge[] => {
@@ -112,7 +113,41 @@ function followed(graph: Graph): Graph {
     const entry = repeatBody(graph, node.id).entry;
     return entry ? [{ id: `enter-${node.id}`, from: node.id, to: entry, when: "success" }] : [];
   });
-  return { ...graph, edges: [...effectiveEdges(graph), ...entries] };
+  const effective = effectiveEdges(graph);
+  const ways = groupWays(graph, effective);
+  return { ...graph, edges: [...effective.filter((edge) => !ways.moved.has(edge)), ...ways.edges, ...entries] };
+}
+
+/** How a group ends on its own, after a pass ran its course; no step inside takes these. */
+const GROUP_ENDS = new Set(["done", "exhausted"]);
+
+/**
+ * ⚠ A STEP INSIDE A REPEAT LEAVES THROUGH ITS GROUP. A branch it draws no edge for ends the group
+ * with that branch when the group has an edge for it, drawn or a default, and a failure it leaves
+ * unhandled fails the group (`branchLeaves`, the engine's own answer; docs §5.5). Left on the group
+ * node, such a way reads as open to anything that reaches the group: an approval's `timeout` or
+ * `failure` way added to its group was no new way out of it, and a step only its answer leads to
+ * past the group read as reached around it. So each such way is drawn from every step inside that
+ * takes it, as if the step had drawn it; the group keeps only its own ends (`GROUP_ENDS`). Its
+ * failure way is then read as reached only from the steps inside, though a group that cannot start
+ * fails too: that refuses more, not less. Version 1 allows no group inside a group, so a step's
+ * group is every group around it.
+ */
+function groupWays(graph: Graph, effective: readonly WorkflowEdge[]): { edges: WorkflowEdge[]; moved: Set<WorkflowEdge> } {
+  const edges: WorkflowEdge[] = [];
+  const moved = new Set<WorkflowEdge>();
+  for (const node of graph.nodes) {
+    if (node.group === undefined || node.type === REPEAT_TYPE) continue;
+    for (const branch of edgeConditions(node, graph)) {
+      if (hasBranchEdge(graph, node, branch) || !branchLeaves(graph, node, branch)) continue;
+      for (const edge of effective) {
+        if (edge.from !== node.group || edge.when !== branch) continue;
+        edges.push({ id: `${edge.id}-${node.id}`, from: node.id, to: edge.to, when: branch });
+        if (!GROUP_ENDS.has(branch)) moved.add(edge);
+      }
+    }
+  }
+  return { edges, moved };
 }
 
 /** Refuses with the reason and the note every tool result shares. */

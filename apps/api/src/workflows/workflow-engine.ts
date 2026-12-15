@@ -28,7 +28,6 @@ import {
   followedEdges,
   HANDOFF_TYPE,
   branchLeaves,
-  hasBranchEdge,
   hostInWorkflowScope,
   nextApprovalReminder,
   parseWorkflow,
@@ -2701,7 +2700,7 @@ export class WorkflowEngine {
       const current = sawWork || (activity.since !== undefined && activity.since >= Math.floor(reference / 1000));
       const seen = current ? activity : { ...activity, ended: undefined };
       const output = waitOutput(seen);
-      const settled = activity.state === "idle" || (activity.state === "waiting" && hasBranchEdge(definition, node, "waiting"));
+      const settled = activity.state === "idle" || (activity.state === "waiting" && branchLeaves(definition, node, "waiting"));
       if (settled) {
         const result = this.waitSettled(definition, node, seen, output, sentAt);
         // ⚠ TAKING `intervened` IS THE RUN SAYING IT SAW THE TYPING. The same typing stopped
@@ -2731,7 +2730,7 @@ export class WorkflowEngine {
    */
   private waitSettled(definition: WorkflowDefinition, node: WorkflowNode, activity: MuxActivity, output: Record<string, unknown>, sentAt: number | null): StepResult {
     if (activity.state === "idle" && (activity.ended === "interrupt" || activity.ended === "failure")) {
-      if (hasBranchEdge(definition, node, "interrupted")) return done("succeeded", { branch: "interrupted", output });
+      if (branchLeaves(definition, node, "interrupted")) return done("succeeded", { branch: "interrupted", output });
       return activity.ended === "interrupt"
         ? fail("AGENT_TURN_INTERRUPTED", "The CLI's turn was interrupted before it finished", "never", output)
         : fail("AGENT_TURN_FAILED", "The CLI's turn ended in a failure", "never", output);
@@ -2739,7 +2738,7 @@ export class WorkflowEngine {
     // ⚠ THE AGENT REPORTS WHOLE SECONDS: a key pressed in the second of the send counts as
     // after it, as a lease's intervention does (`noteHeartbeat`).
     const typed = activity.humanInputAt !== undefined && sentAt !== null && (activity.humanInputAt + 1) * 1000 > sentAt;
-    if (typed && hasBranchEdge(definition, node, "intervened")) return done("succeeded", { branch: "intervened", output });
+    if (typed && branchLeaves(definition, node, "intervened")) return done("succeeded", { branch: "intervened", output });
     return done("succeeded", { branch: activity.state === "idle" ? "idle" : "waiting", output });
   }
 
@@ -3278,7 +3277,7 @@ export class WorkflowEngine {
     if (outcome.kind === "fail") return fail(outcome.code, outcome.message, outcome.retry);
     // ⚠ A BRANCH WITH NO EDGE FAILS THE STEP. Falling through to the success edges would carry
     // a check that did not pass on as if it had; failing hands it to the failure edge or a default.
-    if (outcome.branch === "pass" || hasBranchEdge(definition, node, outcome.branch)) return done("succeeded", { branch: outcome.branch, output: outcome.output });
+    if (outcome.branch === "pass" || branchLeaves(definition, node, outcome.branch)) return done("succeeded", { branch: outcome.branch, output: outcome.output });
     const failure = checkFailure(outcome.branch, outcome.output);
     return fail(failure.code, failure.message, "never", outcome.output);
   }
@@ -4029,7 +4028,7 @@ export class WorkflowEngine {
    */
   private timedOut(definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): StepResult {
     const output = { ...(step.output ?? {}), timedOut: true };
-    if (hasBranchEdge(definition, node, APPROVAL_TIMEOUT_BRANCH)) return done("succeeded", { branch: APPROVAL_TIMEOUT_BRANCH, output });
+    if (branchLeaves(definition, node, APPROVAL_TIMEOUT_BRANCH)) return done("succeeded", { branch: APPROVAL_TIMEOUT_BRANCH, output });
     return fail("APPROVAL_TIMED_OUT", "Nobody answered within the approval's time limit, and it has no timeout branch", "never", output);
   }
 

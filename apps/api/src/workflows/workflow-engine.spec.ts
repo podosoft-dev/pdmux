@@ -4818,6 +4818,38 @@ describe("[TC-PDFLOW-193] agent.task inside a repeat group reads each pass's own
   });
 });
 
+describe("[TC-PDFLOW-635] a branch a step inside a repeat has no edge for is the group's, then the defaults'", () => {
+  const pick = { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } };
+  const person = { id: "person", type: "handoff", config: { message: "Over to you" } };
+  const task = { id: "task", type: "agent.task", config: { session: "pick", text: TASK_PROMPT, result: "line", outcomes: TASK_OUTCOMES, nudges: 0 } };
+  const inRepeat = (edges: Array<[string, string, string?]>, extra: Json = {}): Json =>
+    definition([pick, { id: "tries", type: "repeat", config: { max: 2 } }, { ...task, group: "tries" }, person], [["start", "pick"], ["pick", "tries"], ...edges], extra);
+  const outside = (extra: Json): Json => definition([pick, task, person], [["start", "pick"], ["pick", "task"]], extra);
+  const intervened = { status: "succeeded", branch: "intervened" };
+  const read = { status: "succeeded", branch: "no-result" };
+  const cases: Array<[string, Json, Json, Json | null, boolean]> = [
+    ["the group's own edge, inside a repeat", inRepeat([["tries", "person", "intervened"]]), intervened, intervened, true],
+    ["defaults.any, inside a repeat (the group inherits it)", inRepeat([], { defaults: { any: { intervened: "person" } } }), intervened, intervened, true],
+    ["defaults.kinds for the repeat, inside a repeat", inRepeat([], { defaults: { kinds: { repeat: { intervened: "person" } } } }), intervened, intervened, true],
+    ["defaults.any, outside a repeat", outside({ defaults: { any: { intervened: "person" } } }), intervened, null, true],
+    ["defaults.kinds for the task, outside a repeat", outside({ defaults: { kinds: { "agent.task": { intervened: "person" } } } }), intervened, null, true],
+    // A step inside takes no default of its own kind (docs §5.5): the group's defaults decide. Alone, the hand-over is
+    // refused at save (ORPHAN), so the group's no-result edge leads to it here.
+    ["defaults.kinds for the task, inside a repeat: no way, as before", inRepeat([["tries", "person", "no-result"]], { defaults: { kinds: { "agent.task": { intervened: "person" } } } }), read, { status: "succeeded", branch: "no-result" }, true],
+    ["no way at all, inside a repeat: the result is read, as before", inRepeat([["tries", "person", "no-result"]]), read, { status: "succeeded", branch: "no-result" }, true],
+  ];
+  for (const [name, raw, taskRow, groupRow, handedOver] of cases) {
+    it(`a person typing during the turn: ${name}`, async () => {
+      const { h, runId, session } = await tasked(raw);
+      await taskTurn(h, session, { humanInputAt: Math.floor(h.clock.now / 1000) });
+      const steps = await h.steps(runId);
+      expect(steps.get("task")).toMatchObject(taskRow);
+      if (groupRow) expect(steps.get("tries")).toMatchObject(groupRow);
+      expect((await h.run(runId)).status === "handed-over").toBe(handedOver);
+    });
+  }
+});
+
 describe("[TC-PDFLOW-194] one time limit covers the whole task", () => {
   it("defaults to an hour from the step's start, every turn and reminder inside it", async () => {
     const { h, runId } = await tasked(taskFlow());
@@ -9765,5 +9797,69 @@ describe("[TC-PDFLOW-613] a task's prompt names its result file from the home, a
     await taskTurn(h, session);
     expect(files.reads).toEqual([resultPath(runId)]);
     expect((await h.steps(runId)).get("task")?.output).toMatchObject({ path: resultPath(runId) });
+  });
+});
+
+describe("[TC-PDFLOW-636] inside a repeat, a wait's waiting and interrupted, a check's branch and an approval's time limit take the group's edge", () => {
+  /** pick → loop [ ask → `inner` ] --`branch`--> out */
+  const looped = (inner: Json, branch: string): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+        { id: "loop", type: "repeat", config: { max: 2 } },
+        { id: "ask", type: "agent.prompt", group: "loop", config: { text: "Plan the fix" } },
+        { ...inner, group: "loop" },
+        { id: "out", type: "notify", config: { title: "Left the loop" } },
+      ],
+      [["start", "pick"], ["pick", "loop"], ["ask", inner.id as string], ["loop", "out", branch]],
+    );
+  const ended = async (h: Harness, runId: string, inner: string, branch: string): Promise<void> => {
+    const steps = await h.steps(runId);
+    expect(steps.get(inner)).toMatchObject({ status: "succeeded", branch });
+    expect(steps.get("loop")).toMatchObject({ status: "succeeded", branch });
+    expect(steps.get("out")).toBeDefined();
+  };
+
+  it("[TC-PDFLOW-636] a wait the CLI leaves waiting settles on waiting and ends the group with it", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, looped({ id: "wait", type: "agent.wait" }, "waiting"));
+    session.activity = { state: "waiting", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    await ended(h, runId, "wait", "waiting");
+  });
+
+  it("[TC-PDFLOW-636] an interrupted turn takes interrupted and ends the group with it, not a failure", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, looped({ id: "wait", type: "agent.wait" }, "interrupted"));
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), ended: "interrupt" };
+    await h.heartbeat();
+    await ended(h, runId, "wait", "interrupted");
+  });
+
+  it("[TC-PDFLOW-636] a check that does not pass takes fail and ends the group with it", async () => {
+    const calls: Array<(result: SessionCheckResult & { sent: boolean }) => void> = [];
+    const h = await harness({ checks: { run: (_hostId, _request) => new Promise((resolve) => calls.push(resolve)) } });
+    (h.hosts[0] as FakeHost).agentVersion = "0.1.49";
+    const rules: SessionCheckRequest["rules"] = [{ id: "tests", kind: "ran", tool: "Bash", command: "^bun run test\\b" }];
+    const { runId } = await prompted(h, looped({ id: "check", type: "session.check", config: { since: "ask", rules } }, "fail"));
+    const before = h.jobs.length;
+    calls[0]?.({ commandId: randomUUID(), code: "ok", message: "", sent: true, verdicts: [{ id: "tests", passed: false, reason: "not-run", count: 0 }] });
+    for (let tries = 0; tries < 200 && h.jobs.length === before; tries++) await Bun.sleep(2);
+    await h.drain();
+    await ended(h, runId, "check", "fail");
+  });
+
+  it("[TC-PDFLOW-636] an approval nobody answers in time ends the group with timeout, never an approval", async () => {
+    const h = await harness();
+    const raw = definition(
+      [{ id: "loop", type: "repeat", config: { max: 2 } }, { id: "ask", type: "approval", group: "loop", config: { title: "Ship?", timeLimitMinutes: 30, options: [{ id: "go", label: "Ship" }] } }, { id: "out", type: "notify", config: { title: "Left the loop" } }],
+      [["start", "loop"], ["loop", "out", "timeout"]],
+    );
+    const { runId } = await started(h, raw);
+    await h.pass(30 * MIN);
+    await Bun.sleep(20);
+    await h.drain();
+    await ended(h, runId, "ask", "timeout");
+    expect((await h.steps(runId)).get("ask")).toMatchObject({ decision: null, output: { timedOut: true } });
   });
 });

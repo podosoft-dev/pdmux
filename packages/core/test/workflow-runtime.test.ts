@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aiStartBlocked, compareCondition, workflowFrontier, type StepState, type WorkflowDefinition } from '../src/index.js';
+import { aiStartBlocked, branchLeaves, compareCondition, workflowFrontier, type StepState, type WorkflowDefinition } from '../src/index.js';
 
 /** What a server's evaluator does, here a plain regular expression: this is test code, not core. */
 const regexAsk = (pattern: string, flags: string, subject: string): boolean => new RegExp(pattern, flags).test(subject);
@@ -68,5 +68,33 @@ describe('workflow runtime', () => {
 		expect(aiStartBlocked({ load1: 12, cores: null, cpuPct: 95, memPct: 50 })).toBe('cpu');
 		expect(aiStartBlocked({ load1: 1, cores: 8, cpuPct: 10, memPct: 93 })).toBe('memory');
 		expect(aiStartBlocked({ load1: null, cores: null, cpuPct: null, memPct: null })).toBeNull();
+	});
+});
+
+describe('[TC-PDFLOW-636] a branch a step inside a repeat does not offer is not its group\'s either', () => {
+	/** start → loop [ tell → wait ] --waiting--> late: the group offers `waiting` because the wait does. */
+	const looped: Pick<WorkflowDefinition, 'nodes' | 'edges'> = {
+		nodes: [
+			{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+			{ id: 'loop', type: 'repeat', config: { max: 2 }, position: at },
+			{ id: 'tell', type: 'notify', group: 'loop', config: { title: 'asked' }, position: at },
+			{ id: 'wait', type: 'agent.wait', group: 'loop', config: {}, position: at },
+			{ id: 'late', type: 'notify', config: { title: 'still waiting' }, position: at },
+		],
+		edges: [
+			{ id: 'e1', from: 'start', to: 'loop', when: 'success' },
+			{ id: 'e2', from: 'tell', to: 'wait', when: 'success' },
+			{ id: 'e3', from: 'loop', to: 'late', when: 'waiting' },
+		],
+	};
+	const node = (id: string): WorkflowDefinition['nodes'][number] => {
+		const found = looped.nodes.find((candidate) => candidate.id === id);
+		if (!found) throw new Error(`no node ${id}`);
+		return found;
+	};
+
+	it('answers yes for the wait, which offers it, and no for the notify beside it, which does not', () => {
+		expect(branchLeaves(looped, node('wait'), 'waiting')).toBe(true);
+		expect(branchLeaves(looped, node('tell'), 'waiting')).toBe(false);
 	});
 });

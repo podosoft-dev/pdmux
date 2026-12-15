@@ -221,12 +221,16 @@ export function hasBranchEdge(definition: WorkflowGraph, node: Pick<WorkflowNode
 }
 
 /**
- * Whether a line leaves `node` for `branch`: its own, or, for a step inside a repeat group, the group's
- * (a branch a step draws no edge for ends the group with that branch when the group has one).
+ * Whether `node` has a way for `branch`. ⚠ THE ONE ANSWER: the engine (a wait's `waiting`, `interrupted` and
+ * `intervened`, a check's branch, an approval's time limit, a command's outcome), the trace and the definition
+ * checks all ask this. In order: the step's own edge, drawn or, for a step of the main graph, given by its kind's
+ * default and then the default for every step (`effectiveEdges`); for a step inside a repeat group, which takes
+ * no default itself, the group's edge, drawn or given by the group's defaults the same way, and the branch then
+ * ends the group (docs §5.5). A branch the step does not offer has no way.
  */
 export function branchLeaves(definition: WorkflowGraph, node: Pick<WorkflowNode, 'id' | 'type' | 'config' | 'group'>, branch: string): boolean {
 	if (hasBranchEdge(definition, node, branch)) return true;
-	if (node.group === undefined || node.group === null) return false;
+	if (node.group === undefined || node.group === null || !edgeConditions(node, definition).includes(branch)) return false;
 	return effectiveEdges(definition).some((edge) => edge.from === node.group && edge.when === branch);
 }
 
