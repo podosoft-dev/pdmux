@@ -190,7 +190,7 @@
           "outcomes": [
             {
               "name": "pushed",
-              "pattern": "^https?://\\S+"
+              "pattern": "^https://github\\.com/octo/app/pull/[0-9]+$"
             }
           ],
           "questions": {
@@ -576,6 +576,32 @@
         }
       },
       {
+        "id": "namedDone",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.work.output.detail }}",
+          "op": "exists"
+        },
+        "position": {
+          "x": 864,
+          "y": 1280
+        }
+      },
+      {
+        "id": "finishUnnamed",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "closed",
+          "comment": "pdmux closed this issue. The coding CLI it started said the work is done and did not name its commits. pdmux found the work committed and not pushed: it is only on the machine it worked on, for a person to review and push."
+        },
+        "position": {
+          "x": 576,
+          "y": 1440
+        }
+      },
+      {
         "id": "saidDone",
         "type": "condition",
         "config": {
@@ -583,8 +609,8 @@
           "op": "exists"
         },
         "position": {
-          "x": 864,
-          "y": 1280
+          "x": 1152,
+          "y": 1440
         }
       },
       {
@@ -594,11 +620,11 @@
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
           "status": "closed",
-          "comment": "A coding CLI that pdmux started finished this issue. Its answer, with the commits it made: {{ nodes.work.output.value }}. Nothing was pushed: the commits are only on the machine it worked on, for a person to review and push."
+          "comment": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and did not push them: they are only on the machine it worked on, for a person to review and push."
         },
         "position": {
-          "x": 864,
-          "y": 1440
+          "x": 1152,
+          "y": 1600
         }
       },
       {
@@ -611,7 +637,33 @@
           "comment": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and did not push them: they are only on the machine it worked on, for a person to review and push. The CLI wrote, in its own words: “{{ nodes.work.output.words }}”"
         },
         "position": {
-          "x": 576,
+          "x": 1440,
+          "y": 1600
+        }
+      },
+      {
+        "id": "namedPushed",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.work.output.detail }}",
+          "op": "exists"
+        },
+        "position": {
+          "x": 0,
+          "y": 1280
+        }
+      },
+      {
+        "id": "finishPushedUnnamed",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "closed",
+          "comment": "pdmux closed this issue. The coding CLI it started said the work is done and did not name its commits; pdmux found nothing left that was not pushed."
+        },
+        "position": {
+          "x": 864,
           "y": 1440
         }
       },
@@ -624,7 +676,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -634,11 +686,11 @@
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
           "status": "closed",
-          "comment": "A coding CLI that pdmux started finished this issue and pushed its commits: {{ nodes.work.output.value }}."
+          "comment": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and pushed them itself."
         },
         "position": {
-          "x": 1152,
-          "y": 1440
+          "x": 1728,
+          "y": 1600
         }
       },
       {
@@ -652,7 +704,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -774,7 +826,7 @@
         "config": {},
         "position": {
           "x": 0,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -914,173 +966,221 @@
       {
         "id": "e19",
         "from": "kept",
-        "to": "saidDone",
+        "to": "namedDone",
         "when": "true"
       },
       {
         "id": "e20",
-        "from": "kept",
-        "to": "saidUnchecked",
-        "when": "false"
-      },
-      {
-        "id": "e21",
-        "from": "kept",
-        "to": "saidUnchecked",
-        "when": "failure"
-      },
-      {
-        "id": "e22",
-        "from": "pushed",
-        "to": "saidPushed",
+        "from": "namedDone",
+        "to": "saidDone",
         "when": "true"
       },
       {
+        "id": "e21",
+        "from": "namedDone",
+        "to": "finishUnnamed",
+        "when": "false"
+      },
+      {
+        "id": "e22",
+        "from": "namedDone",
+        "to": "finishUnnamed",
+        "when": "failure"
+      },
+      {
         "id": "e23",
-        "from": "pushed",
+        "from": "kept",
         "to": "saidUnchecked",
         "when": "false"
       },
       {
         "id": "e24",
-        "from": "pushed",
+        "from": "kept",
         "to": "saidUnchecked",
         "when": "failure"
       },
       {
         "id": "e25",
+        "from": "pushed",
+        "to": "namedPushed",
+        "when": "true"
+      },
+      {
+        "id": "e26",
+        "from": "namedPushed",
+        "to": "saidPushed",
+        "when": "true"
+      },
+      {
+        "id": "e27",
+        "from": "namedPushed",
+        "to": "finishPushedUnnamed",
+        "when": "false"
+      },
+      {
+        "id": "e28",
+        "from": "namedPushed",
+        "to": "finishPushedUnnamed",
+        "when": "failure"
+      },
+      {
+        "id": "e29",
+        "from": "pushed",
+        "to": "saidUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e30",
+        "from": "pushed",
+        "to": "saidUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e31",
         "from": "saidDone",
         "to": "finishSaid",
         "when": "true"
       },
       {
-        "id": "e26",
+        "id": "e32",
         "from": "saidDone",
         "to": "finish",
         "when": "false"
       },
       {
-        "id": "e27",
+        "id": "e33",
         "from": "saidDone",
         "to": "finish",
         "when": "failure"
       },
       {
-        "id": "e28",
+        "id": "e34",
         "from": "saidPushed",
         "to": "finishPushedSaid",
         "when": "true"
       },
       {
-        "id": "e29",
+        "id": "e35",
         "from": "saidPushed",
         "to": "finishPushed",
         "when": "false"
       },
       {
-        "id": "e30",
+        "id": "e36",
         "from": "saidPushed",
         "to": "finishPushed",
         "when": "failure"
       },
       {
-        "id": "e31",
+        "id": "e37",
         "from": "saidBlocked",
         "to": "heldBlockedSaid",
         "when": "true"
       },
       {
-        "id": "e32",
+        "id": "e38",
         "from": "saidBlocked",
         "to": "heldBlocked",
         "when": "false"
       },
       {
-        "id": "e33",
+        "id": "e39",
         "from": "saidBlocked",
         "to": "heldBlocked",
         "when": "failure"
       },
       {
-        "id": "e34",
+        "id": "e40",
         "from": "saidUnchecked",
         "to": "heldUncheckedSaid",
         "when": "true"
       },
       {
-        "id": "e35",
+        "id": "e41",
         "from": "saidUnchecked",
         "to": "heldUnchecked",
         "when": "false"
       },
       {
-        "id": "e36",
+        "id": "e42",
         "from": "saidUnchecked",
         "to": "heldUnchecked",
         "when": "failure"
       },
       {
-        "id": "e37",
+        "id": "e43",
         "from": "finish",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e38",
+        "id": "e44",
+        "from": "finishUnnamed",
+        "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e45",
+        "from": "finishPushedUnnamed",
+        "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e46",
         "from": "finishSaid",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e39",
+        "id": "e47",
         "from": "finishPushed",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e40",
+        "id": "e48",
         "from": "finishPushedSaid",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e41",
+        "id": "e49",
         "from": "heldBlocked",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e42",
+        "id": "e50",
         "from": "heldBlockedSaid",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e43",
+        "id": "e51",
         "from": "heldQuestion",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e44",
+        "id": "e52",
         "from": "heldStopped",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e45",
+        "id": "e53",
         "from": "heldUnchecked",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e46",
+        "id": "e54",
         "from": "heldUncheckedSaid",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e47",
+        "id": "e55",
         "from": "cleanup",
         "to": "note",
         "when": "success"
@@ -1237,6 +1337,32 @@
         }
       },
       {
+        "id": "namedDone",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.work.output.detail }}",
+          "op": "exists"
+        },
+        "position": {
+          "x": 864,
+          "y": 1280
+        }
+      },
+      {
+        "id": "finishUnnamed",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "Done",
+          "comment": "pdmux closed this issue. The coding CLI it started said the work is done and did not name its commits. pdmux found the work committed and not pushed: it is only on the machine it worked on, for a person to review and push."
+        },
+        "position": {
+          "x": 576,
+          "y": 1440
+        }
+      },
+      {
         "id": "saidDone",
         "type": "condition",
         "config": {
@@ -1244,8 +1370,8 @@
           "op": "exists"
         },
         "position": {
-          "x": 864,
-          "y": 1280
+          "x": 1152,
+          "y": 1440
         }
       },
       {
@@ -1255,11 +1381,11 @@
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
           "status": "Done",
-          "comment": "A coding CLI that pdmux started finished this issue. Its answer, with the commits it made: {{ nodes.work.output.value }}. Nothing was pushed: the commits are only on the machine it worked on, for a person to review and push."
+          "comment": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and did not push them: they are only on the machine it worked on, for a person to review and push."
         },
         "position": {
-          "x": 864,
-          "y": 1440
+          "x": 1152,
+          "y": 1600
         }
       },
       {
@@ -1272,7 +1398,33 @@
           "comment": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and did not push them: they are only on the machine it worked on, for a person to review and push. The CLI wrote, in its own words: “{{ nodes.work.output.words }}”"
         },
         "position": {
-          "x": 576,
+          "x": 1440,
+          "y": 1600
+        }
+      },
+      {
+        "id": "namedPushed",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.work.output.detail }}",
+          "op": "exists"
+        },
+        "position": {
+          "x": 0,
+          "y": 1280
+        }
+      },
+      {
+        "id": "finishPushedUnnamed",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "Done",
+          "comment": "pdmux closed this issue. The coding CLI it started said the work is done and did not name its commits; pdmux found nothing left that was not pushed."
+        },
+        "position": {
+          "x": 864,
           "y": 1440
         }
       },
@@ -1285,7 +1437,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -1295,11 +1447,11 @@
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
           "status": "Done",
-          "comment": "A coding CLI that pdmux started finished this issue and pushed its commits: {{ nodes.work.output.value }}."
+          "comment": "pdmux closed this issue. The coding CLI it started made the commits {{ nodes.work.output.detail }} and pushed them itself."
         },
         "position": {
-          "x": 1152,
-          "y": 1440
+          "x": 1728,
+          "y": 1600
         }
       },
       {
@@ -1313,7 +1465,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1435,7 +1587,7 @@
         "config": {},
         "position": {
           "x": 0,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -1575,173 +1727,221 @@
       {
         "id": "e19",
         "from": "kept",
-        "to": "saidDone",
+        "to": "namedDone",
         "when": "true"
       },
       {
         "id": "e20",
-        "from": "kept",
-        "to": "saidUnchecked",
-        "when": "false"
-      },
-      {
-        "id": "e21",
-        "from": "kept",
-        "to": "saidUnchecked",
-        "when": "failure"
-      },
-      {
-        "id": "e22",
-        "from": "pushed",
-        "to": "saidPushed",
+        "from": "namedDone",
+        "to": "saidDone",
         "when": "true"
       },
       {
+        "id": "e21",
+        "from": "namedDone",
+        "to": "finishUnnamed",
+        "when": "false"
+      },
+      {
+        "id": "e22",
+        "from": "namedDone",
+        "to": "finishUnnamed",
+        "when": "failure"
+      },
+      {
         "id": "e23",
-        "from": "pushed",
+        "from": "kept",
         "to": "saidUnchecked",
         "when": "false"
       },
       {
         "id": "e24",
-        "from": "pushed",
+        "from": "kept",
         "to": "saidUnchecked",
         "when": "failure"
       },
       {
         "id": "e25",
+        "from": "pushed",
+        "to": "namedPushed",
+        "when": "true"
+      },
+      {
+        "id": "e26",
+        "from": "namedPushed",
+        "to": "saidPushed",
+        "when": "true"
+      },
+      {
+        "id": "e27",
+        "from": "namedPushed",
+        "to": "finishPushedUnnamed",
+        "when": "false"
+      },
+      {
+        "id": "e28",
+        "from": "namedPushed",
+        "to": "finishPushedUnnamed",
+        "when": "failure"
+      },
+      {
+        "id": "e29",
+        "from": "pushed",
+        "to": "saidUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e30",
+        "from": "pushed",
+        "to": "saidUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e31",
         "from": "saidDone",
         "to": "finishSaid",
         "when": "true"
       },
       {
-        "id": "e26",
+        "id": "e32",
         "from": "saidDone",
         "to": "finish",
         "when": "false"
       },
       {
-        "id": "e27",
+        "id": "e33",
         "from": "saidDone",
         "to": "finish",
         "when": "failure"
       },
       {
-        "id": "e28",
+        "id": "e34",
         "from": "saidPushed",
         "to": "finishPushedSaid",
         "when": "true"
       },
       {
-        "id": "e29",
+        "id": "e35",
         "from": "saidPushed",
         "to": "finishPushed",
         "when": "false"
       },
       {
-        "id": "e30",
+        "id": "e36",
         "from": "saidPushed",
         "to": "finishPushed",
         "when": "failure"
       },
       {
-        "id": "e31",
+        "id": "e37",
         "from": "saidBlocked",
         "to": "heldBlockedSaid",
         "when": "true"
       },
       {
-        "id": "e32",
+        "id": "e38",
         "from": "saidBlocked",
         "to": "heldBlocked",
         "when": "false"
       },
       {
-        "id": "e33",
+        "id": "e39",
         "from": "saidBlocked",
         "to": "heldBlocked",
         "when": "failure"
       },
       {
-        "id": "e34",
+        "id": "e40",
         "from": "saidUnchecked",
         "to": "heldUncheckedSaid",
         "when": "true"
       },
       {
-        "id": "e35",
+        "id": "e41",
         "from": "saidUnchecked",
         "to": "heldUnchecked",
         "when": "false"
       },
       {
-        "id": "e36",
+        "id": "e42",
         "from": "saidUnchecked",
         "to": "heldUnchecked",
         "when": "failure"
       },
       {
-        "id": "e37",
+        "id": "e43",
         "from": "finish",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e38",
+        "id": "e44",
+        "from": "finishUnnamed",
+        "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e45",
+        "from": "finishPushedUnnamed",
+        "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e46",
         "from": "finishSaid",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e39",
+        "id": "e47",
         "from": "finishPushed",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e40",
+        "id": "e48",
         "from": "finishPushedSaid",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e41",
+        "id": "e49",
         "from": "heldBlocked",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e42",
+        "id": "e50",
         "from": "heldBlockedSaid",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e43",
+        "id": "e51",
         "from": "heldQuestion",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e44",
+        "id": "e52",
         "from": "heldStopped",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e45",
+        "id": "e53",
         "from": "heldUnchecked",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e46",
+        "id": "e54",
         "from": "heldUncheckedSaid",
         "to": "person",
         "when": "success"
       },
       {
-        "id": "e47",
+        "id": "e55",
         "from": "cleanup",
         "to": "note",
         "when": "success"

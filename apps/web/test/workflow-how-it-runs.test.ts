@@ -115,12 +115,15 @@ describe("[TC-PDFLOW-681] the queue without a person closes only checked, commit
         expect(["pick", "launch"].map((from) => next(definition, from, "failure"))).toEqual(["heldStopped", "heldStopped"]);
         // DONE closes only when the session's repository says the run committed and left nothing uncommitted.
         expect(byId(definition, "check")?.config).toEqual({ since: "work", rules: [{ id: "work", kind: "git", test: "clean", scope: "run" }] });
-        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true")]).toEqual(["kept", "saidDone", "pushed", "saidPushed"]);
+        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true")]).toEqual(["kept", "namedDone", "pushed", "namedPushed"]);
+        // The comment names the commits only where the CLI's line held some; else it says it named none.
+        expect(["namedDone", "namedPushed"].map((from) => [next(definition, from, "true"), next(definition, from, "false"), next(definition, from, "failure")])).toEqual([["saidDone", "finishUnnamed", "finishUnnamed"], ["saidPushed", "finishPushedUnnamed", "finishPushedUnnamed"]]);
         const unchecked: Array<[string, string]> = [["check", "no-record"], ["check", "failure"], ["kept", "false"], ["kept", "failure"], ["pushed", "false"], ["pushed", "failure"]];
         expect(unchecked.map(([from, when]) => next(definition, from, when))).toEqual(unchecked.map(() => "saidUnchecked"));
         const closing = definition.nodes.filter((node) => node.type === "issue.update" && node.config.status !== undefined).map((node) => node.id);
-        expect(closing).toEqual(["finish", "finishSaid", "finishPushed", "finishPushedSaid"]);
-        expect(byId(definition, "finish")?.config.comment).toContain("{{ nodes.work.output.value }}");
+        expect(closing).toEqual(["finishUnnamed", "finish", "finishSaid", "finishPushedUnnamed", "finishPushed", "finishPushedSaid"]);
+        expect(byId(definition, "finish")?.config.comment).toContain("{{ nodes.work.output.detail }}");
+        expect(closing.map((node) => String(byId(definition, node)?.config.comment)).some((comment) => comment.includes("output.value"))).toBe(false);
         // Each other way: one comment in words of its own, the labels moved back, then the hand-over.
         for (const held of HELD) {
           const config = byId(definition, held)?.config ?? {};

@@ -357,6 +357,7 @@ export interface WorkflowEvents {
   reminded(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null, reminder: ApprovalReminder): void;
   decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void;
   /** A question of the coding CLI handed to a person while the step waits: told as an approval is (`ask-desk.ts`). */
+  /** Once per question: `held.id` is the agent's id of the ask, or names the hold when the agent gives none. */
   question?(run: WorkflowRun, step: WorkflowStep, held: { id: string; kind: string }): void;
 }
 
@@ -4485,7 +4486,11 @@ export class WorkflowEngine {
       }
       case "wait": {
         const first = step.deadlineAt === null && result.deadlineAt;
-        const due = result.wakeAt && (!step.wakeAt || step.wakeAt.getTime() <= this.now());
+        // A step's next wake is the earliest of what it waits for now. ⚠ A LATER ONE NEVER MOVES A PENDING
+        // WAKE: events re-enter a waiting step often, and a recheck each entry set again would move on
+        // with every entry and never come due, with a job queued each time. An earlier one (a judge
+        // started after a held question) takes its place and is queued; the old job finds nothing due.
+        const due = result.wakeAt && (!step.wakeAt || step.wakeAt.getTime() <= this.now() || result.wakeAt.getTime() < step.wakeAt.getTime());
         const moved = await this.repos.steps.update(
           { id: step.id, status: "running" },
           stepPatch({

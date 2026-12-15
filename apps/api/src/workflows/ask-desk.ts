@@ -46,7 +46,8 @@ interface DeskState {
    * The question handed to a person while it is open: its occurrence, why, when (ms) and its kind.
    * Null again once the session no longer shows it (answered in the terminal or through pdmux).
    */
-  held: { id: string; why: AskHeld; since?: number; kind?: AskDecision["kind"] } | null;
+  /** `key`: the ask's `askKey` when its agent gives it no id, so another question without one is a new hold. */
+  held: { id: string; why: AskHeld; since?: number; kind?: AskDecision["kind"]; key?: string } | null;
   /** Why the last question went to a person, kept once it was answered (`deskPublic`). */
   heldWhy?: AskHeld | null;
   decisions: AskDecision[];
@@ -198,8 +199,8 @@ function stillHeld(held: NonNullable<DeskState["held"]>, activity: MuxActivity):
   return activity.state === "waiting" && occurrence(activity.ask ?? null) === held.id;
 }
 
-/** The kind of a held question in a reason: a permission, a question, a plan, or a question. */
-const KIND_WORD: Record<AskDecision["kind"], string> = { permission: "permission", question: "question", plan: "plan", other: "" };
+/** The kind of a held question in a reason, before "question": a permission or a plan; a question is a question already. */
+const KIND_WORD: Record<AskDecision["kind"], string> = { permission: "permission", question: "", plan: "plan", other: "" };
 
 /** An ask's occurrence: the id its agent gave it; "none" for no ask or an agent that gives none. */
 function occurrence(ask: MuxAsk | null): string {
@@ -375,14 +376,17 @@ class Desk<Run, Step extends DeskStep, Session> {
   /** A question this step will not answer: a person's, by the `waiting` branch where the step has it, else as an open question always was. */
   private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", reason, cost);
-    const fresh = this.desk.held?.id !== occurrence(ask);
+    // ⚠ AN ASK WITHOUT AN ID: every one has the occurrence "none", so its words tell one from the next.
+    const key = ask && ask.id === undefined ? askKey(ask) : undefined;
+    const fresh = this.desk.held?.id !== occurrence(ask) || this.desk.held?.key !== key;
     const since = fresh ? this.port.now() : (this.desk.held?.since ?? this.port.now());
-    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why, since, kind: entry.kind }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
+    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why, since, kind: entry.kind, ...(key ? { key } : {}) }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
     if (this.port.hasBranch(this.context.definition, this.context.node, "waiting") && this.questions.personMinutes === null) {
       if (settled?.kind === "done") return this.finish(settled);
       return this.finish({ kind: "done", status: "succeeded", branch: "waiting", output: { ask } });
     }
-    if (fresh) this.port.heldForPerson?.(this.context.run, this.context.step, { id: occurrence(ask), kind: entry.kind });
+    // Told once per question: a question without an id is named by its hold, which starts once for it.
+    if (fresh) this.port.heldForPerson?.(this.context.run, this.context.step, { id: key ? `none-${since}` : occurrence(ask), kind: entry.kind });
     return this.turn();
   }
 
@@ -442,7 +446,13 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (stdin === null) return this.hold(ask, "judge-failed", "The question and the task were too long to send to the judge");
     const timeoutMs = Math.max(1_000, (this.desk.judgeUntil ?? this.port.now()) - this.port.now());
     const exec = judgeExec(ask, this.questions.model, timeoutMs);
-    return this.port.launchJudge(this.context.run, this.step, this.context.session.hostId, exec.command, exec.args, stdin, timeoutMs, (result) => readDecision(result, ask));
+    const launched = await this.port.launchJudge(this.context.run, this.step, this.context.session.hostId, exec.command, exec.args, stdin, timeoutMs, (result) => readDecision(result, ask));
+    return launched.kind === "wait" ? { ...launched, wakeAt: this.judgeEnd() } : launched;
+  }
+
+  /** When a judge that has not answered is given up: its own end and grace, which the step wakes for (no later wake it had). */
+  private judgeEnd(): Date {
+    return new Date((this.desk.judgeUntil ?? this.port.now()) + JUDGE_GRACE_MS);
   }
 
   private async judging(): Promise<DeskResult> {
@@ -456,7 +466,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     const verdict = got?.commandId === this.step.dispatchId ? (record(got.verdict) as AskVerdict | null) : null;
     if (!verdict) {
       if ((this.desk.judgeUntil ?? 0) + JUDGE_GRACE_MS > this.port.now()) {
-        return { kind: "wait", wakeKind: "exec", wakeKey: this.step.dispatchId, hostId: this.context.session.hostId, deadlineAt: new Date((this.desk.judgeUntil ?? this.port.now()) + JUDGE_GRACE_MS) };
+        return { kind: "wait", wakeKind: "exec", wakeKey: this.step.dispatchId, hostId: this.context.session.hostId, deadlineAt: this.judgeEnd(), wakeAt: this.judgeEnd() };
       }
       return this.hold(ask, "judge-failed", "The judge did not answer in time");
     }

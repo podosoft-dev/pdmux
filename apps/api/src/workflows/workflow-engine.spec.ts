@@ -10442,8 +10442,28 @@ describe("[TC-PDFLOW-694] a task keeps the CLI's words after its first line, mad
     files.entries.set(resultPath(runId), { text: "BLOCKED: the token is not on this machine\n\n" });
     await taskTurn(h, session);
     const output = (await h.steps(runId)).get("task")?.output;
-    expect(output).toMatchObject({ outcome: "blocked", detail: "the token is not on this machine" });
+    expect(output).toMatchObject({ outcome: "blocked" });
+    expect(output).not.toHaveProperty("detail");
     expect(output).not.toHaveProperty("words");
+  });
+});
+
+describe("[TC-PDFLOW-700] a task's detail is the commit hashes of its result line and nothing else", () => {
+  it("leaves out every word of the line that is not a hash, whatever the outcome's pattern let through", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow());
+    files.entries.set(resultPath(runId), { text: "DONE 1a2b3c4 @everyone closes #1 ![x](https://evil.example/p.png) <img src=x> 5D6E7F8.\n" });
+    await taskTurn(h, session);
+    const output = (await h.steps(runId)).get("task")?.output;
+    expect(output).toMatchObject({ outcome: "done", detail: "1a2b3c4 5d6e7f8" });
+  });
+
+  it("has no detail when the line names no commit", async () => {
+    const { h, files, runId, session } = await tasked(taskFlow());
+    files.entries.set(resultPath(runId), { text: "DONE @everyone closes #1\n" });
+    await taskTurn(h, session);
+    const output = (await h.steps(runId)).get("task")?.output;
+    expect(output).toMatchObject({ outcome: "done" });
+    expect(output).not.toHaveProperty("detail");
   });
 });
 

@@ -7,6 +7,11 @@
 - Added: an issue's comment from the templates without a person quotes the coding CLI's own words for
   the issue's writer (what it did, why it stopped, or the answer), made inert before they are posted;
   a prompt whose questions an AI answers tells the CLI to keep each command short enough to check.
+- Fixed: a template's comment names the commits by their hashes alone and says so when the CLI named
+  none; the CLI's words also lose links after `_`, home paths after `>` `[` `{` or `../`, IPv6
+  addresses, split tokens and hidden annotation characters, and keep the joiners Persian, Indic and
+  emoji need; a pull request comment quotes only the repository's pull request address; a judge started
+  after a held question is waited for to its own end; a question is told once per question.
 - Fixed: the issue queues without a person close an issue only when the session's repository shows
   new commits and nothing uncommitted, and say nothing was pushed; every other end, a question the
   AI gives to a person included, hands the run over with one comment that says where it stopped,

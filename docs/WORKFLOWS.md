@@ -698,15 +698,23 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   broken character is never stored.
 - **The CLI's words (`words`, `detail`).** With `result: "line"`, the lines after the first are the
   CLI's words for whoever reads the outcome, and the output keeps them as `words`, made fit to quote
-  in public: secrets masked as an ask's text is, a path cut to its last part (`…/calc.py`), the host's
-  names and addresses, an IP address and an e-mail address taken out (`…`), a link without its scheme,
-  no HTML, no hidden characters, `@ # [ ] < >` as look-alikes no tracker reads as a mention, a
-  reference (`closes #12`), a link or an image, one line, at most 600 characters counted in code
-  points. No words, no `words`. `detail` is the matched line after its first word and colon (the
-  commits of `DONE 1a2b3c4`). The issue templates without a person ask the CLI for one to three
+  in public: secrets masked as an ask's text is, and a long run of letters and digits that holds both
+  (a token, also one split over two lines) but a commit hash; a path from the root, the home or a
+  drive, or one that climbs (`../`), cut to its last part (`…/calc.py`) whatever stands before it; the
+  host's names and addresses, an IP address (v4 or v6) and an e-mail address taken out (`…`); a link
+  without its scheme or `www.` wherever they stand, `//` as one `/`; no HTML; of the characters nobody
+  sees only the joiners a script or an emoji needs; `@ # [ ] < >` as look-alikes no tracker reads as a
+  mention, a reference (`closes #12`), a link or an image, and `!` before a character as `！` (Jira's
+  image); one line, at most 600 characters counted in code points. Readable sentences in any language
+  pass unchanged. No words, no `words`. `detail` is the commit hashes on the line after its first word
+  (`DONE 1a2b3c4 5d6e7f8` gives `1a2b3c4 5d6e7f8`): 7 to 40 hexadecimal digits each, lower case, at most
+  ten, and nothing else; no hashes, no `detail`. A template's comment, notification or question names
+  only outputs made fit for it this way (`words`, `detail`, the issue's own key and number, and the
+  ship task's line, whose only outcome is a pull request address of the repository). The issue templates without a person ask the CLI for one to three
   sentences there for the issue's writer, in the issue's language, and their comments quote them as
   the CLI's own words, with pdmux's sentence about the state (closed or open, pushed or not, the
-  commits) around them; a condition (`exists`) keeps the general sentence when there are none.
+  commits) around them; a condition (`exists`) keeps the general sentence when there are none, and
+  another says the CLI named no commit when `detail` is absent.
 - **Lines pdmux adds.** A task whose questions an AI answers, and an `agent.prompt` that such an
   `agent.wait` follows, is sent the person's text and then, after a blank line, pdmux's own: keep
   each command within 10 lines of at most 70 characters (what a question shows whole at 80 × 24,
@@ -844,7 +852,8 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   of the command: its rule, its title and the first lines are above the screen, and the CLI says
   `↑ N more lines` below the rows (measured with Claude Code 2.1.347). Nothing the AI allows is
   pressed on it. pdmux refuses it instead, with its own words and no judge (`by` is `pdmux`, no
-  cost): "pdmux can check a command only when its question shows all of it. Keep each command
+  cost); the refusal is pressed on what the screen shows, so where another command with the same
+  visible end stands there, that one is refused, never allowed: "pdmux can check a command only when its question shows all of it. Keep each command
   within 10 lines of at most 70 characters; write a longer script into a file inside the working
   folder first, then run it, one command at a time." That size fits a terminal of 80 × 24. The agent
   presses that refusal only when every screen line above the dialog's bottom fence is a line of the

@@ -305,13 +305,30 @@ export type TaskReading =
 	| { kind: 'outcome'; outcome: string; value: string; text?: string; words?: string }
 	| { kind: 'none'; reason: TaskNoResult; value?: string; text?: string; words?: string };
 
+/** The most commit hashes `taskDetail` keeps. */
+export const TASK_DETAIL_COMMITS = 10;
+
+/** A commit hash as a result line names one: 7 to 40 hexadecimal digits. */
+const COMMIT_HASH = /^[0-9a-f]{7,40}$/;
+
 /**
- * The first line after its first word and the colon after it: the commits of `DONE 1a2b3c4
- * 5d6e7f8`, the reason of `BLOCKED: …`. Empty when the line is its word alone. A later step reads
- * it as `detail`, so a comment can name the commits without the word the CLI wrote for pdmux.
+ * The commit hashes on the result line after its first word (`DONE 1a2b3c4 5d6e7f8` gives
+ * `1a2b3c4 5d6e7f8`), lower case, each once, at most `TASK_DETAIL_COMMITS`; empty when it names
+ * none. A later step reads it as `detail`, so a public comment can name the commits.
+ *
+ * ⚠ NOTHING BUT HASHES: the CLI wrote this line after reading a stranger's issue, and a comment
+ * quotes `detail` as it is. A word that is not a hash (a mention, `closes #1`, a link, a tag) is
+ * left out, never cleaned and kept.
  */
 export function taskDetail(value: string): string {
-	return value.replace(/^[^\s:]+:?\s*/u, '');
+	const hashes: string[] = [];
+	for (const word of value.split(/[\s,;]+/u).slice(1)) {
+		const hash = word.replace(/^[(]+|[).:]+$/gu, '').toLowerCase();
+		if (!COMMIT_HASH.test(hash) || hashes.includes(hash)) continue;
+		hashes.push(hash);
+		if (hashes.length === TASK_DETAIL_COMMITS) break;
+	}
+	return hashes.join(' ');
 }
 
 function fieldValue(value: unknown, path: string): unknown {

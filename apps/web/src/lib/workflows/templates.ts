@@ -307,6 +307,8 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
   // Each comment after the CLI's answer quotes its words when it wrote some.
   const saidDone = saidOrNot("saidDone", "work", "finishSaid", "finish");
   const saidPushed = saidOrNot("saidPushed", "work", "finishPushedSaid", "finishPushed");
+  // The commits a comment names are the hashes of the CLI's line (`detail`); where it named none, a comment says so.
+  const named = (id: string): WorkflowNode => node(id, "condition", { left: "{{ nodes.work.output.detail }}", op: "exists" });
   const saidBlocked = saidOrNot("saidBlocked", "work", "heldBlockedSaid", "heldBlocked");
   const saidUnchecked = saidOrNot("saidUnchecked", "work", "heldUncheckedSaid", "heldUnchecked");
   const nodes = [
@@ -328,9 +330,13 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     node("kept", "condition", { left: reason, op: "matches", right: "^run-(unpushed|no-upstream)$" }),
     // Passed: committed and pushed, by the CLI itself; a run that changed nothing passes too, with no file.
     node("pushed", "condition", { left: "{{ nodes.check.output.verdicts.0.count }}", op: "gt", right: "0" }),
+    named("namedDone"),
+    node("finishUnnamed", "issue.update", { ...done, comment: words.doneAloneUnnamed }),
     saidDone.node,
     node("finish", "issue.update", { ...done, comment: words.doneAloneComment }),
     node("finishSaid", "issue.update", { ...done, comment: words.doneAloneSaid }),
+    named("namedPushed"),
+    node("finishPushedUnnamed", "issue.update", { ...done, comment: words.donePushedUnnamed }),
     saidPushed.node,
     node("finishPushed", "issue.update", { ...done, comment: words.donePushedComment }),
     node("finishPushedSaid", "issue.update", { ...done, comment: words.donePushedSaid }),
@@ -366,10 +372,16 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ["check", "kept", "fail"],
     ["check", "saidUnchecked", "no-record"],
     ["check", "saidUnchecked", "failure"],
-    ["kept", "saidDone", "true"],
+    ["kept", "namedDone", "true"],
+    ["namedDone", "saidDone", "true"],
+    ["namedDone", "finishUnnamed", "false"],
+    ["namedDone", "finishUnnamed", "failure"],
     ["kept", "saidUnchecked", "false"],
     ["kept", "saidUnchecked", "failure"],
-    ["pushed", "saidPushed", "true"],
+    ["pushed", "namedPushed", "true"],
+    ["namedPushed", "saidPushed", "true"],
+    ["namedPushed", "finishPushedUnnamed", "false"],
+    ["namedPushed", "finishPushedUnnamed", "failure"],
     ["pushed", "saidUnchecked", "false"],
     ["pushed", "saidUnchecked", "failure"],
     ...saidDone.links,
@@ -377,6 +389,8 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ...saidBlocked.links,
     ...saidUnchecked.links,
     ["finish", "release", "success"],
+    ["finishUnnamed", "release", "success"],
+    ["finishPushedUnnamed", "release", "success"],
     ["finishSaid", "release", "success"],
     ["finishPushed", "release", "success"],
     ["finishPushedSaid", "release", "success"],
@@ -412,6 +426,14 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
  * - In a dry run the save answers with the folder it would have used, so the task's prompt
  *   reads the same as in a real run (§5.6).
  */
+/**
+ * The ship task's outcome: the address of a pull request of `repo` and nothing else on the line, so
+ * the comment that quotes it (`nodes.ship.output.value`) links only there and says nothing more.
+ */
+export function pullRequestPattern(repo: string): string {
+  return `^https://github\\.com/${repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/pull/[0-9]+$`;
+}
+
 function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
   const words = copy.issueEndToEnd;
   const connection = connectionOf(questions, answers);
@@ -459,7 +481,7 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
             timeLimitMinutes: 60,
           }),
         ]),
-    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+", ...labelsIn(locale, words.outcomePushed) }], ...answered }),
+    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: pullRequestPattern(repo), ...labelsIn(locale, words.outcomePushed) }], ...answered }),
     ...(alone ? [node("saidShipped", "condition", { left: said("work"), op: "exists" })] : []),
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
     ...(alone ? [node("updateSaid", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneSaid })] : []),
