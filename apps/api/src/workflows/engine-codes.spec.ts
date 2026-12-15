@@ -93,7 +93,6 @@ const NO_SENTENCE: readonly string[] = [
   "STEP_CONFLICT",
   "STEP_ERROR",
   "STEP_FAILED",
-  "TEXT_TOO_LONG",
   "TIER_INSUFFICIENT",
   "UNKNOWN_NODE_TYPE",
   "WAIT_TIMEOUT",
@@ -104,16 +103,32 @@ const NO_SENTENCE: readonly string[] = [
  * The read cannot see these, so the test does not ask whether the engine still writes them; it asks only that
  * none has gained a sentence (then remove it here).
  */
-const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "AUTOMATION_PAUSED"];
+// `TEXT_TOO_LONG` is the engine's, returned by `@pdmux/core`'s `dispatchTextProblem` (a trace says it too).
+const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "AUTOMATION_PAUSED", "TEXT_TOO_LONG"];
+
+/**
+ * Not a step's or a run's code: a trace's note (`workflows.service.ts`), never written onto a run, that the read takes for one
+ * (`code: "…"`). The trace panel says it (`workflows.trace.noteText`); the test asks that it does, in both languages.
+ */
+const TRACE_NOTES: readonly string[] = ["TRIGGER_WITHHELD"];
+
+/** The trace notes the catalogue says in words, in both languages. */
+function traceNotesSaid(): Set<string> {
+  const [en, ko] = ["en", "ko"].map((language) => (JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as {
+    workflows: { trace: { noteText: Record<string, string> } };
+  }).workflows.trace.noteText);
+  return new Set(Object.keys(en!).filter((code) => Object.hasOwn(ko!, code)));
+}
 
 describe("[TC-PDFLOW-463] every code the engine writes has a sentence, or is a known debt that only shrinks", () => {
   it("a code with no sentence is in the list, and a listed code has none and is still written", () => {
     const written = engineCodes();
     const said = sentenced();
-    const missing = [...written].filter((code) => !said.has(code)).sort();
+    const missing = [...written].filter((code) => !said.has(code) && !TRACE_NOTES.includes(code)).sort();
     const debts = new Set(NO_SENTENCE);
     expect(missing.filter((code) => !debts.has(code)), "written by the engine, no sentence in en and ko, not in the list").toEqual([]);
     expect([...NO_SENTENCE, ...FOUND_BY_REVIEW].filter((code) => said.has(code)), "listed, but a sentence exists now: remove it from the list").toEqual([]);
     expect(NO_SENTENCE.filter((code) => !written.has(code)), "listed, but the engine no longer writes it: remove it from the list").toEqual([]);
+    expect(TRACE_NOTES.filter((code) => !traceNotesSaid().has(code) || !written.has(code)), "a trace note the panel does not say, or no longer read: fix the list").toEqual([]);
   });
 });

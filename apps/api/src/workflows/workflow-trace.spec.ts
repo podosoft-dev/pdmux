@@ -130,6 +130,7 @@ async function fixture(): Promise<Fixture> {
     dispatch: outbound("dispatch"),
     hosts: outbound("hosts"),
     exec: outbound("exec"),
+    patterns: outbound("patterns"),
     checks: outbound("checks"),
     settings: outbound("settings"),
     authority: outbound("authority"),

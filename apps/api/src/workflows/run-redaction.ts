@@ -1,5 +1,5 @@
 import type { KeyBackedSession } from "../auth/key-surface";
-import type { ApprovalView, RunDetail, StepView } from "./workflows.service";
+import type { ApprovalView, StepView } from "./workflows.service";
 
 /**
  * What a read-tier key gets of a workflow run: its status and nothing that came from a host
