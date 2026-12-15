@@ -97,6 +97,8 @@ export interface WorkflowStepView {
   started: boolean;
   /** Carried over, not run, from the run this one continues: that run's id. */
   carriedFromRunId?: string | null;
+  /** What the step fell back on because its host's hooks were behind as it began; absent or null when nothing. */
+  hookNote?: (import("@pdmux/core").StepHookNote & { hostId: string }) | null;
   /** A step of the clean-up that ran after the run ended. */
   cleanup?: boolean;
   /** The pass of its repeat group the step ran in, from 1; 0 or absent for a step of the run itself. */

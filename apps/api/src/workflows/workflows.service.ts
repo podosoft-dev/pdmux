@@ -157,6 +157,8 @@ export interface StepView {
   cleanup: boolean;
   /** The pass of its repeat group this step ran in, from 1; 0 for a step of the run itself. */
   pass: number;
+  /** What the step fell back on because its host's hooks were behind; null when there was nothing to say. */
+  hookNote?: WorkflowStep["hookNote"];
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -338,6 +340,7 @@ function stepView(step: WorkflowStep): StepView {
     decision: step.decision,
     started: stepHasStarted(step),
     carriedFromRunId: step.carriedFromRunId ?? null,
+    hookNote: step.hookNote ?? null,
     cleanup: step.cleanup === true,
     pass: step.pass ?? 0,
     createdAt: step.createdAt.toISOString(),

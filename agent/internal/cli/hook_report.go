@@ -19,8 +19,9 @@ var hookProviders = []string{"claude", "codex", "opencode"}
 // uses. It only reads: the agent never writes hooks by itself, and a person
 // runs `pdmux-agent hooks install` on the host.
 //
-// Only the state, the event counts and a version string leave the host. The
-// settings files are read here and never sent.
+// Only the state, the event counts, a version string and, for a partial
+// install, the names of the missing events (from the agent's own list) leave
+// the host. The settings files are read here and never sent.
 //
 // ⚠ IT LOOKS AT THE ACCOUNT'S OWN SETTINGS, from the service's environment.
 // `hooks status` run in a shell honours that shell's CLAUDE_CONFIG_DIR,
@@ -106,7 +107,7 @@ func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) 
 			if reading.state == HookInstalled || reading.state == HookPartial {
 				reading.state = HookUnknown
 			}
-			reading.found, reading.expected = 0, 0
+			reading.found, reading.expected, reading.missing = 0, 0, nil
 		}
 		program := protocol.NewHookProgram()
 		program.ID = file.provider
@@ -114,6 +115,9 @@ func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) 
 		if reading.expected > 0 {
 			found, expected := reading.found, reading.expected
 			program.Found, program.Expected = &found, &expected
+		}
+		if reading.state == HookPartial && len(reading.missing) > 0 {
+			program.Missing = append([]string(nil), reading.missing...)
 		}
 		if version != "" {
 			program.Version = &version

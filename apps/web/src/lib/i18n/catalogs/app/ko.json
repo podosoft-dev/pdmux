@@ -2722,6 +2722,33 @@
       "activeCount": "{count}개 진행 중"
     },
     "runView": {
+      "hookNote": {
+        "partial": "이 호스트의 {program} 훅은 {expected}개 가운데 {found}개만 있습니다.",
+        "absent": "이 호스트의 {program}에는 pdmux 훅이 없습니다.",
+        "missing": "다음을 알리는 훅이 빠져 있습니다: {events}.",
+        "events": {
+          "start": "세션 시작",
+          "prompt": "보낸 프롬프트",
+          "tool": "도구 호출",
+          "toolFailed": "실패한 도구 호출",
+          "permission": "권한 질문",
+          "notice": "입력 대기 알림",
+          "end": "차례 끝",
+          "endFailed": "실패로 끝난 차례",
+          "interrupt": "중단",
+          "sessionEnd": "세션 끝"
+        },
+        "fallbacks": {
+          "screen": "이 단계는 {program}의 상태를 화면만 보고 판단합니다.",
+          "boxBack": "거절한 계획은 입력 칸이 돌아오고 약 {seconds}초 뒤에 끝납니다.",
+          "idleNotice": "서비스 오류로 실패한 차례는 약 {seconds}초 뒤 {program}의 입력 대기 알림에서 끝나고, 정상으로 끝난 것으로 봅니다.",
+          "quietScreen": "서비스 오류로 실패한 차례는 화면이 {seconds}초 동안 그대로이면 끝납니다.",
+          "noRecord": "세션 확인은 읽을 기록이 없어 알 수 없다고만 답합니다.",
+          "failedCallUnknown": "실패한 도구 호출은 결과를 모르는 호출로 읽힙니다."
+        },
+        "run": "호스트에서 실행하세요:",
+        "host": "호스트 보기"
+      },
       "codes": {
         "ISSUE_READ_TIMEOUT": "이슈 추적기가 제때 답하지 않았습니다. 바꾼 것은 없고, 이 단계는 다시 시도할 수 있습니다.",
         "ISSUE_STEP_TIME_UP": "이 단계의 시간이 다해 이슈 추적기에 다음 요청을 보내지 않았습니다.",

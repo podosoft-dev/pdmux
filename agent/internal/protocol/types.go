@@ -470,12 +470,15 @@ type HookState struct {
 // OPEN STRING (installed, partial, absent, unknown): a state a newer agent adds
 // must reach an older server as data. Found and Expected count hook events and
 // are nil where there is nothing to count; Version is null when no CLI answered.
+// Missing names, for partial only, the events of the agent's own list the
+// settings file lacks; never text from the file.
 type HookProgram struct {
-	ID       string  `json:"id"`
-	State    string  `json:"state"`
-	Found    *int    `json:"found,omitempty"`
-	Expected *int    `json:"expected,omitempty"`
-	Version  *string `json:"version"`
+	ID       string   `json:"id"`
+	State    string   `json:"state"`
+	Found    *int     `json:"found,omitempty"`
+	Expected *int     `json:"expected,omitempty"`
+	Missing  []string `json:"missing,omitempty"`
+	Version  *string  `json:"version"`
 }
 
 // ---------------------------------------------------------------------------

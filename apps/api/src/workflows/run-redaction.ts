@@ -7,7 +7,8 @@ import type { ApprovalView, StepView } from "./workflows.service";
  *
  * Kept: the run's state, ending and sentence; the run's definition and its recorded changes
  * (who edited a run, and how: written by people, not by a host); each step's kind, title,
- * state, times, branch taken, failure code and sentence. Left out: each step's output
+ * state, times, branch taken, failure code and sentence. Left out: each step's output and its
+ * hook note (what it fell back on, read from the host),
  * (captured screen lines, command output, the trigger's content, an approval's rendered
  * text) and the run's inputs. A step's output is where a host's text lands, so the whole
  * output goes, not a field of it.
@@ -28,7 +29,7 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
 }
 
 function stepForReadKey(step: StepView): StepView {
-  return { ...step, output: null };
+  return { ...step, output: null, hookNote: null };
 }
 
 /**

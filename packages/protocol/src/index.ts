@@ -400,13 +400,20 @@ export type AiPrograms = z.infer<typeof aiProgramsSchema>;
  * `found` and `expected` count hook events: how many of the events the agent would
  * write for the CLI's version are in the settings file. They are set for `installed`,
  * `partial` and `absent` of a CLI that has events, and left out otherwise. Only these
- * numbers, the state and a version string leave the host; the settings file does not.
+ * numbers, the state, a version string and, for `partial`, the names of the missing events
+ * leave the host; the settings file does not.
  */
 export const hookProgramSchema = z.object({
 	id: z.string().min(1).max(32),
 	state: z.string().min(1).max(16),
 	found: z.number().int().min(0).max(64).optional(),
 	expected: z.number().int().min(0).max(64).optional(),
+	/**
+	 * For `partial`, the events the agent writes for the CLI's version that the settings file
+	 * lacks, in the agent's order. Names from the agent's own list only, never text from the
+	 * file. Left out otherwise; a reader given none has the counts and no names.
+	 */
+	missing: z.array(z.string().min(1).max(64)).max(64).optional(),
 	/** What `--version` printed, reduced to the version; null when no CLI answered. */
 	version: z.string().min(1).max(64).nullable().default(null),
 });

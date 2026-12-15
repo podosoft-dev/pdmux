@@ -32,6 +32,19 @@ export interface HookReading {
 	version: string | null;
 	/** Whether the CLI is on the host: it reported a version, or the host's installed list names it. */
 	cliFound: boolean;
+	/** For `partial`, the events the agent named missing; null when it named none. */
+	missing: string[] | null;
+}
+
+/** Event names as the agent sent them: strings, once each, bounded as the contract bounds them. */
+function eventNames(value: unknown): string[] | null {
+	if (!Array.isArray(value)) return null;
+	const names: string[] = [];
+	for (const name of value) {
+		if (names.length >= 64) break;
+		if (typeof name === 'string' && name.length > 0 && name.length <= 64 && !names.includes(name)) names.push(name);
+	}
+	return names;
 }
 
 function count(value: unknown): number | null {
@@ -60,6 +73,7 @@ export function hookReadings(hookState: unknown, installedIds: readonly string[]
 			expected: count(entry.expected),
 			version,
 			cliFound: version !== null || (installedIds?.includes(entry.id) ?? false),
+			missing: eventNames(entry.missing),
 		});
 	}
 	return readings;

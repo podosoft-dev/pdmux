@@ -301,7 +301,8 @@ events, `absent`, or `unknown` when it cannot tell) and the CLI's version in its
 (`hookState`, `CONTRACTS.md`). It reads the settings with the code `hooks status` uses, at start,
 when a settings file's modification time or size changes (polled every 30 seconds) and every 15
 minutes (a CLI updated in place changes which events it knows); it never writes a hook, and only
-the state, event counts and version string leave the host. It looks at the account's own settings
+the state, event counts, version string and, for a partial install, the names of the missing events
+(from the agent's own list) leave the host. It looks at the account's own settings
 from the service's environment, so a person who keeps them under `CLAUDE_CONFIG_DIR`,
 `CODEX_HOME` or `XDG_CONFIG_HOME` in a shell is reported `absent` until the service has the same
 variables. The host screen shows a Hooks block per program with the command to run on the host;
@@ -309,6 +310,28 @@ the hosts table and the home list show one chip for a connected host that is `pa
 for a CLI that is on it, and nothing for `installed`, `unknown` or a host that never connected.
 MCP `host_detail` carries the same under `hooks` (`reported: false` is an agent that never said).
 An older agent sends nothing and the dashboard says unknown.
+
+A workflow step that rests on those hooks (`agent.start`, `agent.prompt`, `agent.answer`,
+`agent.task`, `agent.wait`, `session.check`) records, as it begins on a host whose state for the
+step's program is `partial` or `absent`, a hook note: the state, `n of m`, the missing events and
+what the step falls back on, with about how long it takes. The table is `hookFallbacks` in
+`packages/core/src/hook-fallback.ts`:
+
+| Missing | Step | Falls back on | About |
+|---|---|---|---|
+| every event (`absent`) | turn steps | the profile's screen rules alone | no added wait |
+| `Interrupt` | turn steps | a declined plan ends once the input box is back | 3 s |
+| `StopFailure` | turn steps | a turn that fails on an API error ends at the idle notice, read as a normal end | 60 s |
+| `StopFailure` and `Notification` | turn steps | that turn ends on an unchanged screen | 90 s |
+| `UserPromptSubmit`, `PreToolUse` or `PostToolUse` | `session.check` | none: it can only answer `no-record` | — |
+| `PostToolUseFailure` | `session.check` | a failed tool call reads as one whose outcome is unknown | — |
+
+For `partial` the agent names the missing events (`missing` in the host's hook state): names from
+the list it writes for the CLI's version, never text from the settings file. A state without them
+gives the counts and no fallbacks. `unknown`, a host that never reported, and a program pdmux has no hooks for
+record nothing. The note changes nothing about the step: its result, branch and timing are the
+same with or without it. The run page shows it as one quiet line under the step, with
+`pdmux-agent hooks install` and a link to the host's page.
 
 Without those two events:
 

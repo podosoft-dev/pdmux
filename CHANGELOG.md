@@ -8,6 +8,7 @@
   changed and not committed in one repository on two hosts (address, hosts, shared branch, files);
   agents now send a repository's address without any credential.
 - New: the workflow list counts runs over 1, 7 or 30 days and shows their median duration; a run's detail sums what its judge steps cost.
+- New: a workflow step that waits on an AI CLI's turn says, in one quiet line on the run page, when its host's hooks were partial or absent: which events, what it falls back on and about how long, with the command to run on the host. The step itself runs as before.
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved

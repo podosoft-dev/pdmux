@@ -21,6 +21,7 @@
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import { outputRows } from "../step-output";
+  import { hookNoteView } from "../hook-note";
   import { stepIntervention } from "#lib/human-input.js";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
@@ -43,6 +44,7 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
+  const hookNote = $derived(hookNoteView(step?.hookNote, copy.runView.hookNote));
   const granted = $derived(grantedOf(step?.output ?? null));
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
   const claimed = $derived(step ? claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage) : []);
@@ -131,6 +133,14 @@
         <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
           {#if refused}{@render withFolder(refused)}{:else}{failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
         </p>
+      {/if}
+      {#if hookNote}
+        <!-- Quiet on purpose: the step ran as it would have; this says why it may have taken longer. -->
+        <div class="text-muted-foreground grid min-w-0 gap-1 text-xs" data-testid="workflow-step-hook-note">
+          <p class="break-words">{hookNote.text}</p>
+          <p class="wrap-anywhere">{copy.runView.hookNote.run} <code class="font-mono select-all" data-testid="workflow-step-hook-command">{hookNote.command}</code>
+            <a class="ms-1 underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center" href={hookNote.hostHref} data-testid="workflow-step-hook-host">{copy.runView.hookNote.host}</a></p>
+        </div>
       {/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
       {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}

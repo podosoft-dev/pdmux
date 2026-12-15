@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -330,6 +331,42 @@ func TestHookReportUsesTheInstalledProgramsLook(t *testing.T) {
 			if blind.State != HookUnknown {
 				t.Fatalf("claude with no version in the look: %+v", blind)
 			}
+		}
+	})
+}
+
+func TestHookReportMissingEvents(t *testing.T) {
+	t.Run("[TC-PDAGENT-358] partial names the events it lacks from the agent's own list; other states name none", func(t *testing.T) {
+		versions := map[string]string{"claude": "2.1.346"}
+		reporter, home := reporterIn(t, versions)
+		if absent := programOf(t, look(t, reporter, versions), "claude"); absent.Missing != nil {
+			t.Errorf("absent names events: %v", absent.Missing)
+		}
+		install(t, home, "2.1.346", "claude")
+		if installed := programOf(t, look(t, reporter, versions), "claude"); installed.State != HookInstalled || installed.Missing != nil {
+			t.Errorf("installed: %s %v", installed.State, installed.Missing)
+		}
+		// Two events renamed in the file: the names that come back are the agent's, never the file's.
+		path := filepath.Join(home, ".claude", "settings.json")
+		data, _ := os.ReadFile(path)
+		mangled := strings.NewReplacer(`"StopFailure"`, `"StopFailure secret=1"`, `"Interrupt"`, `"Interrupt\u00e9"`).Replace(string(data))
+		if mangled == string(data) {
+			t.Fatal("the fixture has neither event to rename")
+		}
+		if err := os.WriteFile(path, []byte(mangled), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		partial := programOf(t, look(t, reporter, versions), "claude")
+		if partial.State != HookPartial || strings.Join(partial.Missing, ",") != "StopFailure,Interrupt" {
+			t.Errorf("partial: %s %v, want StopFailure,Interrupt", partial.State, partial.Missing)
+		}
+		wire, _ := json.Marshal(partial)
+		if !strings.Contains(string(wire), `"missing":["StopFailure","Interrupt"]`) || strings.Contains(string(wire), "secret") {
+			t.Errorf("on the wire: %s", wire)
+		}
+		// No CLI version: the count is unknown, and so are the names.
+		if unknown := programOf(t, look(t, reporter, map[string]string{}), "claude"); unknown.State != HookUnknown || unknown.Missing != nil {
+			t.Errorf("no version: %s %v", unknown.State, unknown.Missing)
 		}
 	})
 }

@@ -319,7 +319,10 @@ type hookReading struct {
 	// found and expected count events; expected is 0 where there is nothing to
 	// count (opencode installs one plugin file, an unreadable file has no answer).
 	found, expected int
-	text            string
+	// missing are the events of file.events the settings file lacks, set for
+	// partial: names from the agent's own list, never text from the file.
+	missing []string
+	text    string
 }
 
 // maxSettingsBytes caps what is read of one settings file. A real one is a few
@@ -392,10 +395,12 @@ func readHooks(file hookFile, executable string) hookReading {
 		return hookReading{state: HookUnknown, text: "unreadable (" + err.Error() + ")"}
 	}
 	found := 0
+	var missing []string
 	hooks, _ := parseObject(settings.get("hooks"))
 	for _, event := range file.events {
 		if hooks == nil {
-			break
+			missing = append(missing, event)
+			continue
 		}
 		var groups []struct {
 			Hooks []struct {
@@ -403,6 +408,7 @@ func readHooks(file hookFile, executable string) hookReading {
 			} `json:"hooks"`
 		}
 		_ = json.Unmarshal(hooks.get(event), &groups)
+		had := found
 	scan:
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
@@ -412,6 +418,9 @@ func readHooks(file hookFile, executable string) hookReading {
 				}
 			}
 		}
+		if found == had {
+			missing = append(missing, event)
+		}
 	}
 	reading := hookReading{found: found, expected: len(file.events)}
 	switch {
@@ -419,6 +428,7 @@ func readHooks(file hookFile, executable string) hookReading {
 		reading.state, reading.text = HookAbsent, "not installed"
 	case found < len(file.events):
 		reading.state, reading.text = HookPartial, fmt.Sprintf("partial (%d of %d events)", found, len(file.events))
+		reading.missing = missing
 	case file.provider == "codex":
 		reading.state, reading.text = HookInstalled, "installed (trust it with /hooks in Codex)"
 	default:

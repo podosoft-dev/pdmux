@@ -2722,6 +2722,33 @@
       "activeCount": "{count} in progress"
     },
     "runView": {
+      "hookNote": {
+        "partial": "{program} on this host has {found} of {expected} hooks.",
+        "absent": "{program} on this host has no pdmux hooks.",
+        "missing": "Missing: the hooks that report {events}.",
+        "events": {
+          "start": "session starts",
+          "prompt": "prompts sent",
+          "tool": "tool calls",
+          "toolFailed": "failed tool calls",
+          "permission": "permission questions",
+          "notice": "idle notices",
+          "end": "turn ends",
+          "endFailed": "failed turns",
+          "interrupt": "interruptions",
+          "sessionEnd": "session ends"
+        },
+        "fallbacks": {
+          "screen": "This step reads {program}'s state from the screen alone.",
+          "boxBack": "A declined plan ends about {seconds} s after the input box returns.",
+          "idleNotice": "A turn that fails on a service error ends at {program}'s idle notice, about {seconds} s later, and reads as a normal end.",
+          "quietScreen": "A turn that fails on a service error ends after {seconds} s of an unchanged screen.",
+          "noRecord": "A session check has no record to read and can only answer that it cannot tell.",
+          "failedCallUnknown": "A failed tool call reads as one whose outcome is unknown."
+        },
+        "run": "Run this on the host:",
+        "host": "Open the host"
+      },
       "codes": {
         "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",
         "ISSUE_STEP_TIME_UP": "The step ran out of time before the next call to the tracker. Nothing more was sent.",

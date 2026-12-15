@@ -53,3 +53,15 @@ describe('[TC-PDPROTO-028] the hook state is one optional field of the heartbeat
 		expect(parsed.ts).toBe(1);
 	});
 });
+
+describe('[TC-PDPROTO-057] a partial install names its missing events, bounded; a program without them still parses', () => {
+	it('[TC-PDPROTO-057] takes up to 64 names of 1 to 64 characters, and a program without the field', () => {
+		expect(hookProgramSchema.parse({ id: 'claude', state: 'partial', found: 9, expected: 11, missing: ['StopFailure', 'Interrupt'] }).missing).toEqual(['StopFailure', 'Interrupt']);
+		expect(hookProgramSchema.parse({ id: 'claude', state: 'partial', found: 9, expected: 11 })).not.toHaveProperty('missing');
+		expect(hookProgramSchema.safeParse({ id: 'c', state: 'partial', missing: Array(64).fill('x'.repeat(64)) }).success).toBe(true);
+		expect(hookProgramSchema.safeParse({ id: 'c', state: 'partial', missing: Array(65).fill('Stop') }).success).toBe(false);
+		expect(hookProgramSchema.safeParse({ id: 'c', state: 'partial', missing: ['x'.repeat(65)] }).success).toBe(false);
+		expect(hookProgramSchema.safeParse({ id: 'c', state: 'partial', missing: [''] }).success).toBe(false);
+		expect(hookProgramSchema.safeParse({ id: 'c', state: 'partial', missing: [7] }).success).toBe(false);
+	});
+});

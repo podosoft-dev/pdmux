@@ -1,4 +1,5 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+import type { StepHookNote } from "@pdmux/core";
 import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 
 /**
@@ -400,6 +401,14 @@ export class WorkflowStep {
   /** A step of the clean-up, which runs after the run has ended, not of the run's main graph. */
   @Column({ type: "boolean", default: false })
   cleanup!: boolean;
+
+  /**
+   * What the step fell back on because its host's AI CLI lacked some of pdmux's hooks, taken as
+   * it began (`stepHookNote`, docs/AUTOMATION.md section 2.2), with the host it looked at. Null
+   * for every other step. Apart from `output`, which is the step's result: nothing here changes it.
+   */
+  @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
+  hookNote!: (StepHookNote & { hostId: string }) | null;
 
   /**
    * The pass of its repeat group this step ran in, from 1; 0 for a step of the run itself. A

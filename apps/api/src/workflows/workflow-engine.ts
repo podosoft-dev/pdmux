@@ -93,6 +93,8 @@ import {
   stepFailureMessage,
   cleanupEntryOutput,
   triggerOutput,
+  hookStepKind,
+  stepHookNote,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
@@ -2176,6 +2178,7 @@ export class WorkflowEngine {
       await this.unclaim(claimed);
       return;
     }
+    if (step.startedAt === null) await this.noteHooks(run, definition, node, claimed);
     let result: StepResult;
     try {
       if (!tierAtLeast(tier, requiredTier(node))) {
@@ -2367,6 +2370,27 @@ export class WorkflowEngine {
     const output = pick?.status === "succeeded" ? pick.output : null;
     if (!output || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || typeof output.leaseId !== "string") return null;
     return { hostId: output.hostId, backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey, leaseId: output.leaseId };
+  }
+
+  /**
+   * Records, as a step that rests on the AI CLI's hooks begins, what it falls back on when its
+   * host reported those hooks partial or absent (`stepHookNote`, docs/AUTOMATION.md section 2.2).
+   * ⚠ ONLY A RECORD: the step then runs, branches and times out exactly as without it. A read or
+   * write that fails leaves no note and nothing else; the step itself does not wait on it.
+   */
+  private async noteHooks(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<void> {
+    if (!hookStepKind(node.type)) return;
+    try {
+      const session = await this.held(run, definition, node);
+      if (!session) return;
+      const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+      const found = (view.sessions ?? []).find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+      const started = node.type === "agent.start" && typeof node.config.program === "string" ? node.config.program : null;
+      const note = stepHookNote(node.type, started ?? found?.activity?.profile ?? null, view.hookState);
+      if (note) await this.repos.steps.update({ id: step.id }, stepPatch({ hookNote: { ...note, hostId: session.hostId } }));
+    } catch {
+      // Only the note is lost; the step's own reads report their failures.
+    }
   }
 
   private async pick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {

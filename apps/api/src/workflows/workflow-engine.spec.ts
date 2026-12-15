@@ -91,6 +91,8 @@ interface FakeHost {
   agentVersion?: string;
   /** What the agent can do; every fake host reads files and takes file transfers unless a test says otherwise. */
   capabilities?: string[];
+  /** The hook state its agent reported; none unless a test says so. */
+  hookState?: unknown;
 }
 
 interface Job {
@@ -326,6 +328,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
     agentVersion: host.agentVersion ?? "0.1.47",
     capabilities: host.capabilities ?? ["files", "files-transfer-v1"],
     resource: { cpuPct: 5, memPct: host.memPct ?? 20, load1: host.load1 ?? 0.1 },
+    ...(host.hookState !== undefined ? { hookState: host.hookState } : {}),
     sessions: host.sessions.map((session) => ({
       name: session.name,
       backend: "tmux",
@@ -10246,5 +10249,46 @@ describe("[TC-PDFLOW-623] a run's detail sums its judge steps' cost, every pass,
   it("is withheld from a read-tier key with the step outputs", async () => {
     const detail = { inputs: {}, steps: [], judgeCostUsd: 0.3 };
     expect(runForReadKey(detail).judgeCostUsd).toBeNull();
+  });
+});
+describe("[TC-PDFLOW-626] a step on a host whose hooks are behind records a note and runs exactly as without it", () => {
+  const behind = { checkedAt: 1, programs: [{ id: "claude", state: "partial", found: 9, expected: 11, version: "2.1.346", missing: ["StopFailure", "Interrupt"] }] };
+  /** The run of `waitFlow` to its end on a host that reported `hookState`; every step as recorded. */
+  const ran = async (hookState?: unknown): Promise<{ hostId: string; steps: Map<string, WorkflowStep> }> => {
+    const h = await harness();
+    const host = h.hosts[0] as FakeHost;
+    if (hookState !== undefined) host.hookState = hookState;
+    const { runId, session } = await prompted(h, waitFlow());
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    return { hostId: host.id, steps: await h.steps(runId) };
+  };
+  /** What a step did: everything recorded but its identity, the note and the ids each run draws anew (dispatch, lease). */
+  const did = (steps: Map<string, WorkflowStep>): unknown[] =>
+    [...steps.values()]
+      .sort((a, b) => a.nodeId.localeCompare(b.nodeId))
+      .map(({ id: _id, runId: _run, hookNote: _note, ...rest }) => JSON.parse(JSON.stringify(rest).replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "<id>")) as unknown);
+
+  it("records the state, the events the agent named and the fallbacks on the turn steps, with the host", async () => {
+    const { hostId, steps } = await ran(behind);
+    const note = { program: "claude", state: "partial" as const, found: 9, expected: 11, missing: ["StopFailure", "Interrupt"], fallbacks: [{ code: "boxBack" as const, seconds: 3 }, { code: "idleNotice" as const, seconds: 60 }], hostId };
+    expect(steps.get("ask")?.hookNote).toEqual(note);
+    expect(steps.get("wait")?.hookNote).toEqual(note);
+    expect(steps.get("pick")?.hookNote ?? null).toBeNull();
+  });
+
+  it("its result, branch and timing are those of the same run on a host with its hooks installed", async () => {
+    const installed = { checkedAt: 1, programs: [{ id: "claude", state: "installed", found: 11, expected: 11, version: "2.1.346" }] };
+    const healthy = await ran(installed);
+    const late = await ran(behind);
+    expect(late.steps.get("wait")?.status).toBe("succeeded");
+    expect(did(late.steps)).toEqual(did(healthy.steps));
+  });
+
+  it("a host with its hooks installed, an unknown state or none reported gets no note", async () => {
+    for (const hookState of [{ checkedAt: 1, programs: [{ id: "claude", state: "installed", found: 11, expected: 11, version: "2.1.346" }] }, { checkedAt: 1, programs: [{ id: "claude", state: "unknown", version: null }] }, undefined]) {
+      const { steps } = await ran(hookState);
+      expect([...steps.values()].map((step) => step.hookNote ?? null)).toEqual([...steps.values()].map(() => null));
+    }
   });
 });

@@ -2255,6 +2255,13 @@ cleaned as above and stored, because refusing it would fail a step for something
 note between sessions is cleaned too, before it is stored and before it is printed
 ([SESSION-NOTES.md](SESSION-NOTES.md)).
 
+A step that rests on the AI CLI's hooks keeps a hook note beside its output (`hookNote`, null for
+every other step): the program, `partial` or `absent`, `found` of `expected`, the missing event
+names (for `partial`, as the agent named them), the fallbacks with their seconds and the host it looked at
+([AUTOMATION.md](AUTOMATION.md) §2.2). It is taken once, as the step begins, and never changes the
+step's output, branch or times. MCP `workflow_run_get` carries it; a read-tier key gets `null`, as
+for the output.
+
 ## 10. What other parts of pdmux will report
 
 The engine asks questions it cannot answer itself, each through a port that answers "unknown"

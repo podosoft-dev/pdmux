@@ -33,8 +33,8 @@ describe('[TC-PDHOST-053] the hook state a host reported, read in one place', ()
 			null,
 		);
 		expect(read).toEqual([
-			{ id: 'claude', kind: 'partial', found: 8, expected: 10, version: '2.1.346', cliFound: true },
-			{ id: 'codex', kind: 'absent', found: null, expected: null, version: null, cliFound: false },
+			{ id: 'claude', kind: 'partial', found: 8, expected: 10, version: '2.1.346', cliFound: true, missing: null },
+			{ id: 'codex', kind: 'absent', found: null, expected: null, version: null, cliFound: false, missing: null },
 		]);
 	});
 
