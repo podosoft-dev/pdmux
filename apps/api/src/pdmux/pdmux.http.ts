@@ -4,6 +4,7 @@ import { approvalReaderOf } from "../workflows/approval-access";
 import { inlineSafe, mimeOf } from "@pdmux/core";
 import { FS_CAPS, FS_CHUNK_BYTES, FS_RESOLVE_CAPS } from "@pdmux/protocol";
 import { AppException } from "@podosoft/podokit-contracts";
+import { requireFileAccess } from "../auth/key-surface";
 import { Elysia, t } from "elysia";
 import { controlBody, createTransferBody, decisionBody, manifestBody, transferChunkBody } from "../file-transfers/http-schema";
 import type { TransferOwner } from "../file-transfers/file-transfers.service";
@@ -164,6 +165,18 @@ export async function audit<T>(
 
 export async function sessionFor(services: PdmuxServices, request: Request): Promise<AuthSession> {
   return services.auth.requireSession(request);
+}
+
+/** A session for a route that reads or moves a host's files: a key needs the write tier (see requireFileAccess). */
+export async function fileSessionFor(services: PdmuxServices, request: Request): Promise<AuthSession> {
+  const session = await sessionFor(services, request);
+  requireFileAccess(session);
+  return session;
+}
+
+/** A session for a route whose answer is file content from a host (a working diff, a patch, a blob): a key needs the write tier. */
+export async function contentSessionFor(services: PdmuxServices, request: Request): Promise<AuthSession> {
+  return fileSessionFor(services, request);
 }
 
 function fileDownload(
@@ -614,11 +627,11 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return services.git.graph(resolveScopeId(session), params.hostId, params.repoId);
     })
     .get("/hosts/:hostId/repos/:repoId/working-diff", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await contentSessionFor(services, request);
       return services.git.workingDiff(resolveScopeId(session), params.hostId, params.repoId);
     })
     .get("/hosts/:hostId/repos/:repoId/commits/:sha/detail", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await contentSessionFor(services, request);
       return services.git.commitDetail(resolveScopeId(session), params.hostId, params.repoId, params.sha);
     })
     .get("/hosts/:hostId/repos/:repoId/commits/:sha/tree", async ({ request, params }) => {
@@ -626,7 +639,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return services.git.commitTree(resolveScopeId(session), params.hostId, params.repoId, params.sha);
     })
     .get("/hosts/:hostId/repos/:repoId/commits/:sha/blob", async ({ request, params, query }) => {
-      const session = await sessionFor(services, request);
+      const session = await contentSessionFor(services, request);
       return services.git.commitBlob(
         resolveScopeId(session),
         params.hostId,
@@ -773,21 +786,21 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       }));
     })
     .get("/hosts/:hostId/file-transfers", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return services.fileTransfers.list(transferOwner(session, params.hostId));
     })
     .post("/hosts/:hostId/file-transfers", async ({ request, params, body }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return audit(services, request, session, "host.files.transfer.create",
         () => services.fileTransfers.create(transferOwner(session, params.hostId), body),
         (result) => ({ type: "host", id: params.hostId, metadata: { transferId: result.id, direction: result.direction } }));
     }, { body: createTransferBody })
     .get("/hosts/:hostId/file-transfers/:id", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return { ...await services.fileTransfers.get(transferOwner(session, params.hostId), params.id) };
     })
     .delete("/hosts/:hostId/file-transfers/:id", async ({ request, params, server }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       // Removal waits for the host's transfer lock, which a commit can hold for minutes.
       server?.timeout(request, 0);
       return audit(services, request, session, "host.files.transfer.remove",
@@ -795,31 +808,31 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         () => ({ type: "host", id: params.hostId, metadata: { transferId: params.id } }));
     })
     .get("/hosts/:hostId/file-transfers/:id/entries", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return services.fileTransfers.entries(transferOwner(session, params.hostId), params.id);
     })
     .post("/hosts/:hostId/file-transfers/:id/manifest", async ({ request, params, body }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return { ...await services.fileTransfers.manifest(transferOwner(session, params.hostId), params.id, body.entries) };
     }, { body: manifestBody })
     .post("/hosts/:hostId/file-transfers/:id/control", async ({ request, params, body }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return audit(services, request, session, "host.files.transfer.control",
         () => services.fileTransfers.control(transferOwner(session, params.hostId), params.id, body.action),
         (result) => ({ type: "host", id: params.hostId, metadata: { transferId: result.id, action: body.action } }));
     }, { body: controlBody })
     .post("/hosts/:hostId/file-transfers/:id/entries/:entryId/reconcile", async ({ request, params, server }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       server?.timeout(request, 0);
       return { ...await services.fileTransfers.reconcile(transferOwner(session, params.hostId), params.id, params.entryId) };
     })
     .post("/hosts/:hostId/file-transfers/:id/entries/:entryId/decision", async ({ request, params, body, server }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       server?.timeout(request, 0);
       return { ...await services.fileTransfers.decide(transferOwner(session, params.hostId), params.id, params.entryId, body.action) };
     }, { body: decisionBody })
     .put("/hosts/:hostId/file-transfers/:id/entries/:entryId/chunk", async ({ request, params, server }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       server?.timeout(request, 60);
       const owner = transferOwner(session, params.hostId);
       await services.fileTransfers.get(owner, params.id);
@@ -829,31 +842,31 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         Number(request.headers.get("x-transfer-offset") ?? "NaN"), request.headers.get("x-transfer-sha256") ?? "", bytes) };
     }, { parse: "none" })
     .post("/hosts/:hostId/file-transfers/:id/entries/:entryId/commit", async ({ request, params, server }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       server?.timeout(request, 0);
       return audit(services, request, session, "host.files.transfer.commit",
         () => services.fileTransfers.commit(transferOwner(session, params.hostId), params.id, params.entryId),
         (result) => ({ type: "host", id: params.hostId, metadata: { transferId: params.id, entryId: result.id } }));
     })
     .get("/hosts/:hostId/file-transfers/:id/download", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return services.fileTransfers.download(transferOwner(session, params.hostId), params.id, request);
     })
     .get("/hosts/:hostId/files", async ({ request, params, query }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return services.agentFiles.list(resolveScopeId(session), params.hostId, assertFilePath(stringValue(query.path)));
     })
     .get("/hosts/:hostId/files/content", async ({ request, params, query }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return services.agentFiles.read(resolveScopeId(session), params.hostId, requireFilePath(stringValue(query.path)), fileRoot(query.root));
     })
     .get("/hosts/:hostId/files/resolve", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       const { sessionRef, paths } = resolveQuery(new URL(request.url).searchParams);
       return { entries: await services.agentFiles.resolve(resolveScopeId(session), params.hostId, sessionRef, paths) };
     })
     .get("/hosts/:hostId/files/download", async ({ request, params, query }) => {
-      const session = await sessionFor(services, request);
+      const session = await fileSessionFor(services, request);
       return fileDownload(services, request, session, params.hostId, stringValue(query.path), query.inline === "1", fileRoot(query.root));
     })
     .post("/hosts/:hostId/files/upload", async ({ request, params, query }) => {
@@ -956,14 +969,15 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       return services.userMcpKeys.list(resolveScopeId(session), userId(session));
     })
     .post("/account/mcp-tokens", async ({ request, body, set }) => {
-      const session = await sessionFor(services, request);
+      // A token for the MCP surface is the person's own credential: no API key makes one.
+      const session = await services.auth.requireInteractiveSession(request);
       set.status = 201;
       return audit(services, request, session, "mcp.token.create", () =>
         services.userMcpKeys.mint(resolveScopeId(session), userId(session), dto(CreateMcpTokenDto, body)),
       (result) => ({ type: "mcp-token", id: result.id, label: result.label, metadata: { tier: result.tier } }));
     })
     .delete("/account/mcp-tokens/:id", async ({ request, params }) => {
-      const session = await sessionFor(services, request);
+      const session = await services.auth.requireInteractiveSession(request);
       return audit(services, request, session, "mcp.token.revoke", () =>
         services.userMcpKeys.revoke(resolveScopeId(session), userId(session), params.id),
       (result) => ({ type: "mcp-token", id: result.id, label: result.label, metadata: { tier: result.tier } }));

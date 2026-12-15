@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
+	configpkg "github.com/podosoft-dev/pdmux/agent/internal/config"
+	"github.com/podosoft-dev/pdmux/agent/internal/fs"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 )
 
@@ -115,6 +117,66 @@ func TestRunDaemon(t *testing.T) {
 		}
 		if ctx.Err() == nil {
 			t.Fatal("runDaemon returned before its context ended; a host with no marker must connect and stay")
+		}
+	})
+}
+
+// openedForProtection opens a file for the protection check, which judges handles.
+func openedForProtection(t *testing.T, path string) *os.File {
+	t.Helper()
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { file.Close() })
+	return file
+}
+
+func TestDaemonProtectsItsConfig(t *testing.T) {
+	setup := func(t *testing.T) (config, sibling string) {
+		t.Helper()
+		folder, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("PDMUX_STATE_DIR", t.TempDir())
+		config = filepath.Join(folder, "agent.json")
+		sibling = filepath.Join(folder, "agent-two.json")
+		for _, path := range []string{config, sibling} {
+			if err := os.WriteFile(path, []byte(`{"token":"x"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fs.Protect(fs.Protection{})
+		t.Cleanup(func() { fs.Protect(fs.Protection{}) })
+		return config, sibling
+	}
+
+	t.Run("[TC-PDAGENT-331] the service agent keeps its config file and the files beside it out of the file readers", func(t *testing.T) {
+		config, sibling := setup(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+		defer cancel()
+		if err := runDaemon(ctx, cli.DaemonConfig{URL: unreachable, Token: "agent-key", Version: "0.1.0", Logger: log.Silent(), ConfigPath: config}); err != nil {
+			t.Fatalf("runDaemon returned %v", err)
+		}
+		for _, path := range []string{config, sibling} {
+			if !fs.Refused(openedForProtection(t, path)) {
+				t.Errorf("%s was handed out by a running agent", path)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-332] the desktop's server link keeps its config file and the files beside it out of the file readers", func(t *testing.T) {
+		config, sibling := setup(t)
+		ctx, cancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+		defer cancel()
+		if err := runDaemon(ctx, cli.DaemonConfig{URL: unreachable, Token: "agent-key", Version: "0.1.0", Logger: log.Silent(), ConfigPath: config, Role: configpkg.RoleLink}); err != nil {
+			t.Fatalf("runDaemon (link) returned %v", err)
+		}
+		for _, path := range []string{config, sibling} {
+			if !fs.Refused(openedForProtection(t, path)) {
+				t.Errorf("%s was handed out by a running link", path)
+			}
 		}
 	})
 }

@@ -8,6 +8,8 @@ export interface TerminalPrincipal {
   userName: string | null;
   userEmail: string | null;
   scopeId: string;
+  /** The API key the session came from, so the audit trail does not read as the person alone. Never the key itself. */
+  apiKeyId?: string;
 }
 
 export type TerminalAuthResult =
@@ -41,6 +43,11 @@ export async function authorizeTerminal(params: {
   if (!hostId || !UUID.test(hostId)) return { ok: false, status: 400, reason: "hostId required" };
 
   let scopeId: string;
+  // A terminal runs commands. A read key may not open one, whatever method the upgrade used.
+  if (session.apiKey && session.apiKey.tier === "read") {
+    return { ok: false, status: 403, reason: "this API key cannot open a terminal" };
+  }
+
   try {
     scopeId = resolveScopeId(session);
   } catch {
@@ -60,6 +67,7 @@ export async function authorizeTerminal(params: {
         userName: session.user.name ?? null,
         userEmail: session.user.email ?? null,
         scopeId,
+        ...(session.apiKey ? { apiKeyId: session.apiKey.keyId } : {}),
       },
     };
   } catch {

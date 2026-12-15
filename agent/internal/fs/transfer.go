@@ -343,6 +343,21 @@ func transferHashes(root *os.Root, name string, size int) ([]string, error) {
 	return hashes, nil
 }
 
+// transferProtected says whether a listed child is something the agent keeps to
+// itself. Only a regular file or a folder is opened to find out: a link is not
+// followed by a transfer, and a socket or a pipe must never be opened.
+func transferProtected(root *os.Root, name string, entry protocol.FsTransferEntry) bool {
+	if entry.Kind != "file" && entry.Kind != "directory" {
+		return false
+	}
+	handle, err := root.Open(name)
+	if err != nil {
+		return false
+	}
+	defer handle.Close()
+	return Refused(handle)
+}
+
 func transferStat(root *os.Root, name string) (protocol.FsTransferEntry, error) {
 	entry := protocol.NewFsTransferEntry()
 	entry.Path, entry.Kind = name, "missing"
@@ -379,6 +394,10 @@ func transferList(root *os.Root, name string, offset int, out *protocol.FsTransf
 		return err
 	}
 	defer handle.Close()
+	// A protected folder (or file) is refused as a root, never listed.
+	if Refused(handle) {
+		return transferFail("FILES_TRANSFER_PROTECTED")
+	}
 	// Read at most the cap plus one, sort once per page, and fail instead of
 	// truncating. Memory is bounded even when a directory contains millions.
 	entries, err := handle.ReadDir(transferEntryLimit + 1)
@@ -397,6 +416,10 @@ func transferList(root *os.Root, name string, offset int, out *protocol.FsTransf
 		stat, err := transferStat(root, child)
 		if err != nil {
 			return err
+		}
+		// What the agent keeps to itself is left out of the listing: it never becomes an entry.
+		if transferProtected(root, child, stat) {
+			continue
 		}
 		out.Entries = append(out.Entries, stat)
 	}
@@ -423,6 +446,9 @@ func transferRead(root *os.Root, name string, req protocol.FsTransferRequest, ou
 		return err
 	}
 	defer handle.Close()
+	if Refused(handle) {
+		return transferFail("FILES_TRANSFER_PROTECTED")
+	}
 	data := make([]byte, min(DefaultChunkBytes, max(0, req.Size-req.Offset)))
 	n, err := handle.ReadAt(data, int64(req.Offset))
 	if err != nil && !errors.Is(err, io.EOF) {

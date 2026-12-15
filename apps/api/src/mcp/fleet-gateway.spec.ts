@@ -424,6 +424,22 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect(await gateway.dispatchStatus("d2")).toMatchObject({ status: "refused", code: "LEASE_INTERVENED", message: "A person typed into this session through a pdmux terminal; release the lease to continue" });
   });
 
+  it("[TC-PDFLOW-594] gives a read-tier credential a dispatch's state, code and times, never the screen's rows or the host's sentence", async () => {
+    for (const tier of ["read", "operate"] as const) {
+      const { gateway, dispatcher } = withSessions(tier);
+      dispatcher.get.mockImplementation(async () => ({ id: "d9", action: "screen", status: "done", code: "ok", message: "HOST-SENTENCE", activity: { state: "busy" }, lines: ["SCREEN-LINE-CANARY"] }) as never);
+      const text = JSON.stringify(await gateway.dispatchStatus("d9"));
+      if (tier === "read") {
+        expect(text).not.toContain("SCREEN-LINE-CANARY");
+        expect(text).not.toContain("HOST-SENTENCE");
+        expect(text).toContain('"status":"done"');
+        expect(text).toContain('"code":"ok"');
+      } else {
+        expect(text).toContain("SCREEN-LINE-CANARY");
+      }
+    }
+  });
+
   it("returns a screen's rows", async () => {
     const { gateway } = withSessions("operate");
     expect((await gateway.dispatchStatus("d1")).lines).toEqual(["prompt"]);

@@ -397,6 +397,7 @@ export class TerminalRelayService {
         kind: pane.kind,
         session: pane.session,
         outcome,
+        ...(connection.principal.apiKeyId ? { apiKeyId: connection.principal.apiKeyId } : {}),
         ...(action === "terminal.close" ? { durationMs: Date.now() - pane.openedAt } : {}),
       },
     });

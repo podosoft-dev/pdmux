@@ -150,6 +150,9 @@ func (t *Temp) Chunk(candidate string, offset int64, length int) protocol.FsChun
 // open walks to the file one component at a time and returns its handle, or
 // refuses. The directories on the way are held open only while walking.
 func (t *Temp) open(candidate string) (*os.File, error) {
+	if refusedPath(candidate) {
+		return nil, errTemp
+	}
 	root, rel, ok := t.locate(candidate)
 	if !ok || rel == "." {
 		return nil, errTemp
@@ -203,6 +206,10 @@ func (t *Temp) open(candidate string) (*os.File, error) {
 		return nil, errTemp
 	}
 	if uid, known := t.owner(after); !known || uid != t.euid {
+		_ = handle.Close()
+		return nil, errTemp
+	}
+	if Refused(handle) {
 		_ = handle.Close()
 		return nil, errTemp
 	}

@@ -70,6 +70,7 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		Activity:      activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}}),
 		DispatchOff:   cfg.DispatchOff,
 		TempFilesOff:  cfg.TempFilesOff,
+		ConfigPath:    cfg.ConfigPath,
 		// The installed AI CLIs, looked up on the PATH a terminal on this host has.
 		Programs: func(ctx context.Context) protocol.AiPrograms {
 			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})

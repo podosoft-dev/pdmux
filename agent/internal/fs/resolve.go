@@ -76,7 +76,11 @@ func Resolve(root Opener, homes []string, base, candidate string) (string, bool)
 	if err != nil {
 		return "", false
 	}
+	refused := Refused(file)
 	_ = file.Close()
+	if refused {
+		return "", false
+	}
 	return name, true
 }
 

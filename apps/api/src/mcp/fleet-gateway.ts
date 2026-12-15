@@ -63,6 +63,7 @@ import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
 import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
+import { approvalForReadKey, runForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import { assertGateKept, NO_WORKFLOW } from "./approval-gate";
@@ -682,7 +683,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async dispatchStatus(dispatchId: string): Promise<DispatchOutcome> {
-    return outcomeOf(await this.dispatcher.get(this.scope, dispatchId));
+    const outcome = outcomeOf(await this.dispatcher.get(this.scope, dispatchId));
+    // A read credential gets the state and the code: not the screen's rows, not the host's sentence.
+    if (this.tier !== "read") return outcome;
+    const { lines: _lines, message: _message, activity: _activity, ...status } = outcome;
+    return { ...status, message: null, activity: null };
   }
 
   /** The pane menu's switch. Off also ends a lease on the session, as there. */
@@ -1075,7 +1080,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowRunGet(runId: string): Promise<unknown> {
-    return runForReader(await this.workflows.service.getRun(this.scope, runId), readsHostPaths(this.tier));
+    const run = runForReader(await this.workflows.service.getRun(this.scope, runId), readsHostPaths(this.tier));
+    // A read credential gets a run's status, not the text a host or an outside caller put in it.
+    return this.tier === "read" ? runForReadKey(run) : run;
   }
 
   async workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown> {
@@ -1150,7 +1157,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowApprovals(): Promise<WorkflowApprovalBrief[]> {
-    return this.workflows.service.pendingApprovals(this.scope, await this.workflowActor());
+    const approvals = await this.workflows.service.pendingApprovals(this.scope, await this.workflowActor());
+    return this.tier === "read" ? approvals.map(approvalForReadKey) : approvals;
   }
 
   /**

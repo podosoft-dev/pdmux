@@ -1,0 +1,40 @@
+import type { KeyBackedSession } from "../auth/key-surface";
+import type { ApprovalView, RunDetail, StepView } from "./workflows.service";
+
+/**
+ * What a read-tier key gets of a workflow run: its status and nothing that came from a host
+ * or from outside.
+ *
+ * Kept: the run's state, ending and sentence; the run's definition and its recorded changes
+ * (who edited a run, and how: written by people, not by a host); each step's kind, title,
+ * state, times, branch taken, failure code and sentence. Left out: each step's output
+ * (captured screen lines, command output, the trigger's content, an approval's rendered
+ * text) and the run's inputs. A step's output is where a host's text lands, so the whole
+ * output goes, not a field of it.
+ */
+export function isReadKey(session: KeyBackedSession): boolean {
+  return session.apiKey?.tier === "read";
+}
+
+/** The same run, without anything a host or an outside caller wrote into it. */
+export function runForReadKey(run: RunDetail): RunDetail {
+  return {
+    ...run,
+    inputs: {},
+    steps: run.steps.map(stepForReadKey),
+  };
+}
+
+function stepForReadKey(step: StepView): StepView {
+  return { ...step, output: null };
+}
+
+/**
+ * A pending approval for a read-tier key: the workflow's name and the step's name, and
+ * nothing rendered. The title and the message are filled from step outputs (a template may
+ * name a host's output), so both are left out, and so are their translations.
+ */
+export function approvalForReadKey<T extends { title: string; message: string; nodeId: string; localized?: ApprovalView["localized"] }>(approval: T): T {
+  const { localized: _dropped, ...rest } = approval;
+  return { ...rest, title: approval.nodeId, message: "" } as T;
+}

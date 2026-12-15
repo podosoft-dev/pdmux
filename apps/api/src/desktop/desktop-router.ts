@@ -3,6 +3,7 @@ import { AppException } from "../common/app-exception";
 import type { AuthSession } from "../auth/auth.service";
 import { getAuth } from "../auth/auth-provider";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { requireFileAccess } from "../auth/key-surface";
 import { DesktopBridge, safeHeaders } from "./bridge";
 import type { DesktopClient } from "./desktop-client";
 import type { DesktopLinks, DesktopLinkState } from "./desktop-links";
@@ -42,6 +43,7 @@ export class DesktopRouter {
     const hostId = /^\/(?:hosts|terminal)\/([0-9a-f-]{36})(?:\/|$)/i.exec(url.pathname)?.[1];
     const session = hostId || route || metadataWrite(request.method, url.pathname) ? await this.service.pdmux.auth.requireSession(request) : null;
     if (!session) return undefined;
+    if (hostId && /^\/hosts\/[0-9a-f-]{36}\/(?:files(?:\/(?:content|download|resolve))?|file-transfers(?:\/.*)?|repos\/[^/]+\/(?:working-diff|commits\/[^/]+\/(?:detail|blob)))$/i.test(url.pathname)) requireFileAccess(session);
     const binding = hostId ? await this.service.binding(session, hostId) : undefined;
     // Server mirrors can be removed from the fleet even when their desktop is
     // offline. The next sync carries the tombstone back to the original owner.

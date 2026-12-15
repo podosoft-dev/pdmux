@@ -36,6 +36,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/check"
 	"github.com/podosoft-dev/pdmux/agent/internal/cloudflared"
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
+	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/fs"
 	"github.com/podosoft-dev/pdmux/agent/internal/git"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
@@ -182,6 +183,9 @@ type Options struct {
 	Activity *activity.Observer
 	// DispatchOff refuses dispatch frames: the host's own config said so.
 	DispatchOff bool
+	// ConfigPath is the config file this run read. The file viewer refuses it, and
+	// the state folder, because the agent's token lives there.
+	ConfigPath string
 	// TempFilesOff stops resolving and reading files under the system temporary
 	// folder: the host's own config said so.
 	TempFilesOff bool
@@ -349,6 +353,7 @@ func New(options Options) *Agent {
 	store := options.LedgerStore
 	links := options.LinkStore
 	stateDir := state.ResolveDir(state.DirInput{Env: environ()})
+	protectOwnFiles(options.ConfigPath, stateDir)
 	if store == nil || links == nil {
 		// Resolved once for both: it probes the filesystem to work out which unit
 		// this process is running under, and asking twice would answer twice.
@@ -1116,4 +1121,19 @@ func tempFor(options Options) *fs.Temp {
 		return nil
 	}
 	return fs.DefaultTemp()
+}
+
+// protectOwnFiles tells the file readers which files are the agent's own: the config
+// file this run read (made absolute here, at start), the folders that hold config
+// files (this run's, the per-user one, the system one) and the state folder.
+func protectOwnFiles(configPath, stateDir string) {
+	protection := fs.Protection{
+		ConfigPath: configPath,
+		ConfigDirs: []string{filepath.Dir(config.SystemConfigPath)},
+		StateDirs:  []string{stateDir},
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		protection.ConfigDirs = append(protection.ConfigDirs, filepath.Dir(config.UserConfigPath(home)))
+	}
+	fs.Protect(protection)
 }

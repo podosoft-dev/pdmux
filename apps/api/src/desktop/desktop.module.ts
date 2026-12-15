@@ -15,6 +15,7 @@ import { DesktopLinks, fleetManagerCheck } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient } from "./desktop-client";
 import { relayedNotice } from "./notice-relay";
+import { refuseKeyOnBridge } from "../auth/key-surface";
 import { DesktopBridge } from "./bridge";
 import { DesktopRouter, desktopManagedVersion, requireCurrentScope } from "./desktop-router";
 import { isDesktopRuntime, requireDesktopCapability } from "./local-auth";
@@ -167,7 +168,7 @@ export const desktopModule: PodokitModule = {
             const origin = request.headers.get("origin");
             const allowed = (process.env.CORS_ORIGIN ?? "").split(",").map(value => value.trim());
             if (!origin || !allowed.includes(origin)) throw new AppException("DESKTOP_ORIGIN_DENIED", "Origin is not allowed", 403);
-            const session = await pdmux.auth.requireSession(request); await requireCurrentScope(session);
+            const session = await pdmux.auth.requireSession(request); refuseKeyOnBridge(session); await requireCurrentScope(session);
             const url = new URL(request.url); const deviceId = url.searchParams.get("deviceId") ?? "";
             if (!/^[0-9a-f-]{36}$/i.test(deviceId) || url.searchParams.get("version") !== String(DESKTOP_PROTOCOL_VERSION)) throw new AppException("DESKTOP_PROTOCOL_UNSUPPORTED", "Unsupported desktop protocol", 400);
             contexts.set(request, { session, deviceId });

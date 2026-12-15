@@ -43,6 +43,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -173,7 +174,7 @@ func Read(root *os.Root, name string) protocol.FsFile {
 	file := protocol.NewFsFile()
 	file.Path = name
 
-	handle, err := open(root, name)
+	handle, err := openRead(root, name)
 	if err != nil {
 		return failedFile(file, err)
 	}
@@ -253,7 +254,7 @@ func Chunk(root *os.Root, name string, offset int64, length int) protocol.FsChun
 		length = DefaultChunkBytes
 	}
 
-	handle, err := open(root, name)
+	handle, err := openRead(root, name)
 	if err != nil {
 		return failedChunk(chunk, err)
 	}
@@ -470,6 +471,27 @@ func open(root *os.Root, name string) (*os.File, error) {
 		return nil, err
 	}
 	return root.Open(clean)
+}
+
+// openRead is `open` for the paths that hand a file's contents out: it refuses the
+// agent's own files (see Protect). Listing and writing use `open` and are not changed.
+func openRead(root *os.Root, name string) (*os.File, error) {
+	clean, err := cleanName(name)
+	if err != nil {
+		return nil, err
+	}
+	if refusedPath(filepath.Join(root.Name(), clean)) {
+		return nil, errProtected
+	}
+	handle, err := root.Open(clean)
+	if err != nil {
+		return nil, err
+	}
+	if Refused(handle) {
+		handle.Close()
+		return nil, errProtected
+	}
+	return handle, nil
 }
 
 func isBinary(content []byte) bool {

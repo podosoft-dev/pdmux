@@ -21,6 +21,7 @@ import { isMaintenanceCommand } from "./maintenance";
 import { CLIENT_ADDRESS_HEADER } from "../core/client-address";
 import { revokeEveryOtherSession } from "./revoke-other-sessions";
 import { mobileAuth } from "./mobile-auth";
+import { keyBoundaryPlugin } from "./key-boundary";
 import { adminEmailsFrom, becomesAdministrator } from "./admin-emails";
 // podokit:begin:auth-imports
 import { admin } from "better-auth/plugins";
@@ -237,6 +238,8 @@ export function buildAuth(config: AuthConfig) {
   const hooks: NonNullable<BetterAuthOptions["hooks"]> = {
     before: createFeatureGate(gateSettings),
   };
+  // After the key gate above: a request that presents an API key gets no sessions from this router.
+  plugins.push(keyBoundaryPlugin());
   // podokit:begin:auth-hooks
   plugins.push(auditPlugin());
   // podokit:end:auth-hooks

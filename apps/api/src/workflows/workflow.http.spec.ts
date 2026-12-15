@@ -694,7 +694,7 @@ describe("[TC-PDFLOW-282] a definition without positions is placed by every path
 });
 
 describe("[TC-PDAUTO-085] a session step's transcript path is a host path, read at the operate tier and above", () => {
-  it("gives the run's page the path for an administrator and a write key, and the conversation id alone for a member and a read key", async () => {
+  it("gives the run's page the path for an administrator and a write key, the conversation id alone for a member, and no output to a read key", async () => {
     const f = await fixture();
     const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
       schema: WORKFLOW_SCHEMA,
@@ -723,7 +723,8 @@ describe("[TC-PDAUTO-085] a session step's transcript path is a host path, read 
     expect(await readerOf(admin)()).toEqual({ sessionKey: "$1", conversationId: "3f1c", transcriptPath });
     expect(await readerOf(key("write"))()).toEqual({ sessionKey: "$1", conversationId: "3f1c", transcriptPath });
     expect(await readerOf(member)()).toEqual({ sessionKey: "$1", conversationId: "3f1c" });
-    expect(await readerOf(key("read"))()).toEqual({ sessionKey: "$1", conversationId: "3f1c" });
+    // A read key gets a run's status, not a step's output (runForReadKey): not even the conversation id.
+    expect(await readerOf(key("read"))()).toBeNull();
     // Kept whole where it is stored: only what a reader is given loses it.
     const [stored] = await f.db.getRepository(WorkflowStep).find({ where: { nodeId: "ask" } });
     expect(stored?.output).toMatchObject({ transcriptPath });
@@ -785,5 +786,156 @@ describe("[TC-PDAUTO-087] every answer that holds a run leaves the transcript pa
       await runs.update({ id: run?.id ?? "" }, { cleanupStatus: "running" });
       expect([name, await outputOf(path, body)]).toEqual([name, { status: 200, output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath } }]);
     }
+  });
+});
+
+const SCREEN = ["$ cat ~/.ssh/config", "Host prod  HostName 10.9.8.7", "TOKEN-IN-THE-SCREEN"];
+
+/** A finished run whose step holds what a screen step captured from a host, and whose trigger carried a body. */
+async function runWithScreen(f: Fixture): Promise<string> {
+  const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+    schema: WORKFLOW_SCHEMA, name: "Look", inputs: [],
+    nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+    edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+  });
+  const runs = f.db.getRepository(WorkflowRun);
+  const steps = f.db.getRepository(WorkflowStep);
+  const version = await f.db.getRepository(WorkflowVersion).findOneOrFail({ where: { workflowId: workflow.id } });
+  const id = crypto.randomUUID();
+  await runs.insert({
+    id, organizationId: ORG, workflowId: workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
+    ownerTier: null, trigger: "manual", deliveryId: null, status: "failed", revision: 1, inputs: { repo: "secret-repo-name" }, triggerData: null,
+    code: "STEP_FAILED", message: "The step failed", startedById: null, startedByName: null, startedAt: new Date(), finishedAt: new Date(), dryRun: false,
+  });
+  const base = { runId: id, organizationId: ORG, attempt: 1, wakes: 0, wakeKey: null, wakeAt: null, dispatchId: null, hostId: null, wakeKind: null, deadlineAt: null,
+    decision: null, carriedFromRunId: null, cleanup: false, pass: 0, startedAt: new Date(), finishedAt: new Date() };
+  await steps.insert({ ...base, id: crypto.randomUUID(), nodeId: "start", nodeType: "trigger.manual", status: "succeeded", branch: "success", output: { body: "TRIGGER-BODY" }, code: null, message: null });
+  await steps.insert({ ...base, id: crypto.randomUUID(), nodeId: "later", nodeType: "host.screen", status: "failed", branch: "failure", output: { lines: SCREEN }, code: "NO_MATCH", message: "The pattern was not found" });
+  return id;
+}
+
+function mcpOf(f: Fixture, tier: "read" | "admin"): ApiFleetGateway {
+  return new ApiFleetGateway(
+    { keyId: "tok-1", userId: "owner", organizationId: ORG, tier, effectiveTier: tier, keyName: "laptop", canApprove: false, credential: "api-key" },
+    { hosts: {} as never, hostServices: {} as never, metrics: {} as never, git: {} as never, enrollments: {} as never, exec: {} as never, updates: {} as never, origin: "https://pdmux.example.test", scopeLabel: "my fleet", audit: () => undefined,
+      workflows: { service: f.service, enabled: async () => true, programs: { catalog: async () => [] } as never, connections: { list: async () => [] } as never, nameOf: async () => "Owner" } },
+  );
+}
+
+function asKey(f: Fixture, tier: "read" | "write"): void {
+  f.state.session = { ...f.state.session, apiKey: { keyId: "key-1", name: "ci", userId: "owner", tier, scopes: [], organizationId: ORG } };
+}
+
+describe("[TC-PDFLOW-550] a read key gets a run's status and nothing a host or an outside caller wrote into it", () => {
+  it("the run route: a write key and a person see each step's captured lines; a read key sees state, branch, failure code and sentence only", async () => {
+    const f = await fixture();
+    const id = await runWithScreen(f);
+    const body = async (): Promise<{ run: { inputs: Record<string, unknown>; status: string; message: string; steps: Array<{ nodeId: string; status: string; branch: string | null; code: string | null; message: string | null; output: unknown }> } }> =>
+      (await f.get(`/workflows/runs/${id}`)).json() as never;
+
+    // Before: what the route hands a person and a write key (and what a read key got before this change).
+    const person = await body();
+    expect(JSON.stringify(person)).toContain("TOKEN-IN-THE-SCREEN");
+    expect(JSON.stringify(person)).toContain("TRIGGER-BODY");
+    asKey(f, "write");
+    expect(JSON.stringify(await body())).toContain("TOKEN-IN-THE-SCREEN");
+
+    asKey(f, "read");
+    const read = await body();
+    const text = JSON.stringify(read);
+    for (const secret of ["TOKEN-IN-THE-SCREEN", "10.9.8.7", "TRIGGER-BODY", "secret-repo-name"]) expect(text).not.toContain(secret);
+    expect(read.run.status).toBe("failed");
+    expect(read.run.message).toBe("The step failed");
+    expect(read.run.inputs).toEqual({});
+    expect([...read.run.steps].sort((a, b) => a.nodeId.localeCompare(b.nodeId)).map((step) => ({ nodeId: step.nodeId, status: step.status, branch: step.branch, code: step.code, message: step.message, output: step.output }))).toEqual([
+      { nodeId: "later", status: "failed", branch: "failure", code: "NO_MATCH", message: "The pattern was not found", output: null },
+      { nodeId: "start", status: "succeeded", branch: "success", code: null, message: null, output: null },
+    ]);
+  });
+
+  it("the runs list holds none of it for any tier", async () => {
+    const f = await fixture();
+    await runWithScreen(f);
+    asKey(f, "read");
+    const listed = JSON.stringify(await (await f.get("/workflows/runs")).json());
+    expect(listed).toContain("STEP_FAILED");
+    for (const secret of ["TOKEN-IN-THE-SCREEN", "TRIGGER-BODY", "secret-repo-name"]) expect(listed).not.toContain(secret);
+  });
+});
+
+describe("[TC-PDFLOW-551] the MCP run tools give a read credential the same status and no more", () => {
+  it("workflow_run_get hides outputs and inputs at the read tier and shows them at admin", async () => {
+    const f = await fixture();
+    const id = await runWithScreen(f);
+    expect(JSON.stringify(await mcpOf(f, "admin").workflowRunGet(id))).toContain("TOKEN-IN-THE-SCREEN");
+    const read = JSON.stringify(await mcpOf(f, "read").workflowRunGet(id));
+    for (const secret of ["TOKEN-IN-THE-SCREEN", "TRIGGER-BODY", "secret-repo-name"]) expect(read).not.toContain(secret);
+    expect(read).toContain("NO_MATCH");
+    const listed = JSON.stringify(await mcpOf(f, "read").workflowRunsList({}));
+    expect(listed).toContain("STEP_FAILED");
+    expect(listed).not.toContain("TOKEN-IN-THE-SCREEN");
+  });
+});
+
+describe("[TC-PDFLOW-552] a person below the read tier is not narrowed: only a read key is", () => {
+  it("a person and a write key keep the whole run", async () => {
+    const f = await fixture();
+    const id = await runWithScreen(f);
+    const person = await (await f.get(`/workflows/runs/${id}`)).json() as { run: { inputs: Record<string, unknown>; steps: Array<{ output: unknown }> } };
+    expect(person.run.inputs).toEqual({ repo: "secret-repo-name" });
+    expect(person.run.steps.every((step) => step.output !== null)).toBe(true);
+  });
+});
+
+describe("[TC-PDFLOW-592] a read key sees an approval's workflow and step names, not a title built from a step's output", () => {
+  it("the title is rendered from a host's output: the read tier gets the step's name in its place, on the REST list and the MCP tool", async () => {
+    const f = await fixture();
+    const id = await runWithScreen(f);
+    await f.db.getRepository(WorkflowStep).insert({
+      id: crypto.randomUUID(), runId: id, organizationId: ORG, nodeId: "gate", nodeType: "approval", status: "waiting", attempt: 1, wakes: 0, branch: null,
+      output: { title: "Ship TITLE-HOST-CANARY?", message: "m", options: [{ id: "yes", label: "Yes" }], localized: { de: { title: "Freigeben TITLE-HOST-CANARY?" } } },
+      code: null, message: null, hostId: null, wakeKind: "approval", wakeKey: null, deadlineAt: null, wakeAt: null, dispatchId: null, decision: null,
+      carriedFromRunId: null, cleanup: false, pass: 0, startedAt: new Date(), finishedAt: null,
+    });
+    const listed = async (): Promise<string> => JSON.stringify(await (await f.get("/workflows/approvals")).json());
+    expect(await listed()).toContain("TITLE-HOST-CANARY");
+    asKey(f, "write");
+    expect(await listed()).toContain("TITLE-HOST-CANARY");
+    asKey(f, "read");
+    const read = await listed();
+    expect(read).not.toContain("TITLE-HOST-CANARY");
+    expect(read).toContain('"title":"gate"');
+    expect(read).toContain('"workflowName":"Look"');
+    expect(JSON.stringify(await mcpOf(f, "admin").workflowApprovals())).toContain("TITLE-HOST-CANARY");
+    const viaMcp = JSON.stringify(await mcpOf(f, "read").workflowApprovals());
+    expect(viaMcp).not.toContain("TITLE-HOST-CANARY");
+    expect(viaMcp).toContain("gate");
+  });
+});
+
+describe("[TC-PDFLOW-570] a read key sees what an approval is about but not its rendered message", () => {
+  it("the REST list and the MCP tool: a person and an admin credential get the message, a read key does not", async () => {
+    const f = await fixture();
+    const id = await runWithScreen(f);
+    await f.db.getRepository(WorkflowStep).insert({
+      id: crypto.randomUUID(), runId: id, organizationId: ORG, nodeId: "ask", nodeType: "approval", status: "waiting", attempt: 1, wakes: 0, branch: null,
+      output: { title: "Ship it?", message: "MESSAGE-FROM-HOST: " + SCREEN[2], options: [{ id: "yes", label: "Yes" }], localized: { de: { title: "Freigeben?", message: "DE-MESSAGE-FROM-HOST" } } },
+      code: null, message: null, hostId: null, wakeKind: "approval", wakeKey: null, deadlineAt: null, wakeAt: null, dispatchId: null, decision: null,
+      carriedFromRunId: null, cleanup: false, pass: 0, startedAt: new Date(), finishedAt: null,
+    });
+    const listed = async (): Promise<string> => JSON.stringify(await (await f.get("/workflows/approvals")).json());
+    // Before: the list a person (and a write key) gets carries the message.
+    expect(await listed()).toContain("MESSAGE-FROM-HOST");
+    asKey(f, "write");
+    expect(await listed()).toContain("MESSAGE-FROM-HOST");
+    asKey(f, "read");
+    const read = await listed();
+    expect(read).not.toContain("MESSAGE-FROM-HOST");
+    expect(read).toContain("\"label\":\"Yes\"");
+    expect(read).not.toContain("DE-MESSAGE");
+    // The MCP tool: the same split by tier.
+    expect(JSON.stringify(await mcpOf(f, "admin").workflowApprovals())).toContain("MESSAGE-FROM-HOST");
+    const viaMcp = JSON.stringify(await mcpOf(f, "read").workflowApprovals());
+    expect(viaMcp).not.toContain("MESSAGE-FROM-HOST");
   });
 });

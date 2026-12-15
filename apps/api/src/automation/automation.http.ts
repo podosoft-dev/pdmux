@@ -10,6 +10,8 @@ import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import { readerTierOf, readsHostPaths, withoutTranscript } from "../hosts/host-view";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
+import { isReadKey } from "../workflows/run-redaction";
+import { dispatchForReadKey } from "./dispatch-redaction";
 import type { MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
 import {
   LeaseRenewDto,
@@ -147,6 +149,7 @@ export const automationHttpPlugin: AppPlugin = (context) => {
     })
     .get("/terminal/dispatches/:dispatchId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      return { dispatch: viewFor(session, await dispatches.get(resolveScopeId(session), params.dispatchId)) };
+      const view = viewFor(session, await dispatches.get(resolveScopeId(session), params.dispatchId));
+      return { dispatch: isReadKey(session) ? dispatchForReadKey(view) : view };
     });
 };

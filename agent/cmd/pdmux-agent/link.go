@@ -56,6 +56,7 @@ func runLink(ctx context.Context, cfg cli.DaemonConfig) error {
 		Activity:       activity.NewObserver(activity.Options{Hooks: &activity.HookStore{Dir: activity.DefaultHookDir()}}),
 		DispatchOff:    cfg.DispatchOff,
 		TempFilesOff:   cfg.TempFilesOff,
+		ConfigPath:     cfg.ConfigPath,
 		Programs: func(ctx context.Context) protocol.AiPrograms {
 			return activity.FindInstalled(ctx, activity.Builtin(), activity.InstallOptions{})
 		},

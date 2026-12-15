@@ -217,7 +217,7 @@ func ReadCommitPatch(ctx context.Context, git Runner, sha string) (CommitPatch, 
 // ReadWorkingDiff reads staged, unstaged and untracked content as one
 // working-tree patch. status may be nil, which simply means no untracked file
 // gets a patch.
-func ReadWorkingDiff(ctx context.Context, git Runner, status *protocol.GitUncommitted) (protocol.WorkingDiff, error) {
+func ReadWorkingDiff(ctx context.Context, git Runner, status *protocol.GitUncommitted, repo string) (protocol.WorkingDiff, error) {
 	out := protocol.NewWorkingDiff()
 
 	for _, part := range []struct {
@@ -232,7 +232,7 @@ func ReadWorkingDiff(ctx context.Context, git Runner, status *protocol.GitUncomm
 		if err != nil {
 			return out, err
 		}
-		files, dropped := CapFiles(SplitPatch(text))
+		files, dropped := CapFiles(withoutOwnFiles(repo, SplitPatch(text)))
 		*part.Into = files
 		out.Dropped += dropped
 	}
@@ -241,6 +241,16 @@ func ReadWorkingDiff(ctx context.Context, git Runner, status *protocol.GitUncomm
 		for _, entry := range status.Files {
 			if entry.X != "?" || len(out.Untracked) >= UntrackedFileCap {
 				continue
+			}
+			// What the agent keeps to itself is never shown, even as an untracked file. Decided on the
+			// opened file; checked again once git has read it, so a name swapped meanwhile is dropped.
+			still := func() bool { return true }
+			if repo != "" {
+				refused, check := untrackedRefused(repo, entry.Path)
+				if refused {
+					continue
+				}
+				still = check
 			}
 			// An untracked file has no diff of its own; `--no-index` against
 			// /dev/null produces a real add-only patch and stays read-only.
@@ -255,6 +265,9 @@ func ReadWorkingDiff(ctx context.Context, git Runner, status *protocol.GitUncomm
 			))
 			if err != nil {
 				return out, err
+			}
+			if !still() {
+				continue
 			}
 			files, _ := CapFiles(SplitPatch(text))
 			for _, file := range files {

@@ -55,10 +55,63 @@ everywhere; make a new one. The desktop app has no account page and does not acc
 `pdmux_usr_` tokens keep working unchanged and need no migration. They cannot be allowed to
 approve.
 
+### What a personal API key may do outside this endpoint
+
+On the REST API a key's tier is checked by method: a **read** key may only read, a write or
+admin key may change things. Three surfaces are not governed by the method, so each has its
+own rule:
+
+- **Terminals** (`/terminal/ws`): a **read** key cannot open one. A terminal can type, so it
+  is not a read. **Write** and **admin** keys can, as the person could. The key's id is
+  recorded in the terminal's audit rows, never its text.
+- **The desktop bridge** (`/desktop/bridge/ws`): **no key**, whatever its tier. The bridge
+  is for a desktop app signed in as a person.
+- **Host files** (`GET /hosts/:hostId/files`, `/files/content`, `/files/download`,
+  `/files/resolve`, from the home or the temporary root), **file transfers** (every route
+  under `/hosts/:hostId/file-transfers`: list, entries, create, download, cancel) and
+  **Git content** (a working diff, a commit's patch, a file at a commit): a **read** key
+  cannot use them. A host's folders hold things a person never meant to publish to a key
+  that only reads dashboards. **Write** and **admin** keys can.
+- **Sessions and account management**: a key of any tier cannot make, extend or hand over a
+  session, so it cannot sign in as a person (including through the phone sign-in), and it
+  cannot make, change or revoke a key, change a password, or read a session token. The one
+  route left open is the read of the key's own session, which hands nothing over.
+
+The agent also refuses its own config file (and the other files in the folders that hold
+config files) and its state folder to every caller of the file viewer, a transfer, a link
+check and Git content. For a file read, a transfer and a link check the decision is made on the
+opened file (what it is, where it really is), not on its name. Git content is decided on the
+path inside the checkout, and also on the opened working-tree file for a changed or untracked
+file and for a blob's path, so a tracked name that became a hard link to the config is left
+out. A config folder with more than 4096 entries is not checked entry by entry: every regular
+file is refused while it stays that big. The file viewer's folder listing still shows the
+names of these files (not their content). One case is not defended: a hard link to a
+state-folder file that someone with a shell on the host made elsewhere.
+
+What a **read** key can see: names, counts, states and history metadata (hosts, metrics,
+sessions, repository lists, the commit graph, refs, the names in a commit, workflow
+definitions) and a workflow run's **status**: its state, ending and sentence, the definition
+and recorded changes (who edited a run), and each step's kind, title, state, times, branch
+taken, failure code and sentence. It sees a pending approval by its workflow's name, the
+step's name, its state, times and option labels, never its title or message, which are filled
+from step outputs. It sees a terminal dispatch (`/terminal/dispatches/:id`, the MCP
+`session_dispatch_status`) as its state, result code and times, without the screen's rows, the
+host's sentence or the session's activity. What it cannot see: a terminal, file content in any
+form from a host (files, transfers, diffs, patches, blobs), each step's output (captured screen
+lines, command output), the trigger's content and the run's inputs. That holds on the run
+routes and on the MCP run tools alike. A transfer leaves out what the agent keeps to itself
+without saying that it did.
+
+A **write** key can make a credential for a machine that is already connected (a host token or
+an install command, `POST /hosts/:id/tokens`, MCP `host_install_command`). That credential does
+not expire and is not tied to the key: revoking the key does not revoke it. Revoke the host's
+tokens as well when you revoke a write key.
+
 ### None can create another credential
 
 No tool, in either mode, at any tier, mints a credential. A personal API key cannot make or
-revoke a key on the REST API either: PodoKit requires a session a person signed in to. This is the invariant with the
+revoke a key on the REST API either: PodoKit requires a session a person signed in to. The same
+holds for the account's MCP tokens (`/account/mcp-tokens`): no key, at any tier, makes or revokes one. This is the invariant with the
 sharpest consequence: a credential that could issue credentials turns one leak into a
 foothold that revoking the original does not close.
 

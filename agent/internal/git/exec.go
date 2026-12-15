@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
@@ -148,6 +149,12 @@ func NewRunnerWithBinary(repo, gitBin string) Runner {
 		// them a plain `git status` refreshes the index and takes
 		// `.git/index.lock`, which collides with the human's own `git commit`.
 		// That is a real failure path, not a theoretical one.
+		// What the agent keeps to itself never appears in content this returns: a tracked
+		// file of that kind is left out of a diff or a patch, and a blob at such a path is refused.
+		args = protectContent(repo, args)
+		if args == nil {
+			return "", fmt.Errorf("%w: git refused a protected path", ErrFailed)
+		}
 		argv := []string{"--no-optional-locks", "-C", repo}
 		for _, setting := range options.Config {
 			argv = append(argv, "-c", setting)
@@ -220,4 +227,30 @@ func ignoreFailure(err error) error {
 		return nil
 	}
 	return err
+}
+
+// protectContent adds the pathspecs that leave protected paths out of a diff or a
+// patch, and returns nil for a blob read that names a protected path.
+func protectContent(repo string, args []string) []string {
+	if len(args) == 0 {
+		return args
+	}
+	switch args[0] {
+	case "diff":
+		if slices.Contains(args, "--no-index") {
+			return args
+		}
+		return append(append([]string{}, args...), excludeArgs(repo)...)
+	case "show":
+		if len(args) == 2 && !strings.HasPrefix(args[1], "-") && strings.Contains(args[1], ":") {
+			if blobProtected(repo, args[1]) || blobFileRefused(repo, args[1]) {
+				return nil
+			}
+			return args
+		}
+		if slices.Contains(args, "--patch") {
+			return append(append([]string{}, args...), excludeArgs(repo)...)
+		}
+	}
+	return args
 }

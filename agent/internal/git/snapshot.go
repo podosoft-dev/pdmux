@@ -145,7 +145,7 @@ func collectRepo(ctx context.Context, options SnapshotOptions, snapshot protocol
 	// A clean tree gets no working diff at all: three more git calls that can
 	// only produce empty patches, on every repository, on every pass.
 	if status != nil && status.Total > 0 {
-		diff, err := ReadWorkingDiff(ctx, git, status)
+		diff, err := ReadWorkingDiff(ctx, git, status, options.Path)
 		if err != nil {
 			return snapshot, err
 		}

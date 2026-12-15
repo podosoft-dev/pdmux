@@ -99,7 +99,7 @@ func TestRealGitQuotedPatch(t *testing.T) {
 			if err != nil || len(patch.Files) != 1 || patch.Files[0].Path != path {
 				t.Fatalf("patch = %+v, error=%v", patch, err)
 			}
-			diff, err := ReadWorkingDiff(context.Background(), run, nil)
+			diff, err := ReadWorkingDiff(context.Background(), run, nil, "")
 			if err != nil || len(diff.Unstaged) != 1 || diff.Unstaged[0].Path != path {
 				t.Fatalf("working diff = %+v, error=%v", diff, err)
 			}

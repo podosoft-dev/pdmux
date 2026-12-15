@@ -11,6 +11,7 @@ import type { AppPlugin } from "../core/services";
 import { resolveScopeId } from "../fleet/session-scope";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
+import { approvalForReadKey, isReadKey, runForReadKey } from "./run-redaction";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
@@ -130,7 +131,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      return { run: shown(session, await service.getRun(resolveScopeId(session), params.runId)) };
+      const run = shown(session, await service.getRun(resolveScopeId(session), params.runId));
+      return { run: isReadKey(session) ? runForReadKey(run) : run };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
@@ -202,7 +204,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .get("/workflows/approvals", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
-      return { approvals: await service.pendingApprovals(resolveScopeId(session), actorOf(session)) };
+      const approvals = await service.pendingApprovals(resolveScopeId(session), actorOf(session));
+      return { approvals: isReadKey(session) ? approvals.map(approvalForReadKey) : approvals };
     })
     .post("/workflows/approvals/:stepId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
