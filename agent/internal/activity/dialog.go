@@ -3,7 +3,9 @@ package activity
 import (
 	"fmt"
 	"regexp"
+	"regexp/syntax"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
@@ -22,7 +24,13 @@ type Dialog struct {
 	// has a pattern for, the pattern that finds it anywhere in the dialog's
 	// text. It never accepts anything: Declared says what a question named.
 	Declares map[string]*regexp.Regexp
+	// pieces are the stretches of plain text in Text's pattern at least
+	// pieceRunes long (Shows).
+	pieces []string
 }
+
+// pieceRunes is the shortest row Shows takes for a piece of a dialog's text.
+const pieceRunes = 8
 
 // DialogMatch is where a matched dialog's cursor is and which option says what
 // the caller wants, as indexes into Options, and the text Text captured in a
@@ -54,6 +62,7 @@ func compileDialog(field string, def *protocol.AiProfileDialog) (*Dialog, error)
 	if dialog.Text, err = whole("text", def.Text); err != nil {
 		return nil, err
 	}
+	dialog.pieces = textPieces(def.Text)
 	if dialog.Accept, err = whole("accept", def.Accept); err != nil {
 		return nil, err
 	}
@@ -185,4 +194,73 @@ func (d *Dialog) frame(lines []string) (DialogMatch, string, bool) {
 		return DialogMatch{}, "", false
 	}
 	return match, strings.Join(text, " "), true
+}
+
+// Shows says whether row could be a row of the dialog, drawn whole or cut
+// short: its top row or footer, one of its options with or without the cursor,
+// or at least pieceRunes of its text. A dialog somebody printed may be on a
+// screen only in part, its rest drawn by the time of the next read.
+func (d *Dialog) Shows(row string) bool {
+	row = strings.TrimSpace(row)
+	if d == nil || row == "" {
+		return false
+	}
+	if d.Top.MatchString(row) || d.Footer.MatchString(row) {
+		return true
+	}
+	option := strings.TrimSpace(strings.TrimPrefix(row, d.Cursor))
+	for _, pattern := range d.Options {
+		if pattern.MatchString(option) {
+			return true
+		}
+	}
+	if utf8.RuneCountInString(row) < pieceRunes {
+		return false
+	}
+	for _, piece := range d.pieces {
+		if strings.Contains(piece, row) || strings.Contains(row, piece) {
+			return true
+		}
+	}
+	return false
+}
+
+// textPieces is every run of plain text in the pattern source at least
+// pieceRunes long.
+func textPieces(source string) []string {
+	parsed, err := syntax.Parse(source, syntax.Perl)
+	if err != nil {
+		return nil
+	}
+	var pieces []string
+	keep := func(run []rune) {
+		if len(run) >= pieceRunes {
+			pieces = append(pieces, string(run))
+		}
+	}
+	var walk func(*syntax.Regexp)
+	walk = func(re *syntax.Regexp) {
+		switch re.Op {
+		case syntax.OpLiteral:
+			keep(re.Rune)
+		case syntax.OpConcat:
+			var run []rune
+			for _, sub := range re.Sub {
+				if sub.Op == syntax.OpLiteral {
+					run = append(run, sub.Rune...)
+					continue
+				}
+				keep(run)
+				run = nil
+				walk(sub)
+			}
+			keep(run)
+		default:
+			for _, sub := range re.Sub {
+				walk(sub)
+			}
+		}
+	}
+	walk(parsed)
+	return pieces
 }

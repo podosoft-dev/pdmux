@@ -68,19 +68,30 @@ func (t tmuxDispatch) foreground(pid int) int {
 }
 
 func (t tmuxDispatch) look(ctx context.Context) (dispatchLook, error) {
+	return t.read(ctx, false)
+}
+
+// lookOrdered is look that also checks the processes before it reads the screen
+// (orderedTarget).
+func (t tmuxDispatch) lookOrdered(ctx context.Context) (dispatchLook, error) {
+	return t.read(ctx, true)
+}
+
+func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, error) {
 	pane, err := t.activePane(ctx)
 	if err != nil {
 		return dispatchLook{}, err
 	}
+	target := activity.Target{Key: pane.Key(), ShellPID: pane.PID}
+	aiBefore := 0
+	if ordered {
+		aiBefore = t.observer.Begin().FrontAI(target)
+	}
 	screen, read := activity.CapturePane(ctx, t.tmux, pane)
 	pass := t.observer.Begin()
-	target := activity.Target{
-		Key:      pane.Key(),
-		ShellPID: pane.PID,
-		Screen:   func() (activity.Screen, bool) { return screen, read },
-	}
+	target.Screen = func() (activity.Screen, bool) { return screen, read }
 	judged := pass.Observe(target)
-	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target)}
+	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target), aiBefore: aiBefore}
 	if judged != nil && judged.Profile != nil {
 		for _, profile := range t.profiles {
 			if profile.ID == *judged.Profile && profile.Launch != nil {

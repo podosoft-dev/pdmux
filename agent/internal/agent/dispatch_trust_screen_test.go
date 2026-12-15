@@ -64,7 +64,7 @@ func (c *printedCLI) keys() []string {
 // cursor on row cursor.
 func screenOf(state string, pid, cursor int, lines ...[]string) dispatchLook {
 	look := at(state, "claude")
-	look.aiPID = pid
+	look.aiPID, look.aiBefore = pid, pid
 	look.screen.Lines = slices.Concat(lines...)
 	look.screen.CursorY = cursor
 	return look
@@ -137,7 +137,9 @@ func TestDispatchStartOwnScreen(t *testing.T) {
 			t.Fatalf("a question above the first draw: keys %q, result %+v", keys, result)
 		}
 
-		// The CLI's own question below those rows is answered.
+		// A question below those rows is left to a person too: rows of a question
+		// on the first screen may be the start of one the shell printed whose rest
+		// the next look draws ([TC-PDAGENT-356]).
 		own := withCursor(trustQuestion(t, "cl-folder-trust", folder), 0)
 		moved := withCursor(trustQuestion(t, "cl-folder-trust", folder), 1)
 		after := screenOf("idle", 600, 0, command, printed, []string{"❯ "})
@@ -150,8 +152,9 @@ func TestDispatchStartOwnScreen(t *testing.T) {
 			},
 			keyed: map[string]int{"down": 2, "enter": 3},
 		}
-		if result := run(t, folder, both, cli); result.Code != "ok" || !result.FolderTrustAccepted || !slices.Equal(cli.keys(), []string{"key:down", "key:enter"}) {
-			t.Fatalf("the CLI's own question: keys %q, result %+v", cli.keys(), result)
+		if result := run(t, folder, both, cli); result.Code != "START_WAITING" || result.FolderTrustAccepted || len(cli.keys()) != 0 ||
+			!strings.Contains(result.Message, "already on the screen when the CLI came to the front") {
+			t.Fatalf("a question below a printed one: keys %q, result %+v", cli.keys(), result)
 		}
 	})
 }

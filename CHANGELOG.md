@@ -54,6 +54,12 @@
   there later run with no question. A key the CLI drops while it starts is pressed again, at most
   three times. Needs agent 0.1.49: an older agent's start waits for a person, and the run page
   says to update the agent or answer in the session (#51).
+- A hands-free start in `bypass` or `planBypass` no longer leaves the CLI's bypass warning or
+  folder-trust question to a person only because the CLI drew it within the first 250 ms (three
+  starts in four with Claude Code 2.1.347): until it sees the CLI it ran in front, the start
+  waits 20 ms between looks, and it judges only screens read after a process check showed that
+  CLI. A question with any row on the first such screen is still left to a person, and so is
+  one the CLI draws before that screen is read.
 - A `host.exec` workflow step may list `outcomes` (at most 8) so the command chooses a named branch by its own result: an exit code or a list of them, a pattern tested against the first line of output (cut to 200 characters), or both, and up to 8 values set from templates. The first outcome that fits is the branch taken; with none the step is as before. The step's output gains `outcome` and `values` for a step after a join. A pattern follows the task pattern's bound (at most 3 repeats), and its match runs through one matcher that can be stopped at a deadline; a refused pattern says to prefer exit codes. The editor lists the outcomes in the node panel and marks the card, and the run page says which outcome was taken (#72).
 - Workflow nodes may leave out `position`: a definition with none is placed with the tidy-up rule when it is saved, `"layout": "auto"` places it again on every save and shows it as arranged automatically, and an edge may carry `"main": true`. The main path now follows the longest side of a `condition` instead of its first one, and the editor says when cards touch or overlap (#68). Tidy up and automatic placement use a wider row pitch (160 px, was 128), so a tidied graph is about a quarter taller than before; a branch's label and plus now sit on its own line only. See `docs/WORKFLOWS.md` §2.1.
 - `tools/affected-tests.mjs` says which unit suites, Go packages, preflight gates and e2e spec files a change needs, from the diff and the tests' own tags and imports, and widens to everything of a kind when it does not know; CI and the release still run everything.

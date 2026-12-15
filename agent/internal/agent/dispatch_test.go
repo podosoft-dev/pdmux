@@ -54,7 +54,7 @@ func at(state, profile string) dispatchLook {
 	look := dispatchLook{activity: &protocol.MuxActivity{State: state, Source: "screen"}}
 	if profile != "" {
 		look.activity.Profile = &profile
-		look.aiPID = 600
+		look.aiPID, look.aiBefore = 600, 600
 	}
 	return look
 }

@@ -625,7 +625,16 @@ started the CLI:
   the native engine a child of the shell it started), or the start presses nothing and waits.
   Rows that were on the screen when the CLI came to the front are never read as its question,
   and a question already there at that moment is left to a person: a shell profile that prints
-  a file holding the question cannot be told from the CLI asking it. The result carries
+  a file holding the question cannot be told from the CLI asking it. That moment is the first
+  screen the agent reads after a process check has already shown the CLI in front. The shell
+  has run the CLI by then, but with tmux what it printed before may not all be drawn yet, so a
+  row of the question's frame or text below the command line on that screen also leaves the
+  question to a person, and every later screen must be read after a process check that showed
+  the same CLI. Until it sees the CLI, such a start waits 20 ms between looks rather than
+  250 ms, so a question the CLI draws after that first screen is answered; in a real run
+  Claude Code 2.1.347 drew its bypass warning before the first look of a 250 ms wait in three
+  starts of four. A CLI that draws its question before that screen is read still leaves it to a
+  person. The result carries
   `folderTrustAccepted`, and when both dialogs show the agent answers them in the order they
   come. The step's record (`trustedFolder`), the run page and the audit row
   `workflow.run.folder-trust-accepted` (`folder`) name the folder the agent judged, with every

@@ -65,6 +65,12 @@ type dispatchLook struct {
 	// aiPID is the AI CLI in front that the session's shell started
 	// (activity.Pass.FrontAI); 0 when there is none or it cannot be told.
 	aiPID int
+	// aiBefore is the same, by a process check made before the look read the
+	// screen: an ordered look's own (orderedTarget), or the later check of the
+	// look before it (startLook). A CLI that came to the front while the screen
+	// was read shows in aiPID only. Only a start that may answer a start question
+	// reads it.
+	aiBefore int
 	// bypassWarningAccepted says a start pressed accept on the CLI's bypass
 	// warning before this look, whatever the look shows; folderTrustAccepted the
 	// same for its folder-trust question.
@@ -109,6 +115,11 @@ type dispatcher struct {
 	// settleFor is how long a started CLI may leave the shell in front before
 	// that reads as "it did not start".
 	settleFor time.Duration
+	// sightEvery is how often a start that may answer a start question looks
+	// until it first sees the CLI it ran in front: that first screen has to be
+	// read before the CLI draws its question, and a fast one draws it well
+	// within pollEvery (cliSight).
+	sightEvery time.Duration
 	// keyGap is the pause between two keys: a CLI that reads Escape and the
 	// next key together takes them for one Alt-key.
 	keyGap time.Duration
@@ -145,7 +156,7 @@ func (d dispatcher) marked(seen dispatchLook, profile string) {
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
-	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond}
 }
 
 // ownPrompt tells the observer a prompt of the dispatch's own is under way in
@@ -551,6 +562,31 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 // cwd names (acceptDialog) when the profile's BypassWarning or FolderTrust
 // matches the screen whole, the question naming that folder. Any other question,
 // or one after those, answers START_WAITING as before: a person decides.
+// orderedTarget is a target that can also check the processes before it reads
+// the screen (dispatchLook.aiBefore). That costs one more read of the process
+// table, so only a start that may answer a start question does it, and only
+// until it has seen its CLI (startLook).
+type orderedTarget interface {
+	lookOrdered(ctx context.Context) (dispatchLook, error)
+}
+
+// startLook is a look of a start. While first (a start that may answer a start
+// question and has not seen its CLI yet) it is an ordered look; a target that
+// has none reports aiBefore itself. After that, prior, the process check the look
+// before made after it read its own screen, stands for it: it came before this
+// look read the screen, and costs no read of its own.
+func startLook(ctx context.Context, target dispatchTarget, first bool, prior int) (dispatchLook, error) {
+	if first {
+		if ordered, ok := target.(orderedTarget); ok {
+			return ordered.lookOrdered(ctx)
+		}
+		return target.look(ctx)
+	}
+	now, err := target.look(ctx)
+	now.aiBefore = prior
+	return now, err
+}
+
 func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, model, effort, mode, cwd string, consent startConsent) (dispatchLook, error) {
 	launch, ok := d.launch(program)
 	if !ok {
@@ -583,6 +619,9 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	if d.observer != nil {
 		d.observer.Launching(seen.key, seen.screen, line)
 	}
+	// The rows on the screen when Enter went in, the command line last: rows
+	// below them on the CLI's first screen came after (sightOf).
+	typed := seen.screen.Lines[:min(max(seen.screen.CursorY+1, 0), len(seen.screen.Lines))]
 	if err := target.write(ctx, seen, "\r", false, false); err != nil {
 		return seen, err
 	}
@@ -624,23 +663,36 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 		look.bypassWarningWouldAccept = wouldAcceptWarning
 		return look, err
 	}
+	consented := trust != nil || warning != nil
+	// prior is the process check of the look before; none made before Enter
+	// can have seen the CLI.
+	prior := 0
 	began := time.Now()
 	var idleSince time.Time
 	for {
-		if err := d.wait(ctx, d.pollEvery); err != nil {
+		every := d.pollEvery
+		if cli == nil && consented && time.Since(began) < d.settleFor {
+			every = d.sightEvery
+		}
+		if err := d.wait(ctx, every); err != nil {
 			return finish(seen, refuse("START_TIMEOUT", "%s did not become ready in time", program))
 		}
-		now, err := target.look(ctx)
+		now, err := startLook(ctx, target, cli == nil && consented, prior)
 		if err != nil {
 			return finish(now, err)
 		}
-		seen = now
+		seen, prior = now, now.aiPID
 		if now.state() != activity.StateIdle {
 			idleSince = time.Time{}
 		}
 		if now.profile() == program {
 			if cli == nil {
-				cli = sightOf(now, trust, warning)
+				// The CLI came to the front while this look read the screen, which may
+				// hold none of what its shell printed first: look again at once.
+				if consented && now.aiBefore != now.aiPID {
+					continue
+				}
+				cli = sightOf(now, typed, trust, warning)
 			}
 			switch now.state() {
 			case activity.StateIdle:
@@ -690,7 +742,7 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 					if err != nil {
 						return finish(answered, err)
 					}
-					step.accepted, step.acceptedAt, seen = true, time.Now(), answered
+					step.accepted, step.acceptedAt, seen, prior = true, time.Now(), answered, answered.aiPID
 					continue
 				}
 				// The CLI has not drawn over the dialog it took yet.
@@ -770,6 +822,21 @@ func startConsentOf(command protocol.AgentDispatch) startConsent {
 // (nothing tells it from one the shell printed; the CLI took 0.5 s or more to
 // draw its first question, two looks), and every look before a key must show
 // the same process in front, run from the session's shell (FrontAI).
+//
+// ⚠ THAT FIRST LOOK IS ONE WHOSE SCREEN WAS READ AFTER A PROCESS CHECK HAD
+// SHOWN THE CLI IN FRONT (aiBefore), AND IT COMES SOON (sightEvery). A start
+// looked every pollEvery, while Claude Code 2.1.347 drew its bypass warning
+// sooner after its start than that: three starts in four of a real run met the
+// warning at that first look and left it to a person.
+//
+// ⚠ AND A PIECE OF A QUESTION ON THAT SCREEN COUNTS AS THE QUESTION. The shell
+// has run the CLI by then, but what it wrote before may not all be drawn yet
+// (tmux draws a pane's output on its own time), so the rest of a question it
+// printed could come with the next look. Any row of a dialog's frame or text
+// below the command line on that first screen leaves the question to a person
+// (Dialog.Shows), and every look after it must show the same process in front
+// both before and after it read the screen. A CLI that draws its question
+// before that look still waits for a person.
 type cliSight struct {
 	pid    int
 	before []string
@@ -778,8 +845,9 @@ type cliSight struct {
 
 // sightOf is the CLI as look first shows it in front: the rows above the
 // cursor, blank rows at their end dropped, and whether any of steps' dialogs
-// is framed on the screen.
-func sightOf(look dispatchLook, steps ...*startDialog) *cliSight {
+// is framed on the screen, or shows a row of it below typed, the rows that
+// were there when Enter went in.
+func sightOf(look dispatchLook, typed []string, steps ...*startDialog) *cliSight {
 	lines := look.screen.Lines
 	rows := len(lines)
 	if y := look.screen.CursorY; y >= 0 && y < rows {
@@ -796,6 +864,11 @@ func sightOf(look dispatchLook, steps ...*startDialog) *cliSight {
 		if _, framed := step.dialog.Declared(lines); framed {
 			sight.asked = true
 		}
+		for _, row := range lines[beforeRows(typed, lines):] {
+			if step.dialog.Shows(row) {
+				sight.asked = true
+			}
+		}
 	}
 	return sight
 }
@@ -806,7 +879,7 @@ func (c *cliSight) own(look dispatchLook) ([]string, string) {
 	switch {
 	case c.asked:
 		return nil, "the question was already on the screen when the CLI came to the front, and nothing tells it from text the shell printed"
-	case look.aiPID == 0 || look.aiPID != c.pid:
+	case look.aiPID == 0 || look.aiPID != c.pid || look.aiBefore != c.pid:
 		return nil, "the program in front is not the CLI this start ran from the session's shell"
 	}
 	lines := slices.Clone(look.screen.Lines)
@@ -1113,6 +1186,7 @@ func (d dispatcher) acceptDialog(ctx context.Context, target dispatchTarget, see
 	// that wraps the cursor afterwards (Down does, from the last row) can only make Enter
 	// choose the other option, which declines.
 	const moveTries = 3
+	prior := seen.aiPID
 moves:
 	for try := 1; ; try++ {
 		key, steps := "down", match.Accept-match.Selected
@@ -1138,6 +1212,7 @@ moves:
 			if err != nil {
 				return stop(seen, "the session could not be read again")
 			}
+			now.aiBefore, prior = prior, now.aiPID
 			own, why := cli.own(now)
 			if why != "" {
 				return stop(now, why)
@@ -1225,6 +1300,20 @@ type nativeDispatch struct {
 }
 
 func (n nativeDispatch) look(ctx context.Context) (dispatchLook, error) {
+	return n.read(ctx, false)
+}
+
+// lookOrdered is look that also checks the processes before it reads the screen
+// (orderedTarget).
+func (n nativeDispatch) lookOrdered(ctx context.Context) (dispatchLook, error) {
+	return n.read(ctx, true)
+}
+
+func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, error) {
+	var early *activity.Pass
+	if ordered {
+		early = n.observer.Begin()
+	}
 	reply, err := n.client.Request(ctx, nativeSession.Request{Action: "tail", ID: n.id})
 	if err != nil {
 		return dispatchLook{}, err
@@ -1245,7 +1334,11 @@ func (n nativeDispatch) look(ctx context.Context) (dispatchLook, error) {
 		Screen:         func() (activity.Screen, bool) { return screen, true },
 	}
 	judged := pass.Observe(target)
-	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target)}, nil
+	aiBefore := 0
+	if early != nil {
+		aiBefore = early.FrontAI(activity.Target{Key: target.Key, ShellPID: *info.PID})
+	}
+	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), aiBefore: aiBefore}, nil
 }
 
 // press writes the key's bytes through the helper's guarded send. A helper
