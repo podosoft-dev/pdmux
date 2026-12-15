@@ -91,7 +91,7 @@
     <Input bind:value={typed} placeholder={label} data-testid={`${testId}-input`} aria-label={label} />
   {/if}
   {#if failure}
-    <div class="text-status-danger min-w-0 text-sm break-keep wrap-anywhere" role="alert" data-testid={`${testId}-failure`}>{@render failure()}</div>
+    <div class="text-status-danger min-w-0 text-sm wrap-anywhere" role="alert" data-testid={`${testId}-failure`}>{@render failure()}</div>
   {/if}
   <ConfirmActions
     label={confirmLabel ?? i18n.t.dash.form.confirm}

@@ -4,6 +4,25 @@
 
 
 
+/*
+ * Korean breaks between words, never inside one, everywhere on a Korean page: the one rule for it.
+ * `keep-all` keeps a Korean word whole; `anywhere` still breaks a word too long for its box (an
+ * address, a hash) and, unlike `break-word`, does not make the box's smallest width grow by it.
+ * On the root, so it is inherited: an element with its own `break-all` (code, paths, hashes) keeps
+ * it, for itself and inside it. In `base`, so any utility (`break-all`, `break-words`) wins.
+ * ⚠ THE TERMINAL IS NOT TEXT TO REFLOW: its rows are the program's, cell for cell.
+ */
+@layer base {
+  html:lang(ko) {
+    word-break: keep-all;
+    overflow-wrap: anywhere;
+  }
+  html:lang(ko) .xterm {
+    word-break: normal;
+    overflow-wrap: normal;
+  }
+}
+
 /* Include utilities used by the compiled product workspace components. */
 @source "../../../node_modules/@pdmux/ui/dist";
 
