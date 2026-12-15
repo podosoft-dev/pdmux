@@ -15,7 +15,7 @@
  * (64 KiB) and nothing more, so a pattern it accepts can take exponential time; this accepts
  * only a subset of what it accepts. The flag is `u`, as `agent.task` runs it.
  */
-import { TASK_LINE_MAX, cutText, taskPatternIssue } from './workflow-task.js';
+import { TASK_LINE_MAX, cutText, outcomeLabelsOf, taskPatternIssue } from './workflow-task.js';
 
 /** Most outcomes one command declares. */
 export const EXEC_OUTCOMES_MAX = 8;
@@ -48,6 +48,8 @@ export interface ExecOutcome {
 	when: ExecOutcomeWhen;
 	/** Named values as templates, filled in when the outcome is taken. */
 	set?: Record<string, string>;
+	/** The name in more languages, by language code: what a person reads. The name stays the identifier. */
+	labels?: Record<string, string>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,7 +67,8 @@ export function execOutcomes(config: Record<string, unknown>): ExecOutcome[] {
 		else if (Array.isArray(exit)) when.exit = exit.filter((code): code is number => typeof code === 'number');
 		if (typeof item.when.match === 'string') when.match = item.when.match;
 		const set = isRecord(item.set) ? Object.fromEntries(Object.entries(item.set).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : undefined;
-		return [{ name: item.name, when, ...(set && Object.keys(set).length > 0 ? { set } : {}) }];
+		const labels = outcomeLabelsOf(item.labels);
+		return [{ name: item.name, when, ...(set && Object.keys(set).length > 0 ? { set } : {}), ...(labels ? { labels } : {}) }];
 	});
 }
 

@@ -10,7 +10,7 @@ import { cutText, DISPATCH_TEXT_MAX, inspectCaller, textLength, type TraceGiven,
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { NodeRunMark } from "./canvas-model";
-import { edgeConditionLabel, nodeTitle } from "./node-form";
+import { edgeConditionLabel, nodeTitle, outcomeBranchLabel } from "./node-form";
 
 type Copy = Messages["workflows"];
 
@@ -114,7 +114,14 @@ export function branchChoices(definition: Pick<WorkflowDefinition, "nodes" | "ed
   const whens = new Set<string>();
   for (const edge of definition.edges) if (edge.from === nodeId) whens.add(edge.when);
   whens.add("failure");
-  return [...whens].map((when) => ({ value: when, label: edgeConditionLabel(node, when, copy, locale) }));
+  return [...whens].map((when) => ({ value: when, label: edgeConditionLabel(node, when, copy, locale, definition) }));
+}
+
+/** How a visit ended, under its title: the branch it took, a named outcome by its label in `locale` (a repeat group's passed-on one too), else the ordinary way. */
+export function visitBranchText(definition: Pick<WorkflowDefinition, "nodes">, visit: Pick<TraceVisit, "nodeId" | "branch">, copy: Copy, locale: string): string {
+  if (!visit.branch) return copy.trace.branchOrdinary;
+  const node = definition.nodes.find((candidate) => candidate.id === visit.nodeId);
+  return fmt(copy.trace.branch, { branch: outcomeBranchLabel(node, visit.branch, locale, definition) ?? visit.branch });
 }
 
 /** A text as the panel first shows it: whole characters up to the fold, and how many there are in all. */

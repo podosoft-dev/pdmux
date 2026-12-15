@@ -24,8 +24,8 @@
   import BypassSetting from "./bypass-setting.svelte";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
-  import { ANY_SCOPE, defaultBranches, defaultRows, defaultScopes, defaultTargets, newDefaultRow, withDefaultRows, type DefaultRow } from "../defaults";
-  import { edgeConditionLabel, issueText, nodeTitle, tagsOf, typeLabel, type ScopedHost } from "../node-form";
+  import { ANY_SCOPE, defaultBranches, defaultBranchLabel, defaultRows, defaultScopes, defaultTargets, newDefaultRow, withDefaultRows, type DefaultRow } from "../defaults";
+  import { issueText, nodeTitle, tagsOf, typeLabel, type ScopedHost } from "../node-form";
   import type { WebhookCredentials, WorkflowDetail } from "../types";
   import { setAutoLayout } from "../graph";
   import { workflowError } from "../wording";
@@ -121,10 +121,9 @@
     return scope === ANY_SCOPE ? copy.settings.defaultScopeAny : typeLabel(scope, copy);
   }
 
-  /** A branch in words: an approval's answer by its label when one step of the kind names it. */
+  /** A branch in words: an outcome by its label, an approval's answer by its label when one step of the kind names it. */
   function branchLabel(scope: string, branch: string): string {
-    const step = scope === ANY_SCOPE ? undefined : draft.nodes.find((node) => node.type === scope);
-    return edgeConditionLabel(step, branch, copy, i18n.locale);
+    return defaultBranchLabel(draft, scope, branch, copy, i18n.locale);
   }
 
   function targetLabel(id: string): string {

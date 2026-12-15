@@ -6,6 +6,8 @@
  * validator and the engine read the same function, so the mark on a card, the list in its
  * panel and the line a run view draws are the edges the run follows.
  */
+import type { Messages } from "#lib/i18n/messages.js";
+import { edgeConditionLabel, outcomeBranchLabel } from "./node-form";
 import { stepStatesOf } from "./run-changes";
 import type { WorkflowStepView } from "./types";
 import {
@@ -90,6 +92,20 @@ export function defaultBranches(definition: WorkflowDefinition, scope: string): 
   }
   branches.delete("success");
   return [...branches];
+}
+
+/**
+ * A row's branch in words. A named outcome reads as its label in `locale` from whichever step of the scope ends with it
+ * (`pushed` is one task's, not every task's), a repeat group's passed-on outcome too; anything else reads as the first step
+ * of the kind names it, and for every step as the catalogue does.
+ */
+export function defaultBranchLabel(definition: WorkflowDefinition, scope: string, branch: string, copy: Messages["workflows"], locale: string): string {
+  const steps = definition.nodes.filter((node) => scope === ANY_SCOPE || node.type === scope);
+  for (const step of steps) {
+    const label = outcomeBranchLabel(step, branch, locale, definition);
+    if (label !== null && label !== branch) return label;
+  }
+  return edgeConditionLabel(scope === ANY_SCOPE ? undefined : steps[0], branch, copy, locale, definition);
 }
 
 /** The steps a default may go to: of the main graph, never the trigger or the clean-up. */

@@ -9668,3 +9668,35 @@ describe("[TC-PDFLOW-603] a command's outcome pattern is answered by the bounded
     expect(step?.branch ?? null).not.toBe("failure");
   });
 });
+
+describe("[TC-PDFLOW-611] an outcome's labels change what a screen says, never what a run reads", () => {
+  it("takes the branch by the name and gives the name to a template, with labels on the outcome", async () => {
+    const h = await harness();
+    const told: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { told.push(notice.message ?? ""); } } });
+    const flow = definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "stale", when: { exit: 2 }, labels: { ko: "오래됨" }, set: { title: "Stale" } }] } },
+        { id: "on-stale", type: "notify", config: { title: "stale", message: "{{ nodes.probe.output.outcome }}/{{ nodes.probe.output.values.title }}" } },
+      ],
+      [["start", "probe"], ["probe", "on-stale", "stale"]],
+    );
+    const { runId } = await started(h, flow);
+    await h.answer(0, { exitCode: 2, stdout: "x" });
+    await h.drain();
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "stale", output: { outcome: "stale", values: { title: "Stale" } } });
+    expect(JSON.stringify((await h.steps(runId)).get("probe")?.output)).not.toContain("오래됨");
+    expect(told).toEqual(["stale/Stale"]);
+  });
+
+  it("loads and runs a definition stored without labels exactly as before", async () => {
+    const h = await harness();
+    const { runId } = await started(h, definition(
+      [{ id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "stale", when: { exit: 2 } }] } }, { id: "on-stale", type: "notify", config: { title: "s" } }],
+      [["start", "probe"], ["probe", "on-stale", "stale"]],
+    ));
+    await h.answer(0, { exitCode: 2, stdout: "x" });
+    await h.drain();
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "stale" });
+  });
+});

@@ -16,16 +16,19 @@ import {
   answerKeys,
   approvalGrants,
   approvalOptionLabel,
+  outcomeNameLabel,
   approvalWords,
   CHECK_SHELL_TOOL,
   CHECK_SINCE_TYPES,
   checkRuleFields,
   checkSentence,
   CLEANUP_ENTRY_TYPE,
+  edgeConditions,
   eventNamesProgram,
   handoffMessage,
   hostInWorkflowScope,
   installedPrograms,
+  REPEAT_TYPE,
   sessionNodeOf,
   TASK_RESULT_FIELDS,
   TASK_TYPE,
@@ -526,6 +529,35 @@ export function conditionLabel(when: string, copy: Copy): string {
   return (copy.conditions as Record<string, string>)[when] ?? when;
 }
 
+/** A step an edge leaves; a repeat group's `id` finds the steps inside it. */
+type EdgeSource = Pick<WorkflowNode, "type" | "config"> & { id?: string };
+
+/** Whether `node` ends with `branch` as one of its own named outcomes: a task's or a command's, which its author chose. */
+function namesOutcome(node: Pick<WorkflowNode, "type" | "config">, branch: string): boolean {
+  if (node.type === TASK_TYPE) return taskOutcomes(node.config).some((outcome) => outcome.name === branch);
+  return node.type === "host.exec" && execOutcomeBranches(node.config).includes(branch);
+}
+
+/**
+ * A named outcome where `node` ends with it, as a reader of `locale` reads it. A task's or a command's own outcome reads as
+ * its label in `locale`, else its name. A repeat group takes on an outcome a step inside it leaves unhandled
+ * (`edgeConditions`), and reads as the label that step's author wrote; the first step inside with one wins. Null when
+ * `branch` is none of these: an approval's answer, the conditions every step has, a group's own `done` and `exhausted`, or
+ * a group's outcome nobody inside labelled in `locale` (it reads as before). Labels are only words: an edge, a default and
+ * a trace still carry the name.
+ */
+export function outcomeBranchLabel(node: EdgeSource | undefined, branch: string, locale: string, graph?: Pick<WorkflowDefinition, "nodes">): string | null {
+  if (!node) return null;
+  if (namesOutcome(node, branch)) return outcomeNameLabel(node.config, branch, locale);
+  if (node.type !== REPEAT_TYPE || node.id === undefined || !graph || edgeConditions(node).includes(branch)) return null;
+  for (const inner of graph.nodes) {
+    if (inner.group !== node.id || !namesOutcome(inner, branch)) continue;
+    const label = outcomeNameLabel(inner.config, branch, locale);
+    if (label !== branch) return label;
+  }
+  return null;
+}
+
 /**
  * An edge's condition as its source names it. An approval's branches are its options, so
  * one reads as the option's own label in `locale` when its author wrote one (`done` was
@@ -533,7 +565,7 @@ export function conditionLabel(when: string, copy: Copy): string {
  * the model answers with when nobody labelled it. The conditions every node has
  * (`success`, `failure`) and the built-in branches read from the catalogue.
  */
-export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config"> | undefined, when: string, copy: Copy, locale = ""): string {
+export function edgeConditionLabel(source: EdgeSource | undefined, when: string, copy: Copy, locale = "", graph?: Pick<WorkflowDefinition, "nodes">): string {
   if (source?.type === "approval" && Array.isArray(source.config.options) && when !== "success" && when !== "failure") {
     for (const option of source.config.options as unknown[]) {
       if (typeof option !== "object" || option === null) continue;
@@ -541,10 +573,10 @@ export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config">
       if (id === when && typeof label === "string" && label.trim().length > 0) return approvalOptionLabel(option, locale).trim();
     }
   }
-  // A task's outcome is a name its author chose, and reads as that name: `done` is not a repeat group's "when done".
-  if (source?.type === TASK_TYPE && taskOutcomes(source.config).some((outcome) => outcome.name === when)) return when;
-  // A command's outcome is a name its author chose, too.
-  if (source?.type === "host.exec" && execOutcomeBranches(source.config).includes(when)) return when;
+  // A task's or a command's outcome is a name its author chose, and reads as that name (or its label in `locale`): `done` is not
+  // a repeat group's "when done". A repeat group's edge for an outcome its steps pass on reads as the label too, given the graph.
+  const outcome = outcomeBranchLabel(source, when, locale, graph);
+  if (outcome !== null) return outcome;
   if (source?.type === "agent.judge" && Array.isArray(source.config.choices) && when !== "success" && when !== "failure") {
     const choice = (source.config.choices as unknown[]).find((candidate) => typeof candidate === "object" && candidate !== null && (candidate as { id?: unknown }).id === when);
     if (choice) return approvalOptionLabel(choice, locale).trim() || when;

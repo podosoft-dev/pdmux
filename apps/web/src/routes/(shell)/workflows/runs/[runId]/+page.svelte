@@ -222,7 +222,7 @@
     if (!handoff || handoff.from.length === 0) return null;
     const steps = handoff.from.map(({ nodeId, when }) => {
       const source = definition?.nodes.find((node) => node.id === nodeId);
-      return when === "success" ? titleOf(nodeId) : `${titleOf(nodeId)} (${edgeConditionLabel(source, when, copy, i18n.locale)})`;
+      return when === "success" ? titleOf(nodeId) : `${titleOf(nodeId)} (${edgeConditionLabel(source, when, copy, i18n.locale, definition ?? undefined)})`;
     });
     return fmt(copy.runView.handoff.from, { steps: steps.join(", ") });
   });

@@ -25,7 +25,7 @@
   import { workflowError } from "../wording";
   import type { TraceView, WorkflowRunView } from "../types";
   import { formatFlowDateTime } from "../time";
-  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, unfilledFirst, traceRequestFrom, unfilledSentence, visitInputs, visitTitle, type GivenRow } from "../trace-view";
+  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, unfilledFirst, traceRequestFrom, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
   import StepStatus from "./step-status.svelte";
 
   let {
@@ -269,7 +269,7 @@
                 <StepStatus status={visit.status} compact />
                 <span title={words.sourceHint[visit.source]}><StatusChip kind={visit.source === "assumed" ? "warning" : "idle"}>{words.source[visit.source]}</StatusChip></span>
               </div>
-              <p class="text-muted-foreground text-xs">{visit.branch ? fmt(words.branch, { branch: visit.branch }) : words.branchOrdinary}</p>
+              <p class="text-muted-foreground text-xs">{visitBranchText(definition, visit, copy, i18n.locale)}</p>
               {#if visit.code}<p class="text-status-danger text-xs break-words">{fmt(words.failsHere, { why: failureSentence(visit, copy) })}</p>{/if}
               {#each visitInputs(visit) as input (input.field)}
                 {@const key = `${visit.index}:${input.field}`}

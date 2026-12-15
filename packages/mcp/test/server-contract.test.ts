@@ -1507,7 +1507,7 @@ describe("[TC-PDMCP-133] the workflow tools tell an AI about agent.task", () => 
     for (const name of ["workflow_create", "workflow_update"]) {
       const definition = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
       expect(definition).toMatch(/use one agent\.task step instead of agent\.prompt and agent\.wait/);
-      expect(definition).toMatch(/outcomes: \[\{ name, pattern \}\] \(1-8/);
+      expect(definition).toMatch(/outcomes: \[\{ name, pattern, labels\? \}\] \(1-8/);
       expect(definition).toMatch(/first match wins/);
       expect(definition).toMatch(/The prompt must name \{\{ task\.resultPath \}\}/);
       expect(definition).toMatch(/nudges 0-5, default 1/);

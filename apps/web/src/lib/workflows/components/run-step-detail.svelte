@@ -16,7 +16,7 @@
   import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepElapsedMs, stepShownStatus, type FolderSentence, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
-  import { shownOutputKey, taskOutcomeText } from "../task-view";
+  import { shownOutputKey, stepOutcomeText } from "../task-view";
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
@@ -73,7 +73,7 @@
     return wouldSend && wouldSend.kind !== "save" ? true : shownOutputKey(step.nodeType, key);
   };
   const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key)));
-  const taskOutcome = $derived(step ? taskOutcomeText(step.nodeType, step.branch, step.output, copy) : null);
+  const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
   const verdicts = $derived(step?.nodeType === "session.check" ? checkLines(node?.config ?? {}, step.output ?? null, copy) : []);

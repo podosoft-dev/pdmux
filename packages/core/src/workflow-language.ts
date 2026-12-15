@@ -37,6 +37,26 @@ export function approvalOptionLabel(option: unknown, locale: string | null | und
 }
 
 /**
+ * What a reader of `locale` reads for a named outcome (a command's or a task's): the label the author wrote in that
+ * language, else the name. The name is the identifier (templates, `output.outcome`, edges, a trace's given branch read it), and
+ * only a screen draws a label in its place.
+ */
+export function outcomeLabel(outcome: unknown, locale: string | null | undefined): string {
+	if (!isRecord(outcome)) return '';
+	const name = typeof outcome.name === 'string' ? outcome.name : '';
+	const language = workflowLanguage(locale);
+	const labels = isRecord(outcome.labels) ? outcome.labels : {};
+	return (language ? text(labels[language]) : null) ?? name;
+}
+
+/** The same for a branch named in a step's `config.outcomes`: the label of the outcome of that name, else the name itself. */
+export function outcomeNameLabel(config: unknown, name: string, locale: string | null | undefined): string {
+	const outcomes = isRecord(config) && Array.isArray(config.outcomes) ? config.outcomes : [];
+	const found = outcomes.find((outcome) => isRecord(outcome) && outcome.name === name);
+	return found === undefined ? name : outcomeLabel(found, locale);
+}
+
+/**
  * An approval's title and message for a reader of `locale`, from the output of the step that
  * waits on it: the words the author wrote in that language, else the ones it was written with.
  * A title left out stays null, so the caller can say what kind of question it is instead.

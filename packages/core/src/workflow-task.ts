@@ -85,6 +85,8 @@ export const TASK_NUDGE_DEFAULT = 'Write the result of your task to {{ task.resu
 export interface TaskOutcome {
 	name: string;
 	pattern: string;
+	/** The name in more languages, by language code: what a person reads. The name stays the identifier. */
+	labels?: Record<string, string>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -96,10 +98,21 @@ export function taskFormat(config: Record<string, unknown>): TaskResultFormat | 
 	return (TASK_RESULT_FORMATS as readonly unknown[]).includes(config.result) ? (config.result as TaskResultFormat) : null;
 }
 
+/** The labels an outcome carries, by language code; the entries that are not text are left out, and none left is `undefined`. */
+export function outcomeLabelsOf(value: unknown): Record<string, string> | undefined {
+	if (!isRecord(value)) return undefined;
+	const labels = Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].length > 0));
+	return Object.keys(labels).length > 0 ? labels : undefined;
+}
+
 /** The outcomes listed, in order; an entry that is not one is left out. */
 export function taskOutcomes(config: Record<string, unknown>): TaskOutcome[] {
 	if (!Array.isArray(config.outcomes)) return [];
-	return config.outcomes.flatMap((item) => (isRecord(item) && typeof item.name === 'string' && typeof item.pattern === 'string' ? [{ name: item.name, pattern: item.pattern }] : []));
+	return config.outcomes.flatMap((item): TaskOutcome[] => {
+		if (!isRecord(item) || typeof item.name !== 'string' || typeof item.pattern !== 'string') return [];
+		const labels = outcomeLabelsOf(item.labels);
+		return [{ name: item.name, pattern: item.pattern, ...(labels ? { labels } : {}) }];
+	});
 }
 
 /** The branches of a task: its outcomes and `no-result` when it reads a result, `idle` when not, and those of a wait. */

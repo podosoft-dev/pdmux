@@ -1305,10 +1305,11 @@ function parseField(
 			value.forEach((outcome, index) => {
 				const outcomePath = `${fieldPath}[${index}]`;
 				if (!isRecord(outcome)) {
-					issues.add(outcomePath, 'FIELD_INVALID', 'An outcome is { name, pattern }', at);
+					issues.add(outcomePath, 'FIELD_INVALID', 'An outcome is { name, pattern, labels? }', at);
 					return;
 				}
-				unknownKeys(outcome, ['name', 'pattern'], outcomePath, issues, at);
+				unknownKeys(outcome, ['name', 'pattern', 'labels'], outcomePath, issues, at);
+				if (outcome.labels !== undefined) optionLabelsIssues(outcome.labels, `${outcomePath}.labels`, issues, at);
 				if (typeof outcome.name !== 'string' || !TASK_OUTCOME_PATTERN.test(outcome.name) || builtIn.includes(outcome.name)) {
 					issues.add(`${outcomePath}.name`, 'TASK_OUTCOME_NAME', `An outcome's name is lowercase letters, digits and -, starts with a letter, is at most 32 characters, and is not ${builtIn.join(', ')}`, at);
 				} else if (seen.has(outcome.name)) {
@@ -1334,10 +1335,11 @@ function parseField(
 			value.forEach((outcome, index) => {
 				const outcomePath = `${fieldPath}[${index}]`;
 				if (!isRecord(outcome)) {
-					issues.add(outcomePath, 'FIELD_INVALID', 'An outcome is { name, when, set? }', at);
+					issues.add(outcomePath, 'FIELD_INVALID', 'An outcome is { name, when, set?, labels? }', at);
 					return;
 				}
-				unknownKeys(outcome, ['name', 'when', 'set'], outcomePath, issues, at);
+				unknownKeys(outcome, ['name', 'when', 'set', 'labels'], outcomePath, issues, at);
+				if (outcome.labels !== undefined) optionLabelsIssues(outcome.labels, `${outcomePath}.labels`, issues, at);
 				if (typeof outcome.name !== 'string' || !EXEC_OUTCOME_NAME_PATTERN.test(outcome.name)) {
 					issues.add(`${outcomePath}.name`, 'EXEC_OUTCOME_NAME', "An outcome's name starts with a lowercase letter and holds lowercase letters, digits and dashes, at most 32 characters", at);
 				} else if ((EXEC_BUILT_IN_BRANCHES as readonly string[]).includes(outcome.name)) {

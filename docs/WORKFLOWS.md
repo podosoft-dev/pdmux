@@ -592,7 +592,7 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   `result`: `line` reads the file's first line, `json` reads one field (`field`, a dot path such
   as `status` or `result.state`, at most 8 parts). Without `result` the step only waits for the
   turn, and the result settings below are refused (`TASK_RESULT_UNSET`).
-- **Outcomes.** `outcomes`: 1 to 8 of `{ name, pattern }`. A name is lowercase letters, digits and
+- **Outcomes.** `outcomes`: 1 to 8 of `{ name, pattern, labels? }`. A name is lowercase letters, digits and
   `-`, starts with a letter, is at most 32 characters, and is not a branch the step already has
   (`success`, `failure`, `no-result`, `idle`, `waiting`, `interrupted`, `intervened`;
   `TASK_OUTCOME_NAME`). A pattern is a regular expression, matched against the first line (a
@@ -1332,7 +1332,7 @@ Without `outcomes` a command has two branches: `success` when it exits 0 and `fa
 `outcomes` it can also take a branch named for what it found, so a graph does not need a condition step after
 it to read an exit code or a line.
 
-- **`outcomes`** is an ordered list of at most 8. Each has a `name`, a `when` and, optionally, a `set`.
+- **`outcomes`** is an ordered list of at most 8. Each has a `name`, a `when` and, optionally, a `set` and `labels`.
   - `name`: a lowercase letter, then lowercase letters, digits or `-`, at most 32 characters. It is the
     name of a branch, so it is unique in the node and is not `success` or `failure`
     (`EXEC_OUTCOME_NAME`, `EXEC_OUTCOME_DUPLICATE`, `EXEC_OUTCOME_RESERVED`).
@@ -1370,6 +1370,11 @@ it to read an exit code or a line.
   an outcome like any other branch.
 - **A dry run** (§5.6) runs the command for real, as it does for every `host.exec`, so the outcome is the one the real
   result gives and the branch is taken. Nothing is held back.
+- **`labels`** (on a command's outcome and on a task's): `{ ko: "…" }`, the name in other languages, checked as an approval
+  option's labels are (at most 8 languages, 1 to 80 characters each). A screen in that language draws the label where it would
+  draw the name: the edge's label, the node panel's lines, the run's step, the trace's branches, a default branch in the
+  workflow's settings, and a repeat group's edge for an outcome a step inside it passes on. The name stays the identifier:
+  templates (`output.outcome`), edges, a trace's given branch, MCP and exports read the name, and a label is no branch.
 - **The editor.** The node panel lists the outcomes in the order they are tried, each with its name, exit codes, pattern and
   values, and adds, removes and reorders them (the two arrow buttons, or Alt and the arrow keys in the name box). The card
   shows how many it has. The run page's step says which outcome the command gave.

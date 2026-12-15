@@ -224,8 +224,8 @@ export function againMarks(definition: WorkflowDefinition, copy: Copy, locale = 
   for (const edge of definition.edges) {
     if (!isAgainEdge(definition, edge)) continue;
     const source = byId.get(edge.from);
-    const conditions = (source ? edgeConditions(source, definition) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale) }));
-    out.set(edge.from, [...(out.get(edge.from) ?? []), { edgeId: edge.id, when: edge.when, label: edgeConditionLabel(source, edge.when, copy, locale), conditions }]);
+    const conditions = (source ? edgeConditions(source, definition) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale, definition) }));
+    out.set(edge.from, [...(out.get(edge.from) ?? []), { edgeId: edge.id, when: edge.when, label: edgeConditionLabel(source, edge.when, copy, locale, definition), conditions }]);
   }
   return out;
 }
@@ -271,7 +271,7 @@ export function toFlowEdges(
   // A repeat group's "again" is a mark on its step, not a line.
   const drawn = definition.edges.filter((edge) => !isAgainEdge(definition, edge));
   const lines = taken.length > 0 ? [...drawn, ...taken] : drawn;
-  const routes = routesFor(taken.length > 0 ? { ...definition, edges: lines } : definition, (edge) => edgeConditionLabel(byId.get(edge.from), edge.when, copy, locale));
+  const routes = routesFor(taken.length > 0 ? { ...definition, edges: lines } : definition, (edge) => edgeConditionLabel(byId.get(edge.from), edge.when, copy, locale, definition));
   const cleanup = cleanupNodeIds(definition);
   return lines.map((edge) => {
     const source = byId.get(edge.from);
@@ -284,8 +284,8 @@ export function toFlowEdges(
       ...(before.get(edge.id)?.selected ? { selected: true } : {}),
       data: {
         when: edge.when,
-        label: edgeConditionLabel(source, edge.when, copy, locale),
-        conditions: (source ? edgeConditions(source, definition) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale) })),
+        label: edgeConditionLabel(source, edge.when, copy, locale, definition),
+        conditions: (source ? edgeConditions(source, definition) : [edge.when]).map((id) => ({ id, label: edgeConditionLabel(source, id, copy, locale, definition) })),
         problems: issues.byEdge.get(edge.id)?.length ?? 0,
         ...(edge.main === true ? { main: true } : {}),
         ...(route ? { route } : {}),

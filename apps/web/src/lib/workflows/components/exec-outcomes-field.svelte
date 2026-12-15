@@ -19,6 +19,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { issueText } from "../node-form";
+  import OutcomeLabelsField from "./outcome-labels-field.svelte";
   import { canAddOutcome, exitFromText, exitText, moved, newOutcome, newValueName, outcomeIssues, outcomeRowsOf, valueEntries, withValues, withWhen, type OutcomeRow } from "../exec-outcomes";
 
   let {
@@ -134,6 +135,7 @@
           <span>{words.unconnected}</span>
         </p>
       {/if}
+      <OutcomeLabelsField id={`${id}-${index}-label`} {row} siblings={rows} {editable} onChange={(next) => replace(index, next)} />
       <div class="grid gap-1">
         <Label for={`${id}-${index}-exit`} class="text-xs font-normal">{words.exit}</Label>
         <Input class="tap-target font-mono text-xs" id={`${id}-${index}-exit`} value={exitText(row)} disabled={!editable} inputmode="numeric" autocomplete="off" spellcheck={false}

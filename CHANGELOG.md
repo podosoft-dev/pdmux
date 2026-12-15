@@ -149,6 +149,11 @@
   the turn, reads the result file it names (`{{ task.resultPath }}`, new for every try) and follows
   the outcome its first line or a JSON field matches, reminding the CLI up to `nudges` times before
   `no-result`.
+- An outcome of an `agent.task` or of a command (`host.exec` `outcomes`) can carry `labels` by
+  language, as an approval option does. The editor, the run page, the trace panel and the default
+  branches in a workflow's settings show the label in the screen's language, else the name, also
+  where a repeat group passes the outcome on; the name stays what edges, defaults and traces carry.
+  The gallery's issue template ships its outcome labels in the language it is made in.
 - A workflow can run steps again: a `repeat` node frames them (each step in it names the group)
   and runs them up to `max` passes (1 to 10). An edge from a step inside to the frame is "again";
   the group ends `done` when a pass runs its course, `exhausted` after the last pass, or with the

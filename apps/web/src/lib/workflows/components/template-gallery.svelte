@@ -25,7 +25,7 @@
     if (busy) return;
     busy = id;
     try {
-      const created = await workflowsApi.create(workflowTemplate(id, copy.templates));
+      const created = await workflowsApi.create(workflowTemplate(id, copy.templates, i18n.locale));
       toast.success(fmt(copy.created, { name: created.name }));
       open = false;
       await goto(`/workflows/${created.id}`);

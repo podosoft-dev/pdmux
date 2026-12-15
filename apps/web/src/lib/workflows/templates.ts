@@ -6,7 +6,7 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { CLEANUP_ENTRY_TYPE, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
@@ -17,6 +17,12 @@ export type WorkflowTemplateId = (typeof WORKFLOW_TEMPLATE_IDS)[number];
 type Copy = Messages["workflows"]["templates"];
 
 const origin = { x: 0, y: 0 };
+
+/** An outcome's name in the language a template is made in: its `labels`, left out for English, where the name already reads as itself. */
+function labelsIn(locale: string, word: string): { labels?: Record<string, string> } {
+  const language = workflowLanguage(locale);
+  return language === "" || language === "en" ? {} : { labels: { [language]: word } };
+}
 
 function node(id: string, type: string, config: Record<string, unknown> = {}, extra: Partial<WorkflowNode> = {}): WorkflowNode {
   return { id, type, config, position: origin, ...extra };
@@ -96,7 +102,7 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
  * - In a dry run the save answers with the folder it would have used, so the task's prompt
  *   reads the same as in a real run (§5.6).
  */
-function issueEndToEnd(copy: Copy): WorkflowDefinition {
+function issueEndToEnd(copy: Copy, locale: string): WorkflowDefinition {
   const words = copy.issueEndToEnd;
   const connection = "github";
   const nodes = [
@@ -113,7 +119,7 @@ function issueEndToEnd(copy: Copy): WorkflowDefinition {
       session: "pick",
       text: words.task,
       result: "line",
-      outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
+      outcomes: [{ name: "done", pattern: "^DONE\\b", ...labelsIn(locale, words.outcomeDone) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.outcomeBlocked) }],
     }, { group: "tries", timeoutMs: 7_200_000 }),
     node("check", "session.check", {
       session: "pick",
@@ -132,7 +138,7 @@ function issueEndToEnd(copy: Copy): WorkflowDefinition {
       options: [{ id: "push", label: words.push, grants: ["push"] }, { id: "stop", label: words.stop }],
       timeLimitMinutes: 60,
     }),
-    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+" }] }),
+    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+", ...labelsIn(locale, words.outcomePushed) }] }),
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
     node("stuck", "handoff", { message: words.stuck }),
     node("spent", "handoff", { message: words.spent }),
@@ -166,12 +172,12 @@ function issueEndToEnd(copy: Copy): WorkflowDefinition {
 }
 
 /** The definition a template starts from, worded in the reader's language. */
-export function workflowTemplate(id: WorkflowTemplateId, copy: Copy): WorkflowDefinition {
+export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en"): WorkflowDefinition {
   switch (id) {
     case "blank":
       return build(copy.blank.name, [node("start", "trigger.manual")], []);
     case "issueEndToEnd":
-      return issueEndToEnd(copy);
+      return issueEndToEnd(copy, locale);
     case "githubIssues":
       return issueQueue(copy, { name: copy.githubIssues.name, connection: "github", project: "owner/repo", doneStatus: "closed" });
     case "jiraIssues":

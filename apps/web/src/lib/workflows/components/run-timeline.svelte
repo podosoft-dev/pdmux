@@ -25,7 +25,7 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { failureWords, stepSaid } from "../error-words";
-  import { taskActions, taskActionText } from "../task-view";
+  import { stepActionText, taskActions } from "../task-view";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -150,7 +150,7 @@
               {#each inner as action, index (index)}
                 <li class="flex min-w-0 gap-2" data-testid="workflow-timeline-action" data-what={action.what} data-outcome={action.outcome}>
                   <span class="shrink-0 font-mono tabular-nums">{clock(action.at)}</span>
-                  <span class="min-w-0 break-words">{taskActionText(action, copy)}</span>
+                  <span class="min-w-0 break-words">{stepActionText(action, node, copy, i18n.locale)}</span>
                 </li>
               {/each}
             </ol>

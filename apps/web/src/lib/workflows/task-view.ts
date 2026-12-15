@@ -7,9 +7,10 @@
  * checked for its shape before it is read: a run started before a change to this shape, or
  * a step that never got past its prompt, shows what it has and no more.
  */
-import { TASK_NO_RESULT, TASK_TYPE } from "@pdmux/core";
+import { outcomeNameLabel, TASK_NO_RESULT, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import type { WorkflowStepView } from "./types";
 
 type Copy = Messages["workflows"];
 
@@ -48,8 +49,11 @@ export function noResultText(reason: string | undefined, copy: Copy): string {
   return (reason && words[reason]) || words.unknown || "";
 }
 
+/** A named outcome as a reader of the screen's language reads it: its label, else the name (`outcomeNameLabel` of the step's config). */
+export type OutcomeWords = (name: string) => string;
+
 /** One sub-entry's words: "Prompt sent", "The turn ended", "Result read: done". */
-export function taskActionText(action: TaskActionView, copy: Copy): string {
+export function taskActionText(action: TaskActionView, copy: Copy, outcomeWords: OutcomeWords = (name) => name): string {
   const words = copy.runView.task;
   switch (action.what) {
     case "prompt":
@@ -60,7 +64,7 @@ export function taskActionText(action: TaskActionView, copy: Copy): string {
       // A branch the turn ended on, or the code of a failure: the code follows the words, never leads.
       return (words.turn as Record<string, string>)[action.outcome] ?? fmt(words.turnFailed, { code: action.outcome });
     case "read":
-      return action.outcome === TASK_NO_RESULT ? fmt(words.readNone, { reason: noResultText(action.reason, copy) }) : fmt(words.readOutcome, { outcome: action.outcome });
+      return action.outcome === TASK_NO_RESULT ? fmt(words.readNone, { reason: noResultText(action.reason, copy) }) : fmt(words.readOutcome, { outcome: outcomeWords(action.outcome) });
   }
 }
 
@@ -69,26 +73,41 @@ export function taskActionText(action: TaskActionView, copy: Copy): string {
  * found none and why, with the reminders it sent. Nothing while the step has not finished, or
  * for a task that reads no result file (its branch says how the turn ended).
  */
-export function taskOutcomeText(nodeType: string, branch: string | null, output: Record<string, unknown> | null, copy: Copy): string | null {
-  if (nodeType === "host.exec") return execOutcomeText(branch, output, copy);
+export function taskOutcomeText(nodeType: string, branch: string | null, output: Record<string, unknown> | null, copy: Copy, outcomeWords: OutcomeWords = (name) => name): string | null {
+  if (nodeType === "host.exec") return execOutcomeText(branch, output, copy, outcomeWords);
   if (nodeType !== TASK_TYPE || !output || branch === null) return null;
   const words = copy.runView.task;
   const nudges = typeof output.nudges === "number" ? output.nudges : 0;
   const after = nudges > 0 ? ` ${fmt(words.afterNudges, { count: nudges })}` : "";
   const value = typeof output.value === "string" ? output.value : "";
-  if (typeof output.outcome === "string") return `${fmt(value ? words.outcomeMatched : words.outcome, { outcome: output.outcome, value })}${after}`;
+  if (typeof output.outcome === "string") return `${fmt(value ? words.outcomeMatched : words.outcome, { outcome: outcomeWords(output.outcome), value })}${after}`;
   if (branch === TASK_NO_RESULT) return `${fmt(words.noResult, { reason: noResultText(typeof output.reason === "string" ? output.reason : undefined, copy) })}${after}`;
   return null;
+}
+
+/** A step's named outcomes as `node`'s author labelled them in `locale`, else as their names. */
+function outcomeWordsOf(node: Pick<WorkflowNode, "config"> | null | undefined, locale: string): OutcomeWords {
+  return (outcome) => outcomeNameLabel(node?.config, outcome, locale);
+}
+
+/** A task's sub-entry as the run's timeline says it: `taskActionText`, with the outcome it read in `node`'s labels for `locale`. */
+export function stepActionText(action: TaskActionView, node: Pick<WorkflowNode, "config"> | null | undefined, copy: Copy, locale: string): string {
+  return taskActionText(action, copy, outcomeWordsOf(node, locale));
+}
+
+/** What a run step came to, as its panel says it: `taskOutcomeText`, with the outcome read as `node`'s author labelled it in `locale`. */
+export function stepOutcomeText(step: Pick<WorkflowStepView, "nodeType" | "branch" | "output">, node: Pick<WorkflowNode, "config"> | null | undefined, copy: Copy, locale: string): string | null {
+  return taskOutcomeText(step.nodeType, step.branch, step.output, copy, outcomeWordsOf(node, locale));
 }
 
 /**
  * What a command with outcomes decided, in a sentence: the outcome it gave and, when no line leaves
  * it, that the step took the built-in branch instead. A command without outcomes has none.
  */
-function execOutcomeText(branch: string | null, output: Record<string, unknown> | null, copy: Copy): string | null {
+function execOutcomeText(branch: string | null, output: Record<string, unknown> | null, copy: Copy, outcomeWords: OutcomeWords): string | null {
   if (!output || typeof output.outcome !== "string" || output.values === undefined) return null;
   const words = copy.runView.execOutcome;
-  if (output.unconnected !== true) return fmt(words.taken, { outcome: output.outcome });
+  if (output.unconnected !== true) return fmt(words.taken, { outcome: outcomeWords(output.outcome) });
   // A failed command has no branch recorded: it took `failure`.
-  return fmt(words.unconnected, { outcome: output.outcome, branch: branch ?? "failure" });
+  return fmt(words.unconnected, { outcome: outcomeWords(output.outcome), branch: branch ?? "failure" });
 }

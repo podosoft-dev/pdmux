@@ -70,6 +70,7 @@
   import { catalogOf, modelChoices } from "../programs";
   import CheckRulesField from "./check-rules-field.svelte";
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
+  import OutcomeLabelsField from "./outcome-labels-field.svelte";
   import ModelPicker from "./model-picker.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
@@ -345,18 +346,23 @@
   }
 
   /** A task's outcome as the form edits it: the branch's name, and the pattern its result is matched by. */
-  type OutcomeRow = { name: string; pattern: string };
+  type OutcomeRow = { name: string; pattern: string; labels?: unknown };
   function outcomesOf(value: unknown): OutcomeRow[] {
     if (!Array.isArray(value)) return [];
     return value.map((outcome) => {
       const record = outcome !== null && typeof outcome === "object" ? (outcome as Record<string, unknown>) : {};
-      return { name: text(record.name), pattern: text(record.pattern) };
+      return { name: text(record.name), pattern: text(record.pattern), ...(record.labels !== undefined ? { labels: record.labels } : {}) };
     });
   }
 
   function setOutcome(index: number, part: keyof OutcomeRow, value: string): void {
     if (!node) return;
     setField("outcomes", outcomesOf(node.config.outcomes).map((row, at) => (at === index ? { ...row, [part]: value } : row)));
+  }
+
+  function setOutcomeRow(index: number, next: OutcomeRow): void {
+    if (!node) return;
+    setField("outcomes", outcomesOf(node.config.outcomes).map((row, at) => (at === index ? next : row)));
   }
 
   function addOutcome(): void {
@@ -608,6 +614,7 @@
     {@const rows = outcomesOf(value)}
     <div class="grid gap-2" data-testid="workflow-outcomes">
       {#each rows as row, index (index)}
+        <div class="grid gap-1.5" data-testid="workflow-outcome-block">
         <div class="flex min-w-0 items-center gap-2" data-testid="workflow-outcome-row">
           <Input class="tap-target min-w-0 flex-1 basis-0 font-mono text-xs" aria-label={copy.sheet.outcomeName} value={row.name} disabled={!editable} oninput={(event) => setOutcome(index, "name", event.currentTarget.value)} data-testid="workflow-outcome-name" />
           <Input class="tap-target min-w-0 flex-[2] basis-0 font-mono text-xs" aria-label={copy.sheet.outcomePattern} placeholder={copy.sheet.outcomePattern} value={row.pattern} disabled={!editable} oninput={(event) => setOutcome(index, "pattern", event.currentTarget.value)} data-testid="workflow-outcome-pattern" />
@@ -616,6 +623,8 @@
               <XIcon class="size-4" aria-hidden="true" />
             </Button>
           {/if}
+        </div>
+        <OutcomeLabelsField id={`${id}-outcome-${index}`} {row} siblings={rows} {editable} onChange={(next) => setOutcomeRow(index, next as OutcomeRow)} />
         </div>
       {/each}
       {#if editable && rows.length < TASK_OUTCOMES_MAX}
@@ -834,7 +843,7 @@
               {#each inherited as edge (edge.id)}
                 <li class="grid gap-0.5" data-testid="workflow-node-inherited-row" data-when={edge.when} data-target={edge.to} data-scope={edge.scope}>
                   <span class="flex min-w-0 items-center gap-1.5">
-                    <span class="shrink-0">{edgeConditionLabel(node, edge.when, copy, i18n.locale)}</span>
+                    <span class="shrink-0">{edgeConditionLabel(node, edge.when, copy, i18n.locale, editor.draft)}</span>
                     <ArrowRightIcon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
                     <span class="min-w-0 truncate" title={titleOf(edge.to)}>{titleOf(edge.to)}</span>
                   </span>
