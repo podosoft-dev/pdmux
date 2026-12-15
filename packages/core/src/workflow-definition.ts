@@ -39,6 +39,7 @@ import {
 	execOutcomeBranches,
 	execPatternIssue,
 } from './workflow-exec.js';
+import { APPROVAL_APPROVERS_MAX, APPROVAL_FACT_TEMPLATE_MAX, APPROVAL_FACTS_MAX, APPROVER_ID_PATTERN } from './approval-facts.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
 import { matchPatternProblem } from './workflow-match.js';
@@ -194,7 +195,11 @@ export type WorkflowFieldKind =
 	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes? }` (`ISSUE_SKIP_LIMITS`). */
 	| 'skip'
 	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles? }` (`ISSUE_SAVE_LIMITS`). */
-	| 'save';
+	| 'save'
+	/** `approval`: up to `maxLength` facts `{ label, labels?, value }`, `value` a template (`approval-facts.ts`). */
+	| 'facts'
+	/** `approval`: up to `maxLength` members by user id, each once; membership is the server's check (`approval-facts.ts`). */
+	| 'approvers';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -585,6 +590,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			remindAfterMinutes: { kind: 'number', min: 1, max: APPROVAL_MINUTES_MAX },
 			remindEveryMinutes: { kind: 'number', min: 5, max: APPROVAL_MINUTES_MAX },
 			remindTimes: { kind: 'number', min: 1, max: APPROVAL_REMINDERS_MAX },
+			// Short lines from earlier steps the card lists, filled when it opens; one that names nothing reads "not given".
+			facts: { kind: 'facts', maxLength: APPROVAL_FACTS_MAX },
+			// Members who may answer besides the run's owner and the administrators. Only a person on the page writes these.
+			approvers: { kind: 'approvers', maxLength: APPROVAL_APPROVERS_MAX },
 		},
 		// `timeout` only where a time limit is set, so a stored approval without one has the branches it had.
 		branches: (config) => [...optionIds(config.options), ...(config.timeLimitMinutes !== undefined ? [APPROVAL_TIMEOUT_BRANCH] : [])],
@@ -1455,6 +1464,47 @@ function parseField(
 			if (value.maxFiles !== undefined && !wholeNumber(value.maxFiles, maxFiles.min, maxFiles.max)) {
 				issues.add(`${fieldPath}.maxFiles`, 'FIELD_INVALID', `maxFiles must be a whole number from ${maxFiles.min} to ${maxFiles.max}`, at);
 			}
+			return;
+		}
+		case 'facts': {
+			if (!Array.isArray(value) || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list at most ${max} facts`, at);
+				return;
+			}
+			value.forEach((fact, index) => {
+				const factPath = `${fieldPath}[${index}]`;
+				if (!isRecord(fact)) {
+					issues.add(factPath, 'FIELD_INVALID', 'A fact is { label, value, labels? }', at);
+					return;
+				}
+				unknownKeys(fact, ['label', 'labels', 'value'], factPath, issues, at);
+				if (typeof fact.label !== 'string' || fact.label.trim().length === 0 || fact.label.length > OPTION_LABEL_LIMIT) {
+					issues.add(`${factPath}.label`, 'FIELD_INVALID', `A fact's label is 1 to ${OPTION_LABEL_LIMIT} characters`, at);
+				}
+				if (fact.labels !== undefined) optionLabelsIssues(fact.labels, `${factPath}.labels`, issues, at);
+				if (typeof fact.value !== 'string' || fact.value.trim().length === 0 || fact.value.length > APPROVAL_FACT_TEMPLATE_MAX) {
+					issues.add(`${factPath}.value`, 'FIELD_INVALID', `A fact's value is 1 to ${APPROVAL_FACT_TEMPLATE_MAX} characters`, at);
+				} else {
+					checkTemplate(fact.value, `${factPath}.value`, issues, at);
+				}
+			});
+			return;
+		}
+		case 'approvers': {
+			if (!Array.isArray(value) || value.length > max) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must name at most ${max} members`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			value.forEach((id, index) => {
+				if (typeof id !== 'string' || !APPROVER_ID_PATTERN.test(id)) {
+					issues.add(`${fieldPath}[${index}]`, 'FIELD_INVALID', "An approver is a member's user id", at);
+				} else if (seen.has(id)) {
+					issues.add(`${fieldPath}[${index}]`, 'DUPLICATE_ID', `Approver ${id} appears twice`, at);
+				} else {
+					seen.add(id);
+				}
+			});
 			return;
 		}
 		case 'localized': {

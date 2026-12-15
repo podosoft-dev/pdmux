@@ -215,7 +215,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const input = dto(WorkflowDecisionDto, body);
       return audit(pdmux, request, session, "workflow.approval.decide",
         () => service.decide(resolveScopeId(session), params.stepId, actorOf(session), input.option),
-        (result) => ({ type: "workflow-run", id: result.runId, metadata: { stepId: result.stepId, option: result.option } }));
+        (result) => ({ type: "workflow-run", id: result.runId, metadata: { stepId: result.stepId, option: result.option, ...(result.namedApprover ? { namedApprover: true } : {}) } }));
     })
     .post("/workflows/hooks/:token", async ({ request, params, set }) => {
       const text = await boundedText(request);

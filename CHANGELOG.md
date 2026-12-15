@@ -132,6 +132,7 @@
   a site's own hook can gate a push or a deploy on a person's answer. Only a person signed in to
   the web app chooses such an answer, no key can write one into a workflow, and the grant ends with
   the lease. pdmux enforces nothing on the host itself. See `docs/WORKFLOWS.md` §4.1.
+- An approval can list up to 8 one-line facts from earlier steps on its card (not in its notification, not for a read-tier key) and name up to 10 members who may answer it besides the owner and administrators, on the page and only while they are members; a key can neither answer for them nor name anyone.
 - An approval can remind (the same notification again, up to 10 times) and have a time limit,
   after which it takes its `timeout` branch without choosing an answer or granting anything; with
   no such branch it fails with `APPROVAL_TIMED_OUT`. See `docs/WORKFLOWS.md` §3.7.

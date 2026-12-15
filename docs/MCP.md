@@ -462,6 +462,11 @@ The first answer wins. A later one, from any of these paths, is refused with
 language when its author wrote them, `byName`, `at`, and `via` with a key's name but never its id), so the caller learns who answered and what, rather than
 that the approval is gone. Only someone who could have answered is told.
 
+An approval's `facts` (WORKFLOWS.md §3.7) are filled from step outputs, so a read token does not
+get them, as it does not get the title and the message; an operate token does. A token never
+answers as a member an approval names in `approvers`, even that member's own token, and a save
+through a token cannot add a name there (`APPROVAL_NEEDS_PERSON`).
+
 Without an allowed key, `workflow_approvals_list` returns what each approval asks, its
 options and `decideAt` (the run's page), together with a sentence saying who can answer.
 `workflow_run_start` on a workflow that is turned off is refused with `WORKFLOW_DISABLED` unless the key

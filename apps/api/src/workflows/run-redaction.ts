@@ -34,7 +34,8 @@ function stepForReadKey(step: StepView): StepView {
  * nothing rendered. The title and the message are filled from step outputs (a template may
  * name a host's output), so both are left out, and so are their translations.
  */
-export function approvalForReadKey<T extends { title: string; message: string; nodeId: string; localized?: ApprovalView["localized"] }>(approval: T): T {
-  const { localized: _dropped, ...rest } = approval;
+export function approvalForReadKey<T extends { title: string; message: string; nodeId: string; localized?: ApprovalView["localized"]; facts?: ApprovalView["facts"] }>(approval: T): T {
+  // Its facts are filled from step outputs as well.
+  const { localized: _dropped, facts: _facts, ...rest } = approval;
   return { ...rest, title: approval.nodeId, message: "" } as T;
 }

@@ -5,7 +5,8 @@
  * Pure, so the rules are unit-tested without a browser; the run view, the status cards
  * and the approval inbox all read a run through these and never decide it twice.
  */
-import { approvalOptionLabel, approvalWords, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, TASK_TYPE, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { factsOf } from "./approval-facts";
+import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, TASK_TYPE, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
@@ -347,6 +348,8 @@ export interface PendingApproval {
   deadlineAt: string | null;
   timeLimit?: true;
   reminders?: ApprovalRemindersView;
+  /** Short lines from earlier steps, filled when it opened; absent when it lists none. */
+  facts?: ApprovalFact[];
 }
 
 /**
@@ -386,6 +389,7 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
     deadlineAt: step.deadlineAt,
     ...(output.timeLimit === true ? { timeLimit: true as const } : {}),
     ...(remindersOf(output) ? { reminders: remindersOf(output) as ApprovalRemindersView } : {}),
+    ...(factsOf(output.facts).length > 0 ? { facts: factsOf(output.facts) } : {}),
   };
 }
 

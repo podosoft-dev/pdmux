@@ -1,4 +1,5 @@
 import { JOBS, RATE_LIMIT_ROUTES, type Unsubscribe } from "@podosoft/podokit-runtime";
+import { SqlWorkflowMembers } from "./approval-named";
 import { Elysia } from "elysia";
 
 import { recordAudit } from "../common/audit-text";
@@ -103,7 +104,7 @@ export const workflowModule: PodokitModule = {
     });
     engine.setPorts({ notifier: notices, events: notices });
     setNotifyActionHandler(WORKFLOW_DECIDE_ACTION, notices.actionHandler());
-    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId));
+    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId), new SqlWorkflowMembers(dataSource));
 
     services.resolve(ACCESS_POLICY).register("POST", WORKFLOW_HOOK_ROUTE, "public");
     const budgets = services.tryResolve(RATE_LIMIT_ROUTES);

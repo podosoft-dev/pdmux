@@ -3,6 +3,7 @@
  * `workflows.service.ts` views; the definition itself is `@pdmux/core`'s type, so the
  * editor and the server agree on it by construction.
  */
+import type { ApprovalFact } from "@pdmux/core";
 import type { TraceResult, WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 
 /** `handed-over`: a hand-over step ended the run for a person to take on; neither a success nor a failure. */
@@ -184,6 +185,8 @@ export interface WorkflowApprovalView {
   timeLimit?: true;
   /** Reminders sent so far, of how many it sends at most. */
   reminders?: ApprovalRemindersView;
+  /** Short lines from earlier steps, filled when it opened; absent when it lists none, and from a read-tier key. */
+  facts?: ApprovalFact[];
 }
 
 export interface ApprovalRemindersView {

@@ -40,6 +40,7 @@
   import * as Popover from "#lib/components/ui/popover/index.js";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import { leftApprovers, namesApprovers, withoutApprovers } from "#lib/workflows/approval-facts.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "#lib/workflows/api.js";
   import JsonDialog from "#lib/workflows/components/json-dialog.svelte";
@@ -104,6 +105,9 @@
   let leaveOpen = $state(false);
   let leaveTo = $state<URL | null>(null);
   let leaving = false;
+  /** Approvers named in the draft who are no longer members, found by the last save. */
+  let leftApproverIds = $state<string[]>([]);
+  let leftApproversOpen = $state(false);
 
   /**
    * Where this page's toasts go. The shell's toaster sits bottom-right, which is exactly
@@ -215,9 +219,42 @@
     fitKey++;
   }
 
+  /**
+   * Saves, asking first when an approval names someone who has left the organization: the server
+   * refuses such a save, so the confirm offers to remove them and save. The member list is read
+   * fresh here; when it cannot be read, the save goes ahead and the server's refusal says why.
+   */
   async function save(): Promise<void> {
     if (!canSave) return;
     saving = true;
+    try {
+      if (namesApprovers(editor.draft)) {
+        const members = await workflowsApi.members().catch(() => null);
+        const left = members ? leftApprovers(editor.draft, members) : [];
+        if (left.length > 0) {
+          leftApproverIds = left;
+          leftApproversOpen = true;
+          return;
+        }
+      }
+      await store();
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function removeLeftAndSave(): Promise<void> {
+    change(withoutApprovers(editor.draft, leftApproverIds));
+    leftApproverIds = [];
+    saving = true;
+    try {
+      await store();
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function store(): Promise<void> {
     try {
       const saved = await workflowsApi.save(detail.id, editor.draft);
       detail = saved;
@@ -229,8 +266,6 @@
     } catch (cause) {
       const words = workflowErrorWords(cause, copy, "", editor.draft);
       toast.error(words.text, { ...toastPlace, ...(words.detail ? { description: words.detail } : {}) });
-    } finally {
-      saving = false;
     }
   }
 
@@ -480,6 +515,14 @@
 
 <JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />
 <RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} onStarted={() => { runsKey++; tab = "runs"; }} />
+<ConfirmDialog
+  bind:open={leftApproversOpen}
+  title={copy.editor.approversLeftTitle}
+  warning={fmt(copy.editor.approversLeftWarning, { count: leftApproverIds.length })}
+  confirmLabel={copy.editor.approversLeftConfirm}
+  testId="workflow-approvers-left"
+  onConfirm={removeLeftAndSave}
+/>
 <ConfirmDialog
   bind:open={leaveOpen}
   title={copy.editor.leaveTitle}

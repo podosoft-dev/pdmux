@@ -1,4 +1,4 @@
-import { approvalGrants, branchLeaves, edgeConditions, effectiveEdges, hasBranchEdge, REPEAT_TYPE, repeatBody, sessionNodeOf, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { approvalApprovers, approvalGrants, branchLeaves, edgeConditions, effectiveEdges, hasBranchEdge, REPEAT_TYPE, repeatBody, sessionNodeOf, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
@@ -23,6 +23,14 @@ export const NO_WORKFLOW: Graph = { nodes: [], edges: [] };
  */
 export function grantChange(before: Graph, after: Graph): { reason: string; approval: string } | null {
   const was = new Map(before.nodes.map((node) => [node.id, node] as const));
+  // ⚠ WHO MAY ANSWER IS A PERSON'S TOO. A key names nobody new: not on a new approval, not added to
+  // an existing one. Taking a name away is fine, as taking a grant away is.
+  for (const node of after.nodes) {
+    if (node.type !== APPROVAL) continue;
+    const old = was.get(node.id);
+    const had = new Set(old?.type === APPROVAL ? approvalApprovers(old.config) : []);
+    if (approvalApprovers(node.config).some((id) => !had.has(id))) return { reason: `It names who may answer the approval ${node.id}`, approval: node.id };
+  }
   for (const node of after.nodes) {
     if (node.type !== APPROVAL || approvalGrants(node.config).size === 0) continue;
     const old = was.get(node.id);

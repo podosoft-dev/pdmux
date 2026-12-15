@@ -3,6 +3,7 @@ import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowE
 
 import { AppException } from "../common/app-exception";
 import { approvalWeakening, assertGateKept, assertGrantsKept, grantChange, NO_WORKFLOW } from "./approval-gate";
+import { approvalForReadKey } from "../workflows/run-redaction";
 
 /**
  * start → build → gate(ship: deploy, stop: note)
@@ -370,5 +371,32 @@ describe("[TC-PDMCP-170] a way the group gives an approval inside it is the appr
     // A way that was there before stays allowed when the edit is elsewhere.
     const there = grouped([{ id: "t", from: "review", to: "x", when: "timeout" }]);
     expect(approvalWeakening(there, grouped([{ id: "t", from: "review", to: "x", when: "timeout" }, { id: "d", from: "review", to: "y", when: "done" }], {}, [{ id: "y", type: "notify", config: { title: "later" }, position: { x: 400, y: 500 } }]))).toBeNull();
+  });
+});
+
+describe("an approval's named approvers and facts, for a key", () => {
+  const named = (approvers: string[] | undefined): WorkflowDefinition =>
+    flow((nodes) => {
+      const gate = nodes.find((node) => node.id === "gate");
+      if (gate && approvers) gate.config = { ...gate.config, approvers };
+    });
+
+  it("[TC-PDMCP-168] a key names nobody who may answer, and a read-tier key gets no facts", () => {
+    // Adding a name, on an existing approval or a new one, is a person's; taking one away is not.
+    expect(grantChange(named(undefined), named(["reviewer"]))).toMatchObject({ approval: "gate" });
+    expect(grantChange(named(["reviewer"]), named(["reviewer", "other"]))).toMatchObject({ approval: "gate" });
+    expect(grantChange(NO_WORKFLOW, named(["reviewer"]))).toMatchObject({ approval: "gate" });
+    expect(grantChange(named(["reviewer", "other"]), named(["reviewer"]))).toBeNull();
+    expect(approvalWeakening(named(undefined), named(["reviewer"]))).toMatchObject({ approval: "gate" });
+    let refused: unknown = null;
+    try {
+      assertGrantsKept(named(undefined), named(["reviewer"]));
+    } catch (error: unknown) {
+      refused = error;
+    }
+    expect(refused instanceof AppException ? refused.code : refused).toBe("APPROVAL_NEEDS_PERSON");
+    const card = { title: "Ship v2?", message: "Checks passed", nodeId: "gate", facts: [{ label: "Build", value: "v2" }] };
+    const shown: Record<string, unknown> = approvalForReadKey(card);
+    expect(shown).toEqual({ title: "gate", message: "", nodeId: "gate" });
   });
 });

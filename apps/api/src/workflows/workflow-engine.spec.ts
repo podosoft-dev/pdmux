@@ -1,4 +1,6 @@
 import { SaveSlots } from "../issue-trackers/issue-save-step";
+import { approvalOpening, type WorkflowMembers } from "./approval-named";
+import { approvalForReadKey } from "./run-redaction";
 import { afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { createHash, randomUUID } from "node:crypto";
@@ -53,6 +55,11 @@ import { actorOf } from "./workflow.http";
 setDefaultTimeout(20_000);
 
 const ORG = "personal:owner";
+/** Who is a member of which organization now, for an approval's named approvers. Empty unless a test fills it. */
+const MEMBERS = new Map<string, Set<string>>();
+const MEMBER_BOOK: WorkflowMembers = {
+  present: async (organizationId, ids) => new Set(ids.filter((id) => MEMBERS.get(organizationId)?.has(id))),
+};
 const OWNER: WorkflowActor = { id: "owner", name: "Owner", canManage: true };
 const MEMBER: WorkflowActor = { id: "member", name: "Member", canManage: false };
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -483,6 +490,141 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
     });
   });
 
+  it("[TC-PDFLOW-631] fills an approval's facts once when it opens and lists them, never in its notification or for a read key", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const facts = [{ label: "Build", labels: { ko: "빌드" }, value: "{{ nodes.cmd.output.stdout }}" }, { label: "Ref", value: "{{ trigger.ref }}" }];
+    const { runId } = await started(h, definition(
+      [
+        { id: "cmd", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        { id: "ask", type: "approval", config: { title: "Ship?", message: "Checks passed", options: [{ id: "go", label: "Ship" }], facts } },
+      ],
+      [["start", "cmd"], ["cmd", "ask"]],
+    ));
+    await h.answer(0, { exitCode: 0, stdout: "v2\nall green" });
+    await settle();
+    const filled = [{ label: "Build", labels: { ko: "빌드" }, value: "v2 all green" }, { label: "Ref", value: null }];
+    expect((await h.steps(runId)).get("ask")?.output?.facts).toEqual(filled);
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    expect(approval?.facts).toEqual(filled);
+    expect(approval ? approvalForReadKey(approval).facts : "none").toBeUndefined();
+    const request = sent.find((notice) => notice.event === "workflow.approval.requested");
+    expect(request).toBeDefined();
+    expect(JSON.stringify(request)).not.toContain("all green");
+    // A later wake (a reminder) keeps what it stored: the facts are not filled again.
+    const context = { inputs: {}, trigger: {}, nodes: { cmd: { output: { stdout: "v3" } } } };
+    expect(approvalOpening({ facts }, context, { facts: filled }).facts).toEqual(filled);
+    expect(approvalOpening({ facts, approvers: ["a"] }, context, null)).toEqual({ facts: [{ label: "Build", labels: { ko: "빌드" }, value: "v3" }, { label: "Ref", value: null }], approvers: ["a"] });
+  });
+
+  it("[TC-PDFLOW-632] names approvers only from the organization's members, and only a person on the page writes them", async () => {
+    const h = await harness();
+    MEMBERS.clear();
+    MEMBERS.set(ORG, new Set(["owner", "reviewer"]));
+    MEMBERS.set(OTHER_ORG, new Set(["stranger"]));
+    const raw = (approvers: string[]): Json => definition([{ id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }], approvers } }], [["start", "ask"]]);
+    const saved = await h.service.create(ORG, PERSON, raw(["reviewer"]));
+    // A member of another organization is not one of this one's.
+    expect(await codeOf(h.service.create(ORG, PERSON, raw(["stranger"])))).toBe("APPROVER_NOT_MEMBER");
+    MEMBERS.get(ORG)?.delete("reviewer");
+    // Someone who left: saving again, even unchanged, asks to remove them.
+    const left = await errorOf(h.service.update(ORG, saved.id, PERSON, raw(["reviewer"])));
+    expect([left.code, left.details]).toEqual(["APPROVER_NOT_MEMBER", { approval: "ask", approvers: ["reviewer"] }]);
+    expect(left.message).toContain("remove them from its approvers");
+    MEMBERS.get(ORG)?.add("reviewer");
+    // A key names nobody new, on a new approval or an existing one; taking a name away is fine.
+    expect(await codeOf(h.service.create(ORG, OWNER, raw(["reviewer"])))).toBe("APPROVAL_NEEDS_PERSON");
+    expect(await codeOf(h.service.update(ORG, saved.id, OWNER, raw(["reviewer", "owner"])))).toBe("APPROVAL_NEEDS_PERSON");
+    expect(await codeOf(h.service.update(ORG, saved.id, OWNER, raw([])))).toBe("none");
+    // Nor on a running run, by changing an approval that has not opened or by adding one; a person on the page may.
+    const { runId } = await started(h, gated([{ id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }] } }], [["gate", "cmd"], ["cmd", "ask"]]));
+    const revision = (await h.run(runId)).revision;
+    const asking = { config: { title: "Ship?", options: [{ id: "go", label: "Ship" }], approvers: ["reviewer"] } };
+    expect(await codeOf(h.service.editRun(ORG, runId, OWNER, { revision, action: "update", nodeId: "ask", node: asking }))).toBe("APPROVAL_NEEDS_PERSON");
+    expect(await codeOf(h.service.editRun(ORG, runId, OWNER, { revision, action: "insert", nodeId: "cmd", position: "after", node: { type: "approval", ...asking } }))).toBe("APPROVAL_NEEDS_PERSON");
+    expect(await codeOf(h.service.editRun(ORG, runId, PERSON, { revision, action: "update", nodeId: "ask", node: asking }))).toBe("none");
+    MEMBERS.clear();
+  });
+
+  it("[TC-PDFLOW-633] lets a member the approval names answer it on the page, and refuses everyone else", async () => {
+    const h = await harness();
+    MEMBERS.clear();
+    MEMBERS.set(ORG, new Set(["owner", "reviewer", "leaver", "bystander"]));
+    MEMBERS.set(OTHER_ORG, new Set(["reviewer"]));
+    const { runId } = await started(h, definition([{ id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }], approvers: ["reviewer", "leaver"] } }], [["start", "ask"]]), {}, PERSON);
+    await h.drain();
+    await settle();
+    const person = (id: string): WorkflowActor => ({ id, name: id, canManage: false, person: true });
+    // Another run's approval that names nobody: the owner sees both, the named member only theirs.
+    await started(h, definition([{ id: "other", type: "approval", config: { title: "Other?", options: [{ id: "go", label: "Go" }] } }], [["start", "other"]]), {}, PERSON);
+    await h.drain();
+    await settle();
+    const shown = await h.service.pendingApprovals(ORG, person("reviewer"));
+    expect(shown.map((approval) => approval.runId)).toEqual([runId]);
+    expect(await h.service.pendingApprovals(ORG, PERSON)).toHaveLength(2);
+    const [seen] = shown;
+    const stepId = seen?.stepId ?? "";
+    // Being named is no right on the run itself.
+    expect(await codeOf(h.service.cancelRun(ORG, runId, person("reviewer")))).toBe("WORKFLOW_FORBIDDEN");
+    expect(await codeOf(h.service.editRun(ORG, runId, person("reviewer"), { revision: (await h.run(runId)).revision, action: "delete", nodeId: "ask" }))).toBe("WORKFLOW_FORBIDDEN");
+    // Not named.
+    expect(await h.service.pendingApprovals(ORG, person("bystander"))).toEqual([]);
+    expect(await codeOf(h.service.decide(ORG, stepId, person("bystander"), "go"))).toBe("WORKFLOW_FORBIDDEN");
+    // Named, but left the organization: read now, not from the definition.
+    MEMBERS.get(ORG)?.delete("leaver");
+    expect(await h.service.pendingApprovals(ORG, person("leaver"))).toEqual([]);
+    expect(await codeOf(h.service.decide(ORG, stepId, person("leaver"), "go"))).toBe("WORKFLOW_FORBIDDEN");
+    // Named, asking from another organization.
+    expect(await codeOf(h.service.decide(OTHER_ORG, stepId, person("reviewer"), "go"))).toBe("APPROVAL_NOT_FOUND");
+    // A key of a named member: a program, not a person on the page.
+    expect(await h.service.pendingApprovals(ORG, { ...person("reviewer"), person: false, viaKey: { id: "key-r", name: "reviewer key" } })).toEqual([]);
+    expect(await codeOf(h.service.decide(ORG, stepId, { ...person("reviewer"), viaKey: { id: "key-r", name: "reviewer key" } }, "go"))).toBe("WORKFLOW_FORBIDDEN");
+    expect(await codeOf(h.service.decide(ORG, stepId, { ...person("reviewer"), person: false }, "go"))).toBe("WORKFLOW_FORBIDDEN");
+    expect(await h.service.decide(ORG, stepId, person("reviewer"), "go")).toEqual({ stepId, option: "go", runId, namedApprover: true });
+    await h.drain();
+    expect((await h.steps(runId)).get("ask")?.output).toMatchObject({ decision: "go", decidedBy: "reviewer" });
+    // The owner answers as before, and is not a named approver.
+    MEMBERS.clear();
+  });
+
+  it("[TC-PDFLOW-634] refuses a named approver once the approval timed out or was answered", async () => {
+    const h = await harness();
+    MEMBERS.clear();
+    MEMBERS.set(ORG, new Set(["owner", "reviewer"]));
+    const reviewer: WorkflowActor = { id: "reviewer", name: "Reviewer", canManage: false, person: true };
+    const ask = (id: string, extra: Json): Json => ({ id, type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }, { id: "stop", label: "Hold" }], approvers: ["reviewer"], ...extra } });
+    const timed = await started(h, definition([ask("ask", { timeLimitMinutes: 1 })], [["start", "ask"]]), {}, PERSON);
+    await h.drain();
+    const [waiting] = await h.service.pendingApprovals(ORG, reviewer);
+    h.clock.now += 61_000;
+    await h.drain();
+    await settle();
+    expect((await h.steps(timed.runId)).get("ask")?.output?.timedOut).toBe(true);
+    const late = await codeOf(h.service.decide(ORG, waiting?.stepId ?? "", reviewer, "go"));
+    expect(late).toBe(await codeOf(h.service.decide(ORG, waiting?.stepId ?? "", PERSON, "go")));
+    expect(late).not.toBe("none");
+    const answered = await started(h, definition([ask("ask", {})], [["start", "ask"]]), {}, PERSON);
+    await h.drain();
+    const [open] = await h.service.pendingApprovals(ORG, reviewer);
+    expect(open?.runId).toBe(answered.runId);
+    // The owner answers as before: not as a named approver.
+    expect(await h.service.decide(ORG, open?.stepId ?? "", PERSON, "stop")).toEqual({ stepId: open?.stepId, option: "stop", runId: answered.runId });
+    await h.drain();
+    expect(await codeOf(h.service.decide(ORG, open?.stepId ?? "", reviewer, "go"))).not.toBe("none");
+    expect((await h.steps(answered.runId)).get("ask")?.output).toMatchObject({ decision: "stop" });
+    // Two named people answer at the same moment: one answer counts.
+    MEMBERS.get(ORG)?.add("second");
+    const both = await started(h, definition([ask("ask", { approvers: ["reviewer", "second"] })], [["start", "ask"]]), {}, PERSON);
+    await h.drain();
+    const [race] = (await h.service.pendingApprovals(ORG, reviewer)).filter((approval) => approval.runId === both.runId);
+    const second: WorkflowActor = { id: "second", name: "Second", canManage: false, person: true };
+    const answers = await Promise.allSettled([h.service.decide(ORG, race?.stepId ?? "", reviewer, "go"), h.service.decide(ORG, race?.stepId ?? "", second, "stop")]);
+    expect(answers.filter((answer) => answer.status === "fulfilled")).toHaveLength(1);
+    await h.drain();
+    expect((await h.steps(both.runId)).get("ask")?.output?.decision).toBe(answers[0]?.status === "fulfilled" ? "go" : "stop");
+    MEMBERS.clear();
+  });
+
   it("announces a failed step and the run it failed", async () => {
     const h = await harness();
     const { sent } = noticesFor(h);
@@ -580,7 +722,7 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
     ...extra,
   };
   const engine = new WorkflowEngine(deps);
-  const service = new WorkflowsService(repos, engine, () => clock.now);
+  const service = new WorkflowsService(repos, engine, () => clock.now, undefined, MEMBER_BOOK);
   let ran = 0;
   const runJob = async (job: Job): Promise<void> => {
     if (job.name === FLOW_START_JOB) await engine.start(job.payload);

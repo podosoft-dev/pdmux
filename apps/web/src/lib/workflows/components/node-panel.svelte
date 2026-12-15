@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -74,6 +74,8 @@
   import ModelPicker from "./model-picker.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
+  import ApproversField from "./approvers-field.svelte";
+  import { factEditRows, withFactAdded } from "../approval-facts";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
 
   let {
@@ -298,6 +300,26 @@
     let n = rows.length + 1;
     while (taken.has(`option${n}`)) n++;
     setField("options", [...rows, { id: `option${n}`, label: fmt(copy.sheet.optionDefault, { n }) }]);
+  }
+
+  function setFact(index: number, part: "label" | "value", typed: string): void {
+    if (!node) return;
+    setField("facts", factEditRows(node.config.facts).map((row, at) => (at === index ? { ...row, [part]: typed } : row)));
+  }
+
+  function addFact(): void {
+    if (!node) return;
+    setField("facts", withFactAdded(factEditRows(node.config.facts)));
+  }
+
+  function removeFact(index: number): void {
+    if (!node) return;
+    const rows = factEditRows(node.config.facts).filter((_, at) => at !== index);
+    setField("facts", rows.length > 0 ? rows : undefined);
+  }
+
+  function factPart(index: number): TranslationPart {
+    return { kind: "fact", index };
   }
 
   function removeOption(index: number): void {
@@ -708,12 +730,42 @@
         <p class="text-muted-foreground text-xs">{copy.sheet.saveOff}</p>
       {/if}
     </div>
+  {:else if spec.widget === "facts"}
+    <!-- Short lines from earlier steps that the card lists under the message; each label's other languages are set below, with the answers'. -->
+    {@const rows = factEditRows(value)}
+    {@const full = rows.length >= APPROVAL_FACTS_MAX}
+    <div class="grid gap-2" data-testid="workflow-facts">
+      {#each rows as row, index (index)}
+        <div class="grid gap-1.5" data-testid="workflow-fact-row">
+          <div class="flex items-center gap-2">
+            <Input class="tap-target min-w-0 flex-1" aria-label={copy.sheet.factLabel} placeholder={copy.sheet.factLabel} value={row.label} disabled={!editable}
+              oninput={(event) => setFact(index, "label", event.currentTarget.value)} data-testid="workflow-fact-label" />
+            {#if editable}
+              <Button variant="ghost" size="icon-sm" class="shrink-0 pointer-coarse:size-11" aria-label={fmt(copy.sheet.removeFact, { label: row.label || String(index + 1) })} onclick={() => removeFact(index)} data-testid="workflow-fact-remove">
+                <XIcon class="size-4" aria-hidden="true" />
+              </Button>
+            {/if}
+          </div>
+          <Input class="tap-target min-w-0 font-mono text-xs" aria-label={fmt(copy.sheet.factValue, { label: row.label || String(index + 1) })} placeholder={copy.sheet.factValuePlaceholder}
+            value={row.value} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false}
+            oninput={(event) => setFact(index, "value", event.currentTarget.value)} data-testid="workflow-fact-value" />
+        </div>
+      {/each}
+      <p class="text-muted-foreground text-xs" data-testid="workflow-facts-hint">{copy.sheet.factsHint}</p>
+      {#if editable}
+        <Button variant="outline" size="sm" class="tap-target w-fit" disabled={full} aria-describedby={full ? `${id}-facts-full` : undefined} onclick={addFact} data-testid="workflow-fact-add"><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addFact}</Button>
+        {#if full}<p id={`${id}-facts-full`} class="text-muted-foreground text-xs" data-testid="workflow-facts-full">{fmt(copy.sheet.factsMax, { max: APPROVAL_FACTS_MAX })}</p>{/if}
+      {/if}
+    </div>
+  {:else if spec.widget === "approvers"}
+    <ApproversField {value} {editable} onChange={(ids) => setField("approvers", ids)} />
   {:else if spec.widget === "localized"}
     <!--
       The approval's (or the hand-over's) words in other languages: what a reader of that language
       sees on the card, in the notification and in the run's record. An empty box shows the words above.
     -->
     {@const rows = optionsOf(current.config.options)}
+    {@const facts = factEditRows(current.config.facts)}
     <div class="grid gap-3" data-testid="workflow-field-localized">
       <p class="text-muted-foreground text-xs">{copy.sheet.languagesHint}</p>
       {#each approvalLanguages(current.config, LOCALES) as language (language)}
@@ -740,6 +792,16 @@
                 <Label for={`${group}-option-${index}`} class="text-muted-foreground truncate text-xs" title={row.label || row.id}>{row.label || row.id}</Label>
                 <Input class="tap-target" id={`${group}-option-${index}`} value={translationOf(current.config, language, option)} placeholder={row.label} disabled={!editable}
                   oninput={(event) => setTranslation(language, option, event.currentTarget.value)} data-testid="workflow-language-option" data-option={row.id} />
+              {/each}
+            </div>
+          {/if}
+          {#if facts.length > 0}
+            <div class="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5" data-testid="workflow-language-facts">
+              {#each facts as fact, index (index)}
+                {@const part = factPart(index)}
+                <Label for={`${group}-fact-${index}`} class="text-muted-foreground truncate text-xs" title={fact.label}>{fact.label || index + 1}</Label>
+                <Input class="tap-target" id={`${group}-fact-${index}`} value={translationOf(current.config, language, part)} placeholder={fact.label} disabled={!editable}
+                  oninput={(event) => setTranslation(language, part, event.currentTarget.value)} data-testid="workflow-language-fact" data-index={index} />
               {/each}
             </div>
           {/if}

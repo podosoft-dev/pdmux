@@ -14,6 +14,7 @@
  * ⚠ A SECRET IS NEVER RESOLVED. A node's headers (a connection's) and the targets a notice goes to are
  * not read; where a real step would use them the visit shows a named placeholder.
  */
+import { fillApprovalFacts } from './approval-facts.js';
 import {
 	CLEANUP_ENTRY_TYPE,
 	cleanupEntryOf,
@@ -386,6 +387,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const named = new Set(Object.entries(spec?.fields ?? {}).filter(([, field]) => NODE_TEMPLATE_KINDS.has(field.kind)).map(([name]) => name));
 		for (const [name, value] of Object.entries(node.config)) {
 			if (named.has(name)) continue;
+			// Filled in below, as the card lists them.
+			if (node.type === 'approval' && name === 'facts') continue;
 			const text = fixedText(value);
 			if (text !== null) out.push({ field: name, ...cutValue(text), kind: 'fixed' });
 		}
@@ -420,6 +423,12 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const tooLong = text !== undefined && problems.length === 0 ? dispatchTextProblem(node.type, text) : null;
 		const extra: TraceInput[] = [];
 		if (node.type === 'agent.answer') extra.push({ field: 'keys', value: answerKeys(node.config).join(' '), kind: 'fixed' });
+		// An approval's facts as its card would list them, `label: value`; one whose template names nothing is not given.
+		if (node.type === 'approval') {
+			fillApprovalFacts(node.config, context).forEach((fact, index) => {
+				extra.push(fact.value === null ? { field: `facts.${index}`, ...cutValue(fact.label), kind: 'placeholder' } : { field: `facts.${index}`, ...cutValue(`${fact.label}: ${fact.value}`), kind: 'rendered' });
+			});
+		}
 		let source: TraceSource = 'computed';
 		let status: TraceVisit['status'] = 'succeeded';
 		let branch: string | null = null;

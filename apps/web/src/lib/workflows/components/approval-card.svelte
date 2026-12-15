@@ -20,6 +20,7 @@
   import { workflowsApi } from "../api";
   import { approvalShown, approvalWaitNotes, optionGrantText, type PendingApproval } from "../run-model";
   import { answeredBy, workflowError } from "../wording";
+  import ApprovalFacts from "./approval-facts.svelte";
 
   let {
     approval,
@@ -73,6 +74,9 @@
     </p>
     {#if shown.message}
       <p class={["text-muted-foreground text-ui break-words whitespace-pre-line", compact && "line-clamp-3"]} data-testid="workflow-approval-message">{shown.message}</p>
+    {/if}
+    {#if approval.facts && approval.facts.length > 0}
+      <div class="py-1"><ApprovalFacts facts={approval.facts} {compact} /></div>
     {/if}
     {#each notes as note, index (index)}
       <p class="text-muted-foreground text-xs" data-testid="workflow-approval-time">{note}</p>

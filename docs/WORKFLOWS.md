@@ -728,7 +728,8 @@ second's answer.
 
 ### 3.7 An approval's time limit and reminders
 
-Only the run's owner or a fleet administrator can answer an approval. When that person is away
+Only the run's owner, a fleet administrator or a member the approval names (`approvers`, below)
+can answer an approval. When that person is away
 the run waits, and holds its session's lease, until somebody answers. Two settings on the
 approval make that wait bounded and noticed:
 
@@ -763,6 +764,36 @@ approval make that wait bounded and noticed:
   `timeoutMs` are not set together.
 - **Without either setting** an approval behaves as before: it waits up to its `timeoutMs`, seven
   days by default, then fails with `APPROVAL_TIMEOUT`, and sends no reminder.
+- **Facts.** `facts` lists at most 8 short lines the card shows under its message, each
+  `{ "label": "Checks", "labels": { "ko": "…" }, "value": "{{ nodes.check.output.verdict }}" }`.
+  The label follows an option's label rules; the value is a template of at most 1000 characters,
+  filled once when the approval opens and stored with it (a reminder does not fill it again). Each
+  value is one line: line breaks and tabs become spaces, characters that are not shown but still
+  read or that turn the text after them around (direction overrides, zero-width characters) are
+  dropped by the rule every shared text follows, and it is cut to 200 characters, counted in code
+  points. A value whose template names nothing (a step that did not run, a key it did not
+  write) shows as "not given" in the reader's language and does not fail the step. The list is
+  plain label and value text, marked as text from steps like the message, wherever the approval is
+  answered (Home, the run's page, the approvals inbox, a phone), never a link or markup. It is not
+  in the notification, which leaves the product, and a read-tier key does not get it, as it does
+  not get the title and the message ([`MCP.md`](MCP.md)). A trace lists each fact filled in
+  (`facts.0`, `facts.1`, …), or as not given.
+- **Who may answer.** `approvers` names at most 10 members, by user id, who may answer besides the
+  run's owner and the administrators; nobody loses a right. A named member must belong to the
+  workflow's organization when the workflow is saved and again when they answer, read from the
+  organization's members at that moment, not from the definition: a save naming anyone else is
+  refused with `APPROVER_NOT_MEMBER`, which lists them (the editor shows a person who left as such
+  and asks to remove them before saving), and an answer from someone who left is refused with
+  `WORKFLOW_FORBIDDEN`. Only a person signed in to the web app answers as a named member; their
+  personal API key or MCP key does not. A named member sees the approval in their approvals list
+  and on Home and gets no other right on the run. The audit row of the answer
+  (`workflow.approval.decide`) names who answered and adds `namedApprover: true`. ⚠ **Naming
+  someone sends them nothing by itself**: notifications keep their own rules, which reach the
+  owner and the administrators, and a notification's buttons answer only for them: a named member
+  who presses one is refused and answers on the page. ⚠ A named member may choose an answer that grants (§4.1), so
+  name only people you would let through. A key saving over MCP or the personal API key can name
+  nobody, on a new approval or an existing one (`APPROVAL_NEEDS_PERSON`, §4.1); taking a name
+  away is allowed.
 - A run that is paused still reminds, and its approval still runs out of time; what comes after
   starts when the run resumes.
 - The **start approval** of a webhook's run (§6) is a different wait and keeps its own rule: it
@@ -1490,14 +1521,15 @@ gate an outward action (a push, a deploy) on a person's answer.
   do, or has exactly one before it. An approval whose answers grant something and that has no
   such pick is refused on save (`SESSION_REF_REQUIRED`).
 - **Who can attach one: a person signed in to the web app, on the run's page or in its
-  approvals inbox.** Choosing such an answer in any other way is refused with
+  approvals inbox** (the owner, an administrator, or a member the approval names in `approvers`, §3.7). Choosing such an answer in any other way is refused with
   `APPROVAL_GRANT_NEEDS_PERSON`: a personal API key, an MCP key (even one with
   `workflow:approve`), a notification's button or link, another workflow. A time limit chooses
   nothing: it takes the approval's `timeout` branch or fails the step (§3.7). A notification for such an approval leaves
   that answer's button out and says the answer is chosen on the run's page. Saving with a key,
   over MCP or the personal API key, can neither add a grant to an answer nor send an existing one
   to another session (another pick, or a change to its pick's settings): it is refused with
-  `APPROVAL_NEEDS_PERSON`. Taking a grant away is allowed.
+  `APPROVAL_NEEDS_PERSON`. Taking a grant away is allowed. The same holds for who may answer: a
+  key cannot add a name to an approval's `approvers` (§3.7), and may take one away.
 - **When it is attached.** When the person chooses the answer, the grants go on the lease the
   run holds on that session at that moment. If the run holds none there (the lease ended, or a
   `lease.release` gave it back), the step fails with `GRANT_NO_LEASE`; it never goes on as if the

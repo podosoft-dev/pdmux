@@ -50,7 +50,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers";
 
 export interface FieldSpec {
   name: string;
@@ -116,6 +116,10 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "skip";
     case "save":
       return "save";
+    case "facts":
+      return "facts";
+    case "approvers":
+      return "approvers";
   }
 }
 
@@ -337,17 +341,25 @@ export function approvalLanguages(config: Record<string, unknown>, appLocales: r
   for (const option of Array.isArray(config.options) ? config.options : []) {
     for (const language of Object.keys(record(record(option).labels))) languages.add(language);
   }
+  for (const fact of Array.isArray(config.facts) ? config.facts : []) {
+    for (const language of Object.keys(record(record(fact).labels))) languages.add(language);
+  }
   return [...languages];
 }
 
-/** Which translated words a box holds: the approval's title or message, or one option's label. */
-export type TranslationPart = { kind: "words"; name: "title" | "message" } | { kind: "option"; id: string };
+/** Which translated words a box holds: the approval's title or message, one option's label, or one fact's label (by its place). */
+export type TranslationPart = { kind: "words"; name: "title" | "message" } | { kind: "option"; id: string } | { kind: "fact"; index: number };
 
 /** What a translation box shows for `language`: empty when the author wrote nothing for it. */
 export function translationOf(config: Record<string, unknown>, language: string, part: TranslationPart): string {
   if (part.kind === "words") {
     const text = record(record(config.localized)[language])[part.name];
     return typeof text === "string" ? text : "";
+  }
+  if (part.kind === "fact") {
+    const fact = (Array.isArray(config.facts) ? config.facts : [])[part.index];
+    const label = record(record(fact).labels)[language];
+    return typeof label === "string" ? label : "";
   }
   const option = (Array.isArray(config.options) ? config.options : []).find((candidate) => record(candidate).id === part.id);
   const label = record(record(option).labels)[language];
@@ -367,6 +379,18 @@ export function withTranslation(config: Record<string, unknown>, language: strin
     if (Object.keys(words).length > 0) localized[language] = words;
     else delete localized[language];
     return withField(config, "localized", Object.keys(localized).length > 0 ? localized : undefined);
+  }
+  if (part.kind === "fact") {
+    const facts = (Array.isArray(config.facts) ? config.facts : []).map((fact, at) => {
+      if (at !== part.index) return fact;
+      const current = record(fact);
+      const labels = { ...record(current.labels), [language]: text };
+      if (text === undefined) delete labels[language];
+      const rest = { ...current };
+      delete rest.labels;
+      return Object.keys(labels).length > 0 ? { ...rest, labels } : rest;
+    });
+    return withField(config, "facts", facts);
   }
   const options = (Array.isArray(config.options) ? config.options : []).map((option) => {
     const current = record(option);

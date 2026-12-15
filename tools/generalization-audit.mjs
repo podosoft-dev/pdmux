@@ -246,6 +246,11 @@ const PATTERN_ALLOW = [
 	// its word list and the fixtures that prove it can fail are Korean data. Its comments
 	// stay English.
 	{ file: 'apps/web/test/korean-copy.test.ts', ids: ['korean'] },
+	// An approval's facts have labels by language: these specs give a fact a Korean label and
+	// assert which label each reader is shown. The Korean is fixture data; comments stay English.
+	{ file: 'packages/core/test/approval-facts.test.ts', ids: ['korean'] },
+	{ file: 'apps/web/test/approval-facts.test.ts', ids: ['korean'] },
+	{ file: 'tests/ui/pdmux-workflow-approval-facts.ui.spec.ts', ids: ['korean'] },
 	// The public first-party sign-in default is a user-requested client feature.
 	// Other deployment hosts remain forbidden; self-hosted clients can override it.
 	{ file: 'apps/desktop/src/config.ts', ids: ['deployment-host'] },

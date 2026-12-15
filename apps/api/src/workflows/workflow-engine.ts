@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { approvalOpening } from "./approval-named";
 import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository } from "typeorm";
 
 import {
@@ -4033,6 +4034,8 @@ export class WorkflowEngine {
       title: title.value,
       message: message.value,
       options,
+      // Its facts, filled once when it opens, and the members it names; neither goes into a notification.
+      ...approvalOpening(node.config, await this.context(run), step.output),
       ...(localized.value ? { localized: localized.value } : {}),
       ...(grantsTo ? { grantsTo: grantsTo.view } : {}),
       // The card says "waits until" rather than "expires" for an approval that takes `timeout`.

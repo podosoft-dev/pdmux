@@ -44,6 +44,7 @@ export * from './workflow-task.js';
 export * from './workflow-exec.js';
 export * from './session-check.js';
 export * from './workflow-definition.js';
+export * from './approval-facts.js';
 export * from './workflow-layout.js';
 export * from './workflow-language.js';
 export * from './http-connections.js';

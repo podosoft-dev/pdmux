@@ -1,8 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-named";
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
@@ -203,6 +204,8 @@ export interface ApprovalView {
   timeLimit?: true;
   /** Reminders sent so far, of how many it sends at most. */
   reminders?: { sent: number; of: number };
+  /** Short lines from earlier steps, filled when it opened (`ApprovalFact`); a read-tier key never gets them. */
+  facts?: ApprovalFact[];
 }
 
 /** The reminders an approval's step records, as the views give them: how many went out, of how many. */
@@ -345,6 +348,8 @@ export class WorkflowsService {
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
+    /** The organization's members now, for an approval's named approvers; absent, nobody named may answer or be saved. */
+    private readonly members?: WorkflowMembers,
   ) {}
 
   // ---------------------------------------------------------------- workflows
@@ -368,6 +373,7 @@ export class WorkflowsService {
     // ⚠ Only a person on the page writes a grant; a key (an API key here, an MCP key too) does not.
     if (actor.person !== true) assertGrantsKept(NO_WORKFLOW, definition);
     await this.checkPrograms(organizationId, definition);
+    await this.checkApprovers(organizationId, definition);
     const trigger = triggerOf(definition);
     const workflow: Workflow = this.repos.workflows.create({
       id: randomUUID(),
@@ -397,6 +403,7 @@ export class WorkflowsService {
     // A definition is typed text: one string that cannot be stored, anywhere in it, is refused with its path.
     assertStorable({ definition }, DEFINITION_WALK);
     await this.checkPrograms(organizationId, definition);
+    await this.checkApprovers(organizationId, definition);
     const current = await this.repos.versions.findOneOrFail({ where: { workflowId: id, version: workflow.currentVersion } });
     if (actor.person !== true) assertGrantsKept(JSON.parse(current.definition) as WorkflowDefinition, definition);
     if (current.definition === JSON.stringify(definition)) return this.detail(workflow);
@@ -744,7 +751,10 @@ export class WorkflowsService {
   /** Approvals waiting on this person: their own runs', or every run's for a fleet administrator. */
   async pendingApprovals(organizationId: string, actor: WorkflowActor): Promise<ApprovalView[]> {
     const steps = await this.repos.steps.find({ where: { organizationId, status: "waiting", wakeKind: "approval" }, relations: { run: true }, order: { createdAt: "ASC" }, take: 200 });
-    const mine = steps.filter((step) => step.run && step.decision === null && mayAnswerApproval(step.run.ownerId, actor));
+    // A member an approval names sees it too, while they are a member: asked once, now.
+    const named = actor.person === true && !actor.viaKey ? steps.filter((step) => step.run && namedApproversOf(step.output).includes(actor.id)) : [];
+    const member = named.length > 0 && (await this.membersNow(organizationId, [actor.id])).has(actor.id);
+    const mine = steps.filter((step) => step.run && step.decision === null && (mayAnswerApproval(step.run.ownerId, actor) || (member && named.includes(step))));
     const names = await this.names(mine.flatMap((step) => (step.run ? [step.run.workflowId] : [])));
     return mine.map((step) => {
       const run = step.run as WorkflowRun;
@@ -768,6 +778,7 @@ export class WorkflowsService {
         deadlineAt: step.deadlineAt?.toISOString() ?? null,
         ...(step.output?.timeLimit === true ? { timeLimit: true as const } : {}),
         ...(remindersView(step.output) ? { reminders: remindersView(step.output) } : {}),
+        ...(factsOf(step.output) ? { facts: factsOf(step.output) } : {}),
       };
     });
   }
@@ -779,16 +790,20 @@ export class WorkflowsService {
    * gateway's question (it holds the key's permission); this one needs the run, so it is here,
    * where every caller that names a key passes through it.
    */
-  async decide(organizationId: string, stepId: string, actor: WorkflowActor, option: string): Promise<{ stepId: string; option: string; runId: string }> {
+  async decide(organizationId: string, stepId: string, actor: WorkflowActor, option: string): Promise<{ stepId: string; option: string; runId: string; namedApprover?: true }> {
     const step = await this.repos.steps.findOne({ where: { id: stepId, organizationId }, relations: { run: true } });
     // A decided approval goes on to the engine, which says who answered it; only somebody who could
     // have answered gets that far.
     if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) {
       // One that ran out of time says so to whoever could have answered it, rather than "not found".
-      if (step?.run && step.output?.timedOut === true && mayAnswerApproval(step.run.ownerId, actor)) throw approvalTimedOut();
+      if (step?.run && step.output?.timedOut === true && (mayAnswerApproval(step.run.ownerId, actor) || (await this.answersByName(organizationId, step.output, actor)))) throw approvalTimedOut();
       throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
     }
-    if (!mayAnswerApproval(step.run.ownerId, actor)) throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner or a fleet administrator can do this", 403);
+    // ⚠ A NAMED APPROVER IS A PERSON ON THE PAGE WHO IS A MEMBER NOW. Not their key, not someone who left.
+    const byName = !mayAnswerApproval(step.run.ownerId, actor) && (await this.answersByName(organizationId, step.output, actor));
+    if (!byName && !mayAnswerApproval(step.run.ownerId, actor)) {
+      throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner, a fleet administrator or a member the approval names can answer it", 403);
+    }
     if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
       throw new AppException(
         "APPROVAL_STARTED_BY_THIS_KEY",
@@ -804,7 +819,36 @@ export class WorkflowsService {
       // A key always rides as `via`, and the engine refuses a grant to any answer that has one.
       person: actor.person === true,
     });
-    return { stepId, option, runId: step.run.id };
+    // The audit row says the answer came from a member the approval names, not the owner or an administrator.
+    return { stepId, option, runId: step.run.id, ...(byName ? { namedApprover: true as const } : {}) };
+  }
+
+  /** Which of `userIds` are members of the organization now; nobody when members cannot be read. */
+  private async membersNow(organizationId: string, userIds: readonly string[]): Promise<Set<string>> {
+    return this.members ? await this.members.present(organizationId, userIds) : new Set();
+  }
+
+  /** Whether `actor` answers this approval because it names them: a person on the page, named, and a member now. */
+  private async answersByName(organizationId: string, output: Record<string, unknown> | null | undefined, actor: WorkflowActor): Promise<boolean> {
+    if (actor.person !== true || actor.viaKey || !namedApproversOf(output).includes(actor.id)) return false;
+    return (await this.membersNow(organizationId, [actor.id])).has(actor.id);
+  }
+
+  /**
+   * ⚠ AN APPROVER IS A MEMBER WHEN THE WORKFLOW IS SAVED. A name the organization no longer has
+   * (someone who left, or a member of another organization) is refused with the ids, so the editor
+   * can ask to remove them. Answering checks again (`answersByName`).
+   */
+  private async checkApprovers(organizationId: string, definition: WorkflowDefinition): Promise<void> {
+    const named = definition.nodes.filter((node) => node.type === "approval").map((node) => ({ node: node.id, ids: approvalApprovers(node.config) })).filter((entry) => entry.ids.length > 0);
+    if (named.length === 0) return;
+    const present = await this.membersNow(organizationId, [...new Set(named.flatMap((entry) => entry.ids))]);
+    for (const entry of named) {
+      const gone = entry.ids.filter((id) => !present.has(id));
+      if (gone.length === 0) continue;
+      const who = gone.length === 1 ? "a person who is" : `${gone.length} people who are`;
+      throw new AppException("APPROVER_NOT_MEMBER", `The approval ${entry.node} names ${who} not a member of this organization: remove them from its approvers and save again`, 400, { approval: entry.node, approvers: gone });
+    }
   }
 
   // ---------------------------------------------------------------- webhook

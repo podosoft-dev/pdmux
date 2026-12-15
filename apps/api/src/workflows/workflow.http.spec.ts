@@ -50,6 +50,10 @@ interface Fixture {
   armed: boolean[];
   /** Each audited request: its action and what it named. */
   audited: Array<{ action: string; target: unknown }>;
+  /** The session each audited request was recorded under: who did it. */
+  auditedBy: unknown[];
+  /** The organization's members, as the service asks about an approval's named approvers. */
+  members: Set<string>;
   handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
   get(path: string): Promise<Response>;
   put(path: string, body: string): Promise<Response>;
@@ -120,12 +124,14 @@ async function fixture(): Promise<Fixture> {
     },
   } as unknown as WorkflowEngine;
   const audited: Array<{ action: string; target: unknown }> = [];
-  const service = new WorkflowsService(repos, engine);
+  const auditedBy: unknown[] = [];
+  const members = new Set(["owner", "reviewer"]);
+  const service = new WorkflowsService(repos, engine, Date.now, undefined, { present: async (_organizationId, ids) => new Set(ids.filter((id) => members.has(id))) });
   // The person signed in: an administrator of the fleet `ORG`.
   const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
   const state = { enabled: true, session: person as Record<string, unknown> };
   const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, _session: unknown, target: unknown) => { audited.push({ action, target }); } },
+  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
     auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled } as WorkflowServices);
   const app = new Elysia()
@@ -138,7 +144,7 @@ async function fixture(): Promise<Fixture> {
     })
     .use(workflowHttpPlugin({ services } as AppContext));
   const made: Fixture = {
-    db, root, service, state, queued, armed, audited,
+    db, root, service, state, queued, armed, audited, auditedBy, members,
     handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
     get: (path) => app.handle(new Request(`http://localhost${path}`)),
     put: (path, body) => app.handle(new Request(`http://localhost${path}`, { method: "PUT", body, headers: { "content-type": "application/json" } })),
@@ -937,5 +943,43 @@ describe("[TC-PDFLOW-570] a read key sees what an approval is about but not its 
     expect(JSON.stringify(await mcpOf(f, "admin").workflowApprovals())).toContain("MESSAGE-FROM-HOST");
     const viaMcp = JSON.stringify(await mcpOf(f, "read").workflowApprovals());
     expect(viaMcp).not.toContain("MESSAGE-FROM-HOST");
+  });
+});
+
+describe("[TC-PDFLOW-633] an answer by a member the approval names is audited as theirs", () => {
+  it("records who answered and that they were named, and an owner's answer without it", async () => {
+    const f = await fixture();
+    const reviewer = { user: { id: "reviewer", name: "Reviewer", role: "user" }, session: { activeOrganizationId: ORG } };
+    // The service says whether the approval named them (TC-PDFLOW-633 in the engine's spec); the route keeps it in the row.
+    f.service.decide = async (_organizationId, stepId, actor, option) => ({ stepId, option, runId: "run-1", ...(actor.id === "reviewer" ? { namedApprover: true as const } : {}) });
+    f.state.session = reviewer;
+    expect((await f.handle("/workflows/approvals/step-1", JSON.stringify({ option: "go" }))).status).toBe(200);
+    expect(f.audited.at(-1)).toEqual({ action: "workflow.approval.decide", target: { type: "workflow-run", id: "run-1", metadata: { stepId: "step-1", option: "go", namedApprover: true } } });
+    expect(f.auditedBy.at(-1)).toBe(reviewer);
+    f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
+    expect((await f.handle("/workflows/approvals/step-2", JSON.stringify({ option: "go" }))).status).toBe(200);
+    expect(f.audited.at(-1)).toEqual({ action: "workflow.approval.decide", target: { type: "workflow-run", id: "run-1", metadata: { stepId: "step-2", option: "go" } } });
+  });
+
+  it("refuses a key importing a workflow that names who may answer, and lets a person", async () => {
+    const f = await fixture();
+    const document = (approvers: string[]): Record<string, unknown> => ({
+      schema: WORKFLOW_SCHEMA,
+      name: "Imported",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }], approvers }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "ask", when: "success" }],
+    });
+    // The session a personal API key gets, as the auth layer builds it (`AuthService`): its record and the key.
+    const identity = { keyId: "key-1", name: "ci", userId: "owner", tier: "write" as const, scopes: [], organizationId: ORG };
+    const person = f.state.session;
+    f.state.session = { ...person, session: apiKeySessionRecord(identity, new Date(Date.now() + 60_000)), apiKey: identity };
+    const key = await f.handle("/workflows/import", JSON.stringify(document(["reviewer"])));
+    expect([key.status, await key.json()]).toEqual([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
+    f.state.session = person;
+    expect((await f.handle("/workflows/import", JSON.stringify(document(["reviewer"])))).status).toBe(201);
+    // A person names only members.
+    const stranger = await f.handle("/workflows/import", JSON.stringify(document(["stranger"])));
+    expect([stranger.status, await stranger.json()]).toEqual([400, { error: { code: "APPROVER_NOT_MEMBER" } }]);
   });
 });

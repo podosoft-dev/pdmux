@@ -4,6 +4,7 @@
  */
 import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
+import type { WorkflowMember } from "./approval-facts";
 import type { TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
 
 type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
@@ -71,6 +72,19 @@ export const workflowsApi = {
   version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>
     (await api.get<{ definition: WorkflowDefinition }>(`/workflows/${encodeURIComponent(workflowId)}/versions/${version}`)).definition,
   approvals: async (): Promise<WorkflowApprovalView[]> => (await api.get<{ approvals: WorkflowApprovalView[] }>("/workflows/approvals")).approvals,
+  /**
+   * The active organization's members, for choosing an approval's approvers: the auth server's own list, which
+   * answers only a member of that organization. Without an active organization (a personal scope) nobody can be named.
+   */
+  members: async (): Promise<WorkflowMember[]> => {
+    const { data, error } = await api.auth.organization.listMembers({ query: { limit: 500 } });
+    if (error) {
+      if (error.status === 400) return [];
+      throw new Error(error.message ?? "The members could not be read");
+    }
+    const rows = (data as { members?: Array<{ userId: string; user?: { name?: string | null; email?: string | null } }> } | null)?.members ?? [];
+    return rows.map((row) => ({ id: row.userId, name: row.user?.name || row.user?.email || row.userId }));
+  },
   decide: (stepId: string, option: string): Promise<{ stepId: string; option: string; runId: string }> =>
     api.post<{ stepId: string; option: string; runId: string }>(`/workflows/approvals/${encodeURIComponent(stepId)}`, { option }),
 };

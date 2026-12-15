@@ -21,6 +21,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { answerApproval } from "#lib/workflows/answer-approval.js";
   import { approvalShown } from "#lib/workflows/run-model.js";
+  import ApprovalFacts from "#lib/workflows/components/approval-facts.svelte";
   import { uiTranslate } from "../ui-i18n";
   import { agoWords } from "../disconnected";
   import type { NeedsYouItem } from "./overview-model";
@@ -86,6 +87,7 @@
           <!-- The author's own words, which the feed carries: not a preview of anything else. -->
           <p class="text-ui line-clamp-2 break-words whitespace-pre-line">{shown.message}</p>
         {/if}
+        <ApprovalFacts facts={item.approval.facts} compact />
         <div class="flex flex-wrap items-center gap-2" role="group" aria-label={i18n.t.workflows.approval.options}>
           {#each shown.options.slice(0, SHOWN) as option, index (option.id)}
             <Button
