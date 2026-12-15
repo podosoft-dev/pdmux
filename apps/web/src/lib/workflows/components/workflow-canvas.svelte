@@ -92,7 +92,12 @@
     });
   });
 
+  /** The card under a mouse pointer (a finger has no hover), for the folded names of its lines. */
+  let hoveredNode = $state<string | null>(null);
+  const selectedNode = $derived(nodes.find((node) => node.selected && node.type === "workflow")?.id ?? null);
+
   provideCanvasActions({
+    activeNode: () => hoveredNode ?? selectedNode,
     get editable() {
       return editable;
     },
@@ -164,6 +169,8 @@
       onnodedragstop={dragStopped}
       ondelete={deleted}
       onnodeclick={({ node }) => onNodeClick?.(node.id)}
+      onnodepointerenter={({ node, event }) => (hoveredNode = event.pointerType === "touch" ? null : node.id)}
+      onnodepointerleave={() => (hoveredNode = null)}
       onpaneclick={() => onPaneClick?.()}
       oninit={() => (initialized = true)}
       isValidConnection={(connection) => connection.source !== connection.target}

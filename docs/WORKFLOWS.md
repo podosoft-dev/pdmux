@@ -133,6 +133,7 @@ For people who write coordinates: a card is **224 by 64** pixels, a row is 160 p
 that is the gap lines turn in, and the labels of a card's branches sit in) and a column 288 apart (64 of gap for the lanes); a repeat group's frame
 reaches 16 pixels around its steps and 40 above them. The editor says when cards touch or overlap
 (a gap of 0 counts, a gap of 1 pixel does not), with a Tidy up action.
+**Where a branch name sits, and when it folds.** A branch's chip and a line's plus sit on a stretch of their own line that no other line uses, at least 4 pixels from every other label, and the rule's own place is kept when it is clear. When no clear place is left on the line for the whole chip, the name folds: the editor draws the "+" alone, exactly as a line without a name has it, and a run draws a small dot on the line. A failure line keeps its dotted stroke, so its kind still shows. The name is not lost: the "+" (or dot) carries it as its tooltip and accessible name, and the chip is drawn whole, above everything, while the line or the card it leaves is hovered, focused or selected (on a touch screen, while the card is selected). When two names compete for a place, the later branch of the card (in the order of the card's branches) folds first. A graph with room for every name folds none; the gallery templates fold nothing. A card with two parallel lines and a third branch can still leave a label where two lines meet.
 
 What a script can write, with no position anywhere (checked by the parser in `workflow-auto-layout.test.ts`):
 

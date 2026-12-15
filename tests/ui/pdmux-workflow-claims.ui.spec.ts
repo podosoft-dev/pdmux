@@ -4,6 +4,7 @@ import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { ready } from "../helpers/pdmux-hydration";
 import { fetchRoute } from "../helpers/pdmux-route";
+import { expectLabelsClear } from "../helpers/workflow-labels";
 
 /**
  * The claim steps as a person meets them (docs/WORKFLOWS.md "Claims"): the editor's palette
@@ -20,6 +21,9 @@ import { fetchRoute } from "../helpers/pdmux-route";
  * ⚠ EXCLUSIVE where a run starts: that needs the server-wide `workflowsEnabled` flag on. Each
  * such test turns it on and puts back what it found.
  */
+
+// Without the preset's browser type: a describe group may not ask for another worker.
+const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
 
 type Rect = { left: number; top: number; right: number; bottom: number; width: number; height: number };
 
@@ -172,7 +176,7 @@ test("[TC-PDWEB-244] the editor has the claim steps in their own group, names th
     await expect(group("overlap")).toHaveAttribute("data-route", "detour");
     await page.screenshot({ path: test.info().outputPath("tidied-1440.png") });
     const [clear, overlap] = [await rect(group("clear")), await rect(group("overlap"))];
-    const apart = clear.right <= overlap.left || overlap.right <= clear.left || clear.bottom <= overlap.top || overlap.bottom <= clear.top;
+    const apart = clear.right + 4 <= overlap.left || overlap.right + 4 <= clear.left || clear.bottom + 4 <= overlap.top || overlap.bottom + 4 <= clear.top;
     expect(apart, `the branch labels cover each other: ${JSON.stringify({ clear, overlap })}`).toBe(true);
 
     // The palette: three steps under one heading, after the issue steps.
@@ -230,6 +234,49 @@ test("[TC-PDWEB-244] the editor has the claim steps in their own group, names th
   }
 });
 
+/** The claims graph with a check before the release, and a failure branch to a notice: three branches from the claim. */
+function threeBranches(name: string): Record<string, unknown> {
+  const base = definition(name, [{ id: "e6", from: "look", to: "drop", when: "success" }, { id: "e7", from: "claim", to: "tell", when: "failure" }]);
+  return { ...base, nodes: [...(base.nodes as Array<Record<string, unknown>>), { id: "tell", type: "notify", config: { title: "Claim failed" }, position: { x: 300, y: 440 } }] };
+}
+
+async function tidiedLabels(page: Page, request: APIRequestContext, where: string, locale: "en" | "ko", baseURL: string | undefined): Promise<void> {
+  const created = await request.post("/api/workflows", { data: { definition: threeBranches(`claims-labels-${locale}-${Date.now().toString(36)}`) } });
+  expect(created.status(), await created.text()).toBe(201);
+  const { id } = (await created.json()) as { id: string };
+  try {
+    await page.context().addCookies([{ name: "locale", value: locale, url: baseURL ?? "http://localhost:5001" }]);
+    await mockAppearance(page, null);
+    await ready(page, `/workflows/${id}`);
+    await page.getByTestId("workflow-tidy").click();
+    const group = (when: string): Locator => page.locator(`[data-testid="workflow-edge"][data-source="claim"][data-when="${when}"]`);
+    await expect(group("overlap")).toHaveAttribute("data-route", "detour");
+    await expect(group("clear")).toHaveAttribute("data-route", "straight");
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: test.info().outputPath(`labels-${where.replace(/\W+/g, "-")}.png`) });
+    await expectLabelsClear(page, where);
+  } finally {
+    await request.delete(`/api/workflows/${id}`);
+  }
+}
+
+test("[TC-PDFLOW-339] tidied, the claim graph's chips and plusses are clear of each other and of every line, with a mouse, in English and Korean", async ({ page, request, baseURL }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await tidiedLabels(page, request, "1440 en", "en", baseURL);
+  await tidiedLabels(page, request, "1440 ko", "ko", baseURL);
+});
+
+test.describe("on a phone, with touch", () => {
+  test.use({ ...iphone, viewport: { width: 390, height: 844 } });
+
+  test("[TC-PDFLOW-340] tidied, the claim graph's chips and plusses are clear of each other and of every line, with a finger, in English and Korean", async ({ page, request, baseURL }) => {
+    test.setTimeout(90_000);
+    await tidiedLabels(page, request, "390 en", "en", baseURL);
+    await tidiedLabels(page, request, "390 ko", "ko", baseURL);
+  });
+});
+
 test("[TC-PDWEB-245] the run's record says what a claim step claimed, released and overlaps, as sentences", { tag: "@exclusive" }, async ({ page, request }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -256,9 +303,6 @@ test("[TC-PDWEB-245] the run's record says what a claim step claimed, released a
     await expect(output).not.toContainText("build-2");
   });
 });
-
-// Without the preset's browser type: a describe group may not ask for another worker.
-const { defaultBrowserType: _engine, ...iphone } = devices["iPhone 13"];
 
 test.describe("on a small phone, in Korean", () => {
   test.use({ ...iphone, viewport: { width: 320, height: 640 }, locale: "ko-KR" });

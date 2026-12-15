@@ -6,6 +6,7 @@ import { WorkflowEditor } from "../src/lib/workflows/editor-state.svelte";
 import { withDefaultRows } from "../src/lib/workflows/defaults";
 import { autoLayout, insertBetween, moveNodes, removeNodes, setAutoLayout, setEdgeCondition, setEdgeMain, withAutoLayout } from "../src/lib/workflows/graph";
 import { NODE_HEIGHT, NODE_WIDTH, roundedPath, routeEdges, routePoints } from "../src/lib/workflows/layout";
+import { edgeConditionLabel } from "../src/lib/workflows/node-form";
 import { WORKFLOW_TEMPLATE_IDS, workflowTemplate } from "../src/lib/workflows/templates";
 
 type Raw = Record<string, unknown>;
@@ -151,6 +152,91 @@ describe("[TC-PDFLOW-283] a branch's label and plus sit where only its own line 
     expect(far?.kind).toBe("step");
     if (near?.kind !== "step" || far?.kind !== "step") return;
     expect(far.y).toBeLessThan(near.y);
+  });
+});
+
+describe("[TC-PDFLOW-301] a claim step's branches, tidied, keep their labels clear of each other and of every other line", () => {
+  /**
+   * The graph the claims browser check tidies (`pdmux-workflow-claims.ui.spec.ts`), where a claim's
+   * "When nothing overlaps" once sat on the line of "When it overlaps": the claim's straight branch
+   * to a check, and its other branch to a release, around the check when the check also leads there.
+   */
+  const claimGraph = (more: Raw[] = [], nodes: Raw[] = []): WorkflowDefinition => autoLayout(parsed({
+    schema: WORKFLOW_SCHEMA, name: "Claims", inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {} },
+      { id: "ask", type: "approval", config: { title: "Start the fix?", options: [{ id: "ship", label: "Start" }, { id: "hold", label: "Hold" }] } },
+      { id: "pick", type: "session.pick", config: { want: "shell" } },
+      { id: "claim", type: "claim.set", config: { repo: "acme/app", issue: "PD-7", paths: ["src/**"], stage: "review" } },
+      { id: "look", type: "claim.check", config: {} },
+      { id: "drop", type: "claim.release", config: {} },
+      ...nodes,
+    ],
+    edges: [link("start", "ask"), link("ask", "pick", "ship"), link("pick", "claim"), link("claim", "look", "clear"), link("claim", "drop", "overlap"), ...more],
+  }));
+
+  /** A chip's width for its words (12px text: a Hangul syllable 12px, anything else 7px), its padding, and its "+"; 36px high, the touch size. */
+  const chipWidth = (words: string): number => [...words].reduce((sum, ch) => sum + (ch.codePointAt(0)! >= 0x1100 ? 12 : 7), 0) + 48;
+  const PLUS_ONLY = 36;
+
+  function labelBoxes(definition: WorkflowDefinition, catalog: typeof english) {
+    const at = new Map(definition.nodes.map((node) => [node.id, node] as const));
+    const routes = routeEdges(definition);
+    return definition.edges.flatMap((edge) => {
+      const route = routes.get(edge.id);
+      const from = at.get(edge.from);
+      const to = at.get(edge.to);
+      if (!route || !from || !to) return [];
+      const points = routePoints(route, { x: from.position.x + NODE_WIDTH / 2, y: from.position.y + NODE_HEIGHT }, { x: to.position.x + NODE_WIDTH / 2, y: to.position.y });
+      const label = roundedPath(points, 8, route.kind === "straight" ? route.labelY : route.label).label;
+      // A success line shows only its "+"; a branch shows its words and the "+".
+      const words = edge.when === "success" ? "" : edgeConditionLabel(from, edge.when, catalog.workflows);
+      const width = words ? chipWidth(words) : PLUS_ONLY;
+      return [{ id: edge.id, points, label, box: { left: label.x - width / 2, right: label.x + width / 2, top: label.y - 18, bottom: label.y + 18 } }];
+    });
+  }
+
+  /** The three rules: no two labels overlap, no other line crosses a label, and the label lies on its own line. */
+  function problems(definition: WorkflowDefinition): string[] {
+    const found: string[] = [];
+    for (const catalog of [english, korean]) {
+      const drawn = labelBoxes(definition, catalog as typeof english);
+      for (const one of drawn) {
+        const onOwn = one.points.some((point, i) => i > 0
+          && Math.min(point.x, one.points[i - 1]!.x) - 0.5 <= one.label.x && one.label.x <= Math.max(point.x, one.points[i - 1]!.x) + 0.5
+          && Math.min(point.y, one.points[i - 1]!.y) - 0.5 <= one.label.y && one.label.y <= Math.max(point.y, one.points[i - 1]!.y) + 0.5);
+        if (!onOwn) found.push(`${one.id}'s label is off its line`);
+        for (const other of drawn) {
+          if (other.id === one.id) continue;
+          const crossed = other.points.some((point, i) => i > 0
+            && Math.min(point.x, other.points[i - 1]!.x) < one.box.right && Math.max(point.x, other.points[i - 1]!.x) > one.box.left
+            && Math.min(point.y, other.points[i - 1]!.y) < one.box.bottom && Math.max(point.y, other.points[i - 1]!.y) > one.box.top);
+          if (crossed) found.push(`${other.id} crosses ${one.id}'s label`);
+          const covers = one.id < other.id && one.box.left < other.box.right && other.box.left < one.box.right && one.box.top < other.box.bottom && other.box.top < one.box.bottom;
+          if (covers) found.push(`${one.id}'s label covers ${other.id}'s`);
+        }
+      }
+    }
+    return found;
+  }
+
+  it("the claim's two branches", () => {
+    const definition = claimGraph();
+    expect(routeEdges(definition).get("claim-look-clear")?.kind).toBe("straight");
+    expect(problems(definition)).toEqual([]);
+  });
+
+  it("check, then release: the overlap branch goes around the check", () => {
+    const definition = claimGraph([link("look", "drop")]);
+    const routes = routeEdges(definition);
+    expect(routes.get("claim-look-clear")?.kind).toBe("straight");
+    expect(routes.get("claim-drop-overlap")?.kind).toBe("detour");
+    expect(problems(definition)).toEqual([]);
+  });
+
+  it("with a third branch, the claim's failure, to a notice", () => {
+    const definition = claimGraph([link("look", "drop"), link("claim", "tell", "failure")], [{ id: "tell", type: "notify", config: { title: "Claim failed" } }]);
+    expect(problems(definition)).toEqual([]);
   });
 });
 

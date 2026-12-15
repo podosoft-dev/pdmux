@@ -14,6 +14,10 @@
    * route may no longer fit, and the line is the library's curve until it is dropped.
    * A `failure` line is dashed: the main path and its exits read apart at a glance.
    *
+   * A name that has no clear place on its line is folded: the line shows the "+" alone (a small dot where nothing can be
+   * inserted), and the name is drawn whole above everything while the line or its source card is hovered, focused or
+   * selected (on touch: selected). The name stays in the accessible name and the tooltip either way.
+   *
    * A default branch a run took (`data.inherited`, only on a run's canvas) is dotted and its
    * label says it is the default: nobody drew that line, and it must not read as one they did.
    */
@@ -37,6 +41,8 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   let inserting = $state(false);
+  /** The pointer is over the line's label, or focus is in it: a folded name is shown while either holds. */
+  let near = $state(false);
 
   /** Whether the route still fits the handles where they are now: a drag can move them past it. */
   function fits(route: EdgeRoute | undefined): route is EdgeRoute {
@@ -51,7 +57,7 @@
       const [path, x, y] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition });
       return [path, x, y];
     }
-    const { path, label } = roundedPath(routePoints(route, { x: sourceX, y: sourceY }, { x: targetX, y: targetY }), 8, route.kind === "straight" ? route.labelY : undefined);
+    const { path, label } = roundedPath(routePoints(route, { x: sourceX, y: sourceY }, { x: targetX, y: targetY }), 8, route.kind === "straight" ? route.labelY : route.label);
     return [path, label.x, label.y];
   });
   const when = $derived(data?.when ?? "success");
@@ -61,13 +67,35 @@
     return when === "failure" ? "stroke-dasharray: 6 4" : undefined;
   });
   const showChip = $derived(when !== "success" || selected === true || (data?.problems ?? 0) > 0 || data?.inherited === true);
+  /** The name has no clear place on its line (layout.ts), so the line shows the "+" alone and the name on demand. */
+  const folded = $derived(showChip && fits(data?.route) && data?.route?.folded === true);
+  const revealed = $derived(folded && (near || selected === true || actions.activeNode() === source));
+  /** Keeps a revealed name whole on the canvas: it is centred on the plus, which may be at the canvas's edge. */
+  let revealBox = $state<HTMLElement>();
+  let shift = $state(0);
+  $effect(() => {
+    if (!revealed || !revealBox) {
+      shift = 0;
+      return;
+    }
+    const box = revealBox;
+    shift = 0;
+    // After the unshifted box is drawn: measure it against the canvas, and move it by the overflow in its own (zoomed) pixels.
+    const frame = requestAnimationFrame(() => {
+      const bounds = box.closest(".svelte-flow")?.getBoundingClientRect();
+      if (!bounds) return;
+      const rect = box.getBoundingClientRect();
+      const zoom = box.offsetWidth > 0 ? rect.width / box.offsetWidth : 1;
+      const over = rect.right - (bounds.right - 4);
+      const under = bounds.left + 4 - rect.left;
+      shift = (over > 0 ? -over : under > 0 ? under : 0) / zoom;
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   const label = $derived(data?.inherited ? fmt(copy.runView.defaultBranch, { branch: data.label }) : (data?.label ?? when));
 </script>
 
-<BaseEdge {id} path={geometry[0]} {markerEnd} style={lineStyle} />
-<EdgeLabel x={geometry[1]} y={geometry[2]} class="nodrag nopan" transparent>
-  <div class="flex items-center gap-1" data-testid="workflow-edge" data-edge-id={id} data-source={source} data-target={target} data-when={when} data-route={fits(data?.route) ? data?.route?.kind : "curve"} data-inherited={data?.inherited ? "true" : undefined}>
-    {#if showChip}
+  {#snippet name()}
       {#if actions.editable}
         <DropdownMenu.Root>
           <DropdownMenu.Trigger>
@@ -76,10 +104,11 @@
                 {...props}
                 variant={(data?.problems ?? 0) > 0 ? "destructive" : "outline"}
                 size="xs"
-                class="bg-background tap-area h-6 rounded-full text-2xs pointer-coarse:h-9"
-                aria-label={fmt(copy.editor.edgeMenu, { from: source, to: target })}
+                class="bg-background dark:bg-background dark:hover:bg-background tap-area h-6 max-w-60 rounded-full text-2xs pointer-coarse:h-9"
+                aria-label={`${fmt(copy.editor.edgeMenu, { from: source, to: target })}: ${label}`}
+                title={label}
                 data-testid="workflow-edge-condition"
-              >{label}</Button>
+              ><span class="truncate">{label}</span></Button>
             {/snippet}
           </DropdownMenu.Trigger>
           <DropdownMenu.Content>
@@ -98,14 +127,36 @@
           </DropdownMenu.Content>
         </DropdownMenu.Root>
       {:else}
-        <span class={["bg-background rounded-full border px-2 py-0.5 text-2xs", data?.inherited && "border-dotted"]} data-testid="workflow-edge-label">{label}</span>
+        <span class={["bg-background block max-w-60 truncate rounded-full border px-2 py-0.5 text-2xs", data?.inherited && "border-dotted"]} title={label} data-testid="workflow-edge-label">{label}</span>
       {/if}
+  {/snippet}
+
+<BaseEdge {id} path={geometry[0]} {markerEnd} style={lineStyle} />
+<EdgeLabel x={geometry[1]} y={geometry[2]} class={["nodrag nopan", revealed && "z-[2000]"]} transparent>
+  <div
+    class="relative flex items-center gap-1"
+    role="group"
+    onpointerenter={(event) => (near = event.pointerType !== "touch")}
+    onpointerleave={() => (near = false)}
+    onfocusin={() => (near = true)}
+    onfocusout={() => (near = false)}
+    data-folded={folded ? "true" : undefined}
+    data-testid="workflow-edge" data-edge-id={id} data-source={source} data-target={target} data-when={when} data-route={fits(data?.route) ? data?.route?.kind : "curve"} data-inherited={data?.inherited ? "true" : undefined}>
+    {#if folded}
+      {#if revealed}
+        <div bind:this={revealBox} class="bg-background absolute bottom-full left-1/2 z-[2000] mb-1 rounded-full shadow-md" style:transform="translateX(calc(-50% + {shift}px))" data-testid="workflow-edge-reveal">{@render name()}</div>
+      {/if}
+    {:else if showChip}
+      {@render name()}
+    {/if}
+    {#if folded && !actions.editable}
+      <span class="bg-muted-foreground block size-2 rounded-full" role="img" aria-label={label} title={label} data-testid="workflow-edge-dot"></span>
     {/if}
     {#if actions.editable}
       <Popover.Root bind:open={inserting}>
         <Popover.Trigger>
           {#snippet child({ props })}
-            <Button {...props} variant="outline" size="icon-xs" class="bg-background tap-area rounded-full pointer-coarse:size-9" aria-label={copy.editor.insertHere} data-testid="workflow-edge-insert">
+            <Button {...props} variant="outline" size="icon-xs" class="bg-background dark:bg-background dark:hover:bg-background tap-area rounded-full pointer-coarse:size-9" aria-label={folded ? `${label}: ${copy.editor.insertHere}` : copy.editor.insertHere} title={folded ? label : undefined} data-testid="workflow-edge-insert">
               <PlusIcon class="size-3" aria-hidden="true" />
             </Button>
           {/snippet}

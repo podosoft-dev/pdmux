@@ -12,6 +12,8 @@ export interface CanvasActions {
   /** Marks the edge as the main path out of its node, or takes the mark off. */
   setMain(edgeId: string, on: boolean): void;
   removeEdge(edgeId: string): void;
+  /** The card whose lines show their folded names: the one under a mouse pointer, else the selected one. */
+  activeNode(): string | null;
 }
 
 const KEY = Symbol("pdmux.workflow-canvas");

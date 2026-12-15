@@ -218,6 +218,28 @@ export function againMarks(definition: WorkflowDefinition, copy: Copy, locale = 
   return out;
 }
 
+/** How many times the lines were routed, for a test: a change that moves nothing must not route again. */
+export const routing = { runs: 0 };
+
+let lastRouting: { key: string; routes: ReturnType<typeof routeEdges> } | undefined;
+
+/**
+ * `routeEdges`, once for what it reads: where the cards stand and how they are typed and grouped, the lines, and the words
+ * of every branch's chip. A problem found, a step's status or a selection changes none of those, and placing the labels is
+ * the work of the canvas that grows with the cards, so it is not repeated for them.
+ */
+function routesFor(definition: WorkflowDefinition, words: (edge: WorkflowEdge) => string): ReturnType<typeof routeEdges> {
+  const key = JSON.stringify([
+    definition.nodes.map((node) => [node.id, node.type, node.group ?? null, node.position.x, node.position.y]),
+    definition.edges.map((edge) => [edge.id, edge.from, edge.to, edge.when, words(edge)]),
+  ]);
+  if (lastRouting?.key === key) return lastRouting.routes;
+  routing.runs += 1;
+  const routes = routeEdges(definition, words);
+  lastRouting = { key, routes };
+  return routes;
+}
+
 /**
  * The canvas's lines: the drawn edges and, on a run's canvas, the default branches the run
  * took (`taken`, from `takenDefaults`). Those are routed around the cards like the rest and
@@ -237,7 +259,7 @@ export function toFlowEdges(
   // A repeat group's "again" is a mark on its step, not a line.
   const drawn = definition.edges.filter((edge) => !isAgainEdge(definition, edge));
   const lines = taken.length > 0 ? [...drawn, ...taken] : drawn;
-  const routes = routeEdges(taken.length > 0 ? { ...definition, edges: lines } : definition);
+  const routes = routesFor(taken.length > 0 ? { ...definition, edges: lines } : definition, (edge) => edgeConditionLabel(byId.get(edge.from), edge.when, copy, locale));
   const cleanup = cleanupNodeIds(definition);
   return lines.map((edge) => {
     const source = byId.get(edge.from);

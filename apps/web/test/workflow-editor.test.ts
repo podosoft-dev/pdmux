@@ -624,8 +624,12 @@ describe("[TC-PDFLOW-039] a branch's label names the line that turns there", () 
     const around = routeEdges(graph([card("claim", 0, 0), card("look", 0, 1), card("drop", 0, 2)], [["claim", "look", "clear"], ["claim", "drop", "overlap"], ["look", "drop", "success"]]));
     expect(around.get("e1")?.kind).toBe("detour");
     clearOf(around, "e0", "e1");
-    // Alone, or from a card with no other branch: in the middle of its line.
-    expect(around.get("e2")).toEqual({ kind: "straight" });
+    // From a card with no other branch: in the middle of its line, unless that is where another line joins (the detour's
+    // last run meets this vertical at its y2), where its "+" would read as the detour's: it moves off the join.
+    const detour = around.get("e1");
+    const plus = around.get("e2");
+    if (detour?.kind !== "detour" || plus?.kind !== "straight" || plus.labelY === undefined) throw new Error("the plus of a line beside a joining detour is moved off the join");
+    expect(Math.abs(plus.labelY - detour.y2)).toBeGreaterThan(18);
     // Another card's line running across at that height is not a sibling.
     const apart = routeEdges(graph([card("a", 0, 0), card("b", 0, 1), card("c", step, 0), card("d", 2 * step, 1)], [["a", "b", "clear"], ["c", "d", "overlap"]]));
     expect(apart.get("e1")?.kind).toBe("step");
