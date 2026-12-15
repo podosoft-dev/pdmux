@@ -235,7 +235,7 @@
         "config": {
           "connection": "tracker",
           "issue": "{{ subject.key }}",
-          "comment": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}. The coding CLI that made it wrote, in its own words: “{{ nodes.work.output.words }}”"
+          "comment": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}. Before the push, when it finished the work, the coding CLI wrote in its own words: “{{ nodes.work.output.words }}”"
         },
         "position": {
           "x": 0,

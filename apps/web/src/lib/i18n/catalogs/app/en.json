@@ -1899,7 +1899,7 @@
         "outcomePushed": "Pushed",
         "ship": "Push the branch pdmux/{{ nodes.find.output.number }} and open a pull request that names {{ subject.key }}. Then write the pull request's address alone on the first line of {{ task.resultPath }}.",
         "doneComment": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}",
-        "doneSaid": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}. The coding CLI that made it wrote, in its own words: “{{ nodes.work.output.words }}”",
+        "doneSaid": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}. Before the push, when it finished the work, the coding CLI wrote in its own words: “{{ nodes.work.output.words }}”",
         "taskWords": "On the lines after that first line, write one to three sentences for the person who wrote the issue, in the language of the issue: what you did, or why you stopped and what is needed. pdmux posts them on the issue in public as your own words, so write no secret, no path and no host name.",
         "stuck": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}",
         "typed": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first.",

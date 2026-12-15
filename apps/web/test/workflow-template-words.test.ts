@@ -38,6 +38,16 @@ describe("[TC-PDWEB-393] an issue's comment quotes the CLI's own words when it w
     }
   });
 
+  it("[TC-PDFLOW-718] a comment that names the pull request says the quoted words were written before the push", () => {
+    // The work step may not push, so its words say "not pushed yet" beside a pull request that is open.
+    const opened = MADE.flatMap(([name, definition]) => comments(definition).map((node) => [name, String(node.config.comment)] as const)).filter(([, text]) => text.includes("{{ nodes.ship.output.value }}") && text.includes(WORDS));
+    expect(opened.map(([name]) => name)).toEqual(["issueEndToEnd alone en", "issueEndToEnd alone ko"]);
+    for (const [name, text] of opened) {
+      const lead = text.slice(text.indexOf("{{ nodes.ship.output.value }}"), text.indexOf(WORDS));
+      expect(lead, name).toContain(name.endsWith("en") ? "Before the push" : "푸시하기 전에");
+    }
+  });
+
   it("the comments that quote say the state in pdmux's own words, show no DONE line and name no tool word", () => {
     for (const [name, definition] of MADE) {
       for (const node of comments(definition).filter((entry) => String(entry.config.comment).includes(WORDS))) {

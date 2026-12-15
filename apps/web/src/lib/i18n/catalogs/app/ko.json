@@ -1899,7 +1899,7 @@
         "outcomePushed": "푸시함",
         "ship": "pdmux/{{ nodes.find.output.number }} 브랜치를 푸시하고 {{ subject.key }} 를 적은 PR을 여세요. 그다음 {{ task.resultPath }} 의 첫 줄에 PR 주소만 쓰세요.",
         "doneComment": "pdmux가 이 이슈의 PR을 열었습니다: {{ nodes.ship.output.value }}",
-        "doneSaid": "pdmux가 이 이슈의 PR을 열었습니다: {{ nodes.ship.output.value }}. PR을 만든 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}”",
+        "doneSaid": "pdmux가 이 이슈의 PR을 열었습니다: {{ nodes.ship.output.value }}. 코딩 CLI가 푸시하기 전에 작업을 마치며 직접 쓴 말: “{{ nodes.work.output.words }}”",
         "taskWords": "그 첫 줄 다음 줄부터는 이슈를 쓴 사람에게 하는 말을 이슈의 언어로 한 문장에서 세 문장까지 씁니다. 한 일, 또는 멈춘 까닭과 필요한 것입니다. pdmux가 이 말을 당신이 쓴 말로 이슈에 공개로 남기니, 비밀 값, 경로, 호스트 이름은 쓰지 마세요.",
         "stuck": "{{ subject.key }} 에 사람이 필요합니다. 코딩 CLI가 마지막으로 쓴 것: {{ nodes.work.output.value }}",
         "typed": "사람이 {{ subject.key }} 세션에 입력해서 실행이 세션을 풀었습니다. 실행 화면에서 단계를 골라 계속할 수 있습니다. 그 전에 세션에 다시 입력하면 계속할 수 없습니다.",

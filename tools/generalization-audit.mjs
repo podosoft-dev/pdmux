@@ -239,6 +239,9 @@ const PATTERN_ALLOW = [
 	// The schedule sentence is assembled from catalogue words in an order each language
 	// owns (weekday list, AM/PM before the time); the spec pins the Korean order.
 	{ file: 'apps/web/test/workflow-schedule-text.test.ts', ids: ['korean'] },
+	// The comment that names a pull request must say, in either language, when the quoted
+	// words were written; the spec pins the translated words that say it.
+	{ file: 'apps/web/test/workflow-template-words.test.ts', ids: ['korean'] },
 	// The activity chip's geometry runs on the Korean catalogue (`?activity=ko`) and
 	// asserts which translated words were left on screen at each width.
 	{ file: 'packages/ui/test/geometry/pane-activity.spec.ts', ids: ['korean'] },
