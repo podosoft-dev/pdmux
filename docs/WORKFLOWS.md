@@ -243,7 +243,9 @@ which the dashboard polls) has no `questions` and at most 512 characters of the 
 conversation in their output: `conversationId` and `transcriptPath`, the path of its transcript
 on the host ([AUTOMATION.md](AUTOMATION.md) §2.2). A start names the conversation its CLI began;
 a wait names the one current when it settled, which differs after the CLI started a new one
-(`/clear`). Both come from the CLI's hooks in that session's own terminal, so two sessions with
+(`/clear`). The id is the CLI's own, and the CLI can set it back or forward (a resumed or a
+compacted conversation): a step reads what the CLI reported last, not a history of them. Both come
+from the CLI's hooks in that session's own terminal, so two sessions with
 the same name on one host never get each other's. Only identifiers and a path: nothing of what
 was said. **Without the CLI's hooks installed both keys are absent**, as they are before its
 first hook and from an agent older than 0.1.49, and a template that names one stops its step
