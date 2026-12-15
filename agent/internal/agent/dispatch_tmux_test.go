@@ -154,7 +154,7 @@ func TestTmuxServerAgain(t *testing.T) {
 			return key, strings.TrimSpace(string(id))
 		}
 		pass := func(id string) {
-			annotateActivity(ctx, observer, nil, []protocol.MuxSession{{TmuxID: &id, Name: "again"}}, nil)
+			annotateActivity(ctx, observer, nil, []protocol.MuxSession{{TmuxID: &id, Name: "again"}}, nil, time.Now())
 		}
 		exists := func(key string) bool {
 			_, err := os.Lstat(filepath.Join(records, key+".tools"))

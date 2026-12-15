@@ -235,6 +235,10 @@ type MuxActivity struct {
 	Ended *string `json:"ended,omitempty"`
 	// HumanInputBy says what HumanInputAt was; absent with it, and from older agents.
 	HumanInputBy *MuxHumanInput `json:"humanInputBy,omitempty"`
+	// HumanAnswerAt is when a person last answered the CLI's own question through a
+	// pdmux viewer (whole seconds); such keys do not move HumanInputAt. Absent when
+	// nobody has, and from older agents.
+	HumanAnswerAt *int64 `json:"humanAnswerAt,omitempty"`
 	// Conversation is the AI CLI's current conversation, as its hooks named it;
 	// absent without hooks, before the first hook, and from older agents.
 	Conversation *MuxConversation `json:"conversation,omitempty"`

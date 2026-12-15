@@ -16,6 +16,7 @@ import type { MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
 import {
   LeaseRenewDto,
   SessionAutomationDto,
+  SessionKeysDto,
   SessionLeaseDto,
   SessionSendDto,
   SessionStartDto,
@@ -67,11 +68,12 @@ export const automationHttpPlugin: AppPlugin = (context) => {
     action: DispatchAction,
     input: SessionTargetDto,
     body: DispatchRequest,
+    extra: { personAnswer?: boolean } = {},
   ): Promise<{ dispatch: DispatchView }> => {
     const organizationId = resolveScopeId(session);
     const target = targetOf(input);
     const row = await audit(pdmux, request, session, `session.dispatch.${action}`,
-      () => dispatches.submit({ organizationId, hostId, target, action, request: body, caller: webCaller(session), leaseId: input.leaseId ?? null }),
+      () => dispatches.submit({ organizationId, hostId, target, action, request: body, caller: webCaller(session), leaseId: input.leaseId ?? null, ...extra }),
       (created) => ({
         type: "host",
         id: hostId,
@@ -106,6 +108,20 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionSendDto, body);
       return submit(request, set, session, params.hostId, "send", input, { text: input.text, submit: input.submit ?? true });
+    })
+    .post("/terminal/:hostId/sessions/keys", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      // Only a person answers through this request: a key or an MCP caller has its own tools.
+      if (session.apiKey) throw new AppException("FORBIDDEN", "Only a person signed in through the browser can answer the CLI's question here", 403);
+      const input = dto(SessionKeysDto, body);
+      // ⚠ ONLY A PERSON SIGNED IN THROUGH THE BROWSER answers past a lease a run holds, and only the
+      // question named by `askId`. A key is refused under a lease as before (`answerAskIdOf`).
+      return submit(request, set, session, params.hostId, "keys", input, {
+        keys: input.keys,
+        text: input.text ?? "",
+        submit: input.submit ?? false,
+        ...(input.askId ? { askId: input.askId } : {}),
+      }, { personAnswer: true });
     })
     .post("/terminal/:hostId/sessions/start", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);

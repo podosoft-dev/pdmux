@@ -3196,6 +3196,74 @@ describe("[TC-PDFLOW-060] a person typing into the session is not a failure", ()
   });
 });
 
+describe("[TC-PDFLOW-641] a person who answers the CLI's own question does not stop the run (#69)", () => {
+  const intervenedFlow = (): Json => waitFlow([{ id: "look", type: "delay", config: { ms: 1_000 } }], [["wait", "look", "intervened"]]);
+  const settled = async (h: Harness, session: FakeSession, extra: Record<string, unknown>, state = "idle"): Promise<void> => {
+    const now = Math.floor(h.clock.now / 1000);
+    session.activity = { state, source: "hook", profile: "claude", since: now, ...(state === "idle" ? { ended: "stop" } : {}), ...extra } as FakeSession["activity"];
+    await h.heartbeat();
+  };
+
+  it("[TC-PDFLOW-641] an answer takes no intervened branch, and the step keeps when it came", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    const answeredAt = Math.floor(h.clock.now / 1000) - 2;
+    await settled(h, session, { humanAnswerAt: answeredAt });
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "idle", output: { humanInputAt: null, humanAnswerAt: new Date(answeredAt * 1000).toISOString() } });
+  });
+
+  it("[TC-PDFLOW-662] an answer given through pdmux's own request is the step's answer, asked of the step's session", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, intervenedFlow());
+    await h.pass(10_000);
+    const servedAt = h.clock.now - 2_000;
+    const asked: unknown[][] = [];
+    Object.assign(h.dispatch, {
+      personAnsweredSince: async (...args: unknown[]): Promise<number | null> => {
+        asked.push(args);
+        return servedAt;
+      },
+    });
+    await settled(h, session, {});
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "idle", output: { humanInputAt: null, humanAnswerAt: new Date(servedAt).toISOString() } });
+    expect(asked.at(-1)?.[2]).toMatchObject({ backend: "tmux" });
+  });
+
+  it("[TC-PDFLOW-642] an answer from before the step's request is not kept, and typing still takes intervened", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, waitFlow());
+    await h.pass(10_000);
+    // Answered 20 s ago: before the prompt went in 10 s ago.
+    await settled(h, session, { humanAnswerAt: Math.floor(h.clock.now / 1000) - 20 });
+    expect((await h.steps(runId)).get("wait")?.output).not.toHaveProperty("humanAnswerAt");
+
+    const typed = await harness();
+    const second = await prompted(typed, intervenedFlow());
+    await typed.pass(10_000);
+    const now = Math.floor(typed.clock.now / 1000);
+    await settled(typed, second.session, { humanAnswerAt: now - 3, humanInputAt: now - 1, humanInputBy: { source: "keys" } });
+    expect((await typed.steps(second.runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "intervened", output: { humanInputBy: { source: "keys" } } });
+  });
+
+  it("[TC-PDFLOW-643] a question still open takes waiting where drawn, answered or not; without the branch the wait runs into its limit", async () => {
+    const h = await harness();
+    const { runId, session } = await prompted(h, waitFlow([{ id: "look", type: "delay", config: { ms: 1_000 } }], [["wait", "look", "waiting"]]));
+    await h.pass(10_000);
+    await settled(h, session, { humanAnswerAt: Math.floor(h.clock.now / 1000) - 1 }, "waiting");
+    expect((await h.steps(runId)).get("wait")).toMatchObject({ status: "succeeded", branch: "waiting" });
+
+    const bare = await harness();
+    const second = await prompted(bare, waitFlow());
+    await bare.pass(10_000);
+    await settled(bare, second.session, {}, "waiting");
+    // No reminder, no branch: the step keeps waiting until its limit (WAIT_TIMEOUT, read from the engine).
+    expect((await bare.steps(second.runId)).get("wait")).toMatchObject({ status: "waiting", wakeKind: "session" });
+  });
+});
+
 describe("[TC-PDFLOW-306] agent.wait says what a person's input was, beside when", () => {
   const intervenedFlow = (): Json => waitFlow([{ id: "look", type: "delay", config: { ms: 1_000 } }], [["wait", "look", "intervened"]]);
   const typedBy = async (h: Harness, session: FakeSession, humanInputBy: Record<string, unknown> | undefined, offsetSec = -2): Promise<void> => {

@@ -13,6 +13,11 @@
   agents now send a repository's address without any credential.
 - New: the workflow list counts runs over 1, 7 or 30 days and shows their median duration; a run's detail sums what its judge steps cost.
 - New: a workflow step that waits on an AI CLI's turn says, in one quiet line on the run page, when its host's hooks were partial or absent: which events, what it falls back on and about how long, with the command to run on the host. The step itself runs as before.
+- Changed: a person who answers the coding CLI's own question in a pdmux terminal no longer stops
+  the run that holds the session. The run goes on and its page notes the answer; other typing
+  still makes the run let go (#69). A person signed in can also answer it through
+  `POST /terminal/:hostId/sessions/keys` with the question's id; keys stay refused.
+  A paste, a prompt sent in one frame or a key more than 1.5 s after the last look ended, with no look running, is typing.
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved

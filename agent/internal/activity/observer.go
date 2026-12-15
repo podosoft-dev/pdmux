@@ -79,6 +79,10 @@ type Observer struct {
 	// typed is when a person last typed into each tmux session through a pdmux
 	// viewer, Unix milliseconds by session `$id` (TmuxTyped).
 	typed map[string]int64
+	// answers judges keys typed while the CLI asks its own question (answer.go), by tmux `$id`.
+	answers map[string]*answerBook
+	// lookingAll: a look at every session began then and runs (answer.go).
+	lookingAll time.Time
 	// roots are the folders a transcript is read in, by reader; rows the
 	// verdict on each prompt's row per terminal key and prompt id (promptRow),
 	// under rowsMu.

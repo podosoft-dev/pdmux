@@ -58,3 +58,13 @@ export function stepIntervention(step: { nodeType: string; branch: string | null
   if (!step || step.nodeType !== "agent.wait" || step.branch !== "intervened") return null;
   return humanInputSentence(step.output?.humanInputBy, words);
 }
+
+/**
+ * The quiet line for a step during which a person answered the CLI's own question through a
+ * pdmux terminal (`humanAnswerAt`): the run went on. Null when no answer came.
+ */
+export function stepAnswer(step: { output: Record<string, unknown> | null } | null, sentence: string, format: (at: string) => string): string | null {
+  const at = step?.output?.humanAnswerAt;
+  if (typeof at !== "string" || Number.isNaN(Date.parse(at))) return null;
+  return fill(sentence, { time: format(at) });
+}

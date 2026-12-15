@@ -765,6 +765,9 @@ parsing a newer agent's heartbeat:
   Present only while `state` is `idle`; absent when unknown or when no turn ran.
 - `humanInputAt` is now also set from an AI CLI's hooks: a prompt submitted that the agent did
   not send itself. That is what gives a tmux session a `humanInputAt` at all.
+- `humanAnswerAt` (optional, epoch seconds, newer agents) is when a person last answered the AI
+  CLI's own question through a pdmux viewer. The agent judges it as it passes the keys on, and
+  those keys do not move `humanInputAt`. An older server ignores it.
 - `humanInputBy` (optional, agent 0.1.49) says what that input was: `source` (`keys` typed
   through a pdmux terminal, or `prompt` submitted in the CLI; at most 16 characters), and for a
   prompt `tag` (the tag it started with when the CLI does not own it, at most 40) and `origin`

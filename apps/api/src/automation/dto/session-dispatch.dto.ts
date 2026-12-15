@@ -1,5 +1,5 @@
-import { DISPATCH_TEXT_MAX, LAUNCH_VALUE_PATTERN } from "@pdmux/protocol";
-import { IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
+import { DISPATCH_KEYS, DISPATCH_TEXT_MAX, LAUNCH_VALUE_PATTERN, type DispatchKey } from "@pdmux/protocol";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
 
 import { MuxSessionDto } from "../../terminal/dto/terminal-mux.dto";
 
@@ -76,4 +76,28 @@ export class LeaseRenewDto {
   @Min(60)
   @Max(14_400)
   ttlSec?: number;
+}
+
+/** Keys that answer the CLI's question (`keys`), and the question they answer. */
+export class SessionKeysDto extends SessionTargetDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(32)
+  @IsIn(DISPATCH_KEYS, { each: true })
+  keys!: DispatchKey[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(DISPATCH_TEXT_MAX)
+  text?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  submit?: boolean;
+
+  /** The id the agent gave the question the person was shown (`muxAsk.id`); absent when it had none. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[\x21-\x7e]{1,128}$/)
+  askId?: string;
 }

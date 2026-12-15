@@ -3018,7 +3018,7 @@
       "dashboard": "Open in dashboard",
       "window": "New window",
       "label": "{session} · {host}",
-      "dialogHelp": "The session this run works on. What you type here reaches it, as it does on the dashboard.",
+      "dialogHelp": "The session this run works on. What you type here reaches it, as it does on the dashboard. Answering a question the CLI asks keeps the run going; anything else you type makes the run let go of the session. In a session that is not tmux, or on a host whose agent is older than this version, every key counts as typing, answers too.",
       "addTitle": "Add this session to the dashboard?",
       "addWarning": "It is not in any cell of your dashboard. It will go into the first empty cell, and your other screens that show this dashboard will show it too.",
       "addConfirm": "Add and open"
@@ -4109,6 +4109,7 @@
   },
   "humanInput": {
     "keys": "A person typed into the session through a pdmux terminal.",
+    "answered": "A person answered the CLI's question at {time}. The run went on.",
     "prompt": "A person submitted a prompt in the CLI.",
     "promptTag": "A person submitted a prompt in the CLI that starts with <{tag}>.",
     "origin": "The CLI's record says: {origin}.",

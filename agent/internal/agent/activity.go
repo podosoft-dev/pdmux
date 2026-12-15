@@ -22,7 +22,7 @@ const historyTailRows = 60
 
 // annotateActivity sets what each session is doing, over one process snapshot.
 // A tmux session reports its most pressing pane.
-func annotateActivity(ctx context.Context, observer *activity.Observer, client *nativeSession.Client, sessions []protocol.MuxSession, natives map[string]nativeSession.Info) {
+func annotateActivity(ctx context.Context, observer *activity.Observer, client *nativeSession.Client, sessions []protocol.MuxSession, natives map[string]nativeSession.Info, began time.Time) {
 	if observer == nil {
 		return
 	}
@@ -59,26 +59,41 @@ func annotateActivity(ctx context.Context, observer *activity.Observer, client *
 					live[pane.Session] = true
 				}
 				observer.KeepTmuxTyped(live)
+				observer.KeepTmuxAnswers(live)
 			}
 		}
-		var judged []*protocol.MuxActivity
-		for _, pane := range panes[*session.TmuxID] {
-			if pane.Dead {
-				continue
-			}
-			judged = append(judged, pass.Observe(activity.Target{
-				Key:      pane.Key(),
-				ShellPID: pane.PID,
-				// Typing reaches the session's active pane; every pane of it says so.
-				HumanInputAt: observer.TmuxTypedAt(*session.TmuxID),
-				// tmux keeps the last output time per window, in seconds.
-				Revision:       fmt.Sprintf("%s:%d:%d:%t", pane.Activity, pane.CursorX, pane.CursorY, pane.InMode),
-				RevisionSecond: activitySecond(pane.Activity),
-				Screen:         func() (activity.Screen, bool) { return activity.CapturePane(ctx, tmux, pane) },
-			}))
-		}
-		session.Activity = activity.Strongest(judged)
+		var boxText bool
+		session.Activity, boxText = judgeTmuxSession(ctx, observer, pass, tmux, *session.TmuxID, panes[*session.TmuxID])
+		noteAnswers(observer, *session.TmuxID, session.Activity, boxText, began)
 	}
+}
+
+// judgeTmuxSession judges the panes of tmux session id; the session reports its
+// most pressing one. boxText says a pane showed text typed in the CLI's input
+// box, or no screen was read there, which may hide text.
+func judgeTmuxSession(ctx context.Context, observer *activity.Observer, pass *activity.Pass, tmux, id string, panes []activity.Pane) (*protocol.MuxActivity, bool) {
+	var judged []*protocol.MuxActivity
+	boxText := false
+	for _, pane := range panes {
+		if pane.Dead {
+			continue
+		}
+		judged = append(judged, pass.Observe(activity.Target{
+			Key:      pane.Key(),
+			ShellPID: pane.PID,
+			// Typing reaches the session's active pane; every pane of it says so.
+			HumanInputAt: observer.TmuxTypedAt(id),
+			// tmux keeps the last output time per window, in seconds.
+			Revision:       fmt.Sprintf("%s:%d:%d:%t", pane.Activity, pane.CursorX, pane.CursorY, pane.InMode),
+			RevisionSecond: activitySecond(pane.Activity),
+			Screen:         func() (activity.Screen, bool) { return activity.CapturePane(ctx, tmux, pane) },
+		}))
+		if last := judged[len(judged)-1]; last != nil && last.Profile != nil {
+			// An unread screen may hide text in the box: in doubt, typing.
+			boxText = boxText || boxShows(observer, pane.Key())
+		}
+	}
+	return activity.Strongest(judged), boxText
 }
 
 // activitySecond reads tmux's window activity, a Unix time in seconds; 0 when it
@@ -177,6 +192,18 @@ func (d *dispatchedSessions) note(key string, now time.Time) {
 	d.at[key] = now
 }
 
+// any is whether a dispatch named some session within dispatchedFor.
+func (d *dispatchedSessions) any(now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, at := range d.at {
+		if now.Sub(at) < dispatchedFor {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *dispatchedSessions) named(key string, now time.Time) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -191,4 +218,11 @@ func tmuxTyped(observer *activity.Observer) func(string, time.Time) {
 		return nil
 	}
 	return func(id string, at time.Time) { observer.TmuxTyped(id, at.UnixMilli()) }
+}
+
+// boxShows: the last look at pane `key` found text in the CLI's input box, or
+// read no screen there, which may hide text: in doubt, typing (answer.go).
+func boxShows(observer *activity.Observer, key string) bool {
+	text, read := observer.InputBox(key)
+	return text || !read
 }

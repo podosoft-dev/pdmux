@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
 import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository } from "typeorm";
+import { personAnswerOutput } from "./person-answer";
 
 import {
   aiStartBlocked,
@@ -423,7 +424,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder">;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder"> & Partial<Pick<SessionDispatchService, "personAnsweredSince">>;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -2775,7 +2776,9 @@ export class WorkflowEngine {
       const reference = sentAt ?? (step.startedAt ?? this.date()).getTime();
       const current = sawWork || (activity.since !== undefined && activity.since >= Math.floor(reference / 1000));
       const seen = current ? activity : { ...activity, ended: undefined };
-      const output = waitOutput(seen);
+      // A person's answer through pdmux's own request (`personAnsweredSince`) counts as one typed in a terminal.
+      const served = (await this.deps.dispatch.personAnsweredSince?.(run.organizationId, session.hostId, { backend: session.backend, sessionKey: session.sessionKey }, reference)) ?? null;
+      const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, served) };
       const settled = activity.state === "idle" || (activity.state === "waiting" && branchLeaves(definition, node, "waiting"));
       if (settled) {
         const result = this.waitSettled(definition, node, seen, output, sentAt);

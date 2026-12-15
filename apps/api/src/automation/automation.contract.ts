@@ -2,6 +2,7 @@
 export const AUTOMATION_HTTP_ROUTES = [
   "POST /terminal/:hostId/sessions/automation",
   "POST /terminal/:hostId/sessions/send",
+  "POST /terminal/:hostId/sessions/keys",
   "POST /terminal/:hostId/sessions/start",
   "POST /terminal/:hostId/sessions/screen",
   "POST /terminal/:hostId/sessions/lease",

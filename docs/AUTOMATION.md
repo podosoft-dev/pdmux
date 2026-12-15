@@ -131,6 +131,8 @@ idle-looking screen during a turn, below.
   that finishes, and a message from another session, arrive as a prompt starting with
   `<task-notification>` or a similar tag (measured on 2.1.346). They still mark the turn busy.
   `humanInputBy` says what it was (below).
+- `humanAnswerAt`: the latest time a person answered the CLI's own question through a pdmux
+  terminal. Those keys do not move `humanInputAt` (WORKFLOWS.md §4).
 - `conversation`: the CLI's current conversation, its `id` and the path of its `transcript` on the
   host (agent 0.1.49; below).
 
@@ -442,7 +444,9 @@ while the host keeps reporting it. A tmux that does not answer ends nothing, bec
 keeps reporting the last list it read. A native session's id is never reused.
 
 If a person types into a held session, the lease is marked **intervened** and stops accepting
-dispatches (`LEASE_INTERVENED`) until its holder releases it. The pane shows this, and its menu
+dispatches (`LEASE_INTERVENED`) until its holder releases it. Keys that answer the CLI's own
+question (a permission prompt, a choice) are not typing: the agent reports them as
+`humanAnswerAt`, not `humanInputAt`, and they stop no lease (WORKFLOWS.md §4). The pane shows this, and its menu
 can release the hold. The agent reports the last time a person typed in whole seconds, so a key
 pressed in the same second the lease was taken counts as an intervention: a false one pauses a
 workflow until somebody releases it, while a missed one would let it type over a person.
@@ -519,6 +523,7 @@ All under the authenticated API. Targets are named by id: `{ backend: "native", 
 |---|---|
 | `POST /terminal/:hostId/sessions/automation` | allow or stop automated input in a session (stopping also ends its lease) |
 | `POST /terminal/:hostId/sessions/send` | paste `text` into an idle AI CLI, `submit` presses Enter |
+| `POST /terminal/:hostId/sessions/keys` | a person signed in through the browser answers the CLI's own question: `keys` (1 to 32 dispatch key names), optional `text`, `submit` (default false) and `askId` (the id the agent gave the question shown, absent when it has none). An API key is refused. Under a lease a run holds it passes only when `askId` names the question the server last saw the CLI ask (`muxActivity.ask`); the lease is not marked intervened and the run's step records `humanAnswerAt`. The question is checked again when the keys go out |
 | `POST /terminal/:hostId/sessions/start` | start `program` with `model`, `effort`, `permissionMode`, `cwd` |
 | `POST /terminal/:hostId/sessions/screen` | read the session's screen as plain text |
 | `POST /terminal/:hostId/sessions/lease` | take a lease (`ttlSec`, 60 to 14400) |

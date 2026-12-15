@@ -3777,6 +3777,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "humanAnswerAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
         "humanInputAt": {
           "$ref": "#/$defs/epochSeconds"
         },

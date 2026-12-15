@@ -94,6 +94,9 @@ type Options struct {
 	// Typed hears a person type into a tmux session through a viewer, by the
 	// session's `$id`: what session.Typing counts. nil hears nothing.
 	Typed func(tmuxID string, at time.Time)
+	// TypedKeys, when set, takes the place of Typed and is handed the keys too, so
+	// the agent can tell an answer to the CLI's own question from typing.
+	TypedKeys func(tmuxID, data string, at time.Time)
 	// NativeTyped hears the same for a native session, by its id. The engine
 	// stamps the key itself; this only tells the agent. nil hears nothing.
 	NativeTyped     func(sessionID string, at time.Time)
@@ -124,6 +127,7 @@ type Manager struct {
 	tmuxSessions func() (map[string]string, bool)
 	typed        func(tmuxID string, at time.Time)
 	nativeTyped  func(sessionID string, at time.Time)
+	typedKeys    func(tmuxID, data string, at time.Time)
 
 	// windowMu orders the per-session viewer count with the save and restore it
 	// triggers, so a viewer that opens during the last one's restore saves again
@@ -224,6 +228,7 @@ func NewManager(options Options) *Manager {
 		tmuxSessions:    options.TmuxSessions,
 		typed:           options.Typed,
 		nativeTyped:     options.NativeTyped,
+		typedKeys:       options.TypedKeys,
 		viewers:         make(map[string]int),
 		tmuxOwners:      make(map[string]*tmuxSession),
 		ownerGrace:      session.OwnerGrace,
@@ -348,7 +353,11 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 			}
 			if session.Typing(f.Data, source) {
 				m.tmuxTyped(t, f.TermID)
-				if m.typed != nil && t.typedID != "" {
+				switch {
+				case t.typedID == "":
+				case m.typedKeys != nil:
+					m.typedKeys(t.typedID, f.Data, time.Now())
+				case m.typed != nil:
 					m.typed(t.typedID, time.Now())
 				}
 			}

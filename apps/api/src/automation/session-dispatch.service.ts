@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { In, LessThan, type Repository } from "typeorm";
+import { MoreThanOrEqual, In, LessThan, type Repository } from "typeorm";
 
 import { asksBeforeNothing } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES, FOLDER_TRUST_WHY, type AgentDownstream, type AgentTerminalAbility, type DispatchResult, type FolderTrustDeclare, type FolderTrustWhy, type MuxActivity, type MuxSession } from "@pdmux/protocol";
@@ -8,6 +8,7 @@ import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import type { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
+import { answerAskIdOf, answersAsk } from "./person-answer-pass";
 import { ProductLogger } from "../logging/product-logger";
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "../workflows/agent-floor";
 import type { AutomationEnabled } from "./automation-enabled";
@@ -77,6 +78,8 @@ export interface DispatchSubmit {
   request: DispatchRequest;
   caller: DispatchCaller;
   leaseId?: string | null;
+  /** A person signed in through the browser, not a key: their keys may answer the CLI's question under a lease (`answerAskIdOf`). */
+  personAnswer?: boolean;
   /**
    * The row's id, when the caller recorded it first. A workflow step writes the id
    * into its own row before submitting, so a process that dies in between leaves an
@@ -161,6 +164,8 @@ export interface DispatchTransport {
 
 export interface DispatchHosts {
   get(organizationId: string, id: string, native?: boolean): Promise<Host>;
+  /** The live view, for the question the session's CLI asks now (`muxActivity.ask`). Without it no answer passes a lease. */
+  getView?(organizationId: string, id: string): Promise<Pick<HostView, "sessions">>;
 }
 
 export interface DispatchRepositories {
@@ -415,7 +420,8 @@ export class SessionDispatchService {
     // text its definition and its inputs made, and what an issue or a webhook put in them is cleaned on the way in (`WELL_FORMED_JSON`).
     if (input.caller.via !== "flow") assertStorable({ request: input.request });
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
-    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, readsOnly(input.action));
+    const answer = answerAskIdOf({ action: input.action, via: input.caller.via, personAnswer: input.personAnswer, askId: input.request.askId });
+    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, { ...readsOnly(input.action), answer });
     if (refusal) throw refusal;
     await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
     const request = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
@@ -427,7 +433,7 @@ export class SessionDispatchService {
       sessionKey: input.target.sessionKey,
       action: input.action,
       status: "queued",
-      request,
+      request: answer ? { ...request, personAnswer: true } : request,
       textBytes,
       leaseId: input.leaseId ?? null,
       attempts: 0,
@@ -659,7 +665,10 @@ export class SessionDispatchService {
       await this.wake(oldest.id);
       return;
     }
-    const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId, readsOnly(row.action));
+    const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId, {
+      ...readsOnly(row.action),
+      answer: row.request?.personAnswer === true ? answerAskIdOf({ action: row.action, via: row.via, personAnswer: true, askId: row.request.askId }) : undefined,
+    });
     if (refusal) {
       // Offline at request time is refused; gone since then is waited out until the row expires.
       if (refusal.code === "HOST_OFFLINE") {
@@ -836,12 +845,36 @@ export class SessionDispatchService {
     return !agentAtLeast(host.agentVersion, "folderLookBelow");
   }
 
+  /** Whether `digest` names the question the session's CLI asks in the server's latest view of it. */
+  private async answersAskNow(organizationId: string, hostId: string, target: DispatchTarget, digest: string | undefined): Promise<boolean> {
+    const getView = this.hosts.getView?.bind(this.hosts);
+    if (digest === undefined || !getView) return false;
+    const view = await getView(organizationId, hostId);
+    const found = view.sessions.find((candidate) => sessionKeyOf(candidate, target.backend) === target.sessionKey);
+    return answersAsk(digest, found?.activity?.ask);
+  }
+
+  /**
+   * When a person last answered the CLI's question in this session through pdmux's own request
+   * (`personAnswer`) since `sinceMs`, in ms, or null. The step of the run holding the lease keeps
+   * it as it keeps an answer typed in a terminal (`personAnswerOutput`).
+   */
+  async personAnsweredSince(organizationId: string, hostId: string, target: DispatchTarget, sinceMs: number): Promise<number | null> {
+    const rows = await this.repos.dispatches.find({
+      where: { organizationId, hostId, backend: target.backend, sessionKey: target.sessionKey, action: "keys", via: "web", status: "done", createdAt: MoreThanOrEqual(new Date(sinceMs)) },
+      order: { createdAt: "DESC" },
+      take: 20,
+    });
+    const answered = rows.find((row) => row.request?.personAnswer === true);
+    return answered ? (answered.finishedAt ?? answered.updatedAt).getTime() : null;
+  }
+
   private async gate(
     organizationId: string,
     hostId: string,
     target: DispatchTarget,
     leaseId: string | null,
-    options: { lease: boolean } = { lease: true },
+    options: { lease: boolean; answer?: string | undefined } = { lease: true },
   ): Promise<AppException | null> {
     if (!(await this.enabled())) {
       return new AppException("AUTOMATION_DISABLED", "Automated input is turned off on this server", 403);
@@ -860,8 +893,11 @@ export class SessionDispatchService {
     if (!(await this.isEnabled(hostId, target))) {
       return new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it from the pane menu first.", 409);
     }
-    if (options.lease) {
-      const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
+    const lease = options.lease ? await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey)) : null;
+    // ⚠ A PERSON'S ANSWER TO THE QUESTION THE CLI ASKS NOW passes a lease somebody else holds, and is no
+    // intervention: the run goes on (`answerAskIdOf`). Checked again when the row goes out.
+    const answers = lease ? lease.holderId !== leaseId && (await this.answersAskNow(organizationId, hostId, target, options.answer)) : false;
+    if (options.lease && !answers) {
       if (lease && lease.holderId !== leaseId) {
         return new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
       }

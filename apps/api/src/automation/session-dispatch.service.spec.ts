@@ -1017,6 +1017,27 @@ describe("session leases", () => {
     expect(intervenedAt && Date.parse(intervenedAt)).toBeGreaterThanOrEqual(h.clock.now);
   });
 
+  it("[TC-PDAUTO-100] an answer to the CLI's own question stops no lease", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const lease = await h.service.lease(ORG, HOST, A, caller, 60_000);
+    const answeredAt = Math.floor(h.clock.now / 1000) + 2;
+    await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "busy", source: "hook", humanAnswerAt: answeredAt } }]);
+    expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("accepted");
+    expect([...(await h.service.describe([HOST])).values()][0]?.lease?.intervenedAt).toBeNull();
+    // Typing after it still does.
+    await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "idle", source: "hook", humanAnswerAt: answeredAt, humanInputAt: answeredAt + 1 } }]);
+    expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("LEASE_INTERVENED");
+  });
+
+  it("[TC-PDAUTO-101] a person's answer through the card or the API, while a run holds the session, is refused as today", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    await h.service.lease(ORG, HOST, A, { id: "flow-owner", name: "Flow", via: "flow" }, 60_000);
+    const answer = { ...send(A), action: "answer", request: { option: "1" } } as unknown as Parameters<SessionDispatchService["submit"]>[0];
+    expect(await refusal(h.service.submit(answer))).toBe("SESSION_LEASED");
+  });
+
   it("[TC-PDFLOW-060] takes dispatches again once its holder acknowledged the typing it saw, until a person types again", async () => {
     const h = await harness();
     await allowed(h, A);

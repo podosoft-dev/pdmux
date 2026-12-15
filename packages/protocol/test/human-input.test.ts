@@ -40,3 +40,13 @@ describe('[TC-PDPROTO-035] the basis is bounded, and has no room for the prompt'
 		expect(parsed).toEqual({ source: 'prompt' });
 	});
 });
+
+describe('[TC-PDPROTO-058] a person\'s answer to the CLI\'s question is an optional time beside the input', () => {
+	it('[TC-PDPROTO-058] keeps it apart from humanInputAt, and parses an older agent\'s activity without it', () => {
+		const parsed = beat({ state: 'waiting', source: 'hook', humanAnswerAt: 1_784_000_001 });
+		expect(parsed.sessions[0]?.activity?.humanAnswerAt).toBe(1_784_000_001);
+		expect(parsed.sessions[0]?.activity).not.toHaveProperty('humanInputAt');
+		expect(beat({ state: 'busy', source: 'hook' }).sessions[0]?.activity).not.toHaveProperty('humanAnswerAt');
+		expect(muxActivitySchema.safeParse({ state: 'busy', source: 'hook', humanAnswerAt: 'soon' }).success).toBe(false);
+	});
+});

@@ -38,7 +38,17 @@ func (p Pane) Key() string {
 
 // ListPanes lists every pane of the tmux server the agent talks to.
 func ListPanes(ctx context.Context, tmux string) ([]Pane, bool) {
-	result := sys.Run(ctx, tmux, sys.TmuxUTF8("list-panes", "-a", "-F", PaneFormat), sys.Options{TimeoutMs: tmuxTimeoutMs})
+	return listPanes(ctx, tmux, "-a")
+}
+
+// ListSessionPanes lists the panes of tmux session id alone.
+func ListSessionPanes(ctx context.Context, tmux, id string) ([]Pane, bool) {
+	return listPanes(ctx, tmux, "-s", "-t", id)
+}
+
+func listPanes(ctx context.Context, tmux string, scope ...string) ([]Pane, bool) {
+	args := append(append([]string{"list-panes"}, scope...), "-F", PaneFormat)
+	result := sys.Run(ctx, tmux, sys.TmuxUTF8(args...), sys.Options{TimeoutMs: tmuxTimeoutMs})
 	if result.Code != 0 {
 		return nil, false
 	}

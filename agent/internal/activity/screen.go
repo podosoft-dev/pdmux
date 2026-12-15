@@ -21,6 +21,13 @@ type ScreenVerdict struct {
 	// PermissionMode is the mode whose `shown` row is on the screen; empty when
 	// none is, which for Claude Code is its manual mode.
 	PermissionMode string
+	// Drafted: text typed in the CLI's input box, whatever the state (answer.go).
+	Drafted bool
+	// Read: a screen was read; false when none could be.
+	Read bool
+	// Boxed: the profile has a rule for its input box, so Drafted false means
+	// an empty box.
+	Boxed bool
 }
 
 // ReadScreen applies a profile's rules to a screen.
@@ -36,7 +43,8 @@ func ReadScreen(profile Profile, screen Screen) ScreenVerdict {
 			break
 		}
 	}
-	if (verdict.State == StateIdle || verdict.State == "") && drafting(profile, screen) {
+	verdict.Read, verdict.Boxed, verdict.Drafted = true, profile.Prompt != nil, drafting(profile, screen)
+	if (verdict.State == StateIdle || verdict.State == "") && verdict.Drafted {
 		verdict.State = StateDraft
 	}
 	if profile.Model != nil {

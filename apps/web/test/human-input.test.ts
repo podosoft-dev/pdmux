@@ -3,7 +3,7 @@ import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import { automationText } from "../src/lib/dashboard/session-automation.js";
 import type { SessionAutomation } from "../src/lib/dashboard/types.js";
-import { humanInputSentence, stepIntervention } from "../src/lib/human-input.js";
+import { humanInputSentence, stepAnswer, stepIntervention } from "../src/lib/human-input.js";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
@@ -96,5 +96,16 @@ describe("[TC-PDWEB-249] a pane whose lease a person stopped says what the perso
     const pane = readFileSync(new URL("../src/lib/dashboard/components/terminal-pane-actions.svelte", import.meta.url), "utf8");
     expect(pane).toMatch(/automationLabel = \$derived\(automationText\(/);
     expect(pane).not.toMatch(/pane\.automation\.state\[/);
+  });
+});
+
+describe("[TC-PDWEB-366] a step during which a person answered the CLI's question says so in one line", () => {
+  it("[TC-PDWEB-366] words the time, and says nothing without an answer", () => {
+    const sentence = "A person answered the CLI's question in a pdmux terminal at {time}. The run went on.";
+    const format = (at: string) => `@${at}`;
+    expect(stepAnswer({ output: { humanAnswerAt: "2026-12-15T07:00:34.000Z" } }, sentence, format)).toBe("A person answered the CLI's question in a pdmux terminal at @2026-12-15T07:00:34.000Z. The run went on.");
+    expect(stepAnswer({ output: { humanInputAt: "2026-12-15T07:00:34.000Z" } }, sentence, format)).toBeNull();
+    expect(stepAnswer({ output: { humanAnswerAt: "not a time" } }, sentence, format)).toBeNull();
+    expect(stepAnswer(null, sentence, format)).toBeNull();
   });
 });

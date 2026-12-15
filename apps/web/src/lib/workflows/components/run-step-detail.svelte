@@ -22,7 +22,7 @@
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import { outputRows } from "../step-output";
   import { hookNoteView } from "../hook-note";
-  import { stepIntervention } from "#lib/human-input.js";
+  import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -94,6 +94,7 @@
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
   /** A wait that went the person's way: what the person did, or that it is not known. */
   const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
+  const answered = $derived(stepAnswer(step, i18n.t.humanInput.answered, (at) => formatFlowDateTime(at, i18n.locale)));
 </script>
 
 <!-- A host folder inside a sentence: its direction isolated, so a path in another script cannot reorder the words around it. -->
@@ -120,6 +121,7 @@
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
         {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}
         {#if intervention}<p class="break-words" data-testid="workflow-step-intervention">{intervention}</p>{/if}
+        {#if answered}<p class="break-words" data-testid="workflow-step-answered">{answered}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}
         {#if granted}<p class="break-words" data-testid="workflow-step-granted">{grantedText(granted, copy.approval)}</p>{/if}
         {#if timed?.reminded}<p class="break-words" data-testid="workflow-step-reminded">{timed.reminded}</p>{/if}

@@ -60,7 +60,7 @@ func TestTmuxHumanInput(t *testing.T) {
 	}
 	pass := func(observer *activity.Observer, sessions ...protocol.MuxSession) []protocol.MuxSession {
 		t.Helper()
-		annotateActivity(ctx, observer, nil, sessions, nil)
+		annotateActivity(ctx, observer, nil, sessions, nil, time.Now())
 		return sessions
 	}
 	session := func(name, id string) protocol.MuxSession {

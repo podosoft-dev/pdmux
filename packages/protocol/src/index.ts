@@ -197,6 +197,13 @@ export const muxActivitySchema = z.object({
 	humanInputAt: epochSeconds.optional(),
 	/** What that input was; absent from an older agent, and whenever `humanInputAt` is. */
 	humanInputBy: muxHumanInputSchema.optional(),
+	/**
+	 * When a person last answered the AI CLI's own question (a permission prompt, a choice)
+	 * through a pdmux viewer. The agent judges it as it passes the keys on, from what it saw
+	 * on its last look; such keys do not move `humanInputAt`. Absent when nobody has, and
+	 * from older agents.
+	 */
+	humanAnswerAt: epochSeconds.optional(),
 	/** The model and effort the AI CLI reported or was started with; absent when unknown. */
 	model: z.string().min(1).max(128).optional(),
 	effort: z.string().min(1).max(32).optional(),

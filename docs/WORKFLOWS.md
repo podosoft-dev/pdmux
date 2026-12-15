@@ -556,9 +556,9 @@ wrote, and spent passes say how many were used. The clean-up only comments, sinc
 claim and the grant end with the run. A blocked task is asked for `BLOCKED:` and the reason on the
 first line, so its hand-over shows the reason. The start sends no mode flag (`permissionMode:
 default`), so the CLI uses the host account's own default mode, which may ask. An answer typed in
-the pdmux terminal stops the run's hold (§4): the task takes `intervened` to a hand-over that says a
-person typed and the run let go of the session, and the run can be continued from a step on its
-page. A push that fails, for one because a person typed after the work's turn, during the check or
+the pdmux terminal to a question the CLI asks keeps the run going (§4); typing anything else there
+makes the task take `intervened` to a hand-over that says a person typed and the run let go of the
+session, and the run can be continued from a step on its page. A push that fails, for one because a person typed after the work's turn, during the check or
 the hour of the question, hands the run over with a message that the push step on the run page
 says why and that the run can be continued from the question before the push. The grant to push
 ended with the run's lease (§4.1): continued from the question, the run asks again and the session
@@ -650,7 +650,7 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   `nudges` times (0 to 5, default 1); then it follows `no-result`. The default reminder asks the CLI
   to write the file now and to create its folder. The editor starts a new task with that text in
   the editor's language. No reminder is sent while the CLI asks something: the step ends on `waiting` when that
-  branch is drawn, as a wait does. None is sent after a person typed: the step follows `intervened`
+  branch is drawn, as a wait does. None is sent after a person typed (an answer to the CLI's question is not typing, §4): the step follows `intervened`
   when that branch is drawn, and otherwise still reads the file, with no reminder after it.
 - **Branches.** The outcomes, `no-result`, `waiting`, `interrupted` and `intervened`, beside
   `success` and `failure`. Without `result`: `idle` and the three wait branches.
@@ -1538,6 +1538,45 @@ stepped in. An `agent.wait` that takes its `intervened` branch acknowledges that
 `humanInputAt` it saw: the run's requests to that session are accepted again, and typing after
 that moment stops the lease again. Without an `intervened` branch nothing is acknowledged, and the
 session takes nothing more from the run until the lease is released.
+
+**An answer to the CLI's own question is not typing.** A workflow runs without a person, and a
+person who answers the question the CLI asks in a held session (a permission prompt, a choice)
+helps it along instead of taking the session over. The agent tells the two apart from the screen around each key, and in doubt it is typing: a
+run that stops for nothing is better than a run that types over a person. A key typed through a
+pdmux terminal may be an answer only when the agent's look before it found the CLI's question open (its hooks hold an ask,
+or the profile reads the dialog on the screen) and either ended at most 1.5 seconds before the key or
+has a next look running at that moment (6 seconds at most), so a slow host keeps its answers. While a
+question is open in a session a run holds, looks at the held sessions alone begin every second,
+counted from each look's begin, and a hook that reports a new question brings one at once. A session
+no run holds brings no such look: a person's own CLI left at a question costs nothing more. The key is then
+held until a look that began after it, which the key brings about a quarter of a second later. It
+is an answer when that look shows the question still open, a next one, a running turn or an idle
+CLI with an empty input box. It is typing, from the first held key, when that look shows text in
+the CLI's input box, a program it does not know, a screen it could not read or a CLI whose profile
+cannot see its input box, when a person's prompt was submitted since, or when no look began within 2 seconds of the key
+or of the end of the look running at it; typing found this way reaches the server in a heartbeat at once. Keys in the 2 seconds
+after an answer are held the same way, so `1` then Enter out of habit, or the "no, and tell it
+what to do" row with a sentence typed key by key and Enter, keep the run going. A frame that
+carries more than one key (a paste, a prompt and its Enter, a word an input method sends at once)
+is typing whatever the question. Esc, Ctrl+C and Ctrl+D stop the CLI and are typing, as before.
+Keys still held when the agent restarts are reported as neither. An answer does not move
+`humanInputAt`, so it stops no lease and takes no `intervened` branch; the agent reports it as
+`humanAnswerAt`, and an `agent.wait` or `agent.task` that saw one keeps it in its output
+(`humanAnswerAt`, a time, nothing of what was answered), which the run's page shows as one line.
+A prompt a person submits still counts through the CLI's hooks. A step that settles on `waiting`
+still does, answered or not. A message typed and sent behind a running turn is queued by the CLI
+and counts when the CLI takes it and its hook reports the prompt, which can be after the turn
+ends. Keys into a native
+session, and every key on an agent older than this, are typing as before (the native engine stamps
+every key itself, before the agent could tell an answer from typing); a server older than this ignores
+`humanAnswerAt`, so an answer there is simply not recorded and stops nothing. A person signed in through the browser may also answer the
+question through `POST /terminal/:hostId/sessions/keys` with the question's `askId` while a run
+holds the session: the run goes on and the step keeps when (AUTOMATION.md). A key or an MCP tool is
+still refused (`SESSION_LEASED`); only the holder sends there. pdmux draws no card for this yet.
+
+**A question nobody answers.** While the CLI asks and nobody answers, an `agent.wait` or the turn
+of an `agent.task` with a `waiting` branch follows it at once. Without that branch the step keeps
+waiting, sends no reminder, and fails with `WAIT_TIMEOUT` at its time limit.
 
 ### 4.1 Grants: a person's permission for the session
 

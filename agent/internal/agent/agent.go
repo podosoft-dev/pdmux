@@ -266,7 +266,12 @@ type Agent struct {
 	dispatchLocks sessionLocks
 	// dispatched are the sessions a dispatch named lately: a typed key there
 	// asks for an early heartbeat (typedKey).
-	dispatched  dispatchedSessions
+	dispatched dispatchedSessions
+	// looking: a look lookSoon asked for is pending (answer.go).
+	looking atomic.Bool
+	// lookAt reads the sessions a run holds for lookSoon; nil is
+	// lookAtSessions (tests replace it).
+	lookAt      func(context.Context, *activity.Observer, []string, time.Time)
 	dispatchOff bool
 	// notes keeps the folder notes a run's first start or prompt takes, for its
 	// session checks (internal/check/note.go); Dir "" keeps none.
@@ -444,6 +449,11 @@ func New(options Options) *Agent {
 	if options.NativeSessions != nil {
 		legacy := deps.Sessions
 		a.deps.Sessions = func(ctx context.Context) collect.SessionReading {
+			// When this look began, before the panes are listed (answer.go).
+			began := time.Now()
+			options.Activity.LookBegins(began)
+			defer a.keepLooking(began)
+			defer options.Activity.LookEnds(began)
 			var reading collect.SessionReading
 			if legacy != nil {
 				reading = legacy(ctx)
@@ -451,7 +461,7 @@ func New(options Options) *Agent {
 				reading = collect.ReadSessions(ctx, 4000)
 			}
 			if a.nativeProtocol.Load() < 1 {
-				annotateActivity(ctx, options.Activity, nil, reading.Sessions, nil)
+				annotateActivity(ctx, options.Activity, nil, reading.Sessions, nil, began)
 				return reading
 			}
 			reading.Present = true
@@ -473,19 +483,24 @@ func New(options Options) *Agent {
 			if len(reading.Sessions) > 256 {
 				reading.Sessions = reading.Sessions[len(reading.Sessions)-256:]
 			}
-			annotateActivity(ctx, options.Activity, options.NativeSessions, reading.Sessions, natives)
+			annotateActivity(ctx, options.Activity, options.NativeSessions, reading.Sessions, natives, began)
 			return reading
 		}
 	} else if options.Activity != nil {
 		inner := deps.Sessions
 		a.deps.Sessions = func(ctx context.Context) collect.SessionReading {
+			// When this look began, before the panes are listed (answer.go).
+			began := time.Now()
+			options.Activity.LookBegins(began)
+			defer a.keepLooking(began)
+			defer options.Activity.LookEnds(began)
 			var reading collect.SessionReading
 			if inner != nil {
 				reading = inner(ctx)
 			} else {
 				reading = collect.ReadSessions(ctx, 4000)
 			}
-			annotateActivity(ctx, options.Activity, nil, reading.Sessions, nil)
+			annotateActivity(ctx, options.Activity, nil, reading.Sessions, nil, began)
 			return reading
 		}
 	}
@@ -510,6 +525,7 @@ func New(options Options) *Agent {
 		MaxPendingBytes: config.TerminalBufferBytes,
 		Spawn:           options.SpawnPTY,
 		Typed:           a.typedKey("tmux", tmuxTyped(options.Activity)),
+		TypedKeys:       a.viewerKeys(options.Activity),
 		NativeTyped:     a.typedKey("native", nil),
 	})
 	hello := BuildHello(options.Hostname, version, options.URL, ability())

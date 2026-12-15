@@ -161,6 +161,11 @@ func (a *Agent) watchActivity(ctx context.Context, dir string) {
 			if signature := hookSignature(dir); signature != seen {
 				seen = signature
 				a.requestHeartbeat()
+				if a.dispatched.any(time.Now()) {
+					// A question may have opened in a session a run holds: look
+					// now, so an answer typed at once is judged as one (answer.go).
+					a.lookSoon()
+				}
 			}
 		}
 	}

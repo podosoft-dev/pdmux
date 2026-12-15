@@ -18,6 +18,8 @@ export interface DispatchRequest {
   timeoutMs?: number;
   /** `keys`: what to press, in order, before `text`. */
   keys?: DispatchKey[];
+  /** `keys`: the id of the question the answer was given for (`muxAsk.id`); the same-question stream's agent refuses `ASK_CHANGED` on another. */
+  askId?: string;
   /**
    * `start`: accept the CLI's first-time warning about a mode that asks before nothing.
    * Kept only for a workflow's start in such a mode (`SessionDispatchService.submit`).
@@ -51,6 +53,8 @@ export interface DispatchRequest {
    * of the consents nor the judge-only field (`SessionDispatchService`).
    */
   startConsentWithheld?: boolean;
+  /** A person signed in through the browser answered the CLI's question with these keys (`answerAskIdOf`): for the step of the run holding the lease, never sent to the agent. */
+  personAnswer?: boolean;
 }
 
 /**
