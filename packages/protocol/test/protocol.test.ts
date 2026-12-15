@@ -219,7 +219,7 @@ describe('[TC-PDPROTO-007] the contract evolves additively', () => {
 		// three are ADDITIONS, so an agent that has never heard of them still produces
 		// a valid snapshot — which is the property this list exists to keep.
 		expect(Object.keys(repoSnapshotSchema.shape).sort()).toEqual([
-			'blob', 'commits', 'details', 'error', 'head', 'limit', 'name', 'partial', 'path', 'pending',
+			'blob', 'commits', 'details', 'error', 'head', 'limit', 'name', 'origin', 'partial', 'path', 'pending',
 			'refs', 'remote', 'tree', 'truncated', 'ts', 'uncommitted', 'workingDiff',
 		]);
 		expect(Object.keys(agentConfigSchema.shape).sort()).toEqual([
