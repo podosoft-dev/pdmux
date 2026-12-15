@@ -40,7 +40,6 @@ import type {
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hostHooksReport } from "./host-hooks-report";
-import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 import { applyRunEdit, asksBeforeNothing, cutText, isTimeZone, parseWorkflow, storeSchedule, textLength, type RunEdit, type RunEditNode } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
@@ -53,6 +52,7 @@ import { MetricsService } from "../metrics/metrics.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
+import { approvalKeyNotAllowed, approvalSkipNeedsPerson } from "./approval-right";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { ClaimsService } from "../claims/claims.service";
 import type { SessionNotesService } from "../notes/session-notes.service";
@@ -1130,7 +1130,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const step = run.steps.find((candidate) => candidate.id === stepId);
     if (step?.nodeType === "approval") {
       this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: "APPROVAL_NEEDS_PERSON" } });
-      throw new AppException("APPROVAL_NEEDS_PERSON", `Skipping the approval ${step.nodeId} would decide it. ${APPROVAL_NOTE}`, 403, { approval: step.nodeId });
+      throw approvalSkipNeedsPerson(step.nodeId);
     }
     const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId } });
@@ -1188,7 +1188,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     this.assertTier("operate", "decide an approval");
     if (!this.identity.canApprove) {
       this.deps.audit({ tool: "workflow_approval_decide", target: { type: "workflow-step", id: stepId }, metadata: { option, refused: "APPROVAL_KEY_NOT_ALLOWED" } });
-      throw new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key is not allowed to decide approvals. ${APPROVAL_NOTE}`, 403);
+      throw approvalKeyNotAllowed();
     }
     let decided: WorkflowDecisionResult;
     try {
@@ -1482,7 +1482,6 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
   };
 }
 
-const APPROVAL_NOTE = APPROVAL_GATE_NOTE;
 const ENABLE_NOTE =
   "Turning a workflow on lets its schedule or webhook start runs with nobody there, so through MCP it needs a key a server administrator " +
   "gave the workflow:approve scope. Without one, a workflow is saved turned off: tell the person to turn it on from the workflows page. Turning one off needs no scope.";

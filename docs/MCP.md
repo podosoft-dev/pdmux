@@ -18,7 +18,7 @@ model reads them. This is the part a person needs.
 | issued on | a host's detail page | **Account ▸ API keys** | **Coding CLI access** (`/access`) |
 | reaches | that one machine | every host in your scope | every host in your scope |
 | levels | read / read+write | read / write / admin → MCP read / operate / admin | read / operate / admin |
-| decides approvals | no | when a server administrator gave it `workflow:approve` (§11) | no |
+| decides approvals | no | when a server administrator gave it `workflow:approve`, over MCP and the REST API alike (§11) | no |
 | expiry | 30–365 days, required | up to 365 days, or none | 7–365 days, required |
 | a leak costs you | one machine | the fleet | the fleet |
 
@@ -42,7 +42,8 @@ account token (`apps/api/src/mcp/podokit-key-identity.ts`):
 - **Scope.** The organization the key was made in, or the person's own machines when it was
   made outside one. `mcpUserTokens` (§9) applies to it as to a token.
 - **Approvals.** The key decides approvals only when a server administrator gave it the
-  `workflow:approve` scope ("Decide workflow approvals") and is still one (§11).
+  `workflow:approve` scope ("Decide workflow approvals") and is still one, whether it comes
+  through MCP or the REST API (§11).
 - **Refusals.** An unknown, revoked, expired or disabled key, a key of a banned or pending
   account, and a key whose person left its organization are all the same 401. PodoKit's
   REST routes tell the last three apart (403 `API_KEY_FORBIDDEN`); this endpoint does not,
@@ -434,6 +435,16 @@ role is read again on every call (`podokit-key-identity.ts`), as the tier ceilin
 so the key of an administrator who has since been demoted stops deciding at once and keeps
 the rest of its tier. Making a separate key for deciding, and giving it to something other
 than what starts the runs, is the point of it.
+
+⚠ **The REST API asks the same rule, by the same function** (`approval-right.ts`). The key
+reaches `POST /workflows/approvals/:stepId` with `X-API-Key` too, and that way used to ask only
+the key's tier, so a write key without the scope answered there what MCP refused it. A key
+without the scope, or whose person is no longer a server administrator, is now refused there
+with the same `APPROVAL_KEY_NOT_ALLOWED` (403) and the same sentence, and the refusal leaves an
+audit row as it does over MCP. Skipping an approval step decides it, so no key skips one on
+either way (`APPROVAL_NEEDS_PERSON`, 403): `workflow_step_skip` refused it already, and
+`POST /workflows/runs/:runId/steps/:stepId/skip` now does too. Trying an approval again asks
+again and stays open to a key. A person signed in is not asked any of this.
 
 ⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
 They still decide on the run's page, as before. This is the narrow start on purpose: a

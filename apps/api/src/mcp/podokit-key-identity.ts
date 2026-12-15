@@ -2,6 +2,7 @@ import { API_KEY_PREFIX, AppException } from "@podosoft/podokit-contracts";
 
 import { verifyApiKey, type ApiKeyIdentity } from "../auth/api-keys";
 import type { ApiKeyScopeRegistry } from "../core/services";
+import { keyMayApprove, WORKFLOW_APPROVE_SCOPE } from "./approval-right";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { MCP_TIER_OF_KEY, minTier } from "./mcp-tier";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
@@ -13,11 +14,7 @@ import type { McpUserIdentity } from "./user-mcp-keys.service";
  * PodoKit renders them.
  */
 
-/**
- * The scope that lets a key answer workflow approvals. Only a server administrator can give it
- * (`adminOnly`), and it counts only while the key's person still is one.
- */
-export const WORKFLOW_APPROVE_SCOPE = "workflow:approve";
+export { WORKFLOW_APPROVE_SCOPE };
 
 export { MCP_TIER_OF_KEY };
 
@@ -76,16 +73,8 @@ export class PodokitKeyIdentities {
     };
   }
 
-  /**
-   * ⚠ THE SCOPE IS NOT ENOUGH: ITS GIVER MUST STILL BE A SERVER ADMINISTRATOR. PodoKit refuses
-   * the scope to anyone else when the key is made, but the key outlives that moment, and
-   * `verifyApiKey` hands back the stored scopes without the role. So the role is read again on
-   * every call, as `AuthService.requireScope()` does on REST and as the tier ceiling does here:
-   * a key of somebody who has since been demoted stops deciding at once, and decides again if
-   * they are made an administrator again.
-   */
+  /** The rule the REST API asks too (`approval-right.ts`): the scope, while its giver still is a server administrator. */
   private async canApprove(key: ApiKeyIdentity): Promise<boolean> {
-    if (!key.scopes.includes(WORKFLOW_APPROVE_SCOPE)) return false;
-    return this.authority.isServerAdmin(key.userId);
+    return keyMayApprove(key, (userId) => this.authority.isServerAdmin(userId));
   }
 }

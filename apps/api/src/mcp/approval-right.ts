@@ -1,0 +1,44 @@
+import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
+
+import type { ApiKeyIdentity } from "../auth/api-keys";
+import { AppException } from "../common/app-exception";
+
+/**
+ * Whether a personal API key may answer workflow approvals, and the refusals when it may not.
+ *
+ * ⚠ ONE PLACE DECIDES, TWO DOORS ASK IT. The same key reaches MCP (`podokit-key-identity.ts`,
+ * then `fleet-gateway.ts`) and the REST API (`workflow.http.ts`). A rule each door kept for
+ * itself drifted once already: a write-tier key without the scope was refused over MCP and
+ * answered over REST.
+ */
+
+/**
+ * The scope that lets a key answer workflow approvals. Only a server administrator can give it
+ * (`adminOnly`), and it counts only while the key's person still is one.
+ */
+export const WORKFLOW_APPROVE_SCOPE = "workflow:approve";
+
+/**
+ * ⚠ THE SCOPE IS NOT ENOUGH: ITS GIVER MUST STILL BE A SERVER ADMINISTRATOR. PodoKit refuses
+ * the scope to anyone else when the key is made, but the key outlives that moment, and a
+ * verified key carries its stored scopes without the role. So the role is read again on every
+ * call: a key of somebody who has since been demoted stops deciding at once, and decides again
+ * if they are made an administrator again.
+ */
+export async function keyMayApprove(key: Pick<ApiKeyIdentity, "userId" | "scopes">, isServerAdmin: (userId: string) => Promise<boolean>): Promise<boolean> {
+  if (!key.scopes.includes(WORKFLOW_APPROVE_SCOPE)) return false;
+  return isServerAdmin(key.userId);
+}
+
+/** A key that may not approve, refused the same way whichever door it came through. */
+export function approvalKeyNotAllowed(): AppException {
+  return new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key is not allowed to decide approvals. ${APPROVAL_GATE_NOTE}`, 403);
+}
+
+/**
+ * ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it
+ * lets the run on. No key does it, allowed to approve or not; a person skips it on the page.
+ */
+export function approvalSkipNeedsPerson(nodeId: string): AppException {
+  return new AppException("APPROVAL_NEEDS_PERSON", `Skipping the approval ${nodeId} would decide it. ${APPROVAL_GATE_NOTE}`, 403, { approval: nodeId });
+}

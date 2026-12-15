@@ -9,6 +9,7 @@ import { dto } from "../common/dto";
 import { clientAddressOf } from "../core/client-address";
 import type { AppPlugin } from "../core/services";
 import { resolveScopeId } from "../fleet/session-scope";
+import { approvalKeyNotAllowed, approvalSkipNeedsPerson, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, isReadKey, runForReadKey } from "./run-redaction";
@@ -36,6 +37,19 @@ export function actorOf(session: AuthSession): WorkflowActor {
   const viaKey = key ? { viaKey: { id: key.id, name: cutText(key.name ?? key.id, 255), over: "api" as const } } : {};
   return { ...approvalReaderOf(session), name: cutText(name, 255), person: key === null, ...viaKey };
 }
+
+/**
+ * ⚠ A KEY ANSWERS AN APPROVAL ONLY WITH THE APPROVAL RIGHT, BY THE RULE MCP ASKS
+ * (`approval-right.ts`): the same key reaches both doors. A person signed in is not asked. A key
+ * the auth layer named without its scopes has none to show, so it is refused.
+ */
+async function assertKeyMayApprove(session: AuthSession, isServerAdmin: (userId: string) => Promise<boolean>): Promise<void> {
+  if (keyOf(session) === null) return;
+  if (!session.apiKey || !(await keyMayApprove(session.apiKey, isServerAdmin))) throw approvalKeyNotAllowed();
+}
+
+/** The refusals of an answer that name the key, each left as an audit row as MCP leaves it. */
+const KEY_ANSWER_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_KEY_NOT_ALLOWED", "APPROVAL_STARTED_BY_THIS_KEY"]);
 
 /** A run, or an answer holding one, as this person reads it (`runForReader`). */
 function shown<T extends RunDetail | { run: RunDetail }>(session: AuthSession, value: T): T {
@@ -94,7 +108,7 @@ async function boundedText(request: Request): Promise<string> {
  */
 export const workflowHttpPlugin: AppPlugin = (context) => {
   const pdmux = context.services.resolve(PDMUX);
-  const { service, enabled } = context.services.resolve(WORKFLOWS);
+  const { service, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
 
   return new Elysia({ name: "pdmux.workflows.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
@@ -211,7 +225,17 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunRevisionDto, body);
       return audit(pdmux, request, session, "workflow.run.skip",
-        async () => shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision)),
+        async () => {
+          // ⚠ As over MCP: skipping an approval decides it, so no key skips one (`approvalSkipNeedsPerson`).
+          if (keyOf(session) !== null) {
+            const step = (await service.getRun(resolveScopeId(session), params.runId)).steps.find((candidate) => candidate.id === params.stepId);
+            if (step?.nodeType === "approval") {
+              await pdmux.audit.recordRequest("workflow.run.skip", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: params.stepId, refused: "APPROVAL_NEEDS_PERSON" } });
+              throw approvalSkipNeedsPerson(step.nodeId);
+            }
+          }
+          return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision));
+        },
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, revision: result.run.revision } }));
     })
     .get("/workflows/approvals", async ({ request }) => {
@@ -225,10 +249,12 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       return audit(pdmux, request, session, "workflow.approval.decide",
         async () => {
           try {
+            // Asked first, as MCP asks it: a key that may not approve hears so whatever the step is.
+            await assertKeyMayApprove(session, isServerAdmin);
             return await service.decide(resolveScopeId(session), params.stepId, actorOf(session), input.option);
           } catch (error) {
-            // As over MCP: a key that tries to answer for a run it started leaves a row.
-            if (error instanceof AppException && error.code === "APPROVAL_STARTED_BY_THIS_KEY") {
+            // As over MCP: a key refused an answer (not allowed, or the run is its own) leaves a row.
+            if (error instanceof AppException && KEY_ANSWER_REFUSALS.has(error.code)) {
               await pdmux.audit.recordRequest("workflow.approval.decide", request, session, { type: "workflow-step", id: params.stepId, metadata: { option: input.option, refused: error.code } });
             }
             throw error;

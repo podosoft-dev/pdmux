@@ -7,6 +7,8 @@ export interface WorkflowServices {
   service: WorkflowsService;
   /** The `workflowsEnabled` app flag, read fail-closed. */
   enabled: () => Promise<boolean>;
+  /** Whether a user is a server administrator now, read on every call: a key's approval right lasts only while its giver is one (`approval-right.ts`). */
+  isServerAdmin: (userId: string) => Promise<boolean>;
 }
 
 export const WORKFLOWS = Symbol("pdmux.workflows") as ServiceKey<WorkflowServices>;

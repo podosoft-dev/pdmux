@@ -3347,7 +3347,7 @@
       "workflow.run.failed": "다른 워크플로 실행이 실패하면"
     },
     "scopes": {
-      "approve": "워크플로 승인에 답하기"
+      "approve": "워크플로 승인에 답하기 (MCP 와 API 모두)"
     },
     "listColumn": {
       "label": "워크플로",

@@ -436,7 +436,9 @@ A workflow that needs several steps in one session takes a **lease**. While it i
 requests that carry the lease id are accepted (`SESSION_LEASED` otherwise). A lease holds the
 session's input, not its screen: a screen read is accepted without the lease id, because it
 types nothing and the pane already shows the same screen to a person. That is what lets an
-approval that asks someone to answer the AI be decided over MCP with the question in view. A lease expires
+approval that asks someone to answer the AI be decided over MCP with the question in view (over MCP
+or the REST API, only a key a server administrator gave the `workflow:approve` scope decides one,
+[MCP.md](MCP.md) §11). A lease expires
 (30 minutes by default, at most 4 hours) unless renewed. A tmux session's lease, and the permission
 that allowed automated input into it (§1), end at the first heartbeat that no longer lists the
 session: the next tmux server numbers its sessions from `$0` again, so an id names a session only

@@ -3347,7 +3347,7 @@
       "workflow.run.failed": "When another workflow's run fails"
     },
     "scopes": {
-      "approve": "Decide workflow approvals"
+      "approve": "Decide workflow approvals (MCP and the API)"
     },
     "listColumn": {
       "label": "Workflows",

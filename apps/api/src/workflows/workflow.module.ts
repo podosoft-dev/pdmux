@@ -139,7 +139,7 @@ export const workflowModule: PodokitModule = {
     });
 
     let unsubscribe: Unsubscribe | null = null;
-    services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled }, () => {
+    services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled, isServerAdmin: (userId) => authority.isServerAdmin(userId) }, () => {
       stopObserving();
       void patterns.close();
       void unsubscribe?.();

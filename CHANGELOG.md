@@ -22,6 +22,10 @@
   there, as the rule refusing it read only MCP; the key is now named on every workflow route, so
   it is refused whichever way the run was started and answered, and an answer with a key over
   the REST API is recorded as `via: { kind: "api" }` (#67).
+- Changed: a personal API key answers a workflow approval on the REST API only with the
+  `workflow:approve` scope while a server administrator gave it, the rule MCP already asked; a key
+  without it is refused with `APPROVAL_KEY_NOT_ALLOWED` and an audit row. No key skips an approval
+  step on the REST API either (`APPROVAL_NEEDS_PERSON`), as over MCP (#67).
 - New: the issue templates ask how they run. *Without a person, to the end*, chosen at first, makes a
   workflow with no approval step, the CLI in auto mode and an AI answering in every step that waits
   for a turn, and needs a label or an author to pick issues by; *Ask me at the important moments*
@@ -329,6 +333,11 @@
   when no hook speaks), never as a failure.
 - A hands-free start (`allowBypass`) needs agent 0.1.49; with an older agent, and in a folder
   another user could change, it waits for a person.
+- A script that answers workflow approvals on the REST API with a personal API key stops: without
+  the `workflow:approve` scope ("Decide workflow approvals") the answer is refused with
+  `APPROVAL_KEY_NOT_ALLOWED`, and no key skips an approval step any more. A key's scopes are set
+  when it is made, so a server administrator makes a new key with that scope on Account ▸ API
+  keys and the script uses it. A person answering on the run's page is not affected.
 - Read-tier API keys and MCP tokens read less than before (no terminal, host files, transfers or
   Git content, and a run's status without its outputs). A tool that used one for those now gets a
   refusal.
