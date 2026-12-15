@@ -1,13 +1,15 @@
-import type { APIRequestContext, Browser } from "@playwright/test";
+import type { APIRequestContext, Browser, Page } from "@playwright/test";
 import { expect, test } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { text } from "../helpers/catalogue";
 
 /**
  * Korean text on the page breaks between words, and the pages it reaches do not scroll sideways.
  *
- * - [TC-PDWEB-382] one rule on the root of a Korean page (`app.extensions.css`): Korean words stay whole, a word too
- *   long for its box still breaks, an element with its own `break-all` keeps it, the terminal is left alone, and
- *   home, the workflow list, a run, a host and the settings fit 320 and 1440 without sideways scrolling.
+ * - [TC-PDWEB-382] one rule on the root of every page, whatever its language (`app.extensions.css`): Korean words stay
+ *   whole, also a Korean value on an English page, English breaks exactly as without the rule, a word too long for
+ *   its box still breaks, an element with its own `break-all` keeps it, the terminal is left alone, and home, the
+ *   workflow list, a run, a host and the settings fit 320 and 1440 without sideways scrolling.
  *
  * ⚠ EXCLUSIVE: the run page needs a run, and a run starts only with the server-wide `workflowsEnabled` flag on. The
  * test turns it on and puts back what it found.
@@ -26,6 +28,52 @@ async function made(request: APIRequestContext): Promise<{ workflowId: string; r
   const body = (await started.json()) as { run?: { id: string }; id?: string };
   const hosts = (await (await request.get("/api/hosts")).json()) as Array<{ id: string }>;
   return { workflowId, runId: body.run?.id ?? body.id ?? "", hostId: hosts[0]?.id ?? null };
+}
+
+// A Korean sentence of the catalogue whose words are at most six syllables, so each fits a line of the box whole.
+const KOREAN = text("ko", "workflows.runView.codes.KEYS_NO_EFFECT");
+const ENGLISH = "Look at the host before you try the step again";
+const LONG_WORD = `https://example.com/${"a".repeat(80)}`;
+
+type Breaks = { starts: number[]; fits: boolean };
+
+/**
+ * Where the lines of a text start in a box 8em wide (16px type, so eight Korean syllables a line): the indexes of the
+ * characters that begin a line, and whether the box holds the text without overflowing. Measured from the drawn
+ * characters, not from the computed style, so it fails if anything else changes the breaking.
+ */
+async function breaks(page: Page, text: string, style = ""): Promise<Breaks> {
+  return page.evaluate(
+    ([content, extra]) => {
+      const box = document.createElement("div");
+      box.setAttribute("style", `width:8em;font-size:16px;${extra}`);
+      box.textContent = content;
+      document.body.append(box);
+      const node = box.firstChild!;
+      const range = document.createRange();
+      const starts: number[] = [];
+      let top = Number.NEGATIVE_INFINITY;
+      for (let index = 0; index < content.length; index += 1) {
+        if (content[index] === " ") continue;
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        const rect = range.getClientRects()[0];
+        if (rect && rect.top > top + 1) {
+          starts.push(index);
+          top = rect.top;
+        }
+      }
+      const fits = box.scrollWidth <= box.clientWidth;
+      box.remove();
+      return { starts, fits };
+    },
+    [text, style] as const,
+  );
+}
+
+/** Every line after the first starts right after a space: no word was cut. */
+function wholeWords(text: string, measured: Breaks): boolean {
+  return measured.starts.length > 1 && measured.starts.every((start) => start === 0 || text[start - 1] === " ");
 }
 
 async function look(browser: Browser, baseURL: string | undefined, e2eState: string, width: number, height: number) {
@@ -77,17 +125,29 @@ test("[TC-PDWEB-382] Korean breaks between words, by one rule, and the pages fit
           expect(read.own, `${label}: an element's own break-all is kept, inside it too`).toEqual(["break-all", "break-all"]);
           expect(read.terminal, `${label}: the terminal is not reflowed`).toEqual(["normal", "normal"]);
           expect(read.sideways, `${label}: the page scrolls sideways`).toBeLessThanOrEqual(0);
+          if (path === "/") {
+            const korean = await breaks(page, KOREAN);
+            expect(wholeWords(KOREAN, korean), `${label}: Korean lines start at ${korean.starts.join(", ")}`).toBe(true);
+            expect((await breaks(page, LONG_WORD)).fits, `${label}: a word longer than its box breaks`).toBe(true);
+          }
         }
       } finally {
         await close();
       }
     }
-    // The English page keeps the browser's own breaking.
+    // The same rule on an English page: a Korean value in it keeps its words whole, English breaks as it would
+    // without the rule, and a long address still fits its box.
     const { page, close } = await look(browser, baseURL, e2eState, 1440, 900);
     try {
       await page.context().addCookies([{ name: "locale", value: "en", url: baseURL! }]);
       await ready(page, "/workflows");
-      expect(await page.evaluate(() => [document.documentElement.lang, getComputedStyle(document.body).wordBreak])).toEqual(["en", "normal"]);
+      expect(await page.evaluate(() => [document.documentElement.lang, getComputedStyle(document.body).wordBreak])).toEqual(["en", "keep-all"]);
+      const korean = await breaks(page, KOREAN);
+      expect(wholeWords(KOREAN, korean), `Korean on an English page: lines start at ${korean.starts.join(", ")}`).toBe(true);
+      const english = await breaks(page, ENGLISH);
+      expect(wholeWords(ENGLISH, english), `English: lines start at ${english.starts.join(", ")}`).toBe(true);
+      expect(english.starts, "English breaks exactly as with the browser's own rule").toEqual((await breaks(page, ENGLISH, "word-break:normal;overflow-wrap:normal")).starts);
+      expect((await breaks(page, LONG_WORD)).fits, "a word longer than its box breaks").toBe(true);
     } finally {
       await close();
     }
