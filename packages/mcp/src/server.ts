@@ -1343,8 +1343,8 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
 
   server.registerTool(
     "workflow_list",
-    { description: "The organisation's workflows: name, trigger, whether it is on, its owner and version, and outcomes7d: how many of its runs ended in each way in the last 7 days (succeeded, failed, cancelled, handedOver). Read-only.", inputSchema: {} },
-    () => call(() => gateway.workflowsList()),
+    { description: "The organisation's workflows: name, trigger, whether it is on, its owner and version, and outcomes: how many of its runs ended in each way over a period (succeeded, failed, cancelled, handedOver) and medianDurationMs, the median time of the runs that succeeded, failed or were handed over, waiting for a person included (null when none ended). Give period as 1, 7 (the default) or 30 days. Read-only.", inputSchema: { period: z.number().int().optional().describe("The days the counts and the median cover: 1, 7 (the default) or 30; any other number is refused") } },
+    ({ period }) => call(() => gateway.workflowsList(period)),
   );
   server.registerTool(
     "workflow_get",
@@ -1397,7 +1397,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_run_get",
     {
-      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. Read-only. Read it before any change to the run: those take the revision. cleanup.status says how the clean-up after a failed or cancelled run went (none, running, succeeded, failed, cancelled, timed-out) without changing the run's status; steps with cleanup: true are its steps. A handed-over run's handoff step has output.message (and output.localized), and output.from: the steps whose edges led there. A session.check step has output.branch and output.verdicts: per rule id, passed, a reason code (such as ran, not-after-change, called, dirty, run-unpushed, no-hook) and a count; wholeFolder: true marks an older agent's answer to a scope run rule (it checked the whole folder, so a clean there is not a pass). A notify step that has a key and a minimum interval has output.held: true when it sent nothing because the same key sent less than the interval ago (with output.lastSentAt and output.heldCount, the notifications held since that send), and false when it sent (output.heldBefore is how many it had held before).",
+      description: "One run: its status, revision, inputs, every step (status, code, message, what it waits for) and the run's own copy of the definition. judgeCostUsd, the sum of what its agent.judge steps reported (null when none did; withheld from a read-tier key). Read-only. Read it before any change to the run: those take the revision. cleanup.status says how the clean-up after a failed or cancelled run went (none, running, succeeded, failed, cancelled, timed-out) without changing the run's status; steps with cleanup: true are its steps. A handed-over run's handoff step has output.message (and output.localized), and output.from: the steps whose edges led there. A session.check step has output.branch and output.verdicts: per rule id, passed, a reason code (such as ran, not-after-change, called, dirty, run-unpushed, no-hook) and a count; wholeFolder: true marks an older agent's answer to a scope run rule (it checked the whole folder, so a clean there is not a pass). A notify step that has a key and a minimum interval has output.held: true when it sent nothing because the same key sent less than the interval ago (with output.lastSentAt and output.heldCount, the notifications held since that send), and false when it sent (output.heldBefore is how many it had held before).",
       inputSchema: { runId: RUN_ID },
     },
     ({ runId }) => call(() => gateway.workflowRunGet(runId)),

@@ -490,8 +490,9 @@ again, and `retryWith`. Any other step continues at once. Its refusals are the R
 
 `workflow_run_start` takes `subject` (an issue's key) and `subjectUrl` to start a run about that issue by
 hand, which is how an issue the queue passes over gets another try; `workflow_runs_list` takes `subject`
-to list the runs about one issue; `workflow_list` carries `outcomes7d`, how each workflow's runs ended
-in the last 7 days ([WORKFLOWS.md](WORKFLOWS.md) §3.10).
+to list the runs about one issue; `workflow_list` carries `outcomes`, how each workflow's runs ended
+over `period` days (1, 7 by default, or 30) and their median duration, `medianDurationMs`, waiting for a person included ([WORKFLOWS.md](WORKFLOWS.md) §3.10);
+`workflow_run_get` carries `judgeCostUsd`, the sum of its judge steps' reported cost, which a read-tier key does not get (null).
 
 `workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1).
 

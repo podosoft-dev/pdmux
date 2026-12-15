@@ -91,14 +91,17 @@ describe("[TC-PDWEB-283] the setting for runs that only checked says what it rem
 });
 
 describe("[TC-PDWEB-317] the workflow list says its day and week numbers leave out runs that only checked", () => {
-  it("says it in the two column headers, in both languages", () => {
+  it("says it in the day's column header and in the help beside the period's, in both languages", () => {
     expect(english.workflows.columns.last24h).toMatch(/checks left out/);
-    expect(english.workflows.outcomes.title).toMatch(/checks left out/);
+    expect(english.workflows.outcomes.help).toMatch(/runs that only checked are not counted/);
     // The Korean says the same after the same comma, and is not the English left in.
-    for (const header of [korean.workflows.columns.last24h, korean.workflows.outcomes.title]) {
-      expect(header.split(",")).toHaveLength(2);
-      expect(header).not.toMatch(/checks left out/);
-    }
+    const header = korean.workflows.columns.last24h;
+    expect(header.split(",")).toHaveLength(2);
+    expect(header).not.toMatch(/checks left out/);
+    // As many sentences as the English, none of them the English left in.
+    const help = (catalog: typeof english): string[] => (catalog as typeof english).workflows.outcomes.help.split("\n");
+    expect(help(korean as unknown as typeof english)).toHaveLength(help(english).length);
+    expect(korean.workflows.outcomes.help).not.toMatch(/only checked/);
   });
 });
 

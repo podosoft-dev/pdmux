@@ -692,7 +692,7 @@ export interface PdmuxFleetGateway {
    * scope, and the token's person as the actor. A refusal carries its code, and a
    * definition the server refuses carries its issues (`details.issues`).
    */
-  workflowsList(): Promise<unknown>;
+  workflowsList(period?: number): Promise<unknown>;
   /** The workflow, its current definition and its versions. */
   workflowGet(workflowId: string): Promise<unknown>;
   /** A version's definition exactly as saved; importing it gives the same workflow. */

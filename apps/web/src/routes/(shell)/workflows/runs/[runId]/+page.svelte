@@ -72,6 +72,7 @@
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { takenDefaults } from "#lib/workflows/defaults.js";
   import { indexIssues } from "#lib/workflows/graph.js";
+  import { judgeCostText } from "#lib/workflows/outcome-period.js";
   import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
@@ -209,6 +210,7 @@
   const focusContinueRefusal = $derived(continueRefusalText(focusContinue, titleOf, copy));
   const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy, cleanupStatus) : null);
   // Where this run came from, and the runs that continue it.
+  const judgeCost = $derived(judgeCostText(run.judgeCostUsd, i18n.locale));
   const continuedFromText = $derived.by(() => {
     const from = run.continuedFrom;
     if (!from) return null;
@@ -474,6 +476,10 @@
           <a class="hover:text-foreground underline-offset-4 hover:underline" href={`/workflows/runs/${encodeURIComponent(newest.id)}`}>{fmt(copy.runView.continuedBy, { time: formatFlowDateTime(newest.createdAt, i18n.locale) })}</a>
           {#if continuedBy.length > 1}<span>{" "}{fmt(copy.runView.continuedByMore, { count: continuedBy.length - 1 })}</span>{/if}
         </p>
+      {/if}
+      {#if judgeCost}
+        <!-- One quiet line, only when a judge step reported what it cost: every pass, not the steps carried over. -->
+        <p class="text-muted-foreground min-w-0 shrink-0 text-sm tabular-nums" data-testid="workflow-run-judge-cost">{fmt(copy.runView.judgeCost, { cost: judgeCost })}</p>
       {/if}
       {#if handoff}
         <!-- The run's end, in the attention hue: a person takes it from here. -->

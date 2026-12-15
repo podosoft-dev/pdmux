@@ -569,6 +569,8 @@ project and repository are placeholders to change.
 
 ### 3.5 Asking an AI to decide: `agent.judge`
 
+A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every pass counted, and `null` when no step reported one (the run page then draws no line). Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
+
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
 acceptable. It runs the Claude Code CLI once, headless, on a host and reads its structured answer.
 
@@ -1120,10 +1122,11 @@ clean-up (cleanup.start, when: both)
 ```
 
 - **Counting how runs ended.** `GET /workflows` (and the MCP tool `workflow_list`) carries
-  `outcomes7d` for each workflow: `{ succeeded, failed, cancelled, handedOver }`, the runs that
-  ended in the last 7 days, read in one grouped query. A run still open counts nowhere, and a dry run
+  `outcomes` for each workflow: `{ days, succeeded, failed, cancelled, handedOver, medianDurationMs }`, the runs that
+  ended in the period, read in grouped queries. The period is `?period=1|7|30` (days; 30 is how long runs are kept; the default is 7), and the MCP tool takes `period` too; any other value is refused with a sentence.
+  `medianDurationMs` is the median of finish minus start over the runs that ended succeeded, failed or handed over (cancelled, dry and check-only runs are left out), worked out in the database; it is `null` when no run ended that way, never 0. On screen the row's second line is the typical time ("typically 2 min 05 s"), says no run ended when none did, and is left out when only cancelled runs ended. **The time a run waited for a person is in it**, and the list's help text says so. A run still open counts nowhere, and a dry run
   counts nowhere at all, here, in `last24h` or as the workflow's `lastRun`. Runs that only checked (§3.15) are left out, here, in `last24h`, and in the home counts: the lists leave them out and they are deleted after a day by default, so counting them would make the numbers swing with the sweep. The workflow list shows
-  the numbers that are not zero, without colour.
+  the numbers that are not zero, without colour, and one small period control (1, 7 or 30 days, remembered on the device, shown where the column is) that moves the counts and the median together.
 
 ### 3.11 Claims from a workflow
 

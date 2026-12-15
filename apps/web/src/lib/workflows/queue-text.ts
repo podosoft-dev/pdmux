@@ -81,7 +81,7 @@ export function savedSentence(saved: NonNullable<ReturnType<typeof savedOf>>, co
 }
 
 /** The workflow list's last-week numbers: only those that are not zero, each with its status word. Empty when none. */
-export function outcomeParts(outcomes: WorkflowSummary["outcomes7d"] | undefined, copy: Copy): string[] {
+export function outcomeParts(outcomes: WorkflowSummary["outcomes"] | undefined, copy: Copy): string[] {
   if (!outcomes) return [];
   const rows: Array<[string, number]> = [
     ["succeeded", outcomes.succeeded],

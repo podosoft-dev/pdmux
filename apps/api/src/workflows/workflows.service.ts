@@ -9,6 +9,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
 import { runForReadKey } from "./run-redaction";
+import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
@@ -73,8 +74,8 @@ export interface WorkflowSummary {
   ownerName: string;
   lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
   last24h: { succeeded: number; failed: number };
-  /** Runs that ended in the last 7 days, by how they ended (handed over included). */
-  outcomes7d: { succeeded: number; failed: number; cancelled: number; handedOver: number };
+  /** Runs that ended in the period (1, 7 or 30 days), by how they ended (handed over included), and their median duration. */
+  outcomes: WorkflowOutcomes;
   /** When the newest run that only checked ended; null when none is kept. The newest one of each workflow is never swept. */
   lastCheckedAt: string | null;
   updatedAt: string;
@@ -168,6 +169,11 @@ export interface RunDetail extends RunView {
   definition: WorkflowDefinition | null;
   /** What people changed in it, oldest first. */
   changes: WorkflowRunChange[];
+  /**
+   * The sum of the cost the run's `agent.judge` steps reported, every pass counted, in US dollars; null when no
+   * step reported one. Steps carried over from the run this one continues are not in it: that run's own page has them.
+   */
+  judgeCostUsd: number | null;
   /** The runs that continue this one, newest first: this run is not changed by them. */
   continuedBy: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }
@@ -301,6 +307,20 @@ function readFor(reader: RunReader, read: ReturnType<typeof runRead>): ReturnTyp
   return reader.readKey ? runForReadKey(shown) : shown;
 }
 
+/** What this run's judge steps cost, as they reported it; null when none did. Carried-over steps are the earlier run's. */
+export function judgeCost(steps: readonly StepView[]): number | null {
+  let total = 0;
+  let reported = false;
+  for (const step of steps) {
+    if (step.nodeType !== "agent.judge" || step.carriedFromRunId) continue;
+    const cost = step.output?.costUsd;
+    if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) continue;
+    total += cost;
+    reported = true;
+  }
+  return reported ? Math.round(total * 1e6) / 1e6 : null;
+}
+
 function stepView(step: WorkflowStep): StepView {
   return {
     id: step.id,
@@ -354,9 +374,11 @@ export class WorkflowsService {
 
   // ---------------------------------------------------------------- workflows
 
-  async list(organizationId: string): Promise<WorkflowSummary[]> {
+  /** `period` is the days the counts and the median cover: 1, 7 or 30; anything else is refused. */
+  async list(organizationId: string, period?: unknown): Promise<WorkflowSummary[]> {
+    const days = outcomePeriod(period);
     const rows = await this.repos.workflows.find({ where: { organizationId }, order: { name: "ASC" } });
-    return this.summaries(rows);
+    return this.summaries(rows, days);
   }
 
   async get(organizationId: string, id: string): Promise<WorkflowDetail> {
@@ -635,6 +657,7 @@ export class WorkflowsService {
       steps: read.steps,
       definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
       changes: run.changes ?? [],
+      judgeCostUsd: judgeCost(read.steps),
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
     };
   }
@@ -1013,7 +1036,7 @@ export class WorkflowsService {
   }
 
   /** ⚠ A DRY RUN IS IN NONE OF THESE: not the last run, not the last day's counts, not the week's outcomes. It changed nothing outside itself. */
-  private async summaries(rows: Workflow[]): Promise<WorkflowSummary[]> {
+  private async summaries(rows: Workflow[], days: OutcomePeriod = DEFAULT_OUTCOME_PERIOD): Promise<WorkflowSummary[]> {
     if (rows.length === 0) return [];
     const since = new Date(this.now() - 24 * 60 * 60_000);
     const recent = await this.repos.runs.find({ where: { workflowId: In(rows.map((row) => row.id)), createdAt: MoreThan(since), dryRun: false }, order: { createdAt: "DESC" }, take: 5_000 });
@@ -1023,7 +1046,7 @@ export class WorkflowsService {
         ?? await this.repos.runs.findOne({ where: { workflowId: row.id, dryRun: false }, order: { createdAt: "DESC" } });
       if (run) latest.set(row.id, run);
     }
-    const outcomes = await this.outcomes(rows.map((row) => row.id));
+    const outcomes = await workflowOutcomes(this.repos.runs, rows.map((row) => row.id), days, this.now());
     const checked = await this.lastChecked(rows.map((row) => row.id));
     return rows.map((row) => {
       // The same runs the lists show: one that only checked is left out of the counts, as of the 7-day bar.
@@ -1040,7 +1063,7 @@ export class WorkflowsService {
         ownerName: row.ownerName,
         lastRun: last ? { id: last.id, status: last.status, createdAt: last.createdAt.toISOString() } : null,
         last24h: { succeeded: mine.filter((run) => run.status === "succeeded").length, failed: mine.filter((run) => run.status === "failed").length },
-        outcomes7d: outcomes.get(row.id) ?? { succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 },
+        outcomes: outcomes.get(row.id) ?? emptyOutcomes(days),
         lastCheckedAt: checked.get(row.id) ?? null,
         updatedAt: row.updatedAt.toISOString(),
       };
@@ -1059,41 +1082,6 @@ export class WorkflowsService {
       .getRawMany();
     const byWorkflow = new Map<string, string>();
     for (const row of rows) if (row.at !== null) byWorkflow.set(row.workflowId, new Date(row.at).toISOString());
-    return byWorkflow;
-  }
-
-  /**
-   * How many runs of each workflow ended each way in the last 7 days: ONE grouped query for all of
-   * them, not a read of each workflow's runs. A run counts by when it ended, so a run still open
-   * counts nowhere and a long one counts on the day it finished.
-   */
-  private async outcomes(ids: readonly string[]): Promise<Map<string, WorkflowSummary["outcomes7d"]>> {
-    const since = new Date(this.now() - 7 * 24 * 60 * 60_000);
-    const rows: Array<{ workflowId: string; status: WorkflowRunStatus; count: number | string }> = await this.repos.runs
-      .createQueryBuilder("run")
-      .select("run.workflowId", "workflowId")
-      .addSelect("run.status", "status")
-      .addSelect("COUNT(*)", "count")
-      .where("run.workflowId IN (:...ids)", { ids })
-      .andWhere("run.status IN (:...final)", { final: ["succeeded", "failed", "cancelled", "handed-over"] })
-      .andWhere("run.finishedAt > :since", { since })
-      .andWhere("NOT run.dryRun")
-      // ⚠ THE RUNS THE LISTS SHOW, no others: runs that only checked are left out of every list by default and are deleted after a day,
-      // so counting them would make this bar drop and swing with the sweep. Leaving them out changes no number when they go.
-      .andWhere("run.checkOnly = :quiet", { quiet: false })
-      .groupBy("run.workflowId")
-      .addGroupBy("run.status")
-      .getRawMany();
-    const byWorkflow = new Map<string, WorkflowSummary["outcomes7d"]>();
-    for (const row of rows) {
-      const counts = byWorkflow.get(row.workflowId) ?? { succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 };
-      const count = Number(row.count);
-      if (row.status === "succeeded") counts.succeeded = count;
-      else if (row.status === "failed") counts.failed = count;
-      else if (row.status === "cancelled") counts.cancelled = count;
-      else if (row.status === "handed-over") counts.handedOver = count;
-      byWorkflow.set(row.workflowId, counts);
-    }
     return byWorkflow;
   }
 

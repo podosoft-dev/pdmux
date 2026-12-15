@@ -433,7 +433,7 @@ describe("[TC-PDFLOW-428] dry runs are no attempt, no cool-down and no outcome, 
     expect(await findOf(h, real.id)).toMatchObject({ found: true, key: `${repo}#1` });
     expect((await findOf(h, real.id)).skipped).toBeUndefined();
     const summary = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id);
-    expect(summary?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 });
+    expect(summary?.outcomes).toEqual({ days: 7, succeeded: 0, failed: 0, cancelled: 0, handedOver: 0, medianDurationMs: null });
     expect(summary?.lastRun?.id).toBe(real.id);
     expect((await h.service.listRuns(ORG, { subject: `${repo}#1` })).map((run) => run.id)).toEqual([real.id]);
     expect((await h.service.listRuns(ORG, { subject: `${repo}#1`, includeDry: true })).map((run) => run.id).sort()).toEqual([...dry, real.id].sort());
@@ -441,6 +441,46 @@ describe("[TC-PDFLOW-428] dry runs are no attempt, no cool-down and no outcome, 
 });
 
 /** A workflow a webhook starts, whose one step asks a service; with its token. */
+describe("[TC-PDFLOW-622] the median duration is worked out in PostgreSQL as by hand, for an odd and an even count", () => {
+  const ended = (workflowId: string, version: WorkflowVersion, startedAt: number, ms: number, extra: Partial<WorkflowRun> = {}): WorkflowRun => Object.assign(new WorkflowRun(), {
+    id: randomUUID(), organizationId: ORG, workflowId, versionId: version.id, version: version.version, ownerId: OWNER.id, ownerName: "Owner", ownerTier: null,
+    trigger: "schedule", deliveryId: null, status: "succeeded", revision: 3, inputs: {}, definition: null, changes: null, triggerData: null, code: null, message: null,
+    startedById: null, startedByName: null, startedViaKeyId: null, continuedFromRunId: null, continuedFromNodeId: null, subjectKey: null, subjectUrl: null,
+    cleanupStatus: "none", cleanupDeadlineAt: null, dryRun: false, checkOnly: false,
+    createdAt: new Date(startedAt), startedAt: new Date(startedAt), finishedAt: new Date(startedAt + ms), updatedAt: new Date(startedAt + ms),
+  }, extra) as WorkflowRun;
+
+  it("takes the middle of three, the mean of the middle two of four, per workflow, leaving out cancelled, dry and check-only runs", async () => {
+    const h = await harness(tracker(project(), []));
+    const plain = (name: string): Json => definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]], { name });
+    const a = await h.service.create(ORG, OWNER, plain(`median-a-${randomUUID().slice(0, 8)}`));
+    const b = await h.service.create(ORG, OWNER, plain(`median-b-${randomUUID().slice(0, 8)}`));
+    const versions = h.db.getRepository(WorkflowVersion);
+    const [va, vb] = [await versions.findOneByOrFail({ workflowId: a.id }), await versions.findOneByOrFail({ workflowId: b.id })];
+    const at = h.clock.now - 2 * 60 * 60_000;
+    const runs = h.db.getRepository(WorkflowRun);
+    // Durations with milliseconds in them, so a cut to whole seconds anywhere would show.
+    await runs.save([
+      ended(a.id, va, at, 10_250),
+      ended(a.id, va, at, 1_000_000, { status: "failed" }),
+      // No recorded start: measured from its creation, which is `at` here as well.
+      ended(a.id, va, at, 30_125, { status: "handed-over", startedAt: null }),
+      ended(a.id, va, at, 9_000_000, { status: "cancelled" }),
+      ended(a.id, va, at, 9_000_000, { dryRun: true }),
+      ended(a.id, va, at, 9_000_000, { checkOnly: true }),
+      ended(b.id, vb, at, 7_000),
+    ]);
+    const median = async (id: string) => (await h.service.list(ORG)).find((entry) => entry.id === id)!.outcomes;
+    // By hand: 10.250 s, 30.125 s, 1000 s; the middle one is 30.125 s.
+    expect(await median(a.id)).toMatchObject({ succeeded: 1, failed: 1, handedOver: 1, cancelled: 1, medianDurationMs: 30_125 });
+    expect((await median(b.id)).medianDurationMs).toBe(7_000);
+    await runs.save(ended(a.id, va, at, 20_500));
+    // By hand: 10.250, 20.500, 30.125, 1000 s; the middle two are 20.500 and 30.125, their mean 25.3125 s, rounded to 25 313 ms.
+    expect((await median(a.id)).medianDurationMs).toBe(25_313);
+    expect((await median(b.id)).medianDurationMs).toBe(7_000);
+  });
+});
+
 async function hooked(h: Harness): Promise<string> {
   const flow = definition([{ id: "said", type: "http.request", config: { connection: "service", method: "GET", path: "/ok" } }], [["start", "said"]]);
   (flow.nodes as Json[])[0] = { id: "start", type: "trigger.webhook", config: {}, position: { x: 0, y: 0 } };

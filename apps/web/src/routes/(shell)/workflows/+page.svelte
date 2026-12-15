@@ -14,7 +14,7 @@
   import ZapIcon from "@lucide/svelte/icons/zap";
   import { goto, invalidate, replaceState } from "$app/navigation";
   import { page } from "$app/state";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { toast } from "svelte-sonner";
   import ActivityIcon from "@lucide/svelte/icons/activity";
   import CopyIcon from "@lucide/svelte/icons/copy";
@@ -36,6 +36,8 @@
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
+  import { DEFAULT_PERIOD, OUTCOME_PERIODS, outcomesFor, readPeriod, typicalText, writePeriod, type OutcomePeriodDays } from "#lib/workflows/outcome-period.js";
+  import type { WorkflowOutcomes } from "#lib/workflows/types.js";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { Input } from "#lib/components/ui/input/index.js";
   import SearchIcon from "@lucide/svelte/icons/search";
@@ -58,6 +60,31 @@
   let { data }: { data: PageData } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
+
+  let period = $state<OutcomePeriodDays>(DEFAULT_PERIOD);
+  /** The counts over a period other than the list's own (the server's default, 7 days), read when it is chosen and each time the list is. */
+  let counted = $state<Map<string, WorkflowOutcomes>>(new Map());
+  function choosePeriod(days: OutcomePeriodDays): void {
+    period = days;
+    writePeriod(days);
+  }
+  async function readCounts(asked: OutcomePeriodDays): Promise<void> {
+    try {
+      const rows = await workflowsApi.list(asked);
+      if (asked === period) counted = new Map(rows.flatMap((row) => (row.outcomes ? [[row.id, row.outcomes] as const] : [])));
+    } catch {
+      // The cells stay empty (outcomesFor): another period's numbers are never drawn under this one's name.
+    }
+  }
+  // The remembered choice is this device's, so it is read in the browser, before the effect below first runs.
+  onMount(() => {
+    period = readPeriod();
+  });
+  $effect(() => {
+    void data.workflows;
+    const asked = period;
+    if (asked !== DEFAULT_PERIOD) untrack(() => void readCounts(asked));
+  });
 
   let galleryOpen = $state(false);
   let importOpen = $state(false);
@@ -102,7 +129,7 @@
     { key: "enabled", icon: ToggleRightIcon, label: copy.columns.enabled, class: "w-16" },
     { key: "lastRun", icon: CalendarIcon, label: copy.columns.lastRun, sortable: true, hideBelow: "md", value: (row) => row.lastRun?.createdAt ?? "" },
     { key: "last24h", icon: HashIcon, label: copy.columns.last24h, hideBelow: "lg" },
-    { key: "outcomes7d", icon: HashIcon, label: copy.outcomes.title, hideBelow: "xl" },
+    { key: "outcomes", icon: HashIcon, label: copy.outcomes.title, head: outcomesHead, hideBelow: "xl" },
     { key: "ownerName", icon: UserIcon, label: copy.columns.owner, sortable: true, hideBelow: "lg" },
     { key: "actions", label: copy.columns.actions, class: "w-12 text-right" },
   ]);
@@ -168,6 +195,10 @@
   }
 </script>
 
+{#snippet outcomesHead()}
+  <span class="inline-flex items-center gap-1">{copy.outcomes.title}<InfoHint label={copy.outcomes.title} text={copy.outcomes.help} /></span>
+{/snippet}
+
 <svelte:head><title>{copy.title} · PDMux</title></svelte:head>
 
 <!--
@@ -229,9 +260,17 @@
         {#if data.state === "failed"}
           <Alert.Root variant="destructive" data-testid="workflows-failed"><Alert.Description>{copy.loadFailed}</Alert.Description></Alert.Root>
         {:else}
+          <div class="flex flex-wrap items-center gap-3">
           <div class="relative w-full sm:max-w-sm">
             <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
             <Input type="search" bind:value={query} placeholder={copy.search} aria-label={copy.search} class="tap-target pl-8" data-testid="workflows-search" />
+          </div>
+          <!-- The numbers this chooses stand in a column that is not drawn below xl, so the control is not either. -->
+          <div role="group" aria-label={copy.outcomes.periodLabel} class="hidden items-center gap-1 xl:flex" data-testid="workflows-period">
+            {#each OUTCOME_PERIODS as days (days)}
+              <Button variant={period === days ? "secondary" : "ghost"} size="sm" aria-pressed={period === days} onclick={() => choosePeriod(days)} data-testid={`workflows-period-${days}`}>{fmt(copy.outcomes.period, { count: days })}</Button>
+            {/each}
+          </div>
           </div>
           <div class="w-full" data-testid="workflows-table">
             <DataTable {columns} rows={shown} getKey={(row) => row.id} empty={query.trim() && data.workflows.length > 0 ? copy.noMatch : copy.empty} ariaLabel={copy.title} perPage={25}>
@@ -274,9 +313,14 @@
                 <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
                   {fmt(copy.last24h, { ok: workflow.last24h.succeeded, failed: workflow.last24h.failed })}
                 </Table.Cell>
-                <!-- Quiet numbers: no colour, and only what is not zero, so a row that has not run in a week says nothing. -->
-                <Table.Cell class="text-muted-foreground text-xs tabular-nums {context.cellClass('outcomes7d')}" data-testid="workflow-row-7d">
-                  {outcomeParts(workflow.outcomes7d, copy).join(" · ")}
+                <!-- Quiet numbers: no colour, and only what is not zero; the second line is the typical time, or says no run ended (never a 0). -->
+                <Table.Cell class="text-muted-foreground text-xs tabular-nums {context.cellClass('outcomes')}" data-testid="workflow-row-7d" data-days={period}>
+                  {@const outcomes = outcomesFor(period, workflow.outcomes, counted.get(workflow.id))}
+                  {outcomeParts(outcomes, copy).join(" · ")}
+                  {#if outcomes}
+                    {@const typical = typicalText(outcomes, copy.outcomes, copy.elapsed)}
+                    {#if typical}<span class="block" data-testid="workflow-row-typical">{typical}</span>{/if}
+                  {/if}
                 </Table.Cell>
                 <Table.Cell class="text-muted-foreground {context.cellClass('ownerName')}">{workflow.ownerName}</Table.Cell>
                 <Table.Cell class="text-right">

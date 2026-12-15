@@ -22,6 +22,8 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
     ...run,
     inputs: {},
     steps: run.steps.map(stepForReadKey),
+    // What the steps reported is withheld, and so is the sum of it.
+    ...("judgeCostUsd" in run ? { judgeCostUsd: null } : {}),
   };
 }
 

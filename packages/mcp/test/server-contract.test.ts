@@ -195,7 +195,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     vmCreate: (input) => note(`vmCreate:${input.label}`, { hostId: "h-vm" }),
     vmDeletePlan: (hostId) => note(`vmDeletePlan:${hostId}`, plan({ hostId, confirmName: "build-01" })),
     vmDelete: (hostId, confirmName) => note(`vmDelete:${hostId}:${confirmName}`, { hostId }),
-    workflowsList: () => note("workflowsList", { workflows: [] }),
+    workflowsList: (period) => note(period === undefined ? "workflowsList" : `workflowsList:${period}`, { workflows: [] }),
     workflowGet: (workflowId) => note(`workflowGet:${workflowId}`, { id: workflowId }),
     workflowExport: (workflowId) => note(`workflowExport:${workflowId}`, { schema: "pdmux.workflow/v1" }),
     workflowTrace: (workflowId, input) => note(`workflowTrace:${workflowId}:${JSON.stringify(input)}`, { trace: { visits: [] } }),
@@ -1143,7 +1143,7 @@ describe("[TC-PDMCP-130] the issue queue through the workflow tools", () => {
     expect(Object.keys(schema("workflow_runs_list"))).toContain("subject");
     expect(Object.keys(schema("workflow_run_start"))).toEqual(expect.arrayContaining(["subject", "subjectUrl"]));
     const description = (name: string) => tools.find((tool) => tool.name === name)?.description ?? "";
-    expect(description("workflow_list")).toMatch(/outcomes7d/);
+    expect(description("workflow_list")).toMatch(/medianDurationMs/);
     expect(description("workflow_run_start")).toMatch(/another try/);
   });
 
@@ -1584,5 +1584,27 @@ describe("[TC-PDMCP-150] a command's outcomes are described to a model before it
     });
     expect(parsed.ok).toBe(true);
     if (parsed.ok) expect(edgeConditions(parsed.definition.nodes[1]!, parsed.definition)).toEqual(["success", "failure", "stale"]);
+  });
+});
+
+describe("[TC-PDMCP-166] workflow_list takes the period of its counts", () => {
+  it("[TC-PDMCP-166] passes 1, 7 or 30 days to the server, leaves it out when not given, and refuses a fraction before the server", async () => {
+    const { client, gateway } = await connectFleet("read");
+    await client.callTool({ name: "workflow_list", arguments: { period: 30 } });
+    await client.callTool({ name: "workflow_list", arguments: {} });
+    expect(gateway.calls).toEqual(expect.arrayContaining(["workflowsList:30", "workflowsList"]));
+    const fraction = await client.callTool({ name: "workflow_list", arguments: { period: 7.5 } });
+    expect(fraction.isError).toBe(true);
+    expect(gateway.calls).not.toContain("workflowsList:7.5");
+  });
+});
+
+describe("[TC-PDMCP-167] workflow_run_get says what a run's AI decisions cost and who does not see it", () => {
+  it("[TC-PDMCP-167] names judgeCostUsd, null when no step reported a cost, withheld from a read-tier key", async () => {
+    const tools = (await (await connectFleet("read")).client.listTools()).tools;
+    const description = tools.find((tool) => tool.name === "workflow_run_get")?.description ?? "";
+    expect(description).toMatch(/judgeCostUsd/);
+    expect(description).toMatch(/null when none did; withheld from a read-tier key/);
+    expect(tools.find((tool) => tool.name === "workflow_list")?.description ?? "").toMatch(/period as 1, 7 \(the default\) or 30 days/);
   });
 });

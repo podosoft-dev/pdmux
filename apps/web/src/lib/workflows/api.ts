@@ -12,7 +12,7 @@ const runPage = (page: RunPage): { runs: WorkflowRunView[]; quietHidden: number 
 const runPath = (runId: string): string => `/workflows/runs/${encodeURIComponent(runId)}`;
 
 export const workflowsApi = {
-  list: async (): Promise<WorkflowSummary[]> => (await api.get<{ workflows: WorkflowSummary[] }>("/workflows")).workflows,
+  list: async (period?: number): Promise<WorkflowSummary[]> => (await api.get<{ workflows: WorkflowSummary[] }>(period ? `/workflows?period=${period}` : "/workflows")).workflows,
   get: async (id: string): Promise<WorkflowDetail> => (await api.get<{ workflow: WorkflowDetail }>(`/workflows/${id}`)).workflow,
   create: (definition: WorkflowDefinition): Promise<WorkflowDetail> => api.post<WorkflowDetail>("/workflows", { definition }),
   /** An exported document as it is; the server checks all of it. */

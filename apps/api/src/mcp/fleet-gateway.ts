@@ -914,8 +914,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.actor;
   }
 
-  async workflowsList(): Promise<unknown> {
-    return { workflows: await this.workflows.service.list(this.scope) };
+  async workflowsList(period?: number): Promise<unknown> {
+    return { workflows: await this.workflows.service.list(this.scope, period) };
   }
 
   async workflowGet(workflowId: string): Promise<unknown> {

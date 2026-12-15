@@ -2911,6 +2911,7 @@
       "continuedFromGone": "Continued from an earlier run that is no longer kept, at {step}",
       "continuedBy": "Continued in the run of {time}",
       "continuedByMore": "and {count} more",
+      "judgeCost": "AI decision cost {cost}",
       "carried": "Carried",
       "carriedMark": "Carried over from the run this one continues; not run again",
       "defaultBranch": "{branch} (default)",
@@ -3255,7 +3256,12 @@
     },
     "outcomes": {
       "item": "{count} {status}",
-      "title": "Last 7 days, checks left out"
+      "title": "Ended runs",
+      "help": "Runs that ended in the chosen period; runs that only checked are not counted.\nTypically: the middle value when the ended runs are put in order of how long they took. Time spent waiting for a person is in it; cancelled runs are left out.",
+      "periodLabel": "Period of the counts",
+      "period": "{count} d",
+      "typical": "typically {time}",
+      "noEnded": "no run ended"
     },
     "checkRule": {
       "add": "Add rule",

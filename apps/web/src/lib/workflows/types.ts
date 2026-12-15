@@ -20,11 +20,21 @@ export interface WorkflowSummary {
   ownerName: string;
   lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
   last24h: { succeeded: number; failed: number };
-  /** How the runs that ended in the last 7 days ended; a run still open counts nowhere. */
-  outcomes7d?: { succeeded: number; failed: number; cancelled: number; handedOver: number };
+  /** How the runs that ended in the period (1, 7 or 30 days) ended, and their median duration; a run still open counts nowhere. */
+  outcomes?: WorkflowOutcomes;
   /** When the newest run that only checked ended; null when none is kept, absent on an older API. */
   lastCheckedAt?: string | null;
   updatedAt: string;
+}
+
+export interface WorkflowOutcomes {
+  days: 1 | 7 | 30;
+  succeeded: number;
+  failed: number;
+  cancelled: number;
+  handedOver: number;
+  /** Milliseconds; null when no run ended succeeded, failed or handed over in the period. */
+  medianDurationMs: number | null;
 }
 
 export interface WorkflowDetail extends WorkflowSummary {
@@ -131,6 +141,8 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   /** The run's own definition once a person changed it; null means its version's. */
   definition: WorkflowDefinition | null;
   changes: WorkflowRunChange[];
+  /** What its AI decision steps reported they cost, in US dollars, every pass; null when none did, absent on an older API. */
+  judgeCostUsd?: number | null;
   /** The runs that continue this one, newest first. */
   continuedBy?: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }

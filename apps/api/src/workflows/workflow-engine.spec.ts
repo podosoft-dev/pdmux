@@ -4,6 +4,7 @@ import { approvalForReadKey } from "./run-redaction";
 import { afterEach, describe, expect, it as bunIt, setDefaultTimeout, spyOn } from "bun:test";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import { createHash, randomUUID } from "node:crypto";
+import { runForReadKey } from "./run-redaction";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7136,10 +7137,10 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     expect(await h.service.listRuns(ORG, { subject: "acme/app#3" })).toEqual([]);
     expect((await h.service.listRuns(ORG, {})).find((run) => run.id === made.runId)?.subject).toEqual({ key: "acme/app#1", url: "https://github.com/acme/app/issues/1" });
     const summary = (await h.service.list(ORG)).find((entry) => entry.id === made.workflowId);
-    expect(summary?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 1, handedOver: 0 });
+    expect(summary?.outcomes).toEqual({ days: 7, succeeded: 0, failed: 0, cancelled: 1, handedOver: 0, medianDurationMs: null });
     // A week on, the cancelled run no longer counts.
     h.clock.now += 8 * 24 * 60 * 60_000;
-    expect((await h.service.list(ORG)).find((entry) => entry.id === made.workflowId)?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 });
+    expect((await h.service.list(ORG)).find((entry) => entry.id === made.workflowId)?.outcomes).toEqual({ days: 7, succeeded: 0, failed: 0, cancelled: 0, handedOver: 0, medianDurationMs: null });
   });
 
   /** A dry run of the workflow, taken to the person's question, which is where it holds what it found. */
@@ -7191,7 +7192,7 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     const run = await dry(h, workflow.id);
     await ended(h, run);
     const summary = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id);
-    expect(summary?.outcomes7d).toEqual({ succeeded: 0, failed: 0, cancelled: 1, handedOver: 0 });
+    expect(summary?.outcomes).toEqual({ days: 7, succeeded: 0, failed: 0, cancelled: 1, handedOver: 0, medianDurationMs: null });
     expect(summary?.last24h).toEqual({ succeeded: 0, failed: 0 });
     expect(summary?.lastRun?.id).toBe(real);
     expect((await h.service.listRuns(ORG, { subject: "acme/app#1" })).map((entry) => entry.id)).toEqual([real]);
@@ -9515,7 +9516,7 @@ describe("[TC-PDFLOW-380] a run that only checked is told apart when it ends, hi
       finishedRun(workflow.id, version, now - 2 * DAY, { status: "failed" }),
     ]);
     const row = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id)!;
-    expect(row.outcomes7d).toEqual({ succeeded: 1, failed: 1, cancelled: 0, handedOver: 0 });
+    expect(row.outcomes).toMatchObject({ succeeded: 1, failed: 1, cancelled: 0, handedOver: 0 });
     expect(row.last24h).toEqual({ succeeded: 1, failed: 0 });
   });
 });
@@ -10154,5 +10155,96 @@ describe("[TC-PDFLOW-636] inside a repeat, a wait's waiting and interrupted, a c
     await h.drain();
     await ended(h, runId, "ask", "timeout");
     expect((await h.steps(runId)).get("ask")).toMatchObject({ decision: null, output: { timedOut: true } });
+  });
+});
+
+const lookOnly = (): Json => definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]]);
+
+// ---------------------------------------------------------------- period, median duration, a judge's cost
+
+describe("[TC-PDFLOW-621] a workflow list counts over 1, 7 or 30 days and refuses any other period with a sentence", () => {
+  const DAY = 24 * 60 * 60_000;
+  it("moves the counts with the period and names it in the answer", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, lookOnly());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const now = h.clock.now;
+    await h.db.getRepository(WorkflowRun).save([
+      finishedRun(workflow.id, version, now - 3_600_000, {}),
+      finishedRun(workflow.id, version, now - 3 * DAY, {}),
+      finishedRun(workflow.id, version, now - 20 * DAY, { status: "failed" }),
+    ]);
+    const of = async (period?: unknown) => (await h.service.list(ORG, period)).find((entry) => entry.id === workflow.id)!.outcomes;
+    expect(await of(1)).toMatchObject({ days: 1, succeeded: 1, failed: 0 });
+    expect(await of()).toMatchObject({ days: 7, succeeded: 2, failed: 0 });
+    expect(await of("30")).toMatchObject({ days: 30, succeeded: 2, failed: 1 });
+  });
+
+  it("refuses 0, 2, 365, text and a fraction, and says which are allowed", async () => {
+    const h = await harness();
+    for (const bad of [0, 2, 365, "week", "7.5", -7, "1e1"]) {
+      await expect(h.service.list(ORG, bad)).rejects.toMatchObject({ code: "VALIDATION_ERROR", message: expect.stringContaining("1, 7 or 30 days") });
+    }
+  });
+});
+
+describe("[TC-PDFLOW-622] the median duration is of the runs that succeeded, failed or were handed over, and is null without one", () => {
+  const SEC = 1_000;
+  it("takes the middle of an odd count, the mean of the middle two of an even one, and leaves out cancelled, dry and check-only runs", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, lookOnly());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const at = h.clock.now - 60 * 60_000;
+    const run = (seconds: number, extra: Partial<WorkflowRun> = {}) => finishedRun(workflow.id, version, at, { finishedAt: new Date(at + seconds * SEC), ...extra });
+    await h.db.getRepository(WorkflowRun).save([run(10), run(1000, { status: "failed" }), run(30, { status: "handed-over" })]);
+    const median = async () => (await h.service.list(ORG)).find((entry) => entry.id === workflow.id)!.outcomes.medianDurationMs;
+    expect(await median()).toBe(30 * SEC);
+    // Runs the median leaves out, however long they took.
+    await h.db.getRepository(WorkflowRun).save([run(5000, { status: "cancelled" }), run(5000, { dryRun: true }), run(5000, { checkOnly: true })]);
+    expect(await median()).toBe(30 * SEC);
+    await h.db.getRepository(WorkflowRun).save(run(20));
+    expect(await median()).toBe(25 * SEC);
+  });
+
+  it("is null, not 0, when no run of the period ended that way, and a run that started late is measured from its start", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, lookOnly());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const at = h.clock.now - 60 * 60_000;
+    await h.db.getRepository(WorkflowRun).save(finishedRun(workflow.id, version, at, { status: "cancelled" }));
+    const row = async () => (await h.service.list(ORG)).find((entry) => entry.id === workflow.id)!.outcomes;
+    expect(await row()).toMatchObject({ cancelled: 1, medianDurationMs: null });
+    await h.db.getRepository(WorkflowRun).save(finishedRun(workflow.id, version, at, { createdAt: new Date(at - 600_000), startedAt: new Date(at), finishedAt: new Date(at + 4_000) }));
+    expect((await row()).medianDurationMs).toBe(4_000);
+  });
+});
+
+describe("[TC-PDFLOW-623] a run's detail sums its judge steps' cost, every pass, and only when one reported it", () => {
+  const judgeStep = (runId: string, extra: Record<string, unknown>) => Object.assign(new WorkflowStep(), {
+    id: randomUUID(), runId, organizationId: ORG, nodeId: "judge", nodeType: "agent.judge", status: "succeeded", attempt: 0, wakes: 0, branch: "a", output: null,
+    code: null, message: null, hostId: null, wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, dispatchId: null, decision: null, carriedFromRunId: null,
+    cleanup: false, pass: 0, createdAt: new Date(), startedAt: new Date(), finishedAt: new Date(), ...extra,
+  }) as WorkflowStep;
+
+  it("adds the passes, skips carried-over steps and steps of another type, and is null when none reported", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, lookOnly());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const run = finishedRun(workflow.id, version, h.clock.now - 60_000, {});
+    await h.db.getRepository(WorkflowRun).save(run);
+    expect((await h.service.getRun(ORG, run.id)).judgeCostUsd).toBeNull();
+    await h.db.getRepository(WorkflowStep).save([
+      judgeStep(run.id, { output: { choice: "a", costUsd: 0.1 }, pass: 1 }),
+      judgeStep(run.id, { output: { choice: "a", costUsd: 0.2 }, pass: 2 }),
+      judgeStep(run.id, { nodeId: "old", output: { choice: "a", costUsd: 5 }, carriedFromRunId: randomUUID() }),
+      judgeStep(run.id, { nodeId: "silent", output: { choice: "a", costUsd: null } }),
+      judgeStep(run.id, { nodeId: "cmd", nodeType: "host.exec", output: { costUsd: 9 } }),
+    ]);
+    expect((await h.service.getRun(ORG, run.id)).judgeCostUsd).toBeCloseTo(0.3, 9);
+  });
+
+  it("is withheld from a read-tier key with the step outputs", async () => {
+    const detail = { inputs: {}, steps: [], judgeCostUsd: 0.3 };
+    expect(runForReadKey(detail).judgeCostUsd).toBeNull();
   });
 });

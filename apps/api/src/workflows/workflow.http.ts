@@ -90,9 +90,9 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
   return new Elysia({ name: "pdmux.workflows.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
     .onBeforeHandle(refuseUnstorableInput)
-    .get("/workflows", async ({ request }) => {
+    .get("/workflows", async ({ request, query }) => {
       const session = await sessionFor(pdmux, request);
-      return { workflows: await service.list(resolveScopeId(session)) };
+      return { workflows: await service.list(resolveScopeId(session), query.period) };
     })
     .post("/workflows", async ({ request, body, set }) => {
       const session = await sessionFor(pdmux, request);

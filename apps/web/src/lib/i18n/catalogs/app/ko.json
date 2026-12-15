@@ -2911,6 +2911,7 @@
       "continuedFromGone": "더는 보관하지 않는 이전 실행의 {step} 단계부터 이어서 실행했습니다",
       "continuedBy": "{time} 실행에서 이어서 실행했습니다",
       "continuedByMore": "외 {count}개",
+      "judgeCost": "AI 판단 비용 {cost}",
       "carried": "가져옴",
       "carriedMark": "이어받은 실행에서 가져온 단계입니다. 다시 실행하지 않았습니다",
       "defaultBranch": "{branch} (기본 갈래)",
@@ -3255,7 +3256,12 @@
     },
     "outcomes": {
       "item": "{status} {count}",
-      "title": "최근 7일, 확인만 한 실행 제외"
+      "title": "끝난 실행",
+      "help": "고른 기간에 끝난 실행을 셉니다. 확인만 한 실행은 세지 않습니다.\n보통: 끝난 실행을 걸린 시간 순서로 세웠을 때 가운데 값입니다. 사람을 기다린 시간도 들어가고, 취소된 실행은 빠집니다.",
+      "periodLabel": "집계 기간",
+      "period": "{count}일",
+      "typical": "보통 {time}",
+      "noEnded": "끝난 실행 없음"
     },
     "checkRule": {
       "add": "규칙 추가",

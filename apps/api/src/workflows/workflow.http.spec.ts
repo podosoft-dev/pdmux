@@ -983,3 +983,19 @@ describe("[TC-PDFLOW-633] an answer by a member the approval names is audited as
     expect([stranger.status, await stranger.json()]).toEqual([400, { error: { code: "APPROVER_NOT_MEMBER" } }]);
   });
 });
+
+describe("[TC-PDFLOW-624] the workflow list takes a period over REST and MCP and refuses any other with a sentence", () => {
+  it("answers each period with its own days, the default 7, and 400 or an error with the sentence for the rest", async () => {
+    const f = await fixture();
+    const created = await f.handle("/workflows", JSON.stringify({ definition: { schema: WORKFLOW_SCHEMA, name: "Counted", inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {} }, { id: "pick", type: "session.pick", config: { want: "shell" } }], edges: [{ id: "e1", from: "start", to: "pick", when: "success" }] } }));
+    expect(created.status).toBe(201);
+    const days = async (query: string): Promise<number | undefined> => ((await (await f.get(`/workflows${query}`)).json()) as { workflows: Array<{ outcomes: { days: number } }> }).workflows[0]?.outcomes.days;
+    expect(await days("")).toBe(7);
+    expect(await days("?period=1")).toBe(1);
+    expect(await days("?period=30")).toBe(30);
+    const refused = await f.get("/workflows?period=14");
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(await mcpOf(f, "read").workflowsList(30))).toContain("\"days\":30");
+    await expect(mcpOf(f, "read").workflowsList(14)).rejects.toThrow("1, 7 or 30 days");
+  });
+});

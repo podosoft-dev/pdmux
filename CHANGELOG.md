@@ -7,6 +7,7 @@
 - New: home's claims section shows, apart from claims and quietly, when pdmux finds the same file
   changed and not committed in one repository on two hosts (address, hosts, shared branch, files);
   agents now send a repository's address without any credential.
+- New: the workflow list counts runs over 1, 7 or 30 days and shows their median duration; a run's detail sums what its judge steps cost.
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved
