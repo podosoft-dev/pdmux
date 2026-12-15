@@ -531,3 +531,70 @@ describe("[TC-PDFLOW-675] a wait the step cannot take up goes to a person after 
     expect((await h.run(runId)).status).toBe("succeeded");
   });
 });
+
+/** A prompt, a wait that hands the CLI's question to `reply`, its keys, and a wait with a `waiting` branch after them. */
+function answeringFlow(): Json {
+  const nodes = [
+    { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+    { id: "ask", type: "agent.prompt", config: { text: "Fix calc.sh and its test" } },
+    { id: "first", type: "agent.wait", config: {} },
+    { id: "reply", type: "agent.answer", config: { choice: 1 } },
+    { id: "next", type: "agent.wait", config: {} },
+    { id: "look", type: "delay", config: { ms: 1_000 } },
+  ];
+  const edges = [["start", "pick", "success"], ["pick", "ask", "success"], ["ask", "first", "success"], ["first", "reply", "waiting"], ["reply", "next", "success"], ["next", "look", "waiting"]];
+  return {
+    schema: WORKFLOW_SCHEMA,
+    name: "Answer",
+    inputs: [],
+    nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, ...nodes.map((node) => ({ position: at, ...node }))],
+    edges: edges.map(([from, to, when], index) => ({ id: `e${index}`, from, to, when })),
+  };
+}
+
+describe("[TC-PDFLOW-676] after an agent.answer, a dialog the CLI opens at once is taken up by the next wait, though `since` did not move", () => {
+  /** Up to the keys of `reply` sent for Edit calc.sh: the CLI has been `waiting` since `since`. */
+  async function answered(h: Harness): Promise<{ runId: string; since: number; keys: string }> {
+    const run = await h.service.runManual(ORG, (await h.service.create(ORG, OWNER, answeringFlow())).id, OWNER, {});
+    await h.drain();
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+    h.clock.now += 2_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
+    await h.heartbeat();
+    // The dialog opened 3 s before the beat that reports it: the keys go out seconds after `since`.
+    h.clock.now += 5_000;
+    const since = second(h) - 3;
+    h.session.activity = { state: "waiting", source: "hook", profile: "claude", since, ask: EDIT_CALC };
+    await h.heartbeat();
+    expect((await h.steps(run.id)).get("first")).toMatchObject({ status: "succeeded", branch: "waiting" });
+    const keys = h.dispatch.submits.find((sent) => sent.action === "keys");
+    expect(keys).toBeDefined();
+    return { runId: run.id, since, keys: keys?.id ?? "" };
+  }
+
+  it("settles on the curl dialog open 0.22 s after the keys, by its own id (case b of the real-CLI proof)", async () => {
+    const h = await harness();
+    const { runId, since, keys } = await answered(h);
+    h.clock.now += 220;
+    h.session.activity = { state: "waiting", source: "hook", profile: "claude", since, ask: CURL };
+    h.clock.now += 138;
+    await h.finish(keys, "done");
+    for (let beat = 0; beat < 3; beat++) {
+      h.clock.now += 5_000;
+      await h.heartbeat();
+    }
+    expect((await h.steps(runId)).get("next")).toMatchObject({ status: "succeeded", branch: "waiting" });
+  });
+
+  it("does not read the dialog the keys answered as a new one while it is still open", async () => {
+    const h = await harness();
+    const { runId, keys } = await answered(h);
+    h.clock.now += 358;
+    await h.finish(keys, "done");
+    for (let beat = 0; beat < 3; beat++) {
+      h.clock.now += 5_000;
+      await h.heartbeat();
+    }
+    expect((await h.steps(runId)).get("next")?.status).toBe("waiting");
+  });
+});

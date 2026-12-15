@@ -700,7 +700,10 @@ function tail(text: string): string {
 }
 
 /** The later of two requests a turn answers to. */
-function laterSend(a: { sentAt: number; doneAt: number } | null, b: { sentAt: number; doneAt: number } | null): { sentAt: number; doneAt: number } | null {
+/** A request the turn answers to; `askId`, the question an answer was pressed for (`agent.answer`, the desk). */
+type TurnSend = { sentAt: number; doneAt: number; askId?: string | undefined };
+
+function laterSend(a: TurnSend | null, b: TurnSend | null): TurnSend | null {
   if (!a) return b;
   if (!b) return a;
   return b.sentAt > a.sentAt ? b : a;
@@ -2541,7 +2544,8 @@ export class WorkflowEngine {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "keys");
-    const tooOld = agentTooOld(await this.deps.hosts.getView(run.organizationId, session.hostId), "keys", {});
+    const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+    const tooOld = agentTooOld(view, "keys", {});
     if (tooOld) return tooOld;
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
@@ -2555,7 +2559,12 @@ export class WorkflowEngine {
       submit,
       ...(typeof node.config.timeoutSec === "number" ? { timeoutMs: node.config.timeoutSec * 1000 } : {}),
     };
-    return this.send(run, step, session, "keys", request);
+    // ⚠ THE QUESTION OPEN WHEN THE KEYS WENT IN IS KEPT (`answeredAsk`). A CLI that opens its next
+    // dialog at once stays `waiting` and its `since` does not move, so an `agent.wait` after this
+    // step would read the new dialog as older than the keys; by its id it is another (`awaitTurn`).
+    const asked = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity?.ask?.id;
+    const sent = await this.send(run, step, session, "keys", request);
+    return sent.kind === "wait" && asked ? { ...sent, output: { ...(step.output ?? {}), answeredAsk: asked } } : sent;
   }
 
   private async sendToSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, action: DispatchAction, request: DispatchRequest): Promise<StepResult> {
@@ -2621,7 +2630,7 @@ export class WorkflowEngine {
           const mode = startedModeOutput(row.request?.permissionMode, row.activity);
           return done("succeeded", { output: { ...output, ...mode, ...accepted.output }, ...accepted.audits });
         }
-        if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt, sessionKey } });
+        if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt, sessionKey, ...(typeof step.output?.answeredAsk === "string" ? { answeredAsk: step.output.answeredAsk } : {}) } });
         return done("succeeded", { output: { textBytes: row.textBytes, sentAt, sessionKey } });
       }
       case "needs-attention": {
@@ -2746,7 +2755,7 @@ export class WorkflowEngine {
     node: WorkflowNode,
     step: WorkflowStep,
     session: HeldSession,
-    turn: { last: () => Promise<{ sentAt: number; doneAt: number } | null>; sawWork: boolean; deadline: Date; gate?: AskGate | undefined },
+    turn: { last: () => Promise<TurnSend | null>; sawWork: boolean; deadline: Date; gate?: AskGate | undefined },
   ): Promise<StepResult> {
     const deadline = turn.deadline;
     // Read before the view: a beat stored in between pairs this time with an older view.
@@ -2776,8 +2785,10 @@ export class WorkflowEngine {
     // that opens its next dialog right after an answer stays `waiting` (measured: the next one open
     // 0.22 s after the press, no busy seen between): by `since` it is older than the press. It is new
     // by its id: the press named the open occurrence, and a press is refused once another is open.
+    // An `agent.answer` step keeps the question open when it sent its keys the same way (`answeredAsk`).
     const desk = turn.gate?.since;
-    const another = (): boolean => desk?.askId !== undefined && last?.sentAt === desk.sentAt && activity?.ask?.id !== undefined && activity.ask.id !== desk.askId;
+    const pressed = desk?.askId !== undefined && last?.sentAt === desk.sentAt ? desk.askId : last?.askId;
+    const another = (): boolean => pressed !== undefined && activity?.ask?.id !== undefined && activity.ask.id !== pressed;
     const fresh = (): boolean => {
       if (!activity || !afterSend) return false;
       if (sentAt === null || sawWork || another()) return true;
@@ -2854,16 +2865,17 @@ export class WorkflowEngine {
    * two sessions on one host must not wait on one for a prompt it sent to the other. A
    * step recorded before steps named their session counts for its host, as it did then.
    */
-  private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<{ sentAt: number; doneAt: number } | null> {
+  private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<TurnSend | null> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer"]) } });
-    let latest: { sentAt: number; doneAt: number } | null = null;
+    let latest: TurnSend | null = null;
     for (const step of steps) {
       const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
       if (!node || step.hostId !== session.hostId) continue;
       const sessionKey = step.output?.sessionKey;
       if (typeof sessionKey === "string" && sessionKey !== session.sessionKey) continue;
       const at = typeof step.output?.sentAt === "string" ? Date.parse(step.output.sentAt) : Number.NaN;
-      if (Number.isFinite(at) && (latest === null || at > latest.sentAt)) latest = { sentAt: at, doneAt: Math.max(at, step.finishedAt?.getTime() ?? at) };
+      const answered = step.nodeType === "agent.answer" && typeof step.output?.answeredAsk === "string" ? { askId: step.output.answeredAsk } : {};
+      if (Number.isFinite(at) && (latest === null || at > latest.sentAt)) latest = { sentAt: at, doneAt: Math.max(at, step.finishedAt?.getTime() ?? at), ...answered };
     }
     return latest;
   }
