@@ -90,7 +90,7 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
         'hosts', (SELECT jsonb_agg(to_jsonb(h) - 'connectorCapabilities' - 'aiPrograms' - 'accountLabels' - 'hookState' ORDER BY h.id) FROM hosts h),
         'services', (SELECT jsonb_agg(to_jsonb(s) ORDER BY s.id) FROM host_services s),
         'tokens', (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM agent_tokens t),
-        'layouts', (SELECT jsonb_agg(to_jsonb(l) ORDER BY l.id) FROM user_layouts l),
+        'layouts', (SELECT jsonb_agg(to_jsonb(l) - 'revision' ORDER BY l.id) FROM user_layouts l),
         'settings', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.key) FROM app_setting a WHERE NOT (a.key = ANY($1::text[]))),
         'accounts', (SELECT jsonb_agg(to_jsonb(a) ORDER BY a.id) FROM account a),
         'users', (SELECT jsonb_agg(to_jsonb(u) ORDER BY u.id) FROM "user" u)
@@ -168,6 +168,10 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
       // "absent". The column is left out of the snapshot above, so it is pinned here, for
       // every row the upgrade carried over.
       expect(host.hookState).toBeNull();
+      // A layout carried over starts its write counter at 0. The column is left out of the
+      // snapshot above (it is the only one a later migration added to user_layouts), so it is
+      // pinned here, for every row the upgrade carried over.
+      expect(await source.query(`SELECT DISTINCT revision FROM user_layouts`)).toEqual([{ revision: 0 }]);
       expect(await count(`SELECT count(*) FROM hosts WHERE "hookState" IS NOT NULL`)).toBe(0);
       // Transfer counters must retain values beyond PostgreSQL's 32-bit integer range.
       const transfer = await runtime.getRepository(FileTransfer).save({

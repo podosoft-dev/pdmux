@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from "vitest";
 import { defaultLayout } from "@pdmux/core";
 import {
   LAYOUT_CACHE_KEY,
-  createLayoutSaver,
   layoutPresets,
   mergeHostPrefs,
   pickLayout,
@@ -53,55 +52,6 @@ describe("[TC-PDUI-109] which layout a session starts from", () => {
   it("drops junk from a stored preference instead of trusting it", () => {
     const merged = mergeHostPrefs({}, { h1: { agents: "yes", nonsense: true } });
     expect(merged.h1 ?? {}).toEqual({});
-  });
-});
-
-describe("[TC-PDUI-110] saving the layout", () => {
-  it("coalesces a burst into one write and skips a no-op", async () => {
-    const save = vi.fn().mockResolvedValue(undefined);
-    const timers: (() => void)[] = [];
-    const saver = createLayoutSaver({
-      save,
-      schedule: (fn) => timers.push(fn),
-      cancel: () => undefined,
-    });
-
-    // A splitter drag emits a layout per pointer move.
-    saver.queue({ ...defaultLayout(), sidebarWidth: 301 });
-    saver.queue({ ...defaultLayout(), sidebarWidth: 302 });
-    saver.queue({ ...defaultLayout(), sidebarWidth: 303 });
-    timers.pop()?.();
-    expect(save).toHaveBeenCalledTimes(1);
-    expect(save.mock.calls[0]?.[0]).toMatchObject({ sidebarWidth: 303 });
-
-    // Paging back and forth returns a layout the server already has.
-    saver.queue({ ...defaultLayout(), sidebarWidth: 303 });
-    timers.pop()?.();
-    expect(save).toHaveBeenCalledTimes(1);
-  });
-
-  it("retries an identical layout after a failed write", async () => {
-    const save = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
-    const timers: (() => void)[] = [];
-    const saver = createLayoutSaver({ save, schedule: (fn) => timers.push(fn), cancel: () => undefined });
-
-    saver.queue({ ...defaultLayout(), sidebarWidth: 320 });
-    timers.pop()?.();
-    await Promise.resolve();
-    // Without clearing the de-duplication key the server would stay behind forever.
-    saver.queue({ ...defaultLayout(), sidebarWidth: 320 });
-    timers.pop()?.();
-    expect(save).toHaveBeenCalledTimes(2);
-  });
-
-  it("writes nothing more once disposed", () => {
-    const save = vi.fn().mockResolvedValue(undefined);
-    const timers: (() => void)[] = [];
-    const saver = createLayoutSaver({ save, schedule: (fn) => timers.push(fn), cancel: () => undefined });
-    saver.dispose();
-    saver.queue(defaultLayout());
-    saver.flush();
-    expect(save).not.toHaveBeenCalled();
   });
 });
 

@@ -36,7 +36,7 @@ import { ApiError } from "@podosoft/podokit-api-client";
 import { hostsApi, prefsApi } from "./api";
 import { LayoutRetry, adoptedLayout, namesUnknownHost } from "./layout-adopt";
 import { type RevisionSaver, createRevisionSaver } from "./layout-revision";
-import { forgetUnsavedLayout, keepUnsavedLayout, takeUnsavedLayout } from "./layout-unsaved";
+import { type UnsavedStorage, forgetUnsavedLayout, keepUnsavedLayout, markUnsavedRefused, settleUnsaved, takeUnsavedLayouts } from "./layout-unsaved";
 
 /** The regions a narrow screen switches between. `page` is whatever a non-dashboard
  *  route rendered, so `/hosts` and `/account` need no tab of their own. */
@@ -77,6 +77,8 @@ export interface ShellSeed {
   userId?: string;
   /** The layout this device chose; null or a deleted one opens the default. */
   activeLayout?: string | null;
+  /** Where an edit a closed page could not be sure was saved is kept: the browser's localStorage; a test passes its own. */
+  storage?: UnsavedStorage;
   fleet: FleetSettingsView;
   /**
    * Relay notices are user-facing text, so they come from the app's i18n. A function, so a
@@ -209,6 +211,8 @@ export class ShellState {
   private layoutEpoch = 0;
 
   private readonly saver: RevisionSaver;
+  /** `layout-unsaved.ts`: null outside a browser. */
+  private readonly storage: UnsavedStorage;
   /** The host card settings of the last prefs read, for a layout a refused save answered with. */
   private hostPrefs: Record<string, Record<string, unknown>> | undefined;
 
@@ -230,7 +234,8 @@ export class ShellState {
     this.userId = seed.userId ?? "";
     this.presets = layoutPresets(seed.prefs);
     this.hostPrefs = seed.prefs?.hostPrefs;
-    const storage = browser ? window.localStorage : null;
+    const storage = seed.storage !== undefined ? seed.storage : browser ? window.localStorage : null;
+    this.storage = storage;
     this.saver = createRevisionSaver({
       onError: (cause: unknown) => {
         // Deleted on another screen before this save landed: the API refuses to create it again.
@@ -245,7 +250,9 @@ export class ShellState {
       },
       remote: (payload: unknown) => this.remoteLayout(payload),
       reread: () => void this.rereadLayouts(null),
-      onSaved: () => forgetUnsavedLayout(storage),
+      onSaved: (name: string) => forgetUnsavedLayout(storage, this.userId, name, this.writer),
+      keep: (record) => keepUnsavedLayout(storage, { ...record, userId: this.userId, page: this.writer, at: Date.now() }),
+      refused: (record) => markUnsavedRefused(storage, this.userId, this.writer, record),
       save: async (name: string, next: TerminalLayout, baseRevision: number | null) => {
         writeCachedLayout(storage, next);
         // Read at write time: a switch flushes first, so a pending edit lands in the layout it was made in.
@@ -253,12 +260,9 @@ export class ShellState {
       },
     });
     this.saver.synced(initial.layout, initial.revision);
-    // An edit the page had not saved when it closed (a reload within the debounce): put it on top of what the server has now.
-    const unsaved = browser && seed.prefsOk !== false ? takeUnsavedLayout(storage, this.userId, this.activeName) : null;
-    if (unsaved) {
-      this.layout = rebaseLayout(unsaved.base, unsaved.edit, this.layout);
-      this.saver.queue(this.layout);
-    }
+    // An edit a closed page could not be sure was saved (a reload within the debounce): done if it
+    // landed, else put on top of what the server has now.
+    if (seed.prefsOk !== false) this.takeKept(initial.revision);
     if (browser && initial.fresh) this.saver.queue(initial.layout);
   }
 
@@ -405,8 +409,9 @@ export class ShellState {
    *
    * The ARRANGEMENT of the layout on screen is taken from the server and this screen's VIEW
    * STATE is kept (`mergeRemoteLayout`). Nothing is saved back: the server already has it.
-   * An edit this screen has not saved yet wins instead, by being saved after (last writer
-   * wins), and this page's own notices are ignored because they are already on screen.
+   * An edit this screen has not saved yet is put on top of the newer layout and saved on its
+   * revision (`rebaseLayout`, `layout-revision.ts`), so a pane the other screen added stays; this
+   * page's own notices are ignored because they are already on screen.
    */
   private readonly layoutChanged = (notice: LayoutNotice | null): void => {
     if (notice?.writer && notice.writer === this.writer) return;
@@ -492,6 +497,21 @@ export class ShellState {
     rememberActiveLayout(this.userId, name);
     const entry = prefs.layouts.find((candidate) => candidate.name === name);
     this.adopt(entry?.payload ?? null, prefs, entry?.revision ?? null);
+    if (entry) this.takeKept(entry.revision ?? null);
+  }
+
+  /**
+   * This person's kept edits of the layout on screen (`layout-unsaved.ts`): one whose save landed
+   * is done; one that did not goes on top of the layout just taken in and is saved.
+   */
+  private takeKept(revision: number | null): void {
+    let changed = false;
+    for (const record of takeUnsavedLayouts(this.storage, this.userId, this.activeName)) {
+      if (settleUnsaved(record, this.layout, revision) === "landed") continue;
+      this.layout = rebaseLayout(record.base, record.edit, this.layout);
+      changed = true;
+    }
+    if (changed) this.saver.queue(this.layout);
   }
 
   /** Show another saved layout. The edit pending on the one on screen is saved into it first. */
@@ -566,15 +586,16 @@ export class ShellState {
   }
 
   /**
-   * The page is closing (or going into the back-forward cache) with an edit not saved yet: keep
-   * it with the layout it was made on, so the next load puts it on top of what the server has
-   * then, and try to save it now. A save that is stored forgets it (`onSaved`).
+   * The page is closing (or going into the back-forward cache) with an edit not saved yet: save
+   * it now, and keep it with the layout and revision it was made on and whether that save left,
+   * so the next load can tell a save that landed from one that did not (`settleUnsaved`). A save
+   * that is stored forgets it (`onSaved`).
    */
   private readonly leave = (): void => {
-    if (!browser || !this.saver.pending()) return;
+    if (!this.storage || !this.saver.pending()) return;
     const base = this.saver.base();
-    if (base) keepUnsavedLayout(window.localStorage, { userId: this.userId, name: this.activeName, base: base.layout, edit: this.layout, at: Date.now() });
-    this.saver.flush();
+    const sent = this.saver.flush();
+    if (base) keepUnsavedLayout(this.storage, { userId: this.userId, name: this.activeName, page: this.writer, base: base.layout, revision: base.revision, edit: this.layout, sent, at: Date.now() });
   };
 
   /** Called when the shell itself unmounts — leaving the group, not changing page. */

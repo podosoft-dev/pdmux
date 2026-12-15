@@ -86,6 +86,26 @@ interface FindArgs {
   select?: unknown;
 }
 
+/**
+ * TypeORM's `{ column: () => '"column" + 1' }`: the database computes the value from the row as it
+ * is when the statement runs. Only that counting form is understood; any other expression throws,
+ * so a test never passes on an expression the fake silently ignored.
+ */
+function applyExpressions(row: Row, patch: Row): Row {
+  const out: Row = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (typeof value !== "function") {
+      out[key] = value;
+      continue;
+    }
+    const sql = String((value as () => unknown)());
+    const found = /^"(\w+)" \+ (\d+)$/.exec(sql);
+    if (!found || found[1] !== key) throw new Error(`FakeRepository.update cannot run ${sql}`);
+    out[key] = Number(row[key] ?? 0) + Number(found[2]);
+  }
+  return out;
+}
+
 function isNullish(value: unknown): boolean {
   return value === null || value === undefined;
 }
@@ -137,7 +157,7 @@ export class FakeRepository<T extends object> {
 
   async update(criteria: Record<string, unknown>, patch: Partial<T>): Promise<{ affected: number }> {
     const targets = this.rows.filter((row) => matches(row, criteria));
-    for (const row of targets) Object.assign(row, patch);
+    for (const row of targets) Object.assign(row, applyExpressions(row, patch as Row));
     return { affected: targets.length };
   }
 

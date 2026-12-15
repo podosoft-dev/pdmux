@@ -18,7 +18,7 @@ const ORG_B = "org-b";
 const ALICE = "user-alice";
 const BOB = "user-bob";
 
-function build(): { prefs: PrefsService; hosts: HostsService; changes: LayoutChange[] } {
+function build(): { prefs: PrefsService; hosts: HostsService; changes: LayoutChange[]; layouts: FakeRepository<UserLayout> } {
   const hostRepo = new FakeRepository<Host>({ tags: [], capabilities: [], sortOrder: 0, enabled: true });
   const settings = new FleetSettingsService(new FakeRepository<FleetSetting>().asRepository());
   const gitRootRepo = new FakeRepository<HostGitRoot>();
@@ -30,11 +30,12 @@ function build(): { prefs: PrefsService; hosts: HostsService; changes: LayoutCha
     fakeAgentReleases(),
     fakeDataSource(),
   );
-  const layouts = new FakeRepository<UserLayout>({ isDefault: false, updatedAt: new Date() });
+  // Each row is made at its own moment, as the database's `createdAt` default makes it.
+  const layouts = new FakeRepository<UserLayout>({ isDefault: false, updatedAt: new Date(), get createdAt() { return new Date(); } } as Partial<UserLayout>);
   const hostPrefs = new FakeRepository<UserHostPref>({ updatedAt: new Date() });
   const changes: LayoutChange[] = [];
   const events = { publishLayoutChanged: (change: LayoutChange): void => { changes.push(change); } };
-  return { prefs: new PrefsService(layouts.asRepository(), hostPrefs.asRepository(), hosts, events), hosts, changes };
+  return { prefs: new PrefsService(layouts.asRepository(), hostPrefs.asRepository(), hosts, events), hosts, changes, layouts };
 }
 
 describe("PrefsService", () => {
@@ -168,38 +169,82 @@ describe("PrefsService", () => {
   it("[TC-PDWEB-388] a save made on an older revision is refused with the layout to save on top of", async () => {
     const { prefs } = build();
     const first = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1"] }, undefined);
-    expect(first.revision).toBe(0);
-    // Screen B adds a pane on revision 0; screen A's late save of what it read is refused.
-    const b = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1", "s2"] }, undefined, "screen-b", 0);
-    expect(b.revision).toBe(1);
-    const refused = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1"], focusId: "s1" }, undefined, "screen-a", 0).catch((error: unknown) => error);
+    const r0 = first.revision;
+    // Screen B adds a pane on the first revision; screen A's late save of what it read is refused.
+    const b = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1", "s2"] }, undefined, "screen-b", r0);
+    expect(b.revision).toBe(r0 + 1);
+    const refused = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1"], focusId: "s1" }, undefined, "screen-a", r0).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(AppException);
     expect((refused as AppException).code).toBe("LAYOUT_REVISION_CHANGED");
     expect((refused as AppException).statusCode).toBe(409);
     const details = (refused as AppException).details as { revision: number; layout: { payload: { slots: string[] }; revision: number } };
-    expect(details.revision).toBe(1);
+    expect(details.revision).toBe(r0 + 1);
     expect(details.layout.payload.slots).toEqual(["s1", "s2"]);
     expect((await prefs.read(ALICE)).layouts[0]?.payload.slots).toEqual(["s1", "s2"]);
     // On top of revision 1 it is stored, and a save without a revision stores as before (and moves the revision).
-    expect((await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1", "s2"], focusId: "s1" }, undefined, "screen-a", 1)).revision).toBe(2);
-    expect((await prefs.saveScreenLayout(ALICE, "default", { slots: ["old"] }, undefined)).revision).toBe(3);
+    expect((await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1", "s2"], focusId: "s1" }, undefined, "screen-a", r0 + 1)).revision).toBe(r0 + 2);
+    expect((await prefs.saveScreenLayout(ALICE, "default", { slots: ["old"] }, undefined)).revision).toBe(r0 + 3);
     const named = await prefs.createLayout(ALICE, "Desk", { slots: [] });
     expect((await prefs.renameLayout(ALICE, named.name, "Desk 2")).revision).toBe(named.revision + 1);
   });
 
   it("[TC-PDWEB-389] two saves made on one revision at the same moment: exactly one is stored", async () => {
     const { prefs } = build();
-    await prefs.saveScreenLayout(ALICE, "default", { slots: [] }, undefined);
+    const r0 = (await prefs.saveScreenLayout(ALICE, "default", { slots: [] }, undefined)).revision;
     const outcomes = await Promise.allSettled([
-      prefs.saveScreenLayout(ALICE, "default", { slots: ["a"] }, undefined, "screen-a", 0),
-      prefs.saveScreenLayout(ALICE, "default", { slots: ["b"] }, undefined, "screen-b", 0),
+      prefs.saveScreenLayout(ALICE, "default", { slots: ["a"] }, undefined, "screen-a", r0),
+      prefs.saveScreenLayout(ALICE, "default", { slots: ["b"] }, undefined, "screen-b", r0),
     ]);
     const stored = outcomes.filter((outcome) => outcome.status === "fulfilled");
     const refused = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason as AppException] : []));
     expect(stored).toHaveLength(1);
     expect(refused.map((error) => error.code)).toEqual(["LAYOUT_REVISION_CHANGED"]);
     const row = (await prefs.read(ALICE)).layouts[0]!;
-    expect(row.revision).toBe(1);
+    expect(row.revision).toBe(r0 + 1);
     expect((refused[0]!.details as { layout: { payload: unknown } }).layout.payload).toEqual(row.payload);
+  });
+
+  it("[TC-PDWEB-402] every write moves the revision, also two at once without one, and a layout made again never reuses a number", async () => {
+    const { layouts, hosts } = build();
+    // A database read hands out a copy of the row, not the stored object: a count made from what
+    // was read is lost when another write read the same row (the fake would otherwise share it).
+    const repo = layouts.asRepository();
+    const copying = new Proxy(repo, {
+      get: (target, key) =>
+        key === "findOne"
+          ? async (...args: Parameters<typeof repo.findOne>) => {
+            const row = await target.findOne(...args);
+            return row ? { ...row } : row;
+          }
+          : Reflect.get(target, key),
+    });
+    const prefs = new PrefsService(copying, new FakeRepository<UserHostPref>({ updatedAt: new Date() }).asRepository(), hosts, { publishLayoutChanged: () => undefined });
+    const r0 = (await prefs.saveScreenLayout(ALICE, "default", { slots: [] }, undefined)).revision;
+    // An older page, a key and the desktop sync store without a revision: two at the same moment are two writes.
+    await Promise.all([
+      prefs.saveScreenLayout(ALICE, "default", { slots: ["old-page"] }, undefined),
+      prefs.putLayout(ALICE, "default", { slots: ["desktop"] }, undefined),
+    ]);
+    const r2 = (await prefs.read(ALICE)).layouts[0]!.revision;
+    expect(r2).toBe(r0 + 2);
+    // So a screen holding the number after the first of them cannot save over the second.
+    const late = await prefs.saveScreenLayout(ALICE, "default", { slots: ["screen"] }, undefined, "screen-a", r0 + 1).catch((error: unknown) => error);
+    expect((late as AppException).code).toBe("LAYOUT_REVISION_CHANGED");
+    // A rename and a default taken by another layout are writes too.
+    const desk = await prefs.createLayout(ALICE, "Desk", { slots: [] });
+    expect((await prefs.renameLayout(ALICE, desk.name, "Desk 2")).revision).toBe(desk.revision + 1);
+    await prefs.putLayout(ALICE, desk.name, { slots: [] }, true);
+    expect((await prefs.read(ALICE)).layouts.find((entry) => entry.name === "default")!.revision).toBe(r2 + 1);
+    // Deleted and made again (the desktop sync replays both): the new row's numbers are above every old one.
+    const held = (await prefs.read(ALICE)).layouts.find((entry) => entry.name === desk.name)!.revision;
+    await prefs.deleteLayout(ALICE, desk.name);
+    await Bun.sleep(2);
+    const again = await prefs.putLayout(ALICE, desk.name, { slots: ["new"] }, false);
+    expect(again.revision).toBeGreaterThan(held);
+    for (let i = 0; i < 4; i += 1) await prefs.putLayout(ALICE, desk.name, { slots: ["new", String(i)] }, false);
+    const reused = await prefs.saveScreenLayout(ALICE, desk.name, { slots: ["stale"] }, undefined, "screen-a", held).catch((error: unknown) => error);
+    expect((reused as AppException).code).toBe("LAYOUT_REVISION_CHANGED");
+    expect((await prefs.read(ALICE)).layouts.find((entry) => entry.name === desk.name)!.payload.slots).toEqual(["new", "3"]);
+    expect(layouts.rows.find((row) => row.name === desk.name)!.revision).toBe(4);
   });
 });

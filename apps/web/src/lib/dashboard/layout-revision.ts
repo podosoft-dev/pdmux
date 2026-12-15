@@ -32,8 +32,18 @@ export interface RevisionSaverOptions {
   onError?: (cause: unknown) => void;
   /** Called after a save made while a change notice came in: the layout is read again. */
   reread?: () => void;
-  /** A save was stored: what a closed page left unsaved is no longer needed. */
-  onSaved?: () => void;
+  /** A save of layout `name` was stored: what a closed page left unsaved is no longer needed. */
+  onSaved?: (name: string) => void;
+  /**
+   * A save that left before the screen moved to another layout was refused again or failed: the
+   * edit is kept for the next load of that layout (`layout-unsaved.ts`) instead of being dropped.
+   */
+  keep?: (record: { name: string; base: TerminalLayout; revision: number | null; edit: TerminalLayout; sent: boolean; refused?: boolean }) => void;
+  /**
+   * A save of layout `name` was refused while this page runs: a record this page kept at close
+   * says so from now on (`markUnsavedRefused`), so the next load puts the edit on top whatever the count.
+   */
+  refused?: (record: { name: string; base: TerminalLayout; revision: number | null; edit: TerminalLayout }) => void;
   delayMs?: number;
   schedule?: (fn: () => void, ms: number) => unknown;
   cancel?: (handle: unknown) => void;
@@ -47,8 +57,8 @@ export interface LayoutBase {
 export interface RevisionSaver {
   /** An edit: saved after the debounce. */
   queue(layout: TerminalLayout): void;
-  /** Save any unsaved edit now. */
-  flush(): void;
+  /** Save any unsaved edit now; true when a save of what the screen shows left (or is on its way). */
+  flush(): boolean;
   /** Whether this screen has an edit the server does not have yet. */
   pending(): boolean;
   /** The layout and revision this screen last read or wrote. */
@@ -90,6 +100,8 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
   let stalled = false;
   /** Bumped by `reset`: a save that left before a switch does not show its answer on the next layout. */
   let epoch = 0;
+  /** The layout of the save on its way (`flush` tells whether that is what the screen shows). */
+  let lastSent: TerminalLayout | null = null;
 
   const stopTimer = (): void => {
     if (handle !== null) cancel(handle);
@@ -112,12 +124,13 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
     const sentOn = base;
     const sentEpoch = epoch;
     inflight = true;
+    lastSent = layout;
     void options.save(name, layout, sentOn?.revision ?? null).then(
       (stored) => {
+        options.onSaved?.(name);
         if (sentEpoch !== epoch) return;
         tries = 0;
         base = { layout, revision: typeof stored?.revision === "number" ? stored.revision : null };
-        options.onSaved?.();
         // Changed while the save was on its way: that change is the next save.
         if (options.current() !== layout) dirty = true;
         else dirty = false;
@@ -125,18 +138,30 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
       (cause: unknown) => {
         const refused = refusal(cause);
         if (!refused) {
+          // Gone from the server (deleted on another screen): nothing to keep it for.
+          const gone = cause instanceof ApiError && cause.code === "LAYOUT_NOT_FOUND";
+          if (sentEpoch !== epoch && sentOn && !gone) options.keep?.({ name, base: sentOn.layout, revision: sentOn.revision, edit: layout, sent: true });
           stalled = true;
           if (sentEpoch === epoch) options.onError?.(cause);
           return;
         }
         const theirs = options.remote(refused.payload);
         if (sentEpoch !== epoch) {
-          // The screen moved to another layout meanwhile: put the edit on top once, without showing it.
-          if (sentOn) void options.save(name, rebaseLayout(sentOn.layout, layout, theirs), refused.revision).catch(() => undefined);
+          // The screen moved to another layout meanwhile: put the edit on top once, without showing it,
+          // and keep it for that layout's next load when that is refused or fails too.
+          const merged = rebaseLayout(sentOn?.layout ?? theirs, layout, theirs);
+          // Kept as refused before the retry leaves: refused is known now, and a page closed before
+          // the retry's answer still has the edit on its next load. A retry that lands forgets it.
+          options.keep?.({ name, base: theirs, revision: refused.revision, edit: merged, sent: false, refused: true });
+          void options.save(name, merged, refused.revision).then(
+            () => options.onSaved?.(name),
+            () => undefined,
+          );
           return;
         }
         tries += 1;
         const merged = rebaseLayout(sentOn?.layout ?? theirs, options.current(), theirs);
+        options.refused?.({ name, base: theirs, revision: refused.revision, edit: merged });
         base = { layout: theirs, revision: refused.revision };
         options.show(merged);
         dirty = true;
@@ -163,10 +188,11 @@ export function createRevisionSaver(options: RevisionSaverOptions): RevisionSave
       stopTimer();
       handle = schedule(write, delay);
     },
-    flush(): void {
+    flush(): boolean {
       stopTimer();
       stalled = false;
       write();
+      return inflight && lastSent === options.current();
     },
     pending(): boolean {
       return dirty || inflight;

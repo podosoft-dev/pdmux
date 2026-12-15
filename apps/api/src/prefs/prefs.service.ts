@@ -76,20 +76,38 @@ export function layoutRevision(payload: Record<string, unknown>, fallback: Date)
   return typeof revision === "number" && Number.isFinite(revision) ? revision : fallback.getTime();
 }
 
+/**
+ * The revision a screen holds: the row's creation time in milliseconds times `LIFE_SPAN`, plus its
+ * write counter (`user_layouts.revision`, counted up in SQL by every write).
+ *
+ * ⚠ NOT THE BARE COUNTER. A layout deleted and made again under the same name (the desktop sync
+ * replays deletions and creations, the built-in row is made again by the next save) is a new row
+ * whose counter starts at 0 again: a screen still holding a number of the earlier row saved its
+ * whole edit over the new one. With the creation time in front, the new row's numbers are above
+ * every number the earlier one handed out (that would take `LIFE_SPAN` writes in one millisecond),
+ * and the result stays a safe integer for centuries.
+ */
+const LIFE_SPAN = 1000;
+const lifeStart = (row: UserLayout): number => (row.createdAt instanceof Date ? row.createdAt.getTime() : 0) * LIFE_SPAN;
+export const layoutRevisionOf = (row: UserLayout): number => lifeStart(row) + (row.revision ?? 0);
+
 function toLayoutView(row: UserLayout): LayoutView {
   return {
     name: row.name,
     isDefault: row.isDefault,
     payload: row.payload,
     updatedAt: row.updatedAt.toISOString(),
-    revision: row.revision ?? 0,
+    revision: layoutRevisionOf(row),
   };
 }
+
+/** One more write, counted by the database: two writes at the same moment never share a number. */
+const COUNT_WRITE = { revision: () => '"revision" + 1' } as unknown as Partial<UserLayout>;
 
 /** A save made on a revision the row has left: the screen reads `details.layout` and saves its edit on top. */
 function revisionChanged(row: UserLayout): AppException {
   return new AppException("LAYOUT_REVISION_CHANGED", "This layout was saved on another screen since it was read; save again on top of it", 409, {
-    revision: row.revision ?? 0,
+    revision: layoutRevisionOf(row),
     layout: toLayoutView(row),
   });
 }
@@ -149,17 +167,14 @@ export class PrefsService {
     const kept = existing?.payload[LAYOUT_LABEL_KEY];
     const nextPayload = typeof kept === "string" && !(LAYOUT_LABEL_KEY in payload) ? { ...payload, [LAYOUT_LABEL_KEY]: kept } : payload;
     const nextDefault = isDefault ?? existing?.isDefault ?? name === DEFAULT_LAYOUT_NAME;
-    const saved = existing && baseRevision !== undefined
-      ? await this.replaceAt(existing, baseRevision, nextPayload, nextDefault)
-      : await this.layouts.save(Object.assign(existing ?? this.layouts.create({ userId, name }), {
-        payload: nextPayload,
-        isDefault: nextDefault,
-        revision: existing ? existing.revision + 1 : 0,
-      }));
+    let saved: UserLayout;
+    if (existing && baseRevision !== undefined) saved = await this.replaceAt(existing, baseRevision, nextPayload, nextDefault);
+    else if (existing) saved = await this.writeRow(existing.id, { payload: nextPayload, isDefault: nextDefault });
+    else saved = await this.layouts.save(this.layouts.create({ userId, name, payload: nextPayload, isDefault: nextDefault, revision: 0 }));
     // Demote the others only after the write succeeds, so a failure cannot leave a
-    // user with no default at all.
+    // user with no default at all. A demoted row is written too, so its revision moves.
     if (saved.isDefault && (isDefault === true || !existing)) {
-      await this.layouts.update({ userId, id: Not(saved.id) }, { isDefault: false });
+      await this.layouts.update({ userId, id: Not(saved.id), isDefault: true }, { isDefault: false, ...COUNT_WRITE } as Parameters<Repository<UserLayout>["update"]>[1]);
     }
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
@@ -180,11 +195,22 @@ export class PrefsService {
     payload: Record<string, unknown>,
     isDefault: boolean,
   ): Promise<UserLayout> {
-    const patch: Partial<UserLayout> = { payload, isDefault, revision: baseRevision + 1 };
-    const moved = await this.layouts.update({ id: existing.id, revision: baseRevision }, patch as Parameters<Repository<UserLayout>["update"]>[1]);
+    // A number from another life of this layout (deleted and made again) is no count of this row.
+    const count = baseRevision - lifeStart(existing);
+    const moved = Number.isSafeInteger(count) && count >= 0
+      ? await this.layouts.update({ id: existing.id, revision: count }, { payload, isDefault, ...COUNT_WRITE } as Parameters<Repository<UserLayout>["update"]>[1])
+      : { affected: 0 };
     const now = await this.layouts.findOne({ where: { id: existing.id } });
     if (!now) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     if (!moved.affected) throw revisionChanged(now);
+    return now;
+  }
+
+  /** Write a row without a compare (desktop sync, an older page, a key, a rename): the revision still moves, in SQL. */
+  private async writeRow(id: string, patch: Partial<UserLayout>): Promise<UserLayout> {
+    await this.layouts.update({ id }, { ...patch, ...COUNT_WRITE } as Parameters<Repository<UserLayout>["update"]>[1]);
+    const now = await this.layouts.findOne({ where: { id } });
+    if (!now) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     return now;
   }
 
@@ -250,9 +276,7 @@ export class PrefsService {
     assertStorable({ label });
     const clean = cleanLayoutLabel(label);
     await this.assertLabelFree(userId, clean, row.id);
-    row.payload = { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
-    row.revision = (row.revision ?? 0) + 1;
-    const saved = await this.layouts.save(row);
+    const saved = await this.writeRow(row.id, { payload: { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() } });
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
   }

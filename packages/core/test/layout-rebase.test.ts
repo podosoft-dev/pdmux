@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { rebaseLayout } from '../src/layout-rebase.js';
 import { mergeRemoteLayout, sameArrangement } from '../src/layout-sync.js';
 import {
+	adoptNativeSession,
 	assignSlot,
 	clearSlot,
 	defaultLayout,
 	firstEmptyIndex,
+	normalizeLayout,
 	removeSlot,
+	renameSlotSessions,
 	setSlotPresentation,
 	swapSlots,
 	type GridCell,
@@ -179,4 +182,187 @@ describe('[TC-PDTERM-216] rebaseLayout: random edits on two and three screens lo
 			expect(shown.map(target).sort(), context).toEqual(expected(start, [a!, b!, c!]));
 		}
 	});
+});
+
+const shellAt = (layout: TerminalLayout, hostId = 'h1'): TerminalLayout => assignSlot(layout, firstEmptyIndex(layout), { hostId, kind: 'shell', session: null });
+const live = (layout: TerminalLayout): TerminalSlot[] => layout.slots.filter((slot): slot is TerminalSlot => Boolean(slot));
+
+describe('[TC-PDTERM-217] rebaseLayout: panes with no identity of their own opened on two screens at once', () => {
+	it('keeps both shells when two screens open a new shell at the same moment', () => {
+		const base = layoutOf([pane('s1')]);
+		const a = shellAt(base);
+		const b = shellAt(base);
+		// Both got `s2` from nextSlotId and the same target: only the birth tells them apart.
+		expect(live(a)[1]!.id).toBe(live(b)[1]!.id);
+		const merged = rebaseLayout(base, b, a);
+		expect(live(merged)).toHaveLength(3);
+		expect(new Set(live(merged).map((slot) => slot.id)).size).toBe(3);
+		// The other screen then takes the result in: still three, its own shell untouched.
+		expect(rebaseLayout(base, a, merged).slots.filter(Boolean)).toHaveLength(3);
+	});
+
+	it('keeps both when two screens start a new session under the same suggested name', () => {
+		const base = layoutOf([pane('s1')]);
+		const target = { hostId: 'h1', kind: 'new' as const, session: 'w2', backend: 'native' as const };
+		const a = assignSlot(base, 1, target);
+		const b = assignSlot(base, 1, target);
+		expect(live(rebaseLayout(base, b, a))).toHaveLength(3);
+	});
+
+	it('still shows a pane on an existing session once when both opened it', () => {
+		const base = layoutOf([pane('s1')]);
+		const target = { hostId: 'h1', kind: 'attach' as const, session: 'main' };
+		const a = assignSlot(base, 1, target);
+		const b = assignSlot(base, 1, target);
+		expect(live(rebaseLayout(base, b, a))).toHaveLength(2);
+	});
+
+	it('mints a birth only for a pane with no identity of its own, and a stored layout keeps it', () => {
+		const base = layoutOf([]);
+		expect(live(shellAt(base))[0]!.born).toMatch(/^[0-9a-f]{16}$/);
+		expect(live(assignSlot(base, 0, { hostId: 'h1', kind: 'attach', session: 'main' }))[0]!.born).toBeUndefined();
+		const stored = JSON.parse(JSON.stringify(shellAt(base))) as TerminalLayout;
+		expect(normalizeLayout(stored, [], { fleetKnown: false }).slots[0]).toEqual(stored.slots[0]);
+	});
+});
+
+describe('[TC-PDTERM-218] rebaseLayout: a pane both screens got from one saved layout stays one', () => {
+	it('shows one shell when the save of it landed before this screen read the layout again', () => {
+		const base = layoutOf([pane('s1')]);
+		const ours = shellAt(base);
+		// The save reached the server, its answer did not reach this screen: the server's layout is ours.
+		const theirs = JSON.parse(JSON.stringify(ours)) as TerminalLayout;
+		const merged = rebaseLayout(base, ours, theirs);
+		expect(live(merged)).toHaveLength(2);
+		expect(live(merged).map((slot) => slot.id)).toEqual(['s1', 's2']);
+	});
+
+	it('keeps a shell from the saved layout as one pane when another screen opened a second one', () => {
+		const saved = shellAt(layoutOf([pane('s1')]));
+		const ours = { ...saved, focusId: 's2' };
+		const theirs = shellAt(saved);
+		expect(live(rebaseLayout(saved, ours, theirs)).map((slot) => slot.id)).toEqual(['s1', 's2', 's3']);
+	});
+});
+
+describe('[TC-PDTERM-215] rebaseLayout: a change made on one screen alone survives, field by field', () => {
+	const tag = { name: 'ops', color: '#e11d48', textColor: '#fde047' };
+	const native: TerminalSlot = { id: 's1', hostId: 'h1', kind: 'attach', session: 'work', backend: 'native', sessionId: 'u1', intent: 'attach', label: 'api', tags: [tag] };
+	const tmux: TerminalSlot = { id: 's2', hostId: 'h1', kind: 'attach', session: 'legacy', backend: 'tmux', tmuxId: '$1', label: 'old' };
+	const making: TerminalSlot = { id: 's3', hostId: 'h1', kind: 'new', session: 'fresh', backend: 'native', born: '0123456789abcdef' };
+	const start = layoutOf([native, tmux, making], { mode: 'split2', focusId: 's1', cards: { h1: { collapsed: false } } } as Partial<TerminalLayout>);
+	const patch = (id: string, change: (slot: TerminalSlot) => TerminalSlot) => (layout: TerminalLayout): TerminalLayout => ({
+		...layout,
+		slots: layout.slots.map((slot) => (slot?.id === id ? change(slot) : slot)),
+	});
+	const relabel = (id: string, label: string) => patch(id, (slot) => ({ ...slot, label }));
+
+	it('keeps the phone\'s tag colour when the desktop saved the session rename first (the reported case)', () => {
+		// The phone renamed the session and then recoloured the tag; the desktop followed the rename
+		// and saved before the phone's debounce ended, so the phone put its edit on top of that.
+		const renamed = renameSlotSessions(start, 'h1', { sessionId: 'u1' }, 'mobile-work');
+		const phone = setSlotPresentation(renamed, 's1', { label: 'api', tags: [{ name: 'ops', color: '#ffffff' }] });
+		const out = rebaseLayout(start, phone, renamed);
+		expect(out.slots.filter((slot) => slot?.sessionId === 'u1')).toHaveLength(1);
+		expect(out.slots[0]).toMatchObject({ session: 'mobile-work', label: 'api', tags: [{ name: 'ops', color: '#ffffff' }] });
+		expect(out.slots[0]!.tags![0]!.textColor).toBeUndefined();
+	});
+
+	// Every field a pane carries. \`satisfies\` fails the type check when a field is added and not listed here.
+	const paneFields = {
+		id: 'identity: the cell entry itself',
+		hostId: 'identity: a pane never moves to another host',
+		kind: 'a session being made becomes attached (row "session made")',
+		session: 'renamed (rows "native rename", "tmux rename")',
+		backend: 'a tmux pane reopened as native (row "tmux reopened native")',
+		sessionId: 'rows "session made", "tmux reopened native"',
+		tmuxId: 'row "tmux reopened native" drops it',
+		intent: 'row "session made"',
+		born: 'kept through "session made"',
+		label: 'row "label"',
+		tags: 'rows "tag colour", "tag text colour", "tag added"',
+	} satisfies Record<keyof TerminalSlot, string>;
+	void paneFields;
+
+	// One screen makes \`change\`; the other makes \`other\` on the same pane at the same time. Both survive,
+	// whichever screen saved first: the result is both edits applied one after the other.
+	const paneCases: Array<{ name: string; change: (layout: TerminalLayout) => TerminalLayout; other: (layout: TerminalLayout) => TerminalLayout }> = [
+		{ name: 'label', change: relabel('s1', 'payments'), other: patch('s1', (slot) => ({ ...slot, tags: [{ ...tag, color: '#ffffff' }] })) },
+		{ name: 'tag colour', change: patch('s1', (slot) => ({ ...slot, tags: [{ ...tag, color: '#ffffff' }] })), other: relabel('s1', 'payments') },
+		{ name: 'tag text colour', change: patch('s1', (slot) => ({ ...slot, tags: [{ name: 'ops', color: '#e11d48' }] })), other: relabel('s1', 'payments') },
+		{ name: 'tag added', change: patch('s1', (slot) => ({ ...slot, tags: [tag, { name: 'db', color: '#2563eb' }] })), other: relabel('s1', 'payments') },
+		{ name: 'native rename', change: (layout) => renameSlotSessions(layout, 'h1', { sessionId: 'u1' }, 'renamed'), other: relabel('s1', 'payments') },
+		{ name: 'tmux rename', change: (layout) => renameSlotSessions(layout, 'h1', { tmuxId: '$1' }, 'legacy-renamed'), other: relabel('s2', 'newer') },
+		{ name: 'tmux reopened native', change: (layout) => adoptNativeSession(layout, 's2', 'u2'), other: relabel('s2', 'newer') },
+		{ name: 'session made', change: (layout) => adoptNativeSession(layout, 's3', 'u3'), other: relabel('s3', 'fresh one') },
+		{ name: 'moved', change: (layout) => swapSlots(layout, 0, 3), other: relabel('s1', 'payments') },
+	];
+	const shown = (layout: TerminalLayout): unknown[] => layout.slots.map((slot) => (slot ? { ...slot } : null));
+
+	for (const { name, change, other } of paneCases) {
+		it(`pane ${name}: survives when this screen made it and when the other screen did`, () => {
+			const both = other(change(start));
+			expect(shown(rebaseLayout(start, change(start), other(start)))).toEqual(shown(both));
+			expect(shown(rebaseLayout(start, other(start), change(start)))).toEqual(shown(both));
+		});
+	}
+
+	// Every field a layout carries: shared ones merge, this screen's view state stays this screen's.
+	const SHARED = 'shared: the change of either screen survives';
+	const VIEW = 'this screen\'s view state: this screen\'s value stays (mergeRemoteLayout keeps it the same way)';
+	const layoutFields = {
+		mode: SHARED,
+		slots: 'the pane rows above',
+		cards: SHARED,
+		clickAction: SHARED,
+		page: VIEW,
+		zoomId: VIEW,
+		focusId: VIEW,
+		sidebarOpen: VIEW,
+		sidebarWidth: VIEW,
+		hostPanelOpen: VIEW,
+		dockOpen: VIEW,
+		dockWidth: VIEW,
+		filesOpen: VIEW,
+		filesShare: VIEW,
+		filesTarget: VIEW,
+		dockRefsHidden: VIEW,
+		dockDetailHeight: VIEW,
+		dockTarget: VIEW,
+	} satisfies Record<keyof TerminalLayout, string>;
+	const changed: { [K in keyof TerminalLayout]?: TerminalLayout[K] } = {
+		mode: 'split9',
+		cards: { h1: { collapsed: true } } as TerminalLayout['cards'],
+		clickAction: start.clickAction === 'focus' ? 'zoom' : 'focus',
+		page: 1,
+		zoomId: 's2',
+		focusId: 's2',
+		sidebarOpen: !start.sidebarOpen,
+		sidebarWidth: start.sidebarWidth + 40,
+		hostPanelOpen: !start.hostPanelOpen,
+		dockOpen: !start.dockOpen,
+		dockWidth: start.dockWidth + 40,
+		filesOpen: !start.filesOpen,
+		filesShare: start.filesShare === 0.5 ? 0.4 : 0.5,
+		filesTarget: { hostId: 'h1', path: '/srv' },
+		dockRefsHidden: !start.dockRefsHidden,
+		dockDetailHeight: 240,
+		dockTarget: { hostId: 'h1', repo: 'r1' },
+	};
+	for (const [field, rule] of Object.entries(layoutFields) as Array<[keyof TerminalLayout, string]>) {
+		if (field === 'slots') continue;
+		it(`layout ${field} (${rule.split(':')[0]})`, () => {
+			const value = changed[field];
+			expect(value).toBeDefined();
+			expect(JSON.stringify(value)).not.toBe(JSON.stringify(start[field]));
+			const mine = { ...start, [field]: value } as TerminalLayout;
+			const otherPane = relabel('s2', 'newer')(start);
+			const ours = rebaseLayout(start, mine, otherPane);
+			expect(ours[field]).toEqual(value);
+			expect(ours.slots[1]?.label).toBe('newer');
+			const theirs = rebaseLayout(start, relabel('s2', 'newer')(start), mine);
+			expect(theirs[field]).toEqual(rule === SHARED ? value : start[field]);
+			expect(theirs.slots[1]?.label).toBe('newer');
+		});
+	}
 });

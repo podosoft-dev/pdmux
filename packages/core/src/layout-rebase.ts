@@ -10,12 +10,19 @@
  * The rules, in the order they apply:
  *
  * - A pane is the same pane in two layouts when it has the same id and shows the same session
- *   (host, kind, session name). Ids come from `nextSlotId`, so two screens that add a pane from
- *   one start both make the same id: showing different sessions they are two panes and ours
- *   gets a new id; showing the same one it is one pane (never shown twice).
+ *   (host, and the session's id, else its name). Ids come from `nextSlotId`, so two screens that
+ *   add a pane from one start both make the same id: showing different sessions they are two
+ *   panes and ours gets a new id; showing the same one it is one pane (never shown twice).
+ *   A session renamed, made (`new` to `attach`) or reopened as native is still the same pane.
+ *   A pane with no identity of its own (a bare shell, a session still being made) is the same
+ *   pane only with the same `born` value: two shells opened on two screens at once are two
+ *   panes, and one that both got from a saved layout (a save that landed before a reload) is one.
  * - A pane either side closed is closed, also when the other side moved or renamed it.
  *   A pane either side added stays.
- * - A pane both kept takes our content when we changed it (its name and tags), else theirs.
+ * - A pane both kept is merged field by field: each field (name, tags with their colours, session
+ *   name, target) is ours where we changed it, theirs otherwise. Taking our whole pane lost the
+ *   other screen's change to another field of it (a tag recoloured on a phone was put back by the
+ *   desktop's save of the session rename, 2026-12-15).
  * - Positions: each kept pane goes where the side that moved it put it. When that puts two
  *   panes in one cell (both sides moved), the newer arrangement stays as it is. Then their
  *   added panes go where they put them, then ours where we put them; a taken cell sends the
@@ -27,7 +34,7 @@
  * Pure, and it returns slot objects as they were (no copies), so a pane whose cell and
  * content did not change is not drawn again and its terminal is not touched.
  */
-import { GRID_SIZE, nextSlotId, pageCount, type GridCell, type TerminalLayout, type TerminalSlot } from './terminal-grid.js';
+import { GRID_SIZE, nextSlotId, pageCount, paneHasNoIdentity, type GridCell, type TerminalLayout, type TerminalSlot } from './terminal-grid.js';
 
 const list = (layout: TerminalLayout): GridCell[] => (Array.isArray(layout.slots) ? layout.slots : []);
 
@@ -44,9 +51,28 @@ function placed(layout: TerminalLayout): Map<string, Placed> {
 	return out;
 }
 
-/** The same pane: one id showing one session (host, kind, session name). A closed id handed out again is another pane. */
+/**
+ * The same pane: one id showing one session (host, kind, session name). A closed id handed out
+ * again is another pane. ⚠ A pane with no identity of its own also needs the same `born`: two
+ * sessionless shells under one id were taken for one pane, and one screen's shell was gone.
+ */
 function samePane(a: TerminalSlot, b: TerminalSlot): boolean {
-	return a.id === b.id && a.hostId === b.hostId && a.kind === b.kind && (a.session ?? null) === (b.session ?? null);
+	if (a.id !== b.id || a.hostId !== b.hostId || (a.kind === 'shell') !== (b.kind === 'shell') || !sameSession(a, b)) return false;
+	return !(paneHasNoIdentity(a) || paneHasNoIdentity(b)) || (a.born ?? null) === (b.born ?? null);
+}
+
+/**
+ * The session a pane shows: by its id where both sides have one, else by name.
+ *
+ * ⚠ NOT THE NAME ALONE. A rename (`renameSlotSessions`) keeps the session's id and changes its
+ * name, and the pane's kind and target change when its session is made or a tmux session comes
+ * back native (`adoptNativeSession`). Compared by name and kind, one screen's rename made the
+ * pane "closed and opened again" and the other screen's edit of it was gone.
+ */
+function sameSession(a: TerminalSlot, b: TerminalSlot): boolean {
+	if (a.sessionId && b.sessionId) return a.sessionId === b.sessionId;
+	if (a.tmuxId && b.tmuxId) return a.tmuxId === b.tmuxId;
+	return (a.session ?? null) === (b.session ?? null);
 }
 
 const json = (value: unknown): string => JSON.stringify(value ?? null);
@@ -66,6 +92,23 @@ function pickCards(base: TerminalLayout, ours: TerminalLayout, theirs: TerminalL
 		if (value !== undefined) out[key] = value;
 	}
 	return out;
+}
+
+/**
+ * A pane both sides kept: each field ours where we changed it from the base, theirs otherwise.
+ * Returns ours or theirs itself when the result is one of them, so an untouched pane is not drawn again.
+ */
+function mergePane(base: TerminalSlot, ours: TerminalSlot, theirs: TerminalSlot): TerminalSlot {
+	if (json(ours) === json(base)) return theirs;
+	if (json(theirs) === json(base)) return ours;
+	const out: Record<string, unknown> = {};
+	const fields = (slot: TerminalSlot): Record<string, unknown> => slot as unknown as Record<string, unknown>;
+	for (const key of new Set([...Object.keys(theirs), ...Object.keys(ours), ...Object.keys(base)])) {
+		const value = pick(fields(base)[key], fields(ours)[key], fields(theirs)[key]);
+		if (value !== undefined) out[key] = value;
+	}
+	if (json(out) === json(theirs)) return theirs;
+	return json(out) === json(ours) ? ours : (out as unknown as TerminalSlot);
 }
 
 /** Whether `side` still has the base pane `id` (the same pane, see `samePane`). */
@@ -95,10 +138,7 @@ export function rebaseLayout(base: TerminalLayout, ours: TerminalLayout, theirs:
 	};
 
 	// Kept panes: where the side that moved them put them; the newer arrangement when that collides.
-	const content = (id: string): TerminalSlot => {
-		const mine = o.get(id)!.slot;
-		return json(mine) !== json(b.get(id)!.slot) ? mine : t.get(id)!.slot;
-	};
+	const content = (id: string): TerminalSlot => mergePane(b.get(id)!.slot, o.get(id)!.slot, t.get(id)!.slot);
 	const wanted = kept.map((id) => {
 		const from = b.get(id)!.at;
 		const theirsAt = t.get(id)!.at;

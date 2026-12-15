@@ -93,6 +93,29 @@ export interface TerminalSlot extends TerminalPresentation {
 	sessionId?: string;
 	tmuxId?: string;
 	intent?: 'create' | 'attach' | 'ensure';
+	/**
+	 * Minted when a person opens a pane that has no identity of its own: a bare shell (no
+	 * session) or a session still being made (`new`). Two screens that open one at the same
+	 * moment get the same id from `nextSlotId` and the same target, and only this tells their
+	 * panes apart (`rebaseLayout`). A pane both screens got from one saved layout carries the
+	 * same value, so it stays one pane. Panes on an existing session need none: the session is
+	 * their identity.
+	 */
+	born?: string;
+}
+
+/** A pane with no identity of its own: a bare shell, or a session that does not exist yet. */
+export function paneHasNoIdentity(slot: Pick<TerminalSlot, 'kind'>): boolean {
+	return slot.kind === 'shell' || slot.kind === 'new';
+}
+
+const BORN_PATTERN = /^[0-9a-f]{16}$/;
+
+/** A fresh `born` value: 64 random bits (also outside a secure context, where `randomUUID` is missing). */
+export function mintPaneBirth(): string {
+	const bytes = new Uint8Array(8);
+	globalThis.crypto.getRandomValues(bytes);
+	return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export type GridCell = TerminalSlot | null;
@@ -795,6 +818,7 @@ export function assignSlot(
 		...(target.tmuxId ? { tmuxId: target.tmuxId } : {}),
 		...(target.intent ? { intent: target.intent } : {}),
 	};
+	if (paneHasNoIdentity(list[index]!)) list[index] = { ...list[index]!, born: mintPaneBirth() };
 	return { ...layout, slots: list };
 }
 
@@ -1098,6 +1122,7 @@ export function normalizeLayout(
 			...(typeof slot.sessionId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(slot.sessionId) ? { sessionId: slot.sessionId } : {}),
 			...(slot.intent === 'ensure' || slot.intent === 'create' || slot.intent === 'attach' ? { intent: slot.intent } : {}),
 			...(typeof slot.tmuxId === 'string' && /^\$[0-9]{1,16}$/.test(slot.tmuxId) ? { tmuxId: slot.tmuxId } : {}),
+			...(typeof slot.born === 'string' && BORN_PATTERN.test(slot.born) ? { born: slot.born } : {}),
 			...normalizeTerminalPresentation(slot),
 		};
 	});
