@@ -70,6 +70,7 @@ export function taskActionText(action: TaskActionView, copy: Copy): string {
  * for a task that reads no result file (its branch says how the turn ended).
  */
 export function taskOutcomeText(nodeType: string, branch: string | null, output: Record<string, unknown> | null, copy: Copy): string | null {
+  if (nodeType === "host.exec") return execOutcomeText(branch, output, copy);
   if (nodeType !== TASK_TYPE || !output || branch === null) return null;
   const words = copy.runView.task;
   const nudges = typeof output.nudges === "number" ? output.nudges : 0;
@@ -78,4 +79,16 @@ export function taskOutcomeText(nodeType: string, branch: string | null, output:
   if (typeof output.outcome === "string") return `${fmt(value ? words.outcomeMatched : words.outcome, { outcome: output.outcome, value })}${after}`;
   if (branch === TASK_NO_RESULT) return `${fmt(words.noResult, { reason: noResultText(typeof output.reason === "string" ? output.reason : undefined, copy) })}${after}`;
   return null;
+}
+
+/**
+ * What a command with outcomes decided, in a sentence: the outcome it gave and, when no line leaves
+ * it, that the step took the built-in branch instead. A command without outcomes has none.
+ */
+function execOutcomeText(branch: string | null, output: Record<string, unknown> | null, copy: Copy): string | null {
+  if (!output || typeof output.outcome !== "string" || output.values === undefined) return null;
+  const words = copy.runView.execOutcome;
+  if (output.unconnected !== true) return fmt(words.taken, { outcome: output.outcome });
+  // A failed command has no branch recorded: it took `failure`.
+  return fmt(words.unconnected, { outcome: output.outcome, branch: branch ?? "failure" });
 }

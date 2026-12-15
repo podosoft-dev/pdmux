@@ -11,6 +11,7 @@
  */
 import { MATCH_SUBJECT_MAX, matchPatternProblem, simplifyMatchPattern, type PatternAsk } from './workflow-match.js';
 import { cutText } from './workflow-task.js';
+import { execOutcomeBranches, type ExecOutcomeWarning } from './workflow-exec.js';
 import { edgeConditions, effectiveEdges, isTriggerType, outerGraph, repeatBody, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
@@ -217,6 +218,33 @@ export function aiStartBlocked(load: HostLoad, limits: AiStartLimits = DEFAULT_A
 /** Whether `node` has an edge for `branch`, drawn or given by a default. */
 export function hasBranchEdge(definition: WorkflowGraph, node: Pick<WorkflowNode, 'id' | 'type' | 'config'>, branch: string): boolean {
 	return edgeConditions(node, definition).includes(branch) && effectiveEdges(definition).some((edge) => edge.from === node.id && edge.when === branch);
+}
+
+/**
+ * Whether a line leaves `node` for `branch`: its own, or, for a step inside a repeat group, the group's
+ * (a branch a step draws no edge for ends the group with that branch when the group has one).
+ */
+export function branchLeaves(definition: WorkflowGraph, node: Pick<WorkflowNode, 'id' | 'type' | 'config' | 'group'>, branch: string): boolean {
+	if (hasBranchEdge(definition, node, branch)) return true;
+	if (node.group === undefined || node.group === null) return false;
+	return effectiveEdges(definition).some((edge) => edge.from === node.group && edge.when === branch);
+}
+
+/**
+ * Whether a command step has an outcome a line leaves (its own edge or its repeat group's): the one rule the engine's
+ * run and the trace share for "this command chooses between branches".
+ */
+export function execOutcomeLeaves(definition: WorkflowGraph, node: Pick<WorkflowNode, 'id' | 'type' | 'config' | 'group'>): boolean {
+	return node.type === 'host.exec' && execOutcomeBranches(node.config).some((name) => branchLeaves(definition, node, name));
+}
+
+/**
+ * The outcomes of a command that no edge leaves, drawn or given by a default. Not a refusal:
+ * a run that takes one takes the built-in branch for the exit code instead (`success` on 0,
+ * `failure` on any other), as if it had not matched, and says so in the step's output.
+ */
+export function execOutcomeWarnings(definition: WorkflowGraph): ExecOutcomeWarning[] {
+	return definition.nodes.flatMap((node) => (node.type === 'host.exec' ? execOutcomeBranches(node.config).filter((name) => !branchLeaves(definition, node, name)).map((outcome) => ({ nodeId: node.id, outcome })) : []));
 }
 
 /** How a repeat group's pass ended, once nothing in it is under way. */

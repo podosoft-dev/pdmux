@@ -39,6 +39,11 @@ describe('core builds no regular expression from a pattern it was given', () => 
 			"workflow-task.ts:kept.replace(LONE_SURROGATE, '\\ufffd')": 'fixed constant',
 			// A property of a URL object, not the string method.
 			'http-connections.ts:url.search': 'URL.search is the query string',
+			// The `match` FIELD of a command outcome's `when` (a pattern string read, never run here): a property, not `String.match`.
+			'workflow-definition.ts:when.match': 'reads the outcome field named match; the check compiles nothing',
+			'workflow-exec.ts:item.when.match': 'reads the outcome field named match',
+			'workflow-exec.ts:when.match': 'reads the outcome field named match',
+			'workflow-trace.ts:outcome.when.match': 'reads the outcome field named match, to see whether one is given',
 			// Built from constants, not from an author.
 			'workflow-definition.ts:new RegExp(`^(?:${WORKFLOW_ANSWER_KEYS.join(\'|\')})$`)': 'alternation of fixed key names',
 		};

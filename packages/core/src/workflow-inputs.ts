@@ -10,6 +10,7 @@
  */
 import { compareCondition } from './workflow-runtime.js';
 import type { PatternAsk } from './workflow-match.js';
+import { execOutcomeBranches } from './workflow-exec.js';
 import { PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 import { edgeConditions, HANDOFF_TYPE, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
@@ -262,10 +263,17 @@ export interface OutputOutcome {
  * ran and left this behind took this branch. `null` when the output does not say (the caller names
  * the branch, or the kind's ordinary one is taken).
  */
-export function outcomeOfOutput(node: Pick<WorkflowNode, 'type' | 'config'>, output: Record<string, unknown>): OutputOutcome | null {
+export function outcomeOfOutput(node: Pick<WorkflowNode, 'type' | 'config'>, output: Record<string, unknown>, outcomeEdges = false): OutputOutcome | null {
 	switch (node.type) {
-		case 'host.exec':
+		case 'host.exec': {
+			// ⚠ A COMMAND WITH OUTCOMES THAT A LINE LEAVES: its result alone does not name the branch (an outcome may match it by a first line a
+			// trace cannot read). Only the outcome the output itself names is followed; any other output says nothing, and the caller asks.
+			if (outcomeEdges) {
+				const named = output.outcome;
+				return typeof named === 'string' && output.unconnected !== true && execOutcomeBranches(node.config).includes(named) ? { phase: 'succeeded', branch: named } : null;
+			}
 			return output.exitCode === undefined ? null : { phase: execSucceeded(output) ? 'succeeded' : 'failed', branch: null };
+		}
 		case 'http.request':
 			return output.status === undefined ? null : { phase: httpSucceeded(output) ? 'succeeded' : 'failed', branch: null };
 		case 'agent.wait':

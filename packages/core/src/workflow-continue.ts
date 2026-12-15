@@ -149,6 +149,8 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
 		const rendered = renderTemplate(text, own);
 		if (rendered.ok) continue;
 		if (!checkTrigger && (rendered.path === 'trigger' || rendered.path.startsWith('trigger.'))) continue;
+		// A command's outcome values read its own result, which it makes when it runs again.
+		if (node.type === 'host.exec' && field === 'outcomes' && rendered.path.startsWith(`nodes.${node.id}.output.`)) continue;
 		return rendered.path;
 	}
 	return null;

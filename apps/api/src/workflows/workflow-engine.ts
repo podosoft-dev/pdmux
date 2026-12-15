@@ -27,6 +27,7 @@ import {
   continueCarriesStep,
   followedEdges,
   HANDOFF_TYPE,
+  branchLeaves,
   hasBranchEdge,
   hostInWorkflowScope,
   nextApprovalReminder,
@@ -79,6 +80,14 @@ import {
   cutText,
   ruleLooksAtRun,
   NOTIFY_KEY_MAX,
+  execFirstLine,
+  execOutcomes,
+  execValue,
+  matchExecOutcome,
+  type ExecOutcome,
+  execPatternIssue,
+  taskOutcomes,
+  taskPatternIssue,
   textLength,
   stepFailureMessage,
   cleanupEntryOutput,
@@ -880,6 +889,13 @@ export function approvalDecided(step: Pick<WorkflowStep, "decision" | "output">)
  * Single API replica: the agent sockets, the command promises and the dispatch timers
  * live in this process, as they do for session dispatch.
  */
+/** A pattern of a command's outcome was not answered (took too long, or the server was busy): the outcome is unknown, not "no match". */
+class OutcomePatternUnanswered extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
+
 export class WorkflowEngine {
   private readonly logger = new ProductLogger(WorkflowEngine.name);
   // The host facts are live by default. Leaving them to a later `setPorts` call meant
@@ -992,7 +1008,7 @@ export class WorkflowEngine {
     const version = await this.repos.versions.findOneOrFail({ where: { id: versionId } });
     let definition = this.definitions.get(versionId);
     if (!definition) {
-      const parsed = parseWorkflow(JSON.parse(version.definition) as unknown);
+      const parsed = parseWorkflow(JSON.parse(version.definition) as unknown, { stored: true });
       // Stored only after it parsed; a row that no longer does is a bug, not input.
       if (!parsed.ok) throw new AppException("WORKFLOW_INVALID", "The stored workflow no longer parses", 500, parsed.issues);
       definition = parsed.definition;
@@ -1014,7 +1030,7 @@ export class WorkflowEngine {
     if (run.definition === null || run.definition === undefined) return base;
     const cached = this.runDefinitions.get(run.id);
     if (cached && cached.text === run.definition) return { definition: cached.definition, version: base.version };
-    const parsed = parseWorkflow(JSON.parse(run.definition) as unknown);
+    const parsed = parseWorkflow(JSON.parse(run.definition) as unknown, { stored: true });
     if (!parsed.ok) throw new AppException("WORKFLOW_INVALID", "The run's definition no longer parses", 500, parsed.issues);
     if (this.runDefinitions.size > 256) this.runDefinitions.clear();
     this.runDefinitions.set(run.id, { text: run.definition, definition: parsed.definition });
@@ -2295,8 +2311,11 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
-    const rendered = renderTemplate(text, { ...(await this.context(run)), ...extra }, { missing, ...(encode ? { encode } : {}) });
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
+    const context = await this.context(run);
+    // A step under way is not in the context; a command's outcome values read the result it just got.
+    if (own) context.nodes[own.nodeId] = { output: own.output };
+    const rendered = renderTemplate(text, { ...context, ...extra }, { missing, ...(encode ? { encode } : {}) });
     if (rendered.ok) return rendered;
     return { ok: false, result: fail(rendered.code, rendered.message) };
   }
@@ -2759,6 +2778,11 @@ export class WorkflowEngine {
    * message carries any of it: a failure names what was wrong with the file, never what is in it.
    */
   private async task(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    // A stored version is read without the pattern guard (`parseWorkflow` `stored`): a pattern the guard refuses now fails here, before the CLI is asked for anything.
+    for (const outcome of taskOutcomes(node.config)) {
+      const problem = taskPatternIssue(outcome.pattern);
+      if (problem) return fail("TASK_PATTERN_INVALID", `The pattern of outcome ${outcome.name} cannot be used: ${problem}`);
+    }
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const deadline = this.deadline(step, node, TASK_TIMEOUT_MS);
@@ -2904,6 +2928,26 @@ export class WorkflowEngine {
       : this.deps.patterns.test(key, ask.pattern, TASK_PATTERN_FLAGS, ask.text, run.organizationId);
   }
 
+  /**
+   * The outcome of a command's result: its patterns go through `matchPattern` like every other pattern of a step, under the
+   * pattern deadline. A pattern that is not an expression matches nothing; one that took too long, or a server too busy to look,
+   * is no answer, and the outcome is unknown.
+   */
+  private async matchOutcome(run: WorkflowRun, outcomes: readonly ExecOutcome[], result: { exitCode: number; line: string }): Promise<{ ok: true; outcome: ExecOutcome | null } | { ok: false; code: string; message: string }> {
+    try {
+      const outcome = await matchExecOutcome(outcomes, result, async (pattern, text) => {
+        const verdict = await this.matchPattern(run, { kind: "outcome", pattern, text });
+        if (verdict.ok) return verdict.value;
+        if (verdict.code === "BAD_PATTERN") return false;
+        throw new OutcomePatternUnanswered(verdict.code, verdict.message);
+      });
+      return { ok: true, outcome };
+    } catch (error: unknown) {
+      if (error instanceof OutcomePatternUnanswered) return { ok: false, code: error.code, message: error.message };
+      throw error;
+    }
+  }
+
   /** The first outcome whose pattern matches the line, each matched under the pattern deadline. */
   private async readOutcome(run: WorkflowRun, read: ReturnType<typeof taskInput>): Promise<TaskReading | { kind: "pattern"; code: string; message: string }> {
     if (read.kind === "none") return read.reading;
@@ -2943,7 +2987,12 @@ export class WorkflowEngine {
   }
 
   private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitExec(step);
+    if (step.dispatchId) return this.awaitExecOutcomes(run, definition, node, step);
+    // A stored version is read without the pattern guard (`parseWorkflow` `stored`): a pattern the guard refuses now fails here, before the command is sent.
+    for (const outcome of execOutcomes(node.config)) {
+      const problem = outcome.when.match === undefined ? null : execPatternIssue(outcome.when.match);
+      if (problem) return fail("EXEC_OUTCOME_PATTERN", `The pattern of outcome ${outcome.name} cannot be used: ${problem}`);
+    }
     const target = await this.execTarget(run, definition, node);
     if ("result" in target) return target.result;
     const { hostId } = target;
@@ -2952,7 +3001,7 @@ export class WorkflowEngine {
     const args = filled.rendered.fields.filter((item) => item.field.startsWith("args.")).map((item) => item.value);
     const cwd = fieldOf(filled.rendered, "cwd");
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
-    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs);
+    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, execOutcomes(node.config).length > 0 ? { line: true } : {});
   }
 
   /**
@@ -2968,7 +3017,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: { stdin?: string; judge?: readonly string[] } = {},
+    extra: { stdin?: string; judge?: readonly string[]; line?: boolean } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const slot = await this.deps.slots.claimOne(
@@ -2984,7 +3033,7 @@ export class WorkflowEngine {
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
     void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}) })
-      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge))
+      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
         return this.finishExec(run, step.id, commandId, hostId, command, args.length, {
@@ -2992,7 +3041,7 @@ export class WorkflowEngine {
           message: error instanceof Error ? error.message : String(error),
           // Thrown before the frame left (offline, too old, disabled): the host saw nothing.
           sent: false,
-        }, extra.judge);
+        }, extra.judge, extra.line);
       })
       .catch((error: unknown) => this.logger.warn(`Record command result failed step=${step.id}: ${String(error)}`));
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
@@ -3000,7 +3049,7 @@ export class WorkflowEngine {
     return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt: this.date(timeoutMs + EXEC_GRACE_MS) };
   }
 
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[]): Promise<void> {
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false): Promise<void> {
     const summary = {
       sent: result.sent,
       exitCode: result.exitCode,
@@ -3011,6 +3060,8 @@ export class WorkflowEngine {
       timedOut: result.timedOut,
       code: result.code,
       message: cutText(result.message, 512),
+      // ⚠ THE FIRST LINE IS READ FROM THE WHOLE OUTPUT: the stored `stdout` is its tail, which may not hold it.
+      ...(line ? { firstLine: execFirstLine(result.stdout) } : {}),
     };
     await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}) }, updatedAt: this.date() });
     const released = await this.deps.slots.release(stepId);
@@ -3036,6 +3087,48 @@ export class WorkflowEngine {
     });
     await this.wakeSlotWaiters(released);
     await this.wake(stepId);
+  }
+
+  /**
+   * `awaitExec` and then the node's outcomes (`docs/WORKFLOWS.md` §3.16): the first whose exit
+   * code and first line both match is the branch the run takes, and the step succeeds on it
+   * whatever the exit code was. Only a command that ran to an exit code is read: a time-out, a
+   * command not sent, a silent agent or a busy host is what it was.
+   *
+   * ⚠ AN OUTCOME NO EDGE LEAVES IS NOT TAKEN. The step answers as it does without outcomes
+   * (`success` on 0, `failure` otherwise): a run must not end quietly on a branch that goes
+   * nowhere while the command failed. `outcome` and `values` still say what the command gave,
+   * and `unconnected: true` says no line left it.
+   */
+  private async awaitExecOutcomes(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    const base = this.awaitExec(step);
+    const outcomes = execOutcomes(node.config);
+    if (outcomes.length === 0 || base.kind !== "done" || !base.output) return base;
+    const result = isRecord(step.output?.result) ? step.output.result : null;
+    const builtIn = base.status === "succeeded" ? "success" : "failure";
+    const asIs = (): StepResult => ({ ...base, output: { ...base.output, outcome: builtIn, values: {} } });
+    // ⚠ ONLY AN EXIT CODE IS READ: -1 is a command that never started or was killed by a signal, whatever it printed.
+    const ran = (base.status === "succeeded" || base.code === "EXIT_NONZERO") && result?.timedOut !== true;
+    if (!ran || !result || typeof result.exitCode !== "number" || result.exitCode < 0) return asIs();
+    const tried = await this.matchOutcome(run, outcomes, { exitCode: result.exitCode, line: typeof result.firstLine === "string" ? result.firstLine : "" });
+    // The command has run, so no retry (it would run again); the outcome is unknown, not "none", so the step fails and says why.
+    if (!tried.ok) return fail(tried.code, tried.message, "never", { ...base.output, values: {} });
+    const matched = tried.outcome;
+    if (!matched) return asIs();
+    const values: Record<string, string> = {};
+    for (const [name, template] of Object.entries(matched.set ?? {})) {
+      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: base.output ?? {} });
+      if (!rendered.ok) {
+        // The command has run: asking again would run it again.
+        const failed = rendered.result;
+        return fail(failed.kind === "done" && failed.code ? failed.code : "TEMPLATE_MISSING", failed.kind === "done" && failed.message ? failed.message : "A value of the outcome could not be filled in", "never", { ...base.output, outcome: matched.name, values: {} });
+      }
+      values[name] = execValue(rendered.value);
+    }
+    // ⚠ THE VERDICT STAYS READABLE EVEN WHEN NO LINE LEAVES IT: a later step reads which outcome the command
+    // gave without knowing how the graph was wired, and `unconnected` says the branch was not taken.
+    if (!branchLeaves(definition, node, matched.name)) return { ...base, output: { ...base.output, outcome: matched.name, values, unconnected: true } };
+    return done("succeeded", { branch: matched.name, output: { ...base.output, outcome: matched.name, values } });
   }
 
   private awaitExec(step: WorkflowStep): StepResult {

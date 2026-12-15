@@ -9146,3 +9146,525 @@ describe("[TC-PDFLOW-380] a run that only checked is told apart when it ends, hi
     expect(row.last24h).toEqual({ succeeded: 1, failed: 0 });
   });
 });
+
+// ---------------------------------------------------------------- command outcomes
+
+describe("[TC-PDFLOW-358] a command takes the branch its own result names", () => {
+  /** A command with four outcomes (two by exit code, one by first line, one by both), a branch node per way out, and a join that tells what happened. */
+  const outcomesOf = (more: Json[] = []): Json[] => [
+    { name: "stale", when: { exit: 2 }, set: { title: "Stale since {{ inputs.since }}" } },
+    { name: "locked", when: { exit: [3, 5] }, set: { title: "Locked" } },
+    { name: "ahead", when: { match: "^AHEAD\\b" }, set: { title: "Ahead" } },
+    { name: "busy", when: { exit: 4, match: "^BUSY\\b" }, set: { title: "Busy" } },
+    ...more,
+  ];
+  const probe = (config: Json = {}, extra: Json = {}): Json => {
+    const names = ["stale", "locked", "ahead", "busy"];
+    return {
+      ...definition(
+        [
+          { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: outcomesOf(), ...config } },
+          ...[...names, "success", "failure"].map((name) => ({ id: `on-${name}`, type: "notify", config: { title: `on ${name}` } })),
+          { id: "tell", type: "notify", config: { title: "{{ nodes.probe.output.outcome }}: {{ nodes.probe.output.values.title }}" } },
+        ],
+        [
+          ["start", "probe"],
+          ...[...names, "success", "failure"].map((name): [string, string, string] => ["probe", `on-${name}`, name]),
+          ...names.map((name): [string, string] => [`on-${name}`, "tell"]),
+        ],
+        extra,
+      ),
+      inputs: [{ key: "since", label: "Since", type: "string", default: "monday" }],
+    };
+  };
+  const run = async (answer: Json, config: Json = {}): Promise<{ h: Harness; runId: string; told: string[] }> => {
+    const h = await harness();
+    const told: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { told.push(notice.title); } } });
+    const { runId } = await started(h, probe(config));
+    await h.answer(0, answer);
+    await h.drain();
+    return { h, runId, told };
+  };
+
+  it("takes the outcome an exit code names, whatever the code says of the command", async () => {
+    const { h, runId, told } = await run({ exitCode: 2, stdout: "x" });
+    const steps = await h.steps(runId);
+    expect(steps.get("probe")).toMatchObject({ status: "succeeded", branch: "stale", output: { exitCode: 2, outcome: "stale", values: { title: "Stale since monday" } } });
+    expect(steps.get("on-stale")?.status).toBe("succeeded");
+    for (const name of ["locked", "ahead", "busy", "success", "failure"]) expect(steps.get(`on-${name}`), name).toBeUndefined();
+    expect(told).toEqual(["on stale", "stale: Stale since monday"]);
+    expect((await h.run(runId)).status).toBe("succeeded");
+    // A list of codes: either one.
+    for (const exitCode of [3, 5]) {
+      const listed = await run({ exitCode });
+      expect((await listed.h.steps(listed.runId)).get("probe")?.branch).toBe("locked");
+    }
+  });
+
+  it("takes the outcome the first line names, on a command that succeeded", async () => {
+    const { h, runId } = await run({ exitCode: 0, stdout: "AHEAD 3 commits\nsecond line" });
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "ahead", output: { outcome: "ahead", values: { title: "Ahead" } } });
+  });
+
+  it("reads the first line of the whole output, not of the tail the step keeps", async () => {
+    const stdout = `AHEAD 3 commits\n${"x".repeat(40_000)}`;
+    const { h, runId } = await run({ exitCode: 0, stdout });
+    const probed = (await h.steps(runId)).get("probe");
+    expect(probed).toMatchObject({ status: "succeeded", branch: "ahead" });
+    expect(String((probed?.output as { stdout: string }).stdout).startsWith("AHEAD")).toBe(false);
+  });
+
+  it("takes an outcome that names both only when both hold", async () => {
+    expect((await (async () => { const r = await run({ exitCode: 4, stdout: "BUSY: 2 jobs" }); return (await r.h.steps(r.runId)).get("probe")?.branch; })())).toBe("busy");
+    // The code without the line is a failure as it always was; the line without the code is a success.
+    const code = await run({ exitCode: 4, stdout: "quiet" });
+    expect((await code.h.steps(code.runId)).get("probe")).toMatchObject({ status: "failed", code: "EXIT_NONZERO", output: { outcome: "failure", values: {} } });
+    const line = await run({ exitCode: 0, stdout: "BUSY: 2 jobs" });
+    expect((await line.h.steps(line.runId)).get("probe")).toMatchObject({ status: "succeeded", branch: null, output: { outcome: "success", values: {} } });
+  });
+
+  it("is untouched in a command without outcomes: no new field in its output, and the same branches", async () => {
+    const h = await harness();
+    const raw = definition([{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "true" } }, { id: "next", type: "delay", config: { ms: 1_000 } }], [["start", "cmd"], ["cmd", "next"]]);
+    const { runId } = await started(h, raw);
+    await h.answer(0, { exitCode: 0, stdout: "AHEAD" });
+    const cmd = (await h.steps(runId)).get("cmd");
+    expect(cmd?.status).toBe("succeeded");
+    expect(Object.keys(cmd?.output ?? {}).sort()).toEqual(["argCount", "command", "exitCode", "stderr", "stdout", "timedOut", "truncated"]);
+    const failing = await harness();
+    const failed = await started(failing, definition([{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "false" } }], [["start", "cmd"]]));
+    await failing.answer(0, { exitCode: 1 });
+    expect((await failing.steps(failed.runId)).get("cmd")).toMatchObject({ status: "failed", code: "EXIT_NONZERO" });
+    expect(Object.keys((await failing.steps(failed.runId)).get("cmd")?.output ?? {})).not.toContain("outcome");
+  });
+});
+
+describe("[TC-PDFLOW-359] outcomes are tried in the order written", () => {
+  it("takes the first that matches, and the other when they swap places", async () => {
+    const twoWays = (first: Json, second: Json): Json =>
+      definition(
+        [
+          { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [first, second] } },
+          { id: "broad", type: "delay", config: { ms: 1_000 } },
+          { id: "narrow", type: "delay", config: { ms: 1_000 } },
+        ],
+        [["start", "probe"], ["probe", "broad", "broad"], ["probe", "narrow", "narrow"]],
+      );
+    const broad = { name: "broad", when: { match: "build" } };
+    const narrow = { name: "narrow", when: { exit: 1, match: "^build failed" } };
+    for (const [order, taken] of [[[broad, narrow], "broad"], [[narrow, broad], "narrow"]] as const) {
+      const h = await harness();
+      const { runId } = await started(h, twoWays(order[0], order[1]));
+      await h.answer(0, { exitCode: 1, stdout: "build failed: 3 errors" });
+      const steps = await h.steps(runId);
+      expect({ order: order.map((o) => o.name), branch: steps.get("probe")?.branch }).toEqual({ order: order.map((o) => o.name), branch: taken });
+    }
+  });
+});
+
+describe("[TC-PDFLOW-360] a command that matches nothing, or ran no further than a time-out, is what it was", () => {
+  const flow = (config: Json = {}): Json =>
+    definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "stale", when: { exit: 2 } }], ...config } },
+        { id: "next", type: "delay", config: { ms: 1_000 } },
+        { id: "stale", type: "delay", config: { ms: 2_000 } },
+      ],
+      [["start", "probe"], ["probe", "next"], ["probe", "stale", "stale"]],
+    );
+
+  it("takes success on 0 and fails on another code, and says which built-in branch it was", async () => {
+    const ok = await harness();
+    const first = await started(ok, flow());
+    await ok.answer(0, { exitCode: 0, stdout: "fine" });
+    expect((await ok.steps(first.runId)).get("probe")).toMatchObject({ status: "succeeded", output: { outcome: "success", values: {} } });
+    expect((await ok.steps(first.runId)).get("next")).toBeDefined();
+    const bad = await harness();
+    const second = await started(bad, flow());
+    await bad.answer(0, { exitCode: 1, stderr: "no" });
+    expect((await bad.steps(second.runId)).get("probe")).toMatchObject({ status: "failed", code: "EXIT_NONZERO", output: { outcome: "failure", values: {}, exitCode: 1 } });
+    expect((await bad.run(second.runId)).status).toBe("failed");
+  });
+
+  it("does not read an exit code a command that timed out, was not sent or was refused left behind", async () => {
+    const timed = await harness();
+    const a = await started(timed, flow({ outcomes: [{ name: "stale", when: { exit: 2 } }, { name: "any", when: { match: "^" } }] }));
+    await timed.answer(0, { exitCode: 2, timedOut: true });
+    expect((await timed.steps(a.runId)).get("probe")).toMatchObject({ status: "failed", code: "EXEC_TIMEOUT", output: { outcome: "failure" } });
+    expect((await timed.steps(a.runId)).get("stale")).toBeUndefined();
+    const refused = await harness();
+    const b = await started(refused, flow());
+    await refused.answer(0, { exitCode: 2, code: "COMMAND_NOT_FOUND", message: "not found" });
+    expect((await refused.steps(b.runId)).get("probe")).toMatchObject({ status: "failed", code: "COMMAND_NOT_FOUND" });
+    expect((await refused.steps(b.runId)).get("stale")).toBeUndefined();
+  });
+});
+
+describe("[TC-PDFLOW-361] the values an outcome sets are filled in and read by a step after the join", () => {
+  const flow = (title: string, extra: Json = {}): Json => ({
+    ...definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "stale", when: { exit: 2 }, set: { title, label: "stale-{{ inputs.who }}" } }] } },
+        { id: "branch", type: "delay", config: { ms: 1_000 } },
+        { id: "other", type: "delay", config: { ms: 1_000 } },
+        { id: "tell", type: "notify", config: { title: "{{ nodes.probe.output.values.title }}", message: "{{ nodes.probe.output.outcome }} / {{ nodes.probe.output.values.label }}" } },
+      ],
+      [["start", "probe"], ["probe", "branch", "stale"], ["probe", "other", "success"], ["branch", "tell"], ["other", "tell"]],
+      extra,
+    ),
+    inputs: [{ key: "who", label: "Who", type: "string", default: "ann" }, { key: "long", label: "Long", type: "text", default: "" }],
+  });
+
+  it("renders every value from the run, keeps each to a bound on whole characters, and reads them after the branches join", async () => {
+    const h = await harness();
+    const told: Array<{ title: string; message: string }> = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { told.push({ title: notice.title, message: notice.message }); } } });
+    const { runId } = await started(h, flow("{{ inputs.long }}"), { long: `${"😀".repeat(499)}ab${"x".repeat(100)}` });
+    await h.answer(0, { exitCode: 2 });
+    // The branch step waits a second before the join runs.
+    await h.pass(1_500);
+    const probe = (await h.steps(runId)).get("probe");
+    const values = (probe?.output as { values: Record<string, string> }).values;
+    expect([...values.title!]).toHaveLength(500);
+    expect(values.title).toBe(`${"😀".repeat(499)}a`);
+    expect(values.label).toBe("stale-ann");
+    expect(told).toEqual([{ title: values.title!, message: "stale / stale-ann" }]);
+  });
+
+  it("lets a value read the command's own result, which has run by then", async () => {
+    const h = await harness();
+    const { runId } = await started(h, flow("{{ nodes.probe.output.stdout }} (exit {{ nodes.probe.output.exitCode }})"));
+    await h.answer(0, { exitCode: 2, stdout: "old release 7\nsecond line" });
+    await h.pass(1_500);
+    const probe = (await h.steps(runId)).get("probe");
+    expect((probe?.output as { values: Record<string, string> }).values.title).toBe("old release 7\nsecond line (exit 2)");
+  });
+
+  it("fails the step, without running the command again, when a value cannot be filled in", async () => {
+    const h = await harness();
+    const { runId } = await started(h, flow("{{ nodes.start.output.nothing }}"), {});
+    await h.answer(0, { exitCode: 2 });
+    expect(h.execs).toHaveLength(1);
+    const probe = (await h.steps(runId)).get("probe");
+    expect(probe).toMatchObject({ status: "failed", code: "TEMPLATE_MISSING", output: { outcome: "stale", values: {}, exitCode: 2 } });
+    expect((await h.steps(runId)).get("branch")).toBeUndefined();
+    await h.pass(60_000);
+    expect(h.execs).toHaveLength(1);
+  });
+});
+
+describe("[TC-PDFLOW-362] outcomes inside a repeat group and in a clean-up", () => {
+  it("lets a step in a repeat group send the run round again by an outcome, and leave by another", async () => {
+    const h = await harness();
+    const raw = definition(
+      [
+        { id: "loop", type: "repeat", config: { max: 3 } },
+        { id: "probe", type: "host.exec", group: "loop", config: { hostId: HOST, command: "probe", outcomes: [{ name: "again", when: { match: "^PENDING" } }, { name: "ready", when: { match: "^READY" } }] } },
+        { id: "fine", type: "notify", config: { title: "ready on pass {{ repeat.loop.pass }}" } },
+        { id: "late", type: "handoff", config: { message: "still pending" } },
+      ],
+      [["start", "loop"], ["probe", "loop", "again"], ["loop", "fine", "done"], ["loop", "late", "exhausted"]],
+    );
+    const told: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { told.push(notice.title); } } });
+    const { runId } = await started(h, raw);
+    await h.answer(0, { exitCode: 0, stdout: "PENDING 1" });
+    await h.answer(1, { exitCode: 0, stdout: "PENDING 2" });
+    // The outcome `ready` has no edge, so the pass ends on the built-in success, which is what it is.
+    await h.answer(2, { exitCode: 0, stdout: "READY" });
+    expect(h.execs).toHaveLength(3);
+    const rows = await h.db.getRepository(WorkflowStep).find({ where: { runId, nodeId: "probe" }, order: { pass: "ASC" } });
+    expect(rows.map((row) => [row.pass, row.branch, (row.output as { outcome: string }).outcome])).toEqual([[1, "again", "again"], [2, "again", "again"], [3, null, "ready"]]);
+    expect((await h.run(runId)).status).toBe("succeeded");
+    expect(told).toEqual(["ready on pass 3"]);
+  });
+
+  it("takes an outcome in a clean-up, which runs after the run failed", async () => {
+    const h = await harness();
+    const raw = definition(
+      [
+        { id: "build", type: "host.exec", config: { hostId: HOST, command: "make" } },
+        { id: "clean", type: "cleanup.start", config: {} },
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "dirty", when: { exit: 2 }, set: { what: "{{ end.status }}" } }] } },
+        { id: "scrub", type: "notify", config: { title: "scrub after {{ nodes.probe.output.values.what }}" } },
+      ],
+      [["start", "build"], ["clean", "probe"], ["probe", "scrub", "dirty"]],
+    );
+    const told: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { told.push(notice.title); } } });
+    const { runId } = await started(h, raw);
+    await h.answer(0, { exitCode: 1 });
+    expect(h.execs).toHaveLength(2);
+    await h.answer(1, { exitCode: 2 });
+    const steps = await h.steps(runId);
+    expect(steps.get("probe")).toMatchObject({ status: "succeeded", cleanup: true, branch: "dirty", output: { outcome: "dirty", values: { what: "failed" } } });
+    expect(told).toEqual(["scrub after failed"]);
+    expect(await h.run(runId)).toMatchObject({ status: "failed", cleanupStatus: "succeeded" });
+  });
+});
+
+describe("[TC-PDFLOW-363] a dry run decides by the real result, because the command really runs", () => {
+  it("sends the command and takes the outcome it names, and the step does not say it was held back", async () => {
+    const h = await harness();
+    const raw = definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "stale", when: { exit: 2 }, set: { title: "Stale" } }] } },
+        { id: "branch", type: "delay", config: { ms: 1_000 } },
+      ],
+      [["start", "probe"], ["probe", "branch", "stale"]],
+    );
+    const { runId } = await startedDry(h, raw);
+    expect(h.execs).toHaveLength(1);
+    await h.answer(0, { exitCode: 2 });
+    const probe = (await h.steps(runId)).get("probe");
+    expect(probe).toMatchObject({ status: "succeeded", branch: "stale", output: { outcome: "stale", values: { title: "Stale" } } });
+    expect(probe?.output).not.toHaveProperty("sent");
+    expect(probe?.output).not.toHaveProperty("wouldSend");
+    expect((await h.run(runId)).dryRun).toBe(true);
+  });
+});
+
+describe("[TC-PDFLOW-364] an outcome no edge leaves is not taken", () => {
+  const flow = (extra: Json = {}): Json =>
+    definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "stale", when: { exit: 2 }, set: { title: "Stale" } }, { name: "fresh", when: { match: "^FRESH" } }] } },
+        { id: "ok", type: "delay", config: { ms: 1_000 } },
+        { id: "stale", type: "delay", config: { ms: 1_000 } },
+      ],
+      [["start", "probe"], ["probe", "ok", "success"], ["probe", "stale", "stale"]],
+      extra,
+    );
+
+  it("answers as the command would without it: success on 0, a failure on any other code", async () => {
+    const zero = await harness();
+    const a = await started(zero, flow());
+    await zero.answer(0, { exitCode: 0, stdout: "FRESH from scratch" });
+    expect((await zero.steps(a.runId)).get("probe")).toMatchObject({ status: "succeeded", output: { outcome: "fresh", values: {}, unconnected: true } });
+    expect((await zero.steps(a.runId)).get("ok")).toBeDefined();
+    const odd = await harness();
+    const raw = flow() as { nodes: Array<{ id: string; config: { outcomes: Json[] } }> };
+    raw.nodes.find((node) => node.id === "probe")!.config.outcomes[1] = { name: "fresh", when: { exit: 7 } };
+    const b = await started(odd, raw);
+    await odd.answer(0, { exitCode: 7 });
+    expect((await odd.steps(b.runId)).get("probe")).toMatchObject({ status: "failed", code: "EXIT_NONZERO", output: { outcome: "fresh", values: {}, unconnected: true, exitCode: 7 } });
+  });
+
+  it("still says which verdict the command gave, and its values, to a step that does not know how the graph was wired", async () => {
+    const h = await harness();
+    const { runId } = await started(h, flow());
+    await h.answer(0, { exitCode: 2 });
+    // `stale` has its line here, so this one is taken; the verdict of an unconnected one is read from the step the same way.
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ branch: "stale", output: { outcome: "stale", values: { title: "Stale" } } });
+    expect((await h.steps(runId)).get("probe")?.output).not.toHaveProperty("unconnected");
+    const raw = flow() as { nodes: Array<{ id: string }>; edges: Array<{ id: string; from: string; when: string }> };
+    raw.edges = raw.edges.filter((edge) => edge.when !== "stale");
+    raw.nodes = raw.nodes.filter((node) => node.id !== "stale");
+    const loose = await harness();
+    const second = await started(loose, raw);
+    await loose.answer(0, { exitCode: 2 });
+    expect((await loose.steps(second.runId)).get("probe")).toMatchObject({ status: "failed", code: "EXIT_NONZERO", output: { outcome: "stale", values: { title: "Stale" }, unconnected: true } });
+  });
+
+  it("takes it when a default branch leaves it", async () => {
+    const h = await harness();
+    const raw = flow({ defaults: { kinds: { "host.exec": { fresh: "stale" } } } }) as { nodes: Array<{ id: string; config: { outcomes: Json[] } }> };
+    raw.nodes.find((node) => node.id === "probe")!.config.outcomes[1] = { name: "fresh", when: { exit: 7 } };
+    const { runId } = await started(h, raw);
+    await h.answer(0, { exitCode: 7 });
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "fresh", output: { outcome: "fresh" } });
+    expect((await h.steps(runId)).get("stale")).toBeDefined();
+  });
+});
+
+describe("[TC-PDFLOW-464] a command with no exit code takes no outcome", () => {
+  const flow = (match: string): Json =>
+    definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "seen", when: { match } }] } },
+        { id: "seen", type: "delay", config: { ms: 1_000 } },
+        { id: "bad", type: "delay", config: { ms: 2_000 } },
+      ],
+      [["start", "probe"], ["probe", "seen", "seen"], ["probe", "bad", "failure"]],
+    );
+
+  const cases = [
+    ["never started (exit -1, nothing printed)", "^$", { exitCode: -1, stdout: "" }],
+    ["killed by a signal after it printed", "^OK", { exitCode: -1, stdout: "OK so far\n" }],
+    ["timed out after it printed", "^OK", { exitCode: 143, stdout: "OK so far\n", timedOut: true }],
+    ["refused before it started", "^$", { exitCode: -1, stdout: "", code: "EXEC_DISABLED", message: "no" }],
+  ] as const;
+
+  it("goes to the built-in failure when it never started, was killed, timed out or was refused", async () => {
+    for (const [name, match, answer] of cases) {
+      const h = await harness();
+      const { runId } = await started(h, flow(match));
+      await h.answer(0, { ...answer });
+      const steps = await h.steps(runId);
+      expect(steps.get("probe"), name).toMatchObject({ status: "failed", output: { outcome: "failure", values: {} } });
+      expect(steps.get("probe")?.output, name).not.toHaveProperty("unconnected");
+      expect(steps.get("seen"), name).toBeUndefined();
+      expect(steps.get("bad"), name).toBeDefined();
+    }
+  });
+
+  it("still takes one for a real exit code, 0 included", async () => {
+    const h = await harness();
+    const { runId } = await started(h, flow("^$"));
+    await h.answer(0, { exitCode: 0, stdout: "" });
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "seen" });
+  });
+});
+
+describe("[TC-PDFLOW-465] an outcome the repeat group has an edge for ends the group with it", () => {
+  const flow = (groupEdge: boolean): Json =>
+    definition(
+      [
+        { id: "loop", type: "repeat", config: { max: 3 } },
+        { id: "probe", type: "host.exec", group: "loop", config: { hostId: HOST, command: "probe", outcomes: [{ name: "again", when: { match: "^PENDING" } }, { name: "ready", when: { match: "^READY" } }] } },
+        ...(groupEdge ? [{ id: "fine", type: "notify", config: { title: "ready" } }] : []),
+        { id: "settled", type: "notify", config: { title: "done" } },
+      ],
+      [["start", "loop"], ["probe", "loop", "again"], ...(groupEdge ? [["loop", "fine", "ready"] as [string, string, string]] : []), ["loop", "settled", "done"]],
+    );
+
+  it("ends the group with the branch, and does not mark the outcome unconnected", async () => {
+    const h = await harness();
+    const told: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { told.push(notice.title); } } });
+    const { runId } = await started(h, flow(true));
+    await h.answer(0, { exitCode: 0, stdout: "READY" });
+    const steps = await h.steps(runId);
+    expect(steps.get("probe")).toMatchObject({ status: "succeeded", branch: "ready", output: { outcome: "ready" } });
+    expect(steps.get("probe")?.output).not.toHaveProperty("unconnected");
+    expect(steps.get("loop")).toMatchObject({ status: "succeeded", branch: "ready" });
+    expect(told).toEqual(["ready"]);
+  });
+
+  it("still takes the built-in branch, marked unconnected, when neither the step nor the group has a line for it", async () => {
+    const h = await harness();
+    const { runId } = await started(h, flow(false));
+    await h.answer(0, { exitCode: 0, stdout: "READY" });
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", output: { outcome: "ready", unconnected: true } });
+    expect((await h.steps(runId)).get("loop")).toMatchObject({ branch: "done" });
+  });
+});
+
+describe("[TC-PDFLOW-466] a stored version that today's save check would refuse still loads, and fails at its step with a sentence", () => {
+  const heavy = "a*b*c*d*";
+  const exec = (): Json =>
+    definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "seen", when: { match: "^ok" } }] } },
+        { id: "seen", type: "delay", config: { ms: 1_000 } },
+      ],
+      [["start", "probe"], ["probe", "seen", "seen"]],
+    );
+  /** The version as it was stored when the check let this much through. */
+  const stored = async (h: Harness, raw: Json, change: (stored: Json) => void): Promise<string> => {
+    const workflow = await h.service.create(ORG, OWNER, raw);
+    const versions = h.db.getRepository(WorkflowVersion);
+    const version = await versions.findOneOrFail({ where: { workflowId: workflow.id } });
+    const text = JSON.parse(version.definition) as Json;
+    change(text);
+    await versions.update({ id: version.id }, { definition: JSON.stringify(text) });
+    return workflow.id;
+  };
+  const node = (text: Json, id: string): { config: Json } => (text.nodes as Array<{ id: string; config: Json }>).find((candidate) => candidate.id === id)!;
+
+  it("refuses the pattern at save", async () => {
+    const h = await harness();
+    const raw = exec();
+    ((node(raw, "probe").config.outcomes as Json[])[0]!.when as Json).match = heavy;
+    expect(await codeOf(h.service.create(ORG, OWNER, raw))).toBe("WORKFLOW_INVALID");
+  });
+
+  it("runs a stored command pattern the check refuses by failing the step before the command is sent", async () => {
+    const h = await harness();
+    const id = await stored(h, exec(), (text) => { ((node(text, "probe").config.outcomes as Json[])[0]!.when as Json).match = heavy; });
+    const run = await h.service.runManual(ORG, id, OWNER, {});
+    await h.drain();
+    const probe = (await h.steps(run.id)).get("probe");
+    expect(probe).toMatchObject({ status: "failed", code: "EXEC_OUTCOME_PATTERN" });
+    expect(String(probe?.message)).toMatch(/outcome seen cannot be used/);
+    expect(h.execs).toHaveLength(0);
+    expect((await h.run(run.id)).status).toBe("failed");
+  });
+
+  it("runs a stored task pattern the check refuses by failing the step", async () => {
+    const files = new FakeFiles();
+    const h = await harness({ files });
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    Object.assign(session, { state: "idle", profile: "claude", since: Math.floor(h.clock.now / 1000) - 60 });
+    const id = await stored(h, taskFlow(), (text) => { ((node(text, "task").config.outcomes as Json[])[0] as Json).pattern = heavy; });
+    const run = await h.service.runManual(ORG, id, OWNER, {});
+    await h.drain();
+    expect((await h.steps(run.id)).get("task")).toMatchObject({ status: "failed", code: "TASK_PATTERN_INVALID" });
+    expect(h.dispatch.submits).toHaveLength(0);
+  });
+});
+
+describe("[TC-PDFLOW-467] a command's first line is empty when its record holds none", () => {
+  it("takes an outcome that matches the empty line when the definition gained outcomes after the command was sent", async () => {
+    const h = await harness();
+    const raw = definition(
+      [
+        { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe" } },
+        { id: "quiet", type: "delay", config: { ms: 1_000 } },
+      ],
+      [["start", "probe"], ["probe", "quiet", "quiet"]] as Array<[string, string, string]>,
+    );
+    // Written without the outcomes, as an older record of the step would be: the command is sent asking for no first line.
+    const workflow = await h.service.create(ORG, OWNER, JSON.parse(JSON.stringify(raw).replace('"command":"probe"', '"command":"probe","outcomes":[{"name":"quiet","when":{"match":"^$"}}]')) as Json);
+    const version = await h.db.getRepository(WorkflowVersion).findOneOrFail({ where: { workflowId: workflow.id } });
+    const cached = (await h.engine.definitionOf(version.id)).definition.nodes.find((node) => node.id === "probe");
+    const outcomes = cached?.config.outcomes;
+    if (cached) delete cached.config.outcomes;
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    if (cached) cached.config.outcomes = outcomes;
+    await h.answer(0, { exitCode: 0, stdout: "anything" });
+    expect((await h.steps(run.id)).get("probe")).toMatchObject({ status: "succeeded", branch: "quiet", output: { outcome: "quiet" } });
+  });
+});
+
+describe("[TC-PDFLOW-603] a command's outcome pattern is answered by the bounded evaluator, never in the server's thread", () => {
+  const flow = (): Json => definition(
+    [
+      { id: "probe", type: "host.exec", config: { hostId: HOST, command: "probe", outcomes: [{ name: "ahead", when: { match: "^AHEAD\\b" } }] } },
+      { id: "on-ahead", type: "notify", config: { title: "ahead" } },
+    ],
+    [["start", "probe"], ["probe", "on-ahead", "ahead"]],
+  );
+  const evaluator = (verdict: { ok: true; value: boolean } | { ok: false; code: string; message: string }, asked: Array<{ key: string; pattern: string; flags: string; subject: string }>): PatternEvaluator => ({
+    test: async (key: string, pattern: string, flags: string, subject: string) => { asked.push({ key, pattern, flags, subject }); return verdict; },
+    exec: async () => ({ ok: true as const, value: null }),
+    matches: async () => ({ ok: true as const, value: false }),
+    close: async () => undefined,
+    stats: () => ({ started: 0, ended: 0, alive: 0, waiting: 0 }),
+  }) as unknown as PatternEvaluator;
+
+  it("asks the evaluator under the run's key, with the first line, and takes the branch it answers", async () => {
+    const asked: Array<{ key: string; pattern: string; flags: string; subject: string }> = [];
+    const h = await harness({ patterns: evaluator({ ok: true, value: true }, asked) });
+    const { workflowId, runId } = await startedDry(h, flow());
+    await h.answer(0, { exitCode: 1, stdout: "AHEAD of main\nmore" });
+    await h.drain();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ key: `dry:${workflowId}`, pattern: "^AHEAD\\b", subject: "AHEAD of main" });
+    expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "ahead" });
+  });
+
+  it("fails the step when the evaluator took too long, and does not read that as no match", async () => {
+    const asked: Array<{ key: string; pattern: string; flags: string; subject: string }> = [];
+    const h = await harness({ patterns: evaluator({ ok: false, code: "PATTERN_TIMEOUT", message: "The pattern took too long" }, asked) });
+    const { runId } = await started(h, flow());
+    await h.answer(0, { exitCode: 1, stdout: "AHEAD" });
+    await h.drain();
+    expect(asked.length).toBeGreaterThan(0);
+    const step = (await h.steps(runId)).get("probe");
+    expect(step).toMatchObject({ status: "failed", code: "PATTERN_TIMEOUT" });
+    expect(step?.branch ?? null).not.toBe("failure");
+  });
+});

@@ -9,7 +9,7 @@
  * "again" edges are not lines (a line back up to the frame would cross the cards it frames):
  * the step each leaves from carries a small return mark (`again`) instead.
  */
-import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, HANDOFF_TYPE, isAgainEdge, isTriggerType, REPEAT_TYPE, repeatPasses, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, cleanupNodeIds, edgeConditions, execOutcomeBranches, execOutcomeWarnings, HANDOFF_TYPE, isAgainEdge, isTriggerType, REPEAT_TYPE, repeatPasses, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import type { Edge, Node } from "@xyflow/svelte";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { IssueIndex } from "./graph";
@@ -17,6 +17,15 @@ import { NODE_HEIGHT, NODE_WIDTH } from "./graph";
 import { inheritedByNode } from "./defaults";
 import { frameBox, routeEdges, type EdgeRoute } from "./layout";
 import { edgeConditionLabel, nodeSummary, nodeTitle, typeLabel } from "./node-form";
+
+/** The card's mark for a command with outcomes: how many there are and how many go nowhere. */
+function outcomeMark(definition: WorkflowDefinition, node: WorkflowNode): { outcomes: { count: number; unconnected: number } } | null {
+  if (node.type !== "host.exec") return null;
+  const count = execOutcomeBranches(node.config).length;
+  if (count === 0) return null;
+  const unconnected = execOutcomeWarnings(definition).filter((warning) => warning.nodeId === node.id).length;
+  return { outcomes: { count, unconnected } };
+}
 
 export type WorkflowNodeData = {
   id: string;
@@ -44,6 +53,8 @@ export type WorkflowNodeData = {
   carried?: boolean;
   /** How many branches it takes from the workflow's defaults: not drawn, marked on the card. */
   inherited?: number;
+  /** How many outcomes a command declares and how many of them no line leaves: marked on the card, named in its panel. */
+  outcomes?: { count: number; unconnected: number };
   /** Its "again" edges back to its repeat group: not drawn, marked on the card. */
   again?: AgainMark[];
 };
@@ -163,6 +174,7 @@ export function toFlowNodes(
         ...(mark?.changed ? { changed: true } : {}),
         ...(mark?.carried ? { carried: true } : {}),
         ...(inherited > 0 ? { inherited } : {}),
+        ...(outcomeMark(definition, node) ?? {}),
         ...(marks ? { again: marks } : {}),
       },
     };

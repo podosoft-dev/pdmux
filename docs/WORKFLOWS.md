@@ -178,7 +178,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
-| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
+| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `outcomes` makes the command choose a branch by its own result (§3.16) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
@@ -598,7 +598,7 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   200 characters. They are tried in order and **the first match wins**. So that a pattern cannot
   run for long, it is checked when the workflow is saved (`TASK_PATTERN_INVALID`): 1 to 200
   characters, no back-reference, no repeated group that holds a repeat or a choice, such as
-  `(a+)+` or `(a|aa)*`, and at most 3 repeats.
+  `(a+)+` or `(a|aa)*`, and at most 3 repeats (`*`, `+`, `{n,m}`).
 - **The result file.** The step names it, not the author:
   `<folder>/<run id>/<step id>-p<pass>-a<attempt>.txt` (`.json` for a JSON result). It is relative
   to the home folder of the account the agent runs as, and new for every run, step, pass of a
@@ -1321,6 +1321,88 @@ What it changes:
   would hide runs that did something. Older runs stay visible as ordinary runs and keep 30 days; only runs that end
   after the upgrade are classed, and the first sweep after that starts removing the old ones among them.
   The setting is read per organization, so changing it needs no restart.
+
+### 3.16 A command that chooses its branch: `host.exec` outcomes
+
+Without `outcomes` a command has two branches: `success` when it exits 0 and `failure` otherwise. With
+`outcomes` it can also take a branch named for what it found, so a graph does not need a condition step after
+it to read an exit code or a line.
+
+- **`outcomes`** is an ordered list of at most 8. Each has a `name`, a `when` and, optionally, a `set`.
+  - `name`: a lowercase letter, then lowercase letters, digits or `-`, at most 32 characters. It is the
+    name of a branch, so it is unique in the node and is not `success` or `failure`
+    (`EXEC_OUTCOME_NAME`, `EXEC_OUTCOME_DUPLICATE`, `EXEC_OUTCOME_RESERVED`).
+  - `when.exit`: one exit code or a list of at most 8, each 0 to 255 (`EXEC_OUTCOME_EXIT`).
+  - `when.match`: a regular expression tested against the **first line** of standard output (`EXEC_OUTCOME_PATTERN`).
+    With both `exit` and `match`, both must hold. A `when` with neither is refused (`EXEC_OUTCOME_WHEN`).
+  - `set`: up to 8 named values, each a template of at most 200 characters filled in when the outcome is
+    taken, and cut to 500 characters (`EXEC_VALUES_TOO_MANY`, `EXEC_VALUE_NAME`, `EXEC_VALUE_TEMPLATE`). The
+    command has already run, so a value may read its own `stdout`, `stderr`, `exitCode` and `timedOut` (`{{ nodes.<id>.output.stdout }}`), and no other output of its own.
+- **The first outcome that fits is the branch taken**, in the order written. None fits, or there are no
+  outcomes: the step is as it always was, `success` on 0 and `failure` (`EXIT_NONZERO`) otherwise. A command
+  that timed out, was not found, could not start or was killed by a signal ran to no exit code, so no outcome is
+  taken: it is `failure`.
+- **The first line** is the output up to the first line break, a leading byte order mark dropped, cut to
+  200 characters (never inside a character, an emoji counts as one). It is read from the whole output, not from
+  the 16 KiB kept in `stdout`.
+- **A pattern is bounded.** It is 1 to 200 characters in Unicode mode and, so that no pattern can hold the
+  server, may have no back-reference, no repeated group with a repeat or a choice inside (`(a+)+`, `(a|aa)*`)
+  and at most 3 repeats (`*`, `+`, `{n,m}`), the bound a task's result patterns have. ⚠ **That check does not bound
+  the time a match takes**: `?` and `|` are free, so `(?:a?a?a?a?a?a?a?a?a?a?)?` three times, or twenty-three
+  `(?:a|aa)`, pass it and still run for seconds. The protection is a time bound on the match itself: the pattern
+  is put to one matcher the server supplies, which stops it at a deadline. The longest input it can see is 200
+  characters. A stored version whose pattern today's check would refuse still loads; the step fails with a sentence
+  (`EXEC_OUTCOME_PATTERN`) before the command is sent. Prefer exit codes, or make the command print a fixed first line
+  and match that.
+- **What a later step reads.** The step's output has `outcome` (the outcome taken or matched, or `success` or
+  `failure` when none was) and `values` (an object, empty when none). A step after a join reads them like any output:
+  `{{ nodes.probe.output.outcome }}`, `{{ nodes.probe.output.values.title }}`.
+- **An edge** names an outcome in its `when`, as it names `success`. An edge that names an outcome the node does not
+  declare is refused (`EDGE_BAD_CONDITION`). An outcome that no edge leaves is **not** refused: the editor says so under
+  it. A run that gets it takes the built-in branch instead (`success` on 0, `failure` otherwise), so it never ends
+  quietly on a branch that goes nowhere; the output still says which outcome matched and holds its `values`, and
+  `unconnected: true` says no line left it. A default branch (§2) counts as a line.
+- **Where it is allowed**: wherever `host.exec` is, so in the clean-up graph and in a repeat group, where a pass leaves by
+  an outcome like any other branch.
+- **A dry run** (§5.6) runs the command for real, as it does for every `host.exec`, so the outcome is the one the real
+  result gives and the branch is taken. Nothing is held back.
+- **The editor.** The node panel lists the outcomes in the order they are tried, each with its name, exit codes, pattern and
+  values, and adds, removes and reorders them (the two arrow buttons, or Alt and the arrow keys in the name box). The card
+  shows how many it has. The run page's step says which outcome the command gave.
+
+Example: a command with three outcomes, and a notification after the join that reads the value.
+
+```json
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "Check the release folder",
+  "inputs": [],
+  "nodes": [
+    { "id": "start", "type": "trigger.manual", "config": {} },
+    { "id": "probe", "type": "host.exec", "config": {
+        "hostId": "3f0c7c1e-8d9b-4b5e-9c55-2f6a1d0b7a42", "command": "/opt/tools/check-release",
+        "outcomes": [
+          { "name": "stale", "when": { "exit": 2 }, "set": { "title": "Release is stale: {{ nodes.probe.output.stdout }}" } },
+          { "name": "missing", "when": { "match": "^MISSING\\b" }, "set": { "title": "Release is missing" } },
+          { "name": "empty", "when": { "exit": [3, 4], "match": "^$" }, "set": { "title": "The check printed nothing" } }
+        ] } },
+    { "id": "rebuild", "type": "http.request", "config": { "connection": "ci", "method": "POST", "path": "/rebuild" } },
+    { "id": "page", "type": "notify", "config": { "title": "Release check", "message": "{{ nodes.probe.output.outcome }}: {{ nodes.probe.output.values.title }}" } }
+  ],
+  "edges": [
+    { "id": "e1", "from": "start", "to": "probe", "when": "success" },
+    { "id": "e2", "from": "probe", "to": "rebuild", "when": "stale" },
+    { "id": "e3", "from": "probe", "to": "page", "when": "missing" },
+    { "id": "e4", "from": "probe", "to": "page", "when": "empty" },
+    { "id": "e5", "from": "rebuild", "to": "page", "when": "success" }
+  ]
+}
+```
+
+The `probe` step takes `stale` on exit 2, `missing` when the first line starts with `MISSING`, `empty` on exit 3 or 4 with an
+empty first line, and `success` or `failure` otherwise (those two have no line here, so a run that gets them ends there).
+`page` is reached by three lines; whichever came first, it reads the same `outcome` and `values` (a `values.title` the taken
+outcome did not set would be an unknown reference, so each outcome that leads to `page` sets it).
 
 ## 4. Choosing a session
 

@@ -8,6 +8,7 @@
  * and the choices that depend on the fleet (programs the hosts reported, the picks a
  * node can work on).
  */
+import { isOutcomeListIssue } from "./exec-outcomes";
 import {
   AI_PROGRAM_IDS,
   ancestorsOf,
@@ -30,6 +31,7 @@ import {
   TASK_TYPE,
   taskFormat,
   taskOutcomes,
+  execOutcomeBranches,
   type CheckVerdict,
   type SessionCheckRule,
   WORKFLOW_NODE_TYPES,
@@ -45,7 +47,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "skip" | "save";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save";
 
 export interface FieldSpec {
   name: string;
@@ -105,6 +107,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "choices";
     case "taskOutcomes":
       return "outcomes";
+    case "execOutcomes":
+      return "execOutcomes";
     case "skip":
       return "skip";
     case "save":
@@ -489,7 +493,7 @@ function badKeyOf(issue: Pick<WorkflowIssue, "code" | "path">, keys: unknown): s
 export function fieldMessages(issues: readonly Pick<WorkflowIssue, "code" | "path">[], node: Pick<WorkflowNode, "type" | "config">, name: string, copy: Copy): string[] {
   const field = WORKFLOW_NODE_TYPES[node.type]?.fields[name];
   // A check's rules carry their problems on the rule they name (`ruleIssues`); under the list, only the list's own.
-  const own = issues.filter((issue) => issueField(issue) === name && (node.type !== "session.check" || name !== "rules" || isRuleListIssue(issue)));
+  const own = issues.filter((issue) => issueField(issue) === name && (node.type !== "session.check" || name !== "rules" || isRuleListIssue(issue)) && (node.type !== "host.exec" || name !== "outcomes" || isOutcomeListIssue(issue)));
   const keys = node.type === "agent.answer" && name === "keys" ? node.config.keys : undefined;
   const messages: string[] = [];
   const say = (message: string): void => {
@@ -539,6 +543,8 @@ export function edgeConditionLabel(source: Pick<WorkflowNode, "type" | "config">
   }
   // A task's outcome is a name its author chose, and reads as that name: `done` is not a repeat group's "when done".
   if (source?.type === TASK_TYPE && taskOutcomes(source.config).some((outcome) => outcome.name === when)) return when;
+  // A command's outcome is a name its author chose, too.
+  if (source?.type === "host.exec" && execOutcomeBranches(source.config).includes(when)) return when;
   if (source?.type === "agent.judge" && Array.isArray(source.config.choices) && when !== "success" && when !== "failure") {
     const choice = (source.config.choices as unknown[]).find((candidate) => typeof candidate === "object" && candidate !== null && (candidate as { id?: unknown }).id === when);
     if (choice) return approvalOptionLabel(choice, locale).trim() || when;

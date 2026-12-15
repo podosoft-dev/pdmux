@@ -30,8 +30,9 @@ import {
 	type WorkflowNode,
 } from './workflow-definition.js';
 import { answerKeys, edgeConditions } from './workflow-definition.js';
+import { execOutcomes } from './workflow-exec.js';
 import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type FieldProblem } from './workflow-inputs.js';
-import { cleanupEntryOutput, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
+import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { cutText, taskFormat, taskResultPath, textLength } from './workflow-task.js';
 import { jsonBytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 
@@ -262,6 +263,16 @@ export function givenBranchProblem(definition: WorkflowDefinition, given: readon
 		if (!branches.includes(item.branch)) {
 			return `${item.nodeId} (${node.type}) has the branches ${branches.join(', ') || 'none'}: it cannot take ${item.branch}`;
 		}
+		// A command answers `success` on exit 0 unless an outcome takes that exit with a line to follow. Read in order, as a run does:
+		// an outcome with no line that can take exit 0 gives `success` (the built-in branch), so nothing after it matters.
+		if (item.branch === 'success' && node.type === 'host.exec') {
+			for (const outcome of execOutcomes(node.config)) {
+				const exits = outcome.when.exit === undefined ? null : [outcome.when.exit].flat();
+				if (exits !== null && !exits.includes(0)) continue;
+				if (!branchLeaves(definition, node, outcome.name)) break;
+				if (outcome.when.match === undefined) return `${item.nodeId} (host.exec) cannot take success: its outcome ${outcome.name} takes every exit 0`;
+			}
+		}
 	}
 	return null;
 }
@@ -329,7 +340,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const undecided: TraceResult['undecided'] = [];
 
 	/** Whether the next step depends on a choice: an edge out of the node is named for something other than success or failure. */
-	const hasChoice = (node: WorkflowNode): boolean => definition.edges.some((edge) => edge.from === node.id && edge.when !== 'success' && edge.when !== 'failure');
+	const hasChoice = (node: WorkflowNode): boolean => definition.edges.some((edge) => edge.from === node.id && edge.when !== 'success' && edge.when !== 'failure') || execOutcomeLeaves(definition, node);
 
 	/**
 	 * Whether a template that names nothing is a failure for certain. A value the trace was not given is not one: a real run
@@ -356,7 +367,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			const output = item.output ?? {};
 			if (item.branch === 'failure') return { source: 'given', phase: 'failed', branch: null, output };
 			if (item.branch !== undefined) return { source: 'given', phase: 'succeeded', branch: item.branch, output };
-			const outcome = outcomeOfOutput(node, output);
+			const outcome = outcomeOfOutput(node, output, execOutcomeLeaves(definition, node));
 			return { source: 'given', phase: outcome?.phase ?? 'succeeded', branch: outcome ? outcome.branch : hasChoice(node) ? UNDECIDED : ordinaryBranch(node, definition), output };
 		}
 		// A step that ran outside a group in an older version is its latest pass when it is asked for as pass 0.

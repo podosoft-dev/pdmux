@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { CLEANUP_ENTRY_TYPE, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -69,6 +69,7 @@
   } from "../node-form";
   import { catalogOf, modelChoices } from "../programs";
   import CheckRulesField from "./check-rules-field.svelte";
+  import ExecOutcomesField from "./exec-outcomes-field.svelte";
   import ModelPicker from "./model-picker.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
@@ -112,6 +113,8 @@
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
   const node = $derived(editor.node(nodeId));
+  /** The outcomes of this command that no line leaves: the panel says so under each. */
+  const unconnectedOutcomes = $derived(node ? execOutcomeWarnings(editor.draft).filter((warning) => warning.nodeId === node.id).map((warning) => warning.outcome) : []);
   const problems = $derived(node ? (editor.index.byNode.get(node.id) ?? []) : []);
   /** Fields drawn outside the spec's list: the node's own name, timeout, retry and onError. */
   const OWN_FIELDS = new Set(["name", "timeoutMs", "retry", "onError"]);
@@ -446,6 +449,8 @@
     </Select.Root>
   {:else if spec.widget === "checkRules"}
     <CheckRulesField {id} {value} issues={problems} {editable} onChange={(rules) => setField(spec.name, rules)} />
+  {:else if spec.widget === "execOutcomes"}
+    <ExecOutcomesField {id} {value} issues={problems} {editable} unconnected={unconnectedOutcomes} onChange={(rows) => setField(spec.name, rows)} />
   {:else if spec.widget === "program"}
     <ProgramPicker {id} value={text(value)} {catalog} reported={programChoices(hosts, editor.draft, current, catalog.map((program) => program.id))} disabled={!editable} {canManage} clearable={!spec.field.required}
       onChange={(program) => setField(spec.name, program)} onCatalog={(next) => (editor.programs = next)} />

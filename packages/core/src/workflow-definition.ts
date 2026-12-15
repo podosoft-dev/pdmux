@@ -27,6 +27,18 @@ import {
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
 import { RUN_TAG_LIMITS } from './run-tags.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
+import {
+	EXEC_BUILT_IN_BRANCHES,
+	EXEC_EXIT_CODES_MAX,
+	EXEC_EXIT_MAX,
+	EXEC_OUTCOME_NAME_PATTERN,
+	EXEC_OUTCOMES_MAX,
+	EXEC_VALUE_NAME_PATTERN,
+	EXEC_VALUE_TEMPLATE_MAX,
+	EXEC_VALUES_MAX,
+	execOutcomeBranches,
+	execPatternIssue,
+} from './workflow-exec.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
 import { matchPatternProblem } from './workflow-match.js';
@@ -175,6 +187,8 @@ export type WorkflowFieldKind =
 	| 'choices'
 	/** `agent.task`: 1 to `maxLength` outcomes `{ name, pattern }`, each a branch of the node (`taskPatternIssue`). */
 	| 'taskOutcomes'
+	/** `host.exec`: 1 to `maxLength` outcomes `{ name, when: { exit?, match? }, set? }`, each a branch of the node (`execOutcomes`). */
+	| 'execOutcomes'
 	/** `session.check`: 1 to `maxLength` rules (`checkRuleProblems`); each id once. */
 	| 'checkRules'
 	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes? }` (`ISSUE_SKIP_LIMITS`). */
@@ -529,7 +543,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			execTimeoutMs: { kind: 'number', min: 1_000, max: 600_000 },
 			// A command that only checks: a run that did nothing else is not announced (run-acts.ts).
 			readOnly: { kind: 'boolean' },
+			// Branches by the command's own result (workflow-exec.ts); none, and it is `success` or `failure`.
+			outcomes: { kind: 'execOutcomes', maxLength: EXEC_OUTCOMES_MAX },
 		},
+		branches: (config) => execOutcomeBranches(config),
 	},
 	// ⚠ RUNS THE CLAUDE CODE CLI ONCE ON A HOST and branches on its structured answer. Targets
 	// a host or a session's host as `host.exec` does. The command is not a template for the
@@ -1116,6 +1133,8 @@ export function hostInWorkflowScope(
 
 class Issues {
 	readonly list: WorkflowIssue[] = [];
+	/** Reading a stored definition: a check that only got stricter after it was saved is the step's to make (`taskPatternIssue`). */
+	stored = false;
 	add(path: string, code: string, message: string, at: { nodeId?: string; edgeId?: string } = {}): void {
 		if (this.list.length < 200) this.list.push({ path, code, message, ...at });
 	}
@@ -1297,8 +1316,74 @@ function parseField(
 				} else {
 					seen.add(outcome.name);
 				}
-				const problem = typeof outcome.pattern === 'string' ? taskPatternIssue(outcome.pattern) : 'An outcome has a pattern';
+				const problem = typeof outcome.pattern !== 'string' ? 'An outcome has a pattern' : issues.stored ? null : taskPatternIssue(outcome.pattern);
 				if (problem) issues.add(`${outcomePath}.pattern`, 'TASK_PATTERN_INVALID', problem, at);
+			});
+			return;
+		}
+		case 'execOutcomes': {
+			if (!Array.isArray(value) || value.length === 0) {
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} must list 1 to ${max} outcomes`, at);
+				return;
+			}
+			if (value.length > max) {
+				issues.add(fieldPath, 'EXEC_OUTCOMES_TOO_MANY', `A command has at most ${max} outcomes`, at);
+				return;
+			}
+			const seen = new Set<string>();
+			value.forEach((outcome, index) => {
+				const outcomePath = `${fieldPath}[${index}]`;
+				if (!isRecord(outcome)) {
+					issues.add(outcomePath, 'FIELD_INVALID', 'An outcome is { name, when, set? }', at);
+					return;
+				}
+				unknownKeys(outcome, ['name', 'when', 'set'], outcomePath, issues, at);
+				if (typeof outcome.name !== 'string' || !EXEC_OUTCOME_NAME_PATTERN.test(outcome.name)) {
+					issues.add(`${outcomePath}.name`, 'EXEC_OUTCOME_NAME', "An outcome's name starts with a lowercase letter and holds lowercase letters, digits and dashes, at most 32 characters", at);
+				} else if ((EXEC_BUILT_IN_BRANCHES as readonly string[]).includes(outcome.name)) {
+					issues.add(`${outcomePath}.name`, 'EXEC_OUTCOME_RESERVED', `An outcome cannot be named ${EXEC_BUILT_IN_BRANCHES.join(' or ')}: every command has those branches`, at);
+				} else if (seen.has(outcome.name)) {
+					issues.add(`${outcomePath}.name`, 'EXEC_OUTCOME_DUPLICATE', `Outcome ${outcome.name} appears twice`, at);
+				} else {
+					seen.add(outcome.name);
+				}
+				const whenPath = `${outcomePath}.when`;
+				const when = outcome.when;
+				if (!isRecord(when)) {
+					issues.add(whenPath, 'EXEC_OUTCOME_WHEN', 'An outcome says when it is taken: an exit code, a pattern for the first line of the output, or both', at);
+				} else {
+					unknownKeys(when, ['exit', 'match'], whenPath, issues, at);
+					if (when.exit === undefined && when.match === undefined) {
+						issues.add(whenPath, 'EXEC_OUTCOME_WHEN', 'An outcome says when it is taken: an exit code, a pattern for the first line of the output, or both', at);
+					}
+					if (when.exit !== undefined) {
+						const codes = Array.isArray(when.exit) ? when.exit : [when.exit];
+						if (codes.length === 0 || codes.length > EXEC_EXIT_CODES_MAX || !codes.every((code) => wholeNumber(code, 0, EXEC_EXIT_MAX))) {
+							issues.add(`${whenPath}.exit`, 'EXEC_OUTCOME_EXIT', `An exit code is a whole number from 0 to ${EXEC_EXIT_MAX}, or a list of 1 to ${EXEC_EXIT_CODES_MAX} of them`, at);
+						}
+					}
+					if (when.match !== undefined) {
+						const problem = typeof when.match !== 'string' ? 'An outcome has a pattern' : issues.stored ? null : execPatternIssue(when.match);
+						if (problem) issues.add(`${whenPath}.match`, 'EXEC_OUTCOME_PATTERN', problem, at);
+					}
+				}
+				if (outcome.set === undefined) return;
+				const setPath = `${outcomePath}.set`;
+				if (!isRecord(outcome.set)) {
+					issues.add(setPath, 'FIELD_INVALID', 'set is { name: template }', at);
+					return;
+				}
+				const entries = Object.entries(outcome.set);
+				if (entries.length > EXEC_VALUES_MAX) issues.add(setPath, 'EXEC_VALUES_TOO_MANY', `An outcome sets at most ${EXEC_VALUES_MAX} values`, at);
+				for (const [key, template] of entries.slice(0, EXEC_VALUES_MAX)) {
+					if (!EXEC_VALUE_NAME_PATTERN.test(key)) {
+						issues.add(`${setPath}.${key}`, 'EXEC_VALUE_NAME', "A value's name starts with a lowercase letter and holds lowercase letters, digits, dashes and underscores, at most 32 characters", at);
+					} else if (typeof template !== 'string' || [...template].length > EXEC_VALUE_TEMPLATE_MAX) {
+						issues.add(`${setPath}.${key}`, 'EXEC_VALUE_TEMPLATE', `A value is text of at most ${EXEC_VALUE_TEMPLATE_MAX} characters`, at);
+					} else {
+						checkTemplate(template, `${setPath}.${key}`, issues, at);
+					}
+				}
 			});
 			return;
 		}
@@ -1904,7 +1989,9 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					// A step inside a repeat group may read any step of its group: the latest pass's output,
 					// which for a step not yet run in this pass is the previous pass's.
 					const sameGroup = node.group !== undefined && byId.get(first ?? '')?.group === node.group;
-					if (root === 'nodes' && first !== undefined && !ancestors.has(first) && !sameGroup && !(cleanup.has(node.id) && byId.has(first) && !cleanup.has(first))) {
+					// A command's outcome values read its own stdout, stderr and exit code: the command has run when they are filled in.
+					const ownResult = node.type === 'host.exec' && name === 'outcomes' && first === node.id && segments[2] === 'output' && segments.length === 4 && ['stdout', 'stderr', 'exitCode', 'timedOut'].includes(segments[3] ?? '');
+					if (root === 'nodes' && first !== undefined && !ancestors.has(first) && !sameGroup && !ownResult && !(cleanup.has(node.id) && byId.has(first) && !cleanup.has(first))) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_NODE', `${first} does not run before this node`, at);
 					}
 					if (root === 'repeat' && first !== undefined && (byId.get(first)?.type !== REPEAT_TYPE || (node.group !== first && !ancestors.has(first)))) {
@@ -2198,6 +2285,9 @@ function templateTexts(field: WorkflowField, value: unknown): string[] {
 	if (field.kind === 'template') return typeof value === 'string' ? [value] : [];
 	if (field.kind === 'templates') return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 	if (field.kind === 'json') return jsonStrings(value);
+	if (field.kind === 'execOutcomes' && Array.isArray(value)) {
+		return value.flatMap((outcome) => (isRecord(outcome) && isRecord(outcome.set) ? Object.values(outcome.set).filter((text): text is string => typeof text === 'string') : []));
+	}
 	if (field.kind === 'localized' && isRecord(value)) {
 		return Object.values(value).flatMap((words) => (isRecord(words) ? Object.values(words).filter((text): text is string => typeof text === 'string') : []));
 	}
@@ -2275,8 +2365,11 @@ function parseDefaults(value: unknown, issues: Issues): WorkflowDefaults | undef
  * Parses and checks a definition. On success the result holds only the fields this
  * schema knows; on failure every issue found, each tied to its node or edge.
  */
-export function parseWorkflow(value: unknown): WorkflowParseResult {
+export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}): WorkflowParseResult {
 	const issues = new Issues();
+	// ⚠ A SAVE CHECK MAY GET STRICTER ONLY TOGETHER WITH A WAY FOR WHAT WAS SAVED TO LOAD AND RUN. A stored version is
+	// read without the pattern guard; the step that would run a pattern the guard refuses fails with a sentence.
+	issues.stored = options.stored === true;
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
 	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'defaults', 'layout'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);

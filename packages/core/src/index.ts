@@ -41,6 +41,7 @@ export * from './workflow-inputs.js';
 export * from './workflow-trace.js';
 export * from './trace-bounds.js';
 export * from './workflow-task.js';
+export * from './workflow-exec.js';
 export * from './session-check.js';
 export * from './workflow-definition.js';
 export * from './workflow-layout.js';

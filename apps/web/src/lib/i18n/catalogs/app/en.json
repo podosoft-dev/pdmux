@@ -1976,7 +1976,8 @@
       "againRemove": "Stop going again",
       "repeatMax": "Most passes: {count}",
       "repeatEmpty": "Select this frame and add a step: it goes inside.",
-      "repeatOnly": "Inside a repeat group: any step but a trigger, a clean-up or another group."
+      "repeatOnly": "Inside a repeat group: any step but a trigger, a clean-up or another group.",
+      "outcomesMark": "{count} outcomes"
     },
     "sheet": {
       "name": "Name",
@@ -2276,6 +2277,9 @@
       "notify": {
         "key": "Hold back by key",
         "minIntervalMinutes": "Hold the same key for (minutes)"
+      },
+      "host.exec": {
+        "outcomes": "Outcomes"
       }
     },
     "conditions": {
@@ -2508,7 +2512,17 @@
       "TASK_PATH_UNNAMED": "Name {{ task.resultPath }} in the prompt, so the CLI knows where to write its result.",
       "TEMPLATE_TASK_OUTSIDE": "{{ task.resultPath }} is read only in the prompt and the reminder of a task that reads a result file.",
       "TEMPLATE_NOTIFY_OUTSIDE": "{{ notify.held }} is read only in the title and the message of a notify step that has a key and a minimum interval.",
-      "NOTIFY_HOLD_INCOMPLETE": "A notify step needs both a key and a minimum interval, or neither."
+      "NOTIFY_HOLD_INCOMPLETE": "A notify step needs both a key and a minimum interval, or neither.",
+      "EXEC_OUTCOMES_TOO_MANY": "A command has at most 8 outcomes.",
+      "EXEC_OUTCOME_NAME": "An outcome's name starts with a lowercase letter and holds lowercase letters, digits and dashes, at most 32 characters.",
+      "EXEC_OUTCOME_RESERVED": "Every command already has the branches success and failure. Give the outcome another name.",
+      "EXEC_OUTCOME_DUPLICATE": "Two outcomes have the same name. Each name is one branch.",
+      "EXEC_OUTCOME_WHEN": "Say when this outcome is taken: an exit code, a pattern for the first line, or both.",
+      "EXEC_OUTCOME_EXIT": "An exit code is a whole number from 0 to 255. List at most 8, separated by commas.",
+      "EXEC_OUTCOME_PATTERN": "This pattern cannot be used: it is not a regular expression, it is too long (200 characters), or matching it could take too long (a repeated group with a repeat or a choice inside, a back-reference, or more than 3 repeats). Prefer exit codes, or make the command print a fixed first line.",
+      "EXEC_VALUES_TOO_MANY": "An outcome sets at most 8 values.",
+      "EXEC_VALUE_NAME": "A value's name starts with a lowercase letter and holds lowercase letters, digits, dashes and underscores, at most 32 characters.",
+      "EXEC_VALUE_TEMPLATE": "A value is text of at most 200 characters, with {{ }} fields that exist."
     },
     "settings": {
       "general": "General",
@@ -2679,7 +2693,10 @@
         "NOTIFY_KEY_EMPTY": "The notify step's key came out empty, so there was nothing to hold the notification back by. Check what the key reads.",
         "NOTIFY_KEYS_FULL": "This workflow already remembers as many notify keys as it can. Use fewer different keys, or wait for the oldest to expire.",
         "PATTERN_TIMEOUT": "The pattern took too long on this text, so the step was stopped. Write a cheaper pattern: anchor it with ^ and $, avoid repeating a group that already repeats, such as (a+)+, and avoid several .* in a row.",
-        "PATTERN_BUSY": "The server was busy evaluating patterns, so this step did not check anything. It is not an answer that the pattern did not match. Try the step again.",
+        "PATTERN_BUSY": "The server was busy evaluating patterns, so this step did not check anything. It is not an answer that the pattern did not match. Try the step again. A step that runs a command runs the command again.",
+        "EXEC_OUTCOME_PATTERN": "A pattern of this command's outcomes cannot be used, so the step stopped before sending the command. Open the step and write a simpler pattern.",
+        "TASK_PATTERN_INVALID": "A pattern of this task's outcomes cannot be used, so the step stopped. Open the step and write a simpler pattern.",
+        "TEMPLATE_MISSING": "A value of the step names something that has no value, so the step stopped. Check the names it uses.",
         "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again."
       },
       "noReason": "No reason was given.",
@@ -2893,7 +2910,11 @@
         }
       },
       "noticeHeld": "Not sent: a notification with the same key was sent at {time}. Held since then: {count}.",
-      "noticeSentAfterHeld": "Sent. Held since the last one: {count}."
+      "noticeSentAfterHeld": "Sent. Held since the last one: {count}.",
+      "execOutcome": {
+        "taken": "Outcome: {outcome}.",
+        "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took {branch}."
+      }
     },
     "session": {
       "view": "View terminal",
@@ -3309,6 +3330,28 @@
       },
       "notTagged": "Tags not set (dry run)",
       "wouldTag": "Would have set"
+    },
+    "execOutcome": {
+      "title": "Outcomes",
+      "intro": "Choose a branch by what the command did. The first outcome that fits is the branch the run takes, whatever the exit code was. With none that fits, the step is a success on exit 0 and a failure otherwise. With both exit codes and a pattern, both must fit.",
+      "row": "Outcome {n}",
+      "name": "Name",
+      "exit": "Exit codes",
+      "exitHint": "One or more, from 0 to 255, separated by commas.",
+      "match": "First line matches",
+      "matchHint": "A regular expression. Prefer exit codes, or a fixed first line.",
+      "values": "Values",
+      "valueName": "Value name",
+      "valueTemplate": "Value",
+      "addValue": "Add a value",
+      "removeValue": "Remove value {name}",
+      "add": "Add an outcome",
+      "remove": "Remove outcome {name}",
+      "moveUp": "Move {name} up",
+      "moveDown": "Move {name} down",
+      "unconnected": "No line leaves this outcome. A run that gets it takes the usual branch instead: success on exit 0, failure otherwise.",
+      "limit": "At most {count} outcomes.",
+      "valuesLimit": "At most {count} values."
     }
   },
   "notifyEvents": {

@@ -1554,3 +1554,35 @@ describe("[TC-PDMCP-152] the workflow tools tell an AI about holding a notificat
     expect(run).toMatch(/output\.lastSentAt and output\.heldCount/);
   });
 });
+
+describe("[TC-PDMCP-150] a command's outcomes are described to a model before it writes them", () => {
+  it("[TC-PDMCP-150] workflow_create describes outcomes, their limits, their codes and what a later step reads", async () => {
+    const { client } = await connectFleet("operate");
+    const create = (await client.listTools()).tools.find((tool) => tool.name === "workflow_create");
+    const definition = JSON.stringify((create?.inputSchema.properties as Record<string, unknown>).definition);
+    for (const part of ["outcomes, at most 8", "first line of stdout, cut to 200 characters", "both must hold", "at most 3 repeating quantifiers", "EXEC_OUTCOME_PATTERN", "{{ nodes.probe.output.values.title }}", "no edge leaves the matched outcome"]) {
+      expect(definition, part).toContain(part);
+    }
+  });
+
+  it("[TC-PDMCP-151] a model's definition with outcomes is the document the tools describe, so the core parser takes it", async () => {
+    const { parseWorkflow, edgeConditions } = await import("@pdmux/core");
+    const at = { x: 0, y: 0 };
+    const parsed = parseWorkflow({
+      schema: "pdmux.workflow/v1",
+      name: "Probe",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: at },
+        { id: "probe", type: "host.exec", config: { hostId: "11111111-1111-4111-8111-111111111111", command: "probe", outcomes: [{ name: "stale", when: { exit: 2, match: "^STALE" }, set: { title: "Stale" } }] }, position: at },
+        { id: "tell", type: "notify", config: { title: "{{ nodes.probe.output.values.title }}" }, position: at },
+      ],
+      edges: [
+        { id: "e1", from: "start", to: "probe", when: "success" },
+        { id: "e2", from: "probe", to: "tell", when: "stale" },
+      ],
+    });
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(edgeConditions(parsed.definition.nodes[1]!, parsed.definition)).toEqual(["success", "failure", "stale"]);
+  });
+});

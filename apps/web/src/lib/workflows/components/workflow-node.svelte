@@ -9,6 +9,7 @@
   import { Handle, Position, type NodeProps } from "@xyflow/svelte";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import SplitIcon from "@lucide/svelte/icons/split";
+  import GitBranchIcon from "@lucide/svelte/icons/git-branch";
   import RotateCcwIcon from "@lucide/svelte/icons/rotate-ccw";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -73,6 +74,13 @@
       {@const said = fmt(i18n.t.workflows.editor.inheritedMark, { count: data.inherited })}
       <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs tabular-nums" title={said} data-testid="workflow-node-inherited" data-count={data.inherited}>
         <SplitIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{data.inherited}</span><span class="sr-only">{said}</span>
+      </span>
+    {/if}
+    {#if data.outcomes && !data.run}
+      <!-- Not a control: how many named ways out the command has. Its panel lists them. -->
+      {@const said = fmt(i18n.t.workflows.editor.outcomesMark, { count: data.outcomes.count })}
+      <span class={["inline-flex shrink-0 items-center gap-0.5 text-2xs tabular-nums", data.outcomes.unconnected > 0 ? "text-foreground" : "text-muted-foreground"]} title={said} data-testid="workflow-node-outcomes" data-count={data.outcomes.count} data-unconnected={data.outcomes.unconnected}>
+        <GitBranchIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{data.outcomes.count}</span><span class="sr-only">{said}</span>
       </span>
     {/if}
     {#each data.again ?? [] as mark (mark.edgeId)}
