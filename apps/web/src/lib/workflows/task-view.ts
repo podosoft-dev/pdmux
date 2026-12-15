@@ -58,10 +58,17 @@ export interface DecisionView {
   reason: string;
 }
 
-/** The step's decisions, oldest first; nothing for a step that cannot have any, or an entry that is not one. */
+/**
+ * The step's decisions, oldest first; nothing for a step that cannot have any, or an entry that is not one.
+ * A step that has not ended keeps them in its working state (`desk`, which is never listed as output): a
+ * step that waits for a person's answer has made its earlier ones already, and they are read from there.
+ */
 export function taskDecisions(nodeType: string, output: Record<string, unknown> | null): DecisionView[] {
-  if ((nodeType !== TASK_TYPE && nodeType !== WAIT_TYPE) || !Array.isArray(output?.decisions)) return [];
-  return output.decisions.flatMap((entry): DecisionView[] => {
+  if (nodeType !== TASK_TYPE && nodeType !== WAIT_TYPE) return [];
+  const desk = output?.desk;
+  const decisions = output?.decisions ?? (typeof desk === "object" && desk !== null ? (desk as Record<string, unknown>).decisions : undefined);
+  if (!Array.isArray(decisions)) return [];
+  return decisions.flatMap((entry): DecisionView[] => {
     if (typeof entry !== "object" || entry === null) return [];
     const { by, question, answer, reason, kind } = entry as Record<string, unknown>;
     if ((by !== "ai" && by !== "person" && by !== "pdmux") || typeof question !== "string") return [];

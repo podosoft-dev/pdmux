@@ -11,7 +11,7 @@ import { parseWorkflow, TASK_TYPE, type WorkflowDefinition } from "@pdmux/core";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import { templateAnswerProblems, templateDescription, templateNeedsFilter, TEMPLATE_QUESTIONS, workflowTemplate, type TemplateAnswers } from "../src/lib/workflows/templates";
+import { templateAnswerProblems, templateNeedsFilter, TEMPLATE_QUESTIONS, workflowTemplate, type TemplateAnswers } from "../src/lib/workflows/templates";
 
 const ALONE_FIXTURE = fileURLToPath(new URL("../../api/src/workflows/fixtures/alone-templates.json", import.meta.url));
 const BEFORE = {
@@ -80,19 +80,6 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
     expect(templateAnswerProblems(questions, alone("githubIssues", { author: "two words" }))).toEqual({ author: "author" });
     expect(templateAnswerProblems(questions, alone("githubIssues", { author: "a".repeat(129) }))).toEqual({ author: "author" });
     expect(templateAnswerProblems(questions, alone("githubIssues", { author: "557058:f1-a" }))).toEqual({});
-  });
-
-  it("the line at the top follows how it runs: without a person it never says it asks", () => {
-    for (const catalogue of [english, korean]) {
-      const copy = catalogue.workflows.templates;
-      for (const id of ISSUE_TEMPLATES) {
-        expect(templateDescription(copy, id, "alone")).toBe(copy[id].descriptionAlone);
-        expect(templateDescription(copy, id, undefined)).toBe(copy[id].descriptionAlone);
-        expect(templateDescription(copy, id, "asks")).toBe(copy[id].description);
-        expect(copy[id].descriptionAlone).not.toBe(copy[id].description);
-      }
-      expect(templateDescription(copy, "blank", undefined)).toBe(copy.blank.description);
-    }
   });
 
   it("both descriptions say an answer in the pdmux terminal keeps the run going, not that it hands the run over", () => {

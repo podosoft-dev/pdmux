@@ -63,3 +63,26 @@ describe("[TC-PDWEB-368] a run lists what a task answered under its step", () =>
     expect(shownOutputKey("agent.wait", "idle")).toBe(true);
   });
 });
+
+describe("[TC-PDWEB-397] the decisions a task already made show under it while it waits for a person, as after its end", () => {
+  // A task's working state while a question waits for a person: the shape of `DeskState`
+  // (apps/api/src/workflows/ask-desk.ts), which keeps the decisions until the step ends.
+  const desk = {
+    phase: "turn", ask: null, judgeUntil: null, press: null, verdict: null, judged: 1, seen: { q1: 1, p1: 1 }, refused: {}, allowedKeys: [],
+    held: { id: "p1", why: "judge", since: Date.parse("2026-12-14T01:02:00.000Z"), kind: "permission" }, decisions: [DECISIONS[0]], costUsd: 0.01, since: null,
+  };
+  const waiting = (): WorkflowStepView => ({ ...step("agent.task", { desk, actions: [{ what: "prompt", at: "2026-12-14T01:00:01.000Z", outcome: "sent" }] }), status: "running", branch: null, finishedAt: null });
+
+  it("lists the AI's answer from the working state while the step runs, and the same row once the step has ended", () => {
+    const running = render(RunTimeline, { props: { steps: [waiting()], definition: null, selected: null, now: Date.parse("2026-12-14T01:03:00.000Z"), onSelect: () => {} } }).body;
+    expect([...running.matchAll(/data-testid="workflow-timeline-decision" data-by="([a-z]+)"/g)].map((match) => match[1])).toEqual(["ai"]);
+    expect(running).toContain("2. Use Postgres");
+    expect(running).toContain("The task names Postgres.");
+    const ended = draw("agent.task", { decisions: [DECISIONS[0]] });
+    expect([...ended.matchAll(/data-testid="workflow-timeline-decision" data-by="([a-z]+)"/g)].map((match) => match[1])).toEqual(["ai"]);
+    // The ended step's own list wins over a working state left beside it.
+    expect(taskDecisions("agent.task", { decisions: DECISIONS, desk })).toHaveLength(2);
+    expect(taskDecisions("agent.task", { desk: { decisions: "none" } })).toEqual([]);
+    expect(taskDecisions("agent.prompt", { desk })).toEqual([]);
+  });
+});

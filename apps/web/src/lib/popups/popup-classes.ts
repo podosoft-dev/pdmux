@@ -64,3 +64,15 @@ export const VIEWER_CONTENT = [
   "max-[899px]:inset-0 max-[899px]:h-dvh max-[899px]:w-full max-[899px]:translate-x-0 max-[899px]:translate-y-0",
   "max-[899px]:rounded-none max-[899px]:ring-0 max-[899px]:pb-[env(safe-area-inset-bottom)]",
 ].join(" ");
+
+/**
+ * A window drawn with shadcn's `Dialog.Content` (the new-workflow gallery), as the settings window is on
+ * a phone: the whole screen. Its place is the part of the window a person sees, `--pdmux-visible-top`
+ * and `--pdmux-visible-height` (the on-screen keyboard takes the rest), and the whole screen without them.
+ * ⚠ `max-w-none!`: shadcn's `sm:max-w-*` would otherwise win from 640px to 899px.
+ */
+export const WINDOW_PHONE = [
+  "max-[899px]:top-[var(--pdmux-visible-top,0px)] max-[899px]:left-0 max-[899px]:h-[var(--pdmux-visible-height,100dvh)] max-[899px]:max-h-none",
+  "max-[899px]:w-full max-[899px]:max-w-none! max-[899px]:translate-x-0 max-[899px]:translate-y-0 max-[899px]:rounded-none max-[899px]:ring-0",
+  "max-[899px]:pb-[calc(1rem+env(safe-area-inset-bottom))]",
+].join(" ");

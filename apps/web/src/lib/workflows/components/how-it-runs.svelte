@@ -1,22 +1,24 @@
 <script lang="ts">
   /**
    * An issue template's "how it runs": without a person to the end, chosen at first, or with a
-   * person's answers at the important moments (`TemplateRuns`). Each choice says in one line what
-   * it does. Without a person, the note under them says in two sentences that auto mode promises no
-   * safety; what a person still answers, the terminal and when an issue comes back are behind the
-   * info button at the heading, the way a page title keeps its explanation.
+   * person's answers at the important moments (`TemplateRuns`). Each choice says, in the template's own
+   * words (`runWords`), what runs by itself, where a person is asked, what is left for one at the end,
+   * and under that the risk that is real there. Both choices always show all of it, so choosing one
+   * moves nothing. What a person still answers, the terminal and when an issue comes back are behind
+   * the info button at the heading, the way a page title keeps its explanation.
    */
   import { RadioGroup } from "bits-ui";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n } from "#lib/i18n/index.js";
+  import { runWords, type IssueTemplateId } from "../run-words";
   import { TEMPLATE_RUNS, type TemplateRuns } from "../templates";
 
-  let { value = $bindable("alone") }: { value?: TemplateRuns } = $props();
+  let { value = $bindable("alone"), template }: { value?: TemplateRuns; template: IssueTemplateId } = $props();
 
   const i18n = getI18n();
   const words = $derived(i18n.t.workflows.gallery);
   const title = (runs: TemplateRuns): string => (runs === "alone" ? words.runsAlone : words.runsAsks);
-  const short = (runs: TemplateRuns): string => (runs === "alone" ? words.runsAloneShort : words.runsAsksShort);
+  const said = (runs: TemplateRuns) => runWords(i18n.t.workflows, template, runs);
 </script>
 
 <div class="grid gap-1.5">
@@ -31,10 +33,9 @@
             <li>{words.runsInfo.folder}</li>
             <li>{words.runsInfo.judge}</li>
           </ul>
-          <p>{words.runsInfo.pushHook}</p>
         {/if}
         <p>{words.runsInfo.terminal}</p>
-        <p>{words.requeue}</p>
+        <p data-testid="template-runs-again">{said(value).again}</p>
       </div>
     </InfoHint>
   </div>
@@ -56,13 +57,13 @@
           <span class="border-input mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border" aria-hidden="true">
             {#if checked}<span class="bg-foreground size-2 rounded-full"></span>{/if}
           </span>
-          <span class="grid gap-0.5">
+          <span class="grid gap-1">
             <span class="text-sm font-medium">{title(runs)}</span>
-            <span class="text-muted-foreground text-xs">{short(runs)}</span>
+            <span class="text-muted-foreground text-xs" data-testid="template-runs-what">{said(runs).what}</span>
+            <span class="text-muted-foreground text-xs" data-testid="template-runs-risk">{said(runs).risk}</span>
           </span>
         {/snippet}
       </RadioGroup.Item>
     {/each}
   </RadioGroup.Root>
-  {#if value === "alone"}<p class="text-muted-foreground text-xs" data-testid="template-runs-note">{words.runsAloneNote}</p>{/if}
 </div>

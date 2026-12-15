@@ -169,15 +169,6 @@ export function templateAnswerProblems(questions: TemplateQuestions, raw: Templa
  * a public repository, and the CLI may do what an issue asks, so such a run picks issues by a
  * label or by an author, at least one. A run that asks a person first needs neither.
  */
-/**
- * The line at the top of a template's questions. An issue template's follows how it runs, so a run
- * that asks nobody is never described as asking before the push; the other templates have one line.
- */
-export function templateDescription(copy: Copy, id: WorkflowTemplateId, runs: TemplateRuns | undefined): string {
-  const words: { description: string; descriptionAlone?: string } = copy[id];
-  return runs !== "asks" && words.descriptionAlone !== undefined ? words.descriptionAlone : words.description;
-}
-
 export function templateNeedsFilter(raw: TemplateAnswers): boolean {
   const answers = trimmed(raw);
   return answers.runs === "alone" && answers.label === "" && !answers.author;

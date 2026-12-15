@@ -296,19 +296,21 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await page.locator('[data-template-field="project"]').fill("octo/app");
     await expect(create).toBeDisabled();
     await expect(why).toBeVisible();
-    // The texts follow the choice: the line at the top, the hints, the reason at Create, the note and the info box.
+    // The line at the top is the template's; the hints, the reason at Create, each choice's words and the info box are this template's.
     const words = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ? korean.workflows : english.workflows;
     const form = page.getByTestId("workflow-template-questions");
-    await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.descriptionAlone);
+    await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.description);
     await expect(form).toContainText(words.gallery.labelHelpAlone);
     await expect(form).toContainText(words.gallery.authorHelpAlone.github);
-    await expect(why).toHaveText(words.gallery.needsFilter);
-    await expect(page.getByTestId("template-runs-note")).toHaveText(words.gallery.runsAloneNote);
+    await expect(why).toHaveText(words.gallery.needsFilter.github);
+    for (const runs of ["alone", "asks"] as const) {
+      await expect(choice(runs).getByTestId("template-runs-what")).toHaveText(words.gallery.how.issueEndToEnd[runs].what);
+      await expect(choice(runs).getByTestId("template-runs-risk")).toHaveText(words.gallery.how.issueEndToEnd[runs].risk);
+    }
     const info = form.getByTestId("info-hint");
     await info.click();
     await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.runsInfo.alone);
-    await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.runsInfo.pushHook);
-    await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.requeue);
+    await expect(page.getByTestId("template-runs-again")).toHaveText(words.gallery.how.issueEndToEnd.alone.again);
     await info.click();
     await page.mouse.move(0, 0);
     await expect(create).toHaveAttribute("aria-describedby", "template-needs-filter");
@@ -336,7 +338,6 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.description);
     await expect(form).toContainText(words.gallery.labelHelp);
     await expect(form).toContainText(words.gallery.authorHelp.github);
-    await expect(page.getByTestId("template-runs-note")).toHaveCount(0);
     await page.locator('[data-template-field="project"]').fill("octo/app");
     await expect(why).toHaveCount(0);
     await expect(create).toBeEnabled();
@@ -347,23 +348,75 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     expect(asks).not.toContain('"questions"');
     expect(asks).not.toContain('"author"');
   });
-  test("[TC-PDWEB-383] a queue's line follows the choice: what it does, that it does not push, when it closes, when a person is asked", async ({ page }) => {
+  test("[TC-PDWEB-383] a queue says for each choice what it does, that it does not push, when it closes, when a person is asked", async ({ page }) => {
     const ko = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ?? false;
     const words = ko ? korean.workflows : english.workflows;
-    // What each line must say, read off the English catalogue whatever the page's language (the public
-    // repository holds no Korean prose): a catalogue that stops saying one of these fails here.
-    const facts = { alone: [/without asking/u, /commits are checked/u, /never pushes|nothing is pushed/u, /waits 30 minutes for a person/u, /goes to a person with a comment/u], asks: [/asks before starting/u, /when a person says the work is done/u, /does not push/u] };
+    // What each text must say, read off the English catalogue whatever the page's language (the public
+    // repository holds no Korean prose): a catalogue that stops saying one of these fails here. Every
+    // sentence is held to the definition it describes by [TC-PDWEB-396].
+    const facts = {
+      alone: [/Nobody is asked/u, /new commits and nothing uncommitted/u, /closes the issue|moves the issue to Done/u, /waits 30 minutes for you/u, /ends with a comment and is left to you/u],
+      asks: [/before each issue starts/u, /you say whether the work is done/u, /closes the issue|moves the issue to Done/u],
+    };
     const choice = (runs: string) => page.locator(`[data-testid="template-runs-choice"][data-runs="${runs}"]`);
     const line = page.getByTestId("template-description");
     for (const id of ["githubIssues", "jiraIssues"] as const) {
       await openQuestions(page, id);
-      await expect(line).toHaveText(words.templates[id].descriptionAlone);
-      for (const fact of facts.alone) expect(english.workflows.templates[id].descriptionAlone).toMatch(fact);
-      await choice("asks").click();
-      await expect(line).toHaveText(words.templates[id].description);
-      for (const fact of facts.asks) expect(english.workflows.templates[id].description).toMatch(fact);
+      expect(english.workflows.templates[id].description).toMatch(/never pushes/u);
+      for (const runs of ["alone", "asks"] as const) {
+        await choice(runs).click();
+        await expect(line).toHaveText(words.templates[id].description);
+        await expect(choice(runs).getByTestId("template-runs-what")).toHaveText(words.gallery.how[id][runs].what);
+        for (const fact of facts[runs]) expect(english.workflows.gallery.how[id][runs].what).toMatch(fact);
+      }
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("workflow-gallery")).toHaveCount(0);
+    }
+  });
+
+  test("[TC-PDWEB-398] the questions stay where they are when the choice changes, fade where more is below, and fill a phone's screen", async ({ page, browser }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const choice = (runs: string) => page.locator(`[data-testid="template-runs-choice"][data-runs="${runs}"]`);
+    const dialog = page.getByTestId("workflow-gallery");
+    const boxes = async () => [await dialog.boundingBox(), await choice("alone").boundingBox(), await choice("asks").boundingBox(), await page.getByTestId("template-create").boundingBox()];
+    for (const id of ["issueEndToEnd", "githubIssues", "jiraIssues"] as const) {
+      await openQuestions(page, id);
+      const before = await boxes();
+      await choice("asks").click();
+      await expect(choice("asks")).toHaveAttribute("aria-checked", "true");
+      expect(await boxes(), `${id}: choosing asks moved something`).toEqual(before);
+      await page.locator('[data-template-field="project"]').fill(id === "jiraIssues" ? "OPS" : "octo/app");
+      await choice("alone").click();
+      await expect(page.getByTestId("template-needs-filter")).toBeVisible();
+      const [box, alone, asks] = await boxes();
+      expect([box, alone, asks], `${id}: choosing alone moved something`).toEqual(before.slice(0, 3));
+      await page.keyboard.press("Escape");
+    }
+
+    // More below: the bottom of the questions fades, and stops fading at the end.
+    await openQuestions(page, "githubIssues");
+    await page.getByTestId("template-progress").click();
+    const body = page.getByTestId("template-questions-body");
+    await expect(body).toHaveAttribute("data-pdmux-clipped-bottom", "");
+    expect(await body.evaluate((element) => getComputedStyle(element).maskImage)).toContain("linear-gradient");
+    await body.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    await expect(body).not.toHaveAttribute("data-pdmux-clipped-bottom", "");
+    expect(await body.evaluate((element) => getComputedStyle(element).maskImage)).toBe("none");
+    await page.keyboard.press("Escape");
+
+    // A phone: the whole screen, the list as the questions, as the settings window is.
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: "playwright/.auth/pdmux-e2e.json" });
+    try {
+      const small = await phone.newPage();
+      await ready(small, "/workflows");
+      await small.getByTestId("workflow-new").click();
+      const window = small.getByTestId("workflow-gallery");
+      const edges = async () => Object.values((await window.boundingBox()) ?? {}).map(Math.round);
+      await expect.poll(edges).toEqual([0, 0, 390, 844]);
+      await small.locator('[data-testid="workflow-template"][data-template="jiraIssues"]').click();
+      await expect.poll(edges).toEqual([0, 0, 390, 844]);
+    } finally {
+      await phone.close();
     }
   });
 });

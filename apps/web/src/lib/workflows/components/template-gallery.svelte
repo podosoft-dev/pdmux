@@ -8,14 +8,17 @@
    *
    * The questions step is a column: the title and the two buttons stay where they are and only
    * the questions between them scroll, so Create is on screen the moment the step opens, on a
-   * 320px phone too. Each question is one block in that column, shown by its flag in
+   * 320px phone too. Its height is fixed, not the text's: choosing how it runs changes words, and a
+   * window that followed them moved under the pointer. While more is below, the questions' bottom
+   * fades (`MORE_BELOW`). On a phone the dialog is the whole screen, as the settings window is
+   * (design contract §6 rule 4: a popup there rises from the bottom or fills the screen). Each question is one block in that column, shown by its flag in
    * `TemplateQuestions`; another question is one more flag and one more block.
    *
    * How it runs (`HowItRuns`) starts without a person: a run like that needs a label or an
    * author to pick issues by, and until one is written Create is off and the line above it says why.
-   * On a low window (the on-screen keyboard open, read from the visible part of the window, since
-   * the keyboard does not change the layout a media query reads) the dialog takes that part's whole
-   * height, so its edge never cuts across the app's tab bar, the row is slimmer, and a field that has
+   * The dialog is placed in the visible part of the window (the on-screen keyboard open, read from
+   * the visual viewport, since the keyboard does not change the layout a media query reads). On a low
+   * window it takes that part's whole height, so its edge never cuts across the app's tab bar, the row is slimmer, and a field that has
    * the focus is scrolled whole into view each time the visible part changes. A field's error takes
    * the place of its hint: both would say the same shape twice. The line at the top and the hints of
    * the label and the author follow how it runs: without a person they pick, they are not optional.
@@ -32,15 +35,17 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import DialogClose from "#lib/popups/dialog-close.svelte";
+  import { MORE_BELOW, watchMoreBelow } from "#lib/dashboard/more-below.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { WINDOW_PHONE } from "#lib/popups/popup-classes.js";
   import { workflowsApi } from "../api";
   import { connectionsApi, type HttpConnectionRow } from "../connections";
+  import { isIssueTemplate, runWords, type IssueTemplateId } from "../run-words";
   import HowItRuns from "./how-it-runs.svelte";
   import {
     TEMPLATE_QUESTIONS,
     WORKFLOW_TEMPLATE_IDS,
     templateAnswerProblems,
-    templateDescription,
     templateNeedsFilter,
     workflowTemplate,
     type TemplateAnswerField,
@@ -59,7 +64,7 @@
   let busy = $state<WorkflowTemplateId | null>(null);
 
   /** The template whose questions are open; null shows the list. */
-  let asking = $state<{ id: WorkflowTemplateId; questions: TemplateQuestions } | null>(null);
+  let asking = $state<{ id: IssueTemplateId; questions: TemplateQuestions } | null>(null);
   /** The saved connections of the tracker's kind; null while they load, "unread" when they could not be read. */
   let connections = $state<readonly HttpConnectionRow[] | null | "unread">(null);
   let answers = $state<TemplateAnswers>(emptyAnswers());
@@ -90,7 +95,7 @@
 
   async function choose(id: WorkflowTemplateId): Promise<void> {
     const questions = TEMPLATE_QUESTIONS[id];
-    if (!questions) return create(id, undefined);
+    if (!questions || !isIssueTemplate(id)) return create(id, undefined);
     answers = emptyAnswers();
     progressOn = false;
     tried = false;
@@ -179,10 +184,15 @@
   /** Lower than this, the questions step is a window of its own: whole height, slim spacing. */
   const LOW_WINDOW = 480;
   const low = $derived(asking !== null && visible !== null && visible.height < LOW_WINDOW);
-  const placed = $derived.by(() => {
-    if (!visible) return undefined;
-    const middle = `top: ${visible.top + visible.height / 2}px`;
-    return low ? `${middle}; height: ${visible.height}px; max-height: ${visible.height}px` : `${middle}; max-height: ${Math.floor(visible.height * 0.9)}px`;
+  /** The visible part, for the classes to place the dialog in (`WINDOW_PHONE` on a phone). */
+  const placed = $derived(visible ? `--pdmux-visible-top: ${visible.top}px; --pdmux-visible-height: ${visible.height}px` : undefined);
+  /** Centred in the visible part, at most 90% of it; the questions at a height of their own, which no answer changes. */
+  const CENTRED = "top-[calc(var(--pdmux-visible-top,0px)_+_var(--pdmux-visible-height,100dvh)/2)] max-h-[calc(var(--pdmux-visible-height,100dvh)*0.9)] sm:max-w-2xl";
+  const QUESTIONS_HEIGHT = "h-[min(48rem,calc(var(--pdmux-visible-height,100dvh)*0.9))]";
+  // After `WINDOW_PHONE`, so a low phone window keeps 8px under its buttons, not the phone's 16.
+  const LOW_HEIGHT = "h-[var(--pdmux-visible-height,100dvh)] max-h-none gap-2 p-2 max-[899px]:pb-[calc(0.5rem+env(safe-area-inset-bottom))]";
+  $effect(() => {
+    if (body) return watchMoreBelow(body);
   });
 
   // Closing the dialog forgets a half-answered template.
@@ -215,7 +225,7 @@
 <Dialog.Root bind:open>
   <Dialog.Content
     showCloseButton={false}
-    class={asking ? `flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-2xl ${low ? "gap-2 p-2" : ""}` : "max-h-[90dvh] overflow-y-auto sm:max-w-2xl"}
+    class={[CENTRED, WINDOW_PHONE, asking ? ["flex flex-col overflow-hidden", low ? LOW_HEIGHT : QUESTIONS_HEIGHT] : "overflow-y-auto"]}
     style={placed}
     data-testid="workflow-gallery"
     data-step={asking ? "questions" : "list"}
@@ -228,9 +238,9 @@
       </Dialog.Header>
       <form bind:this={form} class="flex min-h-0 flex-1 flex-col {low ? 'gap-2' : 'gap-4'}" novalidate onsubmit={submit} data-testid="workflow-template-questions" data-template={asking.id}>
         <!-- Only this part scrolls; px-1 keeps the fields' focus rings inside it. -->
-        <div bind:this={body} class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1" data-testid="template-questions-body">
+        <div bind:this={body} class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1 {MORE_BELOW}" data-testid="template-questions-body">
         <!-- The template's description scrolls with the questions: with the keyboard open, a fixed one left the field no room. -->
-        <Dialog.Description data-testid="template-description">{templateDescription(copy.templates, asking.id, answers.runs)}</Dialog.Description>
+        <Dialog.Description data-testid="template-description">{copy.templates[asking.id].description}</Dialog.Description>
         <div class="grid gap-1.5">
           <Label for="template-connection">{words.connection}</Label>
           {#if connections === null}
@@ -266,7 +276,7 @@
           {/if}
         </div>
         {@render labelField("project", questions.tracker === "github" ? words.repository : words.projectKey, answers.project, (next) => (answers.project = next), questions.tracker === "github" ? words.repositoryHelp : words.projectKeyHelp)}
-        <HowItRuns bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
+        <HowItRuns template={asking.id} bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
         {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelHelp)}
         {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
         {#if questions.progress}
@@ -289,7 +299,7 @@
           </div>
         {/if}
         </div>
-        {#if needsFilter}<p id="template-needs-filter" class="text-muted-foreground shrink-0 text-xs" data-testid="template-needs-filter">{words.needsFilter}</p>{/if}
+        {#if needsFilter}<p id="template-needs-filter" class="text-muted-foreground shrink-0 text-xs" data-testid="template-needs-filter">{runWords(copy, asking.id, "alone").needsFilter}</p>{/if}
         <!-- One row at every width: on a phone the two share it, side by side. -->
         <div class="flex shrink-0 flex-row justify-end gap-2">
           <Button type="button" variant="outline" class="tap-target flex-1 sm:flex-none" onclick={back} data-testid="template-back">{words.back}</Button>
