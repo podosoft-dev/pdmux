@@ -56,6 +56,10 @@ export interface DecisionView {
    * `held`: handed to a person who has not answered (yet); a run of before recorded that as `person`.
    */
   by: "ai" | "person" | "pdmux" | "held";
+  /** Why it went to a person, as a code, when pdmux wrote the reason; `reason` is then its English. */
+  why?: string;
+  /** The value the rules name, or the judge program's own message, beside the words of `why`. */
+  detail?: string;
   question: string;
   answer: string;
   reason: string;
@@ -73,9 +77,9 @@ export function taskDecisions(nodeType: string, output: Record<string, unknown> 
   if (!Array.isArray(decisions)) return [];
   return decisions.flatMap((entry): DecisionView[] => {
     if (typeof entry !== "object" || entry === null) return [];
-    const { by, question, answer, reason, kind } = entry as Record<string, unknown>;
+    const { by, question, answer, reason, kind, why, detail } = entry as Record<string, unknown>;
     if ((by !== "ai" && by !== "person" && by !== "pdmux" && by !== "held") || typeof question !== "string") return [];
-    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "", ...(typeof kind === "string" ? { kind } : {}) }];
+    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "", ...(typeof kind === "string" ? { kind } : {}), ...(typeof why === "string" ? { why } : {}), ...(typeof detail === "string" && detail ? { detail } : {}) }];
   });
 }
 
@@ -88,6 +92,9 @@ export function decisionByText(decision: DecisionView, stepStatus: string, copy:
 
 /** Why a decision was taken, in a sentence: the reader's language for pdmux's own answers, else the words recorded. */
 export function decisionReasonText(decision: DecisionView, copy: Copy): string {
+  // pdmux's own reason for handing a question over, in the reader's language; the AI's words and an older run's stay as written.
+  const held = decision.why ? (copy.runView.task.held as Record<string, string>)[decision.why] : undefined;
+  if (held) return decision.detail ? `${held} (${decision.detail})` : held;
   if (decision.by !== "pdmux") return decision.reason;
   // pdmux allows only its own result file and refuses only a command its dialog showed in part.
   return decision.answer.startsWith("refuse") ? copy.runView.task.partialRefused : copy.runView.task.ownFile;

@@ -381,9 +381,11 @@ class Desk<Run, Step extends DeskStep, Session> {
   }
 
   /** A question this step will not answer: a person's, by the `waiting` branch where the step has it, else as an open question always was. */
-  private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
+  private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult, detail?: string): Promise<DeskResult> {
     // ⚠ HELD, NOT ANSWERED: nobody has answered yet. A person's answer turns it into theirs (`turn`).
-    const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", reason, cost);
+    // ⚠ THE CODE, NOT ONLY THE ENGLISH: a page words pdmux's own reasons in its reader's language; the AI's stay its own.
+    const own = why === "judge" && reason !== HELD_REASON.judge;
+    const entry = { ...this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", reason, cost), ...(own ? {} : { why }), ...(detail ? { detail: maskValues(detail) } : {}) };
     const { held, fresh } = this.heldOf(ask, why, entry.kind);
     if (!(await this.save({ phase: "turn", ask: null, held, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
     if (this.port.hasBranch(this.context.definition, this.context.node, "waiting") && this.questions.personMinutes === null) {
@@ -460,7 +462,7 @@ class Desk<Run, Step extends DeskStep, Session> {
       rulesText ? this.port.rules(this.context.run, rulesText, (value) => fenced(nonce, value)) : Promise.resolve(null),
     ]);
     // ⚠ RULES THAT CANNOT BE FILLED IN ARE NOT DROPPED: no judge decides without the author's rules.
-    if (filled && !filled.ok) return this.hold(ask, "rules", `${HELD_REASON.rules}: ${filled.missing}`);
+    if (filled && !filled.ok) return this.hold(ask, "rules", `${HELD_REASON.rules}: ${filled.missing}`, undefined, undefined, filled.missing);
     const rules = filled?.ok ? filled.text : null;
     const resultFile = this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null;
     const stdin = decideStdin({ purpose, rules, ask, history: this.desk.decisions, nonce, resultFile });
@@ -496,7 +498,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     // Read: the judge's raw words leave the step with the next save; its decision keeps them masked.
     const { deskResult: _read, ...unread } = this.step.output ?? {};
     this.step = { ...this.step, output: unread };
-    if (!verdict.ok) return this.hold(ask, "judge-failed", `The judge could not answer: ${verdict.message}`, { costUsd: verdict.costUsd, durationMs: null });
+    if (!verdict.ok) return this.hold(ask, "judge-failed", `The judge could not answer: ${verdict.message}`, { costUsd: verdict.costUsd, durationMs: null }, undefined, verdict.message);
     const cost = { costUsd: verdict.costUsd, durationMs: verdict.durationMs };
     if (verdict.act.kind === "person" || !ask) return this.hold(ask, "judge", verdict.reason || HELD_REASON.judge, cost);
     if (verdict.act.kind === "allow" && ask.mode === "auto") return this.hold(ask, "auto-mode", HELD_REASON["auto-mode"], cost);
@@ -557,7 +559,7 @@ class Desk<Run, Step extends DeskStep, Session> {
    * `ASK_CHANGED` names another occurrence: the one answered is a person's at once.
    */
   private async moved(ask: MuxAsk | null, cost: { costUsd: number | null; durationMs: number | null }, code?: string): Promise<DeskResult> {
-    const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", HELD_REASON.moved, cost);
+    const entry = { ...this.decision(askKind(ask), ask ? askLine(ask) : "", "held", "", HELD_REASON.moved, cost), why: "moved" as const };
     const id = occurrence(ask);
     const again = code === "NOT_WAITING" && Boolean(ask?.id) && this.desk.moved !== id;
     // ⚠ HELD AS EVERY HOLD IS (`heldOf`): told once, its person's time started once. Saved without a

@@ -4,6 +4,8 @@
 
 ## 0.23.0
 
+- Fixed: the run page showed why a question went to a person in English on a Korean screen. The
+  record keeps pdmux's reason as a code, worded in the reader's language; the AI's own reason stays.
 - Fixed: a question handed to a person is recorded as waiting for them (`by: held`) instead of as
   answered by them; when they answer, the record becomes theirs at that time. The run page says
   "Waiting for a person" while the step runs and "Went to a person" after it ended unanswered.

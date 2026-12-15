@@ -103,3 +103,17 @@ describe("[TC-PDFLOW-716] a question handed to a person reads as waiting for the
     expect(korean.workflows.runView.task.by.held).not.toBe(korean.workflows.runView.task.by.person);
   });
 });
+
+describe("[TC-PDWEB-411] the reason a question went to a person reads in the page's language", () => {
+  const notPressed = { at: "2026-12-14T01:02:00.000Z", kind: "permission", question: "npm test", answer: "", reason: "The agent did not press the answer: ANSWER_QUEUED", by: "held", why: "not-pressed", costUsd: null, durationMs: null };
+  const copy = korean.workflows;
+  it("pdmux's own reason comes from the catalogue, with what it leaves out; the AI's words and an older row stay as written", () => {
+    const [held] = taskDecisions("agent.task", { decisions: [notPressed] });
+    expect(decisionReasonText(held, copy as never)).toBe(korean.workflows.runView.task.held["not-pressed"]);
+    const [rules] = taskDecisions("agent.task", { decisions: [{ ...notPressed, why: "rules", detail: "trigger.body.repo", reason: "The rules name a value: trigger.body.repo" }] });
+    expect(decisionReasonText(rules, copy as never)).toBe(`${korean.workflows.runView.task.held.rules} (trigger.body.repo)`);
+    const [ai] = taskDecisions("agent.task", { decisions: [{ ...notPressed, why: undefined, reason: "It deletes data" }] });
+    expect(decisionReasonText(ai, copy as never)).toBe("It deletes data");
+    expect(decisionReasonText(taskDecisions("agent.task", { decisions: [DECISIONS[1]] })[0], copy as never)).toBe("A deletion needs a person.");
+  });
+});

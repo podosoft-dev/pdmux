@@ -45,3 +45,27 @@ describe("[TC-PDFLOW-716] a question handed to a person is recorded as waiting f
     expect(h.desk().held).toBeNull();
   });
 });
+
+describe("[TC-PDWEB-411] a held question's reason is kept as a code a page words in its reader's language", () => {
+  it("pdmux's own reasons carry the code; the AI's own reason carries none and stays its words", async () => {
+    const own = harness();
+    own.queue(asked);
+    await own.go();
+    own.verdict({ kind: "person" });
+    await own.go();
+    expect(own.decisions()[0]).not.toHaveProperty("why");
+    const moved = harness();
+    moved.deliver(refused, refused);
+    moved.queue(asked);
+    await moved.go();
+    moved.verdict();
+    await moved.go();
+    moved.queue(asked);
+    await moved.go();
+    moved.verdict();
+    await moved.go();
+    moved.queue(asked);
+    await moved.go(); // refused a second time: a person's
+    expect(moved.decisions().at(-1)).toMatchObject({ by: "held", why: "moved" });
+  });
+});

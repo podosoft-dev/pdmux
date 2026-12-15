@@ -36,6 +36,13 @@ export interface AskDecision {
    * A record of before has `person` for both.
    */
   by: "ai" | "person" | "pdmux" | "held";
+  /**
+   * Why it went to a person, when pdmux wrote the reason: a reader words it in its own language from this,
+   * and `reason` stays the English of before. Absent when the reason is the AI's own words, or on a run of before.
+   */
+  why?: AskHeld;
+  /** What the words of `why` leave out: the value the rules name, or the judge program's own message. */
+  detail?: string;
   costUsd: number | null;
   durationMs: number | null;
 }
