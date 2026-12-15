@@ -40,15 +40,19 @@ const definition = (name: string, askAt: Point = MAIN_COLUMN): Record<string, un
   ],
 });
 
-/** Starts a run that waits on its question, and cleans the run, the workflow and the flag up. */
-async function withWaitingRun(request: APIRequestContext, body: (runId: string) => Promise<void>, askAt: Point = MAIN_COLUMN): Promise<void> {
+/**
+ * Starts a run that waits on its question, and cleans the run, the workflow and the flag up. The definition is the
+ * default one with its question at `shape`, or one the test builds itself (`asking`).
+ */
+async function withWaitingRun(request: APIRequestContext, body: (runId: string) => Promise<void>, shape: Point | ((name: string) => Record<string, unknown>) = MAIN_COLUMN): Promise<void> {
   const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
   const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
   let workflowId = "";
   let runId = "";
   try {
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
-    const created = await request.post("/api/workflows", { data: { definition: definition(`run-layout-${Date.now().toString(36)}`, askAt) } });
+    const name = `run-layout-${Date.now().toString(36)}`;
+    const created = await request.post("/api/workflows", { data: { definition: typeof shape === "function" ? shape(name) : definition(name, shape) } });
     expect(created.status(), await created.text()).toBe(201);
     workflowId = ((await created.json()) as { id: string }).id;
     // The switch reaches the run endpoint a moment after the settings answer (measured: a
@@ -381,3 +385,54 @@ test.describe("on a phone", () => {
     await withWaitingRun(request, (runId) => expectInterruptNotice(page, runId, 390));
   });
 });
+
+/**
+ * ⚠ THE CARD OPENS WITH THE STEP THE RUN WAITS ON WHOLE INSIDE IT (2026-12-14: the step was cut 19px at the card's
+ * right). A graph that fits at a readable zoom is shown whole; a bigger one opens at 75% from the main path's
+ * top-left and is panned by the least distance that brings the waiting step in.
+ */
+const asking = (name: string, ask: { x: number; y: number }, far: boolean): Record<string, unknown> => ({
+  schema: "pdmux.workflow/v1",
+  name,
+  inputs: [],
+  nodes: [
+    { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+    { id: "ask", type: "approval", config: { title: "Ship the build?", options: [{ id: "ship", label: "Ship it" }, { id: "hold", label: "Hold" }] }, position: ask },
+    ...(far ? [{ id: "after", type: "delay", config: { ms: 1_000 }, position: { x: 900, y: 900 } }] : []),
+  ],
+  edges: [{ id: "e1", from: "start", to: "ask", when: "success" }, ...(far ? [{ id: "e2", from: "ask", to: "after", when: "ship" }] : [])],
+});
+
+const wholeInCard = async (page: Page, id: string): Promise<{ whole: boolean; detail: string }> =>
+  page.evaluate((nodeId) => {
+    const frame = document.querySelector('[data-testid="workflow-run-canvas"]')!.getBoundingClientRect();
+    const node = document.querySelector(`[data-testid="workflow-node"][data-node-id="${nodeId}"]`)?.getBoundingClientRect();
+    if (!node) return { whole: false, detail: `${nodeId} is not drawn` };
+    const whole = node.left >= frame.left && node.right <= frame.right && node.top >= frame.top && node.bottom <= frame.bottom;
+    return { whole, detail: `${nodeId} ${Math.round(node.left)}..${Math.round(node.right)} x ${Math.round(node.top)}..${Math.round(node.bottom)} in ${Math.round(frame.left)}..${Math.round(frame.right)} x ${Math.round(frame.top)}..${Math.round(frame.bottom)}` };
+  }, id);
+
+for (const [label, ask, far, both] of [
+  ["a graph that fits is shown whole", { x: 0, y: 110 }, false, true],
+  ["a waiting step far right and far down is whole inside the card", { x: 900, y: 700 }, true, false],
+  ["a waiting step the main path's column can share the card with keeps both in view", { x: 170, y: 220 }, true, true],
+] as const) {
+  test(`[TC-PDFLOW-049] ${label}`, { tag: "@exclusive" }, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await withWaitingRun(request, async (runId) => {
+        await ready(page, `/workflows/runs/${runId}`);
+        await expect(page.getByTestId("workflow-node").first()).toBeVisible();
+        await page.waitForTimeout(700);
+        await page.screenshot({ path: test.info().outputPath(`opening-${width}-${label.slice(0, 12).replace(/\W/g, "-")}.png`) });
+        const waiting = await wholeInCard(page, "ask");
+        expect(waiting.whole, `the waiting step is cut at ${width}px: ${waiting.detail}`).toBe(true);
+        if (both) {
+          const first = await wholeInCard(page, "start");
+          expect(first.whole, `the first step is out of view at ${width}px: ${first.detail}`).toBe(true);
+        }
+      }, (name) => asking(name, ask, far));
+    }
+  });
+}

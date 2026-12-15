@@ -53,6 +53,8 @@
   let seen = 0;
   let revealed = 0;
   let opened = false;
+  /** The opening view being drawn: a reveal waits for it, or it would pan a view that is about to be replaced. */
+  let opening: Promise<void> = Promise.resolve();
   let anchor: HTMLElement | undefined = $state();
   const READABLE_ZOOM = 0.75;
   const PADDING = 24;
@@ -106,7 +108,9 @@
   $effect(() => {
     if (!initialized || opened) return;
     opened = true;
-    requestAnimationFrame(() => void openView());
+    requestAnimationFrame(() => {
+      opening = openView();
+    });
   });
 
   $effect(() => {
@@ -121,7 +125,7 @@
     if (!target || !initialized || target.key === revealed) return;
     revealed = target.key;
     // Two frames: the panel that narrowed the canvas is laid out in the first, the pane in the second.
-    requestAnimationFrame(() => requestAnimationFrame(() => void revealNode(target.id)));
+    requestAnimationFrame(() => requestAnimationFrame(() => void opening.then(() => revealNode(target.id))));
   });
 </script>
 
