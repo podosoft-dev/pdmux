@@ -103,6 +103,19 @@
               "--allow-dangerously-skip-permissions"
             ],
             "mode": "planBypass"
+          },
+          {
+            "args": [],
+            "mode": "default",
+            "shown": "^\\s*⏸ manual mode on\\b"
+          },
+          {
+            "args": [
+              "--permission-mode",
+              "auto"
+            ],
+            "mode": "auto",
+            "shown": "^\\s*⏵⏵ auto mode on\\b"
           }
         ]
       },

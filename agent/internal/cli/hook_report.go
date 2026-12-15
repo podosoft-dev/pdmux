@@ -117,7 +117,8 @@ func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) 
 			program.Found, program.Expected = &found, &expected
 		}
 		if reading.state == HookPartial && len(reading.missing) > 0 {
-			program.Missing = append([]string(nil), reading.missing...)
+			missing := append([]string(nil), reading.missing...)
+			program.Missing = &missing
 		}
 		if version != "" {
 			program.Version = &version

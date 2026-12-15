@@ -16,10 +16,10 @@ package protocol
 
 const (
 	// SchemaSHA256 is sha256 of packages/protocol/schema/protocol.schema.json.
-	SchemaSHA256 = "526fcb2bff36a9c05a887e5b2cd7ccb8cab0ef3ad031da29aedfa9528558a508"
+	SchemaSHA256 = "14bb9a69271bccb6f6d5f5d6d852a9dd05e02690d32b62aac2b45cb062659ac2"
 	// ConstantsSHA256 is sha256 of packages/protocol/schema/constants.json.
 	ConstantsSHA256 = "8831c7b9fa364cf993585fad9652bd0af7f05f52a230df24602e3fdbcc3d1ab1"
 	// AIProfilesSHA256 is sha256 of packages/protocol/schema/ai-profiles.json,
 	// the built-in AI profiles whose TS source is packages/protocol/src/ai-profiles.ts.
-	AIProfilesSHA256 = "1ea7b736fc1a2ecaad2958a4e610d99b54852c16db00af29e04ecfc5ae1c0901"
+	AIProfilesSHA256 = "4f1fca563180919a8479b157ec68aeb0b4317de7fafa189943816a2df673afa1"
 )

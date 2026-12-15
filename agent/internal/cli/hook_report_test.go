@@ -357,7 +357,7 @@ func TestHookReportMissingEvents(t *testing.T) {
 			t.Fatal(err)
 		}
 		partial := programOf(t, look(t, reporter, versions), "claude")
-		if partial.State != HookPartial || strings.Join(partial.Missing, ",") != "StopFailure,Interrupt" {
+		if partial.State != HookPartial || partial.Missing == nil || strings.Join(*partial.Missing, ",") != "StopFailure,Interrupt" {
 			t.Errorf("partial: %s %v, want StopFailure,Interrupt", partial.State, partial.Missing)
 		}
 		wire, _ := json.Marshal(partial)
