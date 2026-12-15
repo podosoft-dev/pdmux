@@ -10,6 +10,8 @@ export interface LayoutView {
   isDefault: boolean;
   payload: Record<string, unknown>;
   updatedAt: string;
+  /** Bumped by every write of the row; a screen's save names the one it was made on (`baseRevision`). */
+  revision: number;
 }
 
 export interface PrefsView {
@@ -80,7 +82,16 @@ function toLayoutView(row: UserLayout): LayoutView {
     isDefault: row.isDefault,
     payload: row.payload,
     updatedAt: row.updatedAt.toISOString(),
+    revision: row.revision ?? 0,
   };
+}
+
+/** A save made on a revision the row has left: the screen reads `details.layout` and saves its edit on top. */
+function revisionChanged(row: UserLayout): AppException {
+  return new AppException("LAYOUT_REVISION_CHANGED", "This layout was saved on another screen since it was read; save again on top of it", 409, {
+    revision: row.revision ?? 0,
+    layout: toLayoutView(row),
+  });
 }
 
 export class PrefsService {
@@ -125,6 +136,7 @@ export class PrefsService {
     isDefault: boolean | undefined,
     writer: string | null = null,
     createMissing = true,
+    baseRevision?: number,
   ): Promise<LayoutView> {
     if (!LAYOUT_NAME.test(name)) {
       throw new AppException("LAYOUT_NAME_INVALID", "Layout name must be 1-64 word characters", 400);
@@ -134,11 +146,16 @@ export class PrefsService {
     const existing = await this.layouts.findOne({ where: { userId, name } });
     if (!existing && !createMissing) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
     if (!existing) await this.assertRoom(userId);
-    const row = existing ?? this.layouts.create({ userId, name });
     const kept = existing?.payload[LAYOUT_LABEL_KEY];
-    row.payload = typeof kept === "string" && !(LAYOUT_LABEL_KEY in payload) ? { ...payload, [LAYOUT_LABEL_KEY]: kept } : payload;
-    row.isDefault = isDefault ?? existing?.isDefault ?? name === DEFAULT_LAYOUT_NAME;
-    const saved = await this.layouts.save(row);
+    const nextPayload = typeof kept === "string" && !(LAYOUT_LABEL_KEY in payload) ? { ...payload, [LAYOUT_LABEL_KEY]: kept } : payload;
+    const nextDefault = isDefault ?? existing?.isDefault ?? name === DEFAULT_LAYOUT_NAME;
+    const saved = existing && baseRevision !== undefined
+      ? await this.replaceAt(existing, baseRevision, nextPayload, nextDefault)
+      : await this.layouts.save(Object.assign(existing ?? this.layouts.create({ userId, name }), {
+        payload: nextPayload,
+        isDefault: nextDefault,
+        revision: existing ? existing.revision + 1 : 0,
+      }));
     // Demote the others only after the write succeeds, so a failure cannot leave a
     // user with no default at all.
     if (saved.isDefault && (isDefault === true || !existing)) {
@@ -146,6 +163,29 @@ export class PrefsService {
     }
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);
+  }
+
+  /**
+   * Store a screen's layout only if the row is still at the revision the screen made it on.
+   *
+   * ⚠ ONE STATEMENT DECIDES: `UPDATE … WHERE id = $1 AND revision = $2`, with no check of the
+   * revision read before it. Two saves made on one revision both read the same row, and the
+   * database lets exactly one of them change it; the other changes nothing and is refused like
+   * a save made on an older revision. The
+   * refusal carries the layout and revision the screen must put its edit on top of.
+   */
+  private async replaceAt(
+    existing: UserLayout,
+    baseRevision: number,
+    payload: Record<string, unknown>,
+    isDefault: boolean,
+  ): Promise<UserLayout> {
+    const patch: Partial<UserLayout> = { payload, isDefault, revision: baseRevision + 1 };
+    const moved = await this.layouts.update({ id: existing.id, revision: baseRevision }, patch as Parameters<Repository<UserLayout>["update"]>[1]);
+    const now = await this.layouts.findOne({ where: { id: existing.id } });
+    if (!now) throw new AppException("LAYOUT_NOT_FOUND", "Layout not found", 404);
+    if (!moved.affected) throw revisionChanged(now);
+    return now;
   }
 
   /**
@@ -157,6 +197,10 @@ export class PrefsService {
    * layout is made by `createLayout`, and a save that arrives after another screen deleted the
    * layout is refused with 404 `LAYOUT_NOT_FOUND` instead of bringing it back. An older web page
    * only ever writes the built-in row, so it is unaffected.
+   *
+   * With `baseRevision` (the row's `revision` the screen last read or wrote) the save is refused
+   * with 409 `LAYOUT_REVISION_CHANGED` when another write came first (`replaceAt`). Without it
+   * the save stores as before: older pages and the desktop app keep working.
    */
   async saveScreenLayout(
     userId: string,
@@ -164,10 +208,11 @@ export class PrefsService {
     payload: Record<string, unknown>,
     isDefault: boolean | undefined,
     writer: string | null = null,
+    baseRevision?: number,
   ): Promise<LayoutView> {
     const builtIn = name === DEFAULT_LAYOUT_NAME;
     const stamped = { ...payload, [LAYOUT_REVISION_KEY]: Date.now() };
-    return this.putLayout(userId, name, stamped, builtIn ? isDefault : undefined, writer, builtIn);
+    return this.putLayout(userId, name, stamped, builtIn ? isDefault : undefined, writer, builtIn, baseRevision);
   }
 
   /**
@@ -187,7 +232,7 @@ export class PrefsService {
     await this.assertRoom(userId);
     await this.assertLabelFree(userId, clean, null);
     const name = `layout-${crypto.randomUUID().slice(0, 8)}`;
-    const row = this.layouts.create({ userId, name, isDefault: false });
+    const row = this.layouts.create({ userId, name, isDefault: false, revision: 0 });
     row.payload = { ...payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
     const saved = await this.layouts.save(row);
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
@@ -206,6 +251,7 @@ export class PrefsService {
     const clean = cleanLayoutLabel(label);
     await this.assertLabelFree(userId, clean, row.id);
     row.payload = { ...row.payload, [LAYOUT_LABEL_KEY]: clean, [LAYOUT_REVISION_KEY]: Date.now() };
+    row.revision = (row.revision ?? 0) + 1;
     const saved = await this.layouts.save(row);
     this.announce({ userId, name, revision: layoutRevision(saved.payload, saved.updatedAt), writer });
     return toLayoutView(saved);

@@ -425,8 +425,8 @@ export const prefsApi = {
    * has, so a screen saving its grid never takes the default back from the layout another
    * screen made the default.
    */
-  putLayout: (name: string, payload: Record<string, unknown>, writer: string | null = null): Promise<LayoutView> =>
-    api.put<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, { payload }, writerHeaders(writer)),
+  putLayout: (name: string, payload: Record<string, unknown>, writer: string | null = null, baseRevision: number | null = null): Promise<LayoutView> =>
+    api.put<LayoutView>(`/prefs/layouts/${encodeURIComponent(name)}`, baseRevision === null ? { payload } : { payload, baseRevision }, writerHeaders(writer)),
   createLayout: (label: string, payload: Record<string, unknown>, writer: string | null = null): Promise<LayoutView> =>
     api.post<LayoutView>("/prefs/layouts", { label, payload }, writerHeaders(writer)),
   renameLayout: (name: string, label: string, writer: string | null = null): Promise<LayoutView> =>

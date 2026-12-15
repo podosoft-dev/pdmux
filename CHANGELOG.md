@@ -127,6 +127,13 @@
   the path unanswered, and it is asked again while the pointer stays, three times at most before a
   minute's pause. A terminal keeps at most 512 answers.
 - A terminal opened on another screen no longer leaves this screen, and this screen's next edit no longer saves the layout without it, when its host is new to this screen or when this screen lost the server for a moment. A terminal on a host deleted elsewhere leaves the layout instead of trying to reconnect on every load.
+- Two screens changing one layout at the same moment no longer lose each other's change: a layout
+  save names the revision it was made on (`baseRevision`, new column `user_layouts.revision`), the
+  server stores it with one conditional update and otherwise answers 409 `LAYOUT_REVISION_CHANGED`
+  with the newer layout, and the screen puts its edit on top and saves again. A pane the other
+  screen added stays, a pane either closed stays closed, and this screen's sizes and focus win. The
+  same holds for an edit made while the server was away and one left unsaved when the page closed.
+  Saves without a revision (older pages, the desktop app) are stored as before.
 - `issue.find` no longer cuts a tracker's text inside a character: text is cut on whole characters, a half of one is replaced before a step's output is stored (PostgreSQL refuses it, and the step waited out its deadline), and a step whose output still cannot be stored ends at once as `ISSUE_RESULT_UNSTORABLE`.
 - A workflow's `agent.start` and `agent.wait` name the coding CLI's conversation in their output
   (`conversationId`, `transcriptPath`), so a later command can take them as arguments: the start

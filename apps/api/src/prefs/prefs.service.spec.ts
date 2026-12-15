@@ -164,4 +164,42 @@ describe("PrefsService", () => {
     // The revision of a save is the one its payload carries (the desktop sync keeps it).
     expect(ctx.changes[0]?.revision).toBe(1234);
   });
+
+  it("[TC-PDWEB-388] a save made on an older revision is refused with the layout to save on top of", async () => {
+    const { prefs } = build();
+    const first = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1"] }, undefined);
+    expect(first.revision).toBe(0);
+    // Screen B adds a pane on revision 0; screen A's late save of what it read is refused.
+    const b = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1", "s2"] }, undefined, "screen-b", 0);
+    expect(b.revision).toBe(1);
+    const refused = await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1"], focusId: "s1" }, undefined, "screen-a", 0).catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(AppException);
+    expect((refused as AppException).code).toBe("LAYOUT_REVISION_CHANGED");
+    expect((refused as AppException).statusCode).toBe(409);
+    const details = (refused as AppException).details as { revision: number; layout: { payload: { slots: string[] }; revision: number } };
+    expect(details.revision).toBe(1);
+    expect(details.layout.payload.slots).toEqual(["s1", "s2"]);
+    expect((await prefs.read(ALICE)).layouts[0]?.payload.slots).toEqual(["s1", "s2"]);
+    // On top of revision 1 it is stored, and a save without a revision stores as before (and moves the revision).
+    expect((await prefs.saveScreenLayout(ALICE, "default", { slots: ["s1", "s2"], focusId: "s1" }, undefined, "screen-a", 1)).revision).toBe(2);
+    expect((await prefs.saveScreenLayout(ALICE, "default", { slots: ["old"] }, undefined)).revision).toBe(3);
+    const named = await prefs.createLayout(ALICE, "Desk", { slots: [] });
+    expect((await prefs.renameLayout(ALICE, named.name, "Desk 2")).revision).toBe(named.revision + 1);
+  });
+
+  it("[TC-PDWEB-389] two saves made on one revision at the same moment: exactly one is stored", async () => {
+    const { prefs } = build();
+    await prefs.saveScreenLayout(ALICE, "default", { slots: [] }, undefined);
+    const outcomes = await Promise.allSettled([
+      prefs.saveScreenLayout(ALICE, "default", { slots: ["a"] }, undefined, "screen-a", 0),
+      prefs.saveScreenLayout(ALICE, "default", { slots: ["b"] }, undefined, "screen-b", 0),
+    ]);
+    const stored = outcomes.filter((outcome) => outcome.status === "fulfilled");
+    const refused = outcomes.flatMap((outcome) => (outcome.status === "rejected" ? [outcome.reason as AppException] : []));
+    expect(stored).toHaveLength(1);
+    expect(refused.map((error) => error.code)).toEqual(["LAYOUT_REVISION_CHANGED"]);
+    const row = (await prefs.read(ALICE)).layouts[0]!;
+    expect(row.revision).toBe(1);
+    expect((refused[0]!.details as { layout: { payload: unknown } }).layout.payload).toEqual(row.payload);
+  });
 });

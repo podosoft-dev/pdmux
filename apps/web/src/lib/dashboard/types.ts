@@ -280,6 +280,8 @@ export interface LayoutView {
   isDefault: boolean;
   payload: Record<string, unknown>;
   updatedAt: string;
+  /** The row's write counter; a save names the one it was made on. Absent from an older server. */
+  revision?: number;
 }
 
 export interface PrefsView {

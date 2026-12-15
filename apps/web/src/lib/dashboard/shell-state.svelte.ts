@@ -23,6 +23,7 @@ import {
   defaultLayout,
   mergeRemoteLayout,
   normalizeLayout,
+  rebaseLayout,
   resolveSessionSlot,
   starterCells,
   moveCard,
@@ -34,6 +35,8 @@ import {
 import { ApiError } from "@podosoft/podokit-api-client";
 import { hostsApi, prefsApi } from "./api";
 import { LayoutRetry, adoptedLayout, namesUnknownHost } from "./layout-adopt";
+import { type RevisionSaver, createRevisionSaver } from "./layout-revision";
+import { forgetUnsavedLayout, keepUnsavedLayout, takeUnsavedLayout } from "./layout-unsaved";
 
 /** The regions a narrow screen switches between. `page` is whatever a non-dashboard
  *  route rendered, so `/hosts` and `/account` need no tab of their own. */
@@ -46,8 +49,6 @@ import { gridHosts } from "./map";
 import {
   LAYOUT_NAME,
   type LayoutPreset,
-  type LayoutSaver,
-  createLayoutSaver,
   layoutPresets,
   mergeHostPrefs,
   pickLayout,
@@ -95,7 +96,7 @@ export interface ShellSeed {
  * the user cannot keep — and it is keyed on "nothing stored" rather than "every cell is
  * empty" so a grid the user deliberately emptied is not re-seeded on every load.
  */
-export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh: boolean; name: string } {
+export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh: boolean; name: string; revision: number | null } {
   /**
    * Server first, and the cache ONLY when the server could not be asked.
    *
@@ -124,6 +125,7 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
     // and "nothing stored" is what lets the real one seed on the next good load.
     fresh: !stored && fleetKnown,
     name: picked?.name ?? LAYOUT_NAME,
+    revision: typeof picked?.revision === "number" ? picked.revision : null,
   };
 }
 
@@ -206,7 +208,9 @@ export class ShellState {
   /** Bumped by every switch, so a re-read that a switch overtook does not land. */
   private layoutEpoch = 0;
 
-  private readonly saver: LayoutSaver;
+  private readonly saver: RevisionSaver;
+  /** The host card settings of the last prefs read, for a layout a refused save answered with. */
+  private hostPrefs: Record<string, Record<string, unknown>> | undefined;
 
   constructor(seed: ShellSeed) {
     this.feed = new FleetFeed({ initialHosts: seed.hosts, heartbeatSec: seed.fleet.heartbeatSec });
@@ -225,21 +229,36 @@ export class ShellState {
     this.activeName = initial.name;
     this.userId = seed.userId ?? "";
     this.presets = layoutPresets(seed.prefs);
-    this.saver = createLayoutSaver({
-      // Deleted on another screen before this save landed: the API refuses to create it again.
+    this.hostPrefs = seed.prefs?.hostPrefs;
+    const storage = browser ? window.localStorage : null;
+    this.saver = createRevisionSaver({
       onError: (cause: unknown) => {
+        // Deleted on another screen before this save landed: the API refuses to create it again.
         if (cause instanceof ApiError && cause.code === "LAYOUT_NOT_FOUND") void this.layoutLost();
+        // Not answered (the server is away): the edit stays and is saved on top of what the next read finds.
+        else if (!(cause instanceof ApiError)) this.layoutRetry.failed();
       },
-      save: async (next: TerminalLayout) => {
-        writeCachedLayout(browser ? window.localStorage : null, next);
+      name: () => this.activeName,
+      current: () => this.layout,
+      show: (next: TerminalLayout) => {
+        this.layout = next;
+      },
+      remote: (payload: unknown) => this.remoteLayout(payload),
+      reread: () => void this.rereadLayouts(null),
+      onSaved: () => forgetUnsavedLayout(storage),
+      save: async (name: string, next: TerminalLayout, baseRevision: number | null) => {
+        writeCachedLayout(storage, next);
         // Read at write time: a switch flushes first, so a pending edit lands in the layout it was made in.
-        await prefsApi.putLayout(this.activeName, next as unknown as Record<string, unknown>, this.writer);
+        return prefsApi.putLayout(name, next as unknown as Record<string, unknown>, this.writer, baseRevision);
       },
     });
-    // Store the starter arrangement once, so "what I see on my first visit" is also
-    // "what I get after logging in again". Only when nothing was stored: writing a
-    // hydrated layout back here would churn the row on every page load, and the server
-    // copy is shared across the user's devices — a phone must not overwrite it.
+    this.saver.synced(initial.layout, initial.revision);
+    // An edit the page had not saved when it closed (a reload within the debounce): put it on top of what the server has now.
+    const unsaved = browser && seed.prefsOk !== false ? takeUnsavedLayout(storage, this.userId, this.activeName) : null;
+    if (unsaved) {
+      this.layout = rebaseLayout(unsaved.base, unsaved.edit, this.layout);
+      this.saver.queue(this.layout);
+    }
     if (browser && initial.fresh) this.saver.queue(initial.layout);
   }
 
@@ -421,22 +440,32 @@ export class ShellState {
     }
     if (!current) return;
     if (notice && notice.name !== this.activeName) return;
-    // ⚠ An edit not saved yet wins over the server's layout, also over one this screen could not
-    // read during a loss: the edit is saved after, and a pane another screen added meanwhile is
-    // lost (last writer wins). Telling the two apart needs a revision on the layout write; the
-    // layout API has none yet.
-    if (this.saver.pending()) return;
-    this.adopt(current.payload, prefs);
+    this.hostPrefs = prefs.hostPrefs;
+    // An edit not saved yet (waiting for its debounce, made during a loss) is put on top of the
+    // newer layout and saved on its revision (`rebaseLayout`): a pane another screen added stays.
+    if (this.saver.pending()) {
+      this.saver.rebase(this.remoteLayout(current.payload), current.revision ?? null);
+      return;
+    }
+    this.adopt(current.payload, prefs, current.revision ?? null);
+  }
+
+  /** A stored payload as this screen shows it: every pane kept, the host cards from the prefs. */
+  private remoteLayout(payload: unknown): TerminalLayout {
+    // Every pane is kept: this screen's host list may be older than the layout (`adoptedLayout`).
+    const remote = adoptedLayout(payload);
+    return { ...remote, cards: mergeHostPrefs(remote.cards, this.hostPrefs) };
   }
 
   /** Take the arrangement of `payload` and keep this screen's view state. */
-  private adopt(payload: unknown, prefs: PrefsView): void {
-    // Every pane is kept: this screen's host list may be older than the layout (`adoptedLayout`).
-    const remote = adoptedLayout(payload);
+  private adopt(payload: unknown, prefs: PrefsView, revision: number | null): void {
+    this.hostPrefs = prefs.hostPrefs;
+    const remote = this.remoteLayout(payload);
     const adoption = ++this.adoptions;
     if (namesUnknownHost(remote, gridHosts(this.feed.hosts))) void this.pruneAfterHostRead(adoption);
-    const merged = mergeRemoteLayout(this.layout, { ...remote, cards: mergeHostPrefs(remote.cards, prefs.hostPrefs) });
+    const merged = mergeRemoteLayout(this.layout, remote);
     if (merged !== this.layout) this.layout = merged;
+    this.saver.synced(remote, revision);
   }
 
   /**
@@ -461,7 +490,8 @@ export class ShellState {
     this.saver.reset();
     this.activeName = name;
     rememberActiveLayout(this.userId, name);
-    this.adopt(prefs.layouts.find((entry) => entry.name === name)?.payload ?? null, prefs);
+    const entry = prefs.layouts.find((candidate) => candidate.name === name);
+    this.adopt(entry?.payload ?? null, prefs, entry?.revision ?? null);
   }
 
   /** Show another saved layout. The edit pending on the one on screen is saved into it first. */
@@ -480,6 +510,7 @@ export class ShellState {
     const created = await prefsApi.createLayout(label, this.layout as unknown as Record<string, unknown>, this.writer);
     this.layoutEpoch += 1;
     this.saver.reset();
+    this.saver.synced(this.layout, created.revision ?? null);
     this.activeName = created.name;
     rememberActiveLayout(this.userId, created.name);
     await this.refreshPresets();
@@ -529,9 +560,22 @@ export class ShellState {
     this.stopLayoutRecover = this.feed.connection.onRecover(() => void this.rereadLayouts(null));
     if (browser) {
       window.addEventListener("pageshow", this.wake);
+      window.addEventListener("pagehide", this.leave);
       document.addEventListener("visibilitychange", this.wake);
     }
   }
+
+  /**
+   * The page is closing (or going into the back-forward cache) with an edit not saved yet: keep
+   * it with the layout it was made on, so the next load puts it on top of what the server has
+   * then, and try to save it now. A save that is stored forgets it (`onSaved`).
+   */
+  private readonly leave = (): void => {
+    if (!browser || !this.saver.pending()) return;
+    const base = this.saver.base();
+    if (base) keepUnsavedLayout(window.localStorage, { userId: this.userId, name: this.activeName, base: base.layout, edit: this.layout, at: Date.now() });
+    this.saver.flush();
+  };
 
   /** Called when the shell itself unmounts — leaving the group, not changing page. */
   stop(): void {
@@ -545,6 +589,7 @@ export class ShellState {
     this.feed.stop();
     if (browser) {
       window.removeEventListener("pageshow", this.wake);
+      window.removeEventListener("pagehide", this.leave);
       document.removeEventListener("visibilitychange", this.wake);
     }
     this.saver.flush();

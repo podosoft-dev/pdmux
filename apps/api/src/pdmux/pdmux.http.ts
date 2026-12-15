@@ -902,7 +902,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .put("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
       const input = dto(PutLayoutDto, body);
-      return services.prefs.saveScreenLayout(userId(session), params.name, input.payload, input.isDefault, layoutWriter(request));
+      return services.prefs.saveScreenLayout(userId(session), params.name, input.payload, input.isDefault, layoutWriter(request), input.baseRevision);
     })
     .patch("/prefs/layouts/:name", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);

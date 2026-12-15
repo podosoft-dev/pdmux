@@ -1,4 +1,4 @@
-import { IsBoolean, IsObject, IsOptional, IsString, MaxLength } from "class-validator";
+import { IsBoolean, IsInt, IsObject, IsOptional, IsString, MaxLength, Min } from "class-validator";
 
 export class PutLayoutDto {
   @IsObject()
@@ -7,6 +7,12 @@ export class PutLayoutDto {
   @IsOptional()
   @IsBoolean()
   isDefault?: boolean;
+
+  /** The row's `revision` this layout was made on; a newer one refuses the save (409). Absent: stored as before. */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  baseRevision?: number;
 }
 
 export class PutHostPrefDto {

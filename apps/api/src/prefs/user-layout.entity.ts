@@ -36,6 +36,15 @@ export class UserLayout {
   @Column({ type: "jsonb", transformer: WELL_FORMED_JSON })
   payload!: Record<string, unknown>;
 
+  /**
+   * Bumped by every write. A screen's save names the revision it was made on and is refused
+   * when the row moved on (`PrefsService.replaceAt`), so a late save cannot drop what another
+   * screen saved in between. A counter and not the payload's `revision` stamp: that one is a
+   * time, two saves can share it, and the desktop sync stores the stamp a record was made at.
+   */
+  @Column({ type: "integer", default: 0 })
+  revision!: number;
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
 
