@@ -86,33 +86,38 @@ const DECISIONS = (start: number): Array<Record<string, unknown>> => [
   { at: new Date(start + 20_000).toISOString(), kind: "permission", question: "Delete the build folder?", answer: "", reason: "A deletion needs a person.", by: "person", costUsd: null, durationMs: null },
 ];
 
-test("[TC-PDWEB-369] the panel says who answers the CLI and the run page lists the answers", { tag: "@exclusive" }, async ({ page, request }) => {
+test("[TC-PDWEB-369] the panel says who answers the CLI and the run page lists the answers", { tag: "@exclusive" }, async ({ browser, page, request }) => {
   test.setTimeout(180_000);
   await withWorkflow(request, async (workflowId) => {
     for (const width of [1440, 390]) {
-      await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
-      await ready(page, `/workflows/${workflowId}`);
-      await page.locator('[data-testid="workflow-node"][data-node-id="task"]').click();
-      const panel = page.getByTestId("workflow-node-panel");
+      // The pointer decides a control's size, the width only the layout (`tap-target` is `(pointer: coarse)`):
+      // the phone is a touch screen, so its controls are measured at a finger's size.
+      const phone = width < 600 ? await browser.newContext({ baseURL: test.info().project.use.baseURL, storageState: await page.context().storageState(), viewport: { width, height: 844 }, hasTouch: true, isMobile: true }) : null;
+      const view = phone ? await phone.newPage() : page;
+      if (!phone) await view.setViewportSize({ width, height: 900 });
+      await ready(view, `/workflows/${workflowId}`);
+      await view.locator('[data-testid="workflow-node"][data-node-id="task"]').click();
+      const panel = view.getByTestId("workflow-node-panel");
       await expect(panel.locator('[data-testid="workflow-field-section"][data-section="taskQuestions"]')).toBeVisible();
       const by = panel.getByTestId("workflow-questions-by");
       await by.scrollIntoViewIfNeeded();
       // The definition names no `questions`: a person answers, and the AI's two boxes are not there.
       await expect(panel.getByTestId("workflow-questions-rules")).toHaveCount(0);
       await by.click();
-      await page.getByRole("option").first().click();
+      await view.getByRole("option").first().click();
       const rules = panel.getByTestId("workflow-questions-rules");
       const max = panel.getByTestId("workflow-questions-max");
       await expect(rules).toBeVisible();
       await expect(max).toBeVisible();
       await rules.fill("Never delete anything.");
       await max.fill("99");
-      await page.screenshot({ path: test.info().outputPath(`questions-panel-${width}.png`) });
-      const box = await rects(page, { panel: '[data-testid="workflow-node-panel"]', by: '[data-testid="workflow-questions-by"]', rules: '[data-testid="workflow-questions-rules"]', max: '[data-testid="workflow-questions-max"]' });
+      await view.screenshot({ path: test.info().outputPath(`questions-panel-${width}.png`) });
+      const box = await rects(view, { panel: '[data-testid="workflow-node-panel"]', by: '[data-testid="workflow-questions-by"]', rules: '[data-testid="workflow-questions-rules"]', max: '[data-testid="workflow-questions-max"]' });
       for (const key of Object.keys(box)) expect(box[key], `${key} has no box at ${width}`).not.toBeNull();
       for (const key of ["by", "rules", "max"]) expect(within(box.panel!, box[key]!), `${key} leaves the panel at ${width}`).toBe(true);
       if (width < 600) for (const key of ["by", "max"]) expect(box[key]!.height, `${key} is under 44px at ${width}`).toBeGreaterThanOrEqual(43.5);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      expect(await view.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await phone?.close();
     }
   });
 
