@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -178,6 +180,69 @@ func TestDispatchStartCLIInFront(t *testing.T) {
 		result := dispatchResult(protocol.AgentDispatch{CommandID: "c", Action: "start"}, seen, err)
 		if keys := cli.keys(); !slices.Equal(keys, []string{"key:down"}) || result.Code != "START_WAITING" || result.FolderTrustAccepted {
 			t.Fatalf("another process after the move: keys %q, result %+v", keys, result)
+		}
+	})
+}
+
+// trustForms are the plain question as each known release draws it: Claude
+// Code 2.1.346 and 2.1.347, which adds a sentence before the security guide.
+var trustForms = []string{"cl-folder-trust", "cl347-folder-trust"}
+
+func TestDispatchStartTrustForms(t *testing.T) {
+	_, project := ownHome(t)
+	both := startConsent{bypassWarning: true, folderTrust: true}
+	run := func(t *testing.T, folder string, consent startConsent, cli *printedCLI) protocol.DispatchResult {
+		t.Helper()
+		seen, err := quick().start(context.Background(), cli, "claude", "haiku", "", "bypass", folder, consent)
+		return dispatchResult(protocol.AgentDispatch{CommandID: "c", Action: "start"}, seen, err)
+	}
+
+	t.Run("[TC-PDAGENT-350] each known form is answered in a clean folder, and the folder rules hold for each", func(t *testing.T) {
+		for _, form := range trustForms {
+			folder := project(t)
+			if result, keys := startIn(t, folder, trustQuestion(t, form, folder), warningStage(t)); result.Code != "ok" || !result.FolderTrustAccepted || !result.BypassWarningAccepted || len(keys) != 4 {
+				t.Errorf("%s, a clean folder: keys %q, result %+v", form, keys, result)
+			}
+			below := project(t)
+			place(t, below, "src/.claude/settings.json")
+			if result, keys := startIn(t, below, trustQuestion(t, form, below)); len(keys) != 0 || deref(result.FolderTrustWhy) != "below" {
+				t.Errorf("%s, settings below: keys %q, result %+v", form, keys, result)
+			}
+			if runtime.GOOS == "windows" {
+				continue
+			}
+			shared := project(t)
+			if err := os.Chmod(shared, 0o777); err != nil {
+				t.Fatal(err)
+			}
+			if result, keys := startIn(t, shared, trustQuestion(t, form, shared)); len(keys) != 0 || deref(result.FolderTrustWhy) != "shared" {
+				t.Errorf("%s, a folder every user can write: keys %q, result %+v", form, keys, result)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-352] on each known form a printed question and one under another program get no key", func(t *testing.T) {
+		for _, form := range trustForms {
+			folder := project(t)
+			command := []string{"$ cd -- " + folder + " && claude --dangerously-skip-permissions"}
+			question := trustQuestion(t, form, folder)
+			for name, printed := range map[string][]string{"the plain question": withCursor(question, 0), "the whole dialog, accept selected": withCursor(question, 1)} {
+				below := len(command) + len(printed)
+				cli := &printedCLI{looks: []dispatchLook{
+					screenOf("waiting", 600, below, command, printed),
+					screenOf("waiting", 600, below+len(printed), command, printed, withCursor(question, 0)),
+				}}
+				result := run(t, folder, both, cli)
+				if keys := cli.keys(); len(keys) != 0 || result.Code != "START_WAITING" || result.FolderTrustAccepted ||
+					!strings.Contains(result.Message, "already on the screen when the CLI came to the front") {
+					t.Errorf("%s, %s printed: keys %q, result %+v", form, name, keys, result)
+				}
+			}
+			cli := &printedCLI{looks: []dispatchLook{screenOf("unknown", 600, 0), screenOf("waiting", 700, 0, withCursor(question, 0))}}
+			result := run(t, folder, both, cli)
+			if keys := cli.keys(); len(keys) != 0 || result.Code != "START_WAITING" || !strings.Contains(result.Message, "not the CLI this start ran") {
+				t.Errorf("%s, another program in front: keys %q, result %+v", form, keys, result)
+			}
 		}
 	})
 }

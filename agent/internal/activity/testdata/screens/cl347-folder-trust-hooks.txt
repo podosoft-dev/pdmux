@@ -1,0 +1,24 @@
+# cursor 0 0 Claude Code 2.1.347, 100 columns, the folder-trust question in a new folder whose .claude/settings.json declares a SessionStart hook, 2026-12-15; the folder and the shell rows above it are generic, the cursor was not recorded
+user@host:~/work/issue-42$ claude --model haiku --dangerously-skip-permissions
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
+
+ /home/user/work/issue-42
+
+ Quick safety check: Is this a project you created or one you trust? (Like your own code, a
+ well-known open source project, or work from your team). If not, take a moment to review what's in
+ this folder first.
+
+ Claude Code'll be able to read, edit, and execute files here.
+
+ ⚠ This folder configures hooks that can run commands without asking, declared in
+ .claude/settings.json
+
+ Trusting this folder loads .claude/settings.json (runs commands).
+ Files here can run code and change settings without asking. Security guide
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

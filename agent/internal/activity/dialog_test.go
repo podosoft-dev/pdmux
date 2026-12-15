@@ -149,6 +149,40 @@ func TestFolderTrustDialog(t *testing.T) {
 	})
 }
 
+// Claude Code 2.1.347 adds one sentence to the question. Both known forms are
+// read, each as recorded, and a form one change away from either is not: the
+// start then waits for a person.
+func TestFolderTrustForms(t *testing.T) {
+	trust := profileNamed(t, "claude").FolderTrust
+	const added = "Files here can run code and change settings without asking."
+
+	t.Run("[TC-PDAGENT-350] reads the question as 2.1.346 and as 2.1.347 drew it, with the folder it names", func(t *testing.T) {
+		for _, name := range trustForms {
+			if match, ok := trust.Match(loadScreen(t, name).Lines); !ok || match != (DialogMatch{Selected: 0, Accept: 1, Path: "/home/user/work/issue-42"}) {
+				t.Errorf("%s: %+v %v", name, match, ok)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-351] does not read a question one change away from a known form", func(t *testing.T) {
+		newer, older := loadScreen(t, "cl347-folder-trust"), loadScreen(t, "cl-folder-trust")
+		for name, lines := range map[string][]string{
+			"the sentence changed":           replaced(newer, added, "Files here can run code without asking."),
+			"another sentence after it":      replaced(newer, added, added+" Plugins: lab."),
+			"another sentence before it":     replaced(newer, added, "Trusting this folder loads nothing. "+added),
+			"the sentence twice":             replaced(newer, added, added+" "+added),
+			"the sentence after the guide":   replaced(older, " Security guide", " Security guide "+added),
+			"the guide without the sentence": replaced(newer, " Security guide", ""),
+			"a question reworded":            replaced(newer, "one you trust?", "one you know?"),
+			"the accept option reworded":     replaced(newer, "Yes, I trust this folder", "Yes, I trust all folders"),
+		} {
+			if match, ok := trust.Match(lines); ok {
+				t.Errorf("%s matched: %+v", name, match)
+			}
+		}
+	})
+}
+
 // trustWordings are the folder-trust questions Claude Code 2.1.346 asks about a
 // folder that declares something (testdata/screens, 2026-12-14 at 100 columns),
 // and what each names.
@@ -163,7 +197,14 @@ var trustWordings = map[string][]string{
 	"cl-folder-trust-mcp":            {"mcp"},                      // a .mcp.json
 	"cl-folder-trust-hooks-mcp":      {"settings", "hooks", "mcp"}, // hooks in .claude/settings.json and a .mcp.json
 	"cl-folder-trust-local-mcp":      {"settings", "hooks", "mcp"}, // hooks in the local file and a .mcp.json
+	// Claude Code 2.1.347 (2026-12-15), which adds a sentence before the security guide.
+	"cl347-folder-trust-hooks": {"settings", "hooks"}, // hooks in .claude/settings.json
+	"cl347-folder-trust-mcp":   {"mcp"},               // a .mcp.json
 }
+
+// trustForms are the plain questions as each known release draws them: the
+// only screens a start answers.
+var trustForms = []string{"cl-folder-trust", "cl347-folder-trust"}
 
 func TestFolderTrustWordings(t *testing.T) {
 	trust := profileNamed(t, "claude").FolderTrust
@@ -281,7 +322,7 @@ func TestFolderTrustPatterns(t *testing.T) {
 	}
 
 	t.Run("[TC-PDPROTO-045] reads every recorded question as the table says, from the rows the screen shows", func(t *testing.T) {
-		if len(table.Cases) != len(trustWordings)+1 {
+		if len(table.Cases) != len(trustWordings)+len(trustForms) {
 			t.Fatalf("%d cases", len(table.Cases))
 		}
 		for _, entry := range table.Cases {

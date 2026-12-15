@@ -108,3 +108,17 @@ describe("[TC-PDWEB-335] the advice to trust the parent of the work folders says
     expect(koCaution && copies.ko.runView.trustWait.trustParent.endsWith(`${koCaution}.`)).toBe(true);
   });
 });
+
+describe("[TC-PDWEB-338] the switch's help says what trusting a folder lets the files in it do", () => {
+  it("[TC-PDWEB-338] says they can run code and change settings without asking, in each language, in the words the run page uses for trust", () => {
+    const en = "Trusting a folder lets the files in it run code and change settings without asking, now and at every later start.";
+    expect(copies.en.settings.allowBypassHelp).toContain(`whether to trust the folder the step names. ${en}`);
+    // Korean: the same verb for trusting a folder as the run page's line for an answered question.
+    const ko = "\uD3F4\uB354\uB97C \uBBFF\uC73C\uBA74 \uADF8 \uC548\uC758 \uD30C\uC77C\uC774 \uC9C0\uAE08\uB3C4, \uB098\uC911\uC758 \uBAA8\uB4E0 \uC2DC\uC791\uC5D0\uC11C\uB3C4 \uBB3B\uC9C0 \uC54A\uACE0 \uCF54\uB4DC\uB97C \uC2E4\uD589\uD558\uACE0 \uC124\uC815\uC744 \uBC14\uAFC0 \uC218 \uC788\uC2B5\uB2C8\uB2E4.";
+    const trust = "\uBBFF";
+    expect(copies.ko.settings.allowBypassHelp).toContain(ko);
+    expect(copies.ko.runView.acceptedFolderTrust).toContain(trust);
+    expect(ko.startsWith(`${copies.ko.runView.trustWait.declaresBelow.split(" ")[0]} ${trust}`)).toBe(true);
+    expect(ko).not.toContain("\u00B7");
+  });
+});

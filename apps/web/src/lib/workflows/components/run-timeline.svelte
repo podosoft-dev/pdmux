@@ -55,7 +55,7 @@
   /** What a step's row says beside its name: why a start left the folder-trust question to a person, in the reader's words. */
   /** A start's wait is said without its folder here: the step's panel draws the folder apart. */
   const saidOf = (step: WorkflowStepView): string | null => {
-    const waiting = startWaitingText(step.output, copy.runView, false);
+    const waiting = startWaitingText(step.output, copy.runView, false, step.code);
     // Else a code the product knows by its sentence (`said`), never the message with its code in it.
     return waiting ? sentenceText(waiting) : said(step);
   };

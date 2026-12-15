@@ -656,6 +656,12 @@ export interface TrustWaitCopy {
   unlooked: string;
   held: string;
   noCause: string;
+  /**
+   * A start that waits with no cause the record names (`START_WAITING` alone): true of each
+   * thing that ends there, a question no profile knows, one the agent could not tell was the
+   * CLI's, keys that did not land, or a question in a start sent no consent.
+   */
+  leftAtStart: string;
   answerInSession: string;
   trustParent: string;
   dryWouldAnswer: string;
@@ -697,8 +703,11 @@ function waitCause(output: Record<string, unknown>, copy: RefusedCopy): string |
  * (`dryRunStart`). `named: false` leaves the folder out, for a line too short to draw it apart.
  * Null for any other step, and for a record that says none of it.
  */
-export function startWaitingText(output: WorkflowStepView["output"], copy: RefusedCopy, named = true): FolderSentence | null {
-  if (!output) return null;
+export function startWaitingText(output: WorkflowStepView["output"], copy: RefusedCopy, named = true, code: string | null = null): FolderSentence | null {
+  // A wait the record names no cause for is still said in the reader's words: never the
+  // agent's English line and its code.
+  const left = code === "START_WAITING" ? withFolder(copy.trustWait.leftAtStart, {}, null) : null;
+  if (!output) return left;
   const words = copy.trustWait;
   const folder = named ? folderOf(output.folderTrustFolder) : null;
   const asked = (rest: string[]): FolderSentence =>
@@ -724,7 +733,7 @@ export function startWaitingText(output: WorkflowStepView["output"], copy: Refus
   if (dry === "could-not-tell") return withFolder([words.dryCouldNotTell, words.dryStops].join(" "), {}, null);
   if (cause !== null) return asked([cause, words.answerInSession, words.trustParent]);
   if (output.folderTrustHeld === true) return withFolder([words.mayAsk, words.held, words.answerInSession, words.trustParent].join(" "), {}, null);
-  return null;
+  return left;
 }
 /**
  * Which status chip a run or a step wears (docs/DESIGN.md "Status"). A person is waiting to be

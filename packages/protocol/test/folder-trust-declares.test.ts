@@ -49,8 +49,9 @@ describe('[TC-PDPROTO-045] the folder-trust question is accepted only as the pla
 		});
 
 	it('[TC-PDPROTO-045] reads every recorded question the way the agent does', () => {
-		expect(table.cases.map((entry) => entry.screen)).toHaveLength(11);
-		expect(table.cases.filter((entry) => entry.accepts).map((entry) => entry.screen)).toEqual(['cl-folder-trust']);
+		expect(table.cases.map((entry) => entry.screen)).toHaveLength(14);
+		// The plain question as Claude Code 2.1.346 and 2.1.347 draw it: the only two forms accepted.
+		expect(table.cases.filter((entry) => entry.accepts).map((entry) => entry.screen)).toEqual(['cl-folder-trust', 'cl347-folder-trust']);
 		for (const entry of table.cases) {
 			const accepted = whole(dialog.text, entry.text);
 			expect([entry.screen, accepted !== null, accepted?.groups?.path, declared(entry.text)]).toEqual([entry.screen, entry.accepts, entry.path, entry.declares]);
@@ -58,9 +59,10 @@ describe('[TC-PDPROTO-045] the folder-trust question is accepted only as the pla
 	});
 
 	it('[TC-PDPROTO-045] accepts no wording that names something to load, one no CLI has drawn yet included', () => {
-		const plain = table.cases.find((entry) => entry.accepts)?.text ?? '';
-		for (const loads of ['Trusting this folder loads .claude/agents.', 'Trusting this folder loads nothing.', 'Plugins: lab.']) {
-			expect([loads, whole(dialog.text, plain.replace(' Security guide', ` ${loads} Security guide`))]).toEqual([loads, null]);
+		for (const plain of table.cases.filter((entry) => entry.accepts).map((entry) => entry.text)) {
+			for (const loads of ['Trusting this folder loads .claude/agents.', 'Trusting this folder loads nothing.', 'Plugins: lab.']) {
+				expect([loads, whole(dialog.text, plain.replace(' Security guide', ` ${loads} Security guide`))]).toEqual([loads, null]);
+			}
 		}
 	});
 });

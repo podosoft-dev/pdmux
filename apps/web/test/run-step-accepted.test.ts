@@ -4,6 +4,7 @@ import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { fmt } from "../src/lib/i18n/index.js";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
+import { sentenceText, startWaitingText } from "../src/lib/workflows/run-model";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
 const page = vi.hoisted(() => ({ data: { locale: "en", messages: {} as unknown } }));
@@ -97,10 +98,10 @@ describe("[TC-PDWEB-308] the run page says why a start left the folder-trust que
     const unknown = waiting("en", { folderTrustDeclares: ["skills"] });
     expect(said(unknown)).toBe([copies.en.runView.trustWait.asked, copies.en.runView.trustWait.noCause, copies.en.runView.trustWait.answerInSession, copies.en.runView.trustWait.trustParent].join(" "));
     expect(unknown).not.toContain("skills");
-    // An older server's record: the agent's message and its code.
+    // A record that names no cause: the reader's sentence, never the agent's line (TC-PDWEB-337).
     const older = waiting("en", {});
-    expect(said(older)).toContain(message);
-    expect(older).toContain("START_WAITING");
+    expect(said(older)).toBe(copies.en.runView.trustWait.leftAtStart);
+    expect(older).not.toContain("START_WAITING");
   });
 });
 
@@ -247,5 +248,40 @@ describe("[TC-PDWEB-272] a long output value is cut on whole characters, with an
     }
     // A value at the limit is drawn whole, with no ellipsis.
     expect(drawn("en", { note: `${"x".repeat(3_999)}😀` })).not.toContain("😀…");
+  });
+});
+
+describe("[TC-PDWEB-337] a start that waits with no cause says so in the reader's words, never the agent's line", () => {
+  const line = "claude started and is asking something first";
+  const panel = (locale: "en" | "ko", view: Partial<WorkflowStepView>): string => {
+    page.data = { locale, messages: locale === "en" ? english : korean };
+    const shown = { ...step({}), status: "needs-attention", code: "START_WAITING", message: line, ...view } as WorkflowStepView;
+    return render(RunStepDetail, { props: { step: shown, node: null, session: null, now: Date.parse("2026-12-14T08:00:10.000Z") } }).body;
+  };
+  const said = (body: string): string =>
+    textOf(/data-testid="workflow-step-message"[^>]*>([\s\S]*?)<\/p>/.exec(body)?.[1] ?? "").replaceAll("&#39;", "'").trim();
+
+  it("[TC-PDWEB-337] in the step panel and on the timeline, in each language, with no code and no English line", () => {
+    for (const locale of ["en", "ko"] as const) {
+      const sentence = copies[locale].runView.trustWait.leftAtStart;
+      // A question no profile knows, one after an accepted answer, and a record with no output.
+      for (const view of [{ output: {} }, { output: { bypassWarningAccepted: true } }, { output: null }, { message: "claude started, the bypass warning accepted, and it is asking something else first" }]) {
+        const body = panel(locale, view);
+        expect(said(body)).toBe(sentence);
+        expect(body).not.toContain("START_WAITING");
+        expect(body).not.toContain("claude started");
+      }
+      // The timeline's row says the same sentence (it draws no folder).
+      const row = startWaitingText({}, copies[locale].runView, false, "START_WAITING");
+      expect(row && sentenceText(row)).toBe(sentence);
+      expect(startWaitingText(null, copies[locale].runView, false, "START_WAITING")).not.toBeNull();
+    }
+    expect(copies.ko.runView.trustWait.leftAtStart).toMatch(HANGUL);
+    expect(copies.ko.runView.trustWait.leftAtStart).not.toContain("\u00B7");
+    // A wait that names its cause keeps its own sentence; another code keeps its own words.
+    expect(said(panel("en", { output: { folderTrustWhy: "home", folderTrustFolder: "/home/u" } }))).toContain(copies.en.runView.trustWait.home);
+    expect(said(panel("en", { output: { folderTrustWhy: "home", folderTrustFolder: "/home/u" } }))).not.toContain(copies.en.runView.trustWait.leftAtStart);
+    expect(said(panel("en", { code: "START_TIMEOUT", message: "claude did not become ready in time" }))).toContain("claude did not become ready in time");
+    expect(startWaitingText({}, copies.en.runView, false, "START_TIMEOUT")).toBeNull();
   });
 });

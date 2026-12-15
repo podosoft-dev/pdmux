@@ -760,8 +760,10 @@ the session its `session.pick` holds.
    bypass* switch in the workflow's settings in the editor, and only a fleet administrator can save
    the workflow with it on; a workflow made from a gallery template starts with it off. Claude Code can ask two
    questions first, and the step answers both on the owner's behalf:
-   - in a folder it has never worked in, whether to trust it. The agent answers only when the
-     folder the question names is the step's `cwd`, with `~` expanded and links resolved;
+   - in a folder it has never worked in, whether to trust it. Trusting a folder lets the files in
+     it run code and change settings without asking, now and at every later start. The agent
+     answers only when the folder the question names is the step's `cwd`, with `~` expanded and
+     links resolved;
    - on a host where it never started in such a mode, its bypass warning.
 
    Each is matched whole against the program profile, and only its accept option is chosen
@@ -2052,8 +2054,8 @@ follows the draft as the server would parse it, not the editor's unsaved layout.
   2026-12-14). Where Claude Code shows its bypass warning at start (it has never been accepted
   there), the step accepts it, and that is part of what `allowBypass` allows: the owner's consent
   covers the CLI's own first-time warning on any host the workflow starts it on (§3.8). It also
-  covers the CLI's question about trusting the folder the start names, for a folder it has never
-  worked in, in those two modes only. A start in a mode that asks (`default`, `acceptEdits`,
+  covers the CLI's question about trusting the folder the start names (what trusting a folder
+  allows: §3.8), for a folder it has never worked in, in those two modes only. A start in a mode that asks (`default`, `acceptEdits`,
   `plan`) still stops at that question, so a person answers it once for each new folder, as does
   anyone who starts a CLI from the dashboard, REST or MCP.
 - **What `allowBypass` covers, and what it does not.** It is checked when a workflow starts a CLI:

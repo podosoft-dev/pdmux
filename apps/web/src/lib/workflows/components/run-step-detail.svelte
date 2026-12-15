@@ -48,7 +48,7 @@
   const claimed = $derived(step ? claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage) : []);
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   /** A start that left the folder-trust question to a person says why, and what a person can do, in the reader's words. */
-  const refused = $derived(startWaitingText(step?.output ?? null, copy.runView));
+  const refused = $derived(startWaitingText(step?.output ?? null, copy.runView, true, step?.code ?? null));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
   /** Said as a sentence above (`acceptedText`), not as a row. */

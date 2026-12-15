@@ -569,6 +569,12 @@ folder loads everything it declares: hooks run, and settings can enable a plugin
 and MCP servers start with it. A settings file that only enables a plugin gets the plain
 `Trusting this folder loads .claude/settings.json.`, so the wording does not say what will run.
 
+Claude Code 2.1.347 (measured 2026-12-15) adds one sentence to every form of the question, the plain
+one included, right before `Security guide`: `Files here can run code and change settings without
+asking.` The profile lists the two known forms, with that sentence and without it, and nothing
+else: a question that differs from both in any other way is a form no agent knows, and the start
+waits for a person (`START_WAITING`, with no cause in the record).
+
 **pdmux answers the question only where it names nothing to load.** The profile's `folderTrust.text`
 is the plain question above and nothing else; it is the key every agent reads, an older one
 included, so no agent accepts a wording that names anything. The profile's `folderTrust.declares`

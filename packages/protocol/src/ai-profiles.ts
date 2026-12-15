@@ -218,6 +218,13 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 		// ⚠ `text` IS THE PLAIN QUESTION AND NOTHING ELSE. It is the key every agent reads, an
 		// older one included, so a wording that names anything is never accepted by any agent.
 		// `declares` only says what a wording named, for a start that waits.
+		//
+		// ⚠ TWO KNOWN FORMS, LISTED, NOT LOOSENED. Claude Code 2.1.347 (read off it in tmux at 100
+		// columns, 2026-12-15, testdata/screens/cl347-folder-trust*) adds one sentence before the
+		// security guide, `Files here can run code and change settings without asking.`, in the
+		// plain question and in every wording that names something. `text` takes the question
+		// with that sentence or without it, and nothing else: any other change to the question
+		// is a form no agent knows, and a person answers it.
 		folderTrust: {
 			top: '^─{8,}$',
 			text:
@@ -226,6 +233,7 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				'\\(Like your own code, a well-known open source project, or work from your team\\)\\. ' +
 				"If not, take a moment to review what's in this folder first\\. " +
 				"Claude Code'll be able to read, edit, and execute files here\\. " +
+				'(?:Files here can run code and change settings without asking\\. )?' +
 				'Security guide$',
 			declares: {
 				settings: 'Trusting this folder loads .*\\.claude/settings(?:\\.local)?\\.json',

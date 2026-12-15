@@ -434,6 +434,9 @@ var wordings = map[string][]string{
 	"cl-folder-trust-mcp":            {"mcp"},
 	"cl-folder-trust-hooks-mcp":      {"settings", "hooks", "mcp"},
 	"cl-folder-trust-local-mcp":      {"settings", "hooks", "mcp"},
+	// Claude Code 2.1.347.
+	"cl347-folder-trust-hooks": {"settings", "hooks"},
+	"cl347-folder-trust-mcp":   {"mcp"},
 }
 
 // ownHome gives the test a home folder of its own, where the walk up from a

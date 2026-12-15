@@ -39,6 +39,11 @@ describe('[TC-PDPROTO-029] accepting a CLI folder-trust question in the contract
 		expect(read(dialog.text, trust('relative/folder'))).toBeNull();
 		expect(read(dialog.text, trust('/a').replace('one you trust?', 'one you know?'))).toBeNull();
 		expect(read(dialog.text, `${trust('/a')} More text.`)).toBeNull();
+		// Claude Code 2.1.347 adds one sentence before the guide; that form is read too, and only that sentence.
+		const added = 'Files here can run code and change settings without asking.';
+		expect(read(dialog.text, trust('/a').replace('Security guide', `${added} Security guide`))?.groups?.path).toBe('/a');
+		expect(read(dialog.text, trust('/a').replace('Security guide', 'Files here can run code without asking. Security guide'))).toBeNull();
+		expect(read(dialog.text, trust('/a').replace('Security guide', `${added} ${added} Security guide`))).toBeNull();
 		expect(dialog.options.map((option) => read(dialog.accept, option.replace(/^\^|\$$/g, '')) !== null)).toEqual([false, true]);
 		expect(read(dialog.accept, 'Yes, I accept')).toBeNull();
 		// The warning's dialog does not read as this one, nor this one as the warning.
