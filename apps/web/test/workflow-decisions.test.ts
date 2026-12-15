@@ -3,7 +3,7 @@ import { render } from "svelte/server";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
-import { decisionHeldText, shownOutputKey, taskDecisions } from "../src/lib/workflows/task-view";
+import { decisionHeldText, decisionReasonText, shownOutputKey, taskDecisions } from "../src/lib/workflows/task-view";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
 vi.mock("$app/state", () => ({ page: { data: { locale: "en", messages: english } } }));
@@ -45,6 +45,12 @@ describe("[TC-PDWEB-368] a run lists what a task answered under its step", () =>
     for (const reason of reasons) expect(decisionHeldText({ held: reason }, english.workflows), reason).toBeTruthy();
     expect(decisionHeldText({ held: "something-new" }, english.workflows)).toBeNull();
     expect(decisionHeldText(null, english.workflows)).toBeNull();
+    // pdmux's own answers: it allows only its result file and refuses only a command shown in part.
+    const refused = { by: "pdmux" as const, question: "Bash: set -e", answer: "refuse: pdmux can check a command only when its question shows all of it.", reason: "x" };
+    for (const copy of [english.workflows, korean.workflows]) {
+      expect(decisionReasonText(refused, copy)).toBe(copy.runView.task.partialRefused);
+      expect(decisionReasonText({ ...refused, answer: "allow once" }, copy)).toBe(copy.runView.task.ownFile);
+    }
   });
 
   it("draws nothing without decisions, skips malformed entries, and keeps the list out of the output table", () => {

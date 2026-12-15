@@ -69,8 +69,8 @@ describe("[TC-PDFLOW-683] a question on the screen before its hook report waits 
     expect(h.calls).toEqual([]);
   });
 
-  it("no-hooks at once when the host says the hooks are absent, or no hook reported a question in this step", async () => {
-    for (const opts of [{ hooked: true, absent: true }, { hooked: false }]) {
+  it("no-hooks at once only when the host says the hooks are absent", async () => {
+    for (const opts of [{ hooked: true, absent: true }, { hooked: false, absent: true }]) {
       const h = harness(opts);
       h.queue(waiting(null));
       await h.go();

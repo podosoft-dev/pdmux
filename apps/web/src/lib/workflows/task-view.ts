@@ -49,7 +49,7 @@ const WAIT_TYPE = "agent.wait";
 
 /** One answer the run gave to what the CLI asked, or the question it handed to a person. */
 export interface DecisionView {
-  /** `pdmux`: pdmux itself allowed the result file it told the CLI to write; no judge was asked. */
+  /** `pdmux`: pdmux itself allowed the result file it told the CLI to write, or refused a command shown in part; no judge was asked. */
   by: "ai" | "person" | "pdmux";
   question: string;
   answer: string;
@@ -67,9 +67,11 @@ export function taskDecisions(nodeType: string, output: Record<string, unknown> 
   });
 }
 
-/** Why a decision was taken, in a sentence: the reader's language for pdmux's own file, else the words recorded. */
+/** Why a decision was taken, in a sentence: the reader's language for pdmux's own answers, else the words recorded. */
 export function decisionReasonText(decision: DecisionView, copy: Copy): string {
-  return decision.by === "pdmux" ? copy.runView.task.ownFile : decision.reason;
+  if (decision.by !== "pdmux") return decision.reason;
+  // pdmux allows only its own result file and refuses only a command its dialog showed in part.
+  return decision.answer.startsWith("refuse") ? copy.runView.task.partialRefused : copy.runView.task.ownFile;
 }
 
 /** Why the last question went to a person, in a sentence; nothing for a step that held none back, or for a reason this screen does not know. */

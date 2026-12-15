@@ -14,7 +14,7 @@ type Run = { id: string; dryRun: boolean };
 type Session = { hostId: string };
 
 /** A fake engine: records what the desk asked of it, answers from a script. */
-function harness(options: { dryRun?: boolean; old?: boolean; branch?: boolean; max?: number; dispatch?: DeskResult; rules?: string } = {}) {
+function harness(options: { dryRun?: boolean; old?: boolean; branch?: boolean; max?: number; dispatch?: DeskResult; rules?: string; absent?: boolean } = {}) {
   const calls: string[] = [];
   let now = 1_000_000;
   const step: DeskStep = { id: "s1", dispatchId: null, output: { phase: "turn" } };
@@ -24,6 +24,7 @@ function harness(options: { dryRun?: boolean; old?: boolean; branch?: boolean; m
   const port: DeskPort<Run, DeskStep, Session> = {
     now: () => now,
     agentCanMatch: async () => !options.old,
+    hooksAbsent: async () => options.absent === true,
     save: async (_step, output) => {
       step.output = output;
       step.dispatchId = null;
@@ -124,7 +125,7 @@ describe("[TC-PDFLOW-651] an answer never goes to another question, and some que
   });
 
   it("gives a question with no ask (no hooks) to a person and waits as an open question did, without a waiting branch", async () => {
-    const h = harness();
+    const h = harness({ absent: true });
     h.queue({ kind: "done", status: "succeeded", branch: "waiting", output: { ask: null } }, { kind: "wait", wakeKind: "session" });
     const result = await h.go();
     expect(result.kind).toBe("wait");

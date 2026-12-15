@@ -1,0 +1,30 @@
+ │ E
+ │ python3 - <<'E'
+ │ p='test_calc.py'
+ │ s=open(p).read()
+ │ s=s.replace("import add\n","import add, multiply\n")
+ │ s=s.replace("(add(2, 3), 5)\n","""(add(2, 3), 5)
+ │
+ │     def test_multiply(self):
+ │         self.assertEqual(multiply(4, 3), 12)
+ │         self.assertEqual(multiply(-2, 5), -10)
+ │ """)
+ │ open(p,'w').write(s)
+ │ E
+ │ git diff
+ │ ./test.sh
+ │ git add calc.py test_calc.py
+ │ git commit -q -m "Add a multiply function
+ │
+ │ Refs: the issue"
+ │ git status -sb; git log --oneline -3
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for set -e, git switch *, cat, python3 -, and ./test.sh commands in
+      /home/user/practice
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+ ↑ 4 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

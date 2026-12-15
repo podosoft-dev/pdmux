@@ -318,7 +318,10 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 		folder = answerFolder(ctx, seen.aiPID)
 	}
 	if err := dialogIsAsk(seen.screen.Lines, rows, ask, folder); err != nil {
-		return seen, err
+		// ⚠ A REFUSAL, NEVER AN ALLOW, ON A DIALOG THAT SHOWS ONLY A PART (cutDialog).
+		if code, _ := codeOf(err); code != "ANSWER_PARTIAL" || answer.Act != "refuse" {
+			return seen, err
+		}
 	}
 	if answer.Act == "allow" && fileTools[deref(ask.Tool)] != nil {
 		// The judge saw the path and never the content.

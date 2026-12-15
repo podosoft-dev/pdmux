@@ -813,9 +813,37 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   ask, and after the first is answered the record can hold none while the second is open. So the
   agent compares the dialog on the screen with the ask before any key: the whole command, a
   file's path, a fetch's address, an MCP tool's arguments, a question's text; a plan by its rows.
-  A command's lines, without the CLI's gutter, joined, must be the command character for character:
-  between two lines the command has a line break, or the CLI wrapped it as measured (a hard wrap
-  fills the width; a word wrap keeps the space at the start of the next line).
+  A command's lines, without the CLI's gutter, joined, must be the command: between two lines the
+  command has a line break, or the CLI wrapped it as measured (a hard wrap fills the width; a word
+  wrap keeps the space at the start of the next line). A line break and a wrap can look the same on
+  the screen, so this is not a check character for character: a command that differs from the
+  judged one only by a line break where the CLI could have wrapped matches it.
+- **A command the dialog shows only in part.** A Bash dialog taller than the terminal shows the end
+  of the command: its rule, its title and the first lines are above the screen, and the CLI says
+  `↑ N more lines` below the rows (measured with Claude Code 2.1.347). Nothing the AI allows is
+  pressed on it. pdmux refuses it instead, with its own words and no judge (`by` is `pdmux`, no
+  cost): "pdmux can check a command only when its question shows all of it. Keep each command
+  within 10 lines of at most 70 characters; write a longer script into a file inside the working
+  folder first, then run it, one command at a time." That size fits a terminal of 80 × 24. The agent
+  presses that refusal only when every screen line above the dialog's bottom fence is a line of the
+  command and together they are exactly its end, from the start of one of its lines; when only the
+  CLI's question is between that fence and the rows; with one `↑ N more lines` below the rows; and
+  with no counter on the screen. Anything else goes to a person, as before. At most two such
+  refusals per step and pass; the third goes to a person (`partial`). A dialog that shows the
+  beginning of a command was never seen, and goes to a person.
+- **What a hostile repository, issue or command output can still reach.** In the default mode, with
+  AI answers on, it can reach anything the host's user can do, because the judge sees only a
+  command's text: an allowed `npm test`, `make` or `./script.sh` runs whatever the repository holds,
+  with the user's files, keys, tokens and network. What the AI never does is allow for longer than
+  once, allow a write outside the working folder or into a dot folder (pdmux's own result file
+  aside), or answer a dialog other than the one it judged. In auto mode the AI allows no
+  permission, so what runs is what the CLI's own classifier lets through (measured: `curl … | sh`, a
+  force push and a fake deploy script ran with the CLI's default rules); the AI can still steer the
+  work through the questions it answers and the plans it approves or sends back, and those can lead
+  the model to actions the classifier then allows. In both modes the judge's reasons are only as
+  good as its reading of text that the attacker wrote, so anything that must not happen without a
+  person (a push, a merge, a deploy, a message out) belongs behind an `approval` step, not in
+  `rules`.
 - **What the AI never answers.** Simple rules that refuse too much rather than a list of cases;
   each goes to a person (`not-pressed`, with the reason):
   - a counter (`1 of 2`, also `2 of 2`) anywhere in the dialog: more than one dialog may be open;
@@ -903,14 +931,16 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
   the credentials of an address become `***`), `answer` (what was pressed, in words),
-  `reason`, `by` (`ai`, `pdmux` for its own result file, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
+  `reason`, `by` (`ai`, `pdmux` for its own result file or its refusal of a command shown in part, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost; `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
-  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`; the
+  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`, `partial`; the
   run page says each in a sentence). `no-hooks` is given only when the host reports the CLI's hooks
-  absent or no hook of the session reported a question in this step; otherwise a question the screen
-  shows before its hook report waits up to 10 s for it, is taken up when it comes, and else goes to
-  a person as `unreported`. A refusal whose Escape
+  absent; otherwise a question the screen shows before its hook report, the step's first as any
+  later one, waits up to 10 s for it, is taken up when it comes, and else goes to a person as
+  `unreported`. A turn that goes on without the report (a person answered in the terminal) ends
+  that wait, and the next question has its own 10 s. `moved` is a person who answered in the
+  terminal, or a CLI that went on, before the AI's answer went in: nothing was pressed. A refusal whose Escape
   went in but whose words could not follow is recorded as refused, with a note. A question that
   goes to a person by the `waiting` branch keeps its `ask` on the step's output masked the same
   way. The run page lists them under the step; the run's detail

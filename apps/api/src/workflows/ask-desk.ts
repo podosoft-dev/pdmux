@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { QUESTIONS_REPEAT_LIMIT, readQuestions, type QuestionsConfig } from "@pdmux/core";
 import { muxAskSchema, type ExecResult, type MuxActivity, type MuxAsk } from "@pdmux/protocol";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
-import { allowedSubject, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OWN_FILE_REASON, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
+import { allowedSubject, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OWN_FILE_REASON, PARTIAL_REASON, PARTIAL_REFUSALS, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
 
@@ -48,6 +48,8 @@ interface DeskState {
   since: DeskSince | null;
   /** When the turn first showed a question with no report from the CLI's hooks (ms); null while there is none (`unreported`). */
   noAskSince?: number | null;
+  /** pdmux's own refusals of a command its dialog showed only in part (`PARTIAL_REFUSALS`). */
+  partial?: number;
 }
 
 /** The desk's last press: when it went in, when it was done, and the occurrence it answered (`askId`). */
@@ -248,6 +250,12 @@ class Desk<Run, Step extends DeskStep, Session> {
   /** The turn, through the task or the wait; a question it stops at comes back here. */
   private async turn(): Promise<DeskResult> {
     const result = await this.inner(gateOf(this.desk), this.step);
+    // ⚠ THE 10 S CLOCK IS ONE QUESTION'S. A reading that is not `waiting` (a person answered in the terminal
+    // before the hook's report) ends it, or the next question would be handed over at once as `unreported`.
+    if ((this.desk.noAskSince ?? null) !== null && !(result.kind === "done" && result.status === "succeeded" && result.branch === "waiting")) {
+      if (result.kind === "wait" && result.output) this.desk = { ...this.desk, noAskSince: null };
+      else if (!this.step.dispatchId && !(await this.save({ noAskSince: null }))) return this.conflict();
+    }
     if (result.kind === "wait") return result.output ? { ...result, output: { ...withoutValues(result.output), desk: this.desk } } : result;
     if (result.kind === "done" && result.status === "succeeded" && result.branch === "waiting") {
       const ask = askOf(result.output?.ask);
@@ -272,8 +280,8 @@ class Desk<Run, Step extends DeskStep, Session> {
    * Null: hand it over as `no-hooks` (`asked`).
    */
   private async unreported(settled: DeskResult): Promise<DeskResult | null> {
-    const hooked = this.desk.since?.askId !== undefined || this.desk.decisions.some((entry) => entry.kind !== "other");
-    if (!hooked || (await this.port.hooksAbsent?.(this.context.run, this.context.node, this.context.session)) === true) return null;
+    // ⚠ ALSO THE STEP'S FIRST QUESTION: its report can be behind the screen as any later one's can.
+    if ((await this.port.hooksAbsent?.(this.context.run, this.context.node, this.context.session)) === true) return null;
     const now = this.port.now();
     const first = this.desk.noAskSince ?? now;
     if (now - first >= ASK_REPORT_WAIT_MS) return this.hold(null, "unreported", HELD_REASON.unreported, undefined, settled);
@@ -411,6 +419,9 @@ class Desk<Run, Step extends DeskStep, Session> {
     }
     // The Escape of a refusal went in and its words could not follow: refused all the same, with a note.
     const wordless = delivered.kind === "done" && delivered.status === "failed" && delivered.code === REFUSED_NO_WORDS && press?.answer.act === "refuse";
+    if (delivered.kind === "done" && delivered.status === "failed" && delivered.code === "ANSWER_PARTIAL" && ask && press?.answer.act !== "refuse") {
+      return this.partial(ask, cost);
+    }
     if (delivered.kind === "done" && delivered.status === "failed" && /^(ANSWER_|PERSON_TYPING)/.test(delivered.code ?? "")) {
       // The agent did not recognise what it saw, or a person is at the keys: theirs from here.
       return this.hold(ask, "not-pressed", `${HELD_REASON["not-pressed"]}: ${delivered.message ?? delivered.code ?? ""}`, cost);
@@ -442,6 +453,21 @@ class Desk<Run, Step extends DeskStep, Session> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", HELD_REASON.moved, cost);
     if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why: "moved" }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
     return this.turn();
+  }
+
+  /**
+   * The dialog shows only the end of the command (the agent's `ANSWER_PARTIAL`): nothing the AI allows
+   * is pressed on it. pdmux refuses it with its own words (`PARTIAL_WORDS`), no judge, by `pdmux`;
+   * the agent presses a refusal only on the dialog it checked. After `PARTIAL_REFUSALS` in this step
+   * the question is a person's, saying why.
+   */
+  private async partial(ask: MuxAsk, cost: { costUsd: number | null; durationMs: number | null }): Promise<DeskResult> {
+    const count = this.desk.partial ?? 0;
+    if (count >= PARTIAL_REFUSALS) return this.hold(ask, "partial", HELD_REASON.partial, cost);
+    const press = askPress({ kind: "refuse", words: PARTIAL_WORDS }, ask, "manual");
+    const verdict = { reason: PARTIAL_REASON, costUsd: null, durationMs: null, by: "pdmux" as const };
+    if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null, partial: count + 1 }))) return this.conflict();
+    return this.press(ask, press);
   }
 
   /** An older desk's refusal words waiting to be sent: the agent sends them itself now, so this only goes back to the turn. */
@@ -478,7 +504,8 @@ export const HELD_REASON: Record<AskHeld, string> = {
   repeated: "The same question, or a permission refused twice already, came a third time in this step",
   max: "This step asked the AI as many times as it may",
   "agent-too-old": "The host's agent is too old to name each question it holds; update it from the dashboard",
-  moved: "The CLI asked something else before the answer went in, so nothing was pressed",
+  moved: "A person answered in the terminal, or the CLI went on, before the AI's answer went in, so nothing was pressed",
+  partial: "The CLI's dialog showed only a part of the command again after pdmux refused such commands twice in this step, so a person answers",
   "not-pressed": "The agent did not press the answer",
   "auto-mode": "In auto mode a permission the CLI still asks for is a person's; the AI may not allow it",
   "dry-run": "A dry run: the AI would answer this, and no judge was run",

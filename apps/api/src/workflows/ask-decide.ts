@@ -18,7 +18,7 @@ import { JUDGE_DEFAULT_COMMAND } from "./judge";
  */
 
 /** Why a question went to a person. */
-export type AskHeld = "no-hooks" | "unreported" | "multi" | "truncated" | "shape" | "judge" | "judge-failed" | "repeated" | "max" | "agent-too-old" | "moved" | "not-pressed" | "auto-mode" | "dry-run" | "rules" | "unseen";
+export type AskHeld = "no-hooks" | "unreported" | "multi" | "truncated" | "shape" | "judge" | "judge-failed" | "repeated" | "max" | "agent-too-old" | "moved" | "not-pressed" | "auto-mode" | "dry-run" | "rules" | "unseen" | "partial";
 
 export type AskKind = "question" | "permission" | "plan" | "other";
 
@@ -337,6 +337,21 @@ export function askPress(act: Exclude<AskAct, { kind: "person" }>, ask: MuxAsk, 
     }
   }
 }
+
+/**
+ * What pdmux types when the CLI's dialog shows only the end of a command (the agent's `ANSWER_PARTIAL`):
+ * its own words, no judge. ⚠ THE SIZE FITS A TERMINAL OF 80 × 24: the dialog's own lines (rule, title,
+ * two fences, the question, four rows, one of them wrapped, the footer) leave about 11 lines, and the
+ * gutter takes 3 of 80 columns; a line that wraps takes two.
+ */
+export const PARTIAL_WORDS =
+  "pdmux can check a command only when its question shows all of it. Keep each command within 10 lines of at most 70 characters; write a longer script into a file inside the working folder first, then run it, one command at a time.";
+
+/** The reason a decision gives when pdmux refused a command its dialog showed only in part; the run page says it in the reader's language. */
+export const PARTIAL_REASON = "pdmux refused it: the CLI's dialog showed only a part of the command, and pdmux allows only what it can check whole";
+
+/** pdmux's own refusals of a command shown in part, per step and pass; the next is a person's (`partial`). */
+export const PARTIAL_REFUSALS = 2;
 
 /** The reason a decision gives when pdmux allowed its own result file; the run page says it in the reader's language. */
 export const OWN_FILE_REASON = "pdmux allowed it: it is the result file pdmux itself told the CLI to write for this step";

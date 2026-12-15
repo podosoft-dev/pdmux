@@ -388,7 +388,7 @@ func dialogIsAsk(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder s
 	}
 	frame, ok := frameOf(lines, rows, mark)
 	if !ok {
-		return other
+		return cutDialog(lines, rows, ask, other)
 	}
 	if frame.counted() {
 		return refuse("ANSWER_QUEUED", "More than one question of the CLI may be open (the dialog shows a counter); a person answers")
@@ -599,4 +599,82 @@ func (d dispatcher) personSees(seen dispatchLook) error {
 		return refuse("ASK_IN_TERMINAL", "The dialog on the screen may not be the question you were shown (more than one may be open); answer it in the terminal")
 	}
 	return nil
+}
+
+// What a Bash dialog taller than the terminal shows (Claude Code 2.1.347,
+// 2026-12-15, a 20-line heredoc at 30 rows): the screen begins inside the
+// command, behind the ` │ ` gutter; the dialog's rule, its title (and any
+// `1 of 2`) and the top fence are above the screen; the bottom fence, the
+// question and the rows follow, and below the rows the CLI says ` ↑ 4 more lines`.
+var moreLines = regexp.MustCompile(`^\s*↑ \d+ more lines?$`)
+
+// cutDialog is the refusal for a dialog with no frame above its rows. Only one
+// form is told apart (ANSWER_PARTIAL): a Bash dialog whose visible part is
+// exactly the END of the judged command, from the start of one of its lines.
+// On it the agent presses a refusal and never an allow (ask_press.go).
+//
+// ⚠ ONLY ON THE RIGHT DIALOG. Every screen line above the bottom fence is a
+// line of the command (no rule, no title, no other fence); between that fence
+// and the rows only the CLI's question; one `↑ N more lines` below the rows;
+// no counter on the screen. Anything else is `other`, a person's. A visible
+// part that starts inside a line of the command, or the whole command, is no
+// end of it. Never seen: a dialog that shows the BEGINNING of a command; it
+// is a person's.
+func cutDialog(lines []string, rows dialogRows, ask *protocol.MuxAsk, other error) error {
+	if ask.Kind != activity.AskPermission || deref(ask.Tool) != "Bash" || rows.top <= 0 || rows.top > len(lines) {
+		return other
+	}
+	for _, text := range askTexts(ask) {
+		if why := drawnLike(text); why != "" {
+			return refuse("ANSWER_DRAWN", "The question holds %s, which could pass for the dialog's own; a person answers", why)
+		}
+	}
+	fence := -1
+	for i := rows.top - 1; i >= 0; i-- {
+		line := strings.TrimRight(lines[i], " ")
+		if line == "" || strings.TrimSpace(line) == "Do you want to proceed?" {
+			continue
+		}
+		if isRule(line, '╌') && strings.HasPrefix(line, "╌") {
+			fence = i
+		}
+		break
+	}
+	if fence < 0 {
+		return other
+	}
+	marks := 0
+	for i, line := range lines {
+		if dialogCounter.MatchString(line) {
+			return other
+		}
+		if moreLines.MatchString(strings.TrimRight(line, " ")) {
+			if i <= rows.top {
+				return other
+			}
+			marks++
+		}
+	}
+	if marks != 1 {
+		return other
+	}
+	shown := lines[:fence]
+	for _, line := range shown {
+		if line = strings.TrimRight(line, " "); line != " │" && !strings.HasPrefix(line, " │ ") {
+			return other
+		}
+	}
+	command := strings.TrimRight(ask.Text, " \t\r\n")
+	width := utf8.RuneCountInString(strings.TrimRight(lines[fence], " "))
+	for at := strings.IndexByte(command, '\n'); at >= 0; {
+		if commandIs(shown, width, command[at+1:]) {
+			return refuse("ANSWER_PARTIAL", "The dialog shows only the end of the command; nothing but a refusal is pressed on it")
+		}
+		next := strings.IndexByte(command[at+1:], '\n')
+		if next < 0 {
+			break
+		}
+		at += next + 1
+	}
+	return other
 }
