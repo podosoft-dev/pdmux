@@ -539,9 +539,13 @@ person then answers *Push*, which grants the session `push` (§4.1), or the run 
 an hour; the CLI pushes and writes the pull request's address, and the issue gets it as a
 comment. The two ways to a person read differently: a blocked task's hand-over says what the CLI
 wrote, and spent passes say how many were used. The clean-up only comments, since the lease, the
-claim and the grant end with the run. The CLI starts in a mode that asks, so a person answers it
-in the terminal; a fleet administrator can turn on *Allow bypass* and change the start's mode
-(§3.8). Its dry run reads the issue and writes nothing to the tracker or the host (§5.6). The
+claim and the grant end with the run. A blocked task is asked for `BLOCKED:` and the reason on the
+first line, so its hand-over shows the reason. The start sends no mode flag (`permissionMode:
+default`), so the CLI uses the host account's own default mode, which may ask. An answer typed in
+the pdmux terminal stops the run's hold (§4): the task takes `intervened` to a hand-over that says a
+person typed and the run let go of the session, and the run can be continued from a step on its
+page. An answer typed in a terminal on the host itself is not seen and hands nothing over. A fleet
+administrator can turn on *Allow bypass* and change the start's mode (§3.8). Its dry run reads the issue and writes nothing to the tracker or the host (§5.6). The
 project and repository are placeholders to change.
 
 ### 3.5 Asking an AI to decide: `agent.judge`
@@ -607,7 +611,9 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   repeat group and try, so a file left by an earlier try is never read. `folder` defaults to
   `.cache/pdmux-tasks`. It must stay inside the home folder, and it cannot be the agent's own state
   or cache folder (`.local/state/pdmux`, `.cache/pdmux`; `TASK_FOLDER_INVALID`). The prompt and the reminder
-  read the path as `{{ task.resultPath }}`. A task with a result must name it in its prompt
+  read the path as `{{ task.resultPath }}`, which fills in `~/` and the path: the CLI works in a
+  repository, not in the home, so a bare path would be written inside the repository. Write no
+  `~/` before it. The read and the output's `path` stay relative to the home. A task with a result must name it in its prompt
   (`TASK_PATH_UNNAMED`), and no other template can read it (`TEMPLATE_TASK_OUTSIDE`).
 - **What the CLI must do.** Create the folder and write the file. A CLI that asks before
   writing outside its working folder asks here too, so allow that folder or start the CLI with a
@@ -1876,9 +1882,9 @@ webhook body that says `dryRun` is a body, not an option).
   (`name` and `reason`, as a real save reports them); a claim keeps `action` (`set` or `release`),
   `repo`, and for a set `issue`, `branch`, `paths` and `stage` as they would have been stored; a tag step
   keeps `tags`, as it would have set them.
-- **A save reads for real and writes nothing.** An `issue.get` with `save` reads the issue and fetches
-  its attachments (to know what it would write and how big), then writes nothing to the host: no
-  transfer is started and no folder is made. Its output is the issue as read, so later steps can use
+- **A save reads for real and writes nothing.** An `issue.get` with `save` reads the issue and lists
+  its attachments with the sizes the tracker declares, downloading none (§3.4), then writes nothing
+  to the host: no transfer is started and no folder is made. Its output is the issue as read, so later steps can use
   it, with `saved` and `skipped` as a real save would have answered them (the folder, `issue.md`'s
   path, each file's path and, for an attachment, the size the tracker declares or `null`: pdmux decides these, the host does not), plus `sent: false` and
   `wouldSend`. A template that reads `nodes.<id>.output.saved.folder` reads the same in a dry run;

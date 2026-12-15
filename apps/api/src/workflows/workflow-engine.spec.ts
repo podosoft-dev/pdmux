@@ -4543,7 +4543,7 @@ describe("[TC-PDFLOW-186] agent.task sends one prompt, waits for the turn and re
     const { h, files, runId, session } = await tasked(taskFlow({}, [{ id: "next", type: "delay", config: { ms: 1_000 } }], [["task", "next", "done"]]));
     const path = resultPath(runId);
     expect(h.dispatch.submits).toHaveLength(1);
-    expect(h.dispatch.submits[0]?.request).toEqual({ text: `Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ${path}`, submit: true });
+    expect(h.dispatch.submits[0]?.request).toEqual({ text: `Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ~/${path}`, submit: true });
     files.entries.set(path, { text: "DONE all tests pass\nmore notes\n" });
     await taskTurn(h, session);
     const task = (await h.steps(runId)).get("task");
@@ -4588,7 +4588,7 @@ describe("[TC-PDFLOW-187] agent.task reminds the CLI when the turn ends without 
     const path = resultPath(runId);
     await taskTurn(h, session);
     expect(h.dispatch.submits).toHaveLength(2);
-    expect(h.dispatch.submits[1]?.request).toEqual({ text: `Please write ${path} now`, submit: true });
+    expect(h.dispatch.submits[1]?.request).toEqual({ text: `Please write ~/${path} now`, submit: true });
     expect((await h.steps(runId)).get("task")).toMatchObject({ status: "waiting" });
     files.entries.set(path, { text: "REVIEW the migration" });
     await taskTurn(h, session);
@@ -4790,7 +4790,7 @@ describe("[TC-PDFLOW-193] agent.task inside a repeat group reads each pass's own
     files.entries.set(resultPath(runId, { pass: 2 }), { text: "DONE" });
     await taskTurn(h, session);
     expect(h.dispatch.submits).toHaveLength(2);
-    expect(String(h.dispatch.submits[1]?.request.text)).toBe(`Pass 2. Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ${resultPath(runId, { pass: 2 })}`);
+    expect(String(h.dispatch.submits[1]?.request.text)).toBe(`Pass 2. Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ~/${resultPath(runId, { pass: 2 })}`);
     await taskTurn(h, session);
     const rows = await h.db.getRepository(WorkflowStep).find({ where: { runId, nodeId: "task" }, order: { pass: "ASC" } });
     expect(rows.map((row) => [row.pass, row.branch, row.output?.path])).toEqual([
@@ -7605,7 +7605,7 @@ describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry 
     expect(steps.get("read")).toMatchObject({ status: "succeeded", output: { key: KEY, sent: false } });
     expect(saved?.issuePath).toBe(`${saved?.folder}/issue.md`);
     expect(steps.get("claim")).toMatchObject({ status: "succeeded", branch: "clear", output: { claimId: null, issue: KEY, branch: "pdmux/12", sent: false } });
-    // The CLI starts in a mode that asks.
+    // The CLI starts with no mode flag: the host account's default mode applies.
     expect(h.dispatch.submits.map((submit) => [submit.action, submit.request.permissionMode])).toEqual([["start", "default"]]);
 
     await cliReady(h, t.session);
@@ -7679,6 +7679,54 @@ describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry 
     const note = (await t.h.db.getRepository(WorkflowStep).find({ where: { runId: t.runId, nodeId: "note" } }))[0];
     expect(note).toMatchObject({ status: "succeeded", cleanup: true, output: { sent: false, wouldSend: { kind: "issue", key: KEY, comment: "The pdmux run on this issue stopped before it finished. A person decides what happens next." } } });
     expect(t.writes).toEqual([]);
+  });
+  /** A person types in the session while the CLI works on the first pass: the lease stops, as `noteHeartbeat` records it. */
+  async function typedInPass(t: Awaited<ReturnType<typeof dryTemplate>>, line?: string): Promise<string> {
+    const leaseId = String((await t.h.steps(t.runId)).get("pick")?.output?.leaseId);
+    const typed = Math.floor(t.h.clock.now / 1000) + 1;
+    t.h.dispatch.intervened.set(leaseId, typed);
+    if (line !== undefined) t.files.entries.set(resultPath(t.runId, { node: "work", pass: 1 }), { text: line });
+    await taskTurn(t.h, t.session, { humanInputAt: typed });
+    await settle(t.h);
+    return leaseId;
+  }
+  const TYPED = `A person typed in the session of ${KEY}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first.`;
+
+  it("[TC-PDFLOW-614] a person who typed during a pass hands the run over, where the next pass's prompt would be refused", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    const sent = t.h.dispatch.submits.length;
+    const leaseId = await typedInPass(t);
+    const steps = await t.h.steps(t.runId);
+    expect(steps.get("work")).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect(t.h.dispatch.acknowledged.map((entry) => entry.leaseId)).toEqual([leaseId]);
+    expect(steps.get("typed")?.output?.message).toBe(TYPED);
+    expect(t.h.dispatch.submits).toHaveLength(sent);
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+  });
+
+  it("[TC-PDFLOW-615] a person who typed while the work got done hands the run over before the check, the question and the push", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    await typedInPass(t, "DONE");
+    const steps = await t.h.steps(t.runId);
+    expect(steps.get("work")).toMatchObject({ status: "succeeded", branch: "intervened" });
+    expect(steps.get("typed")?.output?.message).toBe(TYPED);
+    expect(t.checks).toEqual([]);
+    expect(await t.h.service.pendingApprovals(ORG, PERSON)).toEqual([]);
+    expect([steps.get("check"), steps.get("ask"), steps.get("ship")]).toEqual([undefined, undefined, undefined]);
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+  });
+
+  it("[TC-PDFLOW-616] BLOCKED: and the reason on the first line take blocked, and the hand-over shows the reason", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    expect(String(t.h.dispatch.submits[1]?.request.text)).toContain("or BLOCKED: and the reason, on that same line, when you cannot go on");
+    await pass(t, 1, "BLOCKED: the tests need a database 🐘\nThe second line is not read.");
+    const steps = await t.h.steps(t.runId);
+    expect(steps.get("work")).toMatchObject({ branch: "blocked", output: { value: "BLOCKED: the tests need a database 🐘" } });
+    expect(steps.get("stuck")?.output?.message).toBe(`${KEY} needs a person. What the coding CLI wrote last: BLOCKED: the tests need a database 🐘`);
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
   });
 });
 
@@ -9698,5 +9746,24 @@ describe("[TC-PDFLOW-611] an outcome's labels change what a screen says, never w
     await h.answer(0, { exitCode: 2, stdout: "x" });
     await h.drain();
     expect((await h.steps(runId)).get("probe")).toMatchObject({ status: "succeeded", branch: "stale" });
+  });
+});
+
+describe("[TC-PDFLOW-613] a task's prompt names its result file from the home, as the trace shows it", () => {
+  it("[TC-PDFLOW-613] fills task.resultPath as ~/ and the path in the prompt and the reminder, and reads the path from the home", async () => {
+    const raw = taskFlow({ nudge: "Please write {{ task.resultPath }} now" });
+    const { h, files, runId, session } = await tasked(raw);
+    const prompt = String(h.dispatch.submits[0]?.request.text);
+    expect(prompt).toBe(`Fix the bug. Write DONE, BLOCKED or REVIEW on the first line of ~/${resultPath(runId)}`);
+    const parsed = parseWorkflow(raw);
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+    const visit = traceWorkflow({ definition: parsed.definition as WorkflowDefinition }).visits.find((each) => each.nodeId === "task");
+    expect(visit?.inputs.find((input) => input.field === "text")?.value.replace("<run>", runId)).toBe(prompt);
+    await taskTurn(h, session);
+    expect(String(h.dispatch.submits[1]?.request.text)).toBe(`Please write ~/${resultPath(runId)} now`);
+    files.entries.set(resultPath(runId), { text: "DONE" });
+    await taskTurn(h, session);
+    expect(files.reads).toEqual([resultPath(runId)]);
+    expect((await h.steps(runId)).get("task")?.output).toMatchObject({ path: resultPath(runId) });
   });
 });

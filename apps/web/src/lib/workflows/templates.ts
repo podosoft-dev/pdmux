@@ -94,8 +94,12 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
  * One GitHub issue from finding it to a pull request, with no labels: the queue's own skip
  * holds the issue while the run is open and passes over the ones this workflow tried.
  *
- * - The CLI starts in a mode that asks: a gallery template is saved by whoever picks it, and
- *   only a fleet administrator may save `allowBypass` (WORKFLOWS.md §3.8, §6).
+ * - The CLI starts with no mode flag, so the host account's own default mode applies: a gallery
+ *   template is saved by whoever picks it, and only a fleet administrator may save `allowBypass`
+ *   (WORKFLOWS.md §3.8, §6).
+ * - A person who types in the session during a pass stops the run's hold (§4): the task takes
+ *   `intervened`, which acknowledges that typing, to a hand-over that says so. Without it the next
+ *   prompt, of the next pass or of the push, is refused and the run fails.
  * - A pass ends in the `repeat` node, so both hand-overs hang off it, and each says why: a
  *   blocked task what the CLI wrote, spent passes how many were used (§5.5).
  * - The clean-up only comments: the lease, the claim and the grant end with the run.
@@ -121,6 +125,7 @@ function issueEndToEnd(copy: Copy, locale: string): WorkflowDefinition {
       result: "line",
       outcomes: [{ name: "done", pattern: "^DONE\\b", ...labelsIn(locale, words.outcomeDone) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.outcomeBlocked) }],
     }, { group: "tries", timeoutMs: 7_200_000 }),
+    node("typed", "handoff", { message: words.typed }, { group: "tries" }),
     node("check", "session.check", {
       session: "pick",
       since: "work",
@@ -158,6 +163,8 @@ function issueEndToEnd(copy: Copy, locale: string): WorkflowDefinition {
     edge("e8", "work", "check", "done"),
     // Again: a task that wrote no answer, or a check that found something missing.
     edge("e9", "work", "tries", "no-result"),
+    // A person typed in the session: the run lets go of it, to be continued from a step.
+    edge("e9b", "work", "typed", "intervened"),
     edge("e10", "check", "tries", "fail"),
     edge("e11", "tries", "ask", "done"),
     edge("e12", "tries", "stuck", "blocked"),

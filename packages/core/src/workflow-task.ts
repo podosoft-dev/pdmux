@@ -162,6 +162,19 @@ export function taskResultPath(config: Record<string, unknown>, at: { runId: str
 }
 
 /**
+ * What `{{ task.resultPath }}` reads in a task's prompt and reminder: the result file from the
+ * home, as `~/<path>`. The engine's prompt and reminder and the trace fill it through this.
+ *
+ * ⚠ THE CLI WORKS IN A REPOSITORY, NOT IN THE HOME. A path relative to the home, given bare, is
+ * written inside the repository and never read (`no-result`, `missing`). Only the text the CLI
+ * reads changes: the read and the step's output keep the path relative to the home, as the
+ * agent's file reader takes it.
+ */
+export function taskTemplateValues(path: string): { task: { resultPath: string } } {
+	return { task: { resultPath: `~/${path}` } };
+}
+
+/**
  * How many characters `value` has, counted in code points as `cutText` cuts and as PostgreSQL's
  * varchar and zod's string bounds count: an emoji is one, not the two UTF-16 units `length` says.
  */

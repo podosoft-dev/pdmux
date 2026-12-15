@@ -103,7 +103,7 @@
       "type": "agent.task",
       "config": {
         "session": "pick",
-        "text": "Work on {{ subject.key }}: {{ nodes.read.output.title }}. The issue and its files are in ~/{{ nodes.read.output.saved.folder }}; start with issue.md. Work on a branch named pdmux/{{ nodes.find.output.number }}, run the tests after your last change, and commit. Do not push.\n\nThis is pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. On a later pass, the last check found the tests not run after the last change, a push, another branch or work not committed: put that right.\n\nWhen you stop, write one word on the first line of {{ task.resultPath }}: DONE when the work is committed and the tests pass, or BLOCKED and the reason when you cannot go on.",
+        "text": "Work on {{ subject.key }}: {{ nodes.read.output.title }}. The issue and its files are in ~/{{ nodes.read.output.saved.folder }}; start with issue.md. Work on a branch named pdmux/{{ nodes.find.output.number }}, run the tests after your last change, and commit. Do not push.\n\nThis is pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. On a later pass, the last check found the tests not run after the last change, a push, another branch or work not committed: put that right.\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is committed and the tests pass, or BLOCKED: and the reason, on that same line, when you cannot go on.",
         "result": "line",
         "outcomes": [
           {
@@ -122,6 +122,18 @@
       },
       "group": "tries",
       "timeoutMs": 7200000
+    },
+    {
+      "id": "typed",
+      "type": "handoff",
+      "config": {
+        "message": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first."
+      },
+      "position": {
+        "x": 288,
+        "y": 1160
+      },
+      "group": "tries"
     },
     {
       "id": "check",
@@ -228,7 +240,7 @@
         "message": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}"
       },
       "position": {
-        "x": 304,
+        "x": 592,
         "y": 1496
       }
     },
@@ -239,7 +251,7 @@
         "message": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page."
       },
       "position": {
-        "x": 592,
+        "x": 880,
         "y": 1336
       }
     },
@@ -250,7 +262,7 @@
         "when": "both"
       },
       "position": {
-        "x": 944,
+        "x": 1232,
         "y": 0
       }
     },
@@ -263,7 +275,7 @@
         "comment": "The pdmux run on this issue stopped before it finished. A person decides what happens next."
       },
       "position": {
-        "x": 944,
+        "x": 1232,
         "y": 160
       }
     }
@@ -324,6 +336,12 @@
       "when": "no-result"
     },
     {
+      "id": "e9b",
+      "from": "work",
+      "to": "typed",
+      "when": "intervened"
+    },
+    {
       "id": "e10",
       "from": "check",
       "to": "tries",
@@ -378,5 +396,5 @@
       "when": "success"
     }
   ],
-  "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts in a mode that asks before it edits, so a person answers it in the terminal. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through."
+  "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts with no mode flag, so it uses the host account's own default mode, which may ask before it edits. An answer typed in the pdmux terminal hands the run over to a person; one typed in a terminal on the host itself does not. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through."
 }

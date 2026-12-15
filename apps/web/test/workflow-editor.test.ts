@@ -581,7 +581,12 @@ describe("[TC-PDFLOW-039] the tidy-up stands the main path in one column and bra
       // A repeat group on the path is a frame around cards in that column: it starts its padding to the left.
       const frames = new Set(definition.nodes.filter((node) => node.type === REPEAT_TYPE).map((node) => node.id));
       for (const id of main) expect(placed(definition).get(id)!.x, `${templateId}: ${id}`).toBe(frames.has(id) ? -FRAME_PAD : 0);
-      for (const node of definition.nodes) if (node.group && main.includes(node.group)) expect(node.position.x, `${templateId}: ${node.id}`).toBe(0);
+      for (const node of definition.nodes) {
+        if (!node.group || !main.includes(node.group)) continue;
+        // A hand-over inside a group is a branch: it stands to the right of the group's column.
+        if (node.type === "handoff") expect(node.position.x, `${templateId}: ${node.id}`).toBeGreaterThan(0);
+        else expect(node.position.x, `${templateId}: ${node.id}`).toBe(0);
+      }
       expect(crossings(definition), templateId).toEqual([]);
     }
   });

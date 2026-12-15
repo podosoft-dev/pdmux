@@ -33,7 +33,7 @@ import { answerKeys, edgeConditions } from './workflow-definition.js';
 import { execOutcomes } from './workflow-exec.js';
 import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type FieldProblem } from './workflow-inputs.js';
 import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
-import { cutText, taskFormat, taskResultPath, textLength } from './workflow-task.js';
+import { cutText, taskFormat, taskResultPath, taskTemplateValues, textLength } from './workflow-task.js';
 import { jsonBytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 
 /** The bounds of one trace. The caller may ask for less. */
@@ -405,7 +405,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const context = base;
 		const taskPath = node.type === 'agent.task' && taskFormat(node.config) ? taskResultPath(node.config, { runId: '<run>', nodeId: node.id, pass, attempt: 0 }) : null;
 		// The reminder of a task is sent only when the CLI left no result; a trace shows the prompt.
-		const rendered = renderNodeFields(node, context, { budget, ...(taskPath ? { extra: { task: { resultPath: taskPath } } } : {}) });
+		const rendered = renderNodeFields(node, context, { budget, ...(taskPath ? { extra: taskTemplateValues(taskPath) } : {}) });
 		if (budget.spent) return tooLarge(node);
 		rendered.fields = rendered.fields.filter((field) => field.field !== 'nudge');
 		rendered.problems = rendered.problems.filter((problem) => problem.field !== 'nudge');

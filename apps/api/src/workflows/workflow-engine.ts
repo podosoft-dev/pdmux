@@ -54,6 +54,7 @@ import {
   taskInput,
   TASK_PATTERN_FLAGS,
   taskResultPath,
+  taskTemplateValues,
   triggerOf,
   workflowFrontier,
   type ApprovalReminders,
@@ -2799,7 +2800,7 @@ export class WorkflowEngine {
             return fail("TASK_RESULT_UNSUPPORTED", "This host's agent cannot read files, so the result file could not be read; update it from the dashboard");
           }
         }
-        const extra = path !== null ? { task: { resultPath: path } } : {};
+        const extra = path !== null ? taskTemplateValues(path) : {};
         let words: string;
         if (state.phase === "prompt") {
           const filled = await this.fields(run, node, ["text"], extra);
@@ -2870,7 +2871,7 @@ export class WorkflowEngine {
         stepPatch({ dispatchId: null, output: taskOutput(state, path, session), updatedAt: this.date() }),
       );
       if (!moved.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
-      const words = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", { task: { resultPath: path } });
+      const words = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", taskTemplateValues(path));
       if (!words.ok) return words.result;
       return waiting(await this.send(run, { ...step, dispatchId: null }, session, "send", { text: words.value, submit: true }));
     }

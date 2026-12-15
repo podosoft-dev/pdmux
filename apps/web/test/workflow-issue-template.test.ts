@@ -36,7 +36,7 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
       expect(words.task).toContain("{{ nodes.read.output.saved.folder }}");
     });
 
-    it(`${locale}: starts the CLI in a mode that asks, and says who can change that and where`, () => {
+    it(`${locale}: starts the CLI with no mode flag, and says who can change that and where`, () => {
       expect(config(definition, "launch").permissionMode).toBe("default");
       expect(definition.allowBypass).toBeUndefined();
       expect(definition.description).toBe(words.about);
@@ -47,7 +47,7 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
     it(`${locale}: one task and one check in a repeat of three, counted from the task of the pass`, () => {
       const inside = definition.nodes.filter((node) => node.group === "tries").map((node) => [node.id, node.type]);
       expect(definition.nodes.find((node) => node.id === "tries")).toMatchObject({ type: REPEAT_TYPE, config: { max: 3 } });
-      expect(inside).toEqual([["work", "agent.task"], ["check", "session.check"]]);
+      expect(inside).toEqual([["work", "agent.task"], ["typed", "handoff"], ["check", "session.check"]]);
       expect(config(definition, "check").since).toBe("work");
       expect(next(definition, "work", "done")).toBe("check");
       // Again: no answer from the task, or a check that found something missing.
@@ -63,6 +63,12 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
       expect(config(definition, "spent").message).toBe(words.spent);
       expect(words.spent).toContain("{{ repeat.tries.pass }}");
       expect(words.spent).not.toContain("{{ nodes.work.output.value }}");
+      // [TC-PDFLOW-616] The reason is asked for on the first line, the only line the hand-over shows.
+      expect(words.task).toContain("BLOCKED:");
+      // [TC-PDFLOW-614] A person who typed in the session ends the pass in a hand-over that says so.
+      expect(next(definition, "work", "intervened")).toBe("typed");
+      expect(config(definition, "typed").message).toBe(words.typed);
+      expect(words.typed).toContain("{{ subject.key }}");
     });
 
     it(`${locale}: asks before the push, grants it to the session, and runs out after an hour`, () => {
