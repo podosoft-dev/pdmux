@@ -3162,6 +3162,14 @@
       "subject": "About",
       "passOf": "Pass {pass} of {max}",
       "passLabel": "Pass {pass}",
+      "end": {
+        "result": "What came out",
+        "pull": "Pull request",
+        "issue": "Issue",
+        "comment": "View the comment",
+        "stoppedAt": "Stopped at {step}",
+        "acts": { "allowOnce": "Allowed once", "refuse": "Refused", "approve": "Approved", "approveIn": "Approved, then {mode}", "sendBack": "Sent back" }
+      },
       "task": {
         "actions": "What the task did",
         "decisions": "What the CLI asked and how it was answered",

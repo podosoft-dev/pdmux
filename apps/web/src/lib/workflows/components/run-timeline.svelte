@@ -25,7 +25,8 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { failureWords, stepSaid } from "../error-words";
-  import { decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions } from "../task-view";
+  import { decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
+  import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -42,13 +43,17 @@
     selected,
     now,
     onSelect,
+    said = [],
   }: {
     steps: readonly WorkflowStepView[];
     changes?: readonly WorkflowRunChange[];
     definition: WorkflowDefinition | null;
     /** The version the run started from: names a step a person has since taken out. */
     original?: WorkflowDefinition | null;
-    selected: string | null; now: number; onSelect: (nodeId: string) => void } = $props();
+    selected: string | null; now: number; onSelect: (nodeId: string) => void;
+    /** Sentences the page already says whole above the timeline: a row that would repeat one says its reason short. */
+    said?: readonly string[];
+  } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
@@ -56,9 +61,30 @@
   /** A start's wait is said without its folder here: the step's panel draws the folder apart. */
   const saidOf = (step: WorkflowStepView): string | null => {
     const waiting = startWaitingText(step.output, copy.runView, false, step.code);
-    // Else a code the product knows by its sentence (`said`), never the message with its code in it.
-    return waiting ? sentenceText(waiting) : said(step);
+    // Else a code the product knows by its sentence (`stepSaidText`), never the message with its code in it.
+    const text = waiting ? sentenceText(waiting) : stepSaidText(step);
+    if (text === null || !said.includes(text)) return text;
+    // Said whole above: a repeat group's row names the step it stopped at, any other row keeps the reason alone.
+    const inner = step.output?.nodeId;
+    if (step.nodeType === "repeat" && typeof inner === "string") return fmt(copy.runView.end.stoppedAt, { step: titleOf(inner) });
+    return shortReason(text);
   };
+  /** Long questions open on a click or a tap; each by its step and place. */
+  let openQuestions = $state(new Set<string>());
+  function toggleQuestion(key: string): void {
+    const next = new Set(openQuestions);
+    if (!next.delete(key)) next.add(key);
+    openQuestions = next;
+  }
+  /** The answer as the run page says it: the act in the reader's words, then the AI's own words as they are. */
+  function answerText(decision: DecisionView): string {
+    const shown = decisionAct(decision);
+    const acts = copy.runView.end.acts;
+    if (shown.act === null) return shown.words;
+    const mode = shown.mode ? ((copy.values.permissionMode as Record<string, string>)[shown.mode] ?? shown.mode) : null;
+    const act = shown.act === "approve" && mode ? fmt(acts.approveIn, { mode }) : acts[shown.act];
+    return shown.words ? `${act}: ${shown.words}` : act;
+  }
   const view = $derived(timelineEvents(steps, changes));
   const nodes = $derived(new Map((definition?.nodes ?? []).map((node) => [node.id, node] as const)));
 
@@ -75,7 +101,7 @@
    * What a step's line says beside its name, when it has something to say: a clean-up code's sentence, a code the
    * product knows by its sentence, else the server's message; never the message with its code in it.
    */
-  function said(step: WorkflowStepView): string | null {
+  function stepSaidText(step: WorkflowStepView): string | null {
     if (stepSaid(step, copy.runView.cleanup.codes) === null) return null;
     return failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
   }
@@ -161,12 +187,23 @@
             <!-- What the CLI asked and who answered: the question on one line (the whole text on hover), the answer, then why. -->
             <ol class="text-muted-foreground ms-[4.5rem] grid min-w-0 gap-1 border-s ps-2 text-2xs" data-testid="workflow-timeline-decisions" aria-label={copy.runView.task.decisions}>
               {#each decided as decision, index (index)}
+                {@const questionKey = `${step.id}:${index}`}
+                {@const questionOpen = openQuestions.has(questionKey)}
                 <li class="grid min-w-0 gap-0.5" data-testid="workflow-timeline-decision" data-by={decision.by}>
                   <span class="flex min-w-0 gap-2">
                     <span class="text-foreground shrink-0 font-medium" data-testid="workflow-timeline-decision-by">{copy.runView.task.by[decision.by]}</span>
-                    <span class="min-w-0 truncate" title={decision.question} data-testid="workflow-timeline-decision-question">{decision.question}</span>
+                    <!-- One line until a click or a tap opens it whole; a second closes it. -->
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      class={["h-auto min-w-0 flex-1 justify-start p-0 text-left text-2xs font-normal hover:bg-transparent pointer-coarse:min-h-11", questionOpen ? "whitespace-pre-wrap wrap-anywhere" : "block truncate"]}
+                      title={questionOpen ? undefined : decision.question}
+                      aria-expanded={questionOpen}
+                      onclick={() => toggleQuestion(questionKey)}
+                      data-testid="workflow-timeline-decision-question"
+                    >{decision.question}</Button>
                   </span>
-                  {#if decision.answer}<span class="text-foreground min-w-0 break-words" data-testid="workflow-timeline-decision-answer">{decision.answer}</span>{/if}
+                  {#if decision.answer}<span class="text-foreground min-w-0 wrap-anywhere" data-testid="workflow-timeline-decision-answer" data-act={decisionAct(decision).act ?? ""}>{answerText(decision)}</span>{/if}
                   {#if decisionReasonText(decision, copy)}<span class="min-w-0 break-words" data-testid="workflow-timeline-decision-reason">{decisionReasonText(decision, copy)}</span>{/if}
                 </li>
               {/each}

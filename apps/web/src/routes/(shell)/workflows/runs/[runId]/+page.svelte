@@ -66,6 +66,7 @@
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
+  import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
   import RunTimeline from "#lib/workflows/components/run-timeline.svelte";
   import SessionActions from "#lib/workflows/components/session-actions.svelte";
@@ -162,14 +163,30 @@
 
   const runFailure = $derived(failureWords(run, copy.runView.noReason, {}, copy.runView.codes));
   const active = $derived(isRunActive(run.status));
+  /** What a run that succeeded produced: its pull requests, its issue and the comment it left, as links. */
+  const results = $derived(resultLinks(run));
   const cleanupStatus = $derived(run.cleanup?.status ?? "none");
   const split = $derived(splitCleanupSteps(run.steps));
   const cleanupShown = $derived(cleanupStatus !== "none" || split.cleanup.length > 0);
   const current = $derived(currentSteps(run.steps));
-  // Until a person picks a node, the panel follows the run: the step it is on, or its last.
-  const focusNode = $derived(selected ?? current[0]?.nodeId ?? run.steps.at(-1)?.nodeId ?? null);
+  /**
+   * ⚠ AN ENDED RUN OPENS ON WHY IT ENDED, NOT ON ITS LAST LINE. A failed or handed-over run opens on the step
+   * that stopped it (the inner step of a repeat group), never on the clean-up that ran after it; any other
+   * ended run on its own last step. The run's data decides (`stopStep`), not a node's name.
+   */
+  const stop = $derived(active ? null : stopStep(run));
+  // Until a person picks a node, the panel follows the run: the step it is on, the step that stopped it, or its last.
+  const focusNode = $derived(selected ?? current[0]?.nodeId ?? stop?.nodeId ?? split.main.at(-1)?.nodeId ?? run.steps.at(-1)?.nodeId ?? null);
   const latest = $derived(latestSteps(run.steps));
   const focusStep = $derived(focusNode ? (latest.get(focusNode) ?? null) : null);
+  /** The step card shows the step that stopped the run, and says why. */
+  const stopShown = $derived(stop !== null && focusStep?.id === stop.id);
+  const stopSaid = $derived(stop && (stop.message || stop.code) ? failureWords(stop, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text : null);
+  const runSaid = $derived((run.message || run.code) && !active ? runFailure.text : null);
+  /** Said once: the run's own sentence is left out when the step card above everything says the same. */
+  const runMessageShown = $derived(runSaid !== null && !(stopShown && stopSaid === runSaid));
+  /** The sentences said whole at the top, which the timeline's rows then say short. */
+  const saidAbove = $derived([runSaid, stopSaid].filter((text): text is string => text !== null));
   const focusDef = $derived(focusNode ? (definition?.nodes.find((node) => node.id === focusNode) ?? null) : null);
   const focusSession = $derived(definition && focusNode ? sessionOfNode(definition, run.steps, focusNode) : null);
   const waiting = $derived(run.steps.flatMap((step) => approvalOfStep(step, run) ?? []));
@@ -499,10 +516,11 @@
           </h2>
           <p class={["text-sm break-words whitespace-pre-line select-text", !handoff.message && "text-muted-foreground"]} data-testid="workflow-run-handoff-message">{handoff.message || copy.runView.handoff.noMessage}</p>
           {#if handoffFrom}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-run-handoff-from">{handoffFrom}</p>{/if}
-          {#if handoff.session}<SessionActions session={handoff.session} />{/if}
+          <!-- The step card below offers the same session when it shows the step that led here: one place, not two. -->
+          {#if handoff.session && !(stopShown && focusSession)}<SessionActions session={handoff.session} />{/if}
         </section>
       {/if}
-      {#if (run.message || run.code) && !active}
+      {#if runMessageShown}
         <p class={["shrink-0 text-sm", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">
           {runFailure.text}{#if runFailure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{runFailure.detail}</span>{/if}
         </p>
@@ -541,7 +559,23 @@
           {/each}
         </section>
       {/if}
-        <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step">
+      {#if results.length > 0}
+        <!-- A run that succeeded leads with what came out of it, each a link with its name. -->
+        <section class="bg-card grid min-w-0 shrink-0 gap-2 rounded-lg border p-3" aria-labelledby="workflow-run-result-title" data-testid="workflow-run-result">
+          <h2 id="workflow-run-result-title" class="text-sm font-medium">{copy.runView.end.result}</h2>
+          <ul class="grid min-w-0 gap-1 text-sm">
+            {#each results as link (`${link.kind}:${link.url}`)}
+              <li class="flex min-w-0 items-center gap-2" data-testid="workflow-run-result-link" data-kind={link.kind}>
+                {#if link.kind !== "comment"}<span class="text-muted-foreground shrink-0 text-xs">{link.kind === "pull" ? copy.runView.end.pull : copy.runView.end.issue}</span>{/if}
+                <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={link.url} target="_blank" rel="noopener noreferrer">
+                  <span class="min-w-0 wrap-anywhere">{link.kind === "comment" ? copy.runView.end.comment : link.name}</span><ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" />
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </section>
+      {/if}
+        <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step" data-stop={stopShown ? "true" : undefined}>
           <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} />
           {#if focusContinueRefusal}
             <p class="text-muted-foreground border-t pt-3 text-xs break-words" data-testid="workflow-step-continue-refusal">{focusContinueRefusal}</p>
@@ -581,7 +615,7 @@
         </section>
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
           <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-          <RunTimeline steps={split.main} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
+          <RunTimeline steps={split.main} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} said={saidAbove} onSelect={(nodeId) => (selected = nodeId)} />
         </section>
         {#if cleanupShown}
           <!-- After the run ended, apart from it: its own outcome word, coloured only when it did not finish its work. -->
@@ -595,7 +629,7 @@
                 </Button>
               {/if}
             </div>
-            <RunTimeline steps={split.cleanup} {definition} original={data.definition} selected={focusNode} {now} onSelect={(nodeId) => (selected = nodeId)} />
+            <RunTimeline steps={split.cleanup} {definition} original={data.definition} selected={focusNode} {now} said={saidAbove} onSelect={(nodeId) => (selected = nodeId)} />
           </section>
         {/if}
       </div>

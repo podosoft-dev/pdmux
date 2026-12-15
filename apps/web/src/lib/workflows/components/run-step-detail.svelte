@@ -12,11 +12,13 @@
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
+  import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import { checkLines, nodeTitle, typeLabel } from "../node-form";
   import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, type FolderSentence, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
-  import { shownOutputKey, stepOutcomeText } from "../task-view";
+  import { decisionHeldText, shownOutputKey, stepOutcomeText } from "../task-view";
+  import { commentUrlOf, issueLinkOf } from "../run-end";
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
@@ -78,7 +80,13 @@
   };
   /** An approval's facts, waiting or answered, drawn as the approval card draws them; the raw `facts` row is left out. */
   const facts = $derived(step?.nodeType === "approval" ? factsOf(step.output?.facts) : []);
-  const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key) && !(row.key === "facts" && facts.length > 0)));
+  /** An issue step's issue and the comment it posted, said as links: the raw `key`, `url` and `comment` rows are left out. */
+  const issueLink = $derived(issueLinkOf(step?.output));
+  const commentUrl = $derived(commentUrlOf(step?.output));
+  /** Why a question went to a person, when the step handed one over: said as a sentence, so its raw `held` row is left out. */
+  const heldWords = $derived(step ? decisionHeldText(step.output ?? null, copy) : null);
+  const linked = (key: string): boolean => (issueLink !== null && (key === "key" || key === "url")) || (commentUrl !== null && key === "comment") || (heldWords !== null && key === "held");
+  const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key) && !linked(row.key) && !(row.key === "facts" && facts.length > 0)));
   const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -123,6 +131,7 @@
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
+        {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
         {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}
         {#if intervention}<p class="break-words" data-testid="workflow-step-intervention">{intervention}</p>{/if}
@@ -161,7 +170,7 @@
               {#if row.block}
                 <div class="grid min-w-0 gap-0.5" data-testid="workflow-step-would-send-row" data-key={row.key}>
                   <dt class="text-muted-foreground">{row.label}</dt>
-                  <dd><pre class="bg-muted max-h-60 overflow-auto rounded-sm p-2 font-mono text-2xs break-words whitespace-pre-wrap select-text">{row.text}</pre></dd>
+                  <dd class="min-w-0"><pre class="bg-muted max-h-60 overflow-auto rounded-sm p-2 font-mono text-2xs break-words whitespace-pre-wrap select-text">{row.text}</pre></dd>
                 </div>
               {:else}
                 <div class="flex min-w-0 gap-2" data-testid="workflow-step-would-send-row" data-key={row.key}>
@@ -198,6 +207,22 @@
           <ApprovalFacts {facts} />
         </div>
       {/if}
+      {#if issueLink || commentUrl}
+        <!-- Words and links, not the tracker's fields: the issue by its key, the comment by what a person does with it. -->
+        <ul class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-links">
+          {#if issueLink}
+            <li class="flex min-w-0 items-center gap-2">
+              <span class="text-muted-foreground shrink-0">{copy.runView.end.issue}</span>
+              <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={issueLink.url} target="_blank" rel="noopener noreferrer" data-testid="workflow-step-issue-link"><span class="min-w-0 wrap-anywhere">{issueLink.key}</span><ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" /></a>
+            </li>
+          {/if}
+          {#if commentUrl}
+            <li class="flex min-w-0 items-center">
+              <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={commentUrl} target="_blank" rel="noopener noreferrer" data-testid="workflow-step-comment-link">{copy.runView.end.comment}<ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" /></a>
+            </li>
+          {/if}
+        </ul>
+      {/if}
       {#if rows.length > 0}
         <div class="grid min-w-0 gap-1">
           <p class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.output}</p>
@@ -212,7 +237,8 @@
               {:else if row.block}
                 <div class="grid min-w-0 gap-0.5">
                   <dt class="text-muted-foreground font-mono">{row.key}</dt>
-                  <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap break-words">{row.text}</pre></dd>
+                  <!-- `min-w-0` and `wrap-anywhere`: a line with no space in it (a JSON value, a path) wraps inside its box instead of widening the card past a phone's screen. -->
+                  <dd class="min-w-0"><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap wrap-anywhere" data-testid="workflow-step-output-block">{row.text}</pre></dd>
                 </div>
               {:else}
                 <div class="flex min-w-0 gap-2">

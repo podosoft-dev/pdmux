@@ -49,6 +49,8 @@ const WAIT_TYPE = "agent.wait";
 
 /** One answer the run gave to what the CLI asked, or the question it handed to a person. */
 export interface DecisionView {
+  /** `permission`, `plan` or `question`, as the engine recorded it; missing on a run before it did. */
+  kind?: string;
   /** `pdmux`: pdmux itself allowed the result file it told the CLI to write, or refused a command shown in part; no judge was asked. */
   by: "ai" | "person" | "pdmux";
   question: string;
@@ -61,9 +63,9 @@ export function taskDecisions(nodeType: string, output: Record<string, unknown> 
   if ((nodeType !== TASK_TYPE && nodeType !== WAIT_TYPE) || !Array.isArray(output?.decisions)) return [];
   return output.decisions.flatMap((entry): DecisionView[] => {
     if (typeof entry !== "object" || entry === null) return [];
-    const { by, question, answer, reason } = entry as Record<string, unknown>;
+    const { by, question, answer, reason, kind } = entry as Record<string, unknown>;
     if ((by !== "ai" && by !== "person" && by !== "pdmux") || typeof question !== "string") return [];
-    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "" }];
+    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "", ...(typeof kind === "string" ? { kind } : {}) }];
   });
 }
 

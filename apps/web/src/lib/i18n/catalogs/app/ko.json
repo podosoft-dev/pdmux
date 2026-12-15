@@ -3162,6 +3162,14 @@
       "subject": "대상",
       "passOf": "{max}회 중 {pass}회차",
       "passLabel": "{pass}회차",
+      "end": {
+        "result": "나온 결과",
+        "pull": "PR",
+        "issue": "이슈",
+        "comment": "댓글 보기",
+        "stoppedAt": "{step} 단계에서 멈춤",
+        "acts": { "allowOnce": "한 번 허용", "refuse": "거부", "approve": "승인", "approveIn": "승인 후 {mode}", "sendBack": "돌려보냄" }
+      },
       "task": {
         "actions": "작업이 한 일",
         "decisions": "CLI가 물은 것과 답한 내용",

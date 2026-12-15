@@ -13,6 +13,11 @@
   started; it stays open until the step's own limit or `questions.personMinutes` (30 in the
   templates without a person), the owner is told as of an approval, Home and the run page show it
   until it is answered, and an unanswered one fails `QUESTION_UNANSWERED` saying so (#51).
+- An ended run's page opens on why it ended: a run that succeeded leads with the pull request, the
+  issue and the comment it left as links; a failed or handed-over run with the step that stopped it
+  (inside a repeat the inner step, never the clean-up after it), its failure said once. An issue
+  step's output is words and links, no output box is wider than its card, and the AI's decisions
+  are in the page's language with a long question opening on a click or a tap (#51).
 - Fixed: a personal API key that started a run on the REST API could answer that run's approval
   there, as the rule refusing it read only MCP; the key is now named on every workflow route, so
   it is refused whichever way the run was started and answered, and an answer with a key over
