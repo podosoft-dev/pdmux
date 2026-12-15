@@ -7311,7 +7311,6 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     await ended(h, run);
     const summary = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id);
     expect(summary?.outcomes).toEqual({ days: 7, succeeded: 0, failed: 0, cancelled: 1, handedOver: 0, medianDurationMs: null });
-    expect(summary?.last24h).toEqual({ succeeded: 0, failed: 0 });
     expect(summary?.lastRun?.id).toBe(real);
     expect((await h.service.listRuns(ORG, { subject: "acme/app#1" })).map((entry) => entry.id)).toEqual([real]);
     // Both were made at the same tick of the fake clock: compared without their order.
@@ -9635,7 +9634,8 @@ describe("[TC-PDFLOW-380] a run that only checked is told apart when it ends, hi
     ]);
     const row = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id)!;
     expect(row.outcomes).toMatchObject({ succeeded: 1, failed: 1, cancelled: 0, handedOver: 0 });
-    expect(row.last24h).toEqual({ succeeded: 1, failed: 0 });
+    // The list counts runs in one place only: the period's outcomes (the day's own counts are gone).
+    expect(row).not.toHaveProperty("last24h");
   });
 });
 

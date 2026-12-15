@@ -73,7 +73,6 @@ export interface WorkflowSummary {
   ownerId: string;
   ownerName: string;
   lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
-  last24h: { succeeded: number; failed: number };
   /** Runs that ended in the period (1, 7 or 30 days), by how they ended (handed over included), and their median duration. */
   outcomes: WorkflowOutcomes;
   /** When the newest run that only checked ended; null when none is kept. The newest one of each workflow is never swept. */
@@ -158,13 +157,14 @@ export interface StepView {
   /** The pass of its repeat group this step ran in, from 1; 0 for a step of the run itself. */
   pass: number;
   /** What the step fell back on because its host's hooks were behind; null when there was nothing to say. */
+  hookNote?: WorkflowStep["hookNote"];
   /** On an approval waiting for its answer, for the person reading the run: whether they may answer it, and who may. */
   answer?: ApprovalAnswerView;
-  hookNote?: WorkflowStep["hookNote"];
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
 }
+
 /**
  * Who may answer a waiting approval, as the run page shows it to one reader. ⚠ THE PAGE DOES NOT WORK
  * IT OUT. `yours` comes from the rule `decide` keeps (`answerRight`), so a reader the answer would
@@ -175,7 +175,6 @@ export interface ApprovalAnswerView {
   /** By name: the run's owner, then the members the approval names who are members now. A fleet administrator may as well. */
   who: string[];
 }
-
 
 export interface RunDetail extends RunView {
   inputs: Record<string, string | number | boolean>;
@@ -868,6 +867,7 @@ export class WorkflowsService {
   private async membersNow(organizationId: string, userIds: readonly string[]): Promise<Set<string>> {
     return this.members ? await this.members.present(organizationId, userIds) : new Set();
   }
+
   /**
    * Why `actor` may answer an approval of `run`: as its owner or a fleet administrator, because the
    * approval names them, or not at all (null). ⚠ ONE RULE FOR THE ANSWER AND THE RUN PAGE: `decide`
@@ -897,7 +897,6 @@ export class WorkflowsService {
       return answer ? { ...step, answer } : step;
     });
   }
-
 
   /** Whether `actor` answers this approval because it names them: a person on the page, named, and a member now. */
   private async answersByName(organizationId: string, output: Record<string, unknown> | null | undefined, actor: WorkflowActor): Promise<boolean> {
@@ -1083,9 +1082,10 @@ export class WorkflowsService {
     return new Map(rows.map((row) => [row.id, row.name]));
   }
 
-  /** ⚠ A DRY RUN IS IN NONE OF THESE: not the last run, not the last day's counts, not the week's outcomes. It changed nothing outside itself. */
+  /** ⚠ A DRY RUN IS IN NONE OF THESE: not the last run, not the period's outcomes. It changed nothing outside itself. */
   private async summaries(rows: Workflow[], days: OutcomePeriod = DEFAULT_OUTCOME_PERIOD): Promise<WorkflowSummary[]> {
     if (rows.length === 0) return [];
+    // The last day's runs find most rows' last run in one read; a quieter workflow asks for its own.
     const since = new Date(this.now() - 24 * 60 * 60_000);
     const recent = await this.repos.runs.find({ where: { workflowId: In(rows.map((row) => row.id)), createdAt: MoreThan(since), dryRun: false }, order: { createdAt: "DESC" }, take: 5_000 });
     const latest = new Map<string, WorkflowRun>();
@@ -1097,8 +1097,6 @@ export class WorkflowsService {
     const outcomes = await workflowOutcomes(this.repos.runs, rows.map((row) => row.id), days, this.now());
     const checked = await this.lastChecked(rows.map((row) => row.id));
     return rows.map((row) => {
-      // The same runs the lists show: one that only checked is left out of the counts, as of the 7-day bar.
-      const mine = recent.filter((run) => run.workflowId === row.id && !run.checkOnly);
       const last = latest.get(row.id);
       return {
         id: row.id,
@@ -1110,7 +1108,6 @@ export class WorkflowsService {
         ownerId: row.ownerId,
         ownerName: row.ownerName,
         lastRun: last ? { id: last.id, status: last.status, createdAt: last.createdAt.toISOString() } : null,
-        last24h: { succeeded: mine.filter((run) => run.status === "succeeded").length, failed: mine.filter((run) => run.status === "failed").length },
         outcomes: outcomes.get(row.id) ?? emptyOutcomes(days),
         lastCheckedAt: checked.get(row.id) ?? null,
         updatedAt: row.updatedAt.toISOString(),

@@ -19,7 +19,6 @@ export interface WorkflowSummary {
   ownerId: string;
   ownerName: string;
   lastRun: { id: string; status: WorkflowRunStatus; createdAt: string } | null;
-  last24h: { succeeded: number; failed: number };
   /** How the runs that ended in the period (1, 7 or 30 days) ended, and their median duration; a run still open counts nowhere. */
   outcomes?: WorkflowOutcomes;
   /** When the newest run that only checked ended; null when none is kept, absent on an older API. */
@@ -77,13 +76,13 @@ export interface WorkflowRunView {
   finishedAt: string | null;
 }
 
+/** One node's execution in a run, as `GET /workflows/runs/:runId` lists it. */
 /** Who may answer a waiting approval, as the server tells this reader: `yours`, and the names of the people who may. */
 export interface ApprovalAnswerView {
   yours: boolean;
   who: string[];
 }
 
-/** One node's execution in a run, as `GET /workflows/runs/:runId` lists it. */
 export interface WorkflowStepView {
   id: string;
   nodeId: string;
@@ -104,9 +103,9 @@ export interface WorkflowStepView {
   /** Carried over, not run, from the run this one continues: that run's id. */
   carriedFromRunId?: string | null;
   /** What the step fell back on because its host's hooks were behind as it began; absent or null when nothing. */
+  hookNote?: (import("@pdmux/core").StepHookNote & { hostId: string }) | null;
   /** On an approval waiting for its answer: whether the reader may answer it, and who may (the server decides; the page never works it out). */
   answer?: ApprovalAnswerView;
-  hookNote?: (import("@pdmux/core").StepHookNote & { hostId: string }) | null;
   /** A step of the clean-up that ran after the run ended. */
   cleanup?: boolean;
   /** The pass of its repeat group the step ran in, from 1; 0 or absent for a step of the run itself. */

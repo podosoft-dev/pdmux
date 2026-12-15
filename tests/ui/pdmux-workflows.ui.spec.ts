@@ -72,7 +72,9 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
     const row = page.locator("tr").filter({ has: page.locator(`[data-testid="workflow-row-name"][data-workflow-id="${id}"]`) });
     await expect(row).toHaveCount(1);
     await expect(row).toContainText("Manual start");
-    await expect(row.getByTestId("workflow-row-24h")).toHaveText("0 succeeded · 0 failed");
+    // One count column, the period's: nothing ended yet, and no zeros are counted.
+    await expect(row.getByTestId("workflow-row-24h")).toHaveCount(0);
+    await expect(row.getByTestId("workflow-row-7d")).toHaveText(text("en", "workflows.outcomes.noEnded"));
 
     // The table is laid out, inside the page.
     const layout = await page.evaluate(() => {
@@ -105,7 +107,8 @@ test("[TC-PDFLOW-013] the list makes a workflow from a template, and runs, switc
       .toBe("succeeded");
     await ready(page, "/workflows");
     await expect(row.getByTestId("workflow-run-status")).toHaveAttribute("data-status", "succeeded");
-    await expect(row.getByTestId("workflow-row-24h")).toHaveText("1 succeeded · 0 failed");
+    await expect(row.getByTestId("workflow-row-7d")).toContainText(text("en", "workflows.outcomes.item", { count: 1, status: text("en", "workflows.status.succeeded") }));
+    await expect(row.getByTestId("workflow-row-7d")).not.toContainText(text("en", "workflows.status.failed"));
 
     // Export downloads the definition.
     await row.getByTestId("workflow-row-actions").click();
@@ -151,7 +154,6 @@ test.describe("[TC-PDWEB-088] the workflows stay listed beside the editor and a 
     ownerId: "o",
     ownerName: "e2e",
     lastRun: status ? { id: `${id}-run`, status, createdAt: new Date().toISOString() } : null,
-    last24h: { succeeded: 0, failed: 0 },
     updatedAt: new Date().toISOString(),
   });
 

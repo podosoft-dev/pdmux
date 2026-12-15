@@ -128,7 +128,6 @@
     { key: "triggerType", icon: ZapIcon, label: copy.columns.trigger, sortable: true, hideBelow: "sm", value: (row) => typeLabel(row.triggerType, copy) },
     { key: "enabled", icon: ToggleRightIcon, label: copy.columns.enabled, class: "w-16" },
     { key: "lastRun", icon: CalendarIcon, label: copy.columns.lastRun, sortable: true, hideBelow: "md", value: (row) => row.lastRun?.createdAt ?? "" },
-    { key: "last24h", icon: HashIcon, label: copy.columns.last24h, hideBelow: "lg" },
     { key: "outcomes", icon: HashIcon, label: copy.outcomes.title, head: outcomesHead, hideBelow: "xl" },
     { key: "ownerName", icon: UserIcon, label: copy.columns.owner, sortable: true, hideBelow: "lg" },
     { key: "actions", label: copy.columns.actions, class: "w-12 text-right" },
@@ -309,9 +308,6 @@
                   {#if workflow.lastCheckedAt}
                     <span class="text-muted-foreground block text-xs" data-testid="workflow-row-last-checked">{fmt(copy.listColumn.lastChecked, { time: formatFlowDateTime(workflow.lastCheckedAt, i18n.locale) })}</span>
                   {/if}
-                </Table.Cell>
-                <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">
-                  {fmt(copy.last24h, { ok: workflow.last24h.succeeded, failed: workflow.last24h.failed })}
                 </Table.Cell>
                 <!-- Quiet numbers: no colour, and only what is not zero; the second line is the typical time, or says no run ended (never a 0). -->
                 <Table.Cell class="text-muted-foreground text-xs tabular-nums {context.cellClass('outcomes')}" data-testid="workflow-row-7d" data-days={period}>

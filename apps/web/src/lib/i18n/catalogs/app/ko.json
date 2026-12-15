@@ -1735,11 +1735,9 @@
       "trigger": "시작 방식",
       "enabled": "켜짐",
       "lastRun": "마지막 실행",
-      "last24h": "최근 24시간, 확인만 한 실행 제외",
       "owner": "소유자",
       "actions": "작업"
     },
-    "last24h": "성공 {ok} · 실패 {failed}",
     "enabledLabel": "{name} 켜기 또는 끄기",
     "actions": {
       "menu": "{name} 작업",

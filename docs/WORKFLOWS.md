@@ -1309,8 +1309,8 @@ clean-up (cleanup.start, when: both)
   `outcomes` for each workflow: `{ days, succeeded, failed, cancelled, handedOver, medianDurationMs }`, the runs that
   ended in the period, read in grouped queries. The period is `?period=1|7|30` (days; 30 is how long runs are kept; the default is 7), and the MCP tool takes `period` too; any other value is refused with a sentence.
   `medianDurationMs` is the median of finish minus start over the runs that ended succeeded, failed or handed over (cancelled, dry and check-only runs are left out), worked out in the database; it is `null` when no run ended that way, never 0. On screen the row's second line is the typical time ("typically 2 min 05 s"), says no run ended when none did, and is left out when only cancelled runs ended. **The time a run waited for a person is in it**, and the list's help text says so. A run still open counts nowhere, and a dry run
-  counts nowhere at all, here, in `last24h` or as the workflow's `lastRun`. Runs that only checked (§3.15) are left out, here, in `last24h`, and in the home counts: the lists leave them out and they are deleted after a day by default, so counting them would make the numbers swing with the sweep. The workflow list shows
-  the numbers that are not zero, without colour, and one small period control (1, 7 or 30 days, remembered on the device, shown where the column is) that moves the counts and the median together.
+  counts nowhere at all, here or as the workflow's `lastRun`. Runs that only checked (§3.15) are left out, here and in the home counts: the lists leave them out and they are deleted after a day by default, so counting them would make the numbers swing with the sweep. The workflow list shows
+  these in its one column of counts (the last day's own counts are gone), the numbers that are not zero, without colour, and one small period control (1, 7 or 30 days, remembered on the device, shown where the column is) that moves the counts and the median together.
 
 ### 3.11 Claims from a workflow
 

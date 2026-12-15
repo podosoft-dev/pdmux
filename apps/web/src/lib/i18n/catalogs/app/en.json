@@ -1735,11 +1735,9 @@
       "trigger": "Trigger",
       "enabled": "On",
       "lastRun": "Last run",
-      "last24h": "Last 24 hours, checks left out",
       "owner": "Owner",
       "actions": "Actions"
     },
-    "last24h": "{ok} succeeded · {failed} failed",
     "enabledLabel": "Turn {name} on or off",
     "actions": {
       "menu": "Actions for {name}",
