@@ -954,6 +954,19 @@ class OutcomePatternUnanswered extends Error {
   }
 }
 
+/**
+ * The request a finished step sent into its session: a task's prompt (its output keeps it), any
+ * other step's own request.
+ *
+ * ⚠ A TASK'S `dispatchId` IS NOT ITS PROMPT. The question desk lets go of it each time it records
+ * a question, a verdict or an answer, so the next request can be recorded, and a task whose
+ * questions an AI or a person answered ends with none, or with the keys of its last answer.
+ */
+function stepSent(step: Pick<WorkflowStep, "nodeType" | "dispatchId" | "output">): string | null {
+  if (step.nodeType === TASK_TYPE && typeof step.output?.promptId === "string") return step.output.promptId;
+  return step.dispatchId;
+}
+
 export class WorkflowEngine {
   private readonly logger = new ProductLogger(WorkflowEngine.name);
   // The host facts are live by default. Leaving them to a later `setPorts` call meant
@@ -3347,9 +3360,8 @@ export class WorkflowEngine {
    */
   private async sentBy(run: WorkflowRun, nodeId: string): Promise<string | null> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, nodeId, status: "succeeded" } });
-    const latest = steps.filter((candidate) => candidate.dispatchId).sort((a, b) => b.pass - a.pass)[0];
-    if (latest?.nodeType === TASK_TYPE && typeof latest.output?.promptId === "string") return latest.output.promptId;
-    return latest?.dispatchId ?? null;
+    const latest = steps.filter((candidate) => stepSent(candidate) !== null).sort((a, b) => b.pass - a.pass)[0];
+    return latest ? stepSent(latest) : null;
   }
 
   /**
@@ -3392,7 +3404,8 @@ export class WorkflowEngine {
     const ids = new Set<string>();
     for (const step of steps) {
       if (step.dispatchId) ids.add(step.dispatchId);
-      if (step.nodeType === TASK_TYPE && typeof step.output?.promptId === "string") ids.add(step.output.promptId);
+      const sent = stepSent(step);
+      if (sent) ids.add(sent);
     }
     const rows = await this.deps.dispatch.notedUnder(run.organizationId, session.hostId, session.leaseId);
     for (const id of ids) {

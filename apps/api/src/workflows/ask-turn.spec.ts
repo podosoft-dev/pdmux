@@ -7,6 +7,7 @@ import type { DataSource } from "typeorm";
 
 import { prepareMatch, questionsProblems, readQuestions, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { muxActivitySchema, type ExecResult, type MuxAsk } from "@pdmux/protocol";
+import type { SessionCheckRequest } from "../agents/agent-check.service";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
@@ -162,7 +163,7 @@ afterEach(async () => {
 });
 
 /** An agent new enough to name each ask (`askMatch`), with one idle Claude session. */
-async function harness(): Promise<Harness> {
+async function harness(opts: { checks?: EngineDependencies["checks"] } = {}): Promise<Harness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-ask-turn-"));
   const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
   await db.initialize();
@@ -191,6 +192,7 @@ async function harness(): Promise<Harness> {
     notifyMemory: db.getRepository(WorkflowNotifyMemory),
   };
   const deps: EngineDependencies = {
+    ...(opts.checks ? { checks: opts.checks } : {}),
     repos,
     slots,
     dispatch: dispatch as unknown as EngineDependencies["dispatch"],
@@ -306,8 +308,8 @@ const ASK: MuxAsk = { kind: "permission", tool: "Bash", text: "npm test", questi
 const judgeSays = (answer: Json): Partial<ExecResult> => ({ exitCode: 0, stdout: JSON.stringify({ ...realJudgeResult, structured_output: answer }) });
 
 /** The CLI works on the prompt, then stops its turn at the permission question (hooks: `ask`). */
-async function untilAsked(h: Harness): Promise<string> {
-  const run = await h.service.runManual(ORG, (await h.service.create(ORG, OWNER, askingTask())).id, OWNER, {});
+async function untilAsked(h: Harness, flow: Json = askingTask()): Promise<string> {
+  const run = await h.service.runManual(ORG, (await h.service.create(ORG, OWNER, flow)).id, OWNER, {});
   await h.drain();
   const prompt = h.dispatch.submits[0];
   expect(prompt?.action).toBe("send");
@@ -827,5 +829,33 @@ describe("[TC-PDFLOW-703] a held question of the kind `question` is told in true
     h.clock.now += 60_000;
     await h.heartbeat();
     expect(told().size).toBe(2);
+  });
+});
+
+describe("[TC-PDAUTO-106] a check counts from the prompt of a task whose question an AI answered", () => {
+  it("names the prompt's request, not CHECK_PROMPT_NOT_SENT, although the desk let go of the step's request", async () => {
+    const checks: SessionCheckRequest[] = [];
+    const h = await harness({ checks: { run: (_hostId, request) => new Promise(() => { checks.push(request); }) } });
+    const flow = askingTask() as { nodes: Array<Json & { id: string }>; edges: Json[] };
+    flow.nodes.push({ id: "check", type: "session.check", config: { since: "task", rules: [{ id: "tests", kind: "ran", tool: "Bash", command: "^npm test\\b" }], timeoutSec: 20 }, position: at });
+    flow.edges.push({ id: "e-check", from: "task", to: "check", when: "success" });
+    const runId = await untilAsked(h, flow);
+    const prompt = h.dispatch.submits[0]?.id;
+    await h.answer(0, judgeSays({ decision: "allow-once", reason: "The task is to run the tests" }));
+    const keys = h.dispatch.submits.find((sent) => sent.action === "keys");
+    await agentPresses(h, keys ?? { id: "", request: {} });
+    h.clock.now += 2_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    h.clock.now += 2_000;
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+
+    const steps = await h.steps(runId);
+    // As the recorded runs left it: the answer's request is let go of, the prompt is on the output.
+    expect(steps.get("task")).toMatchObject({ status: "succeeded", dispatchId: null, output: expect.objectContaining({ promptId: prompt }) });
+    expect(steps.get("check")?.code).toBeNull();
+    expect(checks).toHaveLength(1);
+    expect(checks[0]?.since).toBe(prompt);
   });
 });
