@@ -77,6 +77,12 @@ export interface WorkflowRunView {
   finishedAt: string | null;
 }
 
+/** Who may answer a waiting approval, as the server tells this reader: `yours`, and the names of the people who may. */
+export interface ApprovalAnswerView {
+  yours: boolean;
+  who: string[];
+}
+
 /** One node's execution in a run, as `GET /workflows/runs/:runId` lists it. */
 export interface WorkflowStepView {
   id: string;
@@ -98,6 +104,8 @@ export interface WorkflowStepView {
   /** Carried over, not run, from the run this one continues: that run's id. */
   carriedFromRunId?: string | null;
   /** What the step fell back on because its host's hooks were behind as it began; absent or null when nothing. */
+  /** On an approval waiting for its answer: whether the reader may answer it, and who may (the server decides; the page never works it out). */
+  answer?: ApprovalAnswerView;
   hookNote?: (import("@pdmux/core").StepHookNote & { hostId: string }) | null;
   /** A step of the clean-up that ran after the run ended. */
   cleanup?: boolean;

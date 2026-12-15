@@ -9,7 +9,7 @@ import { factsOf } from "./approval-facts";
 import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, TASK_TYPE, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
-import type { ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
+import type { ApprovalAnswerView, ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
 export const ACTIVE_RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -350,6 +350,8 @@ export interface PendingApproval {
   reminders?: ApprovalRemindersView;
   /** Short lines from earlier steps, filled when it opened; absent when it lists none. */
   facts?: ApprovalFact[];
+  /** Whether the reader may answer it, and who may, as the run's server said; absent where it did not say. */
+  answer?: ApprovalAnswerView;
 }
 
 /**
@@ -390,7 +392,19 @@ export function approvalOfStep(step: WorkflowStepView, run: Pick<WorkflowRunView
     ...(output.timeLimit === true ? { timeLimit: true as const } : {}),
     ...(remindersOf(output) ? { reminders: remindersOf(output) as ApprovalRemindersView } : {}),
     ...(factsOf(output.facts).length > 0 ? { facts: factsOf(output.facts) } : {}),
+    ...(step.answer ? { answer: step.answer } : {}),
   };
+}
+
+/**
+ * The sentence an approval card shows instead of its buttons to a reader who may not answer it:
+ * the people the server named, then a fleet administrator, in the reader's language. Null when the
+ * reader may answer, or when the server did not say (the answer itself still decides).
+ */
+export function approvalAnswerersText(approval: Pick<PendingApproval, "answer">, locale: string, copy: { othersAnswer: string; administrator: string }): string | null {
+  if (!approval.answer || approval.answer.yours) return null;
+  const who = new Intl.ListFormat(locale, { type: "disjunction" }).format([...approval.answer.who, copy.administrator]);
+  return copy.othersAnswer.replace("{who}", who);
 }
 
 /** How many reminders an approval's step sent, of how many; null when it has none to send. */

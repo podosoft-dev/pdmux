@@ -134,7 +134,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      const run = shown(session, await service.getRun(resolveScopeId(session), params.runId));
+      const run = shown(session, await service.getRun(resolveScopeId(session), params.runId, actorOf(session)));
       return { run: isReadKey(session) ? runForReadKey(run) : run };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {

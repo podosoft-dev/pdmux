@@ -158,11 +158,24 @@ export interface StepView {
   /** The pass of its repeat group this step ran in, from 1; 0 for a step of the run itself. */
   pass: number;
   /** What the step fell back on because its host's hooks were behind; null when there was nothing to say. */
+  /** On an approval waiting for its answer, for the person reading the run: whether they may answer it, and who may. */
+  answer?: ApprovalAnswerView;
   hookNote?: WorkflowStep["hookNote"];
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
 }
+/**
+ * Who may answer a waiting approval, as the run page shows it to one reader. ⚠ THE PAGE DOES NOT WORK
+ * IT OUT. `yours` comes from the rule `decide` keeps (`answerRight`), so a reader the answer would
+ * refuse sees who may instead of buttons.
+ */
+export interface ApprovalAnswerView {
+  yours: boolean;
+  /** By name: the run's owner, then the members the approval names who are members now. A fleet administrator may as well. */
+  who: string[];
+}
+
 
 export interface RunDetail extends RunView {
   inputs: Record<string, string | number | boolean>;
@@ -640,7 +653,8 @@ export class WorkflowsService {
     return runRead(run, await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } }));
   }
 
-  async getRun(organizationId: string, runId: string): Promise<RunDetail> {
+  /** A run as `reader` reads it; with a reader, its waiting approvals say whether they may answer them (`ApprovalAnswerView`). */
+  async getRun(organizationId: string, runId: string, reader?: WorkflowActor): Promise<RunDetail> {
     const run = await this.findRun(organizationId, runId);
     const workflow = await this.repos.workflows.findOne({ where: { id: run.workflowId } });
     // Found by the workflow first: its index keeps this a short read without one of its own.
@@ -657,7 +671,7 @@ export class WorkflowsService {
       ...view,
       continuedFrom: view.continuedFrom ? { ...view.continuedFrom, createdAt: earlier?.createdAt.toISOString() ?? null } : null,
       inputs: read.inputs,
-      steps: read.steps,
+      steps: reader ? await this.withAnswers(organizationId, run, read.steps, reader) : read.steps,
       definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
       changes: run.changes ?? [],
       judgeCostUsd: judgeCost(read.steps),
@@ -822,12 +836,13 @@ export class WorkflowsService {
     // have answered gets that far.
     if (!step?.run || (step.wakeKind !== "approval" && !step.decision)) {
       // One that ran out of time says so to whoever could have answered it, rather than "not found".
-      if (step?.run && step.output?.timedOut === true && (mayAnswerApproval(step.run.ownerId, actor) || (await this.answersByName(organizationId, step.output, actor)))) throw approvalTimedOut();
+      if (step?.run && step.output?.timedOut === true && (await this.answerRight(organizationId, step.run, step.output, actor)) !== null) throw approvalTimedOut();
       throw new AppException("APPROVAL_NOT_FOUND", "Approval not found", 404);
     }
     // ⚠ A NAMED APPROVER IS A PERSON ON THE PAGE WHO IS A MEMBER NOW. Not their key, not someone who left.
-    const byName = !mayAnswerApproval(step.run.ownerId, actor) && (await this.answersByName(organizationId, step.output, actor));
-    if (!byName && !mayAnswerApproval(step.run.ownerId, actor)) {
+    const right = await this.answerRight(organizationId, step.run, step.output, actor);
+    const byName = right === "named";
+    if (right === null) {
       throw new AppException("WORKFLOW_FORBIDDEN", "Only the workflow's owner, a fleet administrator or a member the approval names can answer it", 403);
     }
     if (actor.viaKey && step.run.startedViaKeyId === actor.viaKey.id) {
@@ -853,6 +868,36 @@ export class WorkflowsService {
   private async membersNow(organizationId: string, userIds: readonly string[]): Promise<Set<string>> {
     return this.members ? await this.members.present(organizationId, userIds) : new Set();
   }
+  /**
+   * Why `actor` may answer an approval of `run`: as its owner or a fleet administrator, because the
+   * approval names them, or not at all (null). ⚠ ONE RULE FOR THE ANSWER AND THE RUN PAGE: `decide`
+   * refuses exactly the readers `withAnswers` shows no buttons to.
+   */
+  private async answerRight(organizationId: string, run: Pick<WorkflowRun, "ownerId">, output: Record<string, unknown> | null | undefined, actor: WorkflowActor): Promise<"owner" | "named" | null> {
+    if (mayAnswerApproval(run.ownerId, actor)) return "owner";
+    return (await this.answersByName(organizationId, output, actor)) ? "named" : null;
+  }
+
+  /** The run's steps with, on each approval still waiting for its answer, whether `reader` may answer it and who may. */
+  private async withAnswers(organizationId: string, run: WorkflowRun, steps: StepView[], reader: WorkflowActor): Promise<StepView[]> {
+    const open = steps.filter((step) => step.status === "waiting" && step.waitingFor === "approval" && step.decision === null);
+    if (open.length === 0) return steps;
+    const named = [...new Set(open.flatMap((step) => namedApproversOf(step.output)))];
+    const names = named.length > 0 && this.members ? await this.members.names(organizationId, named) : new Map<string, string>();
+    const answers = new Map<string, ApprovalAnswerView>();
+    for (const step of open) {
+      const right = await this.answerRight(organizationId, run, step.output, reader);
+      // A key never answers for a run it started (`decide`).
+      const yours = right !== null && !(reader.viaKey && run.startedViaKeyId === reader.viaKey.id);
+      const who = [...new Set([run.ownerName, ...namedApproversOf(step.output).flatMap((id) => names.get(id) ?? [])])];
+      answers.set(step.id, { yours, who });
+    }
+    return steps.map((step) => {
+      const answer = answers.get(step.id);
+      return answer ? { ...step, answer } : step;
+    });
+  }
+
 
   /** Whether `actor` answers this approval because it names them: a person on the page, named, and a member now. */
   private async answersByName(organizationId: string, output: Record<string, unknown> | null | undefined, actor: WorkflowActor): Promise<boolean> {

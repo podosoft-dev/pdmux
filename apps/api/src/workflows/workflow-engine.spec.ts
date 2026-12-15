@@ -60,6 +60,7 @@ const ORG = "personal:owner";
 const MEMBERS = new Map<string, Set<string>>();
 const MEMBER_BOOK: WorkflowMembers = {
   present: async (organizationId, ids) => new Set(ids.filter((id) => MEMBERS.get(organizationId)?.has(id))),
+  names: async (organizationId, ids) => new Map(ids.filter((id) => MEMBERS.get(organizationId)?.has(id)).map((id) => [id, `Name of ${id}`])),
 };
 const OWNER: WorkflowActor = { id: "owner", name: "Owner", canManage: true };
 const MEMBER: WorkflowActor = { id: "member", name: "Member", canManage: false };
@@ -588,6 +589,36 @@ describe("[TC-PDNOTIFY-004] run, step and approval transitions become workflow e
     await h.drain();
     expect((await h.steps(runId)).get("ask")?.output).toMatchObject({ decision: "go", decidedBy: "reviewer" });
     // The owner answers as before, and is not a named approver.
+    MEMBERS.clear();
+  });
+
+  it("[TC-PDFLOW-667] tells each reader of a run whether they may answer its approval, by the rule the answer keeps", async () => {
+    const h = await harness();
+    MEMBERS.clear();
+    MEMBERS.set(ORG, new Set(["owner", "reviewer", "leaver", "bystander"]));
+    const { runId } = await started(h, definition([{ id: "ask", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Ship" }], approvers: ["reviewer", "leaver"] } }], [["start", "ask"]]), {}, PERSON);
+    await h.drain();
+    await settle();
+    const person = (id: string): WorkflowActor => ({ id, name: id, canManage: false, person: true });
+    MEMBERS.get(ORG)?.delete("leaver");
+    const answerOf = async (reader?: WorkflowActor) => (await h.service.getRun(ORG, runId, reader)).steps.find((step) => step.nodeId === "ask")?.answer;
+    // Who may: the owner, then the named members who still are; somebody who left is not offered.
+    const who = [PERSON.name, "Name of reviewer"];
+    expect(await answerOf(PERSON)).toEqual({ yours: true, who });
+    expect(await answerOf(person("reviewer"))).toEqual({ yours: true, who });
+    expect(await answerOf(person("bystander"))).toEqual({ yours: false, who });
+    expect(await answerOf(person("leaver"))).toEqual({ yours: false, who });
+    expect(await answerOf({ ...person("reviewer"), viaKey: { id: "key-r", name: "reviewer key" } })).toEqual({ yours: false, who });
+    // Without a reader (a tool's read) the run says nothing about it.
+    expect(await answerOf()).toBeUndefined();
+    // The answer agrees with the page for every one of them.
+    const stepId = (await h.service.pendingApprovals(ORG, PERSON))[0]?.stepId ?? "";
+    expect(await codeOf(h.service.decide(ORG, stepId, person("bystander"), "go"))).toBe("WORKFLOW_FORBIDDEN");
+    expect(await codeOf(h.service.decide(ORG, stepId, person("leaver"), "go"))).toBe("WORKFLOW_FORBIDDEN");
+    expect(await h.service.decide(ORG, stepId, person("reviewer"), "go")).toMatchObject({ namedApprover: true });
+    await h.drain();
+    // Answered: nothing is left to ask anybody.
+    expect(await answerOf(person("bystander"))).toBeUndefined();
     MEMBERS.clear();
   });
 

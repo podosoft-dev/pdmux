@@ -29,7 +29,9 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
 }
 
 function stepForReadKey(step: StepView): StepView {
-  return { ...step, output: null, hookNote: null };
+  // Who may answer names people: like the output, it is not a read-tier key's.
+  const { answer: _answer, ...rest } = step;
+  return { ...rest, output: null, hookNote: null };
 }
 
 /**

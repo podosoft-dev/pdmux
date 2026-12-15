@@ -126,7 +126,10 @@ async function fixture(): Promise<Fixture> {
   const audited: Array<{ action: string; target: unknown }> = [];
   const auditedBy: unknown[] = [];
   const members = new Set(["owner", "reviewer"]);
-  const service = new WorkflowsService(repos, engine, Date.now, undefined, { present: async (_organizationId, ids) => new Set(ids.filter((id) => members.has(id))) });
+  const service = new WorkflowsService(repos, engine, Date.now, undefined, {
+    present: async (_organizationId, ids) => new Set(ids.filter((id) => members.has(id))),
+    names: async (_organizationId, ids) => new Map(ids.filter((id) => members.has(id)).map((id) => [id, `Name of ${id}`])),
+  });
   // The person signed in: an administrator of the fleet `ORG`.
   const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
   const state = { enabled: true, session: person as Record<string, unknown> };

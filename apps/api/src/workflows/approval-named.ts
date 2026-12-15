@@ -37,6 +37,8 @@ export function namedApproversOf(output: Record<string, unknown> | null | undefi
 export interface WorkflowMembers {
   /** Which of `userIds` are members of the organization now. */
   present(organizationId: string, userIds: readonly string[]): Promise<Set<string>>;
+  /** The names of those of `userIds` who are members of the organization now, by id (the email when a name is empty). */
+  names(organizationId: string, userIds: readonly string[]): Promise<Map<string, string>>;
 }
 
 /** The members, as the auth tables hold them. */
@@ -50,5 +52,14 @@ export class SqlWorkflowMembers implements WorkflowMembers {
       [organizationId, [...userIds]],
     )) as Array<{ userId: string }>;
     return new Set(rows.map((row) => row.userId));
+  }
+
+  async names(organizationId: string, userIds: readonly string[]): Promise<Map<string, string>> {
+    if (userIds.length === 0) return new Map();
+    const rows = (await this.dataSource.query(
+      'SELECT u."id", u."name", u."email" FROM "user" AS u JOIN "member" AS m ON m."userId" = u."id" WHERE m."organizationId" = $1 AND u."id" = ANY($2)',
+      [organizationId, [...userIds]],
+    )) as Array<{ id: string; name: string | null; email: string | null }>;
+    return new Map(rows.map((row) => [row.id, row.name && row.name.length > 0 ? row.name : (row.email ?? row.id)]));
   }
 }

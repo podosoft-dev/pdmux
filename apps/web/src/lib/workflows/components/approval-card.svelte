@@ -18,7 +18,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { workflowsApi } from "../api";
-  import { approvalShown, approvalWaitNotes, optionGrantText, type PendingApproval } from "../run-model";
+  import { approvalAnswerersText, approvalShown, approvalWaitNotes, optionGrantText, type PendingApproval } from "../run-model";
   import { answeredBy, workflowError } from "../wording";
   import ApprovalFacts from "./approval-facts.svelte";
 
@@ -41,7 +41,9 @@
   const copy = $derived(i18n.t.workflows);
   // The author's words in the reader's language when they wrote them, pdmux's on a start approval.
   const shown = $derived(approvalShown(approval, i18n.locale, copy.approval));
-  const granting = $derived(shown.options.flatMap((option) => (option.grants ? [{ ...option, grants: option.grants }] : [])));
+  // A reader the answer would refuse is told who may, instead of buttons that fail (the server says which).
+  const othersAnswer = $derived(approvalAnswerersText(approval, i18n.locale, copy.approval));
+  const granting = $derived(othersAnswer !== null ? [] : shown.options.flatMap((option) => (option.grants ? [{ ...option, grants: option.grants }] : [])));
   // Until when it waits, and the reminders sent: quiet, under the question, in the site's time zone.
   const notes = $derived(approvalWaitNotes(approval, copy.approval, (time) => formatFlowDateTime(time, i18n.locale)));
   const grantId = (optionId: string): string => `workflow-approval-${approval.stepId}-grants-${optionId}`;
@@ -83,19 +85,23 @@
     {/each}
   </div>
   <div class="flex flex-wrap items-center gap-2" role="group" aria-label={copy.approval.options}>
-    {#each shown.options as option, index (option.id)}
-      <Button
-        size="sm"
-        variant={index === 0 ? "default" : "outline"}
-        class="pointer-coarse:h-11"
-        disabled={busy !== null}
-        onclick={() => answer(option)}
-        aria-describedby={option.grants ? grantId(option.id) : undefined}
-        data-testid="workflow-approval-option"
-        data-option={option.id}
-        data-grants={option.grants ? option.grants.join(",") : undefined}
-      >{#if option.grants}<KeyRoundIcon class="size-4" aria-hidden="true" />{/if}{option.label}</Button>
-    {/each}
+    {#if othersAnswer !== null}
+      <p class="text-muted-foreground text-ui min-w-0 break-words" data-testid="workflow-approval-others">{othersAnswer}</p>
+    {:else}
+      {#each shown.options as option, index (option.id)}
+        <Button
+          size="sm"
+          variant={index === 0 ? "default" : "outline"}
+          class="pointer-coarse:h-11"
+          disabled={busy !== null}
+          onclick={() => answer(option)}
+          aria-describedby={option.grants ? grantId(option.id) : undefined}
+          data-testid="workflow-approval-option"
+          data-option={option.id}
+          data-grants={option.grants ? option.grants.join(",") : undefined}
+        >{#if option.grants}<KeyRoundIcon class="size-4" aria-hidden="true" />{/if}{option.label}</Button>
+      {/each}
+    {/if}
     {#if runLink}
       <Button size="sm" variant="ghost" class="ms-auto pointer-coarse:h-11" href={`/workflows/runs/${approval.runId}`} data-testid="workflow-approval-open">{copy.approval.openRun}</Button>
     {/if}
