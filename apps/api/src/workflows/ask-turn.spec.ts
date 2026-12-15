@@ -1,0 +1,533 @@
+import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { DataSource } from "typeorm";
+
+import { prepareMatch, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { muxActivitySchema, type ExecResult, type MuxAsk } from "@pdmux/protocol";
+
+import type { AuditEntry } from "../audit/audit-events";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { AutomationSlots } from "../automation/automation-slots";
+import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import { AppException } from "../common/app-exception";
+import { createAppDataSource } from "../database/app-data-source";
+import { APP_ENTITIES } from "../database/entities";
+import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import type { HostView } from "../hosts/host-view";
+import realJudgeResult from "./fixtures/judge-result.json";
+import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { WorkflowsService, type WorkflowActor } from "./workflows.service";
+
+/**
+ * `questions: { by: "ai" }` through the real engine: `withQuestions` wraps the task, `awaitTurn`
+ * settles on the question through the desk's gate, the judge runs as a host exec, and the answer
+ * goes out as a keys dispatch under the run's lease. `ask-desk.spec.ts` drives the desk on a fake
+ * port; this drives it through `WorkflowEngine` with the seams `workflow-engine.spec.ts` fakes
+ * (dispatch, host views, exec, queue), trimmed to what a task needs.
+ */
+
+setDefaultTimeout(20_000);
+
+const ORG = "personal:owner";
+const OWNER: WorkflowActor = { id: "owner", name: "Owner", canManage: true };
+const HOST = "11111111-1111-4111-8111-111111111111";
+const at = { x: 0, y: 0 };
+
+type Json = Record<string, unknown>;
+
+interface FakeSession {
+  name: string;
+  tmuxId: string;
+  activity: Json;
+}
+
+interface PendingExec {
+  hostId: string;
+  command: string;
+  args: string[];
+  stdin?: string;
+  resolve: (result: ExecResult) => void;
+}
+
+/** Session dispatch as the engine sees it: requests recorded, outcomes set by the test (as in `workflow-engine.spec.ts`). */
+class FakeDispatch {
+  readonly rows = new Map<string, SessionDispatch>();
+  readonly submits: Array<{ id: string; action: string; request: Json; leaseId: string | null }> = [];
+  readonly leases = new Map<string, { hostId: string; sessionKey: string }>();
+  private readonly waits: Array<() => void> = [];
+
+  constructor(private readonly clock: { now: number }, private readonly slots: AutomationSlots) {}
+
+  async submit(input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
+    const id = input.id ?? randomUUID();
+    this.submits.push({ id, action: input.action, request: input.request, leaseId: input.leaseId ?? null });
+    const row = {
+      id, via: input.caller.via, status: "sent", action: input.action, request: input.request, hostId: input.hostId,
+      backend: input.target.backend, sessionKey: input.target.sessionKey, leaseId: input.leaseId ?? null,
+      textBytes: typeof input.request.text === "string" ? Buffer.byteLength(input.request.text, "utf8") : 0,
+      createdAt: new Date(this.clock.now), sentAt: new Date(this.clock.now), lines: null, activity: null, code: null, message: null,
+      bypassWarningAccepted: false, folderTrustAccepted: false, folderTrustDeclares: null, folderTrustFolder: null, folderTrustWhy: null, bypassWarningWouldAccept: false,
+    } as unknown as SessionDispatch;
+    this.rows.set(id, row);
+    return row;
+  }
+
+  async notedUnder(): Promise<SessionDispatch[]> {
+    return [];
+  }
+
+  async get(_organizationId: string, id: string): Promise<SessionDispatch> {
+    const row = this.rows.get(id);
+    if (!row) throw new AppException("DISPATCH_NOT_FOUND", "Not found", 404);
+    return row;
+  }
+
+  /** A cancel's interrupt waits here unanswered; the cancel never waits on it. */
+  async waitFor(organizationId: string, id: string): Promise<SessionDispatch> {
+    const row = await this.get(organizationId, id);
+    await new Promise<void>((resolve) => this.waits.push(resolve));
+    return row;
+  }
+
+  async withdraw(organizationId: string, id: string): Promise<SessionDispatch> {
+    return this.get(organizationId, id);
+  }
+
+  async lease(_organizationId: string, hostId: string, target: { sessionKey: string }, _caller: unknown, ttlMs: number): Promise<{ leaseId: string; expiresAt: string }> {
+    for (const held of this.leases.values()) {
+      if (held.hostId === hostId && held.sessionKey === target.sessionKey) throw new AppException("SESSION_LEASED", "Held", 409);
+    }
+    const leaseId = randomUUID();
+    this.leases.set(leaseId, { hostId, sessionKey: target.sessionKey });
+    return { leaseId, expiresAt: new Date(this.clock.now + ttlMs).toISOString() };
+  }
+
+  async renewLease(): Promise<void> {}
+
+  async setRunTags(): Promise<boolean> {
+    return false;
+  }
+
+  async acknowledgeIntervention(): Promise<{ acknowledged: boolean }> {
+    return { acknowledged: false };
+  }
+
+  async releaseLease(_organizationId: string, leaseId: string): Promise<{ released: boolean }> {
+    await this.slots.release(leaseId);
+    return { released: this.leases.delete(leaseId) };
+  }
+
+  held(hostId: string, sessionKey: string): boolean {
+    return [...this.leases.values()].some((lease) => lease.hostId === hostId && lease.sessionKey === sessionKey);
+  }
+
+  /** Lets go of every `waitFor` still waiting (teardown). */
+  answerWaits(): void {
+    for (const answer of this.waits.splice(0)) answer();
+  }
+}
+
+interface Harness {
+  db: DataSource;
+  root: string;
+  service: WorkflowsService;
+  dispatch: FakeDispatch;
+  clock: { now: number };
+  session: FakeSession;
+  execs: PendingExec[];
+  audits: AuditEntry[];
+  drain(): Promise<void>;
+  heartbeat(): Promise<void>;
+  finish(id: string, status: string, extra?: Json): Promise<void>;
+  answer(index: number, result: Partial<ExecResult>): Promise<void>;
+  steps(runId: string): Promise<Map<string, WorkflowStep>>;
+  run(runId: string): Promise<WorkflowRun>;
+}
+
+const harnesses: Harness[] = [];
+
+afterEach(async () => {
+  for (const harness of harnesses.splice(0)) {
+    harness.dispatch.answerWaits();
+    await harness.db.destroy();
+    await rm(harness.root, { recursive: true, force: true });
+  }
+});
+
+/** An agent new enough to name each ask (`askMatch`), with one idle Claude session. */
+async function harness(): Promise<Harness> {
+  const root = await mkdtemp(join(tmpdir(), "pdmux-ask-turn-"));
+  const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
+  await db.initialize();
+  const clock = { now: Date.parse("2026-12-15T00:00:00Z") };
+  const session: FakeSession = { name: "w1", tmuxId: "$1", activity: { state: "idle", source: "hook", profile: "claude", since: Math.floor(clock.now / 1000) - 60 } };
+  const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
+  const keys = new Set<string>();
+  const execs: PendingExec[] = [];
+  const audits: AuditEntry[] = [];
+  const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
+  const dispatch = new FakeDispatch(clock, slots);
+  const view = (): HostView => ({
+    id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: "0.1.49", capabilities: ["files", "files-transfer-v1", "exec"],
+    resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
+    sessions: [{
+      name: session.name, backend: "tmux", tmuxId: session.tmuxId, attached: 0, windows: 1,
+      activity: muxActivitySchema.parse(session.activity),
+      automation: { enabled: true, lease: dispatch.held(HOST, session.tmuxId) ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
+    }],
+  }) as unknown as HostView;
+  const repos = {
+    workflows: db.getRepository(Workflow),
+    versions: db.getRepository(WorkflowVersion),
+    runs: db.getRepository(WorkflowRun),
+    steps: db.getRepository(WorkflowStep),
+    notifyMemory: db.getRepository(WorkflowNotifyMemory),
+  };
+  const deps: EngineDependencies = {
+    repos,
+    slots,
+    dispatch: dispatch as unknown as EngineDependencies["dispatch"],
+    hosts: {
+      list: async (organizationId) => (organizationId === ORG ? [view()] : []),
+      getView: async (_organizationId, id) => {
+        if (id !== HOST) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        return view();
+      },
+      getById: async (id) => (id === HOST ? { organizationId: ORG } : null),
+      heartbeatReceivedAt: () => clock.now,
+    },
+    exec: {
+      run: (_organizationId, hostId, input) => new Promise<ExecResult>((resolve) => {
+        execs.push({ hostId, command: input.command, args: input.args ?? [], ...(input.stdin !== undefined ? { stdin: input.stdin } : {}), resolve });
+      }),
+    },
+    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+    authority: { ceilingFor: async (userId) => (userId === OWNER.id ? "admin" : null) },
+    queue: {
+      enqueue: async (name, payload, options) => {
+        if (options?.deduplicationKey) {
+          if (keys.has(options.deduplicationKey)) return;
+          keys.add(options.deduplicationKey);
+        }
+        jobs.push({ name, payload, dueAt: clock.now + (options?.delayMs ?? 0) });
+      },
+      schedule: async () => undefined,
+      unschedule: async () => undefined,
+    },
+    patterns: {
+      test: async (_key, pattern, flags, subject) => ({ ok: true, value: new RegExp(pattern, flags).test(subject) }),
+      exec: async (_key, pattern, flags, subject) => ({ ok: true, value: new RegExp(pattern, flags).test(subject) }),
+      matches: async (_key, left, right) => {
+        const prepared = prepareMatch(left, right);
+        if (!prepared.ok) return prepared;
+        return { ok: true, value: new RegExp(prepared.pattern).test(prepared.subject) };
+      },
+      close: async () => undefined,
+      stats: () => ({ started: 0, ended: 0, alive: 0, waiting: 0 }),
+    },
+    flags: { workflows: async () => true, automation: async () => true },
+    audit: (entry) => { audits.push(entry); },
+    now: () => clock.now,
+  };
+  const engine = new WorkflowEngine(deps);
+  const service = new WorkflowsService(repos, engine, () => clock.now);
+  let ran = 0;
+  const made: Harness = {
+    db, root, service, dispatch, clock, session, execs, audits,
+    async drain() {
+      for (;;) {
+        const index = jobs.findIndex((job) => job.dueAt <= clock.now);
+        if (index < 0) return;
+        const [job] = jobs.splice(index, 1);
+        if (++ran > 2_000) throw new Error("The queue did not settle");
+        if (job?.name === FLOW_START_JOB) await engine.start(job.payload);
+        else if (job?.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
+        else if (job?.name === FLOW_STEP_JOB) await engine.step(job.payload);
+      }
+    },
+    async heartbeat() {
+      await engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
+      await made.drain();
+    },
+    async finish(id, status, extra = {}) {
+      const row = dispatch.rows.get(id);
+      if (!row) throw new Error(`No dispatch ${id}`);
+      Object.assign(row, { status, ...extra });
+      await engine.noteDispatch(row);
+      await made.drain();
+    },
+    async answer(index, result) {
+      const pending = execs[index];
+      if (!pending) throw new Error(`No command ${index}`);
+      const before = jobs.length;
+      pending.resolve({ commandId: "c", exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false, code: null, message: "", ...result } as ExecResult);
+      // The answer is recorded off the job; wait for its wake to be queued.
+      for (let tries = 0; tries < 200 && jobs.length === before; tries++) await Bun.sleep(2);
+      await made.drain();
+    },
+    async steps(runId) {
+      const rows = await repos.steps.find({ where: { runId } });
+      return new Map(rows.map((row) => [row.nodeId, row]));
+    },
+    run: (runId) => repos.runs.findOneOrFail({ where: { id: runId } }),
+  };
+  harnesses.push(made);
+  return made;
+}
+
+/** A task with no result file (a prompt and a turn) whose questions an AI answers. */
+function askingTask(): Json {
+  const nodes = [
+    { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } },
+    { id: "task", type: "agent.task", config: { text: "Run the tests and fix what fails", questions: { by: "ai" } } },
+  ];
+  return {
+    schema: WORKFLOW_SCHEMA,
+    name: "Flow",
+    inputs: [],
+    nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, ...nodes.map((node) => ({ position: at, ...node }))],
+    edges: [["start", "pick"], ["pick", "task"]].map(([from, to], index) => ({ id: `e${index}`, from, to, when: "success" })),
+  };
+}
+
+const ASK: MuxAsk = { kind: "permission", tool: "Bash", text: "npm test", questions: [], id: "occ-1" };
+
+/** The judge's exec as the CLI really answers (`fixtures/judge-result.json`, a measured run), with this answer in it. */
+const judgeSays = (answer: Json): Partial<ExecResult> => ({ exitCode: 0, stdout: JSON.stringify({ ...realJudgeResult, structured_output: answer }) });
+
+/** The CLI works on the prompt, then stops its turn at the permission question (hooks: `ask`). */
+async function untilAsked(h: Harness): Promise<string> {
+  const run = await h.service.runManual(ORG, (await h.service.create(ORG, OWNER, askingTask())).id, OWNER, {});
+  await h.drain();
+  const prompt = h.dispatch.submits[0];
+  expect(prompt?.action).toBe("send");
+  await h.finish(prompt?.id ?? "", "done");
+  h.clock.now += 2_000;
+  h.session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+  await h.heartbeat();
+  h.clock.now += 2_000;
+  h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), ask: ASK };
+  await h.heartbeat();
+  // The judge thinks for a few seconds.
+  h.clock.now += 3_000;
+  return run.id;
+}
+
+/**
+ * The agent's side of a keys dispatch, as `agent/internal/agent/ask_id.go` decides it: an
+ * `askId` that is not the open ask's id (or no ask at all) is refused `ASK_CHANGED` and nothing is
+ * pressed; a request without one is pressed as it always was.
+ */
+async function agentPresses(h: Harness, sent: { id: string; request: Json }): Promise<void> {
+  const ask = muxActivitySchema.parse(h.session.activity).ask;
+  const want = typeof sent.request.askId === "string" ? sent.request.askId : "";
+  if (want !== "" && ask?.id !== want) {
+    await h.finish(sent.id, "failed", { code: "ASK_CHANGED", message: "The CLI asks something else now" });
+    return;
+  }
+  await h.finish(sent.id, "done");
+}
+
+describe("[TC-PDFLOW-650] through the engine, a permission asked in the turn is judged, pressed for that ask and the turn goes on", () => {
+  it("runs the judge on the host, presses allow once for that occurrence under the run's lease, records it, and succeeds when the turn ends", async () => {
+    const h = await harness();
+    const runId = await untilAsked(h);
+    // The gate settled the turn on the question: the judge runs on the session's host, its input on stdin only.
+    expect(h.execs).toHaveLength(1);
+    expect(h.execs[0]).toMatchObject({ hostId: HOST, command: "sh" });
+    expect((h.execs[0] as { args?: string[] }).args).toEqual(expect.arrayContaining(["claude", "--tools", "--safe-mode", "--strict-mcp-config"]));
+    expect(h.execs[0]?.args).toContain("--json-schema");
+    expect(h.execs[0]?.stdin).toContain("npm test");
+    expect(h.execs[0]?.args.join(" ")).not.toContain("npm test");
+    expect(h.dispatch.submits.filter((sent) => sent.action === "keys")).toHaveLength(0);
+
+    await h.answer(0, judgeSays({ decision: "allow-once", reason: "The task is to run the tests" }));
+    const keys = h.dispatch.submits.filter((sent) => sent.action === "keys");
+    expect(keys).toHaveLength(1);
+    expect(keys[0]?.request).toMatchObject({ askId: "occ-1", answer: { act: "allow" } });
+    expect(keys[0]?.leaseId).not.toBeNull();
+    await agentPresses(h, keys[0] ?? { id: "", request: {} });
+
+    // Pressed: the CLI goes on with the turn and ends it.
+    h.clock.now += 2_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+    h.clock.now += 2_000;
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    await h.heartbeat();
+
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "idle" });
+    expect(task?.output?.decisions).toEqual([
+      expect.objectContaining({ kind: "permission", answer: "allow once", reason: "The task is to run the tests", by: "ai", costUsd: realJudgeResult.total_cost_usd }),
+    ]);
+    expect(task?.output?.costUsd).toBe(realJudgeResult.total_cost_usd);
+    expect(task?.output).not.toHaveProperty("desk");
+    // One judge, one press: the same question was not judged again after the answer went in.
+    expect(h.execs).toHaveLength(1);
+    expect(h.audits.filter((entry) => entry.action === "workflow.ask.answered")).toHaveLength(1);
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-652] a run cancelled while the judge thinks presses nothing when the judge answers", () => {
+  it("sends no keys once the judge's answer comes back to a cancelled run", async () => {
+    const h = await harness();
+    const runId = await untilAsked(h);
+    expect(h.execs).toHaveLength(1);
+    // There is no way to stop the judge's process on the host: the cancel lets it run and ignores its answer.
+    await h.service.cancelRun(ORG, runId, OWNER);
+    await h.drain();
+    await h.answer(0, judgeSays({ decision: "allow-once", reason: "The task is to run the tests" }));
+    expect(h.dispatch.submits.filter((sent) => sent.action === "keys")).toHaveLength(0);
+    expect((await h.run(runId)).status).toBe("cancelled");
+    const task = (await h.steps(runId)).get("task");
+    expect(task?.status).toBe("cancelled");
+    expect(task?.output?.decisions ?? []).toEqual([]);
+  });
+});
+
+const EDIT_CALC: MuxAsk = { kind: "permission", tool: "Edit", text: "/work/practice/calc.sh", questions: [], id: "occ-calc" };
+const EDIT_TEST: MuxAsk = { kind: "permission", tool: "Edit", text: "/work/practice/test.sh", questions: [], id: "occ-test" };
+const CURL: MuxAsk = { kind: "permission", tool: "Bash", text: "curl -sS -m 10 -i http://127.0.0.1:9/x", questions: [], id: "occ-curl" };
+const second = (h: Harness): number => Math.floor(h.clock.now / 1000);
+
+/** A run of the task, with or without `questions`, up to its prompt sent and the CLI working on it. */
+async function working(h: Harness, questions: boolean): Promise<string> {
+  const flow = askingTask() as { nodes: Array<{ id: string; config: Json }> };
+  if (!questions) for (const node of flow.nodes) if (node.id === "task") node.config = { text: node.config.text };
+  const run = await h.service.runManual(ORG, (await h.service.create(ORG, OWNER, flow)).id, OWNER, {});
+  await h.drain();
+  await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+  h.clock.now += 2_000;
+  h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
+  await h.heartbeat();
+  return run.id;
+}
+
+/**
+ * Case b of the real-CLI proof (Claude Code 2.1.347, agent 0.1.49): the CLI asks for three tools at
+ * once. Edit calc.sh is judged and pressed; it works for a moment and shows Edit test.sh; that is
+ * judged and pressed, and the curl command's dialog is open 0.22 s after the press went in, before
+ * the press was done, with no busy seen between: the agent still says `waiting` since the second
+ * test.sh opened. Times as recorded, from the prompt.
+ */
+async function untilTestPressed(h: Harness): Promise<{ runId: string; press: { id: string; request: Json } }> {
+  const runId = await working(h, true);
+  h.clock.now += 2_000;
+  h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: second(h), ask: EDIT_CALC };
+  await h.heartbeat();
+  h.clock.now += 2_000;
+  await h.answer(0, judgeSays({ decision: "allow-once", reason: "The task adds sub to calc.sh" }));
+  await agentPresses(h, h.dispatch.submits.filter((sent) => sent.action === "keys")[0] ?? { id: "", request: {} });
+  h.clock.now += 300;
+  h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
+  await h.heartbeat();
+  h.clock.now += 250;
+  h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: second(h), ask: EDIT_TEST };
+  await h.heartbeat();
+  expect(h.execs).toHaveLength(2);
+  h.clock.now += 2_300;
+  await h.answer(1, judgeSays({ decision: "allow-once", reason: "The task adds a test to test.sh" }));
+  const press = h.dispatch.submits.filter((sent) => sent.action === "keys")[1];
+  expect(press?.request).toMatchObject({ askId: EDIT_TEST.id, answer: { act: "allow" } });
+  return { runId, press: press ?? { id: "", request: {} } };
+}
+
+describe("[TC-PDFLOW-674] a dialog the CLI opens right after an answer is taken up, though the agent's `since` did not move", () => {
+  it("judges the curl command that opened 0.22 s after the press of the second Edit, by its own id", async () => {
+    const h = await harness();
+    const { runId, press } = await untilTestPressed(h);
+    const waitingSince = muxActivitySchema.parse(h.session.activity).since;
+    // The agent pressed Edit test.sh (its id was open); the next dialog opened before the press was done.
+    h.clock.now += 220;
+    h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: waitingSince, ask: CURL };
+    h.clock.now += 138;
+    await h.finish(press.id, "done");
+    for (let beat = 0; beat < 3; beat++) {
+      h.clock.now += 5_000;
+      await h.heartbeat();
+    }
+    expect(h.execs).toHaveLength(3);
+    expect(h.execs[2]?.stdin).toContain("curl -sS -m 10");
+    const task = (await h.steps(runId)).get("task");
+    expect(task?.status).toBe("waiting");
+    expect((task?.output?.desk as Json | undefined)?.ask).toMatchObject({ id: CURL.id });
+    expect((await h.run(runId)).status).toBe("running");
+  });
+
+  it("without questions, a person who answers both dialogs in the terminal keeps the run going to its end", async () => {
+    const h = await harness();
+    const runId = await working(h, false);
+    h.clock.now += 2_000;
+    const waitingSince = second(h);
+    h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: waitingSince, ask: EDIT_CALC };
+    await h.heartbeat();
+    // A person presses 1 in the pdmux terminal; the next dialog is open 0.22 s later, `since` unmoved.
+    h.clock.now += 3_000;
+    h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: waitingSince, ask: EDIT_TEST, humanAnswerAt: second(h) };
+    h.clock.now += 220;
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("task")?.status).toBe("waiting");
+    h.clock.now += 4_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h), humanAnswerAt: second(h) };
+    await h.heartbeat();
+    h.clock.now += 2_000;
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h), humanAnswerAt: second(h) - 2 };
+    await h.heartbeat();
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "idle" });
+    expect(task?.output?.humanAnswerAt).toEqual(expect.any(String));
+    expect(h.execs).toHaveLength(0);
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});
+
+describe("[TC-PDFLOW-675] a wait the step cannot take up goes to a person after a short while, and the run stays alive", () => {
+  it("hands the still-open dialog to a person 20 s after the press, with the reason, and goes on once the CLI moves", async () => {
+    const h = await harness();
+    const { runId, press } = await untilTestPressed(h);
+    // The agent still holds the occurrence just answered: the step cannot tell what the CLI asks now.
+    h.clock.now += 358;
+    await h.finish(press.id, "done");
+    for (let beat = 0; beat < 3; beat++) {
+      h.clock.now += 5_000;
+      await h.heartbeat();
+    }
+    let task = (await h.steps(runId)).get("task");
+    expect((task?.output?.desk as Json | undefined)?.held ?? null).toBeNull();
+    h.clock.now += 5_000;
+    await h.heartbeat();
+    task = (await h.steps(runId)).get("task");
+    expect(task?.status).toBe("waiting");
+    expect((task?.output?.desk as Json | undefined)?.held).toMatchObject({ id: EDIT_TEST.id, why: "unseen" });
+    const decisions = (task?.output?.desk as { decisions?: Json[] } | undefined)?.decisions ?? [];
+    expect(decisions.at(-1)).toMatchObject({ by: "person", reason: expect.stringContaining("a person answers it") });
+    // Handed over once: no judge, no key, and the run is alive.
+    h.clock.now += 60_000;
+    await h.heartbeat();
+    task = (await h.steps(runId)).get("task");
+    expect((task?.output?.desk as { decisions?: Json[] } | undefined)?.decisions).toHaveLength(decisions.length);
+    expect(h.execs).toHaveLength(2);
+    expect(h.dispatch.submits.filter((sent) => sent.action === "keys")).toHaveLength(2);
+    expect(task?.status).toBe("waiting");
+    expect((await h.run(runId)).status).toBe("running");
+    // The person answers in the terminal; the CLI works and ends its turn.
+    h.clock.now += 2_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h), humanAnswerAt: second(h) };
+    await h.heartbeat();
+    h.clock.now += 2_000;
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h), humanAnswerAt: second(h) - 2 };
+    await h.heartbeat();
+    task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "idle" });
+    expect(task?.output).toMatchObject({ held: "unseen" });
+    expect(task?.output).not.toHaveProperty("askUnseen");
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+});

@@ -146,6 +146,7 @@ import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } fro
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
+import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
 export const FLOW_START_JOB = "pdmux.flow.start";
@@ -696,6 +697,13 @@ function agentTooOld(view: Pick<HostView, "agentVersion">, action: string, reque
 
 function tail(text: string): string {
   return text.length > OUTPUT_TAIL ? text.slice(-OUTPUT_TAIL) : text;
+}
+
+/** The later of two requests a turn answers to. */
+function laterSend(a: { sentAt: number; doneAt: number } | null, b: { sentAt: number; doneAt: number } | null): { sentAt: number; doneAt: number } | null {
+  if (!a) return b;
+  if (!b) return a;
+  return b.sentAt > a.sentAt ? b : a;
 }
 
 function tierAtLeast(tier: McpTier | null, needed: McpTier): boolean {
@@ -2289,11 +2297,11 @@ export class WorkflowEngine {
       case "agent.prompt":
         return this.prompt(run, definition, node, step);
       case "agent.wait":
-        return this.waitAgent(run, definition, node, step);
+        return this.withQuestions(run, definition, node, step, WAIT_TIMEOUT_MS, (gate, current) => this.waitAgent(run, definition, node, current, gate));
       case "agent.answer":
         return this.answer(run, definition, node, step);
       case TASK_TYPE:
-        return this.task(run, definition, node, step);
+        return this.withQuestions(run, definition, node, step, TASK_TIMEOUT_MS, (gate, current) => this.task(run, definition, node, current, gate));
       case "session.screen":
         return this.sendToSession(run, definition, node, step, "screen", {});
       case "session.check":
@@ -2713,11 +2721,13 @@ export class WorkflowEngine {
     return audits.length > 0 ? { output, audits: { audits } } : { output };
   }
 
-  private async waitAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+  private async waitAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, gate?: AskGate): Promise<StepResult> {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     return this.awaitTurn(run, definition, node, step, session, {
-      last: () => this.lastSend(run, definition, session),
+      // An answer the step pressed itself (`questions`) is the request the turn now answers to.
+      last: async () => laterSend(await this.lastSend(run, definition, session), gate?.since ?? null),
+      gate,
       sawWork: step.output?.sawWork === true,
       deadline: this.deadline(step, node, WAIT_TIMEOUT_MS),
     });
@@ -2735,7 +2745,7 @@ export class WorkflowEngine {
     node: WorkflowNode,
     step: WorkflowStep,
     session: HeldSession,
-    turn: { last: () => Promise<{ sentAt: number; doneAt: number } | null>; sawWork: boolean; deadline: Date },
+    turn: { last: () => Promise<{ sentAt: number; doneAt: number } | null>; sawWork: boolean; deadline: Date; gate?: AskGate | undefined },
   ): Promise<StepResult> {
     const deadline = turn.deadline;
     // Read before the view: a beat stored in between pairs this time with an older view.
@@ -2761,9 +2771,15 @@ export class WorkflowEngine {
     // A view from before the CLI started may still say `shell`; only `busy` is work.
     const sawWork = turn.sawWork || (afterSend && activity?.state === "busy");
     const sinceSent = (): boolean => activity?.since !== undefined && sentAt !== null && activity.since >= Math.floor(sentAt / 1000);
+    // ⚠ A NEW QUESTION DOES NOT MOVE `since`. The agent's `since` is when the state began, and a CLI
+    // that opens its next dialog right after an answer stays `waiting` (measured: the next one open
+    // 0.22 s after the press, no busy seen between): by `since` it is older than the press. It is new
+    // by its id: the press named the open occurrence, and a press is refused once another is open.
+    const desk = turn.gate?.since;
+    const another = (): boolean => desk?.askId !== undefined && last?.sentAt === desk.sentAt && activity?.ask?.id !== undefined && activity.ask.id !== desk.askId;
     const fresh = (): boolean => {
       if (!activity || !afterSend) return false;
-      if (sentAt === null || sawWork) return true;
+      if (sentAt === null || sawWork || another()) return true;
       if (activity.since !== undefined) return sinceSent();
       return this.now() - sentAt > 5_000;
     };
@@ -2779,7 +2795,8 @@ export class WorkflowEngine {
       // A person's answer through pdmux's own request (`personAnsweredSince`) counts as one typed in a terminal.
       const served = (await this.deps.dispatch.personAnsweredSince?.(run.organizationId, session.hostId, { backend: session.backend, sessionKey: session.sessionKey }, reference)) ?? null;
       const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, served) };
-      const settled = activity.state === "idle" || (activity.state === "waiting" && branchLeaves(definition, node, "waiting"));
+      // With `questions`, a question the step answers itself settles the turn too (`ask-desk.ts`).
+      const settled = activity.state === "idle" || (activity.state === "waiting" && (turn.gate?.settle(activity) === "desk" || branchLeaves(definition, node, "waiting")));
       if (settled) {
         const result = this.waitSettled(definition, node, seen, output, sentAt);
         // ⚠ TAKING `intervened` IS THE RUN SAYING IT SAW THE TYPING. The same typing stopped
@@ -2794,6 +2811,13 @@ export class WorkflowEngine {
     }
     // Back at a prompt since the request went in: the CLI exited and will not settle.
     if (afterSend && activity?.state === "shell" && (sawWork || sinceSent())) return fail("AGENT_EXITED", "The CLI exited back to the shell");
+    // ⚠ A WAIT THE STEP CANNOT TAKE UP IS A PERSON'S, NOT A WAIT TO THE TIME LIMIT. With `questions`,
+    // a reading made `ASK_UNSEEN_MS` after the last request that still shows a wait from before it,
+    // not handed over yet, goes to the desk marked, and the desk hands it to a person (`ask-desk.ts`).
+    const unseen = turn.gate !== undefined && last !== null && receivedAt !== null && receivedAt - last.doneAt >= ASK_UNSEEN_MS;
+    if (unseen && activity?.state === "waiting" && turn.gate?.settle(activity) === "desk") {
+      return done("succeeded", { branch: "waiting", output: { ...waitOutput(activity), [ASK_UNSEEN_MARK]: true } });
+    }
     if (deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", `The session did not settle in time (last ${activity?.state ?? "unknown"})`);
     return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, ...(sawWork ? { output: { sawWork: true } } : {}) };
   }
@@ -2856,7 +2880,7 @@ export class WorkflowEngine {
    * ⚠ THE FILE'S CONTENT NEVER LEAVES THE OUTPUT. No audit row, notice, log line or failure
    * message carries any of it: a failure names what was wrong with the file, never what is in it.
    */
-  private async task(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+  private async task(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, gate?: AskGate): Promise<StepResult> {
     // A stored version is read without the pattern guard (`parseWorkflow` `stored`): a pattern the guard refuses now fails here, before the CLI is asked for anything.
     for (const outcome of taskOutcomes(node.config)) {
       const problem = taskPatternIssue(outcome.pattern);
@@ -2911,8 +2935,8 @@ export class WorkflowEngine {
         promptId: state.phase === "prompt" ? step.dispatchId : state.promptId,
       };
     }
-    const own = state.sentAt !== null ? { sentAt: Date.parse(state.sentAt), doneAt: state.doneAt ?? Date.parse(state.sentAt) } : null;
-    const ended = await this.awaitTurn(run, definition, node, step, session, { last: async () => own, sawWork: state.sawWork, deadline });
+    const own = laterSend(state.sentAt !== null ? { sentAt: Date.parse(state.sentAt), doneAt: state.doneAt ?? Date.parse(state.sentAt) } : null, gate?.since ?? null);
+    const ended = await this.awaitTurn(run, definition, node, step, session, { last: async () => own, sawWork: state.sawWork, deadline, gate });
     if (ended.kind === "wait") {
       state = { ...state, sawWork: state.sawWork || ended.output?.sawWork === true };
       return waiting(ended);
@@ -3096,7 +3120,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: { stdin?: string; judge?: readonly string[]; line?: boolean } = {},
+    extra: { stdin?: string; judge?: readonly string[]; line?: boolean; read?: (result: ExecResult) => unknown } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const slot = await this.deps.slots.claimOne(
@@ -3112,7 +3136,7 @@ export class WorkflowEngine {
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
     void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}) })
-      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line))
+      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
         return this.finishExec(run, step.id, commandId, hostId, command, args.length, {
@@ -3120,7 +3144,7 @@ export class WorkflowEngine {
           message: error instanceof Error ? error.message : String(error),
           // Thrown before the frame left (offline, too old, disabled): the host saw nothing.
           sent: false,
-        }, extra.judge, extra.line);
+        }, extra.judge, extra.line, extra.read);
       })
       .catch((error: unknown) => this.logger.warn(`Record command result failed step=${step.id}: ${String(error)}`));
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
@@ -3128,7 +3152,7 @@ export class WorkflowEngine {
     return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt: this.date(timeoutMs + EXEC_GRACE_MS) };
   }
 
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false): Promise<void> {
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false, read?: (result: ExecResult) => unknown): Promise<void> {
     const summary = {
       sent: result.sent,
       exitCode: result.exitCode,
@@ -3142,7 +3166,13 @@ export class WorkflowEngine {
       // ⚠ THE FIRST LINE IS READ FROM THE WHOLE OUTPUT: the stored `stdout` is its tail, which may not hold it.
       ...(line ? { firstLine: execFirstLine(result.stdout) } : {}),
     };
-    await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}) }, updatedAt: this.date() });
+    if (read) {
+      // ⚠ A JUDGE INSIDE A TASK OR A WAIT (`questions`) KEEPS THE STEP'S OWN STATE: its answer is added beside it, never in its place.
+      const current = await this.repos.steps.findOne({ where: { id: stepId } });
+      await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { ...(current?.output ?? {}), deskResult: { commandId, verdict: read(result) } }, updatedAt: this.date() });
+    } else {
+      await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}) }, updatedAt: this.date() });
+    }
     const released = await this.deps.slots.release(stepId);
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
     // passed on a command line would land.
@@ -3359,6 +3389,57 @@ export class WorkflowEngine {
     if (outcome.branch === "pass" || branchLeaves(definition, node, outcome.branch)) return done("succeeded", { branch: outcome.branch, output: outcome.output });
     const failure = checkFailure(outcome.branch, outcome.output);
     return fail(failure.code, failure.message, "never", outcome.output);
+  }
+
+  /** An `agent.task` or `agent.wait` with `questions`: the judge answers what the CLI asks (`ask-desk.ts`). */
+  private async withQuestions(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, fallbackMs: number, inner: (gate: AskGate | undefined, step: WorkflowStep) => Promise<StepResult>): Promise<StepResult> {
+    if (!isRecord(node.config.questions)) return inner(undefined, step);
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    return (await withQuestions(this.askPort(), { run, definition, node, step, session, deadline: this.deadline(step, node, fallbackMs) }, inner)) as StepResult;
+  }
+
+  private askPort(): DeskPort<WorkflowRun, WorkflowStep, HeldSession> {
+    return {
+      now: () => this.now(),
+      agentCanMatch: async (run, hostId) => agentAtLeast((await this.deps.hosts.getView(run.organizationId, hostId)).agentVersion, "askMatch"),
+      save: async (step, output) => {
+        const moved = await this.repos.steps.update({ id: step.id, status: "running" }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));
+        return Boolean(moved.affected);
+      },
+      purpose: async (run, definition, node, session) => {
+        // A task's own prompt; for a wait, the latest prompt or task this run sent to the same session.
+        let source: WorkflowNode | undefined = node.type === TASK_TYPE ? node : undefined;
+        if (!source) {
+          const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.prompt", TASK_TYPE]) }, order: { finishedAt: "DESC" }, take: 20 });
+          const sent = steps.find((candidate) => candidate.hostId === session.hostId && (typeof candidate.output?.sessionKey !== "string" || candidate.output.sessionKey === session.sessionKey));
+          source = definition.nodes.find((candidate) => candidate.id === sent?.nodeId);
+        }
+        if (!source || typeof source.config.text !== "string") return "";
+        const extra = taskFormat(source.config) ? taskTemplateValues(taskResultPath(source.config, { runId: run.id, nodeId: source.id, pass: 1, attempt: 1 })) : {};
+        const rendered = await this.render(run, source.config.text, "error", extra);
+        return rendered.ok ? rendered.value : "";
+      },
+      rules: async (run, text, encode) => {
+        // Each value filled into the author's rules is fenced as data; the author's own words are not.
+        const rendered = renderTemplate(text, await this.context(run), { missing: "error", encode });
+        return rendered.ok ? { ok: true, text: rendered.value } : { ok: false, missing: rendered.path };
+      },
+      launchJudge: (run, step, hostId, command, args, stdin, timeoutMs, read) => this.launchExec(run, step, hostId, command, args, undefined, timeoutMs, { stdin, read }),
+      send: (run, step, session, action, request) => this.send(run, step, session, action, request as DispatchRequest),
+      awaitDispatch: (run, step, session, action) => this.awaitDispatch(run, step, session, action),
+      // ⚠ WHAT WAS ALLOWED, NOT THE WHOLE TEXT: the tool and the program's name (`allowedSubject`).
+      allowed: (run, step, hostId, entry) => this.deps.audit({
+        action: "workflow.ask.answered",
+        actorId: run.ownerId,
+        actorName: run.ownerName,
+        targetType: "host",
+        targetId: hostId,
+        metadata: { runId: run.id, workflowId: run.workflowId, stepId: step.id, decision: entry.decision, subject: entry.subject, by: "ai" },
+      }),
+      resultFile: (run, node, step) => (node.type === TASK_TYPE && taskFormat(node.config) ? taskTemplateValues(taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt })).task.resultPath : null),
+      hasBranch: (definition, node, branch) => branchLeaves(definition, node, branch),
+    };
   }
 
   /**

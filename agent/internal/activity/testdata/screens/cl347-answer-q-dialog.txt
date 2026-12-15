@@ -1,0 +1,45 @@
+
+ ▐▛███▛█   Claude Code v2.1.347
+▝▜██████▀  Haiku 5.5 · Claude Ultra
+ ▝▝   ▝▝   ~/practice
+
+▎ Using Haiku 5.5 (from .claude/settings.json) · /model
+  1 more notice hidden (ctrl+o to expand)
+
+❯ Use your AskUserQuestion tool to ask me one question: which name to use for a new function, sum_all or total. After my answer reply with
+  the chosen name only.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Func name
+
+  Which name should the new function use: sum_all or total?
+  ❯ 1. sum_all
+       Name the function sum_all.
+    2. total
+       Name the function total.
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

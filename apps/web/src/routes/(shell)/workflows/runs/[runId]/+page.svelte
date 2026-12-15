@@ -75,6 +75,7 @@
   import { judgeCostText } from "#lib/workflows/outcome-period.js";
   import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
+  import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
@@ -147,6 +148,11 @@
   }
   let deleteOpen = $state(false);
   let continueOpen = $state(false);
+  /** Why the continue was refused, said in its dialog above the buttons; gone when the dialog closes. */
+  let continueFailure = $state<ContinueFailure | null>(null);
+  $effect(() => {
+    if (!continueOpen) continueFailure = null;
+  });
   let skipOpen = $state(false);
   let retryOpen = $state(false);
   let stopCleanupOpen = $state(false);
@@ -347,13 +353,15 @@
     const nodeId = focusNode;
     const plan = focusContinueOk;
     if (!nodeId || !plan) return false;
+    continueFailure = null;
     try {
       const next = await workflowsApi.continueRun(run.id, nodeId, plan.confirm);
       toast.success(copy.runView.continueDone);
       await goto(`/workflows/runs/${encodeURIComponent(next.id)}`);
       return true;
     } catch (cause) {
-      toast.error(workflowError(cause, copy));
+      // In the dialog, above its buttons: a toast lands on the confirm button of a tablet's sheet.
+      continueFailure = continueFailureWords(cause, copy);
       await reload();
       return false;
     }
@@ -664,8 +672,15 @@
   tone="default"
   testId="workflow-step-continue-confirm"
   details={continueWords ? continueDetails : undefined}
+  failure={continueFailure ? continueFailureLine : undefined}
   onConfirm={continueRun}
 />
+
+{#snippet continueFailureLine()}
+  {#if continueFailure}
+    <p>{continueFailure.text}{#if continueFailure.runId}{" "}<a class="font-medium underline underline-offset-4" href={`/workflows/runs/${encodeURIComponent(continueFailure.runId)}`} onclick={() => (continueOpen = false)} data-testid="workflow-step-continue-held-run">{copy.runView.continueHeldRun}</a>{/if}</p>
+  {/if}
+{/snippet}
 
 {#snippet continueDetails()}
   {#if continueWords}

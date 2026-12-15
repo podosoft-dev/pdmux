@@ -25,7 +25,7 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { failureWords, stepSaid } from "../error-words";
-  import { stepActionText, taskActions } from "../task-view";
+  import { decisionHeldText, stepActionText, taskActions, taskDecisions } from "../task-view";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -116,6 +116,8 @@
         {@const node = nodes.get(step.nodeId)}
         {@const elapsed = stepElapsedMs(step, now)}
         {@const inner = taskActions(step.nodeType, step.output)}
+        {@const decided = taskDecisions(step.nodeType, step.output)}
+        {@const decidedHeld = decisionHeldText(step.output, copy)}
         {@const heldView = wouldSendOf(step.output)}
         {@const heldBack = heldView !== null}
         {@const granted = grantedOf(step.output)}
@@ -153,6 +155,22 @@
                   <span class="min-w-0 break-words">{stepActionText(action, node, copy, i18n.locale)}</span>
                 </li>
               {/each}
+            </ol>
+          {/if}
+          {#if decided.length > 0 || decidedHeld}
+            <!-- What the CLI asked and who answered: the question on one line (the whole text on hover), the answer, then why. -->
+            <ol class="text-muted-foreground ms-[4.5rem] grid min-w-0 gap-1 border-s ps-2 text-2xs" data-testid="workflow-timeline-decisions" aria-label={copy.runView.task.decisions}>
+              {#each decided as decision, index (index)}
+                <li class="grid min-w-0 gap-0.5" data-testid="workflow-timeline-decision" data-by={decision.by}>
+                  <span class="flex min-w-0 gap-2">
+                    <span class="text-foreground shrink-0 font-medium" data-testid="workflow-timeline-decision-by">{copy.runView.task.by[decision.by]}</span>
+                    <span class="min-w-0 truncate" title={decision.question} data-testid="workflow-timeline-decision-question">{decision.question}</span>
+                  </span>
+                  {#if decision.answer}<span class="text-foreground min-w-0 break-words" data-testid="workflow-timeline-decision-answer">{decision.answer}</span>{/if}
+                  {#if decision.reason}<span class="min-w-0 break-words" data-testid="workflow-timeline-decision-reason">{decision.reason}</span>{/if}
+                </li>
+              {/each}
+              {#if decidedHeld}<li class="min-w-0 break-words" data-testid="workflow-timeline-decision-held">{decidedHeld}</li>{/if}
             </ol>
           {/if}
           {#if granted}

@@ -58,6 +58,21 @@ func askOf(event string, raw map[string]json.RawMessage) (*protocol.MuxAsk, stri
 	if event != "PreToolUse" && event != "PermissionRequest" {
 		return nil, ""
 	}
+	ask, askID := askOfTool(event, tool, id, raw, input)
+	if ask != nil {
+		// The CLI's permission mode, its own word: a permission asked in `auto`
+		// mode is one its classifier would not decide.
+		if mode, _ := cut(bounded(stringOf(raw["permission_mode"]), askModeMax), askModeMax); mode != "" {
+			ask.Mode = &mode
+		}
+	}
+	return ask, askID
+}
+
+// askModeMax bounds the permission mode an ask carries (protocol: 32).
+const askModeMax = 32
+
+func askOfTool(event, tool, id string, raw, input map[string]json.RawMessage) (*protocol.MuxAsk, string) {
 	switch {
 	case tool == "AskUserQuestion":
 		return questionAsk(input), id

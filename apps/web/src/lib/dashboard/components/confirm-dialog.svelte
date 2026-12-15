@@ -19,6 +19,10 @@
    * destructive, so that is the default; a confirmation that only asks first — adding a
    * session to the dashboard changes a layout every screen of the account shows — is
    * `"default"`, because a red button there reads as a warning the action does not carry.
+   *
+   * `failure` is why the action was refused, said above the buttons while the dialog stays open.
+   * A toast there sits over the confirm button on a tablet's sheet: the person who pressed it
+   * would read the answer on top of the thing they pressed.
    */
   import type { Snippet } from "svelte";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -35,6 +39,7 @@
     tone = "destructive",
     testId = "confirm-dialog",
     details,
+    failure,
     onConfirm,
   }: {
     open?: boolean;
@@ -48,6 +53,8 @@
     testId?: string;
     /** What is about to go, when it is more than the title can name. */
     details?: Snippet;
+    /** Why the last confirm was refused; the caller clears it when the dialog closes. */
+    failure?: Snippet;
     onConfirm: () => void | boolean | Promise<void | boolean>;
   } = $props();
 
@@ -82,6 +89,9 @@
   {/if}
   {#if label}
     <Input bind:value={typed} placeholder={label} data-testid={`${testId}-input`} aria-label={label} />
+  {/if}
+  {#if failure}
+    <div class="text-status-danger min-w-0 text-sm break-keep wrap-anywhere" role="alert" data-testid={`${testId}-failure`}>{@render failure()}</div>
   {/if}
   <ConfirmActions
     label={confirmLabel ?? i18n.t.dash.form.confirm}

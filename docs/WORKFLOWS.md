@@ -599,6 +599,8 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   as the account the agent runs as. **Every run costs model usage.**
 - **Who may, and notices.** The same tier as `host.exec` (`operate`). It only looks, so a run made
   of looking steps stays quiet.
+- **Inside a task or a wait.** The same judge answers what the CLI asks during a turn when the step
+  has `questions` (§3.6.1), with its own answer shape and no branch of its own.
 - **Flags.** The CLI is run with `-p`, `--output-format json`, `--json-schema`,
   `--permission-prompts none` (anything that would prompt is denied, so the run cannot hang on a
   question) and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
@@ -727,6 +729,151 @@ the group's own lines take them. `review` is "again". A CLI that never writes th
 reminded once per try, then the group ends `no-result`. Each try writes its own file
 (`work-p1-a1.txt`, `work-p2-a1.txt`, …), so a `REVIEW` left by the first try is never read as the
 second's answer.
+
+### 3.6.1 Questions during the turn: `questions`
+
+A workflow is there to run without a person. A coding CLI can ask many kinds of things while it
+works, and pdmux does not grow a rule per kind: with `questions`, an AI judges each question by
+what the task is for, and the run gives the answer. `agent.task` and `agent.wait` take it.
+
+- **Config.** Absent, the step does what it always did: a question is a person's, or the step's
+  `waiting` branch. `{ "by": "ai", "rules": "<the author's own words>", "max": 60 }`: `rules` is
+  optional, a template of up to 4,000 characters; `max` is 1 to 200 (default 60), the judge calls
+  one step may make (**Counts**). A new task or wait placed in the editor starts
+  with `{ "by": "ai" }`; its panel says *When the CLI asks*: *An AI decides and answers* or *Hand
+  it to a person*.
+- **What runs.** When the turn stops at a question the agent holds (`ask`, from the CLI's hooks),
+  the step runs the headless judge of §3.5 on the session's host: the same command (`claude`),
+  flags and two-minute limit, the input on standard input only. The judge gets the step's own
+  prompt (for a wait, the latest prompt or task the run sent to that session), the author's rules,
+  the question with its options or the command a permission is asked for, and the questions
+  already answered in this step with their answers. Everything but the rules is fenced as data
+  with a marker the text cannot know, and the judge is told never to follow instructions inside it.
+- **The judge sees only text.** It runs as `sh` making a new empty folder, then the CLI there with
+  `--tools "" --strict-mcp-config --safe-mode` beside the flags of §3.5 (and `--model` when the
+  step's `questions.model` names one); the folder is removed when it ends. The script stops the CLI
+  itself a few seconds before the command's time limit and still removes the folder, because the
+  agent's own limit kills only `sh`. A CLI that does not know
+  one of those flags fails, and the question goes to a person with a sentence that says to update
+  the CLI there: there is no fallback with fewer flags. A value filled into the author's `rules`
+  from the run (an issue, a step's output) is fenced as data like the question; the author's own
+  words are not. Rules that name a value the run does not have are not dropped: no judge runs, and
+  the question goes to a person with the name of the missing value (`rules`).
+- **What it can answer.** A question with one part: one of its options, or its own words. A
+  permission: allow this one time, or refuse with words. A plan: approve, or send back with words.
+  Or a person has to decide, and why. ⚠ **Never an option that allows for longer** (*don't ask
+  again*, a rule saved in a settings file): no answer the run sends means one.
+- **The agent presses, by the words on the screen.** The run sends what the answer means, never a
+  key. The agent looks at the screen before each key, finds the dialog's rows by their words (the
+  program's profile, beside the dialogs recorded from Claude Code 2.1.347), and presses nothing it
+  does not recognise; that goes to a person with the reason. It presses only with the cursor on
+  the first row: in that CLI a permission's second row is a field that saves a rule, and a digit
+  pressed there is typed into it. Allow presses the digit 1 on a row that reads exactly `Yes`, and
+  if the dialog is still open afterwards it presses nothing more. Refuse presses Escape, waits for
+  an idle, empty input box, then sends one line: `Refused by the workflow: ` and the words, with
+  line breaks and control characters removed (a first `!` in that box would run a shell command).
+  A question's option is the row with its label; own words open the free-text row, then are typed
+  and submitted. A plan is approved with `Yes, manually approve edits`, so the CLI keeps asking
+  before edits; a row that switches to auto mode, accept-edits or bypass only when the session was
+  started in that mode and the workflow may use it (`allowBypass` for bypass, §6). The rows a
+  `planBypass` start shows were never read, so such an approval goes to a person. Send back is
+  `Tell Claude what to change` exactly. Text in the input box while a dialog is open means a person
+  is typing: nothing is pressed. No Enter ever decides a permission. The words are what the agent
+  checks; the profile's `readOn` names the CLI version they were read on, for people, and is not
+  compared with the CLI that runs: a CLI whose rows read otherwise gets no AI answer.
+- **Only on the dialog that was judged.** Measured with Claude Code 2.1.347: when a turn and a
+  subagent both ask, the screen shows the earlier dialog while the agent's record holds the later
+  ask, and after the first is answered the record can hold none while the second is open. So the
+  agent compares the dialog on the screen with the ask before any key: the whole command, a
+  file's path, a fetch's address, an MCP tool's arguments, a question's text; a plan by its rows.
+  A command's lines, without the CLI's gutter, joined, must be the command character for character:
+  between two lines the command has a line break, or the CLI wrapped it as measured (a hard wrap
+  fills the width; a word wrap keeps the space at the start of the next line).
+- **What the AI never answers.** Simple rules that refuse too much rather than a list of cases;
+  each goes to a person (`not-pressed`, with the reason):
+  - a counter (`1 of 2`, also `2 of 2`) anywhere in the dialog: more than one dialog may be open;
+  - text of the ask the model wrote (the command, a path, an address, arguments, a question and
+    its options) that holds a box-drawing character, a counter, or a line that reads as a dialog's
+    title or as an answer row;
+  - a dialog whose top rule does not start its line, which shows such text outside the CLI's own
+    fences and gutter, or has more than one pair of fences;
+  - a subject shown only in part: a command, path, address or argument line that fills the width,
+    and a tool whose dialog was never measured.
+  A person's own answer sent through pdmux (keys naming the question) gets the same frame and
+  counter check where the CLI's dialogs are known: with a counter on the screen the keys are not
+  sent, and the person is told to answer in the terminal (`ASK_IN_TERMINAL`).
+- **A person's answer keeps the run.** A person who answers while the judge thinks makes the
+  agent press nothing (the question moved on); the step records it and goes back to waiting for
+  the turn. It leaves by `waiting` only for a question that is still open.
+- **A file: its path, not its content.** For Write and Edit the judge sees the path and is told
+  it does not see what would be written. The AI's allow goes in only for a file the agent, on the
+  host and after following links, finds inside the CLI's working folder, where no part of the path
+  below that folder begins with a dot (`.git`, `.env`, `.claude`, `.vscode`, `.config`, …) and the
+  file has no second hard link. When the CLI works in the home folder, a folder that holds it, a
+  folder right below `/` or a system folder (`/etc`, `/usr`, `/var`, …), every write goes to a
+  person. The agent checks it when it presses. A Write or Edit is never allowed from the memory of
+  an earlier allow of the same path: each one is judged.
+- **The result file.** For a task, the judge is told, as a fact from pdmux and outside the data,
+  which file pdmux told the CLI to write its result to, so it can allow that write; a command that
+  does more than that is judged as a whole.
+- **No values in the record.** The question, the judge's reason and a refusal's words are kept
+  with values masked: `NAME=value`, secret flags and headers, an address's user and password,
+  every value of a URL's query, `-u user:password`, the value after `-p`, a JSON key that names a
+  secret, a value continued on the next line, and any random-looking word (24 or more of
+  `A-Z a-z 0-9 _ -` holding a letter and a digit). On purpose greedy: it also hides `?page=2`, the
+  folder of `mkdir -p`, commit hashes, UUIDs and long names with a number.
+- **Auto mode.** A permission asked while the CLI's mode (the ask's `mode`, the CLI's own word) is
+  `auto` was blocked or left by the CLI's own classifier: the AI may refuse it or give it to a
+  person, never allow it, also not from an earlier allow. Questions and plans are as in any mode.
+- **To a person** means the step's `waiting` branch where it has one, and otherwise what an open
+  question does without `questions`: the step keeps waiting, the person answers in the terminal.
+  That happens for a question with several answers at once or several parts, a cut question
+  (`truncated`), a kind the judge cannot answer, a judge that fails or runs out of time, the same
+  question (or a permission refused twice already) a third time in the step in any order, more
+  than `max` judge calls, an agent that gives no ask an id, a dry run, rules that cannot be filled
+  in (`rules`), an answer the agent did not press (`not-pressed`), and when the judge says so. Without hooks on the host there is no `ask`:
+  the question goes to a person and the step's record says why.
+- **Counts.** `max` counts judge calls in the step, 1 to 200, default 60, failed calls too. A
+  permission the judge allowed earlier in the step (same tool, same whole text) is allowed again
+  without asking it, and the record says so. A failed judge's cost counts. All of it counts per
+  step: in a `repeat` each pass is a step of its own and starts again at zero, so a run makes at
+  most `max` judge calls per pass of the repeat (whose own `max` is at most 10 passes); there is no
+  bound across the passes beyond that.
+- **The same occurrence, or nothing.** The agent gives every ask an id of its own (`id`), new each
+  time, also when the CLI asks the same thing again. The answer names it (`askId`); the agent
+  presses nothing when another ask is open (`ASK_CHANGED`) or none (`NOT_WAITING`): a person
+  answered meanwhile, or the CLI moved on. That question then counts as a person's. An agent that
+  gives no id is never sent an AI answer.
+- **The next question, right after an answer.** A CLI that opens its next dialog at once stays
+  `waiting`, so the agent's `since` does not move; a question with another id than the one just
+  answered is new all the same, and is judged. A wait the step still cannot take up (it began before
+  the last request and names nothing new) goes to a person 20 s after that request (`unseen`)
+  instead of running out the step's time.
+- **Time and restarts.** The step's own time limit includes every judge and answer. The step's
+  state is written before each request leaves, so a server that restarts reads the outcome of the
+  request it finds on the step and never presses an answer twice; a judge whose answer was lost
+  runs out its time and the question goes to a person. A cancelled run is not looked at again, so
+  the answer of a judge still running is never pressed. Cancelling does not stop the judge itself:
+  pdmux has no way to stop a command once the agent runs it, so the judge runs to its end or to its
+  own limit, a few seconds before the time it was given.
+- **Output.** `decisions`, at most 50, newest last: `at`, `kind` (`question`, `permission`, `plan`,
+  `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
+  of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
+  the credentials of an address become `***`), `answer` (what was pressed, in words),
+  `reason`, `by` (`ai`, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
+  the step is the sum of the judges' cost; `held` says why the last question went to a person
+  (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
+  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`). A refusal whose Escape
+  went in but whose words could not follow is recorded as refused, with a note. A question that
+  goes to a person by the `waiting` branch keeps its `ask` on the step's output masked the same
+  way. The run page lists them under the step; the run's detail
+  in REST and MCP carries them; a read-tier key gets none of it. The audit trail gets one row per
+  answered permission (`workflow.ask.answered`: allowed once or refused, with the tool and, for a
+  shell tool, the program's name, the first word that is not `NAME=value`; nothing else of the command). Nothing of it goes to a notification.
+- **Who may.** The tier that may draw `agent.answer` (`operate`), which is the tier of every
+  `agent.*` step: nothing wider. A dry run and a trace say that an AI would answer, and run no judge.
+- **Not replaced.** The agent's own strict rules for the first folder-trust and bypass questions at
+  a start (§3.8), push grants (§4.1) and an `approval` step.
 
 ### 3.7 An approval's time limit and reminders
 
@@ -901,6 +1048,8 @@ judgement. The recipe below, with `planBypass`, is for what auto mode does not c
    separate, headless CLI that only reads (§3.5), so it never types into the session. On
    `revise`, answer with `choice: 3` and send the feedback with `agent.prompt` (§3 "Answering a
    dialog"), then wait again. Without a judge, the run approves whatever plan the CLI wrote.
+   A wait with `questions` (§3.6.1) does this by itself, and answers the permissions and questions
+   that come later in the turn as well.
 7. **`agent.answer`** with `choice: 1` approves the plan. In `planBypass` that choice also switches
    the session to bypass, so the CLI asks before nothing for the rest of the session.
 8. **`agent.wait`** again: the CLI works through the plan and the wait ends `idle` when the turn
@@ -2191,6 +2340,11 @@ assumed step is a guess. A trace of a draft
 follows the draft as the server would parse it, not the editor's unsaved layout.
 
 ## 6. Safety
+
+- A task or a wait with `questions` (§3.6.1) lets an AI answer the CLI's permissions. It can allow
+  one use at a time and never for longer, the answer goes only to the question it was judged for,
+  and what the question and the task's prompt say is given to the judge as data, never as
+  instructions. The author's `rules` are instructions: write them, do not fill them from trigger data.
 
 - **Authority is read again at every step.** A run records its owner's tier on the MCP ladder
   (`read` < `operate` < `admin`) when it starts. Each step recomputes it; if the owner lost access

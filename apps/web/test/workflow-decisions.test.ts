@@ -1,0 +1,59 @@
+import { describe, expect, it, vi } from "vitest";
+import { render } from "svelte/server";
+import english from "../src/lib/i18n/catalogs/app/en.json";
+import korean from "../src/lib/i18n/catalogs/app/ko.json";
+import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
+import { decisionHeldText, shownOutputKey, taskDecisions } from "../src/lib/workflows/task-view";
+import type { WorkflowStepView } from "../src/lib/workflows/types";
+
+vi.mock("$app/state", () => ({ page: { data: { locale: "en", messages: english } } }));
+
+const LONG = `Which database should the migration use? ${"x".repeat(250)} 😀`;
+const DECISIONS = [
+  { at: "2026-12-14T01:01:00.000Z", kind: "question", question: LONG, answer: "2. Use Postgres", reason: "The task names Postgres.", by: "ai", costUsd: 0.01, durationMs: 900 },
+  { at: "2026-12-14T01:02:00.000Z", kind: "permission", question: "Delete the build folder?", answer: "", reason: "A deletion needs a person.", by: "person", costUsd: null, durationMs: null },
+];
+
+function step(nodeType: string, output: Record<string, unknown> | null): WorkflowStepView {
+  return {
+    id: "s1", nodeId: "task", nodeType, status: "succeeded", attempt: 1, branch: "done", code: null, message: null, output,
+    hostId: null, waitingFor: null, deadlineAt: null, decision: null, started: true, createdAt: "2026-12-14T01:00:00.000Z",
+    startedAt: "2026-12-14T01:00:00.000Z", finishedAt: "2026-12-14T01:05:00.000Z",
+  };
+}
+const draw = (nodeType: string, output: Record<string, unknown> | null) => render(RunTimeline, { props: { steps: [step(nodeType, output)], definition: null, selected: null, now: Date.parse("2026-12-14T01:10:00Z"), onSelect: () => undefined } }).body;
+
+describe("[TC-PDWEB-368] a run lists what a task answered under its step", () => {
+  it("draws a row for each decision with who, the question, the answer and the reason, on a task and on a wait", () => {
+    for (const type of ["agent.task", "agent.wait"]) {
+      const body = draw(type, { decisions: DECISIONS, held: "judge" });
+      expect(body.match(/data-testid="workflow-timeline-decision"/g), type).toHaveLength(2);
+      expect([...body.matchAll(/data-testid="workflow-timeline-decision" data-by="([a-z]+)"/g)].map((match) => match[1])).toEqual(["ai", "person"]);
+      expect(body).toContain("2. Use Postgres");
+      expect(body).toContain("The task names Postgres.");
+      expect(body).toContain(`title="${LONG}"`);
+      expect(body).toContain("The AI decided that a person should answer.");
+    }
+  });
+
+  it("says why the last question went to a person, one sentence for every reason, in both languages", () => {
+    const reasons = Object.keys(english.workflows.runView.task.held);
+    // That every reason the engine gives is here is TC-PDFLOW-677, which reads them from the engine itself.
+    expect(reasons.length).toBeGreaterThan(0);
+    reasons.sort();
+    expect(Object.keys(korean.workflows.runView.task.held).sort()).toEqual(reasons);
+    for (const reason of reasons) expect(decisionHeldText({ held: reason }, english.workflows), reason).toBeTruthy();
+    expect(decisionHeldText({ held: "something-new" }, english.workflows)).toBeNull();
+    expect(decisionHeldText(null, english.workflows)).toBeNull();
+  });
+
+  it("draws nothing without decisions, skips malformed entries, and keeps the list out of the output table", () => {
+    expect(draw("agent.task", { outcome: "done" })).not.toContain("workflow-timeline-decisions");
+    expect(draw("agent.task", { decisions: [] })).not.toContain("workflow-timeline-decisions");
+    expect(taskDecisions("agent.prompt", { decisions: DECISIONS })).toEqual([]);
+    expect(taskDecisions("agent.task", { decisions: [...DECISIONS, null, { by: "robot", question: "x" }, { by: "ai" }] })).toHaveLength(2);
+    expect(shownOutputKey("agent.task", "decisions")).toBe(false);
+    expect(shownOutputKey("agent.wait", "decisions")).toBe(false);
+    expect(shownOutputKey("agent.wait", "idle")).toBe(true);
+  });
+});

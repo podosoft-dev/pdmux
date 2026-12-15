@@ -23,6 +23,8 @@ export function codeMessage(code: string | null, t: Messages): string {
   if (code === "NETWORK_ERROR") return t.dash.error.offline;
   if (code === "TEXT_NOT_STORABLE") return t.dash.error.textNotStorable;
   if (code === "TEXT_TOO_COMPLEX") return t.dash.error.textTooComplex;
+  // The agent would not press a person's answer: the dialog on the screen may be another question.
+  if (code === "ASK_IN_TERMINAL") return t.dash.error.answerInTerminal;
   return t.dash.error.generic;
 }
 

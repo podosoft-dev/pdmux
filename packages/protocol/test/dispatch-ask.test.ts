@@ -119,7 +119,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 
 	it('[TC-PDPROTO-021] freezes the key sets of the grown shapes, as additions', () => {
 		expect(Object.keys(agentDispatchSchema.shape).sort()).toEqual([
-			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'backend', 'commandId', 'cwd', 'effort', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
+			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'answer', 'askId', 'backend', 'commandId', 'cwd', 'effort', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
 			'permissionMode', 'program', 'sessionId', 'submit', 'text', 'timeoutMs', 'tmuxId',
 		]);
 		expect(Object.keys(dispatchResultSchema.shape).sort()).toEqual([
@@ -129,7 +129,33 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 		expect(Object.keys(muxActivitySchema.shape).sort()).toEqual([
 			'ask', 'conversation', 'effort', 'ended', 'humanAnswerAt', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'permissionMode', 'profile', 'program', 'since', 'source', 'state',
 		]);
-		expect(Object.keys(muxAskSchema.shape).sort()).toEqual(['kind', 'path', 'questions', 'text', 'tool', 'truncated']);
+		expect(Object.keys(muxAskSchema.shape).sort()).toEqual(['id', 'kind', 'mode', 'path', 'questions', 'text', 'tool', 'truncated']);
 		expect(agentDispatchSchema.shape.action.options).toEqual(['send', 'start', 'screen', 'keys', 'interrupt']);
+	});
+});
+
+describe('[TC-PDPROTO-059] an ask names its occurrence, and an answer names the ask it is for', () => {
+	const base = { commandId, backend: 'tmux', tmuxId: '$3', action: 'keys' };
+
+	it('[TC-PDPROTO-059] an ask carries an optional id and mode, bounded; absent stays absent', () => {
+		const ask = muxAskSchema.parse({ kind: 'permission', tool: 'Bash', text: 'ls', id: 'a1b2', mode: 'auto' });
+		expect([ask.id, ask.mode]).toEqual(['a1b2', 'auto']);
+		const bare = muxAskSchema.parse({ kind: 'permission', text: 'ls' });
+		expect('id' in bare || 'mode' in bare).toBe(false);
+		for (const bad of [{ id: '' }, { id: 'x'.repeat(65) }, { mode: '' }, { mode: 'm'.repeat(33) }]) {
+			expect(muxAskSchema.safeParse({ kind: 'permission', text: 'ls', ...bad }).success).toBe(false);
+		}
+	});
+
+	it('[TC-PDPROTO-059] keys take askId and an answer by its act; unknown acts and approvals are refused', () => {
+		const parsed = agentDispatchSchema.parse({ ...base, askId: 'a1b2', answer: { act: 'choose', label: 'total' } });
+		expect(parsed.askId).toBe('a1b2');
+		expect(parsed.answer).toEqual({ act: 'choose', label: 'total' });
+		expect(agentDispatchSchema.parse({ ...base, answer: { act: 'approve', approve: 'manual' } }).answer?.approve).toBe('manual');
+		for (const bad of [{ askId: '' }, { askId: 'x'.repeat(65) }, { answer: { act: 'always' } }, { answer: { act: 'approve', approve: 'everything' } }]) {
+			expect(agentDispatchSchema.safeParse({ ...base, keys: ['enter'], ...bad }).success).toBe(false);
+		}
+		const plain = agentDispatchSchema.parse({ ...base, keys: ['enter'] });
+		expect('askId' in plain || 'answer' in plain).toBe(false);
 	});
 });

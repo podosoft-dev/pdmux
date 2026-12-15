@@ -18,6 +18,7 @@
   still makes the run let go (#69). A person signed in can also answer it through
   `POST /terminal/:hostId/sessions/keys` with the question's id; keys stay refused.
   A paste, a prompt sent in one frame or a key more than 1.5 s after the last look ended, with no look running, is typing.
+- Workflows: a task or a wait with `questions` lets an AI answer what the coding CLI asks during the turn (questions, permissions once, plans): the judge sees only text, the agent presses only rows it recognises by their words from the first row and only on the dialog whose subject on the screen is the judged ask's, a write only inside the session's folder, a permission in auto mode is never allowed; the step keeps what was asked without values; anything else goes to a person.
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved

@@ -1,7 +1,9 @@
 package activity
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -430,7 +432,12 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		record = record.withPrompts(append(record.Prompts(), mark))
 	}
 	if update.Ask != nil && !holdsAskFor(record, update) {
-		record.Ask, record.AskID = update.Ask, update.AskID
+		// A new occurrence gets an id of its own, also when it asks what the
+		// last one asked: an answer names the occurrence it is for.
+		ask := *update.Ask
+		occurrence := newAskOccurrence()
+		ask.ID = &occurrence
+		record.Ask, record.AskID = &ask, update.AskID
 	}
 	if update.Conversation != "" {
 		record.Conversation, record.ConversationTranscript = update.Conversation, update.ConversationTranscript
@@ -729,3 +736,12 @@ func (s *HookStore) Prune(now time.Time) {
 
 // hookStates are the states a record may carry.
 var hookStates = map[string]bool{StateIdle: true, StateBusy: true, StateWaiting: true}
+
+// newAskOccurrence is a random id for one ask: 72 bits, URL-safe.
+func newAskOccurrence() string {
+	var raw [9]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[:])
+}

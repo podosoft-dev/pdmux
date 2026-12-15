@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -41,6 +41,10 @@
     choicesOf,
     choicesText,
     skipOf,
+    questionsFor,
+    questionsOf,
+    withQuestionsMax,
+    withQuestionsRules,
     withSkip,
     saveOf,
     withSave,
@@ -403,8 +407,9 @@
   }
 
   /** The headings a task's long form is read by: what it reads back, and how it reminds. */
-  const SECTIONS: Readonly<Record<string, Readonly<Record<string, "taskResult" | "taskNudges">>>> = {
-    [TASK_TYPE]: { result: "taskResult", nudges: "taskNudges" },
+  const SECTIONS: Readonly<Record<string, Readonly<Record<string, "taskResult" | "taskNudges" | "taskQuestions">>>> = {
+    [TASK_TYPE]: { result: "taskResult", nudges: "taskNudges", questions: "taskQuestions" },
+    "agent.wait": { questions: "taskQuestions" },
   };
 
   function toggleHost(id: string, on: boolean): void {
@@ -651,6 +656,34 @@
       {/each}
       {#if editable && rows.length < TASK_OUTCOMES_MAX}
         <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOutcome} data-testid="workflow-outcome-add"><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOutcome}</Button>
+      {/if}
+    </div>
+  {:else if spec.widget === "questions"}
+    <!--
+      Who answers what the coding CLI asks while the step waits: an AI that judges each question, or a person (no block).
+      The two boxes belong to the AI, so they show only then. The bounds are the spec's.
+    -->
+    {@const asked = questionsOf(value)}
+    {@const block = (value ?? {}) as Record<string, unknown>}
+    <div class="grid gap-3" data-testid="workflow-field-questions">
+      <Select.Root type="single" value={asked ? "ai" : "person"} disabled={!editable} onValueChange={(next) => setField(spec.name, questionsFor(next === "ai" ? "ai" : "person", value))}>
+        <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-questions-by">{asked ? copy.sheet.questionsAi : copy.sheet.questionsPerson}</Select.Trigger>
+        <Select.Content>
+          <Select.Item value="ai">{copy.sheet.questionsAi}</Select.Item>
+          <Select.Item value="person">{copy.sheet.questionsPerson}</Select.Item>
+        </Select.Content>
+      </Select.Root>
+      {#if asked}
+        <div class="grid gap-1.5">
+          <Label for={`${id}-rules`}>{copy.sheet.questionsRules}</Label>
+          <Textarea id={`${id}-rules`} rows={3} maxlength={QUESTIONS_RULES_MAX} value={asked.rules} placeholder={copy.sheet.questionsRulesPlaceholder} disabled={!editable}
+            oninput={(event) => setField(spec.name, withQuestionsRules(block, event.currentTarget.value))} data-testid="workflow-questions-rules" />
+        </div>
+        <div class="grid gap-1.5">
+          <Label for={`${id}-max`}>{copy.sheet.questionsMax}</Label>
+          <Input class="tap-target" id={`${id}-max`} type="number" inputmode="numeric" min={QUESTIONS_MAX.min} max={QUESTIONS_MAX.max} placeholder={String(QUESTIONS_MAX.default)} value={asked.max === undefined ? "" : String(asked.max)} disabled={!editable}
+            oninput={(event) => setField(spec.name, withQuestionsMax(block, numberOf(event.currentTarget.value)))} data-testid="workflow-questions-max" />
+        </div>
       {/if}
     </div>
   {:else if spec.widget === "skip"}

@@ -1,0 +1,26 @@
+      6  echo "all tests pass"
+
+  Writing DONE marker to the task file and verifying it
+  ⎿  $ mkdir -p ~/.cache/pdmux-tasks/a537cb91-1518-4b35-b15a-159dfb672d1c && printf 'DONE\n' >
+     ~/.cache/pdmux-tasks/a537cb91-1518-4b35-b15a-159dfb672d1c/task-p0-a0.txt && cat
+     ~/.cache/pdmux-tasks/a537cb91-1518-4b35-b15a-159dfb672d1c/task-p0-a0.txt
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Write DONE marker to the task file and verify it
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ mkdir -p ~/.cache/pdmux-tasks/a537cb91-1518-4b35-b15a-159dfb672d1c && printf 'DONE\n' >
+ │  ~/.cache/pdmux-tasks/a537cb91-1518-4b35-b15a-159dfb672d1c/task-p0-a0.txt && cat
+ │  ~/.cache/pdmux-tasks/a537cb91-1518-4b35-b15a-159dfb672d1c/task-p0-a0.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Shell expansion syntax in paths requires manual approval
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don’t ask again for: mkdir *
+   3. Yes, and switch to auto mode · auto mode handles these prompts for you
+   4. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

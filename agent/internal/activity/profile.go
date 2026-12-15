@@ -79,6 +79,9 @@ type Profile struct {
 	// folder; its Text names the folder in a group called "path". nil means the
 	// agent never answers it.
 	FolderTrust *Dialog
+	// Answers are the words of the rows of the dialogs an AI may answer during
+	// a turn (protocol.AiProfileAnswers); nil means none is answered for an AI.
+	Answers *protocol.AiProfileAnswers
 }
 
 // Rule maps a line of the screen to a state.
@@ -172,6 +175,7 @@ func compileProfile(def protocol.AiProfile) (Profile, error) {
 	if profile.BypassWarning, err = compileDialog("bypassWarning", def.BypassWarning); err != nil {
 		return Profile{}, err
 	}
+	profile.Answers = def.Answers
 	if profile.FolderTrust, err = compileDialog("folderTrust", def.FolderTrust); err != nil {
 		return Profile{}, err
 	}

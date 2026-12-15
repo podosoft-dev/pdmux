@@ -21,8 +21,10 @@
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import { outputRows } from "../step-output";
+  import { factsOf } from "../approval-facts";
   import { hookNoteView } from "../hook-note";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
+  import ApprovalFacts from "./approval-facts.svelte";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -74,7 +76,9 @@
     if (wouldSend && !shownHeldBackKey(key, wouldSend.kind)) return false;
     return wouldSend && wouldSend.kind !== "save" ? true : shownOutputKey(step.nodeType, key);
   };
-  const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key)));
+  /** An approval's facts, waiting or answered, drawn as the approval card draws them; the raw `facts` row is left out. */
+  const facts = $derived(step?.nodeType === "approval" ? factsOf(step.output?.facts) : []);
+  const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key) && !(row.key === "facts" && facts.length > 0)));
   const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -185,6 +189,12 @@
               </li>
             {/each}
           </ul>
+        </div>
+      {/if}
+      {#if facts.length > 0}
+        <div class="grid min-w-0 gap-1" data-testid="workflow-step-facts">
+          <p class="text-muted-foreground text-xs font-medium uppercase">{copy.approval.facts}</p>
+          <ApprovalFacts {facts} />
         </div>
       {/if}
       {#if rows.length > 0}

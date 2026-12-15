@@ -507,6 +507,10 @@ with `cleanup: true`. No tool stops a clean-up; it ends at its time limit, or a 
 the run's page. Once one ran, `workflow_step_retry` is refused with `CLEANUP_RAN` and the run is
 continued instead.
 
+A task's or a wait's `decisions` (WORKFLOWS.md §3.6.1: what the CLI asked during the turn, the answer, the
+reason, who gave it and the cost) are part of the step's output in the run's detail; a read-tier
+key gets none of them, as with every step's output.
+
 `workflow_run_cancel` takes an optional `interrupt` that overrides the workflow's `onCancel` for
 that cancel, as the REST cancel does: with it, the AI CLI's turn in each session the run held is
 stopped after the run is cancelled; the CLI is not closed ([WORKFLOWS.md](WORKFLOWS.md) §5.1).

@@ -408,6 +408,12 @@ func askSignature(seen dispatchLook) string {
 // the text is never lost without a word. The observer hears of the keys
 // (NoteKeys), so a turn they ended reads as ended at once.
 func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program string) (dispatchLook, error) {
+	return d.keysAsked(ctx, target, keys, text, submit, program, "")
+}
+
+// keysAsked is keys that, with an ask's id, presses nothing unless that ask is
+// still the open one, and types no text into another ask either.
+func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program, askID string) (dispatchLook, error) {
 	if len(keys) == 0 && text == "" {
 		return dispatchLook{}, refuse("KEYS_EMPTY", "There are no keys and no text to send")
 	}
@@ -425,10 +431,15 @@ func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []stri
 		if look.state() != activity.StateWaiting {
 			return refuse("NOT_WAITING", "The session is %s; keys go only to an AI CLI that is asking something", look.state())
 		}
-		return nil
+		return askStill(look, askID)
 	}
 	if err := waiting(seen); err != nil {
 		return seen, err
+	}
+	if askID != "" {
+		if err := d.personSees(seen); err != nil {
+			return seen, err
+		}
 	}
 	launch, _ := d.launch(seen.profile())
 	if strings.Contains(text, "\n") && !seen.paste && (launch == nil || !launch.Paste) {
@@ -1542,7 +1553,10 @@ func (d dispatcher) run(ctx context.Context, target dispatchTarget, command prot
 	case "send":
 		return d.send(ctx, target, command.Text, command.Submit)
 	case "keys":
-		return d.keys(ctx, target, command.Keys, command.Text, command.Submit, deref(command.Program))
+		if command.Answer != nil {
+			return d.answer(ctx, target, command)
+		}
+		return d.keysAsked(ctx, target, command.Keys, command.Text, command.Submit, deref(command.Program), deref(command.AskID))
 	case "interrupt":
 		return d.interrupt(ctx, target, deref(command.Program))
 	case "start":

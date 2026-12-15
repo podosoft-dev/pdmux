@@ -89,6 +89,34 @@ export const aiProfileDialogSchema = z.object({
 });
 export type AiProfileDialog = z.infer<typeof aiProfileDialogSchema>;
 
+const rowWordsSchema = z.array(z.string().min(1).max(256)).max(4).default([]);
+
+/**
+ * The words of the rows of the dialogs a workflow's AI may answer during a turn (`dispatch`
+ * `answer`), compared whole, as read on the CLI's version `readOn` off the screens recorded in
+ * `agent/internal/activity/testdata/screens/answer-*`. The agent presses a row only when it finds
+ * it by these words, the cursor is on the first row, and no row it would need is unknown;
+ * anything else goes to a person. Absent means the agent answers no turn dialog for an AI.
+ */
+export const aiProfileAnswersSchema = z.object({
+	readOn: z.string().min(1).max(32),
+	cursor: z.string().min(1).max(8),
+	/** A permission's first row: allow this one time. */
+	allow: rowWordsSchema,
+	/** A question's row that opens a field for an answer in own words. */
+	freeText: rowWordsSchema,
+	/** A plan's rows: approve and keep asking before edits; send back with words. */
+	planManual: rowWordsSchema,
+	planRevise: rowWordsSchema,
+	/** A plan's rows that approve and switch the session's mode. */
+	planAuto: rowWordsSchema,
+	planAcceptEdits: rowWordsSchema,
+	planBypass: rowWordsSchema,
+	/** Text on the screen that says a person's text in the input box holds the dialog. */
+	typing: rowWordsSchema,
+});
+export type AiProfileAnswers = z.infer<typeof aiProfileAnswersSchema>;
+
 export const aiProfileSchema = z.object({
 	/** Stable, and it travels in the heartbeat (`claude`, `codex`, …). */
 	id: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
@@ -123,6 +151,7 @@ export const aiProfileSchema = z.object({
 	 * named.
 	 */
 	folderTrust: aiProfileDialogSchema.optional(),
+	answers: aiProfileAnswersSchema.optional(),
 });
 export type AiProfile = z.infer<typeof aiProfileSchema>;
 export type AiProfileInput = z.input<typeof aiProfileSchema>;
@@ -259,6 +288,23 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			accept: '^Yes, I trust this folder$',
 			cursor: '❯',
 			footer: '^enter to confirm · esc to cancel$',
+		},
+		// Read on Claude Code 2.1.347 (2026-12-15). A Bash permission's rows are `Yes` / `Yes, and
+		// don’t ask again for: …` (an edit field: a digit there is typed into the rule) / `Yes, and
+		// switch to auto mode …` / `No`; a question's last row opens a field; a plan in `plan` mode
+		// shows the three plan rows below. The rows a `planBypass` start shows were not read, so
+		// `planBypass` and `planAcceptEdits` are empty and such an approval goes to a person.
+		answers: {
+			readOn: '2.1.347',
+			cursor: '❯',
+			allow: ['Yes'],
+			freeText: ['Type something else'],
+			planManual: ['Yes, manually approve edits'],
+			planRevise: ['Tell Claude what to change'],
+			planAuto: ['Yes, and use auto mode'],
+			planAcceptEdits: [],
+			planBypass: [],
+			typing: ['Send or clear your message to answer'],
 		},
 	},
 	{

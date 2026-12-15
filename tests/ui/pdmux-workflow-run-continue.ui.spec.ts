@@ -304,3 +304,54 @@ test.describe("on a phone", () => {
     await withFailedRun(request, (runId, workflowId) => sessionConfirm(page, request, runId, workflowId, 390), sessionDefinition, false);
   });
 });
+
+/** A run id the refusal names; the link goes to it. */
+const HOLDER = "0f4c2a1e-9b7d-4c3a-8e21-5d6f7a8b9c0d";
+
+/**
+ * The continue refused because another run works on the run's issue. ⚠ THE REFUSAL IS FAKED, shaped as the API answers it
+ * (`subjectFree` in the engine: 409, `details: { subject, runId }` in the envelope, [TC-PDFLOW-653] for the real refusal): a
+ * held issue needs a tracker connection this stack does not have. What is measured is where the answer lands.
+ */
+async function heldRefusal(page: Page, runId: string, width: number): Promise<void> {
+  await ready(page, `/workflows/runs/${runId}`);
+  await page.route(`**/api/workflows/runs/${runId}/continue`, (route) => route.request().method() === "POST"
+    ? route.fulfill({ status: 409, json: { success: false, error: { code: "CONTINUE_SUBJECT_HELD", message: "Another run is working on acme/app#1; continue once it has ended", statusCode: 409, path: `/workflows/runs/${runId}/continue`, timestamp: new Date().toISOString(), details: { subject: "acme/app#1", runId: HOLDER } } } })
+    : route.fallback());
+  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click({ timeout: 10_000 });
+  await page.getByTestId("workflow-step-continue").click({ timeout: 10_000 });
+  const confirm = page.getByTestId("workflow-step-continue-confirm-confirm");
+  await confirm.click({ timeout: 10_000 });
+  const failure = page.getByTestId("workflow-step-continue-confirm-failure");
+  await expect(failure).toContainText("acme/app#1", { timeout: 10_000 });
+  await expect(failure.getByTestId("workflow-step-continue-held-run")).toHaveAttribute("href", `/workflows/runs/${HOLDER}`);
+  await page.screenshot({ path: test.info().outputPath(`continue-held-${width}.png`) });
+  // The answer is next to the button that asked, never over it: neither the line nor any toast covers the confirm button.
+  const boxes = await rects(page, {
+    dialog: '[data-testid="workflow-step-continue-confirm"]',
+    failure: '[data-testid="workflow-step-continue-confirm-failure"]',
+    confirm: '[data-testid="workflow-step-continue-confirm-confirm"]',
+  });
+  apart([{ name: "failure", rect: boxes.failure! }, { name: "confirm", rect: boxes.confirm! }]);
+  expect(boxes.failure!.left).toBeGreaterThanOrEqual(boxes.dialog!.left - 0.5);
+  expect(boxes.failure!.right).toBeLessThanOrEqual(boxes.dialog!.right + 0.5);
+  expect(boxes.confirm!.bottom, "the confirm button is below the screen").toBeLessThanOrEqual(page.viewportSize()!.height + 0.5);
+  const toasts = await page.locator("[data-sonner-toast]").evaluateAll((elements) => elements.map((element) => {
+    const r = element.getBoundingClientRect();
+    return { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+  }));
+  for (const toast of toasts) apart([{ name: "a toast", rect: toast }, { name: "confirm", rect: boxes.confirm! }]);
+  // The words are a sentence of the catalogue, not the general error.
+  await expect(failure).not.toContainText("Something went wrong");
+}
+
+for (const [width, height] of [[820, 1180], [390, 844]] as const) {
+  test.describe(`touch at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, hasTouch: true, isMobile: true });
+
+    test(`[TC-PDWEB-375] a continue refused because another run holds the issue says so in the dialog, with a link, beside the button at ${width}px`, { tag: "@exclusive" }, async ({ page, request }) => {
+      test.setTimeout(120_000);
+      await withFailedRun(request, (runId) => heldRefusal(page, runId, width));
+    });
+  });
+}

@@ -36,11 +36,40 @@ export function taskActions(nodeType: string, output: Record<string, unknown> | 
 }
 
 /** A task's working state and inner actions: the timeline lists the actions, and the rest is the engine's own. */
-const TASK_INNER = new Set(["actions", "phase", "doneAt", "sawWork"]);
+const TASK_INNER = new Set(["actions", "phase", "doneAt", "sawWork", "decisions"]);
 
 /** Whether a step's output field is shown as output: all of them but a task's working state. */
 export function shownOutputKey(nodeType: string, key: string): boolean {
+  // The decisions are listed under the step; a waiting step has no other working state.
+  if (nodeType === WAIT_TYPE) return key !== "decisions";
   return nodeType !== TASK_TYPE || !TASK_INNER.has(key);
+}
+
+const WAIT_TYPE = "agent.wait";
+
+/** One answer the run gave to what the CLI asked, or the question it handed to a person. */
+export interface DecisionView {
+  by: "ai" | "person";
+  question: string;
+  answer: string;
+  reason: string;
+}
+
+/** The step's decisions, oldest first; nothing for a step that cannot have any, or an entry that is not one. */
+export function taskDecisions(nodeType: string, output: Record<string, unknown> | null): DecisionView[] {
+  if ((nodeType !== TASK_TYPE && nodeType !== WAIT_TYPE) || !Array.isArray(output?.decisions)) return [];
+  return output.decisions.flatMap((entry): DecisionView[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const { by, question, answer, reason } = entry as Record<string, unknown>;
+    if ((by !== "ai" && by !== "person") || typeof question !== "string") return [];
+    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "" }];
+  });
+}
+
+/** Why the last question went to a person, in a sentence; nothing for a step that held none back, or for a reason this screen does not know. */
+export function decisionHeldText(output: Record<string, unknown> | null, copy: Copy): string | null {
+  if (typeof output?.held !== "string") return null;
+  return (copy.runView.task.held as Record<string, string>)[output.held] ?? null;
 }
 
 /** Why a read found no outcome, in words: what was wrong with the file, never what was in it. */

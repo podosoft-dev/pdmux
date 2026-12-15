@@ -275,6 +275,11 @@ type MuxAsk struct {
 	Path      *string          `json:"path,omitempty"`
 	Questions []MuxAskQuestion `json:"questions"`
 	Truncated *bool            `json:"truncated,omitempty"`
+	// ID names this occurrence: new each time the CLI asks, also when it asks the
+	// same thing again. An answer names it (AgentDispatch.AskID).
+	ID *string `json:"id,omitempty"`
+	// Mode is the CLI's permission mode when it asked, its own word.
+	Mode *string `json:"mode,omitempty"`
 }
 
 // MuxAskQuestion is one question of a `question` ask.
@@ -1071,6 +1076,32 @@ type AiProfile struct {
 	// FolderTrust is the question the CLI asks the first time it starts in a
 	// folder; its Text names the folder in a group called "path".
 	FolderTrust *AiProfileDialog `json:"folderTrust,omitempty"`
+	// Answers are the words of the rows of the dialogs an AI may answer during
+	// a turn; absent means the agent answers none of them for an AI.
+	Answers *AiProfileAnswers `json:"answers,omitempty"`
+}
+
+// AiProfileAnswers names dialog rows by their whole words, as read on the CLI
+// version ReadOn.
+type AiProfileAnswers struct {
+	ReadOn          string   `json:"readOn"`
+	Cursor          string   `json:"cursor"`
+	Allow           []string `json:"allow"`
+	FreeText        []string `json:"freeText"`
+	PlanManual      []string `json:"planManual"`
+	PlanRevise      []string `json:"planRevise"`
+	PlanAuto        []string `json:"planAuto"`
+	PlanAcceptEdits []string `json:"planAcceptEdits"`
+	PlanBypass      []string `json:"planBypass"`
+	Typing          []string `json:"typing"`
+}
+
+// DispatchAnswer is what an answer means (allow, refuse, choose, own, approve,
+// revise); the agent finds the rows for it on the screen.
+type DispatchAnswer struct {
+	Act     string  `json:"act"`
+	Label   *string `json:"label,omitempty"`
+	Approve *string `json:"approve,omitempty"`
 }
 
 // AiProfileDialog is a dialog the agent may answer for a caller, matched whole:
@@ -1233,9 +1264,15 @@ type AgentDispatch struct {
 	Effort         *string `json:"effort,omitempty"`
 	PermissionMode string  `json:"permissionMode"`
 	// Keys are the key names `keys` presses, in order, before Text.
-	Keys      []string `json:"keys"`
-	Cwd       *string  `json:"cwd,omitempty"`
-	TimeoutMs int      `json:"timeoutMs"`
+	Keys []string `json:"keys"`
+	// AskID, for keys only, is the id of the ask the answer is for; the agent
+	// refuses ASK_CHANGED and presses nothing when another ask is open.
+	AskID *string `json:"askId,omitempty"`
+	// Answer, for keys only, with AskID and no Keys, is an answer the agent
+	// presses itself after reading the dialog's rows by their words.
+	Answer    *DispatchAnswer `json:"answer,omitempty"`
+	Cwd       *string         `json:"cwd,omitempty"`
+	TimeoutMs int             `json:"timeoutMs"`
 	// AcceptBypassWarning, on a start in a mode that asks before nothing, lets the
 	// agent accept the CLI's own first-time warning about that mode when the
 	// profile's BypassWarning matches the screen whole. Only a workflow whose owner

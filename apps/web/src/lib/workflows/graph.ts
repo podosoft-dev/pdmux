@@ -20,6 +20,7 @@ import {
   isAgainEdge,
   ISSUE_SKIP_DEFAULT,
   isTriggerType,
+  QUESTIONS_NEW,
   REPEAT_TYPE,
   TASK_TYPE,
   WORKFLOW_LAYOUT_AUTO,
@@ -104,10 +105,14 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
       // from the first line, with the two outcomes most tasks start from; the reminder is in the
       // editor's language, where the engine's own default is English.
       return {
+        questions: { ...QUESTIONS_NEW },
         result: "line",
         outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }],
         ...(words?.taskNudge ? { nudge: words.taskNudge } : {}),
       };
+    case "agent.wait":
+      // A step that waits answers what the CLI asks by itself, unless its author hands that to a person.
+      return { questions: { ...QUESTIONS_NEW } };
     case "session.check":
       // One rule to fill in: a shell command that ran and succeeded, the check's usual question.
       return { rules: [{ id: "rule1", kind: "ran", tool: CHECK_SHELL_TOOL }] };

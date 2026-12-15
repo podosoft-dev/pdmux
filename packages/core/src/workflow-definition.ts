@@ -10,6 +10,7 @@
  * field this one does not know must say so: silently dropping `allowBypass: false` or an
  * edge condition changes what the workflow does.
  */
+import { QUESTIONS_RULES_MAX, questionsProblems } from './workflow-questions.js';
 import {
 	ISSUE_ASSIGNEE_PATTERN,
 	ISSUE_AUTHOR_PATTERN,
@@ -199,7 +200,9 @@ export type WorkflowFieldKind =
 	/** `approval`: up to `maxLength` facts `{ label, labels?, value }`, `value` a template (`approval-facts.ts`). */
 	| 'facts'
 	/** `approval`: up to `maxLength` members by user id, each once; membership is the server's check (`approval-facts.ts`). */
-	| 'approvers';
+	| 'approvers'
+	/** `agent.task` and `agent.wait`: `{ by: 'ai', rules?, max?, model? }`, who answers what the CLI asks (`workflow-questions.ts`). */
+	| 'questions';
 
 export interface WorkflowField {
 	kind: WorkflowFieldKind;
@@ -493,7 +496,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 	'agent.wait': {
 		trigger: false,
 		session: true,
-		fields: { session: { kind: 'sessionRef' } },
+		fields: { session: { kind: 'sessionRef' }, questions: { kind: 'questions' } },
 		// `interrupted`: the turn ended without finishing (stopped, or failed). `intervened`:
 		// a person typed into the session since the run last sent to it.
 		branches: () => ['idle', 'waiting', 'interrupted', 'intervened'],
@@ -514,6 +517,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			nudge: { kind: 'template', maxLength: 4_000 },
 			folder: { kind: 'string', maxLength: 200, pattern: TASK_FOLDER_PATTERN },
 			maxBytes: { kind: 'number', min: TASK_RESULT_BYTES.min, max: TASK_RESULT_BYTES.max },
+			questions: { kind: 'questions' },
 		},
 		branches: taskBranches,
 	},
@@ -1439,6 +1443,13 @@ function parseField(
 			}
 			return;
 		}
+		case 'questions': {
+			for (const problem of questionsProblems(value)) {
+				issues.add(problem.field === null ? fieldPath : `${fieldPath}.${problem.field}`, 'FIELD_INVALID', problem.message, at);
+			}
+			if (isRecord(value) && typeof value.rules === 'string' && value.rules.length <= QUESTIONS_RULES_MAX) checkTemplate(value.rules, `${fieldPath}.rules`, issues, at);
+			return;
+		}
 		case 'save': {
 			if (!isRecord(value)) {
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { folder, attachments, maxFileMiB, maxFiles }`, at);
@@ -2337,6 +2348,7 @@ function templateTexts(field: WorkflowField, value: unknown): string[] {
 	if (field.kind === 'template') return typeof value === 'string' ? [value] : [];
 	if (field.kind === 'templates') return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
 	if (field.kind === 'json') return jsonStrings(value);
+	if (field.kind === 'questions') return isRecord(value) && typeof value.rules === 'string' ? [value.rules] : [];
 	if (field.kind === 'execOutcomes' && Array.isArray(value)) {
 		return value.flatMap((outcome) => (isRecord(outcome) && isRecord(outcome.set) ? Object.values(outcome.set).filter((text): text is string => typeof text === 'string') : []));
 	}

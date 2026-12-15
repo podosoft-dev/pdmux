@@ -7,11 +7,10 @@ import type { DispatchAction, DispatchVia } from "./session-dispatch.service";
  * same-question stream). Printable ASCII, at most 128 characters. */
 const ASK_ID_PATTERN = /^[\x21-\x7e]{1,128}$/;
 
-/** The SHA-256 of what identifies an ask, in hex, as the agent builds it. */
+/** The id the agent gave this occurrence of an ask (`muxAsk.id`), when it has a valid one. */
 export function askIdOf(ask: MuxAsk): string | undefined {
-  // ⚠ `id` IS NOT IN THIS BRANCH'S CONTRACT: until the same-question stream adds it to `muxAsk`, the schema drops it
-  // and no answer passes a lease here. Read without widening the type.
-  const id: unknown = "id" in ask ? ask.id : undefined;
+  // `id` is optional in the contract: an agent too old to name its asks sends none, and then no answer passes a lease.
+  const id: unknown = ask.id;
   return typeof id === "string" && ASK_ID_PATTERN.test(id) ? id : undefined;
 }
 

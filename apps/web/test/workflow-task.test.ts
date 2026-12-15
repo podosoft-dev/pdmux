@@ -67,7 +67,7 @@ describe("[TC-PDWEB-197] the add menu offers a task, and a new one starts from a
     const picked = flow({});
     const korean_ = addNode({ ...picked, nodes: picked.nodes.filter((node) => node.id !== "task"), edges: picked.edges.filter((edge) => edge.to !== "task") }, "agent.task", { position: at, after: "pick", words: wordsIn(korean) });
     const added = korean_.definition.nodes.find((node) => node.id === korean_.id)!;
-    expect(added.config).toEqual({ result: "line", outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }], nudge: korean.workflows.sheet.defaultTaskNudge });
+    expect(added.config).toEqual({ questions: { by: "ai" }, result: "line", outcomes: [{ name: "done", pattern: "^DONE\\b" }, { name: "blocked", pattern: "^BLOCKED\\b" }], nudge: korean.workflows.sheet.defaultTaskNudge });
     expect(korean.workflows.sheet.defaultTaskNudge).toContain("{{ task.resultPath }}");
     expect(english.workflows.sheet.defaultTaskNudge).toBe(TASK_NUDGE_DEFAULT);
     // The prompt is the task, and stays for its author to write: the only thing the new node lacks.
@@ -80,8 +80,8 @@ describe("[TC-PDWEB-197] the add menu offers a task, and a new one starts from a
 describe("[TC-PDWEB-198] the task's form shows the result settings only for a task that reads one", () => {
   it("hides the outcomes and reminders without a result, and the JSON field for a first line", () => {
     const names = (config: Record<string, unknown>): string[] => nodeFields("agent.task", config).map((spec) => spec.name);
-    expect(names({})).toEqual(["session", "text", "result"]);
-    expect(names({ result: "line" })).toEqual(["session", "text", "result", "outcomes", "keepText", "nudges", "nudge", "folder", "maxBytes"]);
+    expect(names({})).toEqual(["session", "text", "result", "questions"]);
+    expect(names({ result: "line" })).toEqual(["session", "text", "result", "outcomes", "keepText", "nudges", "nudge", "folder", "maxBytes", "questions"]);
     expect(names({ result: "json" })).toContain("field");
     expect(nodeFields("agent.task", { result: "line" }).find((spec) => spec.name === "outcomes")?.widget).toBe("outcomes");
   });

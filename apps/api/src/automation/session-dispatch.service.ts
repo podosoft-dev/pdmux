@@ -1043,6 +1043,8 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld: boolea
       ...(request.effort ? { effort: request.effort } : {}),
       permissionMode: request.permissionMode ?? "default",
       keys: request.keys ?? [],
+      ...(request.askId ? { askId: request.askId } : {}),
+      ...(request.askId && request.answer ? { answer: request.answer } : {}),
       ...(request.cwd ? { cwd: request.cwd } : {}),
       timeoutMs,
       // ⚠ A START THAT JUDGES ACCEPTS NOTHING, whatever else the row holds; an agent too old to

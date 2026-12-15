@@ -18,8 +18,10 @@ export interface DispatchRequest {
   timeoutMs?: number;
   /** `keys`: what to press, in order, before `text`. */
   keys?: DispatchKey[];
-  /** `keys`: the id of the question the answer was given for (`muxAsk.id`); the same-question stream's agent refuses `ASK_CHANGED` on another. */
+  /** `keys`: the id of the ask this answer is for; the agent presses nothing once another is open (`ASK_CHANGED`). */
   askId?: string;
+  /** `keys`: what an AI's answer means; the agent finds the rows by their words (`dispatch` `answer`). */
+  answer?: { act: "allow" | "refuse" | "choose" | "own" | "approve" | "revise"; label?: string; approve?: "manual" | "auto" | "acceptEdits" | "bypass" };
   /**
    * `start`: accept the CLI's first-time warning about a mode that asks before nothing.
    * Kept only for a workflow's start in such a mode (`SessionDispatchService.submit`).

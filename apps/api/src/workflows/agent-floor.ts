@@ -32,6 +32,12 @@ export const AGENT_FLOOR = {
    * judge and press, so it is sent none of them (`SessionDispatchService`).
    */
   folderLookBelow: "0.1.49-0",
+  /**
+   * An ask's `id` and `dispatch` `askId`/`answer` on keys: the first agent that names each ask,
+   * refuses an answer meant for another (`ASK_CHANGED`) and finds an answer's rows by their words.
+   * An older one sends no id, and a step with `questions` gives its questions to a person.
+   */
+  askMatch: "0.1.49-0",
 } as const;
 
 export type AgentFloor = keyof typeof AGENT_FLOOR;

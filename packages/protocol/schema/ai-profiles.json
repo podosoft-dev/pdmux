@@ -8,6 +8,30 @@
   },
   "profiles": [
     {
+      "answers": {
+        "allow": [
+          "Yes"
+        ],
+        "cursor": "❯",
+        "freeText": [
+          "Type something else"
+        ],
+        "planAcceptEdits": [],
+        "planAuto": [
+          "Yes, and use auto mode"
+        ],
+        "planBypass": [],
+        "planManual": [
+          "Yes, manually approve edits"
+        ],
+        "planRevise": [
+          "Tell Claude what to change"
+        ],
+        "readOn": "2.1.347",
+        "typing": [
+          "Send or clear your message to answer"
+        ]
+      },
       "bypassWarning": {
         "accept": "^Yes, I accept$",
         "cursor": "❯",

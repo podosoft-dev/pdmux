@@ -197,6 +197,45 @@
           ],
           "type": "string"
         },
+        "answer": {
+          "additionalProperties": true,
+          "properties": {
+            "act": {
+              "enum": [
+                "allow",
+                "refuse",
+                "choose",
+                "own",
+                "approve",
+                "revise"
+              ],
+              "type": "string"
+            },
+            "approve": {
+              "enum": [
+                "manual",
+                "auto",
+                "acceptEdits",
+                "bypass"
+              ],
+              "type": "string"
+            },
+            "label": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "act"
+          ],
+          "type": "object"
+        },
+        "askId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "backend": {
           "enum": [
             "native",
@@ -1507,6 +1546,9 @@
     "aiProfile": {
       "additionalProperties": true,
       "properties": {
+        "answers": {
+          "$ref": "#/$defs/aiProfileAnswers"
+        },
         "bypassWarning": {
           "$ref": "#/$defs/aiProfileDialog"
         },
@@ -1599,6 +1641,106 @@
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "aiProfileAnswers": {
+      "additionalProperties": true,
+      "properties": {
+        "allow": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "cursor": {
+          "maxLength": 8,
+          "minLength": 1,
+          "type": "string"
+        },
+        "freeText": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "planAcceptEdits": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "planAuto": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "planBypass": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "planManual": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "planRevise": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        },
+        "readOn": {
+          "maxLength": 32,
+          "minLength": 1,
+          "type": "string"
+        },
+        "typing": {
+          "default": [],
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 4,
+          "type": "array"
+        }
+      },
+      "required": [
+        "readOn",
+        "cursor"
       ],
       "type": "object"
     },
@@ -3824,8 +3966,18 @@
     "muxAsk": {
       "additionalProperties": true,
       "properties": {
+        "id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
         "kind": {
           "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "mode": {
+          "maxLength": 32,
           "minLength": 1,
           "type": "string"
         },
@@ -4044,6 +4196,17 @@
         "name": {
           "maxLength": 512,
           "type": "string"
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "maxLength": 512,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "partial": {
           "default": false,

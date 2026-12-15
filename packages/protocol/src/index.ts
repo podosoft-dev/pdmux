@@ -82,6 +82,14 @@ export const muxAskSchema = z.object({
 		.default([]),
 	/** `text` was cut to fit. */
 	truncated: z.boolean().optional(),
+	/**
+	 * This occurrence, given by the agent: new each time the CLI asks, also when it asks the same
+	 * thing again. An answer names it (`dispatch` `askId`) and is refused once another ask is open.
+	 * An agent that predates it sends none, and is sent no AI answer.
+	 */
+	id: z.string().min(1).max(64).optional(),
+	/** The CLI's permission mode when it asked, in the CLI's own word (Claude Code's hook `permission_mode`). */
+	mode: z.string().min(1).max(32).optional(),
 });
 export type MuxAsk = z.infer<typeof muxAskSchema>;
 
@@ -1452,6 +1460,29 @@ export const agentDispatchSchema = z.object({
 	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto']).default('default'),
 	/** `keys`: the keys to press, in order, before `text`. */
 	keys: z.array(z.enum(DISPATCH_KEYS)).max(32).default([]),
+	/**
+	 * `keys` only: the `id` of the ask this answer is for. The agent refuses `ASK_CHANGED` and
+	 * presses nothing when the ask open on the session is another one (or none). An agent that
+	 * predates the field ignores it.
+	 */
+	askId: z.string().min(1).max(64).optional(),
+	/**
+	 * `keys` only, with `askId` and no `keys`: an answer the agent presses by itself after reading
+	 * the dialog's rows by their words (the profile's `answers`), and only when it recognises every
+	 * row it needs and the cursor is on the first row; otherwise it refuses and presses nothing.
+	 * `allow` presses the row that allows this one time; `refuse` presses Escape and, once the
+	 * input box is idle and empty, sends `text` as one prompt behind a fixed lead; `choose` presses
+	 * the row whose words are `label`; `own` opens the question's own-words row and submits `text`;
+	 * `approve` presses the plan row of the kind `approve` names; `revise` opens the plan's
+	 * send-back row and submits `text`.
+	 */
+	answer: z
+		.object({
+			act: z.enum(['allow', 'refuse', 'choose', 'own', 'approve', 'revise']),
+			label: z.string().min(1).max(256).optional(),
+			approve: z.enum(['manual', 'auto', 'acceptEdits', 'bypass']).optional(),
+		})
+		.optional(),
 	/** Where `start` runs the program; absent keeps the shell's directory. */
 	cwd: z.string().min(1).max(1024).optional(),
 	timeoutMs: z.number().int().min(1_000).max(300_000).default(60_000),

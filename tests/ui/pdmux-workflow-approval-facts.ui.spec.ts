@@ -130,6 +130,48 @@ const { defaultBrowserType: _engine, ...pixel } = devices["Pixel 7"];
 test.describe("on a 320px phone", () => {
   test.use({ ...pixel, viewport: { width: 320, height: 640 } });
 
+  test("[TC-PDWEB-377] a long label is shown whole and Korean breaks between words, with no sideways scroll", { tag: "@exclusive" }, async ({ page, request }) => {
+    test.setTimeout(90_000);
+    const korean = "배포 전에 확인한 내용이 길게 이어지는 사실 값입니다 배포 전에 확인한 내용이 길게 이어지는 사실 값입니다";
+    const facts = [{ label: "A label long enough to wrap", labels: { ko: "확인할 내용, 줄이 넘어갈 만큼 긴 이름" }, value: `${korean} https://example.com/a/long/address/with/no/space/to/break/at/0123456789` }];
+    await withWaitingRun(request, { facts }, async ({ runId }) => {
+      await ready(page, "/");
+      await page.context().addCookies([{ name: "locale", value: "ko", url: new URL(page.url()).origin }]);
+      await ready(page, `/workflows/runs/${runId}`);
+      const card = page.locator(`[data-testid="workflow-approval"][data-run-id="${runId}"]`);
+      const label = card.getByTestId("workflow-approval-fact-label");
+      await expect(label).toHaveText("확인할 내용, 줄이 넘어갈 만큼 긴 이름", { timeout: 10_000 });
+      await page.screenshot({ path: test.info().outputPath("label-whole-320.png") });
+      // Whole: nothing hidden past its box, no ellipsis.
+      const cut = await label.evaluate((element) => element.scrollWidth > element.clientWidth + 1 || getComputedStyle(element).textOverflow === "ellipsis");
+      expect(cut, "the label is cut").toBe(false);
+      // Every line of the Korean value, and of the label, starts after a space: never inside a word.
+      for (const target of [label, card.getByTestId("workflow-approval-fact-value")]) {
+        const inside = await target.evaluate((element, words) => {
+          const node = element.firstChild;
+          if (!node || node.nodeType !== Node.TEXT_NODE) return ["no text"];
+          const text = node.textContent ?? "";
+          const end = Math.min(text.length, words);
+          const range = document.createRange();
+          let lastTop: number | null = null;
+          const breaks: string[] = [];
+          for (let index = 0; index < end; index++) {
+            range.setStart(node, index);
+            range.setEnd(node, index + 1);
+            const box = range.getClientRects()[0];
+            if (!box || text[index] === " ") continue;
+            if (lastTop !== null && box.top > lastTop + 2 && text[index - 1] !== " ") breaks.push(text.slice(Math.max(0, index - 3), index + 3));
+            lastTop = box.top;
+          }
+          return breaks;
+        }, korean.length);
+        expect(inside, "a line breaks inside a Korean word").toEqual([]);
+      }
+      const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+      expect(sideways, "the page scrolls sideways").toBe(false);
+    });
+  });
+
   test("[TC-PDWEB-356] Home and the approvals popup list the facts, one not given, the long one cut on its emoji, without overflow", { tag: "@exclusive" }, async ({ page, request }) => {
     test.setTimeout(90_000);
     await withWaitingRun(request, {}, async ({ runId }) => {
@@ -147,7 +189,7 @@ test.describe("on a 320px phone", () => {
 });
 
 test("[TC-PDWEB-357] the run's page lists the facts under the message", { tag: "@exclusive" }, async ({ page, request }) => {
-  test.setTimeout(600_000);
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
   await withWaitingRun(request, {}, async ({ runId }) => {
     await ready(page, `/workflows/runs/${runId}`);
@@ -159,40 +201,53 @@ test("[TC-PDWEB-357] the run's page lists the facts under the message", { tag: "
     expect(message.width).toBeGreaterThan(0);
     expect(list).toBeGreaterThanOrEqual(messageBottom - 0.5);
   });
+});
 
-  // Pictures to look at: eight long facts (one not given), and none, on the run page, Home and the approvals popup,
-  // at three sizes, light and dark, in Korean, and in English at 390. Each must not scroll sideways.
-  const eight = Array.from({ length: 8 }, (_, index) => ({
-    label: `Fact ${index + 1} with a label long enough to wrap`,
-    labels: { ko: `확인할 내용 ${index + 1}, 줄이 넘어갈 만큼 긴 이름` },
-    value: index === 3 ? "{{ nodes.start.output.shipped }}" : LONG,
-  }));
-  for (const [name, facts] of [["eight", eight], ["none", undefined]] as const) {
+/** Eight long facts, one of them not given. */
+const EIGHT = Array.from({ length: 8 }, (_, index) => ({
+  label: `Fact ${index + 1} with a label long enough to wrap`,
+  labels: { ko: `확인할 내용 ${index + 1}, 줄이 넘어갈 만큼 긴 이름` },
+  value: index === 3 ? "{{ nodes.start.output.shipped }}" : `배포 전에 확인한 내용이 길게 이어지는 사실 값입니다 ${LONG}`,
+}));
+
+// ⚠ A STANDING TEST ASSERTS; IT DOES NOT TAKE A PICTURE SET. One page per thing it protects, and every wait has an end of its own.
+test("[TC-PDWEB-357] with eight long facts and with none the run's page does not scroll sideways, at 1440 and 320", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(150_000);
+  for (const [name, facts] of [["eight", EIGHT], ["none", undefined]] as const) {
     await withWaitingRun(request, { facts }, async ({ runId }) => {
-      for (const [width, height] of [[1440, 900], [390, 844], [320, 568]] as const) {
-        for (const scheme of ["light", "dark"] as const) {
-          for (const locale of width === 390 ? (["ko", "en"] as const) : (["ko"] as const)) {
-            await page.setViewportSize({ width, height });
-            await page.emulateMedia({ colorScheme: scheme });
-            await ready(page, `/workflows/runs/${runId}`);
-            await page.context().addCookies([{ name: "locale", value: locale, url: new URL(page.url()).origin }]);
-            const shots: Array<[string, () => Promise<void>]> = [
-              ["run", () => ready(page, `/workflows/runs/${runId}`)],
-              ["home", () => ready(page, "/")],
-              ["popup", () => openApprovalInbox(page, width)],
-            ];
-            for (const [where, open] of shots) {
-              await open();
-              await page.locator(`[data-run-id="${runId}"], a[href="/workflows/runs/${runId}"]`).first().scrollIntoViewIfNeeded().catch(() => undefined);
-              await page.screenshot({ path: test.info().outputPath(`${name}-${where}-${width}-${scheme}-${locale}.png`) });
-              const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
-              expect(sideways, `${name} ${where} ${width} ${scheme} ${locale} scrolls sideways`).toBe(false);
-            }
-          }
-        }
+      for (const width of [1440, 320] as const) {
+        await page.setViewportSize({ width, height: 900 });
+        await ready(page, `/workflows/runs/${runId}`);
+        const card = page.locator(`[data-testid="workflow-approval"][data-run-id="${runId}"]`);
+        await expect(card).toBeVisible({ timeout: 10_000 });
+        await expect(card.getByTestId("workflow-approval-facts")).toHaveCount(facts ? 1 : 0, { timeout: 10_000 });
+        const sideways = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+        expect(sideways, `${name} at ${width} scrolls sideways`).toBe(false);
       }
     });
   }
+});
+
+test("[TC-PDWEB-376] the step's detail draws the approval's facts as the card does, waiting and answered, not as raw JSON", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await withWaitingRun(request, {}, async ({ runId }) => {
+    const detail = async (state: string): Promise<void> => {
+      await ready(page, `/workflows/runs/${runId}`);
+      await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click({ timeout: 10_000 });
+      const facts = page.getByTestId("workflow-step-facts");
+      await expect(facts.getByTestId("workflow-approval-fact-label"), state).toHaveText(["Verdict", "Shipped in", "Long"], { timeout: 10_000 });
+      await expect(facts.getByTestId("workflow-approval-fact-value").nth(1), state).toHaveAttribute("data-empty", "true");
+      await expect(page.getByTestId("workflow-step-output").locator("dt").filter({ hasText: /^facts$/ }), state).toHaveCount(0);
+      // The facts are not printed again among the raw rows (the options still are: not a fact, left as it was).
+      await expect(page.getByTestId("workflow-step-output"), state).not.toContainText("Verdict");
+    };
+    await detail("waiting");
+    const read = (await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run: { steps: Array<{ id: string; nodeId: string }> } };
+    const stepId = read.run.steps.find((step) => step.nodeId === "ask")?.id ?? "";
+    expect((await request.post(`/api/workflows/approvals/${stepId}`, { data: { option: "hold" } })).ok()).toBe(true);
+    await detail("answered");
+  });
 });
 
 test.describe("editing on a phone", () => {

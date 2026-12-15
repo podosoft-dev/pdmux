@@ -98,6 +98,7 @@ var objectDefs = map[string]objectUnderTest{
 	"heartbeat":               {func() any { return new(Heartbeat) }, func() any { v := NewHeartbeat(); return &v }},
 	"listener":                {func() any { return new(Listener) }, func() any { v := NewListener(); return &v }},
 	"aiProfile":               {func() any { return new(AiProfile) }, func() any { v := NewAiProfile(); return &v }},
+	"aiProfileAnswers":        {func() any { return new(AiProfileAnswers) }, func() any { v := NewAiProfileAnswers(); return &v }},
 	"aiProfileDialog":         {func() any { return new(AiProfileDialog) }, func() any { v := NewAiProfileDialog(); return &v }},
 	"aiProfileLaunch":         {func() any { return new(AiProfileLaunch) }, func() any { v := NewAiProfileLaunch(); return &v }},
 	"aiProfilePermission":     {func() any { return new(AiProfilePermission) }, func() any { v := NewAiProfilePermission(); return &v }},

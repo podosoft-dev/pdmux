@@ -28,6 +28,8 @@ import {
   handoffMessage,
   hostInWorkflowScope,
   installedPrograms,
+  QUESTIONS_MAX,
+  QUESTIONS_NEW,
   REPEAT_TYPE,
   sessionNodeOf,
   TASK_RESULT_FIELDS,
@@ -50,7 +52,7 @@ import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
 
 export interface FieldSpec {
   name: string;
@@ -120,6 +122,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
       return "facts";
     case "approvers":
       return "approvers";
+    case "questions":
+      return "questions";
   }
 }
 
@@ -724,4 +728,31 @@ export function withSave(block: NonNullable<ReturnType<typeof saveOf>>, key: "fo
 export function withSkip(rule: NonNullable<ReturnType<typeof skipOf>>, key: "maxAttempts" | "cooldownMinutes", value: number | undefined): Record<string, unknown> {
   const { [key]: _removed, ...rest } = rule;
   return value === undefined ? rest : { ...rest, [key]: value };
+}
+
+/** A node's `questions` block as the form draws it, or null when a person answers what the CLI asks. */
+export function questionsOf(value: unknown): { rules: string; max: number | undefined } | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const block = value as Record<string, unknown>;
+  if (block.by !== "ai") return null;
+  return { rules: typeof block.rules === "string" ? block.rules : "", max: typeof block.max === "number" ? block.max : undefined };
+}
+
+/** The `questions` value for a choice of who answers: the AI starts from the defaults, and a person is no block at all. */
+export function questionsFor(by: "ai" | "person", current: unknown): Record<string, unknown> | undefined {
+  if (by === "person") return undefined;
+  return questionsOf(current) ? (current as Record<string, unknown>) : { ...QUESTIONS_NEW };
+}
+
+/** The block with the rules changed; an empty box takes them out (absent means the task's purpose alone). */
+export function withQuestionsRules(block: Record<string, unknown>, rules: string): Record<string, unknown> {
+  const { rules: _removed, ...rest } = block;
+  return rules.trim() === "" ? rest : { ...rest, rules };
+}
+
+/** The block with the most judge calls changed: a number is held to QUESTIONS_MAX (1..200), an empty box takes it out (the default). */
+export function withQuestionsMax(block: Record<string, unknown>, max: number | undefined): Record<string, unknown> {
+  const { max: _removed, ...rest } = block;
+  if (max === undefined || !Number.isFinite(max)) return rest;
+  return { ...rest, max: Math.min(QUESTIONS_MAX.max, Math.max(QUESTIONS_MAX.min, Math.round(max))) };
 }

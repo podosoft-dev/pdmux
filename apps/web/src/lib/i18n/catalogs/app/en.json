@@ -716,6 +716,7 @@
       "notFound": "That is gone — the list has been refreshed",
       "offline": "The server is unreachable",
       "textNotStorable": "The text has a character that cannot be stored. Remove it and try again.",
+      "answerInTerminal": "More than one question of the CLI may be open, so this answer was not sent. Answer it in the terminal.",
       "textTooComplex": "Something you entered is nested too deeply or has too many parts to check. Flatten it or split it up, and try again.",
       "hostLabel": "A label is required",
       "portRange": "A port is between 1 and 65535"
@@ -1815,7 +1816,22 @@
       "CLEANUP_RAN": "This run's clean-up already ran, so the step is not tried again here. Continue the run from the step instead.",
       "CLEANUP_RUNNING": "This run's clean-up is still running. Wait for it to end, or stop it.",
       "CLEANUP_NOT_RUNNING": "The clean-up is not running.",
-      "CONTINUE_FROM_CLEANUP": "A run is not continued from a clean-up step."
+      "CONTINUE_FROM_CLEANUP": "A run is not continued from a clean-up step.",
+      "CONTINUE_SUBJECT_HELD": "Another run is working on this issue. Continue once it has ended.",
+      "RUN_NOT_FOUND": "This run no longer exists.",
+      "HOST_NOT_FOUND": "The host of this step's session was removed.",
+      "DRY_RUN_MANUAL_ONLY": "Only a workflow you start by hand can be tried out.",
+      "APPROVAL_STARTED_BY_THIS_KEY": "A key cannot answer an approval in a run it started.",
+      "AUTH_REQUIRED": "You are signed out. Sign in again.",
+      "API_KEY_INVALID": "This key is not valid.",
+      "API_KEY_FORBIDDEN": "This key cannot do this.",
+      "TWO_FACTOR_REQUIRED": "Set up two-step sign-in first.",
+      "RATE_LIMIT_UNAVAILABLE": "The server cannot take requests right now. Try again shortly.",
+      "DATABASE_UNAVAILABLE": "The server cannot read its saved data right now. Try again shortly.",
+      "INTERNAL_ERROR": "The server ran into a problem. Try again.",
+      "BACKEND_UNAVAILABLE": "The server cannot be reached right now. Try again shortly.",
+      "BACKEND_TIMEOUT": "The server took too long to answer. Try again.",
+      "FLEET_SCOPE_REQUIRED": "Choose an organization first."
     },
     "gallery": {
       "title": "New workflow",
@@ -2137,6 +2153,12 @@
       "removeOutcome": "Remove {name}",
       "taskResult": "Result",
       "taskNudges": "Reminders",
+      "taskQuestions": "Questions",
+      "questionsAi": "An AI decides and answers",
+      "questionsPerson": "Hand it to a person",
+      "questionsRules": "What to go by",
+      "questionsRulesPlaceholder": "Left empty, the AI goes by what the task is for",
+      "questionsMax": "Most times to ask the AI",
       "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing."
     },
     "fieldHints": {
@@ -2158,6 +2180,7 @@
       "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes."
     },
     "fields": {
+      "questions": "When the CLI asks",
       "cron": "Schedule (cron)",
       "timezone": "Time zone",
       "signature": "Require a signature",
@@ -2330,6 +2353,7 @@
         "outcomes": "Outcomes",
         "keepText": "Let later steps read the file's text",
         "nudges": "Reminders",
+        "questions": "When the CLI asks",
         "nudge": "Reminder text",
         "folder": "Folder for result files",
         "maxBytes": "Largest file it reads (bytes)"
@@ -2978,6 +3002,21 @@
       "passLabel": "Pass {pass}",
       "task": {
         "actions": "What the task did",
+        "decisions": "What the CLI asked and how it was answered",
+        "by": { "ai": "AI", "person": "Person" },
+        "held": {
+          "no-hooks": "This host's CLI cannot say what it asks, so a person answers.",
+          "multi": "The CLI asks for several choices at once, so a person answers.",
+          "truncated": "The question is too long to read in full, so a person answers.",
+          "shape": "The AI cannot answer this kind of question, so a person answers.",
+          "judge": "The AI decided that a person should answer.",
+          "judge-failed": "The AI could not decide, so a person answers.",
+          "repeated": "The CLI asked the same thing three times, so a person answers.",
+          "max": "The step asked the AI as many times as it may, so a person answers.",
+          "agent-too-old": "This host's agent is too old to be answered for, so a person answers. Update it.",
+          "moved": "The CLI asked something else before the answer went in, so a person answers.",
+          "rules": "The rules name a value this run does not have, so a person answers."
+        },
         "promptSent": "Prompt sent",
         "nudgeSent": "Reminder sent",
         "turn": {
@@ -3011,7 +3050,9 @@
       "execOutcome": {
         "taken": "Outcome: {outcome}.",
         "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took {branch}."
-      }
+      },
+      "continueHeld": "Another run is working on {subject}. Continue once it has ended.",
+      "continueHeldRun": "Open that run"
     },
     "session": {
       "view": "View terminal",
