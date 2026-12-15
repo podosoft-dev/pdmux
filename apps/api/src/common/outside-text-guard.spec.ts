@@ -134,7 +134,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
   ],
   "cleaned: GitIngestService.ingest": [
     "Repo.path", "Repo.name", "Repo.headBranch",
-    "Repo.headSha", "Repo.error", "Repo.remoteError",
+    "Repo.headSha", "Repo.error", "Repo.remoteError", "Repo.origin",
     "RepoCommit.sha", "RepoCommit.author", "RepoCommit.subject",
     "RepoRef.name", "RepoRef.sha", "RepoRef.upstream",
   ],

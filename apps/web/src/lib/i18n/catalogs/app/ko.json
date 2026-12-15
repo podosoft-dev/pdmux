@@ -4036,7 +4036,16 @@
     "releaseLabel": "{session} 세션이 맡은 작업 해제",
     "releaseTitle": "맡은 작업을 해제할까요?",
     "releaseWarning": "{repo} 저장소에서 {session} 세션이 맡은 작업이 모든 화면에서 사라집니다. 세션은 계속 실행되고 다른 것은 바뀌지 않습니다. 해제한 기록은 감사 로그에 남습니다.",
-    "releaseFailed": "맡은 작업을 해제하지 못했습니다. 다시 시도하세요."
+    "releaseFailed": "맡은 작업을 해제하지 못했습니다. 다시 시도하세요.",
+    "seenTitle": "pdmux 가 찾은 같은 파일 변경",
+    "seenNote": "세션이 알린 것이 아니라 호스트가 최근 {minutes}분 안에 보고한 Git 상태에서 찾았습니다. 막는 것은 없습니다.",
+    "seenHosts": "{a}, {b} 두 호스트에서 바뀜",
+    "seenSameBranch": "둘 다 {branch} 브랜치",
+    "seenFilesCount": "같은 파일 {n}개",
+    "seenFilesAtLeast": "같은 파일 적어도 {n}개",
+    "seenFilesNamed": "{count}: {files}",
+    "seenFilesRest": "외 {n}개",
+    "seenMore": "더 있을 수 있습니다."
   },
   "humanInput": {
     "keys": "사람이 pdmux 터미널에서 세션에 입력했습니다.",

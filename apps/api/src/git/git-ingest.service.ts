@@ -1,6 +1,7 @@
 import { ProductLogger } from "../logging/product-logger";
 import { In, IsNull, MoreThan, Not, Repository, type FindOptionsWhere } from "typeorm";
 import type { RepoSnapshot } from "@pdmux/protocol";
+import { seenRepoOrigin } from "@pdmux/core";
 import { wellFormedDeep } from "../common/text-cut";
 import { GitBlobBufferService } from "./git-blob-buffer.service";
 import { GitDetailService } from "./git-detail.service";
@@ -399,6 +400,8 @@ export class GitIngestService {
       pendingDetails: snapshot.pending,
       lastSnapshotAt: new Date(snapshot.ts * 1000),
       error: snapshot.error,
+      // The host made it; the form is checked again here, and anything else is no address at all.
+      origin: seenRepoOrigin(snapshot.origin),
     };
     if (!existing) return this.repos.save(this.repos.create(patch));
     Object.assign(existing, patch);

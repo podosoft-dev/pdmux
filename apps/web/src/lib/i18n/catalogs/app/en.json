@@ -4036,7 +4036,16 @@
     "releaseLabel": "Release the claim of {session}",
     "releaseTitle": "Release this claim?",
     "releaseWarning": "The claim of {session} on {repo} disappears from every screen. The session keeps running and nothing else changes. The release is recorded in the audit log.",
-    "releaseFailed": "Could not release the claim. Try again."
+    "releaseFailed": "Could not release the claim. Try again.",
+    "seenTitle": "Same files changed, found by pdmux",
+    "seenNote": "No session said this: found in the Git state hosts reported in the last {minutes} minutes. Nothing is blocked.",
+    "seenHosts": "Changed on {a} and {b}",
+    "seenSameBranch": "both on branch {branch}",
+    "seenFilesCount": "Same files ({n})",
+    "seenFilesAtLeast": "Same files (at least {n})",
+    "seenFilesNamed": "{count}: {files}",
+    "seenFilesRest": "and {n} more",
+    "seenMore": "There may be more."
   },
   "humanInput": {
     "keys": "A person typed into the session through a pdmux terminal.",

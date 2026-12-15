@@ -20,6 +20,7 @@ import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { claimOverlapNotice, claimOverlapShape } from "./claim-notices";
 import { WorkClaim } from "./work-claim.entity";
+import type { SeenOverlapsService, SeenOverlapsView } from "./seen-overlaps.service";
 
 export type ClaimBackend = "native" | "tmux";
 
@@ -248,6 +249,18 @@ export class ClaimsService {
     private readonly now: () => number = Date.now,
     private readonly compare: ClaimCompare = claimOverlap,
   ) {}
+
+  private seenOverlaps: SeenOverlapsService | null = null;
+
+  /** The seen overlaps (docs/CLAIMS.md §9) read the repositories; the composition root attaches them. */
+  attachSeen(service: SeenOverlapsService): void {
+    this.seenOverlaps = service;
+  }
+
+  /** What pdmux sees in the hosts' reports, apart from what the claims say. Sets nothing, refuses nothing. */
+  async seen(organizationId: string, reader: { gitContent: boolean }): Promise<SeenOverlapsView> {
+    return this.seenOverlaps ? this.seenOverlaps.list(organizationId, reader) : { overlaps: [], more: false, freshSec: 0 };
+  }
 
   /**
    * ⚠ THE LIST DOES NOT COMPARE EVERY PAIR ON EVERY READ. A crafted pair of claims that cannot

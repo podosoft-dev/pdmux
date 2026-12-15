@@ -23,8 +23,9 @@
   import { workflowsApi } from "#lib/workflows/api.js";
   import { claimsApi } from "#lib/claims/api.js";
   import HomeClaims from "#lib/claims/components/home-claims.svelte";
+  import HomeSeen from "#lib/claims/components/home-seen.svelte";
   import InfoHint from "../components/info-hint.svelte";
-  import type { ClaimListItem } from "#lib/claims/types.js";
+  import { NO_SEEN, type ClaimListItem, type SeenOverlapsView } from "#lib/claims/types.js";
   import { useWorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
   import type { WorkflowRunView } from "#lib/workflows/types.js";
   import type { SessionUser } from "../../../app.d.ts";
@@ -72,6 +73,8 @@
   let allRuns = $state<WorkflowRunView[]>([]);
   /** The organization's work claims; the section is drawn only when there is one. */
   let claims = $state<ClaimListItem[]>([]);
+  /** What pdmux found in the hosts' Git reports, apart from the claims (docs/CLAIMS.md §9). */
+  let seen = $state<SeenOverlapsView>(NO_SEEN);
   let runState = $state<"loading" | "ok" | "failed">("loading");
 
   const rows = $derived(hostRows());
@@ -121,6 +124,8 @@
     return shell.feed.onWorkflowsChanged(() => void readRuns());
   });
 
+  /** One minute: well inside the five minutes a report stays fresh, and one light read for the page. */
+  const SEEN_READ_MS = 60_000;
   let readingClaims = false;
   let claimsAgain = false;
   /** Reads the claims; a change that arrives during a read reads once more after it. */
@@ -131,7 +136,9 @@
     }
     readingClaims = true;
     try {
-      claims = await claimsApi.list();
+      const answer = await claimsApi.read();
+      claims = answer.claims;
+      seen = answer.seen;
     } catch {
       // A failed read keeps what is on screen; with nothing on screen the quiet section stays away.
     } finally {
@@ -145,7 +152,15 @@
 
   onMount(() => {
     void readClaims();
-    return shell.feed.onClaimsChanged(() => void readClaims());
+    // A host's Git report sends no `claims.changed`, so the seen overlaps are read again while the page is shown.
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") void readClaims();
+    }, SEEN_READ_MS);
+    const stop = shell.feed.onClaimsChanged(() => void readClaims());
+    return () => {
+      clearInterval(timer);
+      stop();
+    };
   });
 
   function open(slot: TerminalSlot): void {
@@ -180,6 +195,7 @@
     workflows={workflows === "on"}
     hostsRead={hostsRead}
     {claims}
+    {seen}
     onClaimsReleased={() => void readClaims()}
     {needsBody}
     onOpenSession={open}
@@ -236,18 +252,19 @@
       </div>
     </div>
 
-    {#if claims.length > 0}
-      <!-- Quiet: no count in any badge, and gone when nothing is claimed (docs/CLAIMS.md). -->
+    {#if claims.length > 0 || seen.overlaps.length > 0}
+      <!-- Quiet: no count in any badge, and gone when nothing is claimed and nothing is found (docs/CLAIMS.md). -->
       <Card.Root class="gap-0 py-0" data-testid="overview-claims">
         <Card.Header class="border-line-soft items-center border-b px-4 py-3 [.border-b]:pb-3">
           <Card.Title class="flex items-center gap-2 text-sm font-medium">
             {i18n.t.claims.title}
-            <span class="text-muted-foreground text-xs font-normal tabular-nums" data-testid="overview-claims-count">{fmt(i18n.t.claims.count, { n: claims.length })}</span>
+            {#if claims.length > 0}<span class="text-muted-foreground text-xs font-normal tabular-nums" data-testid="overview-claims-count">{fmt(i18n.t.claims.count, { n: claims.length })}</span>{/if}
             <InfoHint label={i18n.t.claims.title} text={i18n.t.claims.hint} />
           </Card.Title>
         </Card.Header>
         <Card.Content class="px-2 py-2">
-          <HomeClaims {claims} {now} {canManage} variant="card" onReleased={() => void readClaims()} />
+          {#if claims.length > 0}<HomeClaims {claims} {now} {canManage} variant="card" onReleased={() => void readClaims()} />{/if}
+          {#if seen.overlaps.length > 0}<HomeSeen {seen} variant="card" />{/if}
         </Card.Content>
       </Card.Root>
     {/if}

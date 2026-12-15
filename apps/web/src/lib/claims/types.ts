@@ -42,3 +42,36 @@ export interface ClaimListItem {
   expiresAt: string;
   overlaps: ClaimOverlapView[];
 }
+
+/** One host's checkout in a seen overlap (docs/CLAIMS.md §9): the host by its label, the checkout by its folder name. */
+export interface SeenSideView {
+  hostId: string;
+  host: string;
+  name: string;
+  branch: string | null;
+}
+
+/**
+ * Two checkouts of one repository on two hosts with the same file changed, as pdmux found them in the hosts'
+ * Git reports. `repo` and `files` are null for a reader that may not see Git content.
+ */
+export interface SeenOverlapView {
+  repo: string | null;
+  a: SeenSideView;
+  b: SeenSideView;
+  sameBranch: boolean;
+  files: string[] | null;
+  count: number;
+  countAtLeast: boolean;
+}
+
+export interface SeenOverlapsView {
+  overlaps: SeenOverlapView[];
+  /** More pairs than the server answered. */
+  more: boolean;
+  /** How old a host's report may be and still count. */
+  freshSec: number;
+}
+
+/** What an older server (no `seen` in `GET /claims`) and a failed read amount to. */
+export const NO_SEEN: SeenOverlapsView = { overlaps: [], more: false, freshSec: 0 };

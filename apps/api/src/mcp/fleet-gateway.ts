@@ -170,7 +170,7 @@ export interface FleetVmTools {
 }
 
 /** Work claims for the claim tools: the service the REST routes call. */
-export type FleetClaimTools = Pick<ClaimsService, "list" | "check" | "set" | "releaseOwn">;
+export type FleetClaimTools = Pick<ClaimsService, "list" | "check" | "set" | "releaseOwn" | "seen">;
 
 /** Session notes for the note tools: the service the REST routes call, and the person's name. */
 export interface FleetNoteTools {
@@ -743,7 +743,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    * the issue key, the stage and the number of patterns, never the patterns.
    */
   async claimsList(): Promise<unknown> {
-    return { claims: await this.claimTools.list(this.scope) };
+    // A read key gets the seen overlaps without the address and the files: Git content (docs/MCP.md §2).
+    return { claims: await this.claimTools.list(this.scope), seen: await this.claimTools.seen(this.scope, { gitContent: this.tier !== "read" }) };
   }
 
   async claimCheck(input: { repo: string; paths: string[]; asking?: SessionRef }): Promise<unknown> {

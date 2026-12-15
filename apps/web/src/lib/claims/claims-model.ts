@@ -5,7 +5,7 @@
 import type { ClaimStage } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
-import type { ClaimListItem, ClaimOwnerView } from "./types";
+import type { ClaimListItem, ClaimOwnerView, SeenOverlapView } from "./types";
 
 type Copy = Messages["claims"];
 
@@ -70,4 +70,30 @@ export function visibleClaimGroups(groups: readonly ClaimGroup[], limit: number,
     left -= claims.length;
   }
   return { groups: shown, hidden: total - limit };
+}
+
+/** The two hosts of a seen overlap, and the branch when both checkouts are on the same one. */
+export function seenHostsWords(overlap: SeenOverlapView, copy: Copy): string {
+  const hosts = fmt(copy.seenHosts, { a: overlap.a.host, b: overlap.b.host });
+  return overlap.sameBranch && overlap.a.branch ? `${hosts} · ${fmt(copy.seenSameBranch, { branch: overlap.a.branch })}` : hosts;
+}
+
+/**
+ * The same files of a seen overlap: the count first, so a cut line keeps it, then the names the server sent. "At least"
+ * when a host's list was cut. Without names (a reader that may not see them) the count alone is the sentence.
+ */
+export function seenFilesWords(overlap: SeenOverlapView, copy: Copy): string {
+  const count = fmt(overlap.countAtLeast ? copy.seenFilesAtLeast : copy.seenFilesCount, { n: overlap.count });
+  if (!overlap.files || overlap.files.length === 0) return count;
+  return fmt(copy.seenFilesNamed, { count, files: overlap.files.join(", ") });
+}
+
+/**
+ * How many same files the server did not name ("and N more"), or null when it named all or none. Drawn apart from the
+ * names, which a narrow screen cuts after two lines: this count must stay in view.
+ */
+export function seenFilesRestWords(overlap: SeenOverlapView, copy: Copy): string | null {
+  if (!overlap.files || overlap.files.length === 0) return null;
+  const rest = overlap.count - overlap.files.length;
+  return rest > 0 ? fmt(copy.seenFilesRest, { n: rest }) : null;
 }

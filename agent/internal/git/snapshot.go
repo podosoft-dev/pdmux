@@ -138,6 +138,7 @@ func collectRepo(ctx context.Context, options SnapshotOptions, snapshot protocol
 	}
 	snapshot.Head = head
 	snapshot.Refs = refs
+	snapshot.Origin = ReadOrigin(ctx, git)
 	snapshot.Commits = log.Commits
 	snapshot.Uncommitted = status
 	snapshot.Truncated = log.Truncated

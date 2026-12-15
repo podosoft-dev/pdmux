@@ -1,5 +1,6 @@
 import { In, type DataSource } from "typeorm";
 import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
+import { SeenOverlapsService } from "../claims/seen-overlaps.service";
 import { registerClaimOperations } from "../claims/claims-local";
 import { registerNoteOperations } from "../notes/notes-local";
 import { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
@@ -410,6 +411,12 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     events,
     notices,
   );
+  claims.attachSeen(new SeenOverlapsService({
+    repos: dataSource.getRepository(Repo),
+    hosts: dataSource.getRepository(Host),
+    workingDiff: (hostId, repoId) => gitDetails.getWorkingDiff(hostId, repoId),
+    gitIntervalSec: async (organizationId) => (await fleetSettings.resolve(organizationId)).gitIntervalSec,
+  }));
   claimsOf = claims;
   // ⚠ THIS STORE IS THE ONE THAT ENDS LEASES: the dispatch service takes, releases and expires
   // every lease row through it; the workflow engine's own store never deletes one.

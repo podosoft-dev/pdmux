@@ -64,7 +64,7 @@ describe("[TC-PDMCP-120] the claim tools stay in the token's organization", () =
     expect(await refusal(mine.claimSet(foreign, { repo: "org/app", paths: [], stage: "plan" }))).toEqual({ code: "HOST_NOT_FOUND", status: 404 });
     expect(await refusal(mine.claimRelease(foreign, "org/app"))).toEqual({ code: "HOST_NOT_FOUND", status: 404 });
     expect(await refusal(mine.claimCheck({ repo: "org/app", paths: [], asking: foreign }))).toEqual({ code: "HOST_NOT_FOUND", status: 404 });
-    expect(await mine.claimsList()).toEqual({ claims: [] });
+    expect(await mine.claimsList()).toEqual({ claims: [], seen: { overlaps: [], more: false, freshSec: 0 } });
     expect(await mine.claimCheck({ repo: "org/app", paths: ["src/a.ts"] })).toEqual({ overlaps: [] });
   });
 });
@@ -78,7 +78,7 @@ describe("[TC-PDMCP-121] setting and releasing need the operate tier, and are au
     expect(await h.rows()).toEqual([]);
     expect(audit).not.toHaveBeenCalled();
     // Reading is for every tier.
-    expect(await read.claimsList()).toEqual({ claims: [] });
+    expect(await read.claimsList()).toEqual({ claims: [], seen: { overlaps: [], more: false, freshSec: 0 } });
   });
 
   it("[TC-PDMCP-121] sets, overlaps and releases the named session's claim, auditing the repository, issue, stage and count", async () => {
@@ -110,5 +110,17 @@ describe("[TC-PDMCP-122] a server without the claims service says so", () => {
     const { gateway: none } = await gateway("operate", { claims: false });
     expect(await refusal(none.claimsList())).toEqual({ code: "CLAIMS_UNAVAILABLE" });
     expect(await refusal(none.claimSet(A3, { repo: "org/app", paths: [], stage: "plan" }))).toEqual({ code: "CLAIMS_UNAVAILABLE" });
+  });
+});
+
+describe("[TC-PDMCP-169] claims_list carries the seen overlaps apart, without Git content for a read token", () => {
+  it("[TC-PDMCP-169] asks for the address and the files only above the read tier, in the token's scope", async () => {
+    for (const [tier, gitContent] of [["read", false], ["operate", true]] as const) {
+      const { h, gateway: made } = await gateway(tier);
+      const asked: unknown[] = [];
+      h.service.attachSeen({ list: async (organizationId: string, reader: { gitContent: boolean }) => (asked.push([organizationId, reader]), { overlaps: [], more: true, freshSec: 300 }) } as never);
+      expect(await made.claimsList()).toEqual({ claims: [], seen: { overlaps: [], more: true, freshSec: 300 } });
+      expect(asked).toEqual([[ORG, { gitContent }]]);
+    }
   });
 });

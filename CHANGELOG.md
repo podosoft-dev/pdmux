@@ -4,6 +4,9 @@
 
 ## 0.23.0
 
+- New: home's claims section shows, apart from claims and quietly, when pdmux finds the same file
+  changed and not committed in one repository on two hosts (address, hosts, shared branch, files);
+  agents now send a repository's address without any credential.
 - New: a workflow can be started as a dry run, by hand or with a key: issue changes,
   notifications and requests other than GET or HEAD record what they would have sent and send
   nothing, and an `issue.get` that saves reads the issue and records what it would have saved

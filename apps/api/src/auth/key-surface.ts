@@ -11,9 +11,17 @@ export const API_KEY_SURFACE_REFUSED = "API_KEY_FORBIDDEN" as const;
  * A key below the write tier may not read a host's files. The REST rule refuses by
  * method only, and a read of a host's home folder is not harmless.
  */
+/**
+ * Whether the caller may read what a host holds (files, Git content): everyone but a read key. The one rule
+ * behind `requireFileAccess` and behind the parts of an answer that are left out for a read key instead of
+ * refusing the whole answer (the seen overlaps' address and files, docs/CLAIMS.md §9).
+ */
+export function readsHostContent(session: KeyBackedSession): boolean {
+  return session.apiKey?.tier !== "read";
+}
+
 export function requireFileAccess(session: KeyBackedSession): void {
-  const key = session.apiKey;
-  if (key && key.tier === "read") {
+  if (!readsHostContent(session)) {
     throw new AppException(API_KEY_SURFACE_REFUSED, "Reading host files needs an API key with the write tier.", 403, {
       reason: "tier",
     });

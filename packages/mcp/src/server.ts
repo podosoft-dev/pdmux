@@ -954,7 +954,7 @@ function registerClaimTools(server: McpServer, gateway: PdmuxFleetGateway, tier:
   server.registerTool(
     "claims_list",
     {
-      description: `Every live work claim in this fleet, by repository: the session and host that set it, its issue key, branch, stage, path patterns, when it was updated, and the claims it overlaps with the pattern pairs that can name the same file. Read-only. ${CLAIM_NOTE}`,
+      description: `Every live work claim in this fleet, by repository: the session and host that set it, its issue key, branch, stage, path patterns, when it was updated, and the claims it overlaps with the pattern pairs that can name the same file. Also seen: what pdmux found in the hosts' Git reports apart from any claim, two hosts with the same file changed and not committed in one repository (a read key gets them without the repository address and the file names). Read-only. ${CLAIM_NOTE}`,
       inputSchema: {},
     },
     () => call(() => gateway.claimsList()),

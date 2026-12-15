@@ -13,7 +13,17 @@ import { RateLimitIdentity, SessionUsers } from "../rate-limit/rate-limit.identi
 import { CacheRateLimitStorage, RateLimiter } from "../rate-limit/rate-limit.module";
 import { CLAIMS_BUDGET, CLAIMS_DOCUMENTED_HTTP_ROUTES, CLAIMS_HTTP_ROUTES } from "./claims.contract";
 import { claimsHttpPlugin } from "./claims.http";
-import { claimsHarness, HOST_A, HOST_B, HOST_X, ORG, tmux, type ClaimsHarness } from "./testing/claims-harness";
+import { repoSnapshotSchema } from "@pdmux/protocol";
+import { GitBlobBufferService } from "../git/git-blob-buffer.service";
+import { GitDetailService } from "../git/git-detail.service";
+import { GitIngestService } from "../git/git-ingest.service";
+import { RepoCommit } from "../git/repo-commit.entity";
+import { RepoRef } from "../git/repo-ref.entity";
+import { Repo } from "../git/repo.entity";
+import { Host } from "../hosts/host.entity";
+import { FakeStorage } from "../testing/fake-storage";
+import { SeenOverlapsService } from "./seen-overlaps.service";
+import { claimsHarness, HOST_A, HOST_B, HOST_X, ORG, OTHER_ORG, tmux, type ClaimsHarness } from "./testing/claims-harness";
 
 type Session = { user: { id: string; name: string; role: string }; session: { activeOrganizationId: string | null } };
 
@@ -167,5 +177,58 @@ describe("[TC-PDCOORD-023] claims have a request budget of their own", () => {
     }
     expect(built.routes.resolve("GET", "/claimsx")).toEqual(general);
     expect(built.routes.resolve("GET", "/hosts")).toEqual(general);
+  });
+});
+
+describe("[TC-PDCOORD-112] GET /claims answers what pdmux found apart from the claims, no wider than the reader may see", () => {
+  /** The claim routes with the seen overlaps attached, and a host's Git report sent through the real ingest. */
+  async function seenApp(session: Session) {
+    const built = await app(session);
+    const db = built.h.db;
+    const details = new GitDetailService(new FakeStorage().asStorage());
+    const ingest = new GitIngestService(db.getRepository(Repo), db.getRepository(RepoRef), db.getRepository(RepoCommit), details, new GitBlobBufferService());
+    built.h.service.attachSeen(new SeenOverlapsService({
+      repos: db.getRepository(Repo),
+      hosts: db.getRepository(Host),
+      workingDiff: (hostId, repoId) => details.getWorkingDiff(hostId, repoId),
+      gitIntervalSec: async () => 120,
+    }));
+    const report = (hostId: string, files: string[]) => ingest.ingest(hostId, [repoSnapshotSchema.parse({
+      path: `/home/dev/widget-${hostId.slice(0, 4)}`, name: "widget", ts: Math.floor(Date.now() / 1000) - 5,
+      head: { branch: "main", sha: "a".repeat(40) },
+      uncommitted: { total: files.length, files: [] },
+      workingDiff: { unstaged: files.map((path) => ({ path })), dropped: 0 },
+      origin: "github.com/acme/widget",
+    })]);
+    await report(HOST_A, ["src/secret-plan.ts", "README.md"]);
+    await report(HOST_B, ["src/secret-plan.ts"]);
+    // Another organization's host: the same repository and the same file, never compared with these two.
+    await report(HOST_X, ["src/secret-plan.ts"]);
+    return built;
+  }
+  const seenOf = (json: Record<string, unknown>) => json.seen as { overlaps: Array<{ repo: string | null; files: string[] | null; count: number; a: { hostId: string }; b: { hostId: string } }> };
+
+  it("[TC-PDCOORD-112] gives a member the address and the files, and a read key neither, with the same count", async () => {
+    const full = await (await seenApp(member)).handle("GET", "/claims");
+    expect(full.status).toBe(200);
+    expect(seenOf(full.json).overlaps).toMatchObject([{ repo: "github.com/acme/widget", files: ["src/secret-plan.ts"], count: 1, a: { hostId: HOST_A }, b: { hostId: HOST_B } }]);
+
+    const read = await (await seenApp({ ...member, apiKey: { tier: "read" } } as unknown as Session)).handle("GET", "/claims");
+    expect(read.status).toBe(200);
+    expect(seenOf(read.json).overlaps).toMatchObject([{ repo: null, files: null, count: 1, a: { hostId: HOST_A }, b: { hostId: HOST_B } }]);
+    const text = JSON.stringify(read.json);
+    expect(text).not.toContain("acme");
+    expect(text).not.toContain("secret-plan");
+  });
+
+  it("[TC-PDCOORD-112] names no host the member may not see: another organization's member gets none of these", async () => {
+    const own = await (await seenApp(member)).handle("GET", "/claims");
+    expect(JSON.stringify(own.json)).not.toContain(HOST_X);
+    const outsider: Session = { user: { id: "u-outsider", name: "Outsider", role: "user" }, session: { activeOrganizationId: OTHER_ORG } };
+    const other = await (await seenApp(outsider)).handle("GET", "/claims");
+    expect(other.status).toBe(200);
+    expect(seenOf(other.json).overlaps).toEqual([]);
+    const text = JSON.stringify(other.json);
+    for (const hidden of [HOST_A, HOST_B, "build-01", "build-02"]) expect(text).not.toContain(hidden);
   });
 });

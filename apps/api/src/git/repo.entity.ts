@@ -127,4 +127,14 @@ export class Repo {
   /** Why the remote could not be reached — no remote, no network, no credentials. */
   @Column({ type: "varchar", length: 512, nullable: true })
   remoteError!: string | null;
+
+  /**
+   * The repository's address, `host/path`, as the host made it from its `origin` remote with every credential
+   * dropped and as `seenRepoOrigin` accepted it again; null when there is none or the agent is older.
+   *
+   * ⚠ `select: false`: NO QUERY RETURNS IT UNLESS IT ASKS. The repository list is open to a read key, and the
+   * address is Git content withheld from one (docs/MCP.md §2). Only the seen overlaps read it (docs/CLAIMS.md §9).
+   */
+  @Column({ type: "varchar", length: 512, nullable: true, select: false })
+  origin!: string | null;
 }

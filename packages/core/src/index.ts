@@ -59,3 +59,4 @@ export * from './workflow-programs.js';
 export * from './work-claims.js';
 export * from './session-notes.js';
 export * from './unsafe-text.js';
+export * from './seen-overlaps.js';

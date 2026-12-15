@@ -488,3 +488,20 @@ milliseconds using **an injected clock, exit and verify function** — so swaps,
 rollback are verified without replacing a real binary. `install`'s planning stage is pure for
 the same reason (it lets the 0600 mode and the unit paths be asserted without a root-owned
 `/etc`).
+
+## 9. A repository's address leaves the host
+
+Each Git report carries the checkout's address (`origin` in the repository snapshot), for the
+seen overlaps ([CLAIMS.md](CLAIMS.md) §9). It is made on the host (`internal/git/origin.go`):
+
+- Read with `git config --local --get-regexp '^remote\..*\.url$'`: the repository's own config
+  file only. No global or system file and no `include.*` is read, so `url.<base>.insteadOf`
+  rewrites are not applied; the address is the one written in the repository. A config read
+  runs no hook and contacts no network.
+- The remote is `origin`, else the only remote; with several and none called `origin`, nothing.
+- What leaves is `host[:port]/path`: lower-case host, the port only when it is not the scheme's
+  own, no `.git`, no trailing slash. User, password, token, query and fragment are dropped, and
+  a value that does not parse (a local path, `file:`, a remote helper such as `ext::` or `gcrypt::`, this machine's own name (`localhost`, a loopback address), an unknown scheme, a `?`, `#` or `@` left
+  in the path, a control or invisible character, more than 200 characters) sends nothing. A
+  failure sends nothing either: the raw value is never put in an error or a log line.
+- The field is left out when there is none, so an older server sees the frame it always saw.

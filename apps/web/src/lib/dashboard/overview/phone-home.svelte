@@ -26,7 +26,8 @@
   import HomeHosts from "./home-hosts.svelte";
   import HomeSessions from "./home-sessions.svelte";
   import HomeClaims from "#lib/claims/components/home-claims.svelte";
-  import type { ClaimListItem } from "#lib/claims/types.js";
+  import HomeSeen from "#lib/claims/components/home-seen.svelte";
+  import { NO_SEEN, type ClaimListItem, type SeenOverlapsView } from "#lib/claims/types.js";
   import type { HostIssue, NeedsYouItem, SessionGroups } from "./overview-model";
 
   let {
@@ -41,6 +42,7 @@
     workflows,
     hostsRead,
     claims,
+    seen = NO_SEEN,
     onClaimsReleased,
     needsBody,
     onOpenSession,
@@ -58,6 +60,8 @@
     hostsRead: boolean;
     /** The organization's work claims: a quiet section, drawn only when there is one. */
     claims: ClaimListItem[];
+    /** What pdmux found in the hosts' Git reports, apart from the claims; drawn in the same section. */
+    seen?: SeenOverlapsView;
     onClaimsReleased: () => void;
     /** The waiting list with its loading, error and empty looks, drawn by the home page. */
     needsBody: Snippet<["cards" | "rows"]>;
@@ -91,13 +95,16 @@
 
   <HomeSessions {groups} variant="rows" {onOpenSession} {onOpenTerminals} />
 
-  {#if claims.length > 0}
+  {#if claims.length > 0 || seen.overlaps.length > 0}
     <section class="border-line-soft border-b" data-pdmux-home-group="claims" data-testid="phone-home-claims">
       <h2 class={LABEL} data-pdmux-home-group-label="claims">
         {i18n.t.claims.title}
-        <span class="tabular-nums" data-testid="phone-home-claims-count">{fmt(i18n.t.claims.count, { n: claims.length })}</span>
+        {#if claims.length > 0}<span class="tabular-nums" data-testid="phone-home-claims-count">{fmt(i18n.t.claims.count, { n: claims.length })}</span>{/if}
       </h2>
-      <div class="pb-1"><HomeClaims {claims} {now} {canManage} variant="rows" onReleased={onClaimsReleased} /></div>
+      <div class="pb-1">
+        {#if claims.length > 0}<HomeClaims {claims} {now} {canManage} variant="rows" onReleased={onClaimsReleased} />{/if}
+        {#if seen.overlaps.length > 0}<HomeSeen {seen} variant="rows" />{/if}
+      </div>
     </section>
   {/if}
 

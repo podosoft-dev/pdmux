@@ -239,3 +239,42 @@ What it needs:
 - The session in its host's last heartbeat, as for every claim. A session opened a moment ago is
   not in it yet: the agent then sends a fresh heartbeat and asks once more, so the command
   answers `CLAIM_SESSION_NOT_FOUND` only when that second answer says so too.
+
+## 9. Seen overlaps
+
+A claim is what a session says. A **seen overlap** is what pdmux sees in the hosts' Git reports:
+two checkouts of one repository on different hosts of the organization, both with changes not
+yet committed, with at least one changed file the same. It needs no claim, and nothing is
+blocked, refused or announced because of it: no notification, no session note, no badge.
+
+- **One repository** means the same address. Each host makes it from the checkout's `origin`
+  remote (else its only remote; none when there are several or none) as `host/path`: the ssh,
+  scp-like and https forms give the same text, the host is lower-case, `.git`, a trailing slash
+  and the scheme's own port are dropped, and user, password, token, query and fragment never
+  leave the host ([AGENT_GO.md](AGENT_GO.md) §9). A local path, a `file:` address, a remote helper (`ext::`, `gcrypt::`) or a loopback host gives none.
+  The server checks the form again (at most 200 characters, no unsafe character as in §1) and
+  compares addresses without letter case. A folder name is never used. An older agent sends
+  no address, so its checkouts take no part.
+- **Changed files** come from the working diff the host last reported (staged, unstaged and
+  untracked paths). The host caps that diff in size and counts the files it left out; when a
+  list was cut, the number of same files is "at least".
+- **Fresh** means the report is at most two Git passes of the organization old, and never less
+  than 5 minutes (120 s passes give 5 minutes): one missed pass does not hide an overlap, and a
+  host that stopped reporting does not keep one.
+- **Bounds.** 500 files per checkout, 40 checkouts and 20 pairs per answer, 10 file names per
+  pair; past a bound the answer says there are more. It is computed when asked and not stored.
+- **Where.** `GET /claims` and `claims_list` answer `seen` next to `claims`:
+  `{ overlaps: [{ repo, a, b, sameBranch, files, count, countAtLeast }], more, freshSec }`, where
+  `a` and `b` name the host, the checkout's folder and its branch. The same branch is said, not
+  required. A member sees them for every host of the organization, as with the repository list.
+- **A read key** gets the pairs without `repo` (the address) and `files`: both are Git content
+  ([MCP.md](MCP.md) §2). No other answer carries the address; the repository list does not.
+- **On home** the claims section draws them under the claims with a heading of their own
+  ("Same files changed, found by pdmux"), and the section appears for them alone when nothing
+  is claimed. A row names the repository's address, the two hosts, the branch when both are
+  on the same one, and the same files: the count first ("at least" when a list was cut), then
+  up to 10 names and how many more. A note under the heading says no session said it and how
+  recent the reports are (`freshSec`). It is quiet: no colour, no count in the heading or any
+  menu, no notification. The page reads `GET /claims` again once a minute while it is shown,
+  because a host's Git report sends no `claims.changed`. Without names (`files: null`) a row
+  says the count alone, and the folder name stands in for a missing address.

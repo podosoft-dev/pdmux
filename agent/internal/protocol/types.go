@@ -856,6 +856,11 @@ type RepoSnapshot struct {
 	// (refs + every row) that the server already has.
 	Partial bool    `json:"partial"`
 	Error   *string `json:"error"`
+	// Origin is the repository's address as `host/path`, made on this host from
+	// the `origin` remote (else the only remote) with every credential dropped
+	// (git.NormalizeOrigin). Omitted when there is none, so an older server sees
+	// the frame it always saw.
+	Origin *string `json:"origin,omitempty"`
 	// Remote is the last remote check, or nil when nobody has asked for one. Never
 	// filled by the periodic pass: it costs a network round trip per repository, so
 	// it happens when a person presses the button and not on a timer.

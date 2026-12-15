@@ -2,6 +2,7 @@ import { Elysia } from "elysia";
 
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { AppException } from "../common/app-exception";
+import { readsHostContent } from "../auth/key-surface";
 import { dto } from "../common/dto";
 import type { AppPlugin } from "../core/services";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
@@ -37,7 +38,9 @@ export const claimsHttpPlugin: AppPlugin = (context) => {
     .onBeforeHandle(refuseUnstorableInput)
     .get("/claims", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
-      return { claims: await pdmux.claims.list(resolveScopeId(session)) };
+      const organizationId = resolveScopeId(session);
+      // `seen`: what pdmux found in the hosts' reports, apart from the claims (docs/CLAIMS.md §9).
+      return { claims: await pdmux.claims.list(organizationId), seen: await pdmux.claims.seen(organizationId, { gitContent: readsHostContent(session) }) };
     })
     .put("/claims", async ({ request, body }) => {
       const session = await sessionFor(pdmux, request);

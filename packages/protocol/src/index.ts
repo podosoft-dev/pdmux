@@ -1020,6 +1020,13 @@ export const repoSnapshotSchema = z.object({
 	 */
 	partial: z.boolean().default(false),
 	error: z.string().max(512).nullable().default(null),
+	/**
+	 * The repository's address as `host/path`, made on the host from the `origin`
+	 * remote (else the only remote) with user, password, token, query and fragment
+	 * dropped. Absent from an older agent and when there is none. The server checks
+	 * the form again before it stores it, and a read key never sees it.
+	 */
+	origin: z.string().max(512).nullable().optional(),
 });
 export type RepoSnapshot = z.infer<typeof repoSnapshotSchema>;
 
