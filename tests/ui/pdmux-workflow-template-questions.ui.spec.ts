@@ -3,6 +3,7 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import english from "../../apps/web/src/lib/i18n/catalogs/app/en.json";
 import korean from "../../apps/web/src/lib/i18n/catalogs/app/ko.json";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * The new-workflow dialog asks an issue template for its connection, repository and labels
@@ -23,7 +24,7 @@ type Listed = { connections: Array<{ kind: string; name: string }> };
 /** The real connection list, cut to the rows `keep` names: the dialog then sees exactly those. */
 async function onlyConnections(page: Page, keep: (row: { kind: string; name: string }) => boolean): Promise<void> {
   await page.route("**/api/http-connections", async (route) => {
-    const response = await route.fetch();
+    const response = await fetchRoute(route);
     const body = (await response.json()) as Listed;
     await route.fulfill({ response, json: { ...body, connections: body.connections.filter(keep) } });
   });
@@ -374,7 +375,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     }
   });
 
-  test("[TC-PDWEB-398] the questions stay where they are when the choice changes, fade where more is below, and fill a phone's screen", async ({ page, browser }) => {
+  test("[TC-PDWEB-398][TC-PDWEB-399] the questions stay where they are when the choice changes, fade where more is below, and fill a phone's screen", async ({ page, browser }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     const choice = (runs: string) => page.locator(`[data-testid="template-runs-choice"][data-runs="${runs}"]`);
     const dialog = page.getByTestId("workflow-gallery");

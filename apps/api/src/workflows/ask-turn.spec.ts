@@ -800,7 +800,7 @@ describe("[TC-PDFLOW-703] a held question of the kind `question` is told in true
     expect(step?.message).toBe("Nobody answered the CLI's question before the step's time limit");
   });
 
-  it("tells a second question without an id, which the first one's notice does not cover", async () => {
+  it("[TC-PDFLOW-704] tells a second question without an id, which the first one's notice does not cover", async () => {
     const h = await harness();
     const { ...bare } = ASK;
     delete bare.id;

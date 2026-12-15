@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { fetchRoute } from "../helpers/pdmux-route";
 
 /**
  * The workflow list's period and typical time, and a run's AI decision cost line.
@@ -70,7 +71,7 @@ test("[TC-PDWEB-352] the period moves the counts and the typical time, is rememb
 
     // 30 days: the real answer with this workflow's numbers changed, so the cell shows the 30-day answer, not the list's.
     await page.route("**/api/workflows?period=30", async (route) => {
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const body = (await response.json()) as { workflows: Array<{ id: string; outcomes: Record<string, unknown> }> };
       for (const workflow of body.workflows) if (workflow.id === ran) workflow.outcomes = { ...workflow.outcomes, succeeded: 5, medianDurationMs: 3_723_000 };
       await route.fulfill({ response, json: body });
@@ -114,7 +115,7 @@ test("[TC-PDWEB-353] a run's page draws one cost line only when its AI decisions
 
     // The same run as if a judge step had reported a cost; the page reads it again when a workflow changes.
     await page.route(`**/api/workflows/runs/${runId}`, async (route) => {
-      const response = await route.fetch();
+      const response = await fetchRoute(route);
       const body = (await response.json()) as { run: Record<string, unknown> };
       await route.fulfill({ response, json: { ...body, run: { ...body.run, judgeCostUsd: 0.0423 } } });
     });
