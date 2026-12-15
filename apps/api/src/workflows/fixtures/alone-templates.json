@@ -411,7 +411,7 @@
           "order": "oldest",
           "skip": {
             "held": "any",
-            "maxAttempts": 3,
+            "maxAttempts": 1,
             "cooldownMinutes": 30
           }
         },
@@ -462,12 +462,12 @@
         "id": "work",
         "type": "agent.task",
         "config": {
-          "text": "Work on this issue.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is done, or BLOCKED: and the reason, on that same line, when you cannot go on.",
+          "text": "Work on this issue in the repository of this folder. Commit the work on the current branch; do not push.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE and the short hashes of the commits you made (DONE 1a2b3c4 5d6e7f8) when the work is done and committed, or BLOCKED: and the reason, on that same line, when you cannot go on.",
           "result": "line",
           "outcomes": [
             {
               "name": "done",
-              "pattern": "^DONE\\b"
+              "pattern": "^DONE [0-9a-f][0-9a-f ]{6,190}$"
             },
             {
               "name": "blocked",
@@ -485,13 +485,18 @@
         "timeoutMs": 3600000
       },
       {
-        "id": "finish",
-        "type": "issue.update",
+        "id": "check",
+        "type": "session.check",
         "config": {
-          "connection": "tracker",
-          "issue": "{{ nodes.find.output.key }}",
-          "status": "closed",
-          "comment": "Done by the pdmux issue workflow."
+          "since": "work",
+          "rules": [
+            {
+              "id": "work",
+              "kind": "git",
+              "test": "clean",
+              "scope": "run"
+            }
+          ]
         },
         "position": {
           "x": 0,
@@ -499,16 +504,120 @@
         }
       },
       {
-        "id": "hold",
+        "id": "kept",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.reason }}",
+          "op": "matches",
+          "right": "^run-(unpushed|no-upstream)$"
+        },
+        "position": {
+          "x": 864,
+          "y": 1120
+        }
+      },
+      {
+        "id": "pushed",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.count }}",
+          "op": "gt",
+          "right": "0"
+        },
+        "position": {
+          "x": 0,
+          "y": 1120
+        }
+      },
+      {
+        "id": "finish",
         "type": "issue.update",
         "config": {
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
-          "comment": "The pdmux issue workflow stopped here. A person decides what happens next."
+          "status": "closed",
+          "comment": "A coding CLI that pdmux started finished this issue. Its answer, with the commits it made: {{ nodes.work.output.value }}. Nothing was pushed: the commits are only on the machine it worked on, for a person to review and push."
+        },
+        "position": {
+          "x": 864,
+          "y": 1280
+        }
+      },
+      {
+        "id": "finishPushed",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "closed",
+          "comment": "A coding CLI that pdmux started finished this issue and pushed its commits: {{ nodes.work.output.value }}."
+        },
+        "position": {
+          "x": 0,
+          "y": 1280
+        }
+      },
+      {
+        "id": "heldBlocked",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue: the coding CLI said it cannot finish it. Open the run in pdmux to read its answer, then finish the work or change the issue. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 576,
+          "y": 960
+        }
+      },
+      {
+        "id": "heldQuestion",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue: the coding CLI asked a question that a person has to answer. Open the run in pdmux to see the question and answer it in that session, or do the work yourself. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 864,
+          "y": 960
+        }
+      },
+      {
+        "id": "heldStopped",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue before the coding CLI said it was done: an hour passed, the session could not be used, or someone typed in it. Open the run in pdmux to continue it from that step, or do the work yourself. pdmux will not take this issue again."
         },
         "position": {
           "x": 288,
           "y": 960
+        }
+      },
+      {
+        "id": "heldUnchecked",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "The coding CLI said this issue is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 576,
+          "y": 1280
+        }
+      },
+      {
+        "id": "person",
+        "type": "handoff",
+        "config": {
+          "message": "This issue is left to a person. The comment on the issue says where the work stopped."
+        },
+        "position": {
+          "x": 288,
+          "y": 1440
         }
       },
       {
@@ -517,7 +626,31 @@
         "config": {},
         "position": {
           "x": 0,
-          "y": 1120
+          "y": 1440
+        }
+      },
+      {
+        "id": "cleanup",
+        "type": "cleanup.start",
+        "config": {
+          "when": "both"
+        },
+        "position": {
+          "x": 1216,
+          "y": 0
+        }
+      },
+      {
+        "id": "note",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue: its run failed or was cancelled. Open the run in pdmux to see where, or do the work yourself. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 1216,
+          "y": 160
         }
       }
     ],
@@ -554,38 +687,158 @@
       },
       {
         "id": "e6",
-        "from": "work",
-        "to": "finish",
-        "when": "done"
+        "from": "pick",
+        "to": "heldStopped",
+        "when": "failure"
       },
       {
         "id": "e7",
-        "from": "work",
-        "to": "hold",
-        "when": "blocked"
+        "from": "launch",
+        "to": "heldStopped",
+        "when": "failure"
       },
       {
         "id": "e8",
         "from": "work",
-        "to": "hold",
-        "when": "no-result"
+        "to": "check",
+        "when": "done"
       },
       {
         "id": "e9",
         "from": "work",
-        "to": "hold",
-        "when": "intervened"
+        "to": "heldBlocked",
+        "when": "blocked"
       },
       {
         "id": "e10",
+        "from": "work",
+        "to": "heldQuestion",
+        "when": "waiting"
+      },
+      {
+        "id": "e11",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "no-result"
+      },
+      {
+        "id": "e12",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "intervened"
+      },
+      {
+        "id": "e13",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "interrupted"
+      },
+      {
+        "id": "e14",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "failure"
+      },
+      {
+        "id": "e15",
+        "from": "check",
+        "to": "pushed",
+        "when": "pass"
+      },
+      {
+        "id": "e16",
+        "from": "check",
+        "to": "kept",
+        "when": "fail"
+      },
+      {
+        "id": "e17",
+        "from": "check",
+        "to": "heldUnchecked",
+        "when": "no-record"
+      },
+      {
+        "id": "e18",
+        "from": "check",
+        "to": "heldUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e19",
+        "from": "kept",
+        "to": "finish",
+        "when": "true"
+      },
+      {
+        "id": "e20",
+        "from": "kept",
+        "to": "heldUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e21",
+        "from": "kept",
+        "to": "heldUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e22",
+        "from": "pushed",
+        "to": "finishPushed",
+        "when": "true"
+      },
+      {
+        "id": "e23",
+        "from": "pushed",
+        "to": "heldUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e24",
+        "from": "pushed",
+        "to": "heldUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e25",
         "from": "finish",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e11",
-        "from": "hold",
+        "id": "e26",
+        "from": "finishPushed",
         "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e27",
+        "from": "heldBlocked",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e28",
+        "from": "heldQuestion",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e29",
+        "from": "heldStopped",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e30",
+        "from": "heldUnchecked",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e31",
+        "from": "cleanup",
+        "to": "note",
         "when": "success"
       }
     ],
@@ -620,7 +873,7 @@
           "order": "oldest",
           "skip": {
             "held": "any",
-            "maxAttempts": 3,
+            "maxAttempts": 1,
             "cooldownMinutes": 30
           }
         },
@@ -671,12 +924,12 @@
         "id": "work",
         "type": "agent.task",
         "config": {
-          "text": "Work on this issue.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is done, or BLOCKED: and the reason, on that same line, when you cannot go on.",
+          "text": "Work on this issue in the repository of this folder. Commit the work on the current branch; do not push.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE and the short hashes of the commits you made (DONE 1a2b3c4 5d6e7f8) when the work is done and committed, or BLOCKED: and the reason, on that same line, when you cannot go on.",
           "result": "line",
           "outcomes": [
             {
               "name": "done",
-              "pattern": "^DONE\\b"
+              "pattern": "^DONE [0-9a-f][0-9a-f ]{6,190}$"
             },
             {
               "name": "blocked",
@@ -694,13 +947,18 @@
         "timeoutMs": 3600000
       },
       {
-        "id": "finish",
-        "type": "issue.update",
+        "id": "check",
+        "type": "session.check",
         "config": {
-          "connection": "tracker",
-          "issue": "{{ nodes.find.output.key }}",
-          "status": "Done",
-          "comment": "Done by the pdmux issue workflow."
+          "since": "work",
+          "rules": [
+            {
+              "id": "work",
+              "kind": "git",
+              "test": "clean",
+              "scope": "run"
+            }
+          ]
         },
         "position": {
           "x": 0,
@@ -708,16 +966,120 @@
         }
       },
       {
-        "id": "hold",
+        "id": "kept",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.reason }}",
+          "op": "matches",
+          "right": "^run-(unpushed|no-upstream)$"
+        },
+        "position": {
+          "x": 864,
+          "y": 1120
+        }
+      },
+      {
+        "id": "pushed",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.count }}",
+          "op": "gt",
+          "right": "0"
+        },
+        "position": {
+          "x": 0,
+          "y": 1120
+        }
+      },
+      {
+        "id": "finish",
         "type": "issue.update",
         "config": {
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
-          "comment": "The pdmux issue workflow stopped here. A person decides what happens next."
+          "status": "Done",
+          "comment": "A coding CLI that pdmux started finished this issue. Its answer, with the commits it made: {{ nodes.work.output.value }}. Nothing was pushed: the commits are only on the machine it worked on, for a person to review and push."
+        },
+        "position": {
+          "x": 864,
+          "y": 1280
+        }
+      },
+      {
+        "id": "finishPushed",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "Done",
+          "comment": "A coding CLI that pdmux started finished this issue and pushed its commits: {{ nodes.work.output.value }}."
+        },
+        "position": {
+          "x": 0,
+          "y": 1280
+        }
+      },
+      {
+        "id": "heldBlocked",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue: the coding CLI said it cannot finish it. Open the run in pdmux to read its answer, then finish the work or change the issue. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 576,
+          "y": 960
+        }
+      },
+      {
+        "id": "heldQuestion",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue: the coding CLI asked a question that a person has to answer. Open the run in pdmux to see the question and answer it in that session, or do the work yourself. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 864,
+          "y": 960
+        }
+      },
+      {
+        "id": "heldStopped",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue before the coding CLI said it was done: an hour passed, the session could not be used, or someone typed in it. Open the run in pdmux to continue it from that step, or do the work yourself. pdmux will not take this issue again."
         },
         "position": {
           "x": 288,
           "y": 960
+        }
+      },
+      {
+        "id": "heldUnchecked",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "The coding CLI said this issue is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 576,
+          "y": 1280
+        }
+      },
+      {
+        "id": "person",
+        "type": "handoff",
+        "config": {
+          "message": "This issue is left to a person. The comment on the issue says where the work stopped."
+        },
+        "position": {
+          "x": 288,
+          "y": 1440
         }
       },
       {
@@ -726,7 +1088,31 @@
         "config": {},
         "position": {
           "x": 0,
-          "y": 1120
+          "y": 1440
+        }
+      },
+      {
+        "id": "cleanup",
+        "type": "cleanup.start",
+        "config": {
+          "when": "both"
+        },
+        "position": {
+          "x": 1216,
+          "y": 0
+        }
+      },
+      {
+        "id": "note",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "pdmux stopped working on this issue: its run failed or was cancelled. Open the run in pdmux to see where, or do the work yourself. pdmux will not take this issue again."
+        },
+        "position": {
+          "x": 1216,
+          "y": 160
         }
       }
     ],
@@ -763,38 +1149,158 @@
       },
       {
         "id": "e6",
-        "from": "work",
-        "to": "finish",
-        "when": "done"
+        "from": "pick",
+        "to": "heldStopped",
+        "when": "failure"
       },
       {
         "id": "e7",
-        "from": "work",
-        "to": "hold",
-        "when": "blocked"
+        "from": "launch",
+        "to": "heldStopped",
+        "when": "failure"
       },
       {
         "id": "e8",
         "from": "work",
-        "to": "hold",
-        "when": "no-result"
+        "to": "check",
+        "when": "done"
       },
       {
         "id": "e9",
         "from": "work",
-        "to": "hold",
-        "when": "intervened"
+        "to": "heldBlocked",
+        "when": "blocked"
       },
       {
         "id": "e10",
+        "from": "work",
+        "to": "heldQuestion",
+        "when": "waiting"
+      },
+      {
+        "id": "e11",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "no-result"
+      },
+      {
+        "id": "e12",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "intervened"
+      },
+      {
+        "id": "e13",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "interrupted"
+      },
+      {
+        "id": "e14",
+        "from": "work",
+        "to": "heldStopped",
+        "when": "failure"
+      },
+      {
+        "id": "e15",
+        "from": "check",
+        "to": "pushed",
+        "when": "pass"
+      },
+      {
+        "id": "e16",
+        "from": "check",
+        "to": "kept",
+        "when": "fail"
+      },
+      {
+        "id": "e17",
+        "from": "check",
+        "to": "heldUnchecked",
+        "when": "no-record"
+      },
+      {
+        "id": "e18",
+        "from": "check",
+        "to": "heldUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e19",
+        "from": "kept",
+        "to": "finish",
+        "when": "true"
+      },
+      {
+        "id": "e20",
+        "from": "kept",
+        "to": "heldUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e21",
+        "from": "kept",
+        "to": "heldUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e22",
+        "from": "pushed",
+        "to": "finishPushed",
+        "when": "true"
+      },
+      {
+        "id": "e23",
+        "from": "pushed",
+        "to": "heldUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e24",
+        "from": "pushed",
+        "to": "heldUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e25",
         "from": "finish",
         "to": "release",
         "when": "success"
       },
       {
-        "id": "e11",
-        "from": "hold",
+        "id": "e26",
+        "from": "finishPushed",
         "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e27",
+        "from": "heldBlocked",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e28",
+        "from": "heldQuestion",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e29",
+        "from": "heldStopped",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e30",
+        "from": "heldUnchecked",
+        "to": "person",
+        "when": "success"
+      },
+      {
+        "id": "e31",
+        "from": "cleanup",
+        "to": "note",
         "when": "success"
       }
     ],

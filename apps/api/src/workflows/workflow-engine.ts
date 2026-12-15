@@ -3455,6 +3455,8 @@ export class WorkflowEngine {
         const found = (view.sessions ?? []).find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
         return stepHookNote(node.type, found?.activity?.profile ?? null, view.hookState)?.state === "absent";
       },
+      // No status changes: the step still waits for the terminal, where the person answers.
+      heldForPerson: (run) => this.event((events) => events.run(run, "needs-attention", null)),
       resultFile: (run, node, step) => (node.type === TASK_TYPE && taskFormat(node.config) ? taskTemplateValues(taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt })).task.resultPath : null),
       hasBranch: (definition, node, branch) => branchLeaves(definition, node, branch),
     };

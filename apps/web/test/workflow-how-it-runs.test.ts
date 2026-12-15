@@ -65,13 +65,6 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
     expect(byId(definition, "ship")?.config.questions).toEqual({ by: "ai" });
   });
 
-  it("a queue: one task decides done or not; anything but DONE leaves the issue to a person", () => {
-    const definition = workflowTemplate("githubIssues", english.workflows.templates, "en", alone("githubIssues"));
-    expect(next(definition, "find", "found")).toBe("pick");
-    expect(next(definition, "launch", "success")).toBe("work");
-    expect(["done", "blocked", "no-result", "intervened"].map((when) => next(definition, "work", when))).toEqual(["finish", "hold", "hold", "hold"]);
-    expect(byId(definition, "work")?.config.text).toBe(english.workflows.templates.issueQueue.task);
-  });
 
   it("needs a label or an author without a person, and neither when a person is asked", () => {
     expect(templateNeedsFilter(alone("githubIssues", { author: "" }))).toBe(true);
@@ -123,3 +116,48 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
     expect(JSON.parse(readFileSync(ALONE_FIXTURE, "utf8"))).toEqual(JSON.parse(JSON.stringify(made)));
   });
 });
+
+describe("[TC-PDFLOW-681] the queue without a person closes only checked, committed work and leaves the rest to a person with one comment", () => {
+  const HELD = ["heldBlocked", "heldQuestion", "heldStopped", "heldUnchecked"];
+  for (const id of ["githubIssues", "jiraIssues"] as const) {
+    for (const [locale, catalog] of [["en", english], ["ko", korean]] as const) {
+      it(`${id} (${locale}): every way out of the work, the check before closing, one comment, labels as written`, () => {
+        const definition = workflowTemplate(id, catalog.workflows.templates, locale, alone(id, { progress: { started: "doing", done: "", blocked: "stuck" } }));
+        const ways = ["done", "blocked", "waiting", "no-result", "intervened", "interrupted", "failure"];
+        expect(ways.map((when) => next(definition, "work", when))).toEqual(["check", "heldBlocked", "heldQuestion", "heldStopped", "heldStopped", "heldStopped", "heldStopped"]);
+        expect(["pick", "launch"].map((from) => next(definition, from, "failure"))).toEqual(["heldStopped", "heldStopped"]);
+        // DONE closes only when the session's repository says the run committed and left nothing uncommitted.
+        expect(byId(definition, "check")?.config).toEqual({ since: "work", rules: [{ id: "work", kind: "git", test: "clean", scope: "run" }] });
+        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true")]).toEqual(["kept", "finish", "pushed", "finishPushed"]);
+        const unchecked: Array<[string, string]> = [["check", "no-record"], ["check", "failure"], ["kept", "false"], ["kept", "failure"], ["pushed", "false"], ["pushed", "failure"]];
+        expect(unchecked.map(([from, when]) => next(definition, from, when))).toEqual(unchecked.map(() => "heldUnchecked"));
+        const closing = definition.nodes.filter((node) => node.type === "issue.update" && node.config.status !== undefined).map((node) => node.id);
+        expect(closing).toEqual(["finish", "finishPushed"]);
+        expect(byId(definition, "finish")?.config.comment).toContain("{{ nodes.work.output.value }}");
+        // Each other way: one comment in words of its own, the labels moved back, then the hand-over.
+        for (const held of HELD) {
+          const config = byId(definition, held)?.config ?? {};
+          expect([held, config.comment, config.addLabels, config.removeLabels]).toEqual([held, expect.not.stringContaining("{{"), ["stuck"], ["doing"]]);
+          expect(definition.edges.filter((edge) => edge.from === held).map((edge) => [edge.to, edge.when])).toEqual([["person", "success"]]);
+        }
+        expect(byId(definition, "person")?.type).toBe("handoff");
+        expect(next(definition, "cleanup", "success")).toBe("note");
+        expect(byId(definition, "note")?.config).toMatchObject({ addLabels: ["stuck"], removeLabels: ["doing"], comment: expect.not.stringContaining("{{") });
+        // Tried once: a run that ended without DONE leaves the issue to the person.
+        expect((byId(definition, "find")?.config.skip as { maxAttempts?: number } | undefined)?.maxAttempts).toBe(1);
+        const labels = definition.nodes.flatMap((node) => [node.config.addLabels, node.config.removeLabels, node.config.labels].flat()).filter((label) => label !== undefined);
+        expect([...new Set(labels)].sort()).toEqual(["doing", "stuck"]);
+      });
+    }
+  }
+
+  it("no label is moved when none was written, and DONE holds only short commit hashes", () => {
+    const definition = workflowTemplate("githubIssues", english.workflows.templates, "en", alone("githubIssues"));
+    expect(definition.nodes.filter((node) => node.config.addLabels !== undefined || node.config.removeLabels !== undefined)).toEqual([]);
+    const outcomes = byId(definition, "work")?.config.outcomes as Array<{ name: string; pattern: string }>;
+    const done = new RegExp(outcomes.find((outcome) => outcome.name === "done")?.pattern ?? "");
+    expect(["DONE 1a2b3c4", "DONE 1a2b3c4 5d6e7f8 ", "DONE", "DONE: fixed", "DONE 1a2b3c4 token=abc", "DONE ghp_abcdefghijklmnop"].map((line) => done.test(line))).toEqual([true, true, false, false, false, false]);
+    expect(byId(definition, "work")?.config.text).toBe(english.workflows.templates.issueQueue.task);
+  });
+});
+

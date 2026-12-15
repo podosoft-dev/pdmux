@@ -4,6 +4,12 @@
 
 ## 0.23.0
 
+- Fixed: the issue queues without a person close an issue only when the session's repository shows
+  new commits and nothing uncommitted, and say nothing was pushed; every other end, a question the
+  AI gives to a person included, hands the run over with one comment that says where it stopped,
+  moves the written labels back and does not take the issue again. A question held for a person in
+  a step without a `waiting` branch is announced as a run that needs attention, and masking an
+  ask's text takes linear time (#51).
 - Fixed: a personal API key that started a run on the REST API could answer that run's approval
   there, as the rule refusing it read only MCP; the key is now named on every workflow route, so
   it is refused whichever way the run was started and answered, and an answer with a key over

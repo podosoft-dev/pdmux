@@ -338,4 +338,16 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     expect(asks).not.toContain('"questions"');
     expect(asks).not.toContain('"author"');
   });
+  test("[TC-PDWEB-383] a queue's line follows the choice: what it does, that it does not push, when it closes, when a person is asked", async ({ page }) => {
+    const words = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ? korean.workflows : english.workflows;
+    const choice = (runs: string) => page.locator(`[data-testid="template-runs-choice"][data-runs="${runs}"]`);
+    for (const id of ["githubIssues", "jiraIssues"] as const) {
+      await openQuestions(page, id);
+      await expect(page.getByTestId("template-description")).toHaveText(words.templates[id].descriptionAlone);
+      await choice("asks").click();
+      await expect(page.getByTestId("template-description")).toHaveText(words.templates[id].description);
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("workflow-gallery")).toHaveCount(0);
+    }
+  });
 });

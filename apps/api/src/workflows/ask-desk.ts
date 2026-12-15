@@ -115,6 +115,12 @@ export interface DeskPort<Run, Step extends DeskStep, Session> {
   send(run: Run, step: Step, session: Session, action: "keys" | "send", request: { keys?: string[]; text: string; submit: boolean; askId?: string; answer?: AskPress["answer"] }): Promise<DeskResult>;
   awaitDispatch(run: Run, step: Step, session: Session, action: "keys" | "send"): Promise<DeskResult>;
   allowed(run: Run, step: Step, hostId: string, entry: { decision: "allow-once" | "refuse"; subject: string; by: "ai" | "pdmux" }): void;
+  /**
+   * A question went to a person and the step goes on waiting for the terminal: tell people as a run
+   * that needs attention is told (`workflow.run.needs-attention`), once per question. A step with a
+   * `waiting` branch leaves by it instead, and what that branch leads to tells them.
+   */
+  heldForPerson?(run: Run, step: Step): void;
   hasBranch(definition: WorkflowDefinition, node: WorkflowNode, branch: string): boolean;
   /** Whether the host reported the CLI's hooks absent for this session's program (`stepHookNote`). */
   hooksAbsent?(run: Run, node: WorkflowNode, session: Session): Promise<boolean>;
@@ -291,11 +297,13 @@ class Desk<Run, Step extends DeskStep, Session> {
   /** A question this step will not answer: a person's, by the `waiting` branch where the step has it, else as an open question always was. */
   private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", reason, cost);
+    const fresh = this.desk.held?.id !== occurrence(ask);
     if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
     if (this.port.hasBranch(this.context.definition, this.context.node, "waiting")) {
       if (settled?.kind === "done") return this.finish(settled);
       return this.finish({ kind: "done", status: "succeeded", branch: "waiting", output: { ask } });
     }
+    if (fresh) this.port.heldForPerson?.(this.context.run, this.context.step);
     return this.turn();
   }
 

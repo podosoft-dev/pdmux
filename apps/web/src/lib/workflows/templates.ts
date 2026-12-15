@@ -270,8 +270,19 @@ function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneSta
  * The same queue with no person in it: no question before the start, and instead of the prompt,
  * the wait and the question "is the work done?", one task whose answer is the outcome. The CLI
  * starts in auto mode and an AI answers what it asks; the issue's comment is the review.
- * Whatever does not end in DONE (blocked, no answer, a person who typed in the session) leaves
- * the issue to a person, with the blocked label when one was written.
+ *
+ * - DONE closes the issue only after the session's repository is checked (`check`, WORKFLOWS.md
+ *   §3.9, `scope: "run"`): the run left no change uncommitted and made at least one commit. The
+ *   CLI names its commits on the DONE line, and the closing comment quotes that line, which the
+ *   pattern allows to hold only commit hashes. Nothing is pushed, and the comment says so; a CLI
+ *   that pushed by itself gets a comment that says that instead.
+ * - Everything else ends handed over to a person (§5.4) with ONE comment that says where it
+ *   stopped and what a person can do, in words of its own: nothing the CLI wrote or the screen
+ *   showed, which could hold a secret. A question the AI gives to a person is the `waiting` branch.
+ * - The issue is tried once (`maxAttempts: 1`): a run that handed it over or failed leaves it to the
+ *   person, instead of taking it again every half hour.
+ * - The clean-up does the same for a run that failed or was cancelled where no branch led to a
+ *   person. Labels only as the person wrote them: the started one is taken off, the blocked one put on.
  */
 function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
   const key = "{{ nodes.find.output.key }}";
@@ -279,9 +290,12 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
   const connection = connectionOf(questions, answers);
   const progress: ProgressLabels = (questions.progress ? answers.progress : null) ?? { started: "", done: "", blocked: "" };
   const claims = progress.started !== "";
+  const done = { connection, issue: key, ...moved(progress.done, progress.started), status: tracker.doneStatus };
+  const held = (id: string, comment: string): WorkflowNode => node(id, "issue.update", { connection, issue: key, ...moved(progress.blocked, progress.started), comment });
+  const reason = "{{ nodes.check.output.verdicts.0.reason }}";
   const nodes = [
     node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
-    node("find", "issue.find", { connection, project: answers.project, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
+    node("find", "issue.find", { connection, project: answers.project, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP, maxAttempts: 1 } }),
     ...(claims ? [node("claim", "issue.update", { connection, issue: key, ...moved(progress.started, "") })] : []),
     node("pick", "session.pick", { want: "shell", program: "claude" }),
     node("tag", "session.tag", { tags: ["{{ nodes.find.output.title }}"] }, { onError: "continue" }),
@@ -289,12 +303,25 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     node("work", TASK_TYPE, {
       text: words.task,
       result: "line",
-      outcomes: [{ name: "done", pattern: "^DONE\\b", ...labelsIn(locale, words.done) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.blocked) }],
+      // DONE holds only commit hashes and spaces after it, so the closing comment can quote the line.
+      outcomes: [{ name: "done", pattern: "^DONE [0-9a-f][0-9a-f ]{6,190}$", ...labelsIn(locale, words.done) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.blocked) }],
       ...AI_ANSWERS,
     }, { timeoutMs: 3_600_000 }),
-    node("finish", "issue.update", { connection, issue: key, ...moved(progress.done, progress.started), status: tracker.doneStatus, comment: words.doneComment }),
-    node("hold", "issue.update", { connection, issue: key, ...moved(progress.blocked, progress.started), comment: words.blockedComment }),
+    node("check", "session.check", { since: "work", rules: [{ id: "work", kind: "git", test: "clean", scope: "run" }] }),
+    // Not passed: committed and not pushed is the outcome wanted here, every other reason is not.
+    node("kept", "condition", { left: reason, op: "matches", right: "^run-(unpushed|no-upstream)$" }),
+    // Passed: committed and pushed, by the CLI itself; a run that changed nothing passes too, with no file.
+    node("pushed", "condition", { left: "{{ nodes.check.output.verdicts.0.count }}", op: "gt", right: "0" }),
+    node("finish", "issue.update", { ...done, comment: words.doneAloneComment }),
+    node("finishPushed", "issue.update", { ...done, comment: words.donePushedComment }),
+    held("heldBlocked", words.heldBlocked),
+    held("heldQuestion", words.heldQuestion),
+    held("heldStopped", words.heldStopped),
+    held("heldUnchecked", words.heldUnchecked),
+    node("person", "handoff", { message: words.handedOver }),
     node("release", "lease.release"),
+    node("cleanup", CLEANUP_ENTRY_TYPE, { when: "both" }),
+    held("note", words.stoppedAlone),
   ];
   const links: Array<[string, string, string]> = [
     ["schedule", "find", "success"],
@@ -302,12 +329,32 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ["pick", "tag", "success"],
     ["tag", "launch", "success"],
     ["launch", "work", "success"],
-    ["work", "finish", "done"],
-    ["work", "hold", "blocked"],
-    ["work", "hold", "no-result"],
-    ["work", "hold", "intervened"],
+    ["pick", "heldStopped", "failure"],
+    ["launch", "heldStopped", "failure"],
+    ["work", "check", "done"],
+    ["work", "heldBlocked", "blocked"],
+    ["work", "heldQuestion", "waiting"],
+    ["work", "heldStopped", "no-result"],
+    ["work", "heldStopped", "intervened"],
+    ["work", "heldStopped", "interrupted"],
+    ["work", "heldStopped", "failure"],
+    ["check", "pushed", "pass"],
+    ["check", "kept", "fail"],
+    ["check", "heldUnchecked", "no-record"],
+    ["check", "heldUnchecked", "failure"],
+    ["kept", "finish", "true"],
+    ["kept", "heldUnchecked", "false"],
+    ["kept", "heldUnchecked", "failure"],
+    ["pushed", "finishPushed", "true"],
+    ["pushed", "heldUnchecked", "false"],
+    ["pushed", "heldUnchecked", "failure"],
     ["finish", "release", "success"],
-    ["hold", "release", "success"],
+    ["finishPushed", "release", "success"],
+    ["heldBlocked", "person", "success"],
+    ["heldQuestion", "person", "success"],
+    ["heldStopped", "person", "success"],
+    ["heldUnchecked", "person", "success"],
+    ["cleanup", "note", "success"],
   ];
   const edges = links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when }));
   return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });

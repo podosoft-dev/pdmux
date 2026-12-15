@@ -141,6 +141,8 @@ interface Harness {
   session: FakeSession;
   execs: PendingExec[];
   audits: AuditEntry[];
+  /** The run statuses announced (`WorkflowEvents.run`), in order. */
+  notices: string[];
   drain(): Promise<void>;
   heartbeat(): Promise<void>;
   finish(id: string, status: string, extra?: Json): Promise<void>;
@@ -235,10 +237,13 @@ async function harness(): Promise<Harness> {
     now: () => clock.now,
   };
   const engine = new WorkflowEngine(deps);
+  const notices: string[] = [];
+  const quiet = (): void => undefined;
+  engine.setPorts({ events: { run: (_run, status) => { notices.push(status); }, stepFailed: quiet, approval: quiet, reminded: quiet, decided: quiet } });
   const service = new WorkflowsService(repos, engine, () => clock.now);
   let ran = 0;
   const made: Harness = {
-    db, root, service, dispatch, clock, session, execs, audits,
+    db, root, service, dispatch, clock, session, execs, audits, notices,
     async drain() {
       for (;;) {
         const index = jobs.findIndex((job) => job.dueAt <= clock.now);
@@ -598,3 +603,25 @@ describe("[TC-PDFLOW-676] after an agent.answer, a dialog the CLI opens at once 
     expect((await h.steps(runId)).get("next")?.status).toBe("waiting");
   });
 });
+
+describe("[TC-PDFLOW-682] a question that goes to a person while the step waits is announced once", () => {
+  it("tells people as a run that needs attention, once, while the run keeps running", async () => {
+    const h = await harness();
+    const { runId, press } = await untilTestPressed(h);
+    h.clock.now += 358;
+    await h.finish(press.id, "done");
+    expect(h.notices).not.toContain("needs-attention");
+    for (let beat = 0; beat < 4; beat++) {
+      h.clock.now += 5_000;
+      await h.heartbeat();
+    }
+    expect(((await h.steps(runId)).get("task")?.output?.desk as Json | undefined)?.held).toMatchObject({ why: "unseen" });
+    expect(h.notices.filter((status) => status === "needs-attention")).toHaveLength(1);
+    // The same question, still open: no second notice.
+    h.clock.now += 60_000;
+    await h.heartbeat();
+    expect(h.notices.filter((status) => status === "needs-attention")).toHaveLength(1);
+    expect((await h.run(runId)).status).toBe("running");
+  });
+});
+
