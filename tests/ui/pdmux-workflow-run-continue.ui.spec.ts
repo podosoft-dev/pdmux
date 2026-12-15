@@ -254,27 +254,33 @@ async function sessionConfirm(page: Page, request: APIRequestContext, runId: str
     ];
     await route.fulfill({ response, json: body });
   });
-  await ready(page, `/workflows/runs/${runId}`);
-  // Another run of the workflow is a change the page hears about, and it reads this run again.
-  await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
-  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click({ timeout: 20_000 });
-  await page.getByTestId("workflow-step-continue").click();
-  const note = page.getByTestId("workflow-step-continue-session");
-  await expect(note).toBeVisible();
-  await expect(note).toContainText(HELD.sessionName);
-  await expect(note).toContainText(HELD.hostLabel);
-  await page.screenshot({ path: test.info().outputPath(`continue-session-${width}.png`) });
-  const box = await rects(page, { dialog: '[data-testid="workflow-step-continue-confirm"]', note: '[data-testid="workflow-step-continue-session"]', runs: '[data-testid="workflow-step-continue-runs"]' });
-  expect(box.note, "the session sentence has no box").not.toBeNull();
-  expect(box.note!.left).toBeGreaterThanOrEqual(box.dialog!.left);
-  expect(box.note!.right).toBeLessThanOrEqual(box.dialog!.right);
-  expect(box.note!.bottom, "the session sentence is first, above what runs again").toBeLessThanOrEqual(box.runs!.top + 0.5);
-  const cut = await note.evaluate((element) => element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
-  expect(cut, "the session sentence is cut").toBe(false);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-  const buttons = await page.getByTestId("workflow-step-continue-confirm").locator("button").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
-  if (width < 600) for (const height of buttons) expect(height, "a dialog button is under 44px on touch").toBeGreaterThanOrEqual(44);
-  await page.keyboard.press("Escape");
+  try {
+    await ready(page, `/workflows/runs/${runId}`);
+    // Another run of the workflow is a change the page hears about, and it reads this run again.
+    await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
+    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click({ timeout: 20_000 });
+    await page.getByTestId("workflow-step-continue").click();
+    const note = page.getByTestId("workflow-step-continue-session");
+    await expect(note).toBeVisible();
+    await expect(note).toContainText(HELD.sessionName);
+    await expect(note).toContainText(HELD.hostLabel);
+    await page.screenshot({ path: test.info().outputPath(`continue-session-${width}.png`) });
+    const box = await rects(page, { dialog: '[data-testid="workflow-step-continue-confirm"]', note: '[data-testid="workflow-step-continue-session"]', runs: '[data-testid="workflow-step-continue-runs"]' });
+    expect(box.note, "the session sentence has no box").not.toBeNull();
+    expect(box.note!.left).toBeGreaterThanOrEqual(box.dialog!.left);
+    expect(box.note!.right).toBeLessThanOrEqual(box.dialog!.right);
+    expect(box.note!.bottom, "the session sentence is first, above what runs again").toBeLessThanOrEqual(box.runs!.top + 0.5);
+    const cut = await note.evaluate((element) => element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1);
+    expect(cut, "the session sentence is cut").toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const buttons = await page.getByTestId("workflow-step-continue-confirm").locator("button").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
+    if (width < 600) for (const height of buttons) expect(height, "a dialog button is under 44px on touch").toBeGreaterThanOrEqual(44);
+    await page.keyboard.press("Escape");
+  } finally {
+    // ⚠ The cleanup cancels and deletes this workflow, which the page hears and reads this run again. A read still in
+    // the handler when the test ends throws "Response has been disposed" into this test or the next one in the worker.
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+  }
 }
 
 test("[TC-PDWEB-143] the confirmation names the session a typing step types into", { tag: "@exclusive" }, async ({ page, request }) => {
