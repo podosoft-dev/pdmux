@@ -42,6 +42,13 @@ type HookUpdate struct {
 	// ConversationTranscript the path of its transcript, both "" when the
 	// payload does not name a usable one (conversationOf).
 	Conversation, ConversationTranscript string
+	// Tool says the event is about the CLI's tool calls (PreToolUse,
+	// PostToolUse, PostToolUseFailure, PostToolBatch); Call is the call it
+	// names (`tool_use_id`), CallEnds that it is that call's result, and
+	// CallKey what the call runs, so a PermissionRequest, which names no call,
+	// finds the call it asks for (hook_calls.go). Read for Claude Code only.
+	Tool, CallEnds bool
+	Call, CallKey  string
 }
 
 // How a turn ended, as `muxActivity.ended` carries it.
@@ -144,6 +151,9 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	}
 	if adapter == "claude" || adapter == "codex" {
 		update.Conversation, update.ConversationTranscript = conversationOf(raw)
+	}
+	if adapter == "claude" {
+		update.Tool, update.Call, update.CallKey, update.CallEnds = callOf(update.Event, raw)
 	}
 	update.Event = bounded(update.Event, 64)
 	return update, true

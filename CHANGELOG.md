@@ -4,6 +4,9 @@
 
 ## 0.23.0
 
+- Fixed: a session whose AI CLI asks a question while another command of the same message runs no
+  longer shows as working, and the question stays until it is answered, refused or the turn ends; an
+  AI's answer refused while the same dialog is still open is judged once more before a person is called.
 - Added: an issue's comment from the templates without a person quotes the coding CLI's own words for
   the issue's writer (what it did, why it stopped, or the answer), made inert before they are posted;
   a prompt whose questions an AI answers tells the CLI to keep each command short enough to check.

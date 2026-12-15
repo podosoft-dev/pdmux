@@ -37,6 +37,13 @@ type HookRecord struct {
 	// ⚠ IT CAN HOLD SECRETS: it lives only in this user-only file, never in a log.
 	Ask   *protocol.MuxAsk `json:"ask,omitempty"`
 	AskID string           `json:"askId,omitempty"`
+	// Calls are the tool calls of this turn that started and did not end,
+	// AskCalls the calls the held ask belongs to, and Queued the asks of other
+	// calls that came while it was open, earliest first (hook_calls.go).
+	// ⚠ QUEUED ASKS HOLD WHAT ASK HOLDS: secrets too.
+	Calls    []HookCall  `json:"calls,omitempty"`
+	AskCalls []string    `json:"askCalls,omitempty"`
+	Queued   []QueuedAsk `json:"queued,omitempty"`
 	// Ended is how the last turn ended, "" when the last event does not say.
 	Ended string `json:"ended,omitempty"`
 	// PromptAt is when a prompt was last submitted, Unix milliseconds.
@@ -420,24 +427,29 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		Adapter: adapter, State: update.State, Event: update.Event, At: atMs,
 		PID: pid, Model: update.Model, Effort: update.Effort, Ended: update.Ended, Seq: stamp, Boot: boot,
 	}
-	if ok && sameBoot && previous.PID == pid {
+	sameRun := ok && sameBoot && previous.PID == pid
+	if sameRun {
 		record = record.withPrompts(previous.Prompts())
 		record.Conversation, record.ConversationTranscript = previous.Conversation, previous.ConversationTranscript
 		if update.KeepAsk {
 			record.Ask, record.AskID = previous.Ask, previous.AskID
+			record.AskCalls, record.Queued = previous.AskCalls, previous.Queued
 		}
+		record.Calls = nextCalls(previous.Calls, update)
+	} else {
+		record.Calls = nextCalls(nil, update)
 	}
 	if update.Prompt {
 		mark := PromptMark{At: atMs, Tag: update.PromptTag, Transcript: update.Transcript, ID: update.PromptID, Seq: stamp}
 		record = record.withPrompts(append(record.Prompts(), mark))
 	}
-	if update.Ask != nil && !holdsAskFor(record, update) {
+	if sameRun && askOfCalls(&record, previous, update) {
+		// Decided by the calls: another call's event, or the end of the ask's own.
+	} else if update.Ask != nil && !holdsAskFor(record, update) {
 		// A new occurrence gets an id of its own, also when it asks what the
 		// last one asked: an answer names the occurrence it is for.
-		ask := *update.Ask
-		occurrence := newAskOccurrence()
-		ask.ID = &occurrence
-		record.Ask, record.AskID = &ask, update.AskID
+		record.Ask, record.AskID = withOccurrence(*update.Ask), update.AskID
+		record.AskCalls = callsAsked(record.Calls, update)
 	}
 	if update.Conversation != "" {
 		record.Conversation, record.ConversationTranscript = update.Conversation, update.ConversationTranscript

@@ -57,6 +57,8 @@ interface DeskState {
   noAskSince?: number | null;
   /** pdmux's own refusals of a command its dialog showed only in part (`PARTIAL_REFUSALS`). */
   partial?: number;
+  /** The occurrence whose answer the agent refused once (`moved`): it is taken up again once, then it is a person's. */
+  moved?: string | null;
 }
 
 /** The desk's last press: when it went in, when it was done, and the occurrence it answered (`askId`). */
@@ -496,7 +498,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     const cost = { costUsd: this.desk.verdict?.costUsd ?? null, durationMs: this.desk.verdict?.durationMs ?? null };
     if (delivered.kind === "done" && delivered.status === "failed" && (delivered.code === "ASK_CHANGED" || delivered.code === "NOT_WAITING")) {
       // Refused: nothing was pressed. A person answered meanwhile, or the CLI moved on.
-      return this.moved(ask, cost);
+      return this.moved(ask, cost, delivered.code);
     }
     // The Escape of a refusal went in and its words could not follow: refused all the same, with a note.
     const wordless = delivered.kind === "done" && delivered.status === "failed" && delivered.code === REFUSED_NO_WORDS && press?.answer.act === "refuse";
@@ -528,11 +530,19 @@ class Desk<Run, Step extends DeskStep, Session> {
   /**
    * A person answered (or the CLI moved on) while the judge thought: nothing was pressed.
    * ⚠ A PERSON'S ANSWER KEEPS THE RUN. The step goes back to waiting for the turn, never out by the
-   * `waiting` branch with an ask that is gone; the same occurrence still open stays a person's (`held`).
+   * `waiting` branch with an ask that is gone.
+   * ⚠ `NOT_WAITING` ON THE SAME OCCURRENCE IS TAKEN UP AGAIN ONCE. The agent also says so when its look
+   * fell between two events of the CLI (another tool call of the same message starting or ending while
+   * the dialog stays open): if the same occurrence is still open, the question is judged again, or
+   * pressed again, by the usual rules (`asked`). Refused a second time, it is a person's (`held`).
+   * `ASK_CHANGED` names another occurrence: the one answered is a person's at once.
    */
-  private async moved(ask: MuxAsk | null, cost: { costUsd: number | null; durationMs: number | null }): Promise<DeskResult> {
+  private async moved(ask: MuxAsk | null, cost: { costUsd: number | null; durationMs: number | null }, code?: string): Promise<DeskResult> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", HELD_REASON.moved, cost);
-    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why: "moved" }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
+    const id = occurrence(ask);
+    const again = code === "NOT_WAITING" && Boolean(ask?.id) && this.desk.moved !== id;
+    const held = again ? null : { id, why: "moved" as const };
+    if (!(await this.save({ phase: "turn", ask: null, held, moved: again ? id : (this.desk.moved ?? null), decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
     return this.turn();
   }
 
