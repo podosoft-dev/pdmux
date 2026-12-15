@@ -23,7 +23,8 @@
   const PAD = $derived(phone ? "px-4" : "px-2");
 </script>
 
-<!-- `minmax(0, 1fr)`: a long repository address or file list wraps or truncates instead of widening the page. -->
+<!-- `minmax(0, 1fr)`: a long repository address or file list wraps or truncates instead of widening the page.
+     The address wraps whole (`wrap-anywhere`): cut, a phone had no way to read the rest (no pointer, no tooltip). -->
 <div class="grid grid-cols-[minmax(0,1fr)] gap-0.5 pt-1" data-testid="home-seen">
   <h3 class={["text-muted-foreground pt-1 text-xs font-medium", PAD]} data-testid="home-seen-title">{copy.seenTitle}</h3>
   <p class={["text-muted-foreground text-xs", PAD]} data-testid="home-seen-note">{fmt(copy.seenNote, { minutes: Math.max(1, Math.round(seen.freshSec / 60)) })}</p>
@@ -32,7 +33,7 @@
       {@const files = seenFilesWords(overlap, copy)}
       {@const rest = seenFilesRestWords(overlap, copy)}
       <li class={["flex min-w-0 flex-col gap-0.5", PAD, phone ? "py-2" : "py-1"]} data-testid="home-seen-row">
-        <span class="text-ui truncate font-medium" title={overlap.repo ?? overlap.a.name} data-testid="home-seen-repo">{overlap.repo ?? overlap.a.name}</span>
+        <span class="text-ui font-medium wrap-anywhere" data-testid="home-seen-repo">{overlap.repo ?? overlap.a.name}</span>
         <span class="text-muted-foreground text-xs [overflow-wrap:anywhere]" data-testid="home-seen-hosts">{seenHostsWords(overlap, copy)}</span>
         <span class="text-muted-foreground flex min-w-0 items-end gap-1 text-xs" title={overlap.files ? overlap.files.join("\n") : files} data-testid="home-seen-files">
           <span class="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{files}</span>

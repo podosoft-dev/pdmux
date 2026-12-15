@@ -9,8 +9,8 @@ import { mockApprovals, QUIET, WAITING } from "../helpers/attention";
  * The answer of `GET /claims` is mocked in the shape the API's own route test reads back ([TC-PDCOORD-112]); the
  * "nothing found" case also runs once against the real route.
  *
- * - [TC-PDWEB-359] shown without any claim, with a long address, a cut list of many files and three pairs, at 1440,
- *   390 and 320; and a reader without file names (null) still reads a sentence.
+ * - [TC-PDWEB-359] shown without any claim, with a long address (wrapped whole, never cut), a cut list of many files
+ *   and three pairs, at 1440, 390 and 320; and a reader without file names (null) still reads a sentence.
  * - [TC-PDWEB-360] not there when there is neither a claim nor a found overlap, also from an older server's answer.
  */
 
@@ -124,6 +124,9 @@ for (const look of LOOKS) {
       await expect(section.getByTestId("home-seen-row")).toHaveCount(3);
       const first = section.getByTestId("home-seen-row").first();
       await expect(first.getByTestId("home-seen-repo")).toHaveText(LONG_REPO);
+      // Whole, wrapped: cut, a phone had no way to read the rest of the address (no pointer, no tooltip).
+      const cut = await first.getByTestId("home-seen-repo").evaluate((node) => node.scrollWidth - node.clientWidth);
+      expect(cut, `${label}: the repository address is cut`).toBeLessThanOrEqual(0);
       await expect(first.getByTestId("home-seen-hosts")).toContainText(String(WAITING.label));
       await expect(first.getByTestId("home-seen-hosts")).toContainText(String(QUIET.label));
       await expect(first.getByTestId("home-seen-hosts")).toContainText("feature/seen-layout");
