@@ -526,6 +526,7 @@ describe("selection only ever widens", () => {
     "desktop-protocol": ["apps/api/src/desktop/agent-cache.ts", [A + "hosts.api.spec.ts", U + "pdmux-desktop-link.ui.spec.ts"]],
     "api-workflows": ["apps/api/src/ai-programs/ai-program-profiles.ts", [A + "pdmux-notify.api.spec.ts", A + "account-sessions.api.spec.ts"]],
     "api-claims": ["apps/api/src/claims/claim-audit.ts", [U + "pdmux-home-claims.ui.spec.ts", U + "pdmux-home-hosts.ui.spec.ts"]],
+    "api-notes": ["apps/web/src/lib/notes/notes-model.ts", [U + "pdmux-session-notes.ui.spec.ts"]],
     "api-vm": ["apps/api/src/vm/dto/vm.dto.ts", [U + "pdmux-terminal-presentation.ui.spec.ts", U + "pdmux-vm-power.ui.spec.ts"]],
     "api-git": ["apps/api/src/git/commit-order.ts", [U + "pdmux-git-refresh.ui.spec.ts", U + "pdmux-dashboard.ui.spec.ts"]],
     "api-files": ["apps/api/src/file-transfers/file-transfer-budget.ts", [A + "pdmux-files.api.spec.ts", U + "pdmux-file-links.ui.spec.ts"]],
