@@ -7,13 +7,16 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CLEANUP_ENTRY_TYPE, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, type WorkflowDefinition } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, REPEAT_TYPE, type WorkflowDefinition } from "@pdmux/core";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import { workflowTemplate } from "../src/lib/workflows/templates";
+import { GALLERY_ISSUE_SKIP, workflowTemplate } from "../src/lib/workflows/templates";
 
 const FIXTURE = fileURLToPath(new URL("../../api/src/workflows/fixtures/issue-template.json", import.meta.url));
+const QUEUE_FIXTURE = fileURLToPath(new URL("../../api/src/workflows/fixtures/queue-template.json", import.meta.url));
+/** What a person answers in the dialog: a saved connection and a repository, and nothing else. */
+const ANSWERS = { connection: "github", project: "acme/app", label: "", progress: null };
 
 const next = (definition: WorkflowDefinition, from: string, when: string): string | undefined =>
   definition.edges.find((edge) => edge.from === from && edge.when === when)?.to;
@@ -26,7 +29,7 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
     const definition = workflowTemplate("issueEndToEnd", catalog.workflows.templates);
 
     it(`${locale}: finds by the queue's own skip, not by labels, and saves the issue on the picked session's host`, () => {
-      expect(config(definition, "find")).toEqual({ connection: "github", project: "owner/repo", order: "oldest", skip: ISSUE_SKIP_DEFAULT });
+      expect(config(definition, "find")).toEqual({ connection: "github", project: "owner/repo", order: "oldest", skip: GALLERY_ISSUE_SKIP });
       expect(definition.nodes.some((node) => "addLabels" in node.config || "labels" in node.config)).toBe(false);
       expect(config(definition, "read")).toMatchObject({ issue: "{{ subject.key }}", session: "pick", save: { attachments: true } });
       expect(config(definition, "claim")).toMatchObject({ issue: "{{ subject.key }}", stage: "implement" });
@@ -87,9 +90,11 @@ describe("[TC-PDFLOW-344] the issue-to-pull-request template", () => {
     });
   }
 
-  it("the server's copy is the English template as it is", () => {
-    const definition = workflowTemplate("issueEndToEnd", english.workflows.templates);
-    if (process.env.UPDATE_TEMPLATE_FIXTURE === "1") writeFileSync(FIXTURE, `${JSON.stringify(definition, null, 2)}\n`);
-    expect(JSON.parse(readFileSync(FIXTURE, "utf8"))).toEqual(JSON.parse(JSON.stringify(definition)));
-  });
+  for (const [id, file] of [["issueEndToEnd", FIXTURE], ["githubIssues", QUEUE_FIXTURE]] as const) {
+    it(`the server's copy of ${id} is the English template made from a person's answers`, () => {
+      const definition = workflowTemplate(id, english.workflows.templates, "en", ANSWERS);
+      if (process.env.UPDATE_TEMPLATE_FIXTURE === "1") writeFileSync(file, `${JSON.stringify(definition, null, 2)}\n`);
+      expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(JSON.parse(JSON.stringify(definition)));
+    });
+  }
 });

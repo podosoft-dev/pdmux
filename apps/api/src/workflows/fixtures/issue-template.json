@@ -17,10 +17,10 @@
       "type": "issue.find",
       "config": {
         "connection": "github",
-        "project": "owner/repo",
+        "project": "acme/app",
         "order": "oldest",
         "skip": {
-          "held": "workflow",
+          "held": "any",
           "maxAttempts": 3,
           "cooldownMinutes": 30
         }
@@ -64,7 +64,7 @@
       "type": "claim.set",
       "config": {
         "session": "pick",
-        "repo": "github.com/owner/repo",
+        "repo": "github.com/acme/app",
         "issue": "{{ subject.key }}",
         "branch": "pdmux/{{ nodes.find.output.number }}",
         "stage": "implement"
@@ -256,6 +256,17 @@
       }
     },
     {
+      "id": "unshipped",
+      "type": "handoff",
+      "config": {
+        "message": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why."
+      },
+      "position": {
+        "x": 592,
+        "y": 1656
+      }
+    },
+    {
       "id": "cleanup",
       "type": "cleanup.start",
       "config": {
@@ -388,6 +399,12 @@
       "from": "ship",
       "to": "update",
       "when": "pushed"
+    },
+    {
+      "id": "e17b",
+      "from": "ship",
+      "to": "unshipped",
+      "when": "failure"
     },
     {
       "id": "e18",

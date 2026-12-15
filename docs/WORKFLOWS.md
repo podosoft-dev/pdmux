@@ -524,13 +524,27 @@ against either tracker by changing only the connection.
   `http_connection_update` ([MCP.md](MCP.md)).
 
 The gallery has an **issue queue** for each tracker: every 30 minutes it takes the oldest open
-issue labelled `pdmux-auto`, moves it to `pdmux-working`, asks a person, hands it to a coding CLI,
-asks again, and leaves the issue `pdmux-done` (closed, or moved to Done) or `pdmux-blocked` with a
-comment. Skipping puts the labels back.
+issue of a repository or project, asks a person, hands it to a coding CLI, asks again, and leaves
+the issue closed (or moved to Done) with a comment, or comments that it is blocked. Its `skip`
+block (§3.10) passes over an issue an open run of **any** workflow is about (`held: any`), so two
+queues on one repository never take one issue, and one it tried lately: an issue still open when
+its run ends (blocked, or skipped at the question) comes back 30 minutes later, up to three runs.
+`issue.find` can only require labels, not leave one out, so no label keeps an issue out of the
+queue; a blocked label only records it.
+
+The three issue templates ask before they are made, in the new-workflow dialog: the connection
+(one of that tracker's saved connections, to be chosen when there is one or more; with none, or
+when the list cannot be read, the definition names the tracker's kind and the editor shows it as a
+connection to choose), the repository (`owner/repo`) or project key, and
+optionally a label to pick issues by, which pdmux only reads. The queues also offer to record
+progress with labels: a label for started, done and blocked, each optional. A definition holds only
+the labels written there; a claim with no started label would change nothing, so it and its undoing
+are left out. A label is at most 100 characters (an emoji outside the basic plane counts as two), and a label
+written twice is refused: without letter case on GitHub, exactly on Jira, whose labels keep it.
 
 **Issue to pull request** takes a GitHub issue to a pull request with no labels. Started by hand,
-it takes the oldest open issue no run of it holds (the `skip` block of §3.10 holds the issue while
-the run is open and passes over the ones it tried), saves the issue and its files on the picked
+it takes the oldest open issue no run of any workflow holds (the `skip` block of §3.10 holds the
+issue while a run is open and passes over the ones it tried), saves the issue and its files on the picked
 session's host, claims the work (§3.11) and starts Claude Code there. Each of up to three passes
 of a repeat group (§5.5) sends one `agent.task` and checks it with `session.check` from that
 task's prompt (§3.9): a check that finds something missing, or a task that wrote no answer,
@@ -544,7 +558,10 @@ first line, so its hand-over shows the reason. The start sends no mode flag (`pe
 default`), so the CLI uses the host account's own default mode, which may ask. An answer typed in
 the pdmux terminal stops the run's hold (§4): the task takes `intervened` to a hand-over that says a
 person typed and the run let go of the session, and the run can be continued from a step on its
-page. An answer typed in a terminal on the host itself is not seen and hands nothing over. A fleet
+page. A push that fails, for one because a person typed after the work's turn, during the check or
+the hour of the question, hands the run over with a message that the push step on the run page
+says why. The grant to push ended with the run's lease (§4.1), so a continued run pushes only after
+the question is answered again. An answer typed in a terminal on the host itself is not seen and hands nothing over. A fleet
 administrator can turn on *Allow bypass* and change the start's mode (§3.8). Its dry run reads the issue and writes nothing to the tracker or the host (§5.6). The
 project and repository are placeholders to change.
 

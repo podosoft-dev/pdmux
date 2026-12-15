@@ -438,8 +438,10 @@ describe("issue.get and the assignee in the editor", () => {
 
 describe("[TC-PDFLOW-038] the issue queue templates", () => {
   for (const id of ["githubIssues", "jiraIssues"] as const) {
-    it(`${id}: one issue at a time, claimed before the question and given back on skip`, () => {
-      const definition = workflowTemplate(id, english.workflows.templates);
+    it(`${id}: one issue at a time, claimed before the question and given back on skip, by the labels the person wrote`, () => {
+      const project = id === "githubIssues" ? "octo/app" : "OPS";
+      const progress = { started: "started", done: "finished", blocked: "stuck" };
+      const definition = workflowTemplate(id, english.workflows.templates, "en", { connection: "tracker", project, label: "queue", progress });
       expect(definition.concurrency).toEqual({ maxRuns: 1 });
       const next = (from: string, when: string): string | undefined => definition.edges.find((edge) => edge.from === from && edge.when === when)?.to;
       expect(next("find", "found")).toBe("claim");
@@ -447,18 +449,23 @@ describe("[TC-PDFLOW-038] the issue queue templates", () => {
       expect(next("find", "none")).toBeUndefined();
       expect(next("claim", "success")).toBe("gate");
       expect(next("gate", "skip")).toBe("unclaim");
-      const config = (nodeId: string): Record<string, unknown> => definition.nodes.find((node) => node.id === nodeId)!.config;
-      // Skip puts back exactly what the claim moved.
-      expect(config("unclaim").addLabels).toEqual(config("claim").removeLabels);
+      const config = (nodeId: string): Record<string, unknown> => definition.nodes.find((node) => node.id === nodeId)?.config ?? {};
+      // The label issues are picked by is only read: the claim adds the started label and takes nothing off.
+      expect(config("find").labels).toEqual(["queue"]);
+      expect(config("claim")).toMatchObject({ addLabels: ["started"] });
+      expect(config("claim").removeLabels).toBeUndefined();
+      // Skip takes off exactly what the claim added.
       expect(config("unclaim").removeLabels).toEqual(config("claim").addLabels);
-      // Both endings let go of the working label and leave a word on the issue.
+      expect(config("unclaim").addLabels).toBeUndefined();
+      // Both endings let go of the started label, add their own and leave a word on the issue.
+      expect([config("finish").addLabels, config("hold").addLabels]).toEqual([["finished"], ["stuck"]]);
       for (const end of ["finish", "hold"]) {
-        expect(config(end).removeLabels).toEqual(["pdmux-working"]);
+        expect(config(end).removeLabels).toEqual(["started"]);
         expect(config(end).comment).toBeTruthy();
         expect(next(end, "success")).toBe("release");
       }
       const connections = new Set(definition.nodes.filter((node) => node.type.startsWith("issue.")).map((node) => node.config.connection));
-      expect([...connections]).toEqual([id === "githubIssues" ? "github" : "jira"]);
+      expect([...connections]).toEqual(["tracker"]);
     });
   }
 });

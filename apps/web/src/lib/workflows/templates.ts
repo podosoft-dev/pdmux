@@ -6,7 +6,7 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { CLEANUP_ENTRY_TYPE, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
@@ -36,28 +36,162 @@ function build(name: string, nodes: WorkflowNode[], edges: WorkflowDefinition["e
   return autoLayout({ schema: WORKFLOW_SCHEMA, name, inputs: [], nodes, edges, ...rest });
 }
 
-/** The labels an issue queue moves an issue through. The same for both trackers: Jira's may not hold a space. */
-const QUEUE_LABELS = { queued: "pdmux-auto", working: "pdmux-working", done: "pdmux-done", blocked: "pdmux-blocked" } as const;
+/** The tracker an issue template's steps speak to, and whether the person may name labels that mark its progress. */
+export interface TemplateQuestions {
+  /** The kind of connection asked for. Its project is `owner/repo` on GitHub and a project key on Jira. */
+  tracker: "github" | "jira";
+  /** Whether to offer the switch for the started, done and blocked labels. */
+  progress: boolean;
+}
+
+const ISSUE_QUESTIONS = {
+  issueEndToEnd: { tracker: "github", progress: false },
+  githubIssues: { tracker: "github", progress: true },
+  jiraIssues: { tracker: "jira", progress: true },
+} as const satisfies Record<string, TemplateQuestions>;
+
+/** What a template asks before it is made. A template not named here is made on the click. */
+export const TEMPLATE_QUESTIONS: Partial<Record<WorkflowTemplateId, TemplateQuestions>> = ISSUE_QUESTIONS;
+
+/** The labels a queue moves an issue through, each optional: an empty one is never written. */
+export interface ProgressLabels {
+  started: string;
+  done: string;
+  blocked: string;
+}
+
+export interface TemplateAnswers {
+  /** A saved connection's name; empty when there is none to choose, so the editor asks for it. */
+  connection: string;
+  /** `owner/repo` on GitHub, a project key on Jira. */
+  project: string;
+  /** The label an issue must carry to be taken, read and never changed; empty takes every open issue. */
+  label: string;
+  /** Null while the switch is off. */
+  progress: ProgressLabels | null;
+}
+
+export type TemplateAnswerField = "connection" | "project" | "label" | keyof ProgressLabels;
+export type TemplateAnswerProblem = "required" | "repo" | "key" | "label" | "tooLong" | "labelSpace" | "duplicate";
+
+const PROGRESS_FIELDS = ["started", "done", "blocked"] as const;
 
 /**
- * A queue of issues worked one at a time: take the oldest labelled one, claim it, ask a
- * person, hand it to a coding CLI, ask again, and leave the outcome on the issue. The two
- * trackers differ only in the connection, how a project is named and what "done" is.
+ * What the gallery's finds pass over: an issue an open run of ANY workflow of the organization
+ * is about, so two queues on one repository never work on one issue at once; one this workflow
+ * already ran three times; and one whose last run ended less than half an hour ago. An issue
+ * still open when its run ends therefore comes back after 30 minutes, three runs in all: no
+ * label keeps it out, since `issue.find` can only require labels, not leave one out.
  */
-function issueQueue(copy: Copy, tracker: { name: string; connection: string; project: string; doneStatus: string }): WorkflowDefinition {
+export const GALLERY_ISSUE_SKIP = { ...ISSUE_SKIP_DEFAULT, held: "any" } as const;
+
+/** A label's characters as the definition's check reads them, without its bound on the length. */
+const LABEL_CHARACTERS = /^(?=\S)[^,"\\\x00-\x1f\x7f]+(?<=\S)$/;
+
+/** The answers a template is made from when nobody was asked: the shapes the editor shows to be replaced. */
+function exampleAnswers(questions: TemplateQuestions): TemplateAnswers {
+  return { connection: "", project: questions.tracker === "github" ? "owner/repo" : "PROJ", label: "", progress: null };
+}
+
+function trimmed(answers: TemplateAnswers): TemplateAnswers {
+  const progress = answers.progress;
+  return {
+    connection: answers.connection.trim(),
+    project: answers.project.trim(),
+    label: answers.label.trim(),
+    progress: progress ? { started: progress.started.trim(), done: progress.done.trim(), blocked: progress.blocked.trim() } : null,
+  };
+}
+
+function projectProblem(tracker: TemplateQuestions["tracker"], project: string): TemplateAnswerProblem | null {
+  if (project === "") return "required";
+  if (tracker === "github") {
+    const repo = project.split("/")[1] ?? "";
+    return GITHUB_REPO_PATTERN.test(project) && repo !== "." && repo !== ".." ? null : "repo";
+  }
+  // The schema's own project pattern, on its Jira side: a key holds no slash.
+  return ISSUE_PROJECT_PATTERN.test(project) && !project.includes("/") ? null : "key";
+}
+
+function labelProblem(tracker: TemplateQuestions["tracker"], label: string): TemplateAnswerProblem | null {
+  if (label === "") return null;
+  if (!LABEL_CHARACTERS.test(label)) return "label";
+  // ⚠ The bound is the definition's own check, which counts UTF-16 units: an emoji outside the
+  // basic plane is two of its 100. Counting code points here would let through a label the save
+  // refuses; the check itself would have to change first.
+  if (!ISSUE_LABEL_PATTERN.test(label)) return "tooLong";
+  return tracker === "jira" && /\s/.test(label) ? "labelSpace" : null;
+}
+
+/**
+ * What is wrong with the answers, field by field: an empty object means the template can
+ * be made. The project is checked by the pattern the definition's own check uses, and so
+ * is every label; a label written twice is refused, since one step would then add and
+ * remove it, or move the label the person said pdmux only reads. Twice is without letter
+ * case on GitHub, whose labels ignore it, and exact on Jira, whose labels keep it.
+ * `offered` is how many saved connections the dialog lists: with one or more, one is chosen.
+ */
+export function templateAnswerProblems(questions: TemplateQuestions, raw: TemplateAnswers, offered = 0): Partial<Record<TemplateAnswerField, TemplateAnswerProblem>> {
+  const answers = trimmed(raw);
+  const problems: Partial<Record<TemplateAnswerField, TemplateAnswerProblem>> = {};
+  if (offered > 0 && answers.connection === "") problems.connection = "required";
+  const same = (label: string): string => (questions.tracker === "github" ? label.toLowerCase() : label);
+  const project = projectProblem(questions.tracker, answers.project);
+  if (project) problems.project = project;
+  const seen = new Set<string>();
+  const fields: Array<[TemplateAnswerField, string]> = [["label", answers.label]];
+  if (questions.progress && answers.progress) for (const field of PROGRESS_FIELDS) fields.push([field, answers.progress[field]]);
+  for (const [field, label] of fields) {
+    const problem = labelProblem(questions.tracker, label);
+    if (problem) problems[field] = problem;
+    else if (label !== "" && seen.has(same(label))) problems[field] = "duplicate";
+    if (label !== "") seen.add(same(label));
+  }
+  return problems;
+}
+
+/**
+ * The connection a definition names. A definition must name one to be saved, so when none
+ * was chosen it names the tracker's kind, which the editor then shows as a connection that
+ * does not exist, to be chosen there.
+ */
+function connectionOf(questions: TemplateQuestions, answers: TemplateAnswers): string {
+  return answers.connection !== "" ? answers.connection : questions.tracker;
+}
+
+/** `addLabels` and `removeLabels` for the labels that were written; nothing for the ones that were not. */
+function moved(add: string, remove: string): { addLabels?: string[]; removeLabels?: string[] } {
+  return { ...(add ? { addLabels: [add] } : {}), ...(remove ? { removeLabels: [remove] } : {}) };
+}
+
+/**
+ * A queue of issues worked one at a time: take the oldest one, ask a person, hand it to a
+ * coding CLI, ask again, and leave the outcome on the issue. The two trackers differ only in
+ * the connection, how a project is named and what "done" is.
+ *
+ * - Labels are the person's: the one issues are picked by is only read, and the started, done
+ *   and blocked ones are written only when given. A claim with no started label would change
+ *   nothing, so it and its undoing are left out and the find goes straight to the question.
+ * - The find always passes over an issue a run of any workflow holds, one this workflow tried
+ *   three times or tried within half an hour (`GALLERY_ISSUE_SKIP`): with no label moved, nothing
+ *   else keeps the next run, or another queue on the same repository, off the same issue.
+ */
+function issueQueue(copy: Copy, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
   const key = "{{ nodes.find.output.key }}";
   const words = copy.issueQueue;
-  const connection = tracker.connection;
+  const connection = connectionOf(questions, answers);
+  const progress: ProgressLabels = (questions.progress ? answers.progress : null) ?? { started: "", done: "", blocked: "" };
+  const claims = progress.started !== "";
   const nodes = [
     node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
-    node("find", "issue.find", { connection, project: tracker.project, labels: [QUEUE_LABELS.queued], order: "oldest" }),
-    node("claim", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.working], removeLabels: [QUEUE_LABELS.queued] }),
+    node("find", "issue.find", { connection, project: answers.project, ...(answers.label ? { labels: [answers.label] } : {}), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
+    ...(claims ? [node("claim", "issue.update", { connection, issue: key, ...moved(progress.started, "") })] : []),
     node("gate", "approval", {
       title: `${key} {{ nodes.find.output.title }}`,
       message: "{{ nodes.find.output.url }}",
       options: [{ id: "start", label: words.start }, { id: "skip", label: words.skip }],
     }),
-    node("unclaim", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.queued], removeLabels: [QUEUE_LABELS.working] }),
+    ...(claims ? [node("unclaim", "issue.update", { connection, issue: key, ...moved("", progress.started) })] : []),
     node("pick", "session.pick", { want: "shell", program: "claude" }),
     // The session's head already shows the issue key (the run's chip); the title says what it is.
     node("tag", "session.tag", { tags: ["{{ nodes.find.output.title }}"] }, { onError: "continue" }),
@@ -65,34 +199,35 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
     node("ask", "agent.prompt", { text: words.prompt }),
     node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
     node("review", "approval", { title: `${key} ${words.reviewTitle}`, options: [{ id: "done", label: words.done }, { id: "blocked", label: words.blocked }] }),
-    node("finish", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.done], removeLabels: [QUEUE_LABELS.working], status: tracker.doneStatus, comment: words.doneComment }),
-    node("hold", "issue.update", { connection, issue: key, addLabels: [QUEUE_LABELS.blocked], removeLabels: [QUEUE_LABELS.working], comment: words.blockedComment }),
+    node("finish", "issue.update", { connection, issue: key, ...moved(progress.done, progress.started), status: tracker.doneStatus, comment: words.doneComment }),
+    node("hold", "issue.update", { connection, issue: key, ...moved(progress.blocked, progress.started), comment: words.blockedComment }),
     node("release", "lease.release"),
   ];
-  const edge = (id: string, from: string, to: string, when: string): WorkflowDefinition["edges"][number] => ({ id, from, to, when });
-  const edges = [
-    edge("e1", "schedule", "find", "success"),
-    edge("e2", "find", "claim", "found"),
-    edge("e3", "claim", "gate", "success"),
-    edge("e4", "gate", "pick", "start"),
-    edge("e5", "gate", "unclaim", "skip"),
-    edge("e6", "pick", "tag", "success"),
-    edge("e6b", "tag", "launch", "success"),
-    edge("e7", "launch", "ask", "success"),
-    edge("e8", "ask", "wait", "success"),
-    edge("e9", "wait", "review", "idle"),
-    edge("e10", "wait", "review", "waiting"),
-    edge("e11", "review", "finish", "done"),
-    edge("e12", "review", "hold", "blocked"),
-    edge("e13", "finish", "release", "success"),
-    edge("e14", "hold", "release", "success"),
+  const links: Array<[string, string, string]> = [
+    ["schedule", "find", "success"],
+    ...(claims
+      ? ([["find", "claim", "found"], ["claim", "gate", "success"], ["gate", "unclaim", "skip"]] as Array<[string, string, string]>)
+      : ([["find", "gate", "found"]] as Array<[string, string, string]>)),
+    ["gate", "pick", "start"],
+    ["pick", "tag", "success"],
+    ["tag", "launch", "success"],
+    ["launch", "ask", "success"],
+    ["ask", "wait", "success"],
+    ["wait", "review", "idle"],
+    ["wait", "review", "waiting"],
+    ["review", "finish", "done"],
+    ["review", "hold", "blocked"],
+    ["finish", "release", "success"],
+    ["hold", "release", "success"],
   ];
+  const edges = links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when }));
   return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });
 }
 
 /**
  * One GitHub issue from finding it to a pull request, with no labels: the queue's own skip
- * holds the issue while the run is open and passes over the ones this workflow tried.
+ * (`GALLERY_ISSUE_SKIP`) holds the issue while any run is about it and passes over the ones
+ * this workflow tried.
  *
  * - The CLI starts with no mode flag, so the host account's own default mode applies: a gallery
  *   template is saved by whoever picks it, and only a fleet administrator may save `allowBypass`
@@ -102,19 +237,23 @@ function issueQueue(copy: Copy, tracker: { name: string; connection: string; pro
  *   prompt, of the next pass or of the push, is refused and the run fails.
  * - A pass ends in the `repeat` node, so both hand-overs hang off it, and each says why: a
  *   blocked task what the CLI wrote, spent passes how many were used (§5.5).
+ * - A push that fails hands the run over with the step that says why (`unshipped`): a person who
+ *   typed after the work's turn, during the check or the hour of the question, makes the push's
+ *   prompt refused.
  * - The clean-up only comments: the lease, the claim and the grant end with the run.
  * - In a dry run the save answers with the folder it would have used, so the task's prompt
  *   reads the same as in a real run (§5.6).
  */
-function issueEndToEnd(copy: Copy, locale: string): WorkflowDefinition {
+function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
   const words = copy.issueEndToEnd;
-  const connection = "github";
+  const connection = connectionOf(questions, answers);
+  const repo = answers.project;
   const nodes = [
     node("start", "trigger.manual"),
-    node("find", "issue.find", { connection, project: "owner/repo", order: "oldest", skip: { ...ISSUE_SKIP_DEFAULT } }),
+    node("find", "issue.find", { connection, project: repo, ...(answers.label ? { labels: [answers.label] } : {}), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
     node("pick", "session.pick", { want: "shell", program: "claude" }),
     node("read", "issue.get", { connection, issue: "{{ subject.key }}", attachments: true, session: "pick", save: { attachments: true } }),
-    node("claim", "claim.set", { session: "pick", repo: "github.com/owner/repo", issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
+    node("claim", "claim.set", { session: "pick", repo: `github.com/${repo}`, issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
     node("launch", "agent.start", { session: "pick", program: "claude", permissionMode: "default" }),
     node("tries", REPEAT_TYPE, { max: 3 }),
     // A `session.tag` that shows the pass goes first in the pass, before the task, once that
@@ -147,6 +286,7 @@ function issueEndToEnd(copy: Copy, locale: string): WorkflowDefinition {
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
     node("stuck", "handoff", { message: words.stuck }),
     node("spent", "handoff", { message: words.spent }),
+    node("unshipped", "handoff", { message: words.unshipped }),
     node("cleanup", CLEANUP_ENTRY_TYPE, { when: "both" }),
     node("note", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.stoppedComment }),
   ];
@@ -173,22 +313,31 @@ function issueEndToEnd(copy: Copy, locale: string): WorkflowDefinition {
     edge("e15", "ask", "ship", "push"),
     edge("e16", "ask", "stuck", "timeout"),
     edge("e17", "ship", "update", "pushed"),
+    // Whatever stopped the push (a person typed after the work's turn, the CLI could not
+    // push), the run is handed over from that step rather than ending failed. Not on
+    // `intervened`: a person answering the CLI's own question during the push is the push.
+    edge("e17b", "ship", "unshipped", "failure"),
     edge("e18", "cleanup", "note", "success"),
   ];
   return build(words.name, nodes, edges, { description: words.about });
 }
 
-/** The definition a template starts from, worded in the reader's language. */
-export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en"): WorkflowDefinition {
+/**
+ * The definition a template starts from, worded in the reader's language and made from the
+ * answers to its questions (`TEMPLATE_QUESTIONS`). Without answers an issue template names
+ * the shapes the editor shows to be replaced, and no label.
+ */
+export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "en", answers?: TemplateAnswers): WorkflowDefinition {
+  const given = (questions: TemplateQuestions): TemplateAnswers => trimmed(answers ?? exampleAnswers(questions));
   switch (id) {
     case "blank":
       return build(copy.blank.name, [node("start", "trigger.manual")], []);
     case "issueEndToEnd":
-      return issueEndToEnd(copy, locale);
+      return issueEndToEnd(copy, locale, ISSUE_QUESTIONS.issueEndToEnd, given(ISSUE_QUESTIONS.issueEndToEnd));
     case "githubIssues":
-      return issueQueue(copy, { name: copy.githubIssues.name, connection: "github", project: "owner/repo", doneStatus: "closed" });
+      return issueQueue(copy, { name: copy.githubIssues.name, doneStatus: "closed" }, ISSUE_QUESTIONS.githubIssues, given(ISSUE_QUESTIONS.githubIssues));
     case "jiraIssues":
-      return issueQueue(copy, { name: copy.jiraIssues.name, connection: "jira", project: "PROJ", doneStatus: "Done" });
+      return issueQueue(copy, { name: copy.jiraIssues.name, doneStatus: "Done" }, ISSUE_QUESTIONS.jiraIssues, given(ISSUE_QUESTIONS.jiraIssues));
     case "issueToSession": {
       // A webhook's run waits for a person before it starts (WORKFLOWS.md §6): an issue
       // body is somebody else's text going into a coding CLI.

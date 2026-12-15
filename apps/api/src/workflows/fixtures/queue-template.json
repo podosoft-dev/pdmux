@@ -1,0 +1,258 @@
+{
+  "schema": "pdmux.workflow/v1",
+  "name": "GitHub issue queue",
+  "inputs": [],
+  "nodes": [
+    {
+      "id": "schedule",
+      "type": "trigger.schedule",
+      "config": {
+        "cron": "*/30 * * * *",
+        "timezone": "UTC"
+      },
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "find",
+      "type": "issue.find",
+      "config": {
+        "connection": "github",
+        "project": "acme/app",
+        "order": "oldest",
+        "skip": {
+          "held": "any",
+          "maxAttempts": 3,
+          "cooldownMinutes": 30
+        }
+      },
+      "position": {
+        "x": 0,
+        "y": 160
+      }
+    },
+    {
+      "id": "gate",
+      "type": "approval",
+      "config": {
+        "title": "{{ nodes.find.output.key }} {{ nodes.find.output.title }}",
+        "message": "{{ nodes.find.output.url }}",
+        "options": [
+          {
+            "id": "start",
+            "label": "Start"
+          },
+          {
+            "id": "skip",
+            "label": "Skip"
+          }
+        ]
+      },
+      "position": {
+        "x": 0,
+        "y": 320
+      }
+    },
+    {
+      "id": "pick",
+      "type": "session.pick",
+      "config": {
+        "want": "shell",
+        "program": "claude"
+      },
+      "position": {
+        "x": 0,
+        "y": 480
+      }
+    },
+    {
+      "id": "tag",
+      "type": "session.tag",
+      "config": {
+        "tags": [
+          "{{ nodes.find.output.title }}"
+        ]
+      },
+      "position": {
+        "x": 0,
+        "y": 640
+      },
+      "onError": "continue"
+    },
+    {
+      "id": "launch",
+      "type": "agent.start",
+      "config": {
+        "program": "claude",
+        "permissionMode": "default"
+      },
+      "position": {
+        "x": 0,
+        "y": 800
+      }
+    },
+    {
+      "id": "ask",
+      "type": "agent.prompt",
+      "config": {
+        "text": "Work on this issue and stop when it is done.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}"
+      },
+      "position": {
+        "x": 0,
+        "y": 960
+      }
+    },
+    {
+      "id": "wait",
+      "type": "agent.wait",
+      "config": {},
+      "position": {
+        "x": 0,
+        "y": 1120
+      },
+      "timeoutMs": 3600000
+    },
+    {
+      "id": "review",
+      "type": "approval",
+      "config": {
+        "title": "{{ nodes.find.output.key }} is the work done?",
+        "options": [
+          {
+            "id": "done",
+            "label": "Done"
+          },
+          {
+            "id": "blocked",
+            "label": "Blocked"
+          }
+        ]
+      },
+      "position": {
+        "x": 0,
+        "y": 1280
+      }
+    },
+    {
+      "id": "finish",
+      "type": "issue.update",
+      "config": {
+        "connection": "github",
+        "issue": "{{ nodes.find.output.key }}",
+        "status": "closed",
+        "comment": "Done by the pdmux issue workflow."
+      },
+      "position": {
+        "x": 0,
+        "y": 1440
+      }
+    },
+    {
+      "id": "hold",
+      "type": "issue.update",
+      "config": {
+        "connection": "github",
+        "issue": "{{ nodes.find.output.key }}",
+        "comment": "The pdmux issue workflow stopped here. A person decides what happens next."
+      },
+      "position": {
+        "x": 288,
+        "y": 1440
+      }
+    },
+    {
+      "id": "release",
+      "type": "lease.release",
+      "config": {},
+      "position": {
+        "x": 0,
+        "y": 1600
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e1",
+      "from": "schedule",
+      "to": "find",
+      "when": "success"
+    },
+    {
+      "id": "e2",
+      "from": "find",
+      "to": "gate",
+      "when": "found"
+    },
+    {
+      "id": "e3",
+      "from": "gate",
+      "to": "pick",
+      "when": "start"
+    },
+    {
+      "id": "e4",
+      "from": "pick",
+      "to": "tag",
+      "when": "success"
+    },
+    {
+      "id": "e5",
+      "from": "tag",
+      "to": "launch",
+      "when": "success"
+    },
+    {
+      "id": "e6",
+      "from": "launch",
+      "to": "ask",
+      "when": "success"
+    },
+    {
+      "id": "e7",
+      "from": "ask",
+      "to": "wait",
+      "when": "success"
+    },
+    {
+      "id": "e8",
+      "from": "wait",
+      "to": "review",
+      "when": "idle"
+    },
+    {
+      "id": "e9",
+      "from": "wait",
+      "to": "review",
+      "when": "waiting"
+    },
+    {
+      "id": "e10",
+      "from": "review",
+      "to": "finish",
+      "when": "done"
+    },
+    {
+      "id": "e11",
+      "from": "review",
+      "to": "hold",
+      "when": "blocked"
+    },
+    {
+      "id": "e12",
+      "from": "finish",
+      "to": "release",
+      "when": "success"
+    },
+    {
+      "id": "e13",
+      "from": "hold",
+      "to": "release",
+      "when": "success"
+    }
+  ],
+  "concurrency": {
+    "maxRuns": 1
+  }
+}

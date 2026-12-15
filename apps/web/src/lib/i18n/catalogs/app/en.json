@@ -1819,7 +1819,38 @@
     "gallery": {
       "title": "New workflow",
       "description": "Start from a template. Everything in it can be changed afterwards.",
-      "create": "Create"
+      "create": "Create",
+      "back": "Back",
+      "connection": "Connection",
+      "connectionChoose": "Choose a connection",
+      "connectionNone": {
+        "github": "There is no GitHub connection yet. An administrator adds one in Settings under Connections; choose it in the editor afterwards.",
+        "jira": "There is no Jira connection yet. An administrator adds one in Settings under Connections; choose it in the editor afterwards."
+      },
+      "connectionUnread": "The saved connections could not be read. Choose one in the editor afterwards.",
+      "repository": "Repository",
+      "repositoryHelp": "Written as owner/name.",
+      "projectKey": "Project key",
+      "projectKeyHelp": "The first part of the project’s issue keys: ABC for ABC-12.",
+      "label": "Label to pick issues by (optional)",
+      "labelHelp": "Empty: every open issue. pdmux only reads this label; it never adds or removes it.",
+      "requeue": "An issue still open when its run ends comes back 30 minutes later, up to three runs. No label keeps it out.",
+      "progress": "Record progress with labels",
+      "progressHelp": "pdmux changes only the labels written here. Each one is optional.",
+      "started": "When work starts",
+      "done": "When it is done",
+      "blocked": "When it is blocked",
+      "problems": {
+        "connectionRequired": "Choose a connection.",
+        "repositoryRequired": "Enter the repository.",
+        "keyRequired": "Enter the project key.",
+        "repo": "Write it as owner/name, for example a GitHub account and one of its repositories.",
+        "key": "A project key starts with a capital letter and holds only capital letters, digits and underscores.",
+        "label": "A label cannot hold a comma, a quote or a backslash, or begin or end with a space.",
+        "tooLong": "A label is at most 100 characters.",
+        "labelSpace": "A Jira label cannot hold a space.",
+        "duplicate": "This label is already written above."
+      }
     },
     "templates": {
       "blank": {
@@ -1845,6 +1876,7 @@
         "stuck": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}",
         "typed": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first.",
         "spent": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page.",
+        "unshipped": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why.",
         "stoppedComment": "The pdmux run on this issue stopped before it finished. A person decides what happens next."
       },
       "issueToSession": {
@@ -1881,12 +1913,12 @@
       "githubIssues": {
         "name": "GitHub issue queue",
         "title": "GitHub issues → AI session",
-        "description": "Every 30 minutes takes the oldest open issue labelled pdmux-auto, asks before starting, hands it to a coding CLI, and labels, comments on and closes it."
+        "description": "Every 30 minutes takes the oldest open issue of a repository, asks before starting, hands it to a coding CLI, then comments on it and closes it."
       },
       "jiraIssues": {
         "name": "Jira issue queue",
         "title": "Jira issues → AI session",
-        "description": "The same queue for Jira: the oldest open issue labelled pdmux-auto, moved to Done when a person says so."
+        "description": "The same queue for Jira: the oldest open issue of a project, moved to Done when a person says so."
       },
       "issueQueue": {
         "start": "Start",

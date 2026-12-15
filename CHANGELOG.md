@@ -241,6 +241,10 @@
 - On a touch screen, the controls of popups, the settings tabs, the host list and a host's page,
   the workflow list, node panel and run timeline, and the phone terminal's input row are 44px
   targets (many were 28 to 40px). Switches and checkboxes keep their look with a 44px hit area.
+- The new-workflow dialog asks the three issue templates for their connection, repository or
+  project key, and labels before making them; a template holds only the labels written there, and
+  the issue to pull request template hands the run over when its push fails. Workflows that
+  already exist are not changed. The gallery's issue templates pass over an issue any workflow's run is about, so two queues on one repository never take the same one.
 - Agent 0.1.49: the agent changes above. Hosts receive it when they reconnect to an updated
   server.
 - Workflows: a step inside a repeat group that takes `waiting`, `interrupted`, `intervened`, a

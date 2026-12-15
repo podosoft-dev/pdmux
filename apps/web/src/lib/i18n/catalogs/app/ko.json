@@ -1819,7 +1819,38 @@
     "gallery": {
       "title": "새 워크플로",
       "description": "템플릿에서 시작하세요. 만든 뒤 무엇이든 바꿀 수 있습니다.",
-      "create": "만들기"
+      "create": "만들기",
+      "back": "뒤로",
+      "connection": "연결",
+      "connectionChoose": "연결 고르기",
+      "connectionNone": {
+        "github": "아직 GitHub 연결이 없습니다. 관리자가 설정의 「연결」에서 추가하면, 만든 뒤 편집기에서 고를 수 있습니다.",
+        "jira": "아직 Jira 연결이 없습니다. 관리자가 설정의 「연결」에서 추가하면, 만든 뒤 편집기에서 고를 수 있습니다."
+      },
+      "connectionUnread": "저장된 연결을 읽지 못했습니다. 만든 뒤 편집기에서 고르세요.",
+      "repository": "저장소",
+      "repositoryHelp": "owner/name 모양으로 적습니다.",
+      "projectKey": "프로젝트 키",
+      "projectKeyHelp": "그 프로젝트 이슈 키의 앞부분입니다. ABC-12 라면 ABC 입니다.",
+      "label": "이슈를 고르는 라벨(선택)",
+      "labelHelp": "비워 두면 열린 이슈 전부가 대상입니다. pdmux 는 이 라벨을 읽기만 하고, 붙이거나 떼지 않습니다.",
+      "requeue": "실행이 끝났을 때 아직 열려 있는 이슈는 30분 뒤 다시 나옵니다. 세 번까지 나오고, 라벨로 뺄 수는 없습니다.",
+      "progress": "진행 상황을 라벨로 남기기",
+      "progressHelp": "pdmux 는 여기 적은 라벨만 바꿉니다. 모두 적지 않아도 됩니다.",
+      "started": "작업을 시작하면",
+      "done": "끝나면",
+      "blocked": "막히면",
+      "problems": {
+        "connectionRequired": "연결을 골라 주세요.",
+        "repositoryRequired": "저장소를 적어 주세요.",
+        "keyRequired": "프로젝트 키를 적어 주세요.",
+        "repo": "owner/name 모양으로 적어 주세요. GitHub 계정과 그 계정의 저장소입니다.",
+        "key": "프로젝트 키는 영문 대문자로 시작하고, 영문 대문자와 숫자와 밑줄만 씁니다.",
+        "label": "라벨에는 쉼표, 따옴표, 역슬래시를 쓸 수 없고, 앞뒤에 빈칸을 둘 수 없습니다.",
+        "tooLong": "라벨은 100자까지 쓸 수 있습니다.",
+        "labelSpace": "Jira 라벨에는 빈칸을 쓸 수 없습니다.",
+        "duplicate": "위에 이미 적은 라벨입니다."
+      }
     },
     "templates": {
       "blank": {
@@ -1845,6 +1876,7 @@
         "stuck": "{{ subject.key }} 에 사람이 필요합니다. 코딩 CLI 가 마지막으로 쓴 것: {{ nodes.work.output.value }}",
         "typed": "사람이 {{ subject.key }} 세션에 입력해서 실행이 세션을 풀었습니다. 실행 화면에서 단계를 골라 계속할 수 있습니다. 그 전에 세션에 다시 입력하면 계속할 수 없습니다.",
         "spent": "{{ subject.key }} 가 {{ repeat.tries.max }} 번 가운데 {{ repeat.tries.pass }} 번을 써도 확인을 통과하지 못했습니다. 회차마다 한 일과 확인은 실행 화면에 있습니다.",
+        "unshipped": "pdmux 가 {{ subject.key }} 의 푸시를 끝내지 못했습니다. 이유는 실행 화면의 푸시 단계에 있습니다.",
         "stoppedComment": "이 이슈의 pdmux 실행이 끝나기 전에 멈췄습니다. 다음은 사람이 정합니다."
       },
       "issueToSession": {
@@ -1881,12 +1913,12 @@
       "githubIssues": {
         "name": "GitHub 이슈 큐",
         "title": "GitHub 이슈 → AI 세션",
-        "description": "30분마다 pdmux-auto 라벨이 붙은 가장 오래된 열린 이슈를 가져옵니다. 시작 전에 묻고, 코딩 CLI 에 맡기고, 라벨과 댓글을 단 뒤 닫습니다."
+        "description": "30분마다 저장소의 가장 오래된 열린 이슈를 가져옵니다. 시작 전에 묻고, 코딩 CLI 에 맡기고, 댓글을 단 뒤 닫습니다."
       },
       "jiraIssues": {
         "name": "Jira 이슈 큐",
         "title": "Jira 이슈 → AI 세션",
-        "description": "Jira 용 같은 큐입니다. pdmux-auto 라벨이 붙은 가장 오래된 열린 이슈를 맡기고, 사람이 끝났다고 하면 Done 으로 옮깁니다."
+        "description": "Jira 용 같은 큐입니다. 프로젝트의 가장 오래된 열린 이슈를 맡기고, 사람이 끝났다고 하면 Done 으로 옮깁니다."
       },
       "issueQueue": {
         "start": "시작",

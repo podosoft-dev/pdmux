@@ -41,6 +41,7 @@ import { ACTS_ON_PURPOSE, LOOKING_TYPES, nodeActs, runOnlyChecked, stepActs } fr
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory } from "./notify-hold";
 import { readVerdict } from "./judge";
 import issueTemplate from "./fixtures/issue-template.json";
+import queueTemplate from "./fixtures/queue-template.json";
 import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 import { actorOf } from "./workflow.http";
@@ -6744,6 +6745,50 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     expect((await output(h, await again(h, made.workflowId))).key).toBe("acme/app#1");
   });
 
+  /** The gallery's GitHub queue as the dialog makes it from a connection and a repository, and nothing else. */
+  const galleryQueue = (): Json => structuredClone(queueTemplate) as Json;
+  /** A person answers Skip to the queue's question: the run ends there, with no label moved. */
+  const skipAsked = async (h: Harness): Promise<void> => {
+    const [approval] = await h.service.pendingApprovals(ORG, OWNER);
+    await h.service.decide(ORG, approval?.stepId ?? "", OWNER, "skip");
+    await settle(h);
+  };
+
+  it("[TC-PDFLOW-619] the gallery's queue: an issue still open when its run ends comes back 30 minutes later, three runs in all", async () => {
+    const h = await tracker(() => [1, 2]);
+    const first = await started(h, galleryQueue());
+    await settle(h);
+    expect((await output(h, first.runId)).key).toBe("acme/app#1");
+    await skipAsked(h);
+    // Just tried, however its run ended: passed over for half an hour.
+    const second = await again(h, first.workflowId);
+    expect(await output(h, second)).toMatchObject({ key: "acme/app#2", skipped: { reasons: { cooldown: 1 } } });
+    await skipAsked(h);
+    for (const round of [2, 3]) {
+      h.clock.now += 31 * 60_000;
+      const run = await again(h, first.workflowId);
+      expect([round, (await output(h, run)).key]).toEqual([round, "acme/app#1"]);
+      await skipAsked(h);
+    }
+    // Three runs about #1: from now on it is passed over, and #2, cooled down, is next.
+    h.clock.now += 31 * 60_000;
+    expect(await output(h, await again(h, first.workflowId))).toMatchObject({ key: "acme/app#2", skipped: { reasons: { attempts: 1 } } });
+  });
+
+  it("[TC-PDFLOW-638] two queues made from the gallery on one repository never work on one issue: the second takes the next one, a third none", async () => {
+    const h = await tracker(() => [1, 2]);
+    const a = await started(h, galleryQueue());
+    await settle(h);
+    const b = await started(h, galleryQueue());
+    await settle(h);
+    expect(a.workflowId).not.toBe(b.workflowId);
+    expect((await output(h, a.runId)).key).toBe("acme/app#1");
+    expect(await output(h, b.runId)).toMatchObject({ key: "acme/app#2", skipped: { reasons: { held: 1 } } });
+    const c = await started(h, galleryQueue());
+    await settle(h);
+    expect(await output(h, c.runId)).toMatchObject({ found: false, skipped: { reasons: { held: 2 } } });
+  });
+
   it("[TC-PDFLOW-172] a run's own subject is never passed over: starting by hand with the subject, and continuing, is another try", async () => {
     const h = await tracker(() => [1, 2]);
     const made = await started(h, queue({ held: "workflow", maxAttempts: 1, cooldownMinutes: 60 }));
@@ -7567,9 +7612,9 @@ describe("[TC-PDFLOW-345] a dry run sets and releases no claim and tells nobody;
 
 describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry from start to end", () => {
   const github = (): ResolvedConnection => connection("github", "https://api.github.com", { methods: ["GET", "POST", "PATCH", "DELETE"], kind: "github", internal: false });
-  const ISSUE = { number: 12, title: "Sort is wrong", body: "Steps\n[log](https://github.com/user-attachments/files/9/log.txt)", html_url: "https://github.com/owner/repo/issues/12", labels: [], state: "open", user: { login: "octo" }, assignee: null, assignees: [], comments: 0 };
-  const KEY = "owner/repo#12";
-  const PR = "https://github.com/owner/repo/pull/13";
+  const ISSUE = { number: 12, title: "Sort is wrong", body: "Steps\n[log](https://github.com/user-attachments/files/9/log.txt)", html_url: "https://github.com/acme/app/issues/12", labels: [], state: "open", user: { login: "octo" }, assignee: null, assignees: [], comments: 0 };
+  const KEY = "acme/app#12";
+  const PR = "https://github.com/acme/app/pull/13";
   const json = (body: unknown) => ({ status: 200, headers: { "content-type": "application/json" }, body: Buffer.from(JSON.stringify(body)), truncated: false, address: "203.0.113.1" });
   const RULES = ["tests", "no-push", "branch", "clean"];
 
@@ -7585,7 +7630,7 @@ describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry 
     const sender: EgressSender = async (request) => {
       if (request.url.hostname !== "api.github.com") return { status: 200, headers: { "content-type": "text/plain" }, body: Buffer.from("file words"), truncated: false, address: "203.0.113.2" };
       if (request.method !== "GET") writes.push(`${request.method} ${request.url.pathname}`);
-      if (request.url.pathname === "/repos/owner/repo/issues") return json([ISSUE]);
+      if (request.url.pathname === "/repos/acme/app/issues") return json([ISSUE]);
       return request.url.pathname.endsWith("/comments") ? json([]) : json(ISSUE);
     };
     const h = await claimHarness({}, {
@@ -7759,6 +7804,46 @@ describe("[TC-PDFLOW-344] the gallery's issue-to-pull-request template runs dry 
     expect(steps.get("work")).toMatchObject({ branch: "blocked", output: { value: "BLOCKED: the tests need a database 🐘" } });
     expect(steps.get("stuck")?.output?.message).toBe(`${KEY} needs a person. What the coding CLI wrote last: BLOCKED: the tests need a database 🐘`);
     expect((await t.h.run(t.runId)).status).toBe("handed-over");
+  });
+  it("[TC-PDFLOW-620] a person who typed after the work's turn makes the push fail, and the run is handed over from that step", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    await pass(t, 1, "DONE", true);
+    // A person types during the question's hour: the push's prompt is refused.
+    const leaseId = String((await t.h.steps(t.runId)).get("pick")?.output?.leaseId);
+    t.h.dispatch.intervened.set(leaseId, Math.floor(t.h.clock.now / 1000) + 1);
+    const [approval] = await t.h.service.pendingApprovals(ORG, PERSON);
+    await t.h.service.decide(ORG, approval?.stepId ?? "", PERSON, "push");
+    await t.h.drain();
+    await settle(t.h);
+    const steps = await t.h.steps(t.runId);
+    expect(steps.get("ship")).toMatchObject({ status: "failed", code: "LEASE_INTERVENED" });
+    expect(steps.get("unshipped")?.output?.message).toBe(`pdmux could not finish the push for ${KEY}. The push step on the run page says why.`);
+    expect(steps.get("update")).toBeUndefined();
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+  });
+
+  it("[TC-PDFLOW-639] after a failed push the grant is gone with the lease; a dry run is not continued from the push, the question or a hand-over", async () => {
+    const t = await dryTemplate();
+    await cliReady(t.h, t.session);
+    await pass(t, 1, "DONE", true);
+    const leaseId = String((await t.h.steps(t.runId)).get("pick")?.output?.leaseId);
+    t.h.dispatch.intervened.set(leaseId, Math.floor(t.h.clock.now / 1000) + 1);
+    const [approval] = await t.h.service.pendingApprovals(ORG, PERSON);
+    await t.h.service.decide(ORG, approval?.stepId ?? "", PERSON, "push");
+    await t.h.drain();
+    await settle(t.h);
+    expect((await t.h.run(t.runId)).status).toBe("handed-over");
+    const host = t.h.hosts[0] as FakeHost;
+    // The grant was on the run's lease, which went back when the run ended: nothing to push with.
+    expect(await t.h.slots.grantsOn(`lease:${host.id}/tmux/${t.session.tmuxId}`)).toBeNull();
+    // ⚠ Measured, not designed: the continue check does not resolve `{{ subject.key }}` for these
+    // steps of a dry run, although the run has a subject. Reported; the hand-overs therefore
+    // name no step to continue from.
+    for (const nodeId of ["ship", "ask", "typed"]) {
+      const refused = await t.h.service.continueRun(ORG, t.runId, PERSON, { nodeId, confirm: true }).then(() => null, (error: { code?: string; details?: unknown }) => [error.code, error.details]);
+      expect([nodeId, refused]).toEqual([nodeId, ["CONTINUE_REFERENCE_UNRESOLVED", { path: "subject.key" }]]);
+    }
   });
 });
 
