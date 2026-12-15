@@ -732,6 +732,17 @@ parsing a newer agent's heartbeat:
   (the CLI's own word from its transcript, such as `typed`, at most 40). It never carries the
   prompt's text or length. All three are open strings, so a source a newer agent adds parses on an
   older server, and an older agent simply sends none ([`AUTOMATION.md`](AUTOMATION.md) §2.2).
+- `conversation` (optional, agent 0.1.49) names the AI CLI's current conversation as its hooks
+  gave it: `id` (a letter or a digit, then letters, digits, `.`, `_` and `-`, at most 128) and
+  `transcript` (optional: the transcript's path on the host, absolute, clean (no empty, `.` or `..`
+  part), at most 1024 bytes of UTF-8 as JSON writes it, no control or format character; the
+  server checks the bytes, the format characters and the parts itself, the pattern the agent also
+  reads holds the rest). Absent without the CLI's hooks, before its first hook, and from older agents. A key
+  a newer agent adds inside it is dropped. ⚠ A value outside these bounds rejects the whole
+  heartbeat, so the agent leaves out any it would not pass; both sides read the same table of
+  values (`agent/internal/activity/testdata/conversation-values.json`). It rides in every
+  `muxActivity`, so a `dispatchResult`'s `activity` carries it too. The server gives `transcript`
+  only to readers at the `operate` tier and above ([`AUTOMATION.md`](AUTOMATION.md) §2.2).
 
 ## C6-7. Local request frames (`local` / `localResult`)
 

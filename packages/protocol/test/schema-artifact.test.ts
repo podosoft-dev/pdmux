@@ -139,6 +139,7 @@ const EXPECTED_DEFS = [
 	'localSession',
 	'muxActivity',
 	'muxAsk',
+	'muxConversation',
 	'muxHumanInput',
 	'muxSession',
 	'percent',

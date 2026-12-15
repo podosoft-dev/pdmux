@@ -1,0 +1,241 @@
+{
+ "about": "What a conversation id and a transcript path may be. The agent's test checks it keeps exactly the values marked agent; the protocol's test checks the server takes every value the agent keeps, and refuses those marked server false. Shared so the two cannot drift: a value the server refuses takes the whole heartbeat with it. Paths here are checked for their shape only; where a path points is checked by the agent before it is reported (reportableTranscript).",
+ "ids": [
+  {
+   "value": "42a96f94-adb9-43c7-a3d5-9a4d811e2940",
+   "agent": true,
+   "server": true,
+   "why": "a Claude Code session id (2.1.346)"
+  },
+  {
+   "value": "019b2c1e.thread_v2-x",
+   "agent": true,
+   "server": true,
+   "why": "letters, digits, dot, underscore, hyphen"
+  },
+  {
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "agent": true,
+   "server": true,
+   "why": "128 characters"
+  },
+  {
+   "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "agent": false,
+   "server": false,
+   "why": "129 characters"
+  },
+  {
+   "value": "-rf",
+   "agent": false,
+   "server": false,
+   "why": "would read as an option"
+  },
+  {
+   "value": ".hidden",
+   "agent": false,
+   "server": false,
+   "why": "starts with a dot"
+  },
+  {
+   "value": "a b",
+   "agent": false,
+   "server": false,
+   "why": "a space"
+  },
+  {
+   "value": "a/b",
+   "agent": false,
+   "server": false,
+   "why": "a slash"
+  },
+  {
+   "value": "a\nb",
+   "agent": false,
+   "server": false,
+   "why": "a newline"
+  },
+  {
+   "value": "caf\u00e9",
+   "agent": false,
+   "server": false,
+   "why": "a letter outside ASCII"
+  },
+  {
+   "value": "",
+   "agent": false,
+   "server": false,
+   "why": "empty"
+  }
+ ],
+ "transcripts": [
+  {
+   "value": "/home/u/.claude/projects/-work-proj/42a96f94-adb9-43c7-a3d5-9a4d811e2940.jsonl",
+   "agent": true,
+   "server": true,
+   "why": "where Claude Code 2.1.346 keeps it"
+  },
+  {
+   "value": "/home/u/mes donn\u00e9es/\ud83d\ude00.jsonl",
+   "agent": true,
+   "server": true,
+   "why": "a space, letters past ASCII and an emoji"
+  },
+  {
+   "value": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ud83d\ude00",
+   "agent": true,
+   "server": true,
+   "why": "1024 bytes, an emoji last"
+  },
+  {
+   "value": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\ud83d\ude00",
+   "agent": false,
+   "server": false,
+   "why": "1025 bytes"
+  },
+  {
+   "value": "/\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "agent": false,
+   "server": false,
+   "why": "1024 bytes, but the quote is two bytes as JSON: neither side takes it"
+  },
+  {
+   "value": "/\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "agent": false,
+   "server": false,
+   "why": "1024 bytes, but each backslash is two as JSON: neither side takes it"
+  },
+  {
+   "value": "/\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\\a",
+   "agent": true,
+   "server": true,
+   "why": "backslashes, 202 bytes as JSON"
+  },
+  {
+   "value": "relative/t.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "not absolute"
+  },
+  {
+   "value": "-rf/t.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "starts with a dash"
+  },
+  {
+   "value": "/home/u/.claude/projects/../../../etc/shadow",
+   "agent": false,
+   "server": false,
+   "why": "a .. part: neither side takes it"
+  },
+  {
+   "value": "/home/u//t.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "a doubled slash: neither side takes it"
+  },
+  {
+   "value": "/home/u/t/",
+   "agent": false,
+   "server": false,
+   "why": "a trailing slash: neither side takes it"
+  },
+  {
+   "value": "/home/u/./t.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "a . part: neither side takes it"
+  },
+  {
+   "value": "/a\tb.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "a tab"
+  },
+  {
+   "value": "/a\u007fb.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "DEL"
+  },
+  {
+   "value": "/a\u001bb.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "ESC"
+  },
+  {
+   "value": "/a\u0085b.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "a C1 control (U+0085)"
+  },
+  {
+   "value": "/a/\u202egpj.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "U+202E turns the text after it around"
+  },
+  {
+   "value": "/a/\u2066b\u2069.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "U+2066 and U+2069 isolate a part"
+  },
+  {
+   "value": "/a/\u2069b.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "U+2069 alone"
+  },
+  {
+   "value": "/a/b\u200b.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "a zero-width space (U+200B)"
+  },
+  {
+   "value": "/a/\ufeffb.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "U+FEFF"
+  },
+  {
+   "value": "/a/\u061cb.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "the Arabic letter mark (U+061C)"
+  },
+  {
+   "value": "/a/b\udb40\udc41.jsonl",
+   "agent": false,
+   "server": false,
+   "why": "a tag character (U+E0041), invisible"
+  },
+  {
+   "value": "/a/b\u2028c.jsonl",
+   "agent": false,
+   "server": true,
+   "why": "the line separator: the agent leaves it out"
+  },
+  {
+   "value": "/a/b\u0378.jsonl",
+   "agent": false,
+   "server": true,
+   "why": "a character Go's tables do not know (U+0378): the agent leaves it out"
+  },
+  {
+   "value": "/a/b\ue000.jsonl",
+   "agent": false,
+   "server": true,
+   "why": "a private use character: the agent leaves it out"
+  },
+  {
+   "value": "",
+   "agent": false,
+   "server": false,
+   "why": "empty"
+  }
+ ]
+}

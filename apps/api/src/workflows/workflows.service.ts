@@ -227,6 +227,23 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
   };
 }
 
+/**
+ * A run as a reader below `operate` gets it (`readsHostPaths`): a session step's
+ * `transcriptPath`, where the AI CLI keeps its conversation on the host, is left out, and the
+ * conversation's id stays. Takes a run, or an answer that holds one as `run`.
+ */
+export function runForReader<T extends RunDetail | { run: RunDetail }>(value: T, hostPaths: boolean): T {
+  if (hostPaths) return value;
+  if (!("steps" in value)) return { ...value, run: runForReader(value.run, false) };
+  if (!value.steps.some((step) => step.output && "transcriptPath" in step.output)) return value;
+  const steps = value.steps.map((step) => {
+    if (!step.output || !("transcriptPath" in step.output)) return step;
+    const { transcriptPath: _path, ...output } = step.output;
+    return { ...step, output };
+  });
+  return { ...value, steps };
+}
+
 function stepView(step: WorkflowStep): StepView {
   return {
     id: step.id,

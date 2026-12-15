@@ -567,6 +567,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  */
 function waitOutput(activity: MuxActivity): Record<string, unknown> {
   return {
+    ...conversationOutput(activity),
     state: activity.state,
     since: activity.since ?? null,
     model: activity.model ?? null,
@@ -577,6 +578,19 @@ function waitOutput(activity: MuxActivity): Record<string, unknown> {
     // agent, which the run's page words as "source unknown". Never the prompt's text.
     humanInputBy: activity.humanInputAt !== undefined ? interventionBasis(activity.humanInputBy) : null,
   };
+}
+
+/**
+ * The AI CLI's current conversation, for a later step's command (`conversationId`,
+ * `transcriptPath`): its id and its transcript's path on the host, as the CLI's hooks named
+ * them. Identifiers and a path only. Both keys are absent, not null, when the agent does not
+ * know them (no hooks installed, no hook yet, an older agent), so a template that names one
+ * stops the step (`TEMPLATE_MISSING`) instead of handing a command an empty argument.
+ */
+function conversationOutput(activity: MuxActivity | null | undefined): Record<string, string> {
+  const conversation = activity?.conversation;
+  if (!conversation) return {};
+  return { conversationId: conversation.id, ...(conversation.transcript !== undefined ? { transcriptPath: conversation.transcript } : {}) };
 }
 
 /** A step's permission mode as the dispatch takes it; anything else is the program's default. */
@@ -2438,7 +2452,7 @@ export class WorkflowEngine {
         const sessionKey = session.sessionKey;
         if (action === "screen") return done("succeeded", { output: { lines: (row.lines ?? []).slice(-SCREEN_LINES), sentAt } });
         if (action === "start") {
-          const output = { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, sentAt, sessionKey };
+          const output = { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, ...conversationOutput(row.activity), sentAt, sessionKey };
           const accepted = this.dialogsAccepted(run, step, session, row);
           return done("succeeded", { output: { ...output, ...accepted.output }, ...accepted.audits });
         }

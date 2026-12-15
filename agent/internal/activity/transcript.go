@@ -315,3 +315,96 @@ func jsonString(raw json.RawMessage) bool {
 	trimmed := bytes.TrimSpace(raw)
 	return len(trimmed) > 0 && trimmed[0] == '"'
 }
+
+// reportableTranscript is whether a conversation's transcript path may be
+// reported. A program the CLI runs can run the CLI's hook command itself, with
+// a payload naming any path; the path then reaches whoever reads the run. So
+// the path goes out only when it has the shape conversationTranscriptOf asks
+// for and names, as it is now, a file where Claude Code keeps transcripts
+// (roots, as the prompt reader confines itself):
+//   - its folder, every link in it resolved, lies inside a root;
+//   - the file is opened there without following a link (singleFile), and is a
+//     regular file of the agent's own user with exactly one link: a hard link
+//     inside the roots to a file elsewhere has two;
+//   - after the open, with the file still open, the folder still resolves to
+//     the same place and the name still names the file opened, as a regular
+//     file (sameRegular).
+//
+// A file the CLI has not written yet is not reported: the id goes out alone
+// until it is there. Nothing is remembered between reports: a file swapped for
+// a link after one report is refused at the next.
+// transcriptOpened, when set (by a test only), runs between the open and the
+// checks after it, where a swap would land.
+var transcriptOpened func(named string)
+
+func reportableTranscript(path string, roots []string, uid int) bool {
+	if conversationTranscriptOf(path) != path {
+		return false
+	}
+	folder := filepath.Dir(path)
+	real, err := filepath.EvalSymlinks(folder)
+	if err != nil || !inside(real, roots) {
+		return false
+	}
+	named := filepath.Join(real, filepath.Base(path))
+	file, opened, ok := singleFile(named, uid)
+	if !ok {
+		return false
+	}
+	// ⚠ OPEN UNTIL THE NAME IS READ AGAIN. Closed earlier, the file's inode
+	// could be freed and given to a link put at the name in between (measured in
+	// review on ext4: the same number twice), and the link then read as the
+	// file opened.
+	defer file.Close()
+	if transcriptOpened != nil {
+		transcriptOpened(named)
+	}
+	again, err := filepath.EvalSymlinks(folder)
+	if err != nil || again != real {
+		return false
+	}
+	now, err := os.Lstat(named)
+	return err == nil && sameRegular(opened, now)
+}
+
+// sameRegular is whether now, read at the name after the checks, is the regular
+// file opened: a link that took its inode number is not.
+func sameRegular(opened, now os.FileInfo) bool {
+	return now.Mode().IsRegular() && sameFile(opened, now)
+}
+
+// sameFile is os.SameFile; a test stands in a file system that gave the
+// inode number to a link.
+var sameFile = os.SameFile
+
+// transcriptChecks runs reportableTranscript for a pass, one check at a time
+// and within rowReadLimit, as a prompt's row is read: a home on a filesystem
+// that stopped answering holds no pass. A path not checked in time goes out
+// without its path. Nothing is remembered: every report checks again.
+type transcriptChecks struct {
+	uid  int
+	busy atomic.Bool
+}
+
+func newTranscriptChecks() *transcriptChecks {
+	return &transcriptChecks{uid: os.Getuid()}
+}
+
+// reportable is reportableTranscript, bounded in time.
+func (c *transcriptChecks) reportable(path string, roots []string) bool {
+	if !c.busy.CompareAndSwap(false, true) {
+		return false
+	}
+	done := make(chan bool, 1)
+	go func() {
+		ok := reportableTranscript(path, roots, c.uid)
+		c.busy.Store(false)
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(rowReadLimit):
+		return false
+	}
+}

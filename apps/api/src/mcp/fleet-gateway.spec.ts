@@ -816,4 +816,29 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     const { gateway } = context();
     await expect(gateway.workflowsList()).rejects.toMatchObject({ code: "WORKFLOWS_UNAVAILABLE" });
   });
+
+  it("[TC-PDAUTO-085] gives a session step's transcript path only at the operate tier and above, and its conversation id at every tier", async () => {
+    const transcriptPath = "/home/dev/.claude/projects/-work/3f1c.jsonl";
+    const steps = [
+      { id: "s-start", nodeId: "start", nodeType: "agent.start", status: "succeeded", started: true, output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath } },
+      { id: "s-deploy", nodeId: "deploy", nodeType: "notify", status: "queued", started: false, output: null },
+    ];
+    const outputs = (answer: unknown) => ((answer as { steps?: unknown[]; run?: { steps: unknown[] } }).steps ?? (answer as { run: { steps: unknown[] } }).run.steps)
+      .map((step) => (step as { output: Record<string, unknown> | null }).output);
+    for (const tier of ["read", "operate", "admin"] as const) {
+      const { gateway, service } = withWorkflows(tier, { run: { steps } });
+      service.retryStep.mockImplementation(async () => ({ run: run({ steps }), nodeId: "start", outcome: "retried" }));
+      const answers = [await gateway.workflowRunGet("run-1")];
+      if (tier !== "read") answers.push(await gateway.workflowStepRetry("run-1", "s-start", 4));
+      for (const answer of answers) {
+        const [start, deploy] = outputs(answer);
+        expect(start?.conversationId).toBe("3f1c");
+        if (tier === "read") expect(start).not.toHaveProperty("transcriptPath");
+        else expect(start?.transcriptPath).toBe(transcriptPath);
+        expect(deploy).toBeNull();
+      }
+    }
+    // What the service holds is not changed by what a reader is given.
+    expect(steps[0]?.output).toMatchObject({ transcriptPath });
+  });
 });

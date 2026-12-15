@@ -9,8 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -50,16 +52,34 @@ type HookRecord struct {
 	// unless it read its row before.
 	Earlier []PromptMark `json:"earlier,omitempty"`
 	Dropped *PromptMark  `json:"dropped,omitempty"`
+	// Conversation is the CLI's current conversation as its hooks named it,
+	// and ConversationTranscript the path of its transcript: the latest event
+	// that named one wins, so a new conversation (`/clear`, a resume) replaces
+	// the old. Kept for one process (PID), like the prompts.
+	Conversation           string `json:"conversation,omitempty"`
+	ConversationTranscript string `json:"conversationTranscript,omitempty"`
+	// Seq is when the event that set the state reached its hook, on the host's
+	// monotonic clock (Stamp), and PromptSeq the same for the latest prompt. An
+	// event that reached its hook earlier never replaces what a later one said
+	// (HookStore.ApplyAt). A record written before these were kept has 0.
+	Seq       int64 `json:"seq,omitempty"`
+	PromptSeq int64 `json:"promptSeq,omitempty"`
+	// Boot is the boot the stamps were read in (BootID). The monotonic clock
+	// starts again at every boot, so a record left from an earlier boot never
+	// outranks an event of this one, whatever its stamps say. A record that
+	// says none is placed by when it was written (unmarkedBoot).
+	Boot string `json:"boot,omitempty"`
 }
 
 // PromptMark is one prompt the hook could not tell was the CLI's own: when
-// (Unix milliseconds), its tag, and where its row is (HookRecord.Transcript,
-// PromptID).
+// (Unix milliseconds), its tag, where its row is (HookRecord.Transcript,
+// PromptID), and when it reached its hook (Seq, see HookRecord.Seq).
 type PromptMark struct {
 	At         int64  `json:"at"`
 	Tag        string `json:"tag,omitempty"`
 	Transcript string `json:"transcript,omitempty"`
 	ID         string `json:"id,omitempty"`
+	Seq        int64  `json:"seq,omitempty"`
 }
 
 // promptsKept is how many prompts a record holds, the latest among them. A
@@ -76,8 +96,48 @@ func (r HookRecord) Prompts() []PromptMark {
 	}
 	marks = append(marks, r.Earlier...)
 	if r.PromptAt > 0 {
-		marks = append(marks, PromptMark{At: r.PromptAt, Tag: r.PromptTag, Transcript: r.Transcript, ID: r.PromptID})
+		marks = append(marks, PromptMark{At: r.PromptAt, Tag: r.PromptTag, Transcript: r.Transcript, ID: r.PromptID, Seq: r.PromptSeq})
 	}
+	return marks
+}
+
+// withPrompts is the record holding marks, oldest first, as its prompts: the
+// last is the latest, up to promptsKept-1 before it are Earlier, and the one
+// before those is Dropped.
+func (r HookRecord) withPrompts(marks []PromptMark) HookRecord {
+	r.Dropped, r.Earlier = nil, nil
+	r.PromptAt, r.PromptTag, r.Transcript, r.PromptID, r.PromptSeq = 0, "", "", "", 0
+	if len(marks) == 0 {
+		return r
+	}
+	latest := marks[len(marks)-1]
+	r.PromptAt, r.PromptTag, r.Transcript, r.PromptID, r.PromptSeq = latest.At, latest.Tag, latest.Transcript, latest.ID, latest.Seq
+	earlier := marks[:len(marks)-1]
+	if over := len(earlier) - (promptsKept - 1); over > 0 {
+		dropped := earlier[over-1]
+		r.Dropped, earlier = &dropped, earlier[over:]
+	}
+	if len(earlier) > 0 {
+		r.Earlier = append([]PromptMark(nil), earlier...)
+	}
+	return r
+}
+
+// unionPrompts is every prompt of records, each once, in the order they reached
+// their hooks (Seq); marks kept before Seq was, all 0, stay first in the order
+// they were found.
+func unionPrompts(records []HookRecord) []PromptMark {
+	var marks []PromptMark
+	seen := map[PromptMark]bool{}
+	for _, record := range records {
+		for _, mark := range record.Prompts() {
+			if !seen[mark] {
+				seen[mark] = true
+				marks = append(marks, mark)
+			}
+		}
+	}
+	sort.SliceStable(marks, func(i, j int) bool { return marks[i].Seq < marks[j].Seq })
 	return marks
 }
 
@@ -89,6 +149,63 @@ const recordMax = 1 << 20
 // read: hooks run as the person, and so does the agent that reads them.
 type HookStore struct {
 	Dir string
+	// stall, in a test, runs after the record is read and before it is
+	// written: a hook the scheduler stopped there.
+	stall func()
+	// boot, in a test, is the boot this store runs in (BootID otherwise).
+	boot func() string
+	// began, in a test, is when this boot began, Unix milliseconds, and
+	// whether it could be read (BootBegan otherwise).
+	began func() (int64, bool)
+}
+
+var (
+	bootOnce sync.Once
+	bootID   string
+)
+
+// BootID is the kernel's id of the boot this process runs in, read once, or
+// "" where there is none to read.
+func BootID() string {
+	bootOnce.Do(func() { bootID = readBootID() })
+	return bootID
+}
+
+// BootBegan is when the boot this process runs in began, Unix milliseconds,
+// as the system says, and whether it could be read.
+func BootBegan() (int64, bool) { return readBootBegan() }
+
+// earlierBoot is the boot of a record that says none and was written before
+// this boot began (unmarkedBoot). No kernel's id looks like it.
+const earlierBoot = "earlier"
+
+// unmarkedBoot is the boot of a record that says none (Boot ""), written at
+// at (Unix milliseconds): one an agent wrote before records said their boot,
+// or such an agent's hook during the update.
+//
+// ⚠ AN UPDATE HAPPENS WITH LIVE SESSIONS. Read as another boot's, the first
+// event after the update dropped a held question and the prompt marks of a
+// session that was waiting for an answer. So a record that says no boot is
+// this boot's when it was written at or after this boot began, by the system's
+// clock, and an earlier boot's before it. Where the start of the boot cannot
+// be read, it is this boot's, as every record was before records said one.
+func (s *HookStore) unmarkedBoot(at int64) string {
+	began, ok := BootBegan()
+	if s.began != nil {
+		began, ok = s.began()
+	}
+	if !ok || at >= began {
+		return s.currentBoot()
+	}
+	return earlierBoot
+}
+
+// currentBoot is the boot this store's hooks and reader run in.
+func (s *HookStore) currentBoot() string {
+	if s.boot != nil {
+		return s.boot()
+	}
+	return BootID()
 }
 
 // DefaultHookDir is where hooks and the agent meet. It is derived from the
@@ -232,55 +349,93 @@ func (s *HookStore) Write(key string, record HookRecord) error {
 	return os.Rename(temporary.Name(), file)
 }
 
-// Apply records one hook event of the CLI process pid for a terminal, at
-// atMs (Unix milliseconds), keeping what the previous record of the same run
-// still says: the time of the last prompt, and a question that this event is
-// part of the same wait for.
+// Apply is ApplyAt for an event that reaches its hook now.
+func (s *HookStore) Apply(key, adapter string, update HookUpdate, pid int, atMs int64) error {
+	return s.ApplyAt(key, adapter, update, pid, atMs, Stamp())
+}
+
+// ApplyAt records one hook event of the CLI process pid for a terminal, at
+// atMs (Unix milliseconds), that reached its hook at stamp (Stamp), keeping
+// what the previous record of the same run still says: the time of the last
+// prompt, and a question that this event is part of the same wait for.
 //
 // ⚠ TWO HOOKS OF ONE TERMINAL CAN RUN AT ONCE (a prompt and the event before
 // it), and each reads, changes and replaces the record. Without the lock the
 // second replace put back a record that never saw the first one's mark: 157 of
 // 300 tries lost a prompt mark. The lock is waited on for hookLockWait at most,
-// as the CLI runs a hook under a 3 s timeout; past that the write goes ahead
-// unlocked, as it did before.
-func (s *HookStore) Apply(key, adapter string, update HookUpdate, pid int, atMs int64) error {
+// as the CLI runs a hook under a 3 s timeout.
+//
+// ⚠ A LATE WRITER NEVER REPLACES A NEWER STATE. Measured 2026-12-14: a hook
+// that held the lock past the bound wrote its busy record after the Stop that
+// gave up waiting had written idle, and a run waiting for idle waited to its
+// limit. So the order is the order the events reached their hooks, on one
+// clock (stamp), never the order the files were written:
+//   - a writer past the bound does not replace the record; it leaves its record
+//     beside it (writeLate), and a reader takes the latest of them;
+//   - a writer whose event is older than the record it reads keeps that
+//     record's state and adds only its prompt, in its place.
+func (s *HookStore) ApplyAt(key, adapter string, update HookUpdate, pid int, atMs, stamp int64) error {
 	if _, err := s.path(key); err != nil {
 		return err
 	}
 	if err := s.ensure(); err != nil {
 		return err
 	}
-	if unlock, err := s.lock(key, hookLockWait); err == nil {
+	unlock, err := s.lock(key, hookLockWait)
+	locked := err == nil
+	if locked {
 		defer unlock()
+	}
+	previous, late, ok := s.read(key)
+	if s.stall != nil {
+		s.stall()
+	}
+	record := nextRecord(previous, ok, adapter, update, pid, atMs, stamp, s.currentBoot())
+	if !locked {
+		return s.writeLate(key, record)
+	}
+	if err := s.Write(key, record); err != nil {
+		return err
+	}
+	s.dropLate(key, late)
+	return nil
+}
+
+// nextRecord is the record after one event, from the one before it. A record
+// from another boot is not this run's, whatever its PID, and never outranks.
+func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate, pid int, atMs, stamp int64, boot string) HookRecord {
+	sameBoot := previous.Boot == boot
+	if ok && sameBoot && previous.Seq > stamp {
+		// A later event already spoke. An earlier run's event changes nothing;
+		// this run's adds its prompt, where it belongs among the others.
+		if previous.PID != pid || !update.Prompt {
+			return previous
+		}
+		mark := PromptMark{At: atMs, Tag: update.PromptTag, Transcript: update.Transcript, ID: update.PromptID, Seq: stamp}
+		return previous.withPrompts(unionPrompts([]HookRecord{previous, HookRecord{}.withPrompts([]PromptMark{mark})}))
 	}
 	record := HookRecord{
 		Adapter: adapter, State: update.State, Event: update.Event, At: atMs,
-		PID: pid, Model: update.Model, Effort: update.Effort, Ended: update.Ended,
+		PID: pid, Model: update.Model, Effort: update.Effort, Ended: update.Ended, Seq: stamp, Boot: boot,
 	}
-	previous, ok := s.Read(key)
-	if ok && previous.PID == pid {
-		record.PromptAt, record.PromptTag = previous.PromptAt, previous.PromptTag
-		record.Transcript, record.PromptID = previous.Transcript, previous.PromptID
-		record.Earlier, record.Dropped = previous.Earlier, previous.Dropped
+	if ok && sameBoot && previous.PID == pid {
+		record = record.withPrompts(previous.Prompts())
+		record.Conversation, record.ConversationTranscript = previous.Conversation, previous.ConversationTranscript
 		if update.KeepAsk {
 			record.Ask, record.AskID = previous.Ask, previous.AskID
 		}
 	}
 	if update.Prompt {
-		if record.PromptAt > 0 {
-			record.Earlier = append(record.Earlier, PromptMark{At: record.PromptAt, Tag: record.PromptTag, Transcript: record.Transcript, ID: record.PromptID})
-			if over := len(record.Earlier) - (promptsKept - 1); over > 0 {
-				dropped := record.Earlier[over-1]
-				record.Dropped, record.Earlier = &dropped, record.Earlier[over:]
-			}
-		}
-		record.PromptAt, record.PromptTag = atMs, update.PromptTag
-		record.Transcript, record.PromptID = update.Transcript, update.PromptID
+		mark := PromptMark{At: atMs, Tag: update.PromptTag, Transcript: update.Transcript, ID: update.PromptID, Seq: stamp}
+		record = record.withPrompts(append(record.Prompts(), mark))
 	}
 	if update.Ask != nil && !holdsAskFor(record, update) {
 		record.Ask, record.AskID = update.Ask, update.AskID
 	}
-	return s.Write(key, record)
+	if update.Conversation != "" {
+		record.Conversation, record.ConversationTranscript = update.Conversation, update.ConversationTranscript
+	}
+	return record
 }
 
 // holdsAskFor is whether the record already holds the ask this event repeats:
@@ -310,7 +465,8 @@ func (s *HookStore) lockPath(key string) (string, error) {
 	return filepath.Join(s.Dir, key+".lock"), nil
 }
 
-// Remove drops a terminal's record and its note mark, as when its CLI ends.
+// Remove drops a terminal's record and its note mark, as when its CLI ends, and the
+// records left beside it (writeLate).
 func (s *HookStore) Remove(key string) error {
 	file, err := s.path(key)
 	if err != nil {
@@ -320,6 +476,9 @@ func (s *HookStore) Remove(key string) error {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	}
+	if late, err := s.latePath(key); err == nil {
+		_ = os.RemoveAll(late)
 	}
 	return nil
 }
@@ -380,12 +539,157 @@ func (s *HookStore) WriteNoteMark(key string, mark NoteMark) error {
 	return os.Rename(temporary.Name(), notePath(file))
 }
 
+// latePath is the folder of a terminal's records written past the lock's
+// bound, one file per event named by its Stamp.
+func (s *HookStore) latePath(key string) (string, error) {
+	if _, err := s.path(key); err != nil {
+		return "", err
+	}
+	return filepath.Join(s.Dir, key+lateSuffix), nil
+}
+
+// lateSuffix names a terminal's folder of late records.
+const lateSuffix = ".late"
+
+// lateMax bounds how many late records a read takes, the latest first. They
+// pile up only while a hook holds the lock past the bound, and the next hook
+// that takes it folds them into the record.
+const lateMax = 32
+
+// writeLate leaves a record written past the lock's bound beside the record,
+// never over it: the lock's holder may be writing an older event's record, and
+// whichever rename came last would win.
+func (s *HookStore) writeLate(key string, record HookRecord) error {
+	folder, err := s.latePath(key)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(folder, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	if info, err := os.Lstat(folder); err != nil || !info.IsDir() {
+		return errors.New("activity late records are not a folder")
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	temporary, err := os.CreateTemp(s.Dir, ".record-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary.Name())
+	if _, err := temporary.Write(data); err != nil {
+		temporary.Close()
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporary.Name(), filepath.Join(folder, strconv.FormatInt(record.Seq, 10)+".json"))
+}
+
+// dropLate removes the late records a write has folded in, by name: one
+// written since is newer and stays.
+func (s *HookStore) dropLate(key string, names []string) {
+	folder, err := s.latePath(key)
+	if err != nil || len(names) == 0 {
+		return
+	}
+	for _, name := range names {
+		_ = os.Remove(filepath.Join(folder, name))
+	}
+	_ = os.Remove(folder)
+}
+
 // Read is a terminal's record. ok is false when there is none, or none to trust.
+//
+// It is the record of the latest event, among the record and the ones left
+// beside it past the lock's bound (writeLate), holding the prompts of all of
+// them that belong to the same run: a record written past the bound may not
+// have seen a prompt the lock's holder was adding.
 func (s *HookStore) Read(key string) (HookRecord, bool) {
+	record, _, ok := s.read(key)
+	return record, ok
+}
+
+// read is Read, and the names of the late records it took.
+func (s *HookStore) read(key string) (HookRecord, []string, bool) {
 	file, err := s.path(key)
 	if err != nil || s.private() != nil {
-		return HookRecord{}, false
+		return HookRecord{}, nil, false
 	}
+	var records []HookRecord
+	if record, ok := readRecordFile(file); ok {
+		records = append(records, record)
+	}
+	var names []string
+	if folder, err := s.latePath(key); err == nil {
+		late, taken := readLate(folder)
+		records, names = append(records, late...), taken
+	}
+	if len(records) == 0 {
+		return HookRecord{}, names, false
+	}
+	for i := range records {
+		if records[i].Boot == "" {
+			records[i].Boot = s.unmarkedBoot(records[i].At)
+		}
+	}
+	// A record from another boot ranks below every one from this boot: its
+	// stamps were read on a clock that started again since.
+	boot := s.currentBoot()
+	sort.SliceStable(records, func(i, j int) bool {
+		if (records[i].Boot == boot) != (records[j].Boot == boot) {
+			return records[j].Boot == boot
+		}
+		return records[i].Seq < records[j].Seq
+	})
+	latest := records[len(records)-1]
+	var run []HookRecord
+	for _, record := range records {
+		if record.PID == latest.PID && record.Boot == latest.Boot {
+			run = append(run, record)
+		}
+	}
+	return latest.withPrompts(unionPrompts(run)), names, true
+}
+
+// readLate is the late records in folder, at most lateMax of the latest, and
+// their names.
+func readLate(folder string) ([]HookRecord, []string) {
+	entries, err := os.ReadDir(folder)
+	if err != nil {
+		return nil, nil
+	}
+	type named struct {
+		name string
+		seq  int64
+	}
+	var found []named
+	for _, entry := range entries {
+		seq, err := strconv.ParseInt(strings.TrimSuffix(entry.Name(), ".json"), 10, 64)
+		if err == nil && strings.HasSuffix(entry.Name(), ".json") && entry.Type().IsRegular() {
+			found = append(found, named{entry.Name(), seq})
+		}
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].seq > found[j].seq })
+	if len(found) > lateMax {
+		found = found[:lateMax]
+	}
+	var records []HookRecord
+	var names []string
+	for _, entry := range found {
+		if record, ok := readRecordFile(filepath.Join(folder, entry.name)); ok {
+			records = append(records, record)
+			names = append(names, entry.name)
+		}
+	}
+	return records, names
+}
+
+// readRecordFile is one record file, when it is one to trust.
+func readRecordFile(file string) (HookRecord, bool) {
 	info, err := os.Stat(file)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > recordMax {
 		return HookRecord{}, false
@@ -412,9 +716,14 @@ func (s *HookStore) Prune(now time.Time) {
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err == nil && now.Sub(info.ModTime()) > 24*time.Hour {
-			_ = os.Remove(filepath.Join(s.Dir, entry.Name()))
+		if err != nil || now.Sub(info.ModTime()) <= 24*time.Hour {
+			continue
 		}
+		if entry.IsDir() && strings.HasSuffix(entry.Name(), lateSuffix) {
+			_ = os.RemoveAll(filepath.Join(s.Dir, entry.Name()))
+			continue
+		}
+		_ = os.Remove(filepath.Join(s.Dir, entry.Name()))
 	}
 }
 

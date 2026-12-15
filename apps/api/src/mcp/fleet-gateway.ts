@@ -63,7 +63,8 @@ import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
 import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
-import type { WorkflowActor, WorkflowsService } from "../workflows/workflows.service";
+import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
+import { readsHostPaths } from "../hosts/host-view";
 import { assertGateKept, NO_WORKFLOW } from "./approval-gate";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 
@@ -1074,7 +1075,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowRunGet(runId: string): Promise<unknown> {
-    return this.workflows.service.getRun(this.scope, runId);
+    return runForReader(await this.workflows.service.getRun(this.scope, runId), readsHostPaths(this.tier));
   }
 
   async workflowRunCancel(runId: string, revision?: number, interrupt?: boolean): Promise<unknown> {
@@ -1086,20 +1087,20 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowRunPause(runId: string, revision: number): Promise<unknown> {
     const run = await this.workflows.service.pauseRun(this.scope, runId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_run_pause", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
-    return { run };
+    return { run: runForReader(run, readsHostPaths(this.tier)) };
   }
 
   async workflowRunResume(runId: string, revision: number): Promise<unknown> {
     const run = await this.workflows.service.resumeRun(this.scope, runId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_run_resume", target: { type: "workflow-run", id: runId }, metadata: { workflowId: run.workflowId, revision: run.revision } });
-    return { run };
+    return { run: runForReader(run, readsHostPaths(this.tier)) };
   }
 
   /** Trying an approval again asks the person again, so it stays open to a token. */
   async workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown> {
     const result = await this.workflows.service.retryStep(this.scope, runId, stepId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_step_retry", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId, outcome: result.outcome } });
-    return result;
+    return runForReader(result, readsHostPaths(this.tier));
   }
 
   /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it lets the run on. */
@@ -1113,7 +1114,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     }
     const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId } });
-    return result;
+    return runForReader(result, readsHostPaths(this.tier));
   }
 
   /**
@@ -1145,7 +1146,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const result = await service.editRun(this.scope, runId, await this.workflowActor(), edit);
     // Ids and setting names only: a step's settings can hold a prompt.
     this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, action: edit.action, nodeId: edit.nodeId, fields: result.fields, revision: result.run.revision } });
-    return result;
+    return runForReader(result, readsHostPaths(this.tier));
   }
 
   async workflowApprovals(): Promise<WorkflowApprovalBrief[]> {

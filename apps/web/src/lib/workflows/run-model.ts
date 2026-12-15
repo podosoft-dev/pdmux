@@ -189,6 +189,52 @@ export function hiddenOutputKeys(nodeType: string): readonly string[] {
   return [];
 }
 
+/**
+ * Output keys a step's detail shows whole, wrapped at any character, never cut: the CLI's
+ * conversation id and its transcript's path, which a person copies into a command. A path
+ * has no spaces to wrap at, and a cut one is no path at all.
+ */
+export const WHOLE_OUTPUT_KEYS: readonly string[] = ["conversationId", "transcriptPath"];
+
+/**
+ * What a whole value may not draw as it is: controls, separators and format characters (U+202E
+ * turns the rest of a path around, a zero-width one hides a part of it), everything else that
+ * draws nothing (the filler letters U+115F, U+1160, U+3164, U+FFA0, which look like a blank;
+ * U+2800, the blank braille cell; every default-ignorable character), and the combining marks
+ * that draw over the character before them (U+0334 to U+0338 and the other overlays).
+ */
+const HIDDEN_IN_WHOLE =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800\u0334-\u0338\u1cd4\u1ce2-\u1ce8\u20d2\u20d3\u20d8-\u20da\u20e5\u20e6\u20ea\u20eb\u{10a39}\u{16af0}-\u{16af4}\u{1bc9e}\u{1d167}-\u{1d169}]/u;
+const WHOLE_JOINER = /^\u200d$/u;
+const WHOLE_SELECTOR = /^[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]$/u;
+/** What may stand between an emoji and the joiner after it: a selector, a skin tone. */
+const WHOLE_EMOJI_TAIL = /^[\ufe00-\ufe0f\u{e0100}-\u{e01ef}\p{Emoji_Modifier}]$/u;
+const WHOLE_EMOJI = /^\p{Extended_Pictographic}$/u;
+
+/**
+ * A whole output value as a person reads it: each character of `HIDDEN_IN_WHOLE` shown as its
+ * code (`[U+202E]`), so what is drawn is what is there. The contract refuses controls and
+ * format characters in a new transcript path, and a step stored before it may still hold one;
+ * the blank-looking letters and the overlays it takes. Only what is shown changes, never the
+ * stored value. A zero-width joiner between two emoji, and a variation selector right after
+ * one, are part of an emoji (a family, a heart on fire) and are drawn as they are; anywhere
+ * else they are shown as their codes, so `/a` and `/` + U+200D + `a` never look the same.
+ */
+export function shownWhole(text: string): string {
+  const chars = Array.from(text);
+  const emoji = (char: string | undefined): boolean => char !== undefined && WHOLE_EMOJI.test(char);
+  // The character before `index`, past the selector and the skin tone an emoji may carry.
+  const before = (index: number): string | undefined => chars.slice(0, index).findLast((char) => !WHOLE_EMOJI_TAIL.test(char));
+  return chars
+    .map((char, index) => {
+      if (!HIDDEN_IN_WHOLE.test(char)) return char;
+      if (WHOLE_JOINER.test(char) && emoji(before(index)) && emoji(chars[index + 1])) return char;
+      if (WHOLE_SELECTOR.test(char) && emoji(chars[index - 1])) return char;
+      return `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`;
+    })
+    .join("");
+}
+
 /** What a handed-over run's page says about the hand-over. */
 export interface HandoffView {
   nodeId: string;

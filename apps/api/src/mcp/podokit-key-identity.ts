@@ -1,9 +1,9 @@
-import { API_KEY_PREFIX, AppException, type ApiKeyTier } from "@podosoft/podokit-contracts";
+import { API_KEY_PREFIX, AppException } from "@podosoft/podokit-contracts";
 
 import { verifyApiKey, type ApiKeyIdentity } from "../auth/api-keys";
 import type { ApiKeyScopeRegistry } from "../core/services";
 import type { McpAuthorityService } from "./mcp-authority.service";
-import { minTier, type McpTier } from "./mcp-tier";
+import { MCP_TIER_OF_KEY, minTier } from "./mcp-tier";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
 /**
@@ -19,11 +19,7 @@ import type { McpUserIdentity } from "./user-mcp-keys.service";
  */
 export const WORKFLOW_APPROVE_SCOPE = "workflow:approve";
 
-/**
- * A key's PodoKit tier as an MCP tier. `write` is `operate`: both mean "changes things, but
- * not the administration". The fleet ceiling still caps all three (`McpAuthorityService`).
- */
-export const MCP_TIER_OF_KEY: Readonly<Record<ApiKeyTier, McpTier>> = { read: "read", write: "operate", admin: "admin" };
+export { MCP_TIER_OF_KEY };
 
 export type PodokitKeyVerifier = (plaintext: string) => Promise<ApiKeyIdentity | null>;
 

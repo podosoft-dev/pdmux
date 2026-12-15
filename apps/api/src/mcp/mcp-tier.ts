@@ -1,3 +1,5 @@
+import type { ApiKeyTier } from "@podosoft/podokit-contracts";
+
 /**
  * What a fleet-wide MCP token is allowed to do.
  *
@@ -57,6 +59,12 @@ const CAPABILITIES: Record<McpTier, readonly McpCapability[]> = {
   operate: ["read", "write"],
   admin: ["read", "write", "admin"],
 };
+
+/**
+ * A key's PodoKit tier as an MCP tier. `write` is `operate`: both mean "changes things, but
+ * not the administration". The fleet ceiling still caps all three (`McpAuthorityService`).
+ */
+export const MCP_TIER_OF_KEY: Readonly<Record<ApiKeyTier, McpTier>> = { read: "read", write: "operate", admin: "admin" };
 
 export function capabilitiesForTier(tier: McpTier): readonly McpCapability[] {
   return CAPABILITIES[tier];

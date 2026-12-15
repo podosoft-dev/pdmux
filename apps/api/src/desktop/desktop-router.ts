@@ -9,7 +9,7 @@ import type { DesktopLinks, DesktopLinkState } from "./desktop-links";
 import type { DesktopService } from "./desktop.service";
 import type { DesktopRecord } from "./desktop-record.entity";
 import { hostRoute, metadataWrite } from "./host-route";
-import { hostViewForBrowser } from "../hosts/host-view";
+import { hostViewForBrowser, readerTierOf, readsHostPaths } from "../hosts/host-view";
 
 interface Peer { bridge: DesktopBridge; close: () => void }
 export interface TerminalSocket { send(data: string): unknown; close(code?: number, reason?: string): void }
@@ -75,7 +75,7 @@ export class DesktopRouter {
         }
         throw error;
       }
-      return this.translateResponse(response, binding, url.pathname);
+      return this.translateResponse(response, binding, url.pathname, readsHostPaths(readerTierOf(session)));
     }
     // Do not expose stale cached rows belonging to a different account.
     if (route && !binding && await this.service.hasForeignBinding(route.hostId)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
@@ -84,7 +84,7 @@ export class DesktopRouter {
   }
   release(request: Request): void { this.releases.get(request)?.(); this.releases.delete(request); }
 
-  private async translateResponse(response: Response, binding: DesktopRecord, path: string): Promise<Response> {
+  private async translateResponse(response: Response, binding: DesktopRecord, path: string, hostPaths: boolean): Promise<Response> {
     if (/\/files\/(?:content|download)$|\/file-transfers\/[^/]+\/download$/.test(path)) return response;
     if (!response.ok || !response.headers.get("content-type")?.includes("application/json")) return response;
     const value: unknown = await response.json();
@@ -99,7 +99,7 @@ export class DesktopRouter {
     const result = path === `/hosts/${binding.hostId}` && translated && typeof translated === "object" ? (this.client
       ? { ...translated, origin: { kind: "server", readOnly: false } }
       : { ...translated, ...desktopManagedVersion(translated), origin: { kind: "desktop", readOnly: false, deviceId: binding.origin, direct: false, ...link } }) : translated;
-    return Response.json(path === `/hosts/${binding.hostId}` ? hostViewForBrowser(result) : result, { status: response.status, headers: { "cache-control": "no-store" } });
+    return Response.json(path === `/hosts/${binding.hostId}` ? hostViewForBrowser(result, { hostPaths }) : result, { status: response.status, headers: { "cache-control": "no-store" } });
   }
   private clientHostId(key: string): string | undefined { return this.client?.hostId(key); }
   /** `origin.link` on the server: whether the row can be, is, or may not be linked. */
@@ -148,7 +148,8 @@ export class DesktopRouter {
     }
     // The single-host answers above call this too, and a cached or bridged view may come from
     // a desktop that sends the whole ask.
-    return output.map(hostViewForBrowser);
+    const hostPaths = readsHostPaths(readerTierOf(session));
+    return output.map((view) => hostViewForBrowser(view, { hostPaths }));
   }
   async terminalBinding(request: Request): Promise<{ session: AuthSession; binding: DesktopRecord; request: Request } | null> {
     const session = await this.service.pdmux.auth.requireSession(request);

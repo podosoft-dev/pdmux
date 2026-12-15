@@ -8070,3 +8070,64 @@ describe("[TC-PDFLOW-335] a tag's text is never audited or logged, only how many
     expect(JSON.stringify(h.audits)).not.toContain("secret-from-an-issue");
   });
 });
+
+describe("[TC-PDFLOW-381] agent.start and agent.wait name the CLI's conversation for a later command", () => {
+  const conversationA = "42a96f94-adb9-43c7-a3d5-9a4d811e2940";
+  const conversationB = "7c1d0e55-0b1a-4f43-9a51-2f0b6c3e9d10";
+  // A path long enough to wrap on a phone, with an emoji where a cut would fall.
+  const transcriptOf = (id: string): string => `/home/u/.claude/projects/-home-u-src-a-folder-with-a-long-name-\u{1F600}/${id}.jsonl`;
+  const conversation = (id: string): Json => ({ id, transcript: transcriptOf(id) });
+  const flow = (): Json =>
+    definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude" } },
+        { id: "ask", type: "agent.prompt", config: { text: "Plan the fix" } },
+        { id: "wait", type: "agent.wait" },
+        { id: "report", type: "host.exec", config: { command: "read-report", args: ["{{ nodes.launch.output.conversationId }}", "{{ nodes.wait.output.conversationId }}", "{{ nodes.wait.output.transcriptPath }}"] } },
+      ],
+      [["start", "pick"], ["pick", "launch"], ["launch", "ask"], ["ask", "wait"], ["wait", "report", "idle"]],
+    );
+
+  it("[TC-PDFLOW-381] the start's output names the conversation of its answer, the wait's the one current when it settles, and a command takes them as arguments", async () => {
+    const h = await harness();
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    // A second session of the same name on the host, in another conversation.
+    h.hosts[0]?.sessions.push({ name: session.name, tmuxId: "$2", activity: { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), conversation: conversation(conversationB) } });
+    const { runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", agentResult("ok", { state: "idle", source: "screen", profile: "claude", conversation: conversation(conversationA) }));
+    const launch = (await h.steps(runId)).get("launch");
+    expect(launch?.output).toMatchObject({ conversationId: conversationA, transcriptPath: transcriptOf(conversationA) });
+    await h.finish(h.dispatch.submits[1]?.id ?? "", "done");
+
+    // The CLI started a new conversation (`/clear`) during the turn: the wait names that one.
+    const now = Math.floor(h.clock.now / 1000);
+    session.activity = { state: "busy", source: "hook", profile: "claude", since: now, conversation: conversation(conversationA) };
+    await h.heartbeat();
+    session.activity = { state: "idle", source: "hook", profile: "claude", since: now, ended: "stop", conversation: conversation(conversationB) };
+    await h.heartbeat();
+    const wait = (await h.steps(runId)).get("wait");
+    expect(wait).toMatchObject({ status: "succeeded", branch: "idle", output: { conversationId: conversationB, transcriptPath: transcriptOf(conversationB) } });
+    expect(h.execs[0]?.args).toEqual([conversationA, conversationB, transcriptOf(conversationB)]);
+  });
+
+  it("[TC-PDFLOW-382] without hooks the keys are absent, and a command that names them stops the step instead of running with an empty argument", async () => {
+    const h = await harness();
+    const session = h.hosts[0]?.sessions[0] as FakeSession;
+    const { runId } = await started(h, flow());
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", agentResult("ok", { state: "idle", source: "screen", profile: "claude" }));
+    expect((await h.steps(runId)).get("launch")?.output).not.toHaveProperty("conversationId");
+    await h.finish(h.dispatch.submits[1]?.id ?? "", "done");
+    const now = Math.floor(h.clock.now / 1000);
+    session.activity = { state: "busy", source: "screen", profile: "claude", since: now };
+    await h.heartbeat();
+    session.activity = { state: "idle", source: "screen", profile: "claude", since: now };
+    await h.heartbeat();
+    const steps = await h.steps(runId);
+    expect(steps.get("wait")?.status).toBe("succeeded");
+    expect(Object.keys(steps.get("wait")?.output ?? {})).not.toContain("conversationId");
+    expect(Object.keys(steps.get("wait")?.output ?? {})).not.toContain("transcriptPath");
+    expect(steps.get("report")).toMatchObject({ status: "failed", code: "TEMPLATE_MISSING" });
+    expect(h.execs).toHaveLength(0);
+  });
+});

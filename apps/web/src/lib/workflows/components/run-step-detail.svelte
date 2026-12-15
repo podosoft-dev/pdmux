@@ -170,7 +170,13 @@
           <p class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.output}</p>
           <dl class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-output">
             {#each rows as row (row.key)}
-              {#if row.block}
+              {#if row.whole}
+                <div class="grid min-w-0 gap-0.5" data-pdmux-output-whole={row.key}>
+                  <dt class="text-muted-foreground font-mono">{row.key}</dt>
+                  <!-- Left to right and isolated: a path's own letters never reorder what is around it. -->
+                  <dd dir="ltr" class="min-w-0 font-mono break-all">{row.text}</dd>
+                </div>
+              {:else if row.block}
                 <div class="grid min-w-0 gap-0.5">
                   <dt class="text-muted-foreground font-mono">{row.key}</dt>
                   <dd><pre class="bg-muted max-h-40 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap break-words">{row.text}</pre></dd>

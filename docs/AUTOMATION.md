@@ -131,6 +131,54 @@ idle-looking screen during a turn, below.
   that finishes, and a message from another session, arrive as a prompt starting with
   `<task-notification>` or a similar tag (measured on 2.1.346). They still mark the turn busy.
   `humanInputBy` says what it was (below).
+- `conversation`: the CLI's current conversation, its `id` and the path of its `transcript` on the
+  host (agent 0.1.49; below).
+
+**The CLI's conversation** (`conversation`): every Claude Code hook names the conversation it
+belongs to and its transcript (`session_id`, `transcript_path`; 2.1.346, 2026-12-14), and the
+latest one the process named is reported, so it changes when the CLI starts a new conversation
+(`/clear` or a resume start it with a hook that names the new one). Codex's hooks use the same
+keys and its notify program says `thread-id` (read from its documentation, not measured). It is
+kept in the terminal's own hook record, for the process that wrote it, so two sessions with the
+same name on one host never receive each other's. Only identifiers and a path leave the host,
+nothing of what was said. The id must start with a letter or a digit and hold only letters,
+digits, `.`, `_` and `-` (at most 128). The path must be absolute and clean (no empty, `.` or `..`
+part), at most 1024 bytes of UTF-8 as JSON writes it (a `\` or a `"` takes two), and hold only visible characters: no control character, and none that
+turns the text around it (U+202E, U+2066 to U+2069) or hides a part (zero-width ones). Anything
+else is left out: a value the server refuses would take the whole heartbeat with it.
+**The path goes out only from where Claude Code keeps transcripts.** The path is what the program
+in the terminal says: a program the CLI runs can run the hook command itself, with a payload of
+its choosing. So at every report, with nothing remembered from the last one, the agent reports
+the path only when its folder, every link in it resolved, lies inside the folders it reads
+prompts from (`projects` under `~/.claude` and under `CLAUDE_CONFIG_DIR`), and the file there,
+opened without following a link, is a regular file of the agent user's own with exactly one name
+(a hard link inside those folders to a file elsewhere has two), and still is after the open. A
+file the CLI has not written yet is not reported: until it is there the id goes out alone, as it
+does for anything else. Codex's transcripts are kept elsewhere, so a Codex conversation is its id
+alone. The path is checked when it is reported, not when a later step uses it: what is at that
+path then is whatever is there then, and a step that opens it does so with the host user's
+rights.
+**One terminal has one record.** A CLI started inside another CLI's shell in the same pane
+replaces the record with its own conversation, and after it exits the outer CLI's conversation
+is unknown until that CLI's next hook.
+**Without the hooks installed there is no conversation**, nor before the CLI's first hook, nor
+from an agent older than 0.1.49. A workflow's start and wait put it in their output
+(`conversationId`, `transcriptPath`; [WORKFLOWS.md](WORKFLOWS.md) §3).
+
+**Who reads the transcript's path.** It is a path on the host, so it is read at the `operate`
+tier and above, on the MCP ladder ([MCP.md](MCP.md)): a fleet administrator, the owner of a
+personal fleet, and an MCP token or API key at `operate` (`write`) or `admin`. Any other member
+of the organization gets the conversation's id without the path, on the run page, in the host
+views, a dispatch's answer and through MCP; an API key at `read` gets a run's status only, so
+neither. The path is withheld below `operate` because it names a file on the host. Withholding it
+is not what keeps the conversation private: a member who can open the session's terminal can read
+the conversation there. The server stores it inside the organization's own
+rows only: the host's last heartbeat (replaced by the next), the dispatch's `activity` and the
+workflow step's output. pdmux never writes it to a log line, an audit row or a notice; a notify
+step whose message names `transcriptPath` does put it in that notice, as it would a command's
+output. The tier filter removes the path from what pdmux answers, not from where an author's own
+step copies it: a later step that writes it into a command's arguments, a notice or its own output
+shows it to whoever reads that.
 
 **What a person's input was** (`humanInputBy`, beside `humanInputAt`): `source` is `keys` for
 keys typed through a pdmux terminal (below) or `prompt` for a prompt submitted in the CLI, and the
@@ -176,7 +224,21 @@ the transcript's path and the prompt id in its record. The agent, not the hook, 
   which stops a hold rather than missing one. Two hooks of one terminal that write at once take
   turns on a lock file beside the record (`<key>.lock`), so neither loses the other's prompt; a
   hook waits for it at most a second, within the CLI's 3-second hook timeout, and then writes
-  anyway.
+  beside the record (`<key>.late/`) instead of over it. Events are ordered by when they reached
+  their hooks, on the host's monotonic clock, not by which file was written last: an event that
+  reached its hook earlier never replaces what a later one said, and adds only its prompt. The
+  next hook that takes the lock folds what was written beside the record into it. That clock
+  starts again at every boot, so a record keeps the kernel's id of its boot (Linux and macOS): a
+  record from another boot never outranks an event of this one and is not this boot's run.
+  A record written before records kept the boot (by an agent before 0.1.49, or its hooks during
+  the update) is this boot's when it was written at or after the boot began, as the system says
+  (Linux `/proc/stat`, macOS `kern.boottime`), so an update with live sessions keeps a session's
+  held question and prompt marks; one written before is an earlier boot's. Where the start of the
+  boot cannot be read, it is this boot's, as before. A clock set back past the boot's start can
+  misplace such a record once. While a host's hooks are being updated, the hooks a CLI already loaded (from a release before
+  0.1.49) write with no stamp and no lock, and a late record a new hook left beside the record
+  can outrank an old hook's later `idle` until the next new hook: a session can then read busy
+  for that long.
 - a prompt submitted after the agent's last heartbeat and before the agent restarts is not
   reported: the agent reports only prompts newer than its own start.
 - `system` makes the prompt the CLI's own. A missing row, an unknown value, a renamed field, a row

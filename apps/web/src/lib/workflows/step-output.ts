@@ -1,10 +1,11 @@
 /** What a step's output shows in the run view, one row per key. */
 import { cutText, textLength } from "@pdmux/core";
+import { WHOLE_OUTPUT_KEYS, shownWhole } from "./run-model";
 
 /** Text longer than this is cut in the panel; the API's own bounds still apply. */
 export const OUTPUT_TEXT_LIMIT = 4_000;
 
-export type OutputRow = { key: string; text: string; block: boolean };
+export type OutputRow = { key: string; text: string; block: boolean; whole: boolean };
 
 /**
  * The rows of an output. A key with nothing to show is left out: a row with only its name (an empty list of skipped files)
@@ -21,8 +22,10 @@ export function outputRows(output: Record<string, unknown> | null, omit: (key: s
     else if (typeof value === "number" || typeof value === "boolean") text = String(value);
     else if (Array.isArray(value) && value.every((item) => typeof item === "string")) text = value.join("\n");
     else text = JSON.stringify(value);
+    // A whole key is bounded by the contract (a path of at most 1024 bytes) and never cut.
+    if (WHOLE_OUTPUT_KEYS.includes(key)) return [{ key, text: shownWhole(text), block: false, whole: true }];
     // Cut on whole characters: a cut inside an emoji draws half of it as a replacement mark.
     const cut = textLength(text) > OUTPUT_TEXT_LIMIT ? `${cutText(text, OUTPUT_TEXT_LIMIT)}…` : text;
-    return [{ key, text: cut, block: cut.includes("\n") || cut.length > 80 }];
+    return [{ key, text: cut, block: cut.includes("\n") || cut.length > 80, whole: false }];
   });
 }

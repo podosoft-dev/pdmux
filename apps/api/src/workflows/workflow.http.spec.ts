@@ -22,7 +22,7 @@ import type { WorkflowEngine } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
-import { WEBHOOK_BODY_MAX, WorkflowsService } from "./workflows.service";
+import { runForReader, WEBHOOK_BODY_MAX, WorkflowsService, type RunDetail } from "./workflows.service";
 
 const ORG = "personal:owner";
 const at = { x: 0, y: 0 };
@@ -105,6 +105,13 @@ async function fixture(): Promise<Fixture> {
       queued.push(id);
       return repos.runs.findOneOrFail({ where: { id } });
     },
+    // A person's changes to a running run. The real ones move the run; these only answer, so a
+    // test can read what each route gives back.
+    pause: async () => undefined,
+    resume: async () => undefined,
+    editRun: async (_run: WorkflowRun, _revision: number, edit: { nodeId: string }) => ({ nodeId: edit.nodeId, fields: [] }),
+    retryStep: async () => ({ outcome: "retried" }),
+    skipStep: async () => undefined,
     // As the real one stops a clean-up: only one that is running.
     stopCleanup: async (run: WorkflowRun) => {
       const moved = await repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: "cancelled" });
@@ -683,5 +690,100 @@ describe("[TC-PDFLOW-282] a definition without positions is placed by every path
     // The cards the tidy-up rule stands, not a card pushed down by a fixed shift.
     const rule = layoutPositions(result.definition);
     expect(positions(result.definition)).toEqual(result.definition.nodes.map((node) => `${rule.get(node.id)!.x},${rule.get(node.id)!.y}`));
+  });
+});
+
+describe("[TC-PDAUTO-085] a session step's transcript path is a host path, read at the operate tier and above", () => {
+  it("gives the run's page the path for an administrator and a write key, and the conversation id alone for a member and a read key", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Talks to a CLI",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    });
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    const [run] = await f.db.getRepository(WorkflowRun).find();
+    const transcriptPath = "/home/dev/.claude/projects/-work/3f1c 🦀.jsonl";
+    await f.db.getRepository(WorkflowStep).insert({
+      id: crypto.randomUUID(), runId: run?.id ?? "", organizationId: ORG, nodeId: "ask", nodeType: "agent.start", status: "succeeded", attempt: 1, wakes: 0,
+      branch: "success", output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath }, code: null, message: null, hostId: null,
+    });
+    const admin = f.state.session;
+    const readerOf = (session: Record<string, unknown>) => async () => {
+      f.state.session = session;
+      const response = await f.get(`/workflows/runs/${run?.id}`);
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { run: { steps: Array<{ nodeId: string; output: Record<string, unknown> | null }> } };
+      return body.run.steps.find((step) => step.nodeId === "ask")?.output;
+    };
+    const member = { user: { id: "member", name: "Member", role: "user" }, session: { activeOrganizationId: ORG } };
+    const key = (tier: string) => ({ ...admin, apiKey: { keyId: "k1", name: "ci", userId: "owner", tier, scopes: [], organizationId: ORG } });
+    expect(await readerOf(admin)()).toEqual({ sessionKey: "$1", conversationId: "3f1c", transcriptPath });
+    expect(await readerOf(key("write"))()).toEqual({ sessionKey: "$1", conversationId: "3f1c", transcriptPath });
+    expect(await readerOf(member)()).toEqual({ sessionKey: "$1", conversationId: "3f1c" });
+    expect(await readerOf(key("read"))()).toEqual({ sessionKey: "$1", conversationId: "3f1c" });
+    // Kept whole where it is stored: only what a reader is given loses it.
+    const [stored] = await f.db.getRepository(WorkflowStep).find({ where: { nodeId: "ask" } });
+    expect(stored?.output).toMatchObject({ transcriptPath });
+  });
+  it("leaves it out of an answer that holds the run, as a retry, a skip or an edit gives it", () => {
+    const transcriptPath = "/home/dev/.claude/projects/-work/3f1c 🦀.jsonl";
+    const step = { id: "s1", nodeId: "ask", output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath } };
+    const run = { id: "r1", steps: [step, { id: "s2", nodeId: "later", output: null }] } as unknown as RunDetail;
+    const answer = { run, nodeId: "ask", outcome: "retried" };
+    // Read as unknown: the expected run is a partial one, and `toEqual` is typed by what it is given.
+    expect(runForReader(answer, false) as unknown).toEqual({ ...answer, run: { ...run, steps: [{ ...step, output: { sessionKey: "$1", conversationId: "3f1c" } }, run.steps[1]] } });
+    expect(runForReader(answer, true)).toBe(answer);
+    expect(step.output.transcriptPath).toBe(transcriptPath);
+  });
+});
+
+describe("[TC-PDAUTO-087] every answer that holds a run leaves the transcript path out below the operate tier", () => {
+  it("as a pause, a resume, an edit, a clean-up stop, a retry and a skip give the run back to the member who owns it", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Talks to a CLI",
+      inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "later", type: "delay", config: { ms: 1_000 }, position: at }],
+      edges: [{ id: "e1", from: "start", to: "later", when: "success" }],
+    });
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    const runs = f.db.getRepository(WorkflowRun);
+    const [run] = await runs.find();
+    // The member's own run: they may change it, and read below the operate tier.
+    await runs.update({ id: run?.id ?? "" }, { ownerId: "member", cleanupStatus: "running" });
+    const transcriptPath = "/home/dev/.claude/projects/-work/3f1c 🦀.jsonl";
+    const stepId = crypto.randomUUID();
+    await f.db.getRepository(WorkflowStep).insert({
+      id: stepId, runId: run?.id ?? "", organizationId: ORG, nodeId: "ask", nodeType: "agent.start", status: "failed", attempt: 1, wakes: 0,
+      branch: "failure", output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath }, code: "EXIT_CODE", message: null, hostId: null,
+    });
+    const answers: Array<[string, string, string]> = [
+      ["pause", `/workflows/runs/${run?.id}/pause`, JSON.stringify({ revision: 0 })],
+      ["resume", `/workflows/runs/${run?.id}/resume`, JSON.stringify({ revision: 0 })],
+      ["edit", `/workflows/runs/${run?.id}/edits`, JSON.stringify({ revision: 0, action: "delete", nodeId: "later" })],
+      ["clean-up stop", `/workflows/runs/${run?.id}/cleanup/stop`, ""],
+      ["retry", `/workflows/runs/${run?.id}/steps/${stepId}/retry`, JSON.stringify({ revision: 0 })],
+      ["skip", `/workflows/runs/${run?.id}/steps/${stepId}/skip`, JSON.stringify({ revision: 0 })],
+    ];
+    const outputOf = async (path: string, body: string) => {
+      const response = await f.handle(path, body);
+      const answer = (await response.json()) as { run: { steps: Array<{ nodeId: string; output: Record<string, unknown> | null }> } };
+      return { status: response.status, output: answer.run?.steps.find((step) => step.nodeId === "ask")?.output };
+    };
+    const admin = f.state.session;
+    const member = { user: { id: "member", name: "Member", role: "user" }, session: { activeOrganizationId: ORG } };
+    for (const [name, path, body] of answers) {
+      f.state.session = member;
+      await runs.update({ id: run?.id ?? "" }, { cleanupStatus: "running" });
+      expect([name, await outputOf(path, body)]).toEqual([name, { status: 200, output: { sessionKey: "$1", conversationId: "3f1c" } }]);
+      // The same answer keeps it for an administrator: the path was there to leave out.
+      f.state.session = admin;
+      await runs.update({ id: run?.id ?? "" }, { cleanupStatus: "running" });
+      expect([name, await outputOf(path, body)]).toEqual([name, { status: 200, output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath } }]);
+    }
   });
 });

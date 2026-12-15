@@ -3716,6 +3716,9 @@
         "ask": {
           "$ref": "#/$defs/muxAsk"
         },
+        "conversation": {
+          "$ref": "#/$defs/muxConversation"
+        },
         "effort": {
           "maxLength": 32,
           "minLength": 1,
@@ -3846,6 +3849,25 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "muxConversation": {
+      "additionalProperties": true,
+      "properties": {
+        "id": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "type": "string"
+        },
+        "transcript": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "pattern": "^\\/[^\\x00-\\x1f\\x7f-\\x9f]*$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ],
       "type": "object"
     },

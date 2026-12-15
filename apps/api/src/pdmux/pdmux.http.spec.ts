@@ -10,6 +10,8 @@ import { ServiceRegistry } from "../core/services";
 import { pdmuxHttpPlugin } from "./pdmux.http";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { PersonalFeed } from "../notifications/personal-feed";
+import { viewFor } from "../automation/automation.http";
+import type { SessionDispatch } from "../automation/session-dispatch.entity";
 
 const session: AuthSession = {
   user: { id: "user-1", role: "admin", name: "User", email: "user@example.com" },
@@ -228,6 +230,34 @@ describe("PDMUX HTTP boundary", () => {
     // The engine reads the services' view, which keeps the whole ask.
     expect(view).toEqual(whole);
     expect(whole.sessions.flatMap((session) => ("activity" in session ? [session.activity.ask?.questions.length] : []))).toEqual([0, 4, 0]);
+  });
+
+  it("[TC-PDAUTO-084] gives a session's transcript path only to a reader at the operate tier and above, and its conversation id to every member", async () => {
+    const transcript = "/home/dev/.claude/projects/-work/3f1c 🦀.jsonl";
+    const activity = muxActivitySchema.parse({ state: "busy", source: "hook", profile: "claude", conversation: { id: "3f1c", transcript } });
+    const view = { id: "host-1", sessions: [{ name: "w", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity }] };
+    const hosts = { list: mock(async () => [view]), getView: mock(async () => view) } as unknown as PdmuxServices["hosts"];
+    const member: AuthSession = { user: { id: "user-2", role: "user", name: "M", email: "m@example.com" }, session: { activeOrganizationId: "org-1" } };
+    const orgAdmin: AuthSession = { ...member, user: { ...member.user, role: "admin" } };
+    const key = (tier: "read" | "write" | "admin"): AuthSession => ({ ...orgAdmin, apiKey: { keyId: "k1", name: "ci", userId: "user-2", tier, scopes: [], organizationId: "org-1" } });
+    const row = { id: "d1", hostId: "host-1", backend: "tmux", sessionKey: "$1", action: "start", status: "sent", code: null, message: null, textBytes: 0, attempts: 1,
+      activity, lines: [], via: "web", requestedByName: "M", createdAt: new Date(0), sentAt: null, finishedAt: null } as unknown as SessionDispatch;
+    const cases: Array<[string, AuthSession, boolean]> = [
+      ["personal fleet", session, true], ["fleet administrator", orgAdmin, true], ["write key", key("write"), true],
+      ["member", member, false], ["read key", key("read"), false],
+    ];
+    for (const [who, as, reads] of cases) {
+      const app = application({ hosts }, as);
+      for (const path of ["/hosts", "/hosts/host-1"]) {
+        const body = await (await app.handle(new Request(`http://localhost${path}`))).json() as unknown;
+        const [host] = (Array.isArray(body) ? body : [body]) as Array<{ sessions: Array<{ activity: { conversation?: Record<string, unknown> } }> }>;
+        expect([who, host?.sessions[0]?.activity.conversation]).toEqual([who, reads ? { id: "3f1c", transcript } : { id: "3f1c" }]);
+      }
+      expect([who, viewFor(as, row).activity?.conversation]).toEqual([who, reads ? { id: "3f1c", transcript } : { id: "3f1c" }]);
+    }
+    // What the services hold keeps it: only what a reader is given loses it.
+    expect(view.sessions[0]?.activity.conversation).toEqual({ id: "3f1c", transcript });
+    expect(row.activity?.conversation).toEqual({ id: "3f1c", transcript });
   });
 
   it("redeems a public enrollment with the client address the API resolved", async () => {

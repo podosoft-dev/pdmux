@@ -7,6 +7,7 @@ import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
 import type { AppPlugin } from "../core/services";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { readerTierOf, readsHostPaths, withoutTranscript } from "../hosts/host-view";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import type { MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
@@ -18,7 +19,7 @@ import {
   SessionStartDto,
   SessionTargetDto,
 } from "./dto/session-dispatch.dto";
-import type { DispatchRequest } from "./session-dispatch.entity";
+import type { DispatchRequest, SessionDispatch } from "./session-dispatch.entity";
 import { isFinal, toView, type DispatchAction, type DispatchCaller, type DispatchTarget, type DispatchView } from "./session-dispatch.service";
 import { cutText } from "../common/text-cut";
 
@@ -36,6 +37,13 @@ export function targetOf(input: MuxSessionDto): DispatchTarget {
 export function webCaller(session: AuthSession): DispatchCaller {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
   return { id: session.user.id, name: cutText(name, 255).text, via: "web" };
+}
+
+/** A dispatch as this person reads it: the CLI's transcript path only at `operate` and above. */
+export function viewFor(session: AuthSession, row: SessionDispatch): DispatchView {
+  const view = toView(row);
+  if (!view.activity || readsHostPaths(readerTierOf(session))) return view;
+  return { ...view, activity: withoutTranscript(view.activity) };
 }
 
 /**
@@ -78,7 +86,7 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       }));
     const settled = await dispatches.waitFor(organizationId, row.id, input.waitMs ?? DEFAULT_WAIT_MS);
     if (!isFinal(settled.status)) set.status = 202;
-    return { dispatch: toView(settled) };
+    return { dispatch: viewFor(session, settled) };
   };
 
   return new Elysia({ name: "pdmux.automation.http" })
@@ -139,6 +147,6 @@ export const automationHttpPlugin: AppPlugin = (context) => {
     })
     .get("/terminal/dispatches/:dispatchId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      return { dispatch: toView(await dispatches.get(resolveScopeId(session), params.dispatchId)) };
+      return { dispatch: viewFor(session, await dispatches.get(resolveScopeId(session), params.dispatchId)) };
     });
 };

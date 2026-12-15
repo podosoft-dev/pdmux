@@ -113,6 +113,20 @@ func (r ToolRecord) Mark(key, dispatch, profile string, at time.Time) error {
 // Append adds one line to the terminal's record, under the record's lock, and
 // drops what the bounds no longer keep once the file is large or its first
 // line is past ToolRecordMaxAge.
+//
+// ⚠ THE LOCK IS WAITED ON FOR hookLockWait AT MOST, as the hook record's is:
+// the hook runs under the CLI's 3 s timeout, and a lock another process keeps
+// must not hold the CLI. Past the wait the line is appended unlocked and the
+// file is not compacted (a compaction rewrites it, which only the lock makes
+// safe).
+//
+// ⚠ A LINE IS NEVER LOST WITHOUT AN ERROR. The lock's holder may be compacting
+// while the line goes in unlocked: it reads the record, and then replaces it.
+// A line in the old file before the holder looks again after the replace is
+// carried into the new file (replaceLocked); one written later is in a file
+// nobody opens any more, and Append says so (ErrRecordReplaced) rather than
+// answering as if it were kept. Measured 2026-12-14: a holder that read, waited
+// 1.3 s and compacted took the line with it, and Append answered nil.
 func (r ToolRecord) Append(key string, line ToolLine, now time.Time) error {
 	file, err := r.path(key)
 	if err != nil {
@@ -129,20 +143,23 @@ func (r ToolRecord) Append(key string, line ToolLine, now time.Time) error {
 		return err
 	}
 	encoded = append(encoded, '\n')
-	handle, unlock, err := lockRecord(file)
+	handle, unlock, locked, err := lockRecordWithin(file, hookLockWait)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	if !locked {
+		return appendUnlocked(handle, file, encoded)
+	}
 	info, err := handle.Stat()
 	if err != nil {
 		return err
 	}
 	if info.Size() > toolRecordCompactAt || stale(handle, now) {
-		lines, err := readLines(handle, info.Size())
+		lines, end, err := readWholeLines(handle, info.Size())
 		if err == nil {
 			kept := compact(append(lines, line), now)
-			return rewrite(r.Dir, file, kept)
+			return replaceLocked(r.Dir, file, handle, end, kept)
 		}
 	}
 	if _, err := handle.Seek(0, io.SeekEnd); err != nil {
@@ -286,27 +303,64 @@ func stale(handle *os.File, now time.Time) bool {
 // readLines reads a record, skipping lines it cannot read: a hook killed in
 // the middle of a write leaves half a line, and the lines after it still count.
 func readLines(handle *os.File, size int64) ([]ToolLine, error) {
+	lines, _, err := readWholeLines(handle, size)
+	return lines, err
+}
+
+// readWholeLines is readLines, and where the last whole line it read ends: a
+// line still being written past that point is not counted as read.
+func readWholeLines(handle *os.File, size int64) ([]ToolLine, int64, error) {
 	if _, err := handle.Seek(0, io.SeekStart); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	scanner := bufio.NewScanner(io.LimitReader(handle, size))
 	scanner.Buffer(make([]byte, 0, 64<<10), toolRecordReadMax)
 	var lines []ToolLine
+	var end int64
 	for scanner.Scan() {
+		if end+int64(len(scanner.Bytes())) < size {
+			end += int64(len(scanner.Bytes())) + 1
+		}
 		var line ToolLine
 		if json.Unmarshal(scanner.Bytes(), &line) != nil || line.Kind == "" {
 			continue
 		}
 		lines = append(lines, line)
 	}
-	return lines, scanner.Err()
+	return lines, end, scanner.Err()
 }
 
-// rewrite replaces a record with lines, atomically: a reader sees the old file
-// or the new one. The caller holds the old file's lock; a writer that waited on
-// it sees the file it locked is no longer the record (lockRecord) and opens the
-// new one.
-func rewrite(dir, file string, lines []ToolLine) error {
+// ErrRecordReplaced says a line went into a record after a compaction replaced
+// it: the line is in a file nobody reads, and the caller learns it was lost.
+var ErrRecordReplaced = errors.New("tool record replaced while a line was appended without its lock")
+
+// appendUnlocked appends a line to the file opened without the lock, and is
+// nil only when that file is still the record afterwards. A compaction that
+// replaces it later carries the line over (replaceLocked); one that replaced
+// it before may have missed it.
+func appendUnlocked(handle *os.File, file string, encoded []byte) error {
+	if _, err := handle.Write(encoded); err != nil {
+		return err
+	}
+	written, errWritten := handle.Stat()
+	current, errCurrent := os.Lstat(file)
+	if errWritten != nil || errCurrent != nil || !os.SameFile(written, current) {
+		return ErrRecordReplaced
+	}
+	return nil
+}
+
+// replaceLocked replaces the record whose lock the caller holds (old, read up
+// to end) with lines, atomically: a reader sees the old file or the new one.
+// A writer that waited on the old lock sees the file it locked is no longer
+// the record (lockRecord) and opens the new one.
+//
+// After the replace it carries over every whole line appended to the old file
+// past end: a writer that gave up on the lock appends without it, and its line
+// must not leave with the old file. The new file is locked until then, and the
+// lines go in through an append-only handle, so a writer appending to the new
+// file meanwhile is not written over.
+func replaceLocked(dir, file string, old *os.File, end int64, lines []ToolLine) error {
 	temporary, err := os.CreateTemp(dir, ".tools-*")
 	if err != nil {
 		return err
@@ -329,7 +383,46 @@ func rewrite(dir, file string, lines []ToolLine) error {
 	if err := temporary.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temporary.Name(), file)
+	carry, err := os.OpenFile(temporary.Name(), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		return err
+	}
+	defer carry.Close()
+	unlock, err := lockHeld(carry)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if err := os.Rename(temporary.Name(), file); err != nil {
+		return err
+	}
+	late, err := wholeLinesFrom(old, end)
+	if err != nil || len(late) == 0 {
+		return err
+	}
+	_, err = carry.Write(late)
+	return err
+}
+
+// wholeLinesFrom is what follows offset in a file, up to its last newline.
+func wholeLinesFrom(handle *os.File, offset int64) ([]byte, error) {
+	info, err := handle.Stat()
+	if err != nil || info.Size() <= offset {
+		return nil, err
+	}
+	if info.Size()-offset > toolRecordReadMax {
+		return nil, ErrRecordUnreadable
+	}
+	data := make([]byte, info.Size()-offset)
+	n, err := handle.ReadAt(data, offset)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	data = data[:n]
+	if last := bytes.LastIndexByte(data, '\n'); last >= 0 {
+		return data[:last+1], nil
+	}
+	return nil, nil
 }
 
 // keepRunes keeps at most limit code points of text.

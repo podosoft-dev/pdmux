@@ -232,6 +232,19 @@ type MuxActivity struct {
 	Ended *string `json:"ended,omitempty"`
 	// HumanInputBy says what HumanInputAt was; absent with it, and from older agents.
 	HumanInputBy *MuxHumanInput `json:"humanInputBy,omitempty"`
+	// Conversation is the AI CLI's current conversation, as its hooks named it;
+	// absent without hooks, before the first hook, and from older agents.
+	Conversation *MuxConversation `json:"conversation,omitempty"`
+}
+
+// MuxConversation names the AI CLI's conversation: its id, and the path of its
+// transcript on the host. Identifiers and a path only: nothing of what was said
+// leaves the host. The agent sends only values the contract takes (activity's
+// conversationID and conversationTranscript), since a session the server
+// refuses takes the whole heartbeat with it.
+type MuxConversation struct {
+	ID         string  `json:"id"`
+	Transcript *string `json:"transcript,omitempty"`
 }
 
 // MuxHumanInput is what a person's latest input was. Source is an OPEN STRING,

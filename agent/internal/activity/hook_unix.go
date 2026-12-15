@@ -65,3 +65,14 @@ func (s *HookStore) lock(key string, wait time.Duration) (func(), error) {
 		}
 	}
 }
+
+// Stamp is now on the host's monotonic clock, in nanoseconds. Every process on
+// the host reads the same clock, and it never steps back as the wall clock
+// can, so two hooks' stamps say which event reached its hook first.
+func Stamp() int64 {
+	var now unix.Timespec
+	if unix.ClockGettime(unix.CLOCK_MONOTONIC, &now) != nil {
+		return 0
+	}
+	return now.Nano()
+}

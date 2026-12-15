@@ -2,8 +2,11 @@ package activity
 
 import (
 	"encoding/json"
+	pathpkg "path"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
@@ -35,6 +38,10 @@ type HookUpdate struct {
 	// Transcript and PromptID say where the agent finds the CLI's own row for
 	// a person's prompt (transcript.go): the hook runs before it is written.
 	Transcript, PromptID string
+	// Conversation is the CLI's conversation this event belongs to, and
+	// ConversationTranscript the path of its transcript, both "" when the
+	// payload does not name a usable one (conversationOf).
+	Conversation, ConversationTranscript string
 }
 
 // How a turn ended, as `muxActivity.ended` carries it.
@@ -135,8 +142,71 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 	default:
 		return HookUpdate{}, false
 	}
+	if adapter == "claude" || adapter == "codex" {
+		update.Conversation, update.ConversationTranscript = conversationOf(raw)
+	}
 	update.Event = bounded(update.Event, 64)
 	return update, true
+}
+
+// conversationPattern is what a conversation id may be, as the contract takes
+// it (muxConversationSchema): a letter or a digit first, so the id never reads
+// as an option of the command a workflow hands it to.
+var conversationPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+
+// conversationOf is the conversation a Claude Code or Codex hook names, and the
+// path of its transcript. Every Claude Code hook payload carries both
+// (`session_id`, `transcript_path`; 2.1.346, 2026-12-14), and a new
+// conversation (`/clear`, a resume) starts with a SessionStart that names the
+// new one. Codex's hooks use the same keys and its notify program says
+// `thread-id` (read from Codex's documentation, not measured).
+//
+// The id is "" unless the contract takes it, and the path "" unless it has the
+// shape conversationTranscriptOf asks for. Where the path points is checked
+// again by the agent before it is reported (reportableTranscript).
+func conversationOf(raw map[string]json.RawMessage) (id, transcript string) {
+	id = stringOf(raw["session_id"])
+	if id == "" {
+		id = stringOf(raw["thread-id"])
+	}
+	if !conversationPattern.MatchString(id) {
+		return "", ""
+	}
+	return id, conversationTranscriptOf(stringOf(raw["transcript_path"]))
+}
+
+// conversationTranscriptMax bounds a transcript path as it is sent: its JSON
+// encoding, in bytes, so a path of quotes or `<` (six bytes each, escaped)
+// stays inside it too. The contract counts the same bytes as JSON writes them
+// (JavaScript's JSON escapes less than Go's, so every path sent fits there).
+const conversationTranscriptMax = 1024
+
+// conversationTranscriptOf is p when it has the shape of a transcript path the
+// agent may report, and "" otherwise: absolute, clean (no `.` or `..` part and
+// no doubled or trailing slash, so it names one file as written), at most
+// conversationTranscriptMax bytes as sent, and every character a graphic one
+// by Go's tables (unicode.IsGraphic).
+//
+// ⚠ GRAPHIC, NOT "NOT A CONTROL CHARACTER". It refuses control and format
+// characters (the C0 and C1 controls; U+202E and U+2066 to U+2069, which turn
+// the text around the path; zero-width ones, which hide a part), the line and
+// paragraph separators, and every character Go's tables do not know. The
+// server refuses control and format characters by its own Unicode tables,
+// which may be newer; a format character added since is unknown here, so it is
+// refused here too, and a path the server refuses never takes a heartbeat with it.
+func conversationTranscriptOf(p string) string {
+	if p == "" || !utf8.ValidString(p) || !strings.HasPrefix(p, "/") || pathpkg.Clean(p) != p {
+		return ""
+	}
+	for _, r := range p {
+		if !unicode.IsGraphic(r) {
+			return ""
+		}
+	}
+	if encoded, err := json.Marshal(p); err != nil || len(encoded)-2 > conversationTranscriptMax {
+		return ""
+	}
+	return p
 }
 
 // claudeAutomaticPrompt is the start of a prompt Claude Code submits itself.

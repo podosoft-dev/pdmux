@@ -256,3 +256,42 @@ describe("[TC-PDAUTO-036] the desktop's host views carry the browser's ask", () 
     expect(sessions[0]?.activity.ask?.text).toHaveLength(ASK_TEXT_MAX);
   });
 });
+
+describe("[TC-PDAUTO-086] the desktop's host views give a transcript path only at the operate tier and above", () => {
+  const transcript = "/home/dev/.claude/projects/-work/3f1c 🦀.jsonl";
+  const sessions = [{ name: "main", activity: muxActivitySchema.parse({ state: "busy", source: "hook", profile: "claude", conversation: { id: "3f1c", transcript } }) }];
+  function routed(connected: boolean, as: AuthSession): DesktopRouter {
+    const native = { id: HOST, label: "native row", online: true, connected: true, sessions, services: [] };
+    const pdmux = {
+      auth: { requireSession: async () => as },
+      hosts: { get: async () => native, getView: async () => native },
+      agentRegistry: { isConnected: (id: string) => connected && id === HOST },
+    } as unknown as PdmuxServices;
+    const record = {
+      id: "r1", kind: "host", hostId: HOST, origin: "laptop", key: "host:laptop:abc", userId: "owner", connectionKey: "",
+      value: { label: "Studio Mac" },
+      cachedView: { id: "abc", label: "Studio Mac", online: true, connected: true, sessions },
+    };
+    const records = { find: async () => [record], exist: async () => true, update: async () => undefined } as unknown as Repository<DesktopRecord>;
+    const router = new DesktopRouter(new DesktopService(pdmux, records), null);
+    if (!connected) router.register(as, "laptop", { bridge: { request: async () => Response.json({ id: "abc", label: "Studio Mac", online: true, connected: true, sessions }), close: () => undefined } as never, close: () => undefined });
+    return router;
+  }
+  const conversationOf = (view: unknown): unknown => (view as { sessions: Array<{ activity: { conversation?: unknown } }> }).sessions[0]?.activity.conversation;
+
+  it("[TC-PDAUTO-086] keeps it for the owner of a personal fleet and a write key, and drops it for a read key, in the single host and the list, from its own agent or the desktop", async () => {
+    const key = (tier: "read" | "write"): AuthSession => ({ ...session("owner", ""), apiKey: { keyId: "k1", name: "ci", userId: "owner", tier, scopes: [], organizationId: null } }) as unknown as AuthSession;
+    const cases: Array<[string, AuthSession, boolean]> = [["personal fleet", session("owner", ""), true], ["write key", key("write"), true], ["read key", key("read"), false]];
+    for (const [who, as, reads] of cases) {
+      for (const connected of [true, false]) {
+        const router = routed(connected, as);
+        const single = await (await router.forward(new Request(`http://api.test/hosts/${HOST}`)))!.json() as unknown;
+        const [listed] = await router.views(as, [{ id: HOST, label: "native row", sessions } as never]);
+        const want = reads ? { id: "3f1c", transcript } : { id: "3f1c" };
+        expect([who, connected, conversationOf(single), conversationOf(listed)]).toEqual([who, connected, want, want]);
+      }
+    }
+    // What the services and the cache hold keeps it.
+    expect(sessions[0]?.activity.conversation).toEqual({ id: "3f1c", transcript });
+  });
+});

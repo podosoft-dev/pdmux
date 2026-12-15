@@ -84,8 +84,10 @@ type Observer struct {
 	// under rowsMu.
 	roots  []string
 	reader *transcriptReader
-	rowsMu sync.Mutex
-	rows   map[string]map[string]rowEntry
+	// transcripts says which transcript paths may be reported (conversationOf).
+	transcripts *transcriptChecks
+	rowsMu      sync.Mutex
+	rows        map[string]map[string]rowEntry
 }
 
 // rowEntry is what a prompt's row says; until is when a pending verdict stops
@@ -152,6 +154,7 @@ func NewObserver(options Options) *Observer {
 	o.typed = make(map[string]int64)
 	o.rows = make(map[string]map[string]rowEntry)
 	o.reader = newTranscriptReader()
+	o.transcripts = newTranscriptChecks()
 	o.roots = options.TranscriptRoots
 	if o.roots == nil {
 		o.roots = TranscriptRoots()
@@ -270,7 +273,7 @@ func (o *Observer) TmuxServer(socket, server string) {
 	records := ToolRecord{Dir: o.hooks.Dir}
 	for _, entry := range entries {
 		key, kind := "", ""
-		for _, suffix := range []string{".tools", ".json", ".lock"} {
+		for _, suffix := range []string{".tools", ".json", ".lock", lateSuffix} {
 			if trimmed := strings.TrimSuffix(entry.Name(), suffix); trimmed != entry.Name() {
 				key, kind = trimmed, suffix
 				break
@@ -282,7 +285,7 @@ func (o *Observer) TmuxServer(socket, server string) {
 		switch kind {
 		case ".tools":
 			_ = records.Remove(key)
-		case ".json":
+		case ".json", lateSuffix:
 			_ = o.hooks.Remove(key)
 		default:
 			// A hook's lock (HookStore.lock): nobody locks a gone server's terminal.
@@ -570,6 +573,7 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	activity.HumanInputAt = seconds(max(target.HumanInputAt, judged.promptAt))
 	activity.HumanInputBy = humanInputBy(target.HumanInputAt, judged)
 	activity.Ask = judged.ask
+	activity.Conversation = judged.conversation
 	if judged.ended != "" {
 		ended := judged.ended
 		activity.Ended = &ended
@@ -606,6 +610,28 @@ type aiJudgement struct {
 	// describe it (HookRecord).
 	promptAt                int64
 	promptTag, promptOrigin string
+	// conversation is the CLI's current conversation as its hooks named it;
+	// nil without a hook record of this process.
+	conversation *protocol.MuxConversation
+}
+
+// conversationOf is the conversation a hook record names, nil when it names
+// none. The record is this terminal's (its key) and this process's (its PID):
+// two sessions of one name never share one. Its transcript path goes with it
+// only when the agent may report it (reportableTranscript).
+//
+// ⚠ CHECKED AGAIN HERE, though the hook checked it: the record is a file in
+// the agent's state folder, and a value the server refuses takes the whole
+// heartbeat with it.
+func (o *Observer) conversationOf(hook *HookRecord) *protocol.MuxConversation {
+	if hook == nil || !conversationPattern.MatchString(hook.Conversation) {
+		return nil
+	}
+	conversation := &protocol.MuxConversation{ID: hook.Conversation}
+	if path := hook.ConversationTranscript; path != "" && o.transcripts.reportable(path, o.roots) {
+		conversation.Transcript = &path
+	}
+	return conversation
 }
 
 // Where a person's latest input came from, as `muxActivity.humanInputBy.source`
@@ -811,7 +837,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		effort = memory.effort
 	}
 	memory.model, memory.effort = model, effort
-	return aiJudgement{state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin}
+	return aiJudgement{state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin, conversation: p.o.conversationOf(hook)}
 }
 
 // turnRunning is whether a hook of a CLI that reports every turn's end says a

@@ -25,6 +25,9 @@ const hookPayloadMax = 1 << 20
 // is Claude Code's line that notes are waiting for this session (hookNotes): a
 // count and a command, as Claude's own JSON, after the state is recorded.
 func commandHook(ctx context.Context, argv []string, deps Deps) int {
+	// When the event reached this hook, before anything here can be slow: the
+	// record orders events by it (HookStore.ApplyAt).
+	stamp := activity.Stamp()
 	if len(argv) == 0 {
 		return exitOK
 	}
@@ -66,7 +69,7 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 			_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
 		}
 		if parsed {
-			_ = store.Apply(key, adapter, update, pid, now.UnixMilli())
+			_ = store.ApplyAt(key, adapter, update, pid, now.UnixMilli(), stamp)
 		}
 	}
 	// The session's notes are the agent's to find, from this process: no CLI pid needed.

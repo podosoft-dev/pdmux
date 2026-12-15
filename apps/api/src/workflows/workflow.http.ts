@@ -9,13 +9,14 @@ import { dto } from "../common/dto";
 import { clientAddressOf } from "../core/client-address";
 import type { AppPlugin } from "../core/services";
 import { resolveScopeId } from "../fleet/session-scope";
+import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto } from "./dto/workflow.dto";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
-import { WEBHOOK_BODY_MAX, type WorkflowActor } from "./workflows.service";
+import { runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
 
@@ -23,6 +24,11 @@ export function actorOf(session: AuthSession): WorkflowActor {
   const name = typeof session.user.name === "string" && session.user.name.length > 0 ? session.user.name : String(session.user.email ?? session.user.id);
   // A personal API key is a program, whoever made it: it may not choose an answer that grants something.
   return { ...approvalReaderOf(session), name: cutText(name, 255), person: !session.apiKey };
+}
+
+/** A run, or an answer holding one, as this person reads it (`runForReader`). */
+function shown<T extends RunDetail | { run: RunDetail }>(session: AuthSession, value: T): T {
+  return runForReader(value, readsHostPaths(readerTierOf(session)));
 }
 
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {
@@ -124,7 +130,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      return { run: await service.getRun(resolveScopeId(session), params.runId) };
+      return { run: shown(session, await service.getRun(resolveScopeId(session), params.runId)) };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
@@ -139,7 +145,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunEditDto, body);
       return audit(pdmux, request, session, `workflow.run.${input.action}`,
-        () => service.editRun(resolveScopeId(session), params.runId, actorOf(session), input),
+        async () => shown(session, await service.editRun(resolveScopeId(session), params.runId, actorOf(session), input)),
         (result) => ({
           type: "workflow-run",
           id: params.runId,
@@ -150,14 +156,14 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunRevisionDto, body);
       return audit(pdmux, request, session, "workflow.run.pause",
-        async () => ({ run: await service.pauseRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
+        async () => ({ run: shown(session, await service.pauseRun(resolveScopeId(session), params.runId, actorOf(session), input.revision)) }),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
     })
     .post("/workflows/runs/:runId/resume", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunRevisionDto, body);
       return audit(pdmux, request, session, "workflow.run.resume",
-        async () => ({ run: await service.resumeRun(resolveScopeId(session), params.runId, actorOf(session), input.revision) }),
+        async () => ({ run: shown(session, await service.resumeRun(resolveScopeId(session), params.runId, actorOf(session), input.revision)) }),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
     })
     // A new run that continues an ended one from a step. Starting a run needs workflows on,
@@ -177,21 +183,21 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .post("/workflows/runs/:runId/cleanup/stop", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
       return audit(pdmux, request, session, "workflow.run.cleanup.stop",
-        async () => ({ run: await service.stopCleanup(resolveScopeId(session), params.runId, actorOf(session)) }),
+        async () => ({ run: shown(session, await service.stopCleanup(resolveScopeId(session), params.runId, actorOf(session))) }),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId } }));
     })
     .post("/workflows/runs/:runId/steps/:stepId/retry", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunRevisionDto, body);
       return audit(pdmux, request, session, "workflow.run.retry",
-        () => service.retryStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision),
+        async () => shown(session, await service.retryStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision)),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, outcome: result.outcome, revision: result.run.revision } }));
     })
     .post("/workflows/runs/:runId/steps/:stepId/skip", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunRevisionDto, body);
       return audit(pdmux, request, session, "workflow.run.skip",
-        () => service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision),
+        async () => shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision)),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, revision: result.run.revision } }));
     })
     .get("/workflows/approvals", async ({ request }) => {

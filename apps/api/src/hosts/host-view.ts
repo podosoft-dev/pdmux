@@ -18,6 +18,8 @@ import type { HostService, ProbeKind } from "./host-service.entity";
 import type { ServiceExposure } from "../integrations/service-exposure.entity";
 import type { HostVmView } from "../vm/host-vms.service";
 import type { HostSession } from "../terminal/session-renames";
+import { mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
+import { MCP_TIER_OF_KEY, minTier, type McpTier } from "../mcp/mcp-tier";
 
 /**
  * Shapes the sidebar reads. Kept as pure functions over rows + the stored
@@ -289,9 +291,40 @@ function browserAsk(ask: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
+ * Whether a reader at this tier reads the host paths a host view or a run holds: the path
+ * of an AI CLI's transcript (`activity.conversation.transcript`, a run step's
+ * `transcriptPath`). The `operate` tier and above, as for typing into a session through
+ * MCP; a reader at `read` sees the conversation's id and not where it lives.
+ */
+export function readsHostPaths(tier: McpTier): boolean {
+  return tier !== "read";
+}
+
+/**
+ * The tier a request on the dashboard's API reads at, on the MCP ladder: the person's ceiling
+ * in this scope (`mcpCeilingFor`: a fleet administrator or the owner of a personal fleet is
+ * `admin`, any other member `read`), lowered to its API key's tier when it came with one.
+ */
+export function readerTierOf(session: ScopedSession & { apiKey?: { tier: keyof typeof MCP_TIER_OF_KEY } }): McpTier {
+  const ceiling = mcpCeilingFor(session);
+  return session.apiKey ? minTier(ceiling, MCP_TIER_OF_KEY[session.apiKey.tier]) : ceiling;
+}
+
+/** An activity without the transcript's path; the same object when it has none. */
+export function withoutTranscript<T extends object>(activity: T): T;
+export function withoutTranscript(activity: Record<string, unknown>): Record<string, unknown> {
+  const conversation = activity.conversation;
+  if (!conversation || typeof conversation !== "object" || !("transcript" in conversation)) return activity;
+  const { transcript: _path, ...rest } = conversation as Record<string, unknown>;
+  return { ...activity, conversation: rest };
+}
+
+/**
  * A host view as it goes to a browser or the desktop app: what an AI CLI asks keeps its
  * kind, tool and path, drops its `questions` and has its text cut to
  * `BROWSER_ASK_TEXT_MAX` characters, marked `truncated` when anything was dropped or cut.
+ * An AI CLI's transcript path stays only when `hostPaths` says the viewer reads host paths
+ * (`readsHostPaths`); left out, it goes.
  *
  * ⚠ EVERY HOST VIEW A BROWSER OR THE DESKTOP APP RECEIVES PASSES HERE: the host list, the
  * single host, and the desktop's own answers for both. The dashboard polls the list, and an
@@ -300,19 +333,24 @@ function browserAsk(ask: Record<string, unknown>): Record<string, unknown> {
  * views, which keep the whole ask: a workflow step may need all of it. Taking a view that
  * has passed here again changes nothing, so a route may apply it to a view it was handed.
  */
-export function hostViewForBrowser<T>(view: T): T {
+export function hostViewForBrowser<T>(view: T, options: { hostPaths?: boolean } = {}): T {
   if (!view || typeof view !== "object") return view;
   const sessions = (view as { sessions?: unknown }).sessions;
   if (!Array.isArray(sessions)) return view;
   let changed = false;
   const cut = sessions.map((session: unknown) => {
     const activity = session && typeof session === "object" ? (session as { activity?: unknown }).activity : undefined;
-    const ask = activity && typeof activity === "object" ? (activity as { ask?: unknown }).ask : undefined;
-    if (!ask || typeof ask !== "object") return session;
-    const next = browserAsk(ask as Record<string, unknown>);
-    if (next === ask) return session;
+    if (!activity || typeof activity !== "object") return session;
+    let next = activity as Record<string, unknown>;
+    const ask = next.ask;
+    if (ask && typeof ask === "object") {
+      const shown = browserAsk(ask as Record<string, unknown>);
+      if (shown !== ask) next = { ...next, ask: shown };
+    }
+    if (!options.hostPaths) next = withoutTranscript(next);
+    if (next === activity) return session;
     changed = true;
-    return { ...(session as object), activity: { ...(activity as object), ask: next } };
+    return { ...(session as object), activity: next };
   });
   return changed ? { ...view, sessions: cut } : view;
 }

@@ -102,6 +102,63 @@ export const muxHumanInputSchema = z.object({
 });
 export type MuxHumanInput = z.infer<typeof muxHumanInputSchema>;
 
+/** The most bytes of UTF-8 a conversation's transcript path takes. */
+const CONVERSATION_TRANSCRIPT_BYTES = 1024;
+
+/** A control or a format character, by this runtime's Unicode tables. */
+const CONTROL_OR_FORMAT = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * Whether a path is written clean: after the leading `/`, no part is empty (`//`, a trailing
+ * `/`), `.` or `..`, so it names one file as written. The agent sends only such paths
+ * (`conversationTranscriptOf`, Go's `path.Clean`).
+ */
+function cleanPath(path: string): boolean {
+	return path.slice(1).split('/').every((part) => part !== '' && part !== '.' && part !== '..');
+}
+
+/** How many bytes text takes as UTF-8. */
+function utf8Bytes(text: string): number {
+	let bytes = 0;
+	for (const char of text) {
+		const point = char.codePointAt(0) ?? 0;
+		bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
+	}
+	return bytes;
+}
+
+/**
+ * The AI CLI's current conversation, as its hooks named it: the conversation's id and the
+ * path of its transcript on the host, so a later step can hand them to a command as
+ * arguments. Identifiers and a path only: nothing of what was said leaves the host.
+ *
+ * The id starts with a letter or a digit, so it cannot read as a command's option. The path
+ * is absolute (so it cannot read as an option either), clean (no empty, `.` or `..` part), at
+ * most 1024 bytes of UTF-8 as JSON writes it (a `\` or a `"` takes two), and holds no control
+ * or format character: none of the C0 and C1 controls, and none of the characters that turn
+ * the text around them (U+202E, U+2066 to U+2069) or hide a part of it (zero-width ones, U+FEFF). The pattern holds the part both of the agent's RE2 and the server read the same
+ * way (written with `\x` escapes); the bytes, the format characters and the clean parts are a
+ * refinement, which only the server applies. The agent counts the bytes as Go writes JSON, which
+ * escapes more (`<` takes six), so every path it sends fits here.
+ *
+ * ⚠ A VALUE OUTSIDE THESE TAKES THE WHOLE HEARTBEAT WITH IT: the agent sends less than this
+ * takes (`conversationTranscriptOf` in its activity package: graphic characters only, by its own
+ * Unicode tables, so a format character newer than them is refused there too).
+ */
+export const muxConversationSchema = z.object({
+	id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/),
+	transcript: z
+		.string()
+		.min(1)
+		.max(CONVERSATION_TRANSCRIPT_BYTES)
+		.regex(/^\/[^\x00-\x1f\x7f-\x9f]*$/)
+		.refine((path) => utf8Bytes(JSON.stringify(path)) - 2 <= CONVERSATION_TRANSCRIPT_BYTES && !CONTROL_OR_FORMAT.test(path) && cleanPath(path), {
+			message: 'A transcript path is at most 1024 bytes as JSON, clean, and holds no control or format character',
+		})
+		.optional(),
+});
+export type MuxConversation = z.infer<typeof muxConversationSchema>;
+
 /**
  * A terminal multiplexer session on the host (tmux today; the shape is generic on
  * purpose — `attached` and `windows` are what a target picker needs to show).
@@ -151,6 +208,11 @@ export const muxActivitySchema = z.object({
 	 * ran. An open string, like `state`.
 	 */
 	ended: z.string().min(1).max(16).optional(),
+	/**
+	 * The AI CLI's current conversation; it changes when the CLI starts a new one. Absent
+	 * when the CLI's hooks are not installed, before its first hook, and from older agents.
+	 */
+	conversation: muxConversationSchema.optional(),
 });
 export type MuxActivity = z.infer<typeof muxActivitySchema>;
 
