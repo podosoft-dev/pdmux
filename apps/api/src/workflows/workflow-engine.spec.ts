@@ -45,6 +45,7 @@ import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory } from "./notify-hold";
 import { readVerdict } from "./judge";
 import issueTemplate from "./fixtures/issue-template.json";
 import queueTemplate from "./fixtures/queue-template.json";
+import aloneTemplates from "./fixtures/alone-templates.json";
 import realJudgeResult from "./fixtures/judge-result.json";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 import { actorOf } from "./workflow.http";
@@ -10406,6 +10407,20 @@ describe("[TC-PDFLOW-626] a step on a host whose hooks are behind records a note
     for (const hookState of [{ checkedAt: 1, programs: [{ id: "claude", state: "installed", found: 11, expected: 11, version: "2.1.346" }] }, { checkedAt: 1, programs: [{ id: "claude", state: "unknown", version: null }] }, undefined]) {
       const { steps } = await ran(hookState);
       expect([...steps.values()].map((step) => step.hookNote ?? null)).toEqual([...steps.values()].map(() => null));
+    }
+  });
+});
+
+describe("[TC-PDFLOW-645] the gallery's issue templates without a person save for a member who may not allow bypass", () => {
+  it("each one saves for a member, and the same start in bypass would not", async () => {
+    const h = await harness();
+    for (const [id, made] of Object.entries(aloneTemplates)) {
+      const raw = structuredClone(made) as Json;
+      const saved = await h.service.create(ORG, MEMBER, raw);
+      expect([id, typeof saved.id]).toEqual([id, "string"]);
+      const bypass = structuredClone(made) as unknown as { nodes: Array<{ type: string; config: Record<string, unknown> }> };
+      for (const node of bypass.nodes) if (node.type === "agent.start") node.config.permissionMode = "bypass";
+      expect([id, await codeOf(h.service.create(ORG, MEMBER, bypass as unknown as Json))]).toEqual([id, "WORKFLOW_INVALID"]);
     }
   });
 });

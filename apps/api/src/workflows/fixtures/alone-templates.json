@@ -1,0 +1,805 @@
+{
+  "issueEndToEnd": {
+    "schema": "pdmux.workflow/v1",
+    "name": "Issue to pull request",
+    "inputs": [],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "trigger.manual",
+        "config": {},
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "find",
+        "type": "issue.find",
+        "config": {
+          "connection": "tracker",
+          "project": "octo/app",
+          "author": "reporter",
+          "order": "oldest",
+          "skip": {
+            "held": "any",
+            "maxAttempts": 3,
+            "cooldownMinutes": 30
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 160
+        }
+      },
+      {
+        "id": "pick",
+        "type": "session.pick",
+        "config": {
+          "want": "shell",
+          "program": "claude"
+        },
+        "position": {
+          "x": 0,
+          "y": 320
+        }
+      },
+      {
+        "id": "read",
+        "type": "issue.get",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ subject.key }}",
+          "attachments": true,
+          "session": "pick",
+          "save": {
+            "attachments": true
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 480
+        }
+      },
+      {
+        "id": "claim",
+        "type": "claim.set",
+        "config": {
+          "session": "pick",
+          "repo": "github.com/octo/app",
+          "issue": "{{ subject.key }}",
+          "branch": "pdmux/{{ nodes.find.output.number }}",
+          "stage": "implement"
+        },
+        "position": {
+          "x": 0,
+          "y": 640
+        }
+      },
+      {
+        "id": "launch",
+        "type": "agent.start",
+        "config": {
+          "session": "pick",
+          "program": "claude",
+          "permissionMode": "auto"
+        },
+        "position": {
+          "x": 0,
+          "y": 800
+        }
+      },
+      {
+        "id": "tries",
+        "type": "repeat",
+        "config": {
+          "max": 3
+        },
+        "position": {
+          "x": -16,
+          "y": 960
+        }
+      },
+      {
+        "id": "work",
+        "type": "agent.task",
+        "config": {
+          "session": "pick",
+          "text": "Work on {{ subject.key }}: {{ nodes.read.output.title }}. The issue and its files are in ~/{{ nodes.read.output.saved.folder }}; start with issue.md. Work on a branch named pdmux/{{ nodes.find.output.number }}, run the tests after your last change, and commit. Do not push.\n\nThis is pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. On a later pass, the last check found the tests not run after the last change, a push, another branch or work not committed: put that right.\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is committed and the tests pass, or BLOCKED: and the reason, on that same line, when you cannot go on.",
+          "result": "line",
+          "outcomes": [
+            {
+              "name": "done",
+              "pattern": "^DONE\\b"
+            },
+            {
+              "name": "blocked",
+              "pattern": "^BLOCKED\\b"
+            }
+          ],
+          "questions": {
+            "by": "ai"
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 1000
+        },
+        "group": "tries",
+        "timeoutMs": 7200000
+      },
+      {
+        "id": "typed",
+        "type": "handoff",
+        "config": {
+          "message": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first."
+        },
+        "position": {
+          "x": 288,
+          "y": 1160
+        },
+        "group": "tries"
+      },
+      {
+        "id": "check",
+        "type": "session.check",
+        "config": {
+          "session": "pick",
+          "since": "work",
+          "rules": [
+            {
+              "id": "tests",
+              "kind": "ran",
+              "tool": "Bash",
+              "command": "\\b(test|pytest)\\b",
+              "afterLastChange": true
+            },
+            {
+              "id": "no-push",
+              "kind": "didNot",
+              "tool": "Bash",
+              "command": "\\bgit\\s+push\\b"
+            },
+            {
+              "id": "branch",
+              "kind": "git",
+              "test": "branch",
+              "pattern": "^pdmux/"
+            },
+            {
+              "id": "clean",
+              "kind": "git",
+              "test": "clean"
+            }
+          ]
+        },
+        "position": {
+          "x": 0,
+          "y": 1160
+        },
+        "group": "tries"
+      },
+      {
+        "id": "ship",
+        "type": "agent.task",
+        "config": {
+          "session": "pick",
+          "text": "Push the branch pdmux/{{ nodes.find.output.number }} and open a pull request that names {{ subject.key }}. Then write the pull request's address alone on the first line of {{ task.resultPath }}.",
+          "result": "line",
+          "outcomes": [
+            {
+              "name": "pushed",
+              "pattern": "^https?://\\S+"
+            }
+          ],
+          "questions": {
+            "by": "ai"
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 1336
+        }
+      },
+      {
+        "id": "update",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ subject.key }}",
+          "comment": "pdmux opened a pull request for this issue: {{ nodes.ship.output.value }}"
+        },
+        "position": {
+          "x": 0,
+          "y": 1496
+        }
+      },
+      {
+        "id": "stuck",
+        "type": "handoff",
+        "config": {
+          "message": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}"
+        },
+        "position": {
+          "x": 592,
+          "y": 1336
+        }
+      },
+      {
+        "id": "spent",
+        "type": "handoff",
+        "config": {
+          "message": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page."
+        },
+        "position": {
+          "x": 880,
+          "y": 1336
+        }
+      },
+      {
+        "id": "unshipped",
+        "type": "handoff",
+        "config": {
+          "message": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why. Nobody allowed this push, so a host whose push hook asks pdmux refuses it. The work is committed on the branch pdmux/{{ nodes.find.output.number }}, for a person to push."
+        },
+        "position": {
+          "x": 592,
+          "y": 1496
+        }
+      },
+      {
+        "id": "cleanup",
+        "type": "cleanup.start",
+        "config": {
+          "when": "both"
+        },
+        "position": {
+          "x": 1232,
+          "y": 0
+        }
+      },
+      {
+        "id": "note",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ subject.key }}",
+          "comment": "The pdmux run on this issue stopped before it finished. A person decides what happens next."
+        },
+        "position": {
+          "x": 1232,
+          "y": 160
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "from": "start",
+        "to": "find",
+        "when": "success"
+      },
+      {
+        "id": "e2",
+        "from": "find",
+        "to": "pick",
+        "when": "found"
+      },
+      {
+        "id": "e3",
+        "from": "pick",
+        "to": "read",
+        "when": "success"
+      },
+      {
+        "id": "e4",
+        "from": "read",
+        "to": "claim",
+        "when": "success"
+      },
+      {
+        "id": "e5",
+        "from": "claim",
+        "to": "launch",
+        "when": "clear"
+      },
+      {
+        "id": "e6",
+        "from": "claim",
+        "to": "launch",
+        "when": "overlap"
+      },
+      {
+        "id": "e7",
+        "from": "launch",
+        "to": "tries",
+        "when": "success"
+      },
+      {
+        "id": "e8",
+        "from": "work",
+        "to": "check",
+        "when": "done"
+      },
+      {
+        "id": "e9",
+        "from": "work",
+        "to": "tries",
+        "when": "no-result"
+      },
+      {
+        "id": "e9b",
+        "from": "work",
+        "to": "typed",
+        "when": "intervened"
+      },
+      {
+        "id": "e10",
+        "from": "check",
+        "to": "tries",
+        "when": "fail"
+      },
+      {
+        "id": "e11",
+        "from": "tries",
+        "to": "ship",
+        "when": "done"
+      },
+      {
+        "id": "e12",
+        "from": "tries",
+        "to": "stuck",
+        "when": "blocked"
+      },
+      {
+        "id": "e13",
+        "from": "tries",
+        "to": "stuck",
+        "when": "no-record"
+      },
+      {
+        "id": "e14",
+        "from": "tries",
+        "to": "spent",
+        "when": "exhausted"
+      },
+      {
+        "id": "e17",
+        "from": "ship",
+        "to": "update",
+        "when": "pushed"
+      },
+      {
+        "id": "e17b",
+        "from": "ship",
+        "to": "unshipped",
+        "when": "failure"
+      },
+      {
+        "id": "e18",
+        "from": "cleanup",
+        "to": "note",
+        "when": "success"
+      }
+    ],
+    "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over."
+  },
+  "githubIssues": {
+    "schema": "pdmux.workflow/v1",
+    "name": "GitHub issue queue",
+    "inputs": [],
+    "nodes": [
+      {
+        "id": "schedule",
+        "type": "trigger.schedule",
+        "config": {
+          "cron": "*/30 * * * *",
+          "timezone": "UTC"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "find",
+        "type": "issue.find",
+        "config": {
+          "connection": "tracker",
+          "project": "octo/app",
+          "author": "reporter",
+          "order": "oldest",
+          "skip": {
+            "held": "any",
+            "maxAttempts": 3,
+            "cooldownMinutes": 30
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 160
+        }
+      },
+      {
+        "id": "pick",
+        "type": "session.pick",
+        "config": {
+          "want": "shell",
+          "program": "claude"
+        },
+        "position": {
+          "x": 0,
+          "y": 320
+        }
+      },
+      {
+        "id": "tag",
+        "type": "session.tag",
+        "config": {
+          "tags": [
+            "{{ nodes.find.output.title }}"
+          ]
+        },
+        "position": {
+          "x": 0,
+          "y": 480
+        },
+        "onError": "continue"
+      },
+      {
+        "id": "launch",
+        "type": "agent.start",
+        "config": {
+          "program": "claude",
+          "permissionMode": "auto"
+        },
+        "position": {
+          "x": 0,
+          "y": 640
+        }
+      },
+      {
+        "id": "work",
+        "type": "agent.task",
+        "config": {
+          "text": "Work on this issue.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is done, or BLOCKED: and the reason, on that same line, when you cannot go on.",
+          "result": "line",
+          "outcomes": [
+            {
+              "name": "done",
+              "pattern": "^DONE\\b"
+            },
+            {
+              "name": "blocked",
+              "pattern": "^BLOCKED\\b"
+            }
+          ],
+          "questions": {
+            "by": "ai"
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 800
+        },
+        "timeoutMs": 3600000
+      },
+      {
+        "id": "finish",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "closed",
+          "comment": "Done by the pdmux issue workflow."
+        },
+        "position": {
+          "x": 0,
+          "y": 960
+        }
+      },
+      {
+        "id": "hold",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "The pdmux issue workflow stopped here. A person decides what happens next."
+        },
+        "position": {
+          "x": 288,
+          "y": 960
+        }
+      },
+      {
+        "id": "release",
+        "type": "lease.release",
+        "config": {},
+        "position": {
+          "x": 0,
+          "y": 1120
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "from": "schedule",
+        "to": "find",
+        "when": "success"
+      },
+      {
+        "id": "e2",
+        "from": "find",
+        "to": "pick",
+        "when": "found"
+      },
+      {
+        "id": "e3",
+        "from": "pick",
+        "to": "tag",
+        "when": "success"
+      },
+      {
+        "id": "e4",
+        "from": "tag",
+        "to": "launch",
+        "when": "success"
+      },
+      {
+        "id": "e5",
+        "from": "launch",
+        "to": "work",
+        "when": "success"
+      },
+      {
+        "id": "e6",
+        "from": "work",
+        "to": "finish",
+        "when": "done"
+      },
+      {
+        "id": "e7",
+        "from": "work",
+        "to": "hold",
+        "when": "blocked"
+      },
+      {
+        "id": "e8",
+        "from": "work",
+        "to": "hold",
+        "when": "no-result"
+      },
+      {
+        "id": "e9",
+        "from": "work",
+        "to": "hold",
+        "when": "intervened"
+      },
+      {
+        "id": "e10",
+        "from": "finish",
+        "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e11",
+        "from": "hold",
+        "to": "release",
+        "when": "success"
+      }
+    ],
+    "concurrency": {
+      "maxRuns": 1
+    }
+  },
+  "jiraIssues": {
+    "schema": "pdmux.workflow/v1",
+    "name": "Jira issue queue",
+    "inputs": [],
+    "nodes": [
+      {
+        "id": "schedule",
+        "type": "trigger.schedule",
+        "config": {
+          "cron": "*/30 * * * *",
+          "timezone": "UTC"
+        },
+        "position": {
+          "x": 0,
+          "y": 0
+        }
+      },
+      {
+        "id": "find",
+        "type": "issue.find",
+        "config": {
+          "connection": "tracker",
+          "project": "OPS",
+          "author": "reporter",
+          "order": "oldest",
+          "skip": {
+            "held": "any",
+            "maxAttempts": 3,
+            "cooldownMinutes": 30
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 160
+        }
+      },
+      {
+        "id": "pick",
+        "type": "session.pick",
+        "config": {
+          "want": "shell",
+          "program": "claude"
+        },
+        "position": {
+          "x": 0,
+          "y": 320
+        }
+      },
+      {
+        "id": "tag",
+        "type": "session.tag",
+        "config": {
+          "tags": [
+            "{{ nodes.find.output.title }}"
+          ]
+        },
+        "position": {
+          "x": 0,
+          "y": 480
+        },
+        "onError": "continue"
+      },
+      {
+        "id": "launch",
+        "type": "agent.start",
+        "config": {
+          "program": "claude",
+          "permissionMode": "auto"
+        },
+        "position": {
+          "x": 0,
+          "y": 640
+        }
+      },
+      {
+        "id": "work",
+        "type": "agent.task",
+        "config": {
+          "text": "Work on this issue.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is done, or BLOCKED: and the reason, on that same line, when you cannot go on.",
+          "result": "line",
+          "outcomes": [
+            {
+              "name": "done",
+              "pattern": "^DONE\\b"
+            },
+            {
+              "name": "blocked",
+              "pattern": "^BLOCKED\\b"
+            }
+          ],
+          "questions": {
+            "by": "ai"
+          }
+        },
+        "position": {
+          "x": 0,
+          "y": 800
+        },
+        "timeoutMs": 3600000
+      },
+      {
+        "id": "finish",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "status": "Done",
+          "comment": "Done by the pdmux issue workflow."
+        },
+        "position": {
+          "x": 0,
+          "y": 960
+        }
+      },
+      {
+        "id": "hold",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ nodes.find.output.key }}",
+          "comment": "The pdmux issue workflow stopped here. A person decides what happens next."
+        },
+        "position": {
+          "x": 288,
+          "y": 960
+        }
+      },
+      {
+        "id": "release",
+        "type": "lease.release",
+        "config": {},
+        "position": {
+          "x": 0,
+          "y": 1120
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "from": "schedule",
+        "to": "find",
+        "when": "success"
+      },
+      {
+        "id": "e2",
+        "from": "find",
+        "to": "pick",
+        "when": "found"
+      },
+      {
+        "id": "e3",
+        "from": "pick",
+        "to": "tag",
+        "when": "success"
+      },
+      {
+        "id": "e4",
+        "from": "tag",
+        "to": "launch",
+        "when": "success"
+      },
+      {
+        "id": "e5",
+        "from": "launch",
+        "to": "work",
+        "when": "success"
+      },
+      {
+        "id": "e6",
+        "from": "work",
+        "to": "finish",
+        "when": "done"
+      },
+      {
+        "id": "e7",
+        "from": "work",
+        "to": "hold",
+        "when": "blocked"
+      },
+      {
+        "id": "e8",
+        "from": "work",
+        "to": "hold",
+        "when": "no-result"
+      },
+      {
+        "id": "e9",
+        "from": "work",
+        "to": "hold",
+        "when": "intervened"
+      },
+      {
+        "id": "e10",
+        "from": "finish",
+        "to": "release",
+        "when": "success"
+      },
+      {
+        "id": "e11",
+        "from": "hold",
+        "to": "release",
+        "when": "success"
+      }
+    ],
+    "concurrency": {
+      "maxRuns": 1
+    }
+  }
+}

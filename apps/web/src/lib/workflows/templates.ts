@@ -6,7 +6,7 @@
  * after choosing one is a graph with no red on it. The words (name, prompt, approval
  * question) come from the catalogue, since they are what the person will read and edit.
  */
-import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
+import { CLEANUP_ENTRY_TYPE, GITHUB_REPO_PATTERN, ISSUE_AUTHOR_PATTERN, ISSUE_LABEL_PATTERN, ISSUE_PROJECT_PATTERN, ISSUE_SKIP_DEFAULT, REPEAT_TYPE, TASK_TYPE, WORKFLOW_SCHEMA, workflowLanguage, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import type { Messages } from "#lib/i18n/messages.js";
 import { autoLayout } from "./graph";
 import { storedScheduleConfig } from "./time";
@@ -60,6 +60,14 @@ export interface ProgressLabels {
   blocked: string;
 }
 
+/**
+ * How an issue template's run goes. `alone`: to the end without a person: the CLI starts in
+ * auto mode, an AI answers what it asks, and no step waits for an approval. `asks`: the
+ * approvals the templates always had, and the host account's own mode.
+ */
+export const TEMPLATE_RUNS = ["alone", "asks"] as const;
+export type TemplateRuns = (typeof TEMPLATE_RUNS)[number];
+
 export interface TemplateAnswers {
   /** A saved connection's name; empty when there is none to choose, so the editor asks for it. */
   connection: string;
@@ -69,10 +77,14 @@ export interface TemplateAnswers {
   label: string;
   /** Null while the switch is off. */
   progress: ProgressLabels | null;
+  /** The author issues are picked by: a GitHub login or a Jira account id; empty or left out takes anybody's. */
+  author?: string;
+  /** Left out, the run asks as the templates always did (`asks`). */
+  runs?: TemplateRuns;
 }
 
-export type TemplateAnswerField = "connection" | "project" | "label" | keyof ProgressLabels;
-export type TemplateAnswerProblem = "required" | "repo" | "key" | "label" | "tooLong" | "labelSpace" | "duplicate";
+export type TemplateAnswerField = "connection" | "project" | "label" | "author" | keyof ProgressLabels;
+export type TemplateAnswerProblem = "required" | "repo" | "key" | "label" | "tooLong" | "labelSpace" | "duplicate" | "author";
 
 const PROGRESS_FIELDS = ["started", "done", "blocked"] as const;
 
@@ -99,6 +111,8 @@ function trimmed(answers: TemplateAnswers): TemplateAnswers {
     connection: answers.connection.trim(),
     project: answers.project.trim(),
     label: answers.label.trim(),
+    ...(answers.author !== undefined ? { author: answers.author.trim() } : {}),
+    ...(answers.runs !== undefined ? { runs: answers.runs } : {}),
     progress: progress ? { started: progress.started.trim(), done: progress.done.trim(), blocked: progress.blocked.trim() } : null,
   };
 }
@@ -137,6 +151,7 @@ export function templateAnswerProblems(questions: TemplateQuestions, raw: Templa
   const same = (label: string): string => (questions.tracker === "github" ? label.toLowerCase() : label);
   const project = projectProblem(questions.tracker, answers.project);
   if (project) problems.project = project;
+  if (answers.author && !ISSUE_AUTHOR_PATTERN.test(answers.author)) problems.author = "author";
   const seen = new Set<string>();
   const fields: Array<[TemplateAnswerField, string]> = [["label", answers.label]];
   if (questions.progress && answers.progress) for (const field of PROGRESS_FIELDS) fields.push([field, answers.progress[field]]);
@@ -148,6 +163,33 @@ export function templateAnswerProblems(questions: TemplateQuestions, raw: Templa
   }
   return problems;
 }
+
+/**
+ * Whether a run without a person still lacks the filter it needs: anybody can write an issue in
+ * a public repository, and the CLI may do what an issue asks, so such a run picks issues by a
+ * label or by an author, at least one. A run that asks a person first needs neither.
+ */
+/**
+ * The line at the top of a template's questions. An issue template's follows how it runs, so a run
+ * that asks nobody is never described as asking before the push; the other templates have one line.
+ */
+export function templateDescription(copy: Copy, id: WorkflowTemplateId, runs: TemplateRuns | undefined): string {
+  const words: { description: string; descriptionAlone?: string } = copy[id];
+  return runs !== "asks" && words.descriptionAlone !== undefined ? words.descriptionAlone : words.description;
+}
+
+export function templateNeedsFilter(raw: TemplateAnswers): boolean {
+  const answers = trimmed(raw);
+  return answers.runs === "alone" && answers.label === "" && !answers.author;
+}
+
+/** `issue.find`'s filters: the label and the author written, and nothing for the ones that were not. */
+function findBy(answers: TemplateAnswers): { labels?: string[]; author?: string } {
+  return { ...(answers.label ? { labels: [answers.label] } : {}), ...(answers.author ? { author: answers.author } : {}) };
+}
+
+/** Every step that waits for a turn, in a run without a person: an AI answers what the CLI asks (WORKFLOWS.md §3.6.1). */
+const AI_ANSWERS = { questions: { by: "ai" } } as const;
 
 /**
  * The connection a definition names. A definition must name one to be saved, so when none
@@ -175,7 +217,8 @@ function moved(add: string, remove: string): { addLabels?: string[]; removeLabel
  *   three times or tried within half an hour (`GALLERY_ISSUE_SKIP`): with no label moved, nothing
  *   else keeps the next run, or another queue on the same repository, off the same issue.
  */
-function issueQueue(copy: Copy, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
+function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
+  if (answers.runs === "alone") return issueQueueAlone(copy, locale, tracker, questions, answers);
   const key = "{{ nodes.find.output.key }}";
   const words = copy.issueQueue;
   const connection = connectionOf(questions, answers);
@@ -183,7 +226,7 @@ function issueQueue(copy: Copy, tracker: { name: string; doneStatus: string }, q
   const claims = progress.started !== "";
   const nodes = [
     node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
-    node("find", "issue.find", { connection, project: answers.project, ...(answers.label ? { labels: [answers.label] } : {}), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
+    node("find", "issue.find", { connection, project: answers.project, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
     ...(claims ? [node("claim", "issue.update", { connection, issue: key, ...moved(progress.started, "") })] : []),
     node("gate", "approval", {
       title: `${key} {{ nodes.find.output.title }}`,
@@ -224,6 +267,53 @@ function issueQueue(copy: Copy, tracker: { name: string; doneStatus: string }, q
 }
 
 /**
+ * The same queue with no person in it: no question before the start, and instead of the prompt,
+ * the wait and the question "is the work done?", one task whose answer is the outcome. The CLI
+ * starts in auto mode and an AI answers what it asks; the issue's comment is the review.
+ * Whatever does not end in DONE (blocked, no answer, a person who typed in the session) leaves
+ * the issue to a person, with the blocked label when one was written.
+ */
+function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; doneStatus: string }, questions: TemplateQuestions, answers: TemplateAnswers): WorkflowDefinition {
+  const key = "{{ nodes.find.output.key }}";
+  const words = copy.issueQueue;
+  const connection = connectionOf(questions, answers);
+  const progress: ProgressLabels = (questions.progress ? answers.progress : null) ?? { started: "", done: "", blocked: "" };
+  const claims = progress.started !== "";
+  const nodes = [
+    node("schedule", "trigger.schedule", storedScheduleConfig({ kind: "minutes", every: 30, start: 0 })),
+    node("find", "issue.find", { connection, project: answers.project, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
+    ...(claims ? [node("claim", "issue.update", { connection, issue: key, ...moved(progress.started, "") })] : []),
+    node("pick", "session.pick", { want: "shell", program: "claude" }),
+    node("tag", "session.tag", { tags: ["{{ nodes.find.output.title }}"] }, { onError: "continue" }),
+    node("launch", "agent.start", { program: "claude", permissionMode: "auto" }),
+    node("work", TASK_TYPE, {
+      text: words.task,
+      result: "line",
+      outcomes: [{ name: "done", pattern: "^DONE\\b", ...labelsIn(locale, words.done) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.blocked) }],
+      ...AI_ANSWERS,
+    }, { timeoutMs: 3_600_000 }),
+    node("finish", "issue.update", { connection, issue: key, ...moved(progress.done, progress.started), status: tracker.doneStatus, comment: words.doneComment }),
+    node("hold", "issue.update", { connection, issue: key, ...moved(progress.blocked, progress.started), comment: words.blockedComment }),
+    node("release", "lease.release"),
+  ];
+  const links: Array<[string, string, string]> = [
+    ["schedule", "find", "success"],
+    ...(claims ? ([["find", "claim", "found"], ["claim", "pick", "success"]] as Array<[string, string, string]>) : ([["find", "pick", "found"]] as Array<[string, string, string]>)),
+    ["pick", "tag", "success"],
+    ["tag", "launch", "success"],
+    ["launch", "work", "success"],
+    ["work", "finish", "done"],
+    ["work", "hold", "blocked"],
+    ["work", "hold", "no-result"],
+    ["work", "hold", "intervened"],
+    ["finish", "release", "success"],
+    ["hold", "release", "success"],
+  ];
+  const edges = links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when }));
+  return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });
+}
+
+/**
  * One GitHub issue from finding it to a pull request, with no labels: the queue's own skip
  * (`GALLERY_ISSUE_SKIP`) holds the issue while any run is about it and passes over the ones
  * this workflow tried.
@@ -247,13 +337,16 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
   const words = copy.issueEndToEnd;
   const connection = connectionOf(questions, answers);
   const repo = answers.project;
+  // Without a person: auto mode, an AI answers in both tasks, and no question before the push.
+  const alone = answers.runs === "alone";
+  const answered = alone ? AI_ANSWERS : {};
   const nodes = [
     node("start", "trigger.manual"),
-    node("find", "issue.find", { connection, project: repo, ...(answers.label ? { labels: [answers.label] } : {}), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
+    node("find", "issue.find", { connection, project: repo, ...findBy(answers), order: "oldest", skip: { ...GALLERY_ISSUE_SKIP } }),
     node("pick", "session.pick", { want: "shell", program: "claude" }),
     node("read", "issue.get", { connection, issue: "{{ subject.key }}", attachments: true, session: "pick", save: { attachments: true } }),
     node("claim", "claim.set", { session: "pick", repo: `github.com/${repo}`, issue: "{{ subject.key }}", branch: "pdmux/{{ nodes.find.output.number }}", stage: "implement" }),
-    node("launch", "agent.start", { session: "pick", program: "claude", permissionMode: "default" }),
+    node("launch", "agent.start", { session: "pick", program: "claude", permissionMode: alone ? "auto" : "default" }),
     node("tries", REPEAT_TYPE, { max: 3 }),
     // A `session.tag` that shows the pass goes first in the pass, before the task, once that
     // node exists; the issue's key shows by itself.
@@ -262,6 +355,7 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
       text: words.task,
       result: "line",
       outcomes: [{ name: "done", pattern: "^DONE\\b", ...labelsIn(locale, words.outcomeDone) }, { name: "blocked", pattern: "^BLOCKED\\b", ...labelsIn(locale, words.outcomeBlocked) }],
+      ...answered,
     }, { group: "tries", timeoutMs: 7_200_000 }),
     node("typed", "handoff", { message: words.typed }, { group: "tries" }),
     node("check", "session.check", {
@@ -274,18 +368,22 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
         { id: "clean", kind: "git", test: "clean" },
       ],
     }, { group: "tries" }),
-    node("ask", "approval", {
-      session: "pick",
-      title: words.askTitle,
-      message: words.askMessage,
-      options: [{ id: "push", label: words.push, grants: ["push"] }, { id: "stop", label: words.stop }],
-      timeLimitMinutes: 60,
-    }),
-    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+", ...labelsIn(locale, words.outcomePushed) }] }),
+    ...(alone
+      ? []
+      : [
+          node("ask", "approval", {
+            session: "pick",
+            title: words.askTitle,
+            message: words.askMessage,
+            options: [{ id: "push", label: words.push, grants: ["push"] }, { id: "stop", label: words.stop }],
+            timeLimitMinutes: 60,
+          }),
+        ]),
+    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: "^https?://\\S+", ...labelsIn(locale, words.outcomePushed) }], ...answered }),
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
     node("stuck", "handoff", { message: words.stuck }),
     node("spent", "handoff", { message: words.spent }),
-    node("unshipped", "handoff", { message: words.unshipped }),
+    node("unshipped", "handoff", { message: alone ? words.unshippedAlone : words.unshipped }),
     node("cleanup", CLEANUP_ENTRY_TYPE, { when: "both" }),
     node("note", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.stoppedComment }),
   ];
@@ -305,12 +403,12 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
     // A person typed in the session: the run lets go of it, to be continued from a step.
     edge("e9b", "work", "typed", "intervened"),
     edge("e10", "check", "tries", "fail"),
-    edge("e11", "tries", "ask", "done"),
+    // Without a person the checked work goes straight to the push: no grant, so a host whose push hook asks pdmux refuses it.
+    edge("e11", "tries", alone ? "ship" : "ask", "done"),
     edge("e12", "tries", "stuck", "blocked"),
     edge("e13", "tries", "stuck", "no-record"),
     edge("e14", "tries", "spent", "exhausted"),
-    edge("e15", "ask", "ship", "push"),
-    edge("e16", "ask", "stuck", "timeout"),
+    ...(alone ? [] : [edge("e15", "ask", "ship", "push"), edge("e16", "ask", "stuck", "timeout")]),
     edge("e17", "ship", "update", "pushed"),
     // Whatever stopped the push (a person typed after the work's turn, the CLI could not
     // push), the run is handed over from that step rather than ending failed. Not on
@@ -318,7 +416,7 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
     edge("e17b", "ship", "unshipped", "failure"),
     edge("e18", "cleanup", "note", "success"),
   ];
-  return build(words.name, nodes, edges, { description: words.about });
+  return build(words.name, nodes, edges, { description: alone ? words.aboutAlone : words.about });
 }
 
 /**
@@ -334,9 +432,9 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
     case "issueEndToEnd":
       return issueEndToEnd(copy, locale, ISSUE_QUESTIONS.issueEndToEnd, given(ISSUE_QUESTIONS.issueEndToEnd));
     case "githubIssues":
-      return issueQueue(copy, { name: copy.githubIssues.name, doneStatus: "closed" }, ISSUE_QUESTIONS.githubIssues, given(ISSUE_QUESTIONS.githubIssues));
+      return issueQueue(copy, locale, { name: copy.githubIssues.name, doneStatus: "closed" }, ISSUE_QUESTIONS.githubIssues, given(ISSUE_QUESTIONS.githubIssues));
     case "jiraIssues":
-      return issueQueue(copy, { name: copy.jiraIssues.name, doneStatus: "Done" }, ISSUE_QUESTIONS.jiraIssues, given(ISSUE_QUESTIONS.jiraIssues));
+      return issueQueue(copy, locale, { name: copy.jiraIssues.name, doneStatus: "Done" }, ISSUE_QUESTIONS.jiraIssues, given(ISSUE_QUESTIONS.jiraIssues));
     case "issueToSession": {
       // A webhook's run waits for a person before it starts (WORKFLOWS.md §6): an issue
       // body is somebody else's text going into a coding CLI.

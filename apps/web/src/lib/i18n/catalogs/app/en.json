@@ -1847,8 +1847,20 @@
       "repositoryHelp": "Written as owner/name.",
       "projectKey": "Project key",
       "projectKeyHelp": "The first part of the project’s issue keys: ABC for ABC-12.",
-      "label": "Label to pick issues by (optional)",
+      "label": "Label to pick issues by",
+      "runs": "How it runs",
+      "runsAlone": "Without a person, to the end",
+      "runsAloneShort": "The CLI starts in auto mode and an AI answers its questions. Nothing waits for an approval; you see the result in the pull request or the issue’s comment.",
+      "runsAloneNote": "Auto mode asks less; it does not make anything safe. The CLI may do whatever an issue says, so pick only issues you trust.",
+      "runsAsks": "Ask me at the important moments",
+      "runsAsksShort": "Asks for an approval before the work starts or before the push. The CLI starts in the host account’s own mode.",
+      "runsInfo": {"alone": "When a person still answers", "blocked": "A command auto mode blocked", "folder": "Whether to trust a new folder", "judge": "A question the AI cannot judge", "pushHook": "If the host’s push hook asks pdmux, the push is refused.", "terminal": "Answering the CLI’s question in the pdmux terminal keeps the run going. Typing anything else stops it."},
+      "author": "Author to pick issues by",
+      "authorHelp": {"github": "A GitHub login. Empty: issues by anybody.", "jira": "A Jira account id, not the name it shows. Empty: issues by anybody."},
+      "authorHelpAlone": {"github": "Picks only issues this person wrote (a GitHub login).", "jira": "Picks only issues this person wrote (a Jira account id, not the name it shows)."},
+      "needsFilter": "Write a label or an author to create it. Anybody can write an issue in a public repository.",
       "labelHelp": "Empty: every open issue. pdmux only reads this label; it never adds or removes it.",
+      "labelHelpAlone": "Picks only issues with this label. pdmux does not change labels.",
       "requeue": "An issue still open when its run ends comes back 30 minutes later, up to three runs. No label keeps it out.",
       "progress": "Record progress with labels",
       "progressHelp": "pdmux changes only the labels written here. Each one is optional.",
@@ -1864,6 +1876,7 @@
         "label": "A label cannot hold a comma, a quote or a backslash, or begin or end with a space.",
         "tooLong": "A label is at most 100 characters.",
         "labelSpace": "A Jira label cannot hold a space.",
+        "author": "An author holds only letters, digits, dots, hyphens, underscores and colons, at most 128.",
         "duplicate": "This label is already written above."
       }
     },
@@ -1876,8 +1889,10 @@
       "issueEndToEnd": {
         "name": "Issue to pull request",
         "title": "GitHub issue → pull request",
+        "descriptionAlone": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Pushes without asking and comments with the pull request. What the run holds ends with the run.",
         "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds ends with the run.",
-        "about": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts with no mode flag, so it uses the host account's own default mode, which may ask before it edits. An answer typed in the pdmux terminal hands the run over to a person; one typed in a terminal on the host itself does not. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through.",
+        "aboutAlone": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over.",
+        "about": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts with no mode flag, so it uses the host account's own default mode, which may ask before it edits. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through.",
         "task": "Work on {{ subject.key }}: {{ nodes.read.output.title }}. The issue and its files are in ~/{{ nodes.read.output.saved.folder }}; start with issue.md. Work on a branch named pdmux/{{ nodes.find.output.number }}, run the tests after your last change, and commit. Do not push.\n\nThis is pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. On a later pass, the last check found the tests not run after the last change, a push, another branch or work not committed: put that right.\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is committed and the tests pass, or BLOCKED: and the reason, on that same line, when you cannot go on.",
         "askTitle": "Push {{ subject.key }}?",
         "askMessage": "{{ nodes.read.output.title }}\n{{ subject.url }}\n\nThe checks passed in pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. Push lets the session push while the run holds it. With no answer in an hour, a person takes the run over.",
@@ -1891,6 +1906,7 @@
         "stuck": "{{ subject.key }} needs a person. What the coding CLI wrote last: {{ nodes.work.output.value }}",
         "typed": "A person typed in the session of {{ subject.key }}, so the run let go of it. The run can be continued from a step on its page, unless somebody types in the session again first.",
         "spent": "{{ subject.key }} did not pass its checks in {{ repeat.tries.pass }} of {{ repeat.tries.max }} passes. Each pass and its check are on the run page.",
+        "unshippedAlone": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why. Nobody allowed this push, so a host whose push hook asks pdmux refuses it. The work is committed on the branch pdmux/{{ nodes.find.output.number }}, for a person to push.",
         "unshipped": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why. To push again, continue the run on that page from the question before the push: a person's answer lets the session push again.",
         "stoppedComment": "The pdmux run on this issue stopped before it finished. A person decides what happens next."
       },
@@ -1928,16 +1944,19 @@
       "githubIssues": {
         "name": "GitHub issue queue",
         "title": "GitHub issues → AI session",
+        "descriptionAlone": "Every 30 minutes takes the oldest open issue of a repository, hands it to a coding CLI without asking, and when the work is done comments on it and closes it.",
         "description": "Every 30 minutes takes the oldest open issue of a repository, asks before starting, hands it to a coding CLI, then comments on it and closes it."
       },
       "jiraIssues": {
         "name": "Jira issue queue",
         "title": "Jira issues → AI session",
+        "descriptionAlone": "The same queue for Jira: the oldest open issue of a project, handed to a coding CLI without asking and moved to Done when the work is done.",
         "description": "The same queue for Jira: the oldest open issue of a project, moved to Done when a person says so."
       },
       "issueQueue": {
         "start": "Start",
         "skip": "Skip",
+        "task": "Work on this issue.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is done, or BLOCKED: and the reason, on that same line, when you cannot go on.",
         "prompt": "Work on this issue and stop when it is done.\n\n{{ nodes.find.output.key }}: {{ nodes.find.output.title }}\n{{ nodes.find.output.url }}\n\n{{ nodes.find.output.body }}",
         "reviewTitle": "is the work done?",
         "done": "Done",

@@ -10,6 +10,15 @@
    * the questions between them scroll, so Create is on screen the moment the step opens, on a
    * 320px phone too. Each question is one block in that column, shown by its flag in
    * `TemplateQuestions`; another question is one more flag and one more block.
+   *
+   * How it runs (`HowItRuns`) starts without a person: a run like that needs a label or an
+   * author to pick issues by, and until one is written Create is off and the line above it says why.
+   * On a low window (the on-screen keyboard open, read from the visible part of the window, since
+   * the keyboard does not change the layout a media query reads) the dialog takes that part's whole
+   * height, so its edge never cuts across the app's tab bar, the row is slimmer, and a field that has
+   * the focus is scrolled whole into view each time the visible part changes. A field's error takes
+   * the place of its hint: both would say the same shape twice. The line at the top and the hints of
+   * the label and the author follow how it runs: without a person they pick, they are not optional.
    */
   import { tick } from "svelte";
   import LayoutTemplateIcon from "@lucide/svelte/icons/layout-template";
@@ -26,10 +35,13 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import { connectionsApi, type HttpConnectionRow } from "../connections";
+  import HowItRuns from "./how-it-runs.svelte";
   import {
     TEMPLATE_QUESTIONS,
     WORKFLOW_TEMPLATE_IDS,
     templateAnswerProblems,
+    templateDescription,
+    templateNeedsFilter,
     workflowTemplate,
     type TemplateAnswerField,
     type TemplateAnswerProblem,
@@ -56,15 +68,19 @@
   let tried = $state(false);
   let form = $state<HTMLFormElement | null>(null);
   let list = $state<HTMLUListElement | null>(null);
+  let body = $state<HTMLDivElement | null>(null);
 
   const given = $derived<TemplateAnswers>({ ...answers, progress: progressOn ? answers.progress : null });
   /** How many connections the select offers: with one or more, one must be chosen. */
   const offered = $derived(Array.isArray(connections) ? connections.length : 0);
   const problems = $derived(asking ? templateAnswerProblems(asking.questions, given, offered) : {});
   const shown = $derived<Partial<Record<TemplateAnswerField, TemplateAnswerProblem>>>(tried ? problems : {});
+  /** A run without a person and neither a label nor an author: Create stays off, and says why. */
+  const needsFilter = $derived(asking ? templateNeedsFilter(given) : false);
+  const alone = $derived(answers.runs !== "asks");
 
   function emptyAnswers(): TemplateAnswers {
-    return { connection: "", project: "", label: "", progress: { started: "", done: "", blocked: "" } };
+    return { connection: "", project: "", label: "", author: "", runs: "alone", progress: { started: "", done: "", blocked: "" } };
   }
 
   function problemText(field: TemplateAnswerField, problem: TemplateAnswerProblem): string {
@@ -145,6 +161,8 @@
     if (!open || !viewport) return;
     const read = (): void => {
       visible = { top: viewport.offsetTop, height: viewport.height };
+      // The keyboard opens after a field takes the focus and the dialog shrinks under it: keep that field whole in view.
+      void tick().then(keepFocusedInView);
     };
     read();
     viewport.addEventListener("resize", read);
@@ -154,7 +172,18 @@
       viewport.removeEventListener("scroll", read);
     };
   });
-  const placed = $derived(visible ? `top: ${visible.top + visible.height / 2}px; max-height: ${Math.floor(visible.height * 0.9)}px` : undefined);
+  function keepFocusedInView(): void {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && body?.contains(focused)) focused.scrollIntoView({ block: "nearest" });
+  }
+  /** Lower than this, the questions step is a window of its own: whole height, slim spacing. */
+  const LOW_WINDOW = 480;
+  const low = $derived(asking !== null && visible !== null && visible.height < LOW_WINDOW);
+  const placed = $derived.by(() => {
+    if (!visible) return undefined;
+    const middle = `top: ${visible.top + visible.height / 2}px`;
+    return low ? `${middle}; height: ${visible.height}px; max-height: ${visible.height}px` : `${middle}; max-height: ${Math.floor(visible.height * 0.9)}px`;
+  });
 
   // Closing the dialog forgets a half-answered template.
   $effect(() => {
@@ -174,11 +203,11 @@
       autocomplete="off"
       spellcheck={false}
       aria-invalid={problem ? "true" : undefined}
-      aria-describedby={[help ? `template-${field}-help` : "", problem ? `template-${field}-problem` : ""].filter(Boolean).join(" ") || undefined}
+      aria-describedby={problem ? `template-${field}-problem` : help ? `template-${field}-help` : undefined}
       oninput={(event) => set(event.currentTarget.value)}
       data-template-field={field}
     />
-    {#if help}<p id="template-{field}-help" class="text-muted-foreground text-xs">{help}</p>{/if}
+    {#if help && !problem}<p id="template-{field}-help" class="text-muted-foreground text-xs">{help}</p>{/if}
     {#if problem}<p id="template-{field}-problem" class="text-status-danger text-xs" data-testid="template-problem" data-field={field}>{problemText(field, problem)}</p>{/if}
   </div>
 {/snippet}
@@ -186,21 +215,22 @@
 <Dialog.Root bind:open>
   <Dialog.Content
     showCloseButton={false}
-    class={asking ? "flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-2xl" : "max-h-[90dvh] overflow-y-auto sm:max-w-2xl"}
+    class={asking ? `flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-2xl ${low ? "gap-2 p-2" : ""}` : "max-h-[90dvh] overflow-y-auto sm:max-w-2xl"}
     style={placed}
     data-testid="workflow-gallery"
     data-step={asking ? "questions" : "list"}
+    data-low={low ? "" : undefined}
   >
     {#if asking}
       {@const questions = asking.questions}
       <Dialog.Header class="shrink-0">
         <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} />{copy.templates[asking.id].title}</Dialog.Title>
       </Dialog.Header>
-      <form bind:this={form} class="flex min-h-0 flex-1 flex-col gap-4" novalidate onsubmit={submit} data-testid="workflow-template-questions" data-template={asking.id}>
+      <form bind:this={form} class="flex min-h-0 flex-1 flex-col {low ? 'gap-2' : 'gap-4'}" novalidate onsubmit={submit} data-testid="workflow-template-questions" data-template={asking.id}>
         <!-- Only this part scrolls; px-1 keeps the fields' focus rings inside it. -->
-        <div class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1" data-testid="template-questions-body">
+        <div bind:this={body} class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1" data-testid="template-questions-body">
         <!-- The template's description scrolls with the questions: with the keyboard open, a fixed one left the field no room. -->
-        <Dialog.Description>{copy.templates[asking.id].description}</Dialog.Description>
+        <Dialog.Description data-testid="template-description">{templateDescription(copy.templates, asking.id, answers.runs)}</Dialog.Description>
         <div class="grid gap-1.5">
           <Label for="template-connection">{words.connection}</Label>
           {#if connections === null}
@@ -236,8 +266,9 @@
           {/if}
         </div>
         {@render labelField("project", questions.tracker === "github" ? words.repository : words.projectKey, answers.project, (next) => (answers.project = next), questions.tracker === "github" ? words.repositoryHelp : words.projectKeyHelp)}
-        {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), words.labelHelp)}
-        <p class="text-muted-foreground text-xs" data-testid="template-requeue">{words.requeue}</p>
+        <HowItRuns bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
+        {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelHelp)}
+        {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
         {#if questions.progress}
           <div class="grid gap-3">
             <label class="flex min-h-11 cursor-pointer items-center justify-between gap-3">
@@ -258,10 +289,11 @@
           </div>
         {/if}
         </div>
+        {#if needsFilter}<p id="template-needs-filter" class="text-muted-foreground shrink-0 text-xs" data-testid="template-needs-filter">{words.needsFilter}</p>{/if}
         <!-- One row at every width: on a phone the two share it, side by side. -->
         <div class="flex shrink-0 flex-row justify-end gap-2">
           <Button type="button" variant="outline" class="tap-target flex-1 sm:flex-none" onclick={back} data-testid="template-back">{words.back}</Button>
-          <Button type="submit" class="tap-target flex-1 sm:flex-none" disabled={busy !== null || connections === null} data-testid="template-create">{words.create}</Button>
+          <Button type="submit" class="tap-target flex-1 sm:flex-none" disabled={busy !== null || connections === null || needsFilter} aria-describedby={needsFilter ? "template-needs-filter" : undefined} data-testid="template-create">{words.create}</Button>
         </div>
       </form>
     {:else}

@@ -8,6 +8,10 @@
   there, as the rule refusing it read only MCP; the key is now named on every workflow route, so
   it is refused whichever way the run was started and answered, and an answer with a key over
   the REST API is recorded as `via: { kind: "api" }` (#67).
+- New: the issue templates ask how they run. *Without a person, to the end*, chosen at first, makes a
+  workflow with no approval step, the CLI in auto mode and an AI answering in every step that waits
+  for a turn, and needs a label or an author to pick issues by; *Ask me at the important moments*
+  makes the templates of before. The issue find takes the author in both (#51).
 - New: a coding CLI can be started in its own auto mode (`permissionMode: "auto"`, Claude Code's
   `--permission-mode auto`): fewer questions, as the CLI judges each command itself, but it may run a
   risky one the prompt asks for; no `allowBypass`. The step says when the CLI came up in the mode that

@@ -1,6 +1,8 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import english from "../../apps/web/src/lib/i18n/catalogs/app/en.json";
+import korean from "../../apps/web/src/lib/i18n/catalogs/app/ko.json";
 
 /**
  * The new-workflow dialog asks an issue template for its connection, repository and labels
@@ -91,11 +93,15 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
 
   test("[TC-PDWEB-349] a missing or malformed repository stands at its field and makes nothing; the answers make the definition", async ({ page }) => {
     await openQuestions(page, "githubIssues");
+    // Without a person (chosen at first) a run picks issues by a label or an author.
+    await page.locator('[data-template-field="label"]').fill("queue");
     await page.getByTestId("template-create").click();
     const problem = page.locator('[data-testid="template-problem"][data-field="project"]');
     await expect(problem).toBeVisible();
     await expect(page.locator('[data-template-field="project"]')).toHaveAttribute("aria-invalid", "true");
     await expect(page.locator('[data-template-field="project"]')).toBeFocused();
+    // The error takes the hint's place: both would name the shape.
+    await expect(page.locator("#template-project-help")).toHaveCount(0);
     await expect(page).toHaveURL(/\/workflows$/);
     await page.locator('[data-template-field="project"]').fill("octo");
     await page.getByTestId("template-create").click();
@@ -104,6 +110,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
 
     await page.locator('[data-template-field="project"]').fill("octo/app");
     await expect(problem).toHaveCount(0);
+    await expect(page.locator("#template-project-help")).toBeVisible();
     await page.locator('[data-template-field="label"]').fill("queue");
     await page.getByTestId("template-progress").click();
     await page.locator('[data-template-field="started"]').fill("doing");
@@ -121,6 +128,8 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await openQuestions(page, "jiraIssues");
     await expect(page.getByTestId("template-connection-none")).toBeVisible();
     await page.locator('[data-template-field="project"]').fill("OPS");
+    // Asking a person needs no label: the definition then holds none.
+    await page.locator('[data-testid="template-runs-choice"][data-runs="asks"]').click();
     await page.getByTestId("template-create").click();
     const definition = await madeDefinition(page);
     expect(definition).toContain('"connection":"jira"');
@@ -144,6 +153,8 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await expect(page.getByTestId("workflow-gallery")).toHaveCount(0);
     await openQuestions(page, "issueEndToEnd");
     await page.locator('[data-template-field="project"]').fill("octo/app");
+    // Without a person (chosen at first) a run picks issues by a label or an author.
+    await page.locator('[data-template-field="label"]').fill("queue");
     await page.locator('[data-template-field="project"]').press("Enter");
     expect(await madeDefinition(page)).toContain('"repo":"github.com/octo/app"');
 
@@ -173,6 +184,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
       await openQuestions(page, "jiraIssues");
       await expect(page.getByTestId("template-connection")).toBeFocused();
       await page.locator('[data-template-field="project"]').fill("OPS");
+      await page.locator('[data-template-field="label"]').fill("queue");
       await page.getByTestId("template-create").click();
       await expect(page.locator('[data-testid="template-problem"][data-field="connection"]')).toBeVisible();
       await expect(page.getByTestId("template-connection")).toHaveAttribute("aria-invalid", "true");
@@ -192,6 +204,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await openQuestions(page, "jiraIssues");
     await expect(page.getByTestId("template-connection-unread")).toBeVisible();
     await page.locator('[data-template-field="project"]').fill("OPS");
+    await page.locator('[data-template-field="label"]').fill("queue");
     await page.getByTestId("template-create").click();
     expect(await madeDefinition(page)).toContain('"connection":"jira"');
   });
@@ -201,6 +214,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     const before = await count();
     await openQuestions(page, "issueEndToEnd");
     await page.locator('[data-template-field="project"]').fill("octo/app");
+    await page.locator('[data-template-field="label"]').fill("queue");
     await page.getByTestId("template-create").dblclick();
     await madeDefinition(page);
     await page.waitForTimeout(1_000);
@@ -208,7 +222,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
   });
 
   test("[TC-PDWEB-364] on a phone the title and both buttons stay put, side by side, and only the questions scroll; with the keyboard open the field and Create are reachable", async ({ browser }) => {
-    for (const [width, height] of [[320, 568], [390, 844], [320, 300]] as const) {
+    for (const [width, height] of [[320, 568], [390, 844], [320, 300], [390, 420]] as const) {
       const phone = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, storageState: "playwright/.auth/pdmux-e2e.json" });
       try {
         const small = await phone.newPage();
@@ -228,9 +242,100 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
         await small.locator('[data-template-field="blocked"]').focus();
         await expect(small.locator('[data-template-field="blocked"]')).toBeInViewport({ ratio: 1 });
         await expect(create).toBeInViewport({ ratio: 1 });
+        // A low window (the keyboard open) keeps the button row slim: 44px buttons with 8px above and
+        // below them, not 16 (76px of 300 before).
+        const around = await small.evaluate(() => {
+          const create = document.querySelector('[data-testid="template-create"]') as HTMLElement;
+          const row = create.parentElement?.getBoundingClientRect();
+          const above = create.parentElement?.previousElementSibling?.getBoundingClientRect();
+          const dialog = document.querySelector('[data-testid="workflow-gallery"]')?.getBoundingClientRect();
+          return [Math.round((row?.top ?? 0) - (above?.bottom ?? 0)), Math.round((dialog?.bottom ?? 0) - (row?.bottom ?? 0))];
+        });
+        if (height < 480) expect.soft(around, `${width}x${height}`).toEqual([8, 8]);
+        // A low window: the dialog takes its whole height, so its edge does not cut across the tab bar.
+        const edges = await small.getByTestId("workflow-gallery").boundingBox();
+        if (height < 480) expect.soft([Math.round(edges?.y ?? -1), Math.round((edges?.y ?? 0) + (edges?.height ?? 0))], `${width}x${height}`).toEqual([0, height]);
       } finally {
         await phone.close();
       }
     }
+
+    // The keyboard opens after the field takes the focus: the window gets lower under it, and the field stays whole in view.
+    const phone = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, storageState: "playwright/.auth/pdmux-e2e.json" });
+    try {
+      const small = await phone.newPage();
+      await openQuestions(small, "githubIssues");
+      await small.getByTestId("template-progress").click();
+      const field = small.locator('[data-template-field="blocked"]');
+      await field.focus();
+      await small.setViewportSize({ width: 320, height: 300 });
+      await expect
+        .soft(async () => {
+          const [box, body] = [await field.boundingBox(), await small.getByTestId("template-questions-body").boundingBox()];
+          expect((box?.y ?? 0) >= (body?.y ?? 0) - 1 && (box?.y ?? 0) + (box?.height ?? 0) <= (body?.y ?? 0) + (body?.height ?? 0) + 1).toBe(true);
+        })
+        .toPass({ timeout: 3_000 });
+    } finally {
+      await phone.close();
+    }
+  });
+
+  test("[TC-PDWEB-365] how it runs: without a person is chosen first, needs a label or an author, and makes a workflow nobody has to answer; asking a person makes the one of before", async ({ page }) => {
+    await openQuestions(page, "issueEndToEnd");
+    const choice = (runs: string) => page.locator(`[data-testid="template-runs-choice"][data-runs="${runs}"]`);
+    await expect(choice("alone")).toHaveAttribute("aria-checked", "true");
+    await expect(choice("asks")).toHaveAttribute("aria-checked", "false");
+    const create = page.getByTestId("template-create");
+    const why = page.getByTestId("template-needs-filter");
+    await page.locator('[data-template-field="project"]').fill("octo/app");
+    await expect(create).toBeDisabled();
+    await expect(why).toBeVisible();
+    // The texts follow the choice: the line at the top, the hints, the reason at Create, the note and the info box.
+    const words = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ? korean.workflows : english.workflows;
+    const form = page.getByTestId("workflow-template-questions");
+    await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.descriptionAlone);
+    await expect(form).toContainText(words.gallery.labelHelpAlone);
+    await expect(form).toContainText(words.gallery.authorHelpAlone.github);
+    await expect(why).toHaveText(words.gallery.needsFilter);
+    await expect(page.getByTestId("template-runs-note")).toHaveText(words.gallery.runsAloneNote);
+    const info = form.getByTestId("info-hint");
+    await info.click();
+    await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.runsInfo.alone);
+    await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.runsInfo.pushHook);
+    await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.requeue);
+    await info.click();
+    await page.mouse.move(0, 0);
+    await expect(create).toHaveAttribute("aria-describedby", "template-needs-filter");
+    // Enter in a field makes nothing either.
+    await page.locator('[data-template-field="project"]').press("Enter");
+    await page.waitForTimeout(500);
+    await expect(page).toHaveURL(/\/workflows$/);
+    await page.locator('[data-template-field="author"]').fill("reporter-e2e");
+    await expect(why).toHaveCount(0);
+    await create.click();
+    const alone = await madeDefinition(page);
+    expect(alone).not.toContain('"type":"approval"');
+    expect(alone).toContain('"permissionMode":"auto"');
+    expect(alone).not.toContain('"permissionMode":"default"');
+    expect(alone.match(/"questions":\{"by":"ai"\}/g)?.length).toBe(2);
+    expect(alone).toContain('"author":"reporter-e2e"');
+    expect(alone).not.toContain('"allowBypass":true');
+
+    await openQuestions(page, "issueEndToEnd");
+    await choice("asks").click();
+    await expect(choice("asks")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.description);
+    await expect(form).toContainText(words.gallery.labelHelp);
+    await expect(form).toContainText(words.gallery.authorHelp.github);
+    await expect(page.getByTestId("template-runs-note")).toHaveCount(0);
+    await page.locator('[data-template-field="project"]').fill("octo/app");
+    await expect(why).toHaveCount(0);
+    await expect(create).toBeEnabled();
+    await create.click();
+    const asks = await madeDefinition(page);
+    expect(asks).toContain('"type":"approval"');
+    expect(asks).toContain('"permissionMode":"default"');
+    expect(asks).not.toContain('"questions"');
+    expect(asks).not.toContain('"author"');
   });
 });

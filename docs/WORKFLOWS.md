@@ -542,6 +542,24 @@ the labels written there; a claim with no started label would change nothing, so
 are left out. A label is at most 100 characters (an emoji counts as one), and a label
 written twice is refused: without letter case on GitHub, exactly on Jira, whose labels keep it.
 
+The same dialog asks **how it runs**. *Without a person, to the end* is chosen at first: the
+definition has no `approval` step (neither before the start nor before the push), the CLI starts
+in `auto` (§3.8; where the CLI cannot use it, it starts in its manual mode and the AI answers), and
+every step that waits for a turn has `questions: { "by": "ai" }` (§3.6.1). The review is the pull
+request or the issue's comment. A queue then sends one `agent.task` in place of the prompt, the
+wait and the question *is the work done?*: `DONE` closes the issue, anything else (blocked, no
+answer, a person who typed in the session) leaves it to a person with the blocked label when one
+was written. No `allowBypass` is needed, so anybody who may create the workflow may choose it. It
+needs a label or an author to pick issues by (`issue.find`'s `author`: a GitHub login or a Jira
+account id), since anybody can write an issue in a public repository and the CLI may do what the
+issue asks; until one is written, Create is off and says why. `auto` means fewer questions, not a
+check: what the AI may not decide still goes to a person (a permission auto mode blocked, the
+folder-trust question, a question it cannot judge, §3.6.1), and nobody grants the push, so a host
+whose push hook asks pdmux for the grant (§4.1) refuses it and the run is handed over. *Ask me at
+the important moments* makes the definition the templates made before: their approvals, and the
+host account's own mode. In both, an answer typed in the pdmux terminal to the CLI's own question
+keeps the run going, and anything else typed there stops it.
+
 **Issue to pull request** takes a GitHub issue to a pull request with no labels. Started by hand,
 it takes the oldest open issue no run of any workflow holds (the `skip` block of §3.10 holds the
 issue while a run is open and passes over the ones it tried), saves the issue and its files on the picked
