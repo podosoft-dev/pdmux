@@ -40,10 +40,21 @@ func (o *ownerFrames) last(id string) (protocol.TerminalSize, int) {
 
 func startOwnerEngine(t *testing.T) (*session.Client, context.Context) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	// Cleanups run last in, first out. The folder is made first, so it is removed after the engine has let go of its
+	// lock file: Windows refuses to remove a file that is still open.
 	root := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	finished := make(chan struct{})
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+			t.Error("engine did not stop")
+		}
+	})
 	go func() {
+		defer close(finished)
 		_ = session.Serve(ctx, root, "0.1.49", func(int, int, string) (session.Process, error) { return newFakePty(), nil })
 	}()
 	client := &session.Client{Root: root}
