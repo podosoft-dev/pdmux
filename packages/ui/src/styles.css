@@ -3265,10 +3265,64 @@ button.pdmux-card-pane:focus-visible {
 	background-clip: content-box;
 }
 
+/* THE LANE BUDGET. `--pdmux-graph-w` is what the lanes WANT (16px + 14px a lane, from `graphSize`);
+   `--pdmux-graph-cap` is what they may TAKE, and every row's left padding, the clip around the
+   lane drawing and the cut marker read the cap, so there is one number and no two things can
+   disagree about where the lanes end.
+
+   A busy repository (39 local branches) wanted 296px of a 270px list: the padding alone pushed
+   the subject's 120px floor 114px past the row (`[TC-PDUI-298]`). The lanes now give way, never
+   the subject. Three limits, the smallest wins:
+   - what they asked for;
+   - 35% of the list: the graph is what the user came for, but the subject is what they READ, and 35%
+     of the default dock's ~260px list is 5 lanes with 33px left for the ref count;
+   - the list minus the subject's floor (120px) and `--pdmux-graph-rest`, the columns still shown.
+   `--pdmux-graph-rest` is 120 + 8 + 36 (the ref count, "+39", that lives where chips fold) + 6 (a button's own right
+   padding) plus a column and its 8px gap for each of author (110), date (112) and sha (60) the tier still shows. It is
+   restated where those columns are hidden, so it moves with them: change a column's width and the
+   number beside it in the same rule. Never less than two lanes (30px), or there is no graph. */
 .pdmux-graph-rows {
 	position: relative;
 	display: flex;
 	flex-direction: column;
+	--pdmux-graph-rest: 476px;
+	--pdmux-graph-cap: max(30px, min(var(--pdmux-graph-w, 60px), 35cqw, calc(100cqw - var(--pdmux-graph-rest))));
+}
+
+/* The clip. The drawing keeps its own size inside (an SVG with a viewBox would otherwise scale
+   itself to the narrower box), and what lies beyond the cap is cut, not drawn over the subject. */
+.pdmux-graph-lanes {
+	position: absolute;
+	left: 0;
+	top: 0;
+	bottom: 0;
+	width: var(--pdmux-graph-cap);
+	overflow: hidden;
+	pointer-events: none;
+}
+
+/* A cut clip, edge included, stops 6px short of the row's padding (8px less its content width, the edge being 2px outside it), so the dotted edge leaves a gap before the
+   subject's first letter. The row's own padding stays the cap: one number. */
+.pdmux-graph-lanes[data-cut='true'] {
+	width: calc(var(--pdmux-graph-cap) - 8px);
+	border-right: 2px dotted var(--pdmux-muted);
+}
+
+/* "+N lanes" at the cut: the drawing stops at an edge a person can see, and the pill says how
+   many lanes are behind it (`pdmux.graph.lanesCut` in the tooltip). */
+.pdmux-graph-cut {
+	position: absolute;
+	top: 2px;
+	right: 2px;
+	padding: 0 4px;
+	border-radius: 999px;
+	background: var(--pdmux-card);
+	border: 1px solid var(--pdmux-line);
+	color: var(--pdmux-muted);
+	font-size: var(--pdmux-text-2xs);
+	line-height: 1.4;
+	white-space: nowrap;
+	pointer-events: auto;
 }
 
 .pdmux-graph-svg {
@@ -3287,7 +3341,7 @@ button.pdmux-card-pane:focus-visible {
 	   commit. Reported on a phone: a narrowed date column wrapped its own text and covered
 	   the row below. Clipping here is the guarantee; the shorter formats are the courtesy. */
 	overflow: hidden;
-	padding-left: var(--pdmux-graph-w, 60px);
+	padding-left: var(--pdmux-graph-cap);
 	border: 0;
 	background: none;
 	color: inherit;
@@ -3380,8 +3434,39 @@ button.pdmux-card-pane:focus-visible {
 	overflow: hidden;
 }
 
+/* A chip the row has no room for is folded into `.pdmux-graph-more` instead of being drawn
+   half (`fitPaneTags`, the same rule as a terminal pane's head). It stays in the DOM, hidden,
+   because its width is measured once and kept: a folded chip is not there to be measured again. */
+.pdmux-graph-chip[data-folded='true'] {
+	display: none;
+}
+
+/* A commit's only ref is never folded into a bare count: its box keeps the width the count would
+   have had (the 36px `--pdmux-graph-rest` counts for it), and the chip shortens itself inside. */
+.pdmux-graph-chips[data-lone='true'] {
+	min-width: 44px;
+}
+
+/* ...and the chip is drawn whole inside that box or shortened by an ellipsis of its own: the checked-out chip does not
+   shrink elsewhere, so alone it would run past the box and the box's clip would cut it (and its ellipsis) off. */
+.pdmux-graph-chips[data-lone='true'] > .pdmux-graph-chip {
+	flex-shrink: 1;
+}
+
+.pdmux-graph-more {
+	flex: none;
+	padding: 0 5px;
+	border-radius: 999px;
+	border: 1px solid var(--pdmux-line);
+	font-size: var(--pdmux-text-2xs);
+	color: var(--pdmux-muted);
+	white-space: nowrap;
+}
+
 .pdmux-graph-chip {
 	min-width: 0;
+	/* Up to 120px, then an ellipsis inside the chip: the same ceiling as a pane head's chips. */
+	max-width: 120px;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -3395,7 +3480,7 @@ button.pdmux-card-pane:focus-visible {
    still ends in an ellipsis once it alone is wider than the chips' column. */
 .pdmux-graph-chip[data-kind='head'] {
 	flex-shrink: 0;
-	max-width: 100%;
+	max-width: min(100%, 120px);
 	background: var(--pdmux-success);
 	border-color: var(--pdmux-success);
 	color: var(--pdmux-bg);
@@ -3424,11 +3509,19 @@ button.pdmux-card-pane:focus-visible {
 		.pdmux-graph-author {
 			display: none;
 		}
+
+		.pdmux-graph-rows {
+			--pdmux-graph-rest: 358px;
+		}
 	}
 
 	@container pdmux-graph-list (max-width: 399px) {
 		.pdmux-graph-date {
 			display: none;
+		}
+
+		.pdmux-graph-rows {
+			--pdmux-graph-rest: 238px;
 		}
 	}
 
@@ -3436,7 +3529,35 @@ button.pdmux-card-pane:focus-visible {
 		.pdmux-graph-sha {
 			display: none;
 		}
+
+		.pdmux-graph-rows {
+			--pdmux-graph-rest: 170px;
+		}
 	}
+}
+
+/* The optional columns a wide list shows, as `GitGraph.svelte` decides (`columnTier`): it keeps a column
+   from returning at a width where it would take lanes away. Same drops and rests as the container
+   queries above, but chosen by the lanes too. 3 (all) is the stylesheet's own answer. */
+.pdmux-graph-rows[data-cols='2'] .pdmux-graph-author,
+.pdmux-graph-rows[data-cols='1'] .pdmux-graph-author,
+.pdmux-graph-rows[data-cols='0'] .pdmux-graph-author,
+.pdmux-graph-rows[data-cols='1'] .pdmux-graph-date,
+.pdmux-graph-rows[data-cols='0'] .pdmux-graph-date,
+.pdmux-graph-rows[data-cols='0'] .pdmux-graph-sha {
+	display: none;
+}
+
+.pdmux-graph-rows[data-cols='2'] {
+	--pdmux-graph-rest: 358px;
+}
+
+.pdmux-graph-rows[data-cols='1'] {
+	--pdmux-graph-rest: 238px;
+}
+
+.pdmux-graph-rows[data-cols='0'] {
+	--pdmux-graph-rest: 170px;
 }
 
 .pdmux-edge {
@@ -3839,6 +3960,11 @@ button.pdmux-card-pane:focus-visible {
 	   a person actually reads on a phone. */
 	.pdmux-graph-date {
 		width: 44px;
+	}
+
+	/* The lane budget's rest on a phone: no author, a 44px date, the 60px sha (see `.pdmux-graph-rows`). */
+	.pdmux-graph-rows {
+		--pdmux-graph-rest: 290px;
 	}
 
 	/* A resized detail may take more of a phone's dock than of a desktop's: there is no

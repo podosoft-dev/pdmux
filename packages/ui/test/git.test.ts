@@ -84,6 +84,34 @@ describe('[TC-PDUI-235] a narrow dock gives way to the subject, not the other wa
 	});
 });
 
+describe('[TC-PDUI-299] the lane budget is derived from the column widths, once', () => {
+	const css = readFileSync(join(import.meta.dirname, '../src/styles.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+	const widthOf = (name: string, from = 0): number => Number(new RegExp(`\\.pdmux-graph-${name}\\s*\\{[^}]*?width: (\\d+)px`).exec(css.slice(from))?.[1]);
+	const rests = [...css.matchAll(/--pdmux-graph-rest: (\d+)px/g)].map((match) => Number(match[1]));
+
+	it('reads every row\'s padding and the lane clip from the one capped width', () => {
+		expect(css).toMatch(/\.pdmux-graph-row\s*\{[^}]*padding-left: var\(--pdmux-graph-cap\)/);
+		expect(css).toMatch(/\.pdmux-graph-lanes\s*\{[^}]*width: var\(--pdmux-graph-cap\)/);
+		// The cap is the smallest of what the lanes want, a share of the list and the list minus the rest.
+		expect(css).toMatch(/--pdmux-graph-cap: max\(30px, min\(var\(--pdmux-graph-w, 60px\), 35cqw, calc\(100cqw - var\(--pdmux-graph-rest\)\)\)\)/);
+	});
+
+	it('states, for each tier, a rest that adds up to the columns the tier still shows', () => {
+		// 120 subject floor + 8 + 36 count + 6 button padding, then a column and its 8px gap each.
+		const base = 120 + 8 + 36 + 6;
+		const [author, date, sha] = [widthOf('author'), widthOf('date'), widthOf('sha')];
+		expect([author, date, sha]).toEqual([110, 112, 60]);
+		const phoneDate = widthOf('date', css.lastIndexOf('.pdmux-graph-author'));
+		const tiers = [base + 3 * 8 + author + date + sha, base + 2 * 8 + date + sha, base + 8 + sha, base];
+		// Source order: all columns, no author, no date, no sha (the desktop tiers by the list's width), the same three
+		// again by `data-cols` (what `GitGraph.svelte` chooses so a returning column never takes lanes away), then the phone.
+		expect(rests).toEqual([...tiers, ...tiers.slice(1), base + 2 * 8 + phoneDate + sha]);
+		// The component restates the four rests in `TIER_REST`; a column's width changed in one place must fail here.
+		const source = readFileSync(join(import.meta.dirname, '../src/components/GitGraph.svelte'), 'utf8');
+		expect(source).toContain(`TIER_REST = [${[...tiers].reverse().join(', ')}] as const`);
+	});
+});
+
 describe('[TC-PDUI-020] the graph draws one clickable row per commit', () => {
 	it('renders lanes, chips and reports the selected sha', () => {
 		const onSelect = vi.fn();

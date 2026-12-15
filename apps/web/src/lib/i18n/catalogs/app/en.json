@@ -335,7 +335,8 @@
     },
     "graph": {
       "empty": "No commits",
-      "uncommitted": "Uncommitted changes"
+      "uncommitted": "Uncommitted changes",
+      "lanesCut": "{count} more lanes are hidden. Widen the list to see them."
     },
     "grid": {
       "label": "terminals"

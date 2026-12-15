@@ -442,48 +442,82 @@ test.describe.serial("pdmux dashboard", () => {
     await closed;
   });
 
-  test("[TC-PDUI-235] the default dock with its refs panel open still shows every subject", async ({ page, request }, testInfo) => {
-    const target = await repoTarget(request);
-    test.skip(!target, "no repository has been collected yet — run an agent with gitRoots configured");
-    if (!target) return;
+  test("[TC-PDUI-235] the default dock with its refs panel open keeps every row whole, in a repository with many branches and lanes", async ({ page, request }, testInfo) => {
+    // A repository drawn from a fixture, not from whatever the host has collected: the claim is about a busy one (39 local
+    // branches, ten of them open at once, long subjects) and the host's own history can be anything, or nothing.
+    const hosts = (await (await request.get("/api/hosts")).json()) as { id: string }[];
+    const hostId = hosts[0]?.id;
+    expect(hostId, "the account has a host to hang the repository on").toBeTruthy();
+    const repoId = "22222222-2222-4222-8222-222222222222";
+    const lanes = 10;
+    const sha = (n: number): string => String(n).padStart(4, "0").padEnd(40, "a");
+    const words = "a subject that goes on and on the way a pasted stack trace or a squashed pull request title can ".repeat(3).slice(0, 200);
+    const branchNames = Array.from({ length: 39 }, (_, n) => `feature/a-long-branch-name-number-${n + 1}`);
+    const commits = Array.from({ length: 16 }, (_, n) => ({
+      sha: sha(n), parents: [sha(n < lanes ? lanes : n + 1)], refs: n === 0 ? ["HEAD -> main", ...branchNames] : [],
+      author: "Tester", date: "2026-09-07T00:00:00.000Z", subject: `${n}: ${words}`, hasDetail: true,
+    }));
+    const repo = {
+      id: repoId, hostId: hostId!, path: "/work/busy", name: "busy", headBranch: "main", headSha: sha(0), detached: false, ahead: 0, behind: 0,
+      dirtyCount: 0, dirtySubmodules: 0, truncated: false, limit: 300, pendingDetails: 0, hasWorkingDiff: false,
+      lastSnapshotAt: "2026-09-07T00:00:00.000Z", error: null, remoteRefs: null, remoteCheckedAt: null, remoteError: null,
+    };
+    const refs = [
+      { id: "ref-main", repoId, name: "main", kind: "local", sha: sha(0), upstream: null, ahead: 0, behind: 0, gone: false },
+      ...branchNames.map((name, n) => ({ id: `ref-${n}`, repoId, name, kind: "local", sha: sha(n % lanes), upstream: null, ahead: 0, behind: 0, gone: false })),
+    ];
+    // The real API answers these two shapes; a stub that answered anything else would make the screen pass for the wrong reason.
+    await page.route("**/api/hosts/*/repos", (route) => route.fulfill({ json: [repo] }));
+    await page.route("**/api/hosts/*/repos/*", (route) => route.fulfill({ json: { repo, refs, commits } }));
 
-    // The default dock (420px) with the refs panel open, which is how it opens. The list
-    // is about 270px there, and the author, the date and the sha filled all of it: every
-    // subject was 0px wide, chips or not.
-    await resetDock(request);
-    await ready(page, "/terminals");
-    const shell = page.locator("[data-testid='dashboard-shell']");
-    await expect(async () => {
-      if ((await shell.getAttribute("data-dock")) !== "open") {
-        await page.locator("[data-testid='toggle-dock']").click();
+    try {
+      await putLayout(request, { dockWidth: 420, dockDetailHeight: null, dockTarget: { hostId, repo: repoId } });
+      await ready(page, "/terminals");
+      const shell = page.locator("[data-testid='dashboard-shell']");
+      await expect(async () => {
+        if ((await shell.getAttribute("data-dock")) !== "open") {
+          await page.locator("[data-testid='toggle-dock']").click();
+        }
+        await expect(shell).toHaveAttribute("data-dock", "open", { timeout: 1000 });
+      }).toPass({ timeout: 15_000 });
+      await expect(page.locator("[data-pdmux-refs]")).toBeVisible();
+      await expect(page.locator(".pdmux-graph-row:not(.pdmux-wip)").first()).toBeVisible();
+
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".pdmux-graph-row:not(.pdmux-wip)")].slice(0, 12).map((row) => ({
+          subject: Math.round(row.querySelector(".pdmux-graph-subject")!.getBoundingClientRect().width),
+          spills: row.scrollWidth > row.clientWidth + 1,
+          title: row.getAttribute("title") ?? "",
+        })),
+      );
+      const listBox = await page.locator(".pdmux-graph-list").evaluate((node) => ({ width: Math.round(node.getBoundingClientRect().width), sideways: node.scrollWidth > node.clientWidth + 1 }));
+      await testInfo.attach("dock-rows", { body: JSON.stringify({ listBox, rows }, null, 2), contentType: "application/json" });
+      await page.screenshot({ path: testInfo.outputPath("dock-default-refs.png") });
+      expect(listBox.width, "the refs panel shares the default dock").toBeLessThan(320);
+      expect(listBox.sideways, "the list does not scroll sideways").toBe(false);
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.subject, "the subject is what a person reads").toBeGreaterThanOrEqual(120);
+        expect(row.spills, "nothing runs past the row").toBe(false);
+        // What gave way is a hover away (and in the detail).
+        expect(row.title).toMatch(/ · [0-9a-f]{7}$/);
       }
-      await expect(shell).toHaveAttribute("data-dock", "open", { timeout: 1000 });
-    }).toPass({ timeout: 15_000 });
-    await expect(page.locator("[data-pdmux-refs]")).toBeVisible();
-    await expect(page.locator(".pdmux-graph-row:not(.pdmux-wip)").first()).toBeVisible();
+      // Cut lanes say so, and the refs that did not fit are a count.
+      await expect(page.locator(".pdmux-graph-cut").first()).toBeVisible();
+      await expect(page.locator(".pdmux-graph-more").first()).toBeVisible();
 
-    const rows = await page.evaluate(() =>
-      [...document.querySelectorAll<HTMLElement>(".pdmux-graph-row:not(.pdmux-wip)")].slice(0, 12).map((row) => ({
-        subject: Math.round(row.querySelector(".pdmux-graph-subject")!.getBoundingClientRect().width),
-        spills: row.scrollWidth > row.clientWidth + 1,
-        title: row.getAttribute("title") ?? "",
-      })),
-    );
-    const list = await page.locator(".pdmux-graph-list").evaluate((node) => Math.round(node.getBoundingClientRect().width));
-    await testInfo.attach("dock-rows", { body: JSON.stringify({ list, rows }, null, 2), contentType: "application/json" });
-    await page.screenshot({ path: testInfo.outputPath("dock-default-refs.png") });
-    expect(list, "the refs panel shares the default dock").toBeLessThan(320);
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(row.subject, "the subject is what a person reads").toBeGreaterThanOrEqual(120);
-      expect(row.spills, "nothing runs past the row").toBe(false);
-      // What gave way is a hover away (and in the detail).
-      expect(row.title).toMatch(/ · [0-9a-f]{7}$/);
+      const closed = layoutSaved(page, (saved) => saved.dockOpen === false);
+      await page.locator("[data-testid='toggle-dock']").click();
+      await closed;
+    } finally {
+      // The fixture's repository is not the account's: hand the dock back on the account's own first repository, which is
+      // what this test used to leave saved and what the tests after it open the dock on. (The dock also saves a target of
+      // its own when it picks a repository, so the fixture's is what stays behind unless it is replaced.)
+      // Leave the page first: the dock saves its own target while it is mounted and would write the fixture's back over this.
+      await page.goto("about:blank");
+      const own = await repoTarget(request);
+      await putLayout(request, { dockOpen: false, dockTarget: own ? { hostId: own.hostId, repo: own.repoId } : undefined });
     }
-
-    const closed = layoutSaved(page, (saved) => saved.dockOpen === false);
-    await page.locator("[data-testid='toggle-dock']").click();
-    await closed;
   });
 
   test("[TC-PDUI-144] clicking the open commit row closes its detail", async ({ page, request }) => {

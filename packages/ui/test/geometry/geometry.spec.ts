@@ -1167,18 +1167,18 @@ test.describe('pdmux ui geometry', () => {
 				// The bar `[TC-PDUI-157]` sets for the same phone, on the row that failed it.
 				expect(geometry.subject?.width ?? 0, 'the subject is what a person reads').toBeGreaterThan(120);
 				expect(geometry.chip.length).toBe(refs.length);
-				if (refs.includes(longBranch)) {
-					const long = geometry.chip.find((chip) => chip.title === longBranch);
-					expect(long, 'the long branch keeps its whole name in the tooltip').toBeTruthy();
-					expect(long?.cut, 'the long branch is shortened, not given the subject').toBe(true);
-					expect(long?.ellipsis).toBe('ellipsis');
-				}
-				// The checked-out branch keeps its name; the other chips give way first.
-				if (refs[0] === 'HEAD -> main') expect(geometry.chip[0]).toMatchObject({ text: 'main', cut: false });
-				for (const chip of geometry.chip) {
-					expect(chip.title, 'every chip names its ref in full').toBe(chip.text);
-					expect(chip.width, `${chip.text} is still a chip`).toBeGreaterThan(0);
-				}
+				// A chip is whole, shortened by its own ellipsis, or folded into the count: never half-drawn
+				// (`[TC-PDUI-298]`), and the count says how many are folded.
+				const drawn = geometry.chip.filter((chip) => chip.width > 0);
+				const hasHead = refs[0] === 'HEAD -> main';
+				expect(drawn.length, 'at least the first chip is drawn').toBeGreaterThan(0);
+				if (hasHead) expect(geometry.chip[0]).toMatchObject({ text: 'main', cut: false });
+				const long = geometry.chip.find((chip) => chip.title === longBranch);
+				if (long && long.width > 0) expect(long.cut, 'the long branch is shortened, not given the subject').toBe(true);
+				expect(await page.evaluate(() => document.querySelector('.pdmux-graph-more')?.textContent ?? null)).toBe(
+					drawn.length < refs.length ? `+${refs.length - drawn.length}` : null,
+				);
+				for (const chip of geometry.chip) expect(chip.title, 'every chip names its ref in full').toBe(chip.text);
 				// The chips stay in their own column: nothing runs under the date, and the row
 				// does not overflow — it clips, but clipping is the last line of defence.
 				expect(geometry.chips?.right ?? 0).toBeLessThanOrEqual((geometry.date?.left ?? 0) + 1);
@@ -1261,6 +1261,295 @@ test.describe('pdmux ui geometry', () => {
 		console.log(`TC-PDUI-235 420px refs closed ${JSON.stringify(plain.rows[1])} list=${plain.list}`);
 		expect(plain.rows[1]).toMatchObject({ author: 0, date: 112, sha: 60 });
 		for (const row of plain.rows) expect(row.subject).toBeGreaterThanOrEqual(120);
+	});
+
+	/**
+	 * REPORTED ON A REPOSITORY WITH 39 LOCAL BRANCHES, NOT BY A PERSON READING THE GRAPH: `[TC-PDUI-235]`
+	 * failed in e2e on a checkout whose graph drew about six lane columns in a dock list ~270px wide, and
+	 * the subject was cut at the list's edge. Measured here first, before any change, with made-up data
+	 * (`?lanes=`, `?refCount=`, `?subject=long`) and the real stylesheet:
+	 *
+	 *   - 6 lanes: the lane padding (100px) + the subject's floor (120px) + the chips fit a 259px list only
+	 *     by luck; at a 410px list with the date and the sha the row's scrollWidth was 422 > 410 (12px over).
+	 *   - 10 lanes (156px): at a 259px list the row's scrollWidth was 290 (31px over), the subject 120px wide
+	 *     and ended 17px past the list's edge.
+	 *   - 20 lanes (296px): row 430 in a 302px box (list scrollWidth 302 > its client 259, so the list
+	 *     scrolled sideways), subject 114px past the edge; at 410 the row was 618px in a 410px box.
+	 *   - the chips box was 0px wide whenever the lanes had taken the room: 39 refs on the latest commit were
+	 *     simply gone, with nothing to say they existed.
+	 */
+	const laneCases = [
+		{ name: 'the default dock with its refs column open (a ~270px list)', url: (lanes: number, refs: number) => `/?screen=dock&width=420&lanes=${lanes}&refCount=${refs}&subject=long` },
+		{ name: 'the default dock with its refs column closed (a ~410px list)', url: (lanes: number, refs: number) => `/?screen=dock&width=420&refsPanel=0&lanes=${lanes}&refCount=${refs}&subject=long` },
+		{ name: 'a wide dock', url: (lanes: number, refs: number) => `/?screen=dock&width=900&lanes=${lanes}&refCount=${refs}&subject=long` },
+	];
+	const laneFacts = (page: import('@playwright/test').Page) =>
+		page.evaluate(() => {
+			const list = document.querySelector('.pdmux-graph-list') as HTMLElement;
+			const lanesBox = document.querySelector('.pdmux-graph-lanes') as HTMLElement;
+			const svg = document.querySelector('.pdmux-graph-svg') as SVGElement;
+			const cut = document.querySelector('.pdmux-graph-cut') as HTMLElement | null;
+			const shown = (node: Element | null) => (node && getComputedStyle(node).display !== 'none' ? node.getBoundingClientRect().width : 0);
+			const rows = [...document.querySelectorAll<HTMLElement>('.pdmux-graph-row')].slice(0, 12).map((row) => {
+				const box = row.querySelector<HTMLElement>('.pdmux-graph-chips');
+				const chips = box ? [...box.querySelectorAll<HTMLElement>('.pdmux-graph-chip')].filter((chip) => getComputedStyle(chip).display !== 'none') : [];
+				const more = box?.querySelector<HTMLElement>('.pdmux-graph-more') ?? null;
+				const subject = row.querySelector('.pdmux-graph-subject') as HTMLElement;
+				return {
+					sha: row.getAttribute('data-pdmux-sha'),
+					subject: subject.getBoundingClientRect().width,
+					subjectRight: subject.getBoundingClientRect().right,
+					rowRight: row.getBoundingClientRect().right,
+					spill: row.scrollWidth - row.clientWidth,
+					pad: Number.parseFloat(getComputedStyle(row).paddingLeft),
+					chipCount: box ? box.querySelectorAll('.pdmux-graph-chip').length : 0,
+					wholeChips: chips.length,
+					cutChips: chips.filter((chip) => chip.scrollWidth > chip.clientWidth + 1).length,
+					more: more ? more.textContent : null,
+					moreRight: more ? more.getBoundingClientRect().right : null,
+					boxRight: box ? box.getBoundingClientRect().right : null,
+					moreInside: more && box ? more.getBoundingClientRect().right <= box.getBoundingClientRect().right + 1 && more.getBoundingClientRect().width > 0 : null,
+					date: shown(row.querySelector('.pdmux-graph-date')),
+					sha7: shown(row.querySelector('.pdmux-graph-sha')),
+				};
+			});
+			// The lanes that really lie beyond the clip, counted from where each one is drawn (its column plus
+			// its dot's reach), not from the formula the component uses: the "+N" is a claim about this picture.
+			const total = Math.round((Number(svg.getAttribute('width')) - 16) / 14);
+			const hidden = Array.from({ length: total }, (_, lane) => 8 + 14 * lane + 3.5).filter((right) => right > lanesBox.clientWidth + 0.01).length;
+			const firstRow = document.querySelector('.pdmux-graph-row') as HTMLElement;
+			const subjectBox = firstRow.querySelector('.pdmux-graph-subject') as HTMLElement;
+			const lanesRect = lanesBox.getBoundingClientRect();
+			return {
+				hidden,
+				total,
+				gapToSubject: subjectBox.getBoundingClientRect().left - lanesRect.right,
+				list: list.clientWidth,
+				listSpills: list.scrollWidth - list.clientWidth,
+				lanesBox: lanesBox.clientWidth,
+				svg: Number(svg.getAttribute('width')),
+				cut: cut ? { text: cut.textContent, label: cut.getAttribute('aria-label'), title: cut.getAttribute('title') } : null,
+				cutAttr: lanesBox.getAttribute('data-cut'),
+				rows,
+			};
+		});
+
+	/** The marker says exactly how many lanes are cut off, and is absent when none are (`[TC-PDUI-338]`). */
+	const expectLaneMarker = (facts: Awaited<ReturnType<typeof laneFacts>>): void => {
+		if (facts.hidden === 0) {
+			expect(facts.cut, 'whole lanes carry no marker').toBeNull();
+			expect(facts.cutAttr).toBe('false');
+			return;
+		}
+		expect(facts.cutAttr, 'a clipped drawing says so').toBe('true');
+		expect(facts.cut?.text, `${facts.hidden} of ${facts.total} lanes are hidden`).toBe(`+${facts.hidden}`);
+		expect(facts.cut?.label).toContain(String(facts.hidden));
+	};
+
+	for (const place of laneCases) {
+		for (const lanes of [6, 10, 20]) {
+			test(`[TC-PDUI-298] ${place.name}: ${lanes} lanes and 39 refs never spill the row`, async ({ page }, testInfo) => {
+				await page.goto(place.url(lanes, 39));
+				await page.waitForSelector('.pdmux-graph-row');
+				// The fold is measured after the first paint; wait for it to settle on the tip row.
+				await page.waitForFunction(() => document.querySelector('.pdmux-graph-more') !== null || document.querySelectorAll('.pdmux-graph-chip').length === 0, null, { timeout: 5000 }).catch(() => undefined);
+				const facts = await laneFacts(page);
+				console.log(`TC-PDUI-298 ${place.name} lanes=${lanes} ${JSON.stringify({ ...facts, rows: facts.rows.slice(0, 2) })}`);
+				await page.screenshot({ path: testInfo.outputPath(`lanes-${lanes}.png`), animations: 'disabled' });
+				expect(facts.listSpills, 'the list does not scroll sideways').toBeLessThanOrEqual(0);
+				for (const row of facts.rows) {
+					expect(row.spill, 'nothing runs past the row').toBeLessThanOrEqual(0);
+					expect(row.subject, 'the subject keeps its floor').toBeGreaterThanOrEqual(120);
+					expect(row.subjectRight, 'the subject ends inside the row').toBeLessThanOrEqual(row.rowRight + 0.5);
+					expect(row.pad, 'the lanes never take more than 35% of the list').toBeLessThanOrEqual(facts.list * 0.35 + 1);
+				}
+				// The lanes' clip is the row's padding (one budget), less the 6px gap and 2px edge of a cut.
+				expect(facts.rows[0]?.pad ?? 0, 'the clip never reaches past the row padding').toBeGreaterThanOrEqual(facts.lanesBox - 1);
+				expectLaneMarker(facts);
+				// 39 refs on the latest commit: whole chips and one count that adds up, never a chip cut in half.
+				const tip = facts.rows[0]!;
+				expect(tip.chipCount).toBe(39);
+				expect(tip.cutChips, 'a chip is whole or folded').toBe(0);
+				if (tip.wholeChips < 39) {
+					expect(tip.more, 'the folded refs are counted').toBe(`+${39 - tip.wholeChips}`);
+					expect(tip.moreInside, 'the count is drawn, not clipped').toBe(true);
+				}
+			});
+		}
+	}
+
+	const settle = async (page: import('@playwright/test').Page): Promise<void> => {
+		await page.waitForSelector('.pdmux-graph-row');
+		// The measure runs a frame after the first paint; two frames are enough for it and for what it folds.
+		await page.evaluate(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+		await page.waitForTimeout(150);
+	};
+
+	/**
+	 * THE "+N" WAS A GUESS. It counted the 22px of margin beside the last lane as lanes: with 6 lanes all drawn
+	 * in a 259px list it still read "+1", and 14 hidden lanes read "+15", 2 read "+4", 36 read "+38". A number
+	 * on the screen is a claim, so it is compared with the lanes counted from where each one is drawn.
+	 */
+	for (const [lanes, dock, hidden] of [
+		[6, 420, 0],
+		[16, 420, 10],
+		[8, 900, 0],
+		[40, 900, 26],
+	] as const) {
+		test(`[TC-PDUI-338] ${lanes} lanes in a ${dock}px dock: the marker counts exactly the hidden lanes`, async ({ page }) => {
+			await page.goto(`/?screen=dock&width=${dock}&lanes=${lanes}&refCount=3&subject=long`);
+			await settle(page);
+			const facts = await laneFacts(page);
+			console.log(`TC-PDUI-338 lanes=${lanes} dock=${dock} ${JSON.stringify({ list: facts.list, box: facts.lanesBox, hidden: facts.hidden, cut: facts.cut?.text })}`);
+			expectLaneMarker(facts);
+			// Not only equal to itself: a case the budget leaves whole carries no marker, one it cuts says how many.
+			expect(facts.hidden > 0).toBe(hidden > 0);
+		});
+	}
+
+	/**
+	 * A WIDER LIST NEVER DRAWS FEWER LANES. The budget shrank when the date column came back at 400px (100px of
+	 * lanes at 390, 54px at 410), which made the tooltip's own advice, "widen the list", false.
+	 */
+	for (const lanes of [6, 10, 20]) {
+		test(`[TC-PDUI-339] ${lanes} lanes: a wider list never shows fewer of them`, async ({ page }) => {
+			test.setTimeout(120_000);
+			let before = -1;
+			let beforeWidth = 0;
+			for (let dock = 340; dock <= 1000; dock += 30) {
+				await page.goto(`/?screen=dock&width=${dock}&refsPanel=0&lanes=${lanes}&refCount=3&subject=long`);
+				await settle(page);
+				const facts = await laneFacts(page);
+				const shown = facts.total - facts.hidden;
+				expect(shown, `${shown} lanes at a ${facts.list}px list, after ${before} at ${beforeWidth}px`).toBeGreaterThanOrEqual(before);
+				expect(facts.rows.every((row) => row.subject >= 120 && row.spill <= 0), `the subject keeps its floor at ${facts.list}px`).toBe(true);
+				expectLaneMarker(facts);
+				before = shown;
+				beforeWidth = facts.list;
+			}
+		});
+	}
+
+	/** THE CHECKED-OUT BRANCH IS THE ONE CHIP A PERSON LOOKS FOR: alone on a commit, it is never folded into a bare "+1". */
+	for (const [lanes, dock] of [
+		[6, 420],
+		[20, 420],
+		[10, 360],
+	] as const) {
+		test(`[TC-PDUI-340] ${lanes} lanes in a ${dock}px dock: a lone checked-out branch keeps its chip`, async ({ page }) => {
+			await page.goto(`/?screen=dock&width=${dock}&lanes=${lanes}&refs=${encodeURIComponent('HEAD -> main')}&subject=long`);
+			await settle(page);
+			const tip = await page.evaluate(() => {
+				const row = document.querySelector('.pdmux-graph-row') as HTMLElement;
+				const chip = row.querySelector('.pdmux-graph-chip') as HTMLElement;
+				return { more: row.querySelector('.pdmux-graph-more')?.textContent ?? null, width: chip.getBoundingClientRect().width, text: chip.textContent, shown: getComputedStyle(chip).display !== 'none' };
+			});
+			console.log(`TC-PDUI-340 lanes=${lanes} dock=${dock} ${JSON.stringify(tip)}`);
+			expect(tip.more, 'no count stands where the branch should').toBeNull();
+			expect(tip.shown && tip.width > 20, 'the chip is drawn').toBe(true);
+		});
+	}
+
+	/**
+	 * A LONE CHIP IS DRAWN INSIDE ITS OWN BOX. The box kept 36px and the checked-out chip does not shrink, so "main"
+	 * (39.5px) lost its right 3.5px to the box's clip and a long name lost 12px of its own ellipsis.
+	 */
+	for (const [name, ref, whole] of [
+		['a short name', 'HEAD -> main', true],
+		['a long name', 'HEAD -> feature/a-long-branch-name-that-needs-its-ellipsis-to-fit', false],
+	] as const) {
+		for (const [lanes, dock] of [
+			[6, 420],
+			[20, 420],
+		] as const) {
+			test(`[TC-PDUI-342] ${name} (${lanes} lanes, ${dock}px dock): the lone chip lies inside its own box`, async ({ page }) => {
+				await page.goto(`/?screen=dock&width=${dock}&lanes=${lanes}&refs=${encodeURIComponent(ref)}&subject=long`);
+				await settle(page);
+				const facts = await page.evaluate(() => {
+					const row = document.querySelector('.pdmux-graph-row') as HTMLElement;
+					const box = row.querySelector('.pdmux-graph-chips') as HTMLElement;
+					const chip = row.querySelector('.pdmux-graph-chip') as HTMLElement;
+					const text = document.createRange();
+					text.selectNodeContents(chip);
+					const own = chip.getBoundingClientRect();
+					const room = box.getBoundingClientRect();
+					return { chipLeft: own.left, chipRight: own.right, boxLeft: room.left, boxRight: room.right, textRight: text.getBoundingClientRect().right, cut: chip.scrollWidth > chip.clientWidth + 1, width: own.width, ellipsis: getComputedStyle(chip).textOverflow };
+				});
+				console.log(`TC-PDUI-342 ${name} lanes=${lanes} ${JSON.stringify(facts)}`);
+				expect(facts.chipRight, 'the chip ends inside its box').toBeLessThanOrEqual(facts.boxRight + 0.5);
+				expect(facts.chipLeft).toBeGreaterThanOrEqual(facts.boxLeft - 0.5);
+				if (whole) expect(facts.cut, 'a short name is drawn whole').toBe(false);
+				else expect(facts.cut && facts.ellipsis === 'ellipsis', 'a long name is cut inside by an ellipsis').toBe(true);
+			});
+		}
+	}
+
+	/**
+	 * THE "+N" PILL IS WHOLE OR NOT DRAWN. On a 320px phone the lane clip is 22px wide and the pill ran from -6 to 20px:
+	 * cut at the left edge and over the first lane's dot. Where it does not fit it is not drawn and the count is the
+	 * clip's accessible name.
+	 */
+	test.describe('on a 320px phone', () => {
+		test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 640 } });
+		test('[TC-PDUI-343] the lane count is a whole pill beside the first lane or the clip\'s accessible name', async ({ page }) => {
+			await page.goto('/?screen=graph&width=320&lanes=10&refCount=3&subject=long');
+			await settle(page);
+			const facts = await page.evaluate(() => {
+				const lanes = document.querySelector('.pdmux-graph-lanes') as HTMLElement;
+				const pill = lanes.querySelector<HTMLElement>('.pdmux-graph-cut');
+				const clip = lanes.getBoundingClientRect();
+				const at = pill?.getBoundingClientRect();
+				return { clip: lanes.clientWidth, cut: lanes.getAttribute('data-cut'), name: lanes.getAttribute('aria-label'), pill: at ? { left: at.left - clip.left, right: at.right - clip.left } : null };
+			});
+			console.log(`TC-PDUI-343 ${JSON.stringify(facts)}`);
+			expect(facts.cut).toBe('true');
+			if (facts.pill) {
+				expect(facts.pill.left, 'the pill is whole at the left edge and clear of the first lane (its dot ends at 11.5px)').toBeGreaterThanOrEqual(12);
+				expect(facts.pill.right, 'the pill is inside the clip').toBeLessThanOrEqual(facts.clip + 0.5);
+			} else {
+				expect(facts.name, 'the count is the clip\'s accessible name').toMatch(/\d/);
+			}
+		});
+	});
+
+	/**
+	 * THE CUT EDGE AND THE SUBJECT. The dotted edge touched the subject's first letter. A merge commit draws a
+	 * lane beside the first, so the row is measured with one too.
+	 */
+	for (const merge of [0, 1]) {
+		test(`[TC-PDUI-341] a cut lane edge leaves a gap before the subject${merge ? ' (a merge commit in the list)' : ''}`, async ({ page }) => {
+			await page.goto(`/?screen=dock&width=420&lanes=20&refCount=3&subject=long&merge=${merge}`);
+			await settle(page);
+			const facts = await laneFacts(page);
+			console.log(`TC-PDUI-341 merge=${merge} ${JSON.stringify({ gap: facts.gapToSubject, hidden: facts.hidden, svg: facts.svg })}`);
+			expect(facts.hidden).toBeGreaterThan(0);
+			expect(facts.gapToSubject, 'the dotted edge does not touch the subject').toBeGreaterThanOrEqual(5);
+			for (const row of facts.rows) expect(row.spill).toBeLessThanOrEqual(0);
+			expectLaneMarker(facts);
+		});
+	}
+
+	test.describe('on a phone', () => {
+		test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+		for (const lanes of [6, 10, 20]) {
+			test(`[TC-PDUI-298] at 390px: ${lanes} lanes and 39 refs never spill the row`, async ({ page }, testInfo) => {
+				await page.goto(`/?screen=graph&width=390&lanes=${lanes}&refCount=39&subject=long`);
+				await page.waitForSelector('.pdmux-graph-row');
+				await page.waitForFunction(() => document.querySelector('.pdmux-graph-more') !== null, null, { timeout: 5000 }).catch(() => undefined);
+				const facts = await laneFacts(page);
+				console.log(`TC-PDUI-298 390px lanes=${lanes} ${JSON.stringify({ ...facts, rows: facts.rows.slice(0, 2) })}`);
+				await page.screenshot({ path: testInfo.outputPath(`phone-lanes-${lanes}.png`), animations: 'disabled' });
+				expect(facts.listSpills).toBeLessThanOrEqual(0);
+				for (const row of facts.rows) {
+					expect(row.spill).toBeLessThanOrEqual(0);
+					expect(row.subject).toBeGreaterThanOrEqual(120);
+				}
+				expectLaneMarker(facts);
+				const tip = facts.rows[0]!;
+				expect(tip.cutChips).toBe(0);
+				if (tip.wholeChips < 39) expect(tip.more).toBe(`+${39 - tip.wholeChips}`);
+			});
+		}
 	});
 
 	for (const state of ['idle', 'empty', 'loading', 'unavailable']) {

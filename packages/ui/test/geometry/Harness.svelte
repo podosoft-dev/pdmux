@@ -592,7 +592,30 @@
 		.split(',')
 		.map((ref) => ref.trim())
 		.filter(Boolean);
-	const graphCommits = commits.map((commit, i) => (i === 0 ? { ...commit, refs: graphRefs } : commit));
+	/**
+	 * `?lanes=N` makes N branch tips that join at one base commit, so the graph draws N lane columns on every row;
+	 * `?refCount=N` puts N refs on the latest commit; `?subject=long` gives every subject 200 characters. A busy
+	 * repository has all three at once (39 local branches, `[TC-PDUI-235]`), and a harness with one lane and three
+	 * refs could never show what that does to a 270px list.
+	 */
+	const param = (name: string): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get(name));
+	const laneCount = Math.max(1, Number(param('lanes') ?? 1));
+	const manyRefs = Number(param('refCount') ?? 0);
+	/** `?merge=1` makes the second commit a merge: its second parent is an older commit, so a lane is drawn beside the first. */
+	const mergeAt = param('merge') === '1' ? laneCount + 1 : -1;
+	const longWords = 'a subject that goes on and on the way a pasted stack trace or a squashed pull request title can '.repeat(3).slice(0, 200);
+	const shaOf = (i: number): string => `${String(i).padStart(4, '0')}`.padEnd(40, 'a');
+	const graphBase = commits.map((commit, i) => {
+		const tip = laneCount > 1 && i < laneCount;
+		return {
+			...commit,
+			...(tip ? { parents: [shaOf(laneCount)] } : {}),
+			...(i === mergeAt ? { parents: [shaOf(i + 1), shaOf(i + 3)] } : {}),
+			subject: param('subject') === 'long' ? `${i}: ${longWords}` : commit.subject,
+		};
+	});
+	const refsOfTip = manyRefs > 0 ? ['HEAD -> main', ...Array.from({ length: manyRefs - 1 }, (_, n) => `feature/branch-number-${n + 1}`)] : graphRefs;
+	const graphCommits = graphBase.map((commit, i) => (i === 0 ? { ...commit, refs: refsOfTip } : commit));
 	const graphRefPanel = [
 		{ name: 'main', kind: 'local' as const, sha: graphCommits[0]?.sha },
 		{ name: 'origin/main', kind: 'remote' as const, sha: graphCommits[0]?.sha },
