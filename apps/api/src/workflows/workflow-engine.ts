@@ -3450,6 +3450,11 @@ export class WorkflowEngine {
         targetId: hostId,
         metadata: { runId: run.id, workflowId: run.workflowId, stepId: step.id, decision: entry.decision, subject: entry.subject, by: entry.by },
       }),
+      hooksAbsent: async (run, node, session) => {
+        const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+        const found = (view.sessions ?? []).find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+        return stepHookNote(node.type, found?.activity?.profile ?? null, view.hookState)?.state === "absent";
+      },
       resultFile: (run, node, step) => (node.type === TASK_TYPE && taskFormat(node.config) ? taskTemplateValues(taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt })).task.resultPath : null),
       hasBranch: (definition, node, branch) => branchLeaves(definition, node, branch),
     };

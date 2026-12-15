@@ -3168,6 +3168,7 @@
           "not-pressed": "The AI's answer could not be pressed in the terminal, so a person answers.",
           "auto-mode": "In auto mode the AI may not allow what the CLI still asks, so a person answers.",
           "dry-run": "This is a dry run, so the AI was not asked and a person answers.",
+          "unreported": "The CLI's hooks did not report the question on the screen in time, so a person answers.",
           "unseen": "After the last answer the step could not tell what the CLI asks now, so a person answers."
         },
         "promptSent": "Prompt sent",

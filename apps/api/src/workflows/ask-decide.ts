@@ -18,7 +18,7 @@ import { JUDGE_DEFAULT_COMMAND } from "./judge";
  */
 
 /** Why a question went to a person. */
-export type AskHeld = "no-hooks" | "multi" | "truncated" | "shape" | "judge" | "judge-failed" | "repeated" | "max" | "agent-too-old" | "moved" | "not-pressed" | "auto-mode" | "dry-run" | "rules" | "unseen";
+export type AskHeld = "no-hooks" | "unreported" | "multi" | "truncated" | "shape" | "judge" | "judge-failed" | "repeated" | "max" | "agent-too-old" | "moved" | "not-pressed" | "auto-mode" | "dry-run" | "rules" | "unseen";
 
 export type AskKind = "question" | "permission" | "plan" | "other";
 

@@ -46,6 +46,8 @@ interface DeskState {
   decisions: AskDecision[];
   costUsd: number;
   since: DeskSince | null;
+  /** When the turn first showed a question with no report from the CLI's hooks (ms); null while there is none (`unreported`). */
+  noAskSince?: number | null;
 }
 
 /** The desk's last press: when it went in, when it was done, and the occurrence it answered (`askId`). */
@@ -114,12 +116,22 @@ export interface DeskPort<Run, Step extends DeskStep, Session> {
   awaitDispatch(run: Run, step: Step, session: Session, action: "keys" | "send"): Promise<DeskResult>;
   allowed(run: Run, step: Step, hostId: string, entry: { decision: "allow-once" | "refuse"; subject: string; by: "ai" | "pdmux" }): void;
   hasBranch(definition: WorkflowDefinition, node: WorkflowNode, branch: string): boolean;
+  /** Whether the host reported the CLI's hooks absent for this session's program (`stepHookNote`). */
+  hooksAbsent?(run: Run, node: WorkflowNode, session: Session): Promise<boolean>;
   /** The file pdmux itself told the CLI to write this step's result to (`~/…`), or null. */
   resultFile?(run: Run, node: WorkflowNode, step: Step): string | null;
 }
 
 /** Tools whose ask names only a path: the judge never saw what they write, so an allow is never remembered. */
 const NO_MEMORY_TOOLS = /^(?:Write|Edit|MultiEdit|NotebookEdit)$/;
+
+/**
+ * How long a question the screen shows waits for its report from the CLI's hooks, once the hooks of
+ * this session have reported one in this step. Measured on Claude Code 2.1.347 (r4 recordings,
+ * 2026-12-15): from the dialog on the screen to its ask on the step, 0.07 to 9.17 s over 36 asks,
+ * most under 2.5 s; the agent's heartbeat is 5 s. Below the 20 s of `unseen`.
+ */
+export const ASK_REPORT_WAIT_MS = 10_000;
 
 /** A judge's answer may arrive this long after its own time limit (the exec's grace). */
 const JUDGE_GRACE_MS = 15_000;
@@ -236,10 +248,32 @@ class Desk<Run, Step extends DeskStep, Session> {
       if (this.desk.held?.id !== occurrence(ask)) {
         const { [ASK_UNSEEN_MARK]: unseen, ...output } = result.output ?? {};
         if (unseen === true) return this.hold(ask, "unseen", HELD_REASON.unseen, undefined, { ...result, output });
+        if (!ask) {
+          const reported = await this.unreported(result);
+          if (reported) return reported;
+        } else if ((this.desk.noAskSince ?? null) !== null && !(await this.save({ noAskSince: null }))) return this.conflict();
         return this.asked(ask, result);
       }
     }
     return this.finish(result);
+  }
+
+  /**
+   * A question on the screen with no report from the hooks yet. ⚠ `no-hooks` ONLY WHEN TRUE: when the
+   * host says the hooks are absent, or this session's hooks reported no question in this step. Else
+   * the screen was read before the hook's report arrived: the step waits for it (`ASK_REPORT_WAIT_MS`)
+   * and takes it up when it comes; after that the question is a person's, saying so (`unreported`).
+   * Null: hand it over as `no-hooks` (`asked`).
+   */
+  private async unreported(settled: DeskResult): Promise<DeskResult | null> {
+    const hooked = this.desk.since?.askId !== undefined || this.desk.decisions.some((entry) => entry.kind !== "other");
+    if (!hooked || (await this.port.hooksAbsent?.(this.context.run, this.context.node, this.context.session)) === true) return null;
+    const now = this.port.now();
+    const first = this.desk.noAskSince ?? now;
+    if (now - first >= ASK_REPORT_WAIT_MS) return this.hold(null, "unreported", HELD_REASON.unreported, undefined, settled);
+    if (this.desk.noAskSince == null && !(await this.save({ noAskSince: first }))) return this.conflict();
+    const hostId = this.context.session.hostId;
+    return { kind: "wait", wakeKind: "session", wakeKey: hostId, hostId, deadlineAt: this.context.deadline, wakeAt: new Date(first + ASK_REPORT_WAIT_MS) };
   }
 
   /** A result that ends the step: what was decided goes on its output; the desk's own state does not. */
@@ -257,7 +291,7 @@ class Desk<Run, Step extends DeskStep, Session> {
   /** A question this step will not answer: a person's, by the `waiting` branch where the step has it, else as an open question always was. */
   private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", reason, cost);
-    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null }))) return this.conflict();
+    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
     if (this.port.hasBranch(this.context.definition, this.context.node, "waiting")) {
       if (settled?.kind === "done") return this.finish(settled);
       return this.finish({ kind: "done", status: "succeeded", branch: "waiting", output: { ask } });
@@ -427,6 +461,7 @@ function askOf(value: unknown): MuxAsk | null {
 /** The reason a decision record gives when the question went to a person without a judge's words. */
 export const HELD_REASON: Record<AskHeld, string> = {
   "no-hooks": "The CLI's hooks are not installed on this host, so the question could not be read; a person answers it",
+  unreported: "The CLI's hooks did not report the question on the screen within 10 s, so a person answers it",
   multi: "A question that takes several answers at once goes to a person",
   truncated: "The question was too long to read whole, so a person answers it",
   shape: "This kind of question cannot be answered by the AI",

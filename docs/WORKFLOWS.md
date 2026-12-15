@@ -892,11 +892,14 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
   the credentials of an address become `***`), `answer` (what was pressed, in words),
-  `reason`, `by` (`ai`, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
+  `reason`, `by` (`ai`, `pdmux` for its own result file, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost; `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
-  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`; the run page says
-  each in a sentence). A refusal whose Escape
+  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`; the
+  run page says each in a sentence). `no-hooks` is given only when the host reports the CLI's hooks
+  absent or no hook of the session reported a question in this step; otherwise a question the screen
+  shows before its hook report waits up to 10 s for it, is taken up when it comes, and else goes to
+  a person as `unreported`. A refusal whose Escape
   went in but whose words could not follow is recorded as refused, with a note. A question that
   goes to a person by the `waiting` branch keeps its `ask` on the step's output masked the same
   way. The run page lists them under the step; the run's detail
