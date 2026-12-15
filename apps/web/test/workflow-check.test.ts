@@ -4,6 +4,7 @@ import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { checkLines, checkRulesOf, edgeConditionLabel, fieldMessages, isRuleListIssue, newCheckRule, nodeFields, nodeSummary, paletteGroup, ruleIssues, ruleWith, sinceChoices, strayRuleIssues } from "../src/lib/workflows/node-form";
 import { defaultConfig, nextCondition } from "../src/lib/workflows/graph";
+import { engineOutputKey } from "../src/lib/workflows/engine-output-keys";
 import { hiddenOutputKeys } from "../src/lib/workflows/run-model";
 import { NODE_ICONS } from "../src/lib/workflows/node-icons";
 
@@ -144,7 +145,8 @@ describe("session.check in the editor", () => {
     // The rule's pattern is the author's, and still not repeated as if the host had said it.
     expect(JSON.stringify(checkLines(config, output, en))).not.toContain("bun test");
     expect(checkLines(config, { verdicts: [{ id: "tests", passed: false, reason: "from-the-future" }] }, en)[0]?.text).toBe(en.check.sentences.unknown);
-    expect(hiddenOutputKeys("session.check")).toEqual(["verdicts", "passed", "check"]);
+    expect(hiddenOutputKeys("session.check")).toEqual(["verdicts", "passed"]);
+    expect(engineOutputKey("session.check", "check")).toBe(true);
   });
 
   it("[TC-PDFLOW-387] a run rule's answers, an older agent's stand-in, a dry run and the save problem have their words in both languages", () => {

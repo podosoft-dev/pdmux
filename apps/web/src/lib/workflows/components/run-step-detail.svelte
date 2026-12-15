@@ -22,6 +22,7 @@
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
+  import { engineOutputKey } from "../engine-output-keys";
   import { outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { hookNoteView } from "../hook-note";
@@ -36,6 +37,7 @@
     session,
     now,
     carried = null,
+    waitingSaidAbove = false,
   }: {
     step: WorkflowStepView | null;
     node: WorkflowNode | null;
@@ -43,6 +45,8 @@
     now: number;
     /** For a step carried over from the run this one continues: where it came from, in a sentence. */
     carried?: string | null;
+    /** The page says above the steps what this step waits for (a held question's card): the step does not say it again. */
+    waitingSaidAbove?: boolean;
   } = $props();
 
   const i18n = getI18n();
@@ -60,11 +64,11 @@
   /** Said as a sentence above (`acceptedText`), not as a row. */
   const SAID: ReadonlySet<string> = new Set(ACCEPTED_KEYS);
 
-  /** Keys said another way: hidden for the node type, or said as sentences above (`claimLines`, `acceptedText`). */
+  /** Keys not listed: the engine's own (`engineOutputKey`), hidden for the node type, or said as sentences above (`claimLines`, `acceptedText`). */
   function omitted(nodeType: string): (key: string) => boolean {
     const hidden = hiddenOutputKeys(nodeType);
     const said = saidKeys(nodeType);
-    return (key) => hidden.includes(key) || said.has(key) || SAID.has(key);
+    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || SAID.has(key);
   }
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
@@ -129,7 +133,7 @@
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
-        {#if waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if waitingFor && !waitingSaidAbove}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}

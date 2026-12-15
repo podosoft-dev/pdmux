@@ -10,6 +10,7 @@ import { nodeIcon } from "../src/lib/workflows/node-icons";
 import { nodeFields, nodeSummary } from "../src/lib/workflows/node-form";
 import { recoverableStep } from "../src/lib/workflows/run-changes";
 import { continueOffer } from "../src/lib/workflows/run-continue";
+import { engineOutputKey } from "../src/lib/workflows/engine-output-keys";
 import { handoffOf, hiddenOutputKeys, statusKind, stepShownStatus } from "../src/lib/workflows/run-model";
 import { statusIcon } from "../src/lib/workflows/status-icons";
 import type { WorkflowRunStatus, WorkflowStepView } from "../src/lib/workflows/types";
@@ -115,7 +116,8 @@ describe("[TC-PDWEB-152] the hand-over node in the editor and on the run page", 
 
 describe("[TC-PDWEB-151] a hand-over's detail does not repeat what the page says", () => {
   it("hides the raw `from` and the message for a hand-over, and nothing for other steps", () => {
-    expect(hiddenOutputKeys("handoff")).toEqual(["from", "message"]);
+    expect(hiddenOutputKeys("handoff")).toEqual(["message"]);
+    expect([engineOutputKey("handoff", "from"), engineOutputKey("host.exec", "from")]).toEqual([true, false]);
     expect(hiddenOutputKeys("host.exec")).toEqual([]);
   });
 });

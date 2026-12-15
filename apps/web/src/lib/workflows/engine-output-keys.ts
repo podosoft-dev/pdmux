@@ -1,0 +1,60 @@
+/**
+ * Every top-level key the workflow engine writes into a step's output, decided once.
+ *
+ * `engine`: the engine's own bookkeeping — the state it reads back on its next look at a waiting step
+ * (`desk`, a task's `phase`), clocks and ids it matches later steps by (`sentAt`, `leaseId`), and the raw
+ * answer it holds until it replaces it with the step's result (`result`, `request`). None of it is said
+ * to a person: what is in it for one (the decisions, why a question went to a person, the held question)
+ * is said in its own place once the engine makes it public. `shown`: a result, listed as output unless
+ * the page says it another way. A key that is the engine's own only on some node types names them
+ * (a type ending in `.` stands for every type it begins).
+ *
+ * [TC-PDWEB-394] reads the engine's source and fails on a key it writes that this table does not decide.
+ */
+export type OutputKeyDecision = "engine" | "shown" | { engineOn: readonly string[] };
+
+/** The agent steps that work in a session the pick chose: there `sessionKey` only repeats the pick's. */
+const SESSION_STEPS = ["agent.start", "agent.prompt", "agent.answer", "agent.task", "agent.wait", "agent.interrupt", "session.screen", "session.keys"];
+
+export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
+  // The engine's own.
+  desk: "engine",
+  deskResult: "engine",
+  askUnseen: "engine",
+  sawWork: "engine",
+  phase: "engine",
+  doneAt: "engine",
+  promptId: "engine",
+  heldFor: "engine",
+  answeredAsk: "engine",
+  leaseId: "engine",
+  sentAt: "engine",
+  sessionKey: { engineOn: SESSION_STEPS },
+  check: { engineOn: ["session.check"] },
+  from: { engineOn: ["handoff"] },
+  result: { engineOn: ["host.exec", "agent.judge", "http.request", "issue."] },
+  request: { engineOn: ["http.request", "issue."] },
+  verdict: { engineOn: ["agent.judge"] },
+  transcriptPath: "shown", permissionModeShown: "shown", autoModeOff: "shown", autoModeByDefault: "shown", account: "shown", granted: "shown",
+  localized: "shown", grantsTo: "shown", timeLimit: "shown",
+  // Results: listed as output, unless the page says them another way (`hiddenOutputKeys`, `saidKeys`, `shownOutputKey`).
+  actions: "shown", added: "shown", adopted: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
+  bytes: "shown", changed: "shown", choice: "shown", claimId: "shown", claims: "shown", code: "shown", command: "shown", comment: "shown",
+  continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",
+  decisions: "shown", durationMs: "shown", effort: "shown", ended: "shown", exitCode: "shown", headers: "shown", held: "shown", heldCount: "shown",
+  hostId: "shown", hostLabel: "shown", humanAnswerAt: "shown", humanInputAt: "shown", humanInputBy: "shown", issue: "shown", json: "shown",
+  kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
+  options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown",
+  program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", sent: "shown", sessionName: "shown",
+  since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
+  text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unconnected: "shown", url: "shown",
+  value: "shown", values: "shown", verdicts: "shown", waitedMs: "shown", wouldSend: "shown",
+};
+
+/** Whether a key of a step's output is the engine's own, never listed as output. A key nobody decided is shown. */
+export function engineOutputKey(nodeType: string, key: string): boolean {
+  const decision = Object.hasOwn(OUTPUT_KEYS, key) ? OUTPUT_KEYS[key] : "shown";
+  if (decision === "engine") return true;
+  if (decision === "shown") return false;
+  return decision.engineOn.some((type) => (type.endsWith(".") ? nodeType.startsWith(type) : nodeType === type));
+}

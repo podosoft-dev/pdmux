@@ -576,7 +576,7 @@
         </section>
       {/if}
         <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step" data-stop={stopShown ? "true" : undefined}>
-          <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} />
+          <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} waitingSaidAbove={heldQuestions.some((held) => held.step.id === focusStep?.id)} />
           {#if focusContinueRefusal}
             <p class="text-muted-foreground border-t pt-3 text-xs break-words" data-testid="workflow-step-continue-refusal">{focusContinueRefusal}</p>
           {/if}

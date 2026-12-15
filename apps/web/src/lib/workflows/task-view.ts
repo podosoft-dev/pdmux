@@ -35,8 +35,8 @@ export function taskActions(nodeType: string, output: Record<string, unknown> | 
   });
 }
 
-/** A task's working state and inner actions: the timeline lists the actions, and the rest is the engine's own. */
-const TASK_INNER = new Set(["actions", "phase", "doneAt", "sawWork", "decisions"]);
+/** A task's inner actions and decisions, listed by the timeline; its working state is the engine's own (`engine-output-keys.ts`). */
+const TASK_INNER = new Set(["actions", "decisions"]);
 
 /** Whether a step's output field is shown as output: all of them but a task's working state. */
 export function shownOutputKey(nodeType: string, key: string): boolean {

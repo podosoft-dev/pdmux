@@ -54,6 +54,12 @@ async function madeDefinition(page: Page): Promise<string> {
   return JSON.stringify(await response.json());
 }
 
+/** Each node's `questions` setting in a made workflow, as parsed data. */
+function questionsOf(made: string): unknown[] {
+  const body = JSON.parse(made) as { workflow?: { definition?: { nodes?: Array<{ config?: { questions?: unknown } }> } } };
+  return (body.workflow?.definition?.nodes ?? []).flatMap((node) => (node.config?.questions === undefined ? [] : [node.config.questions]));
+}
+
 test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () => {
   test.describe.configure({ mode: "serial" });
 
@@ -317,7 +323,10 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     expect(alone).not.toContain('"type":"approval"');
     expect(alone).toContain('"permissionMode":"auto"');
     expect(alone).not.toContain('"permissionMode":"default"');
-    expect(alone.match(/"questions":\{"by":"ai"\}/g)?.length).toBe(2);
+    // Read as data, not as text: a field the templates add to `questions` must not break this.
+    const questions = questionsOf(alone);
+    expect(questions).toHaveLength(2);
+    for (const asked of questions) expect(asked).toMatchObject({ by: "ai", personMinutes: 30 });
     expect(alone).toContain('"author":"reporter-e2e"');
     expect(alone).not.toContain('"allowBypass":true');
 

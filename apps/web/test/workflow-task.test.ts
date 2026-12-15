@@ -8,6 +8,7 @@ import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
 import { addNode, type NodeWords } from "../src/lib/workflows/graph";
 import { nodeIcon } from "../src/lib/workflows/node-icons";
 import { configWith, edgeConditionLabel, nodeFields, nodeSummary } from "../src/lib/workflows/node-form";
+import { engineOutputKey } from "../src/lib/workflows/engine-output-keys";
 import { shownOutputKey, taskActions, taskActionText, taskOutcomeText } from "../src/lib/workflows/task-view";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
@@ -148,9 +149,12 @@ describe("[TC-PDWEB-201] a finished task says what it came to in one sentence", 
   });
 
   it("keeps the task's working state out of the output it shows, and every other step's output in", () => {
-    expect(["actions", "phase", "doneAt", "sawWork"].filter((key) => shownOutputKey("agent.task", key))).toEqual([]);
-    expect(["outcome", "value", "path", "nudges", "text"].every((key) => shownOutputKey("agent.task", key))).toBe(true);
-    expect(shownOutputKey("agent.wait", "sawWork")).toBe(true);
+    // Listed by the timeline (`shownOutputKey`) or the engine's own (`engineOutputKey`): neither is listed as output.
+    const listed = (type: string, key: string): boolean => shownOutputKey(type, key) && !engineOutputKey(type, key);
+    expect(["actions", "phase", "doneAt", "sawWork"].filter((key) => listed("agent.task", key))).toEqual([]);
+    expect(["outcome", "value", "path", "nudges", "text"].every((key) => listed("agent.task", key))).toBe(true);
+    // A wait's `sawWork` is the engine's own too.
+    expect(listed("agent.wait", "sawWork")).toBe(false);
   });
 });
 

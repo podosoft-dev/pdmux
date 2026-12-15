@@ -6,7 +6,7 @@
  * and the approval inbox all read a run through these and never decide it twice.
  */
 import { factsOf } from "./approval-facts";
-import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, TASK_TYPE, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
+import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { ApprovalAnswerView, ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
@@ -177,17 +177,14 @@ export function sessionOfNode(definition: Pick<WorkflowDefinition, "nodes" | "ed
 
 /**
  * Output keys a step's detail does not repeat. A hand-over's `message` is the sentence the run
- * page already says above its steps, and its `from` is the edges that led into it, which only
- * the engine reads (a raw list of objects, never a sentence a person acts on). A session check's
- * verdicts are drawn as sentences of their own.
+ * page already says above its steps. A session check's verdicts are drawn as sentences of their
+ * own. The engine's own keys (a hand-over's `from`, a check's raw `check`, a task's `promptId`)
+ * are decided in one place, `engine-output-keys.ts`.
  */
 export function hiddenOutputKeys(nodeType: string): readonly string[] {
-  if (nodeType === HANDOFF_TYPE) return ["from", "message"];
-  // A check's verdicts are said as one sentence per rule (`checkLines`), not as raw JSON; `check`
-  // is the host's answer as it arrived, which the engine reads once and replaces.
-  if (nodeType === "session.check") return ["verdicts", "passed", "check"];
-  // The id of the request a session check counts from: no sentence for a person.
-  if (nodeType === TASK_TYPE) return ["promptId"];
+  if (nodeType === HANDOFF_TYPE) return ["message"];
+  // A check's verdicts are said as one sentence per rule (`checkLines`), not as raw JSON.
+  if (nodeType === "session.check") return ["verdicts", "passed"];
   return [];
 }
 
