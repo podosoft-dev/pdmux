@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
-import { prepareMatch, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { prepareMatch, questionsProblems, readQuestions, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { muxActivitySchema, type ExecResult, type MuxAsk } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
@@ -141,7 +141,7 @@ interface Harness {
   session: FakeSession;
   execs: PendingExec[];
   audits: AuditEntry[];
-  /** The run statuses announced (`WorkflowEvents.run`), in order. */
+  /** The run statuses announced (`WorkflowEvents.run`) and `question:<kind>` for each held question told (`WorkflowEvents.question`), in order. */
   notices: string[];
   drain(): Promise<void>;
   heartbeat(): Promise<void>;
@@ -239,7 +239,7 @@ async function harness(): Promise<Harness> {
   const engine = new WorkflowEngine(deps);
   const notices: string[] = [];
   const quiet = (): void => undefined;
-  engine.setPorts({ events: { run: (_run, status) => { notices.push(status); }, stepFailed: quiet, approval: quiet, reminded: quiet, decided: quiet } });
+  engine.setPorts({ events: { run: (_run, status) => { notices.push(status); }, stepFailed: quiet, approval: quiet, reminded: quiet, decided: quiet, question: (_run, _step, held) => { notices.push(`question:${held.kind}`); } } });
   const service = new WorkflowsService(repos, engine, () => clock.now);
   let ran = 0;
   const made: Harness = {
@@ -604,24 +604,160 @@ describe("[TC-PDFLOW-676] after an agent.answer, a dialog the CLI opens at once 
   });
 });
 
-describe("[TC-PDFLOW-682] a question that goes to a person while the step waits is announced once", () => {
-  it("tells people as a run that needs attention, once, while the run keeps running", async () => {
+describe("[TC-PDFLOW-682] a question that goes to a person while the step waits is told once, as an approval is", () => {
+  it("tells the people who may answer it once, while the run keeps running", async () => {
     const h = await harness();
     const { runId, press } = await untilTestPressed(h);
     h.clock.now += 358;
     await h.finish(press.id, "done");
-    expect(h.notices).not.toContain("needs-attention");
+    expect(h.notices.filter((notice) => notice.startsWith("question"))).toEqual([]);
     for (let beat = 0; beat < 4; beat++) {
       h.clock.now += 5_000;
       await h.heartbeat();
     }
     expect(((await h.steps(runId)).get("task")?.output?.desk as Json | undefined)?.held).toMatchObject({ why: "unseen" });
-    expect(h.notices.filter((status) => status === "needs-attention")).toHaveLength(1);
+    expect(h.notices.filter((notice) => notice.startsWith("question:"))).toHaveLength(1);
     // The same question, still open: no second notice.
     h.clock.now += 60_000;
     await h.heartbeat();
-    expect(h.notices.filter((status) => status === "needs-attention")).toHaveLength(1);
+    expect(h.notices.filter((notice) => notice.startsWith("question:"))).toHaveLength(1);
+    expect((await h.run(runId)).status).toBe("running");
+    expect(h.notices).not.toContain("needs-attention");
+  });
+});
+
+/** `askingTask` with the step's own limit, `personMinutes` and a `waiting` branch to a hand-over, as asked. */
+function heldFlow(options: { timeoutMs: number; personMinutes?: number; waiting?: boolean }): Json {
+  const flow = askingTask() as { nodes: Array<Json & { id: string; config: Json }>; edges: Json[] };
+  const task = flow.nodes.find((node) => node.id === "task");
+  if (!task) throw new Error("no task");
+  task.timeoutMs = options.timeoutMs;
+  task.config = { ...task.config, questions: { by: "ai", ...(options.personMinutes ? { personMinutes: options.personMinutes } : {}) } };
+  if (options.waiting) {
+    flow.nodes.push({ id: "person", type: "handoff", config: { message: "A person answers" }, position: at });
+    flow.edges.push({ id: "ew", from: "task", to: "person", when: "waiting" });
+  }
+  return flow;
+}
+
+/** The CLI asks; the judge gives the question to a person. Returns the run and when the question was handed over. */
+async function heldByJudge(h: Harness, flow: Json): Promise<{ runId: string; heldAt: number }> {
+  const run = await h.service.runManual(ORG, (await h.service.create(ORG, OWNER, flow)).id, OWNER, {});
+  await h.drain();
+  await h.finish(h.dispatch.submits[0]?.id ?? "", "done");
+  h.clock.now += 2_000;
+  h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
+  await h.heartbeat();
+  h.clock.now += 2_000;
+  h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: second(h), ask: ASK };
+  await h.heartbeat();
+  h.clock.now += 3_000;
+  await h.answer(0, judgeSays({ decision: "person", reason: "A person decides about the tests" }));
+  return { runId: run.id, heldAt: h.clock.now };
+}
+
+const heldOf = (step: WorkflowStep | undefined): Json | null | undefined => (step?.output?.desk as Json | undefined)?.held as Json | null | undefined;
+
+describe("[TC-PDFLOW-686] a judge's own time limit does not become the step's: a question held after it stays open", () => {
+  it("keeps the step's 2 hours after the judge ran, where the judge's 3 minutes ended the step before", async () => {
+    const h = await harness();
+    const { runId } = await heldByJudge(h, heldFlow({ timeoutMs: 7_200_000 }));
+    const step = (await h.steps(runId)).get("task");
+    expect(step?.status).toBe("waiting");
+    expect(step?.deadlineAt?.getTime()).toBe((step?.startedAt?.getTime() ?? 0) + 7_200_000);
+    // Ten minutes of heartbeats: the judge's limit (2 minutes and its grace) is long past.
+    for (let beat = 0; beat < 20; beat++) {
+      h.clock.now += 30_000;
+      await h.heartbeat();
+    }
+    const after = (await h.steps(runId)).get("task");
+    expect(after?.status).toBe("waiting");
+    expect(heldOf(after)).toMatchObject({ why: "judge", kind: "permission" });
     expect((await h.run(runId)).status).toBe("running");
   });
 });
 
+describe("[TC-PDFLOW-687] a held question is told once, goes away when answered in the terminal, and ends the step only at its own limit, saying nobody answered", () => {
+  it("tells the owner once; an answer in the terminal clears it and the run goes on to its end", async () => {
+    const h = await harness();
+    const { runId } = await heldByJudge(h, heldFlow({ timeoutMs: 7_200_000 }));
+    expect(h.notices.filter((notice) => notice.startsWith("question:"))).toEqual(["question:permission"]);
+    h.clock.now += 60_000;
+    await h.heartbeat();
+    expect(h.notices.filter((notice) => notice.startsWith("question:"))).toHaveLength(1);
+    // The person answers in the terminal: the CLI works, then ends its turn.
+    h.clock.now += 5_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
+    await h.heartbeat();
+    expect(heldOf((await h.steps(runId)).get("task"))).toBeNull();
+    h.clock.now += 5_000;
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h), ended: "stop" };
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("task")?.status).toBe("succeeded");
+    expect((await h.run(runId)).status).toBe("succeeded");
+  });
+
+  it("fails at the step's own limit saying nobody answered the CLI's permission question, not that the session did not settle", async () => {
+    const h = await harness();
+    const { runId } = await heldByJudge(h, heldFlow({ timeoutMs: 600_000 }));
+    for (let beat = 0; beat < 24; beat++) {
+      h.clock.now += 30_000;
+      await h.heartbeat();
+    }
+    const step = (await h.steps(runId)).get("task");
+    expect(step?.status).toBe("failed");
+    expect(step?.code).toBe("QUESTION_UNANSWERED");
+    expect(step?.message).toBe("Nobody answered the CLI's permission question before the step's time limit");
+    expect(step?.message).not.toMatch(/limit.*raise|settle/i);
+    expect((await h.run(runId)).code).toBe("QUESTION_UNANSWERED");
+  });
+});
+
+describe("[TC-PDFLOW-688] `personMinutes`: a held question waits that long, then leaves by `waiting` or fails", () => {
+  it("without a `waiting` branch: open at 29 minutes, failed at 30 by its own wake, with the minutes in the reason", async () => {
+    const h = await harness();
+    const { runId, heldAt } = await heldByJudge(h, heldFlow({ timeoutMs: 7_200_000, personMinutes: 30 }));
+    expect(heldOf((await h.steps(runId)).get("task"))).toMatchObject({ since: heldAt });
+    h.clock.now = heldAt + 29 * 60_000;
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("task")?.status).toBe("waiting");
+    expect((await h.steps(runId)).get("task")?.wakeAt?.getTime()).toBe(heldAt + 30 * 60_000);
+    // No heartbeat: the step's own wake ends it.
+    h.clock.now = heldAt + 30 * 60_000 + 1;
+    await h.drain();
+    const step = (await h.steps(runId)).get("task");
+    expect(step?.status).toBe("failed");
+    expect(step?.code).toBe("QUESTION_UNANSWERED");
+    expect(step?.message).toBe("Nobody answered the CLI's permission question in 30 minutes");
+  });
+
+  it("with a `waiting` branch: stays open and told, then leaves by it after 30 minutes, not at once", async () => {
+    const h = await harness();
+    const { runId, heldAt } = await heldByJudge(h, heldFlow({ timeoutMs: 7_200_000, personMinutes: 30, waiting: true }));
+    expect((await h.steps(runId)).get("task")?.status).toBe("waiting");
+    expect(h.notices.filter((notice) => notice.startsWith("question:"))).toEqual(["question:permission"]);
+    h.clock.now = heldAt + 29 * 60_000;
+    await h.heartbeat();
+    expect((await h.steps(runId)).get("task")?.status).toBe("waiting");
+    h.clock.now = heldAt + 30 * 60_000 + 1;
+    await h.heartbeat();
+    const step = (await h.steps(runId)).get("task");
+    expect(step?.status).toBe("succeeded");
+    expect(step?.branch).toBe("waiting");
+    expect((await h.run(runId)).status).toBe("handed-over");
+  });
+
+  it("without `personMinutes` a `waiting` branch leaves at once, as before, and tells no one itself", async () => {
+    const h = await harness();
+    const { runId } = await heldByJudge(h, heldFlow({ timeoutMs: 7_200_000, waiting: true }));
+    expect((await h.steps(runId)).get("task")?.branch).toBe("waiting");
+    expect(h.notices.filter((notice) => notice.startsWith("question:"))).toEqual([]);
+  });
+
+  it("is a setting of `questions`: whole minutes from 1 to 1440, read back by the run", () => {
+    expect(readQuestions({ questions: { by: "ai", personMinutes: 30 } })?.personMinutes).toBe(30);
+    expect(readQuestions({ questions: { by: "ai" } })?.personMinutes).toBeNull();
+    for (const bad of [0, 1441, 1.5, "30"]) expect(questionsProblems({ by: "ai", personMinutes: bad }).map((problem) => problem.field)).toEqual(["personMinutes"]);
+    expect(questionsProblems({ by: "ai", personMinutes: 1440 })).toEqual([]);
+  });
+});

@@ -43,6 +43,10 @@ const en = {
         message: "{workflow} has waited {waited} for an answer: {options}.",
         messageOpen: "{workflow} has waited {waited} for an answer. Open the run to answer it.",
       },
+      question: {
+        title: "{workflow}: the coding CLI asks a person",
+        message: "A run of {workflow} waits for an answer to the coding CLI's question in its session. Answer it there and the run goes on.",
+      },
       defaultTitle: "Approval",
       start: { title: "Start this run?", approve: "Start", reject: "Do not start" },
       decided: { title: "{workflow}: {person} chose {option}", message: "{person} chose {option} for {workflow}." },
@@ -128,6 +132,10 @@ const ko: NoticeCopy = {
         title: "다시 알림({of}번 가운데 {n}번째): {workflow}: {title}",
         message: "{workflow} 워크플로가 {waited} 동안 답을 기다렸습니다: {options}.",
         messageOpen: "{workflow} 워크플로가 {waited} 동안 답을 기다렸습니다. 실행을 열어 답하세요.",
+      },
+      question: {
+        title: "{workflow}: 코딩 CLI 가 사람에게 묻습니다",
+        message: "{workflow} 워크플로의 실행이 세션에서 코딩 CLI 의 질문에 대한 답을 기다립니다. 세션에서 답하면 실행이 이어집니다.",
       },
       defaultTitle: "승인",
       start: { title: "이 실행을 시작할까요?", approve: "시작", reject: "시작하지 않음" },

@@ -13,7 +13,7 @@
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import { checkLines, nodeTitle, typeLabel } from "../node-form";
-  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepElapsedMs, stepShownStatus, type FolderSentence, type RunSession } from "../run-model";
+  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, type FolderSentence, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, stepOutcomeText } from "../task-view";
@@ -96,6 +96,7 @@
   /** What a notify step with a key did: held back, or sent after holding some. */
   const holdWords = $derived(step ? noticeHoldSentence(step.nodeType, step.output ?? null, copy.runView, (iso) => formatFlowDateTime(iso, i18n.locale)) : null);
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
+  const waitingFor = $derived(step ? stepWaitingFor(step) : null);
   /** A wait that went the person's way: what the person did, or that it is not known. */
   const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
   const answered = $derived(stepAnswer(step, i18n.t.humanInput.answered, (at) => formatFlowDateTime(at, i18n.locale)));
@@ -120,7 +121,7 @@
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
-        {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
+        {#if waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
         {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}

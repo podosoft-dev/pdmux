@@ -33,8 +33,8 @@ describe('[TC-PDFLOW-646] questions on a task or a wait is checked when it is sa
 			expect(codes(flow(type, { questions: { by: 'ai', rules: 'Never allow a push. Goal: {{ inputs.goal }}', max: 50 } }))).toEqual([]);
 		}
 		expect(readQuestions({})).toBeNull();
-		expect(readQuestions({ questions: { by: 'ai' } })).toEqual({ by: 'ai', rules: null, max: QUESTIONS_MAX.default, model: null });
-		expect(readQuestions({ questions: { by: 'ai', rules: 'Only tests', max: 3 } })).toEqual({ by: 'ai', rules: 'Only tests', max: 3, model: null });
+		expect(readQuestions({ questions: { by: 'ai' } })).toEqual({ by: 'ai', rules: null, max: QUESTIONS_MAX.default, model: null, personMinutes: null });
+		expect(readQuestions({ questions: { by: 'ai', rules: 'Only tests', max: 3 } })).toEqual({ by: 'ai', rules: 'Only tests', max: 3, model: null, personMinutes: null });
 	});
 
 	it('refuses another answerer, a max out of range, rules too long, unknown settings and a rules template that reads nothing real', () => {
@@ -48,7 +48,7 @@ describe('[TC-PDFLOW-646] questions on a task or a wait is checked when it is sa
 	});
 
 	it('[TC-PDFLOW-646] max counts judge calls, 1 to 200, default 60, and an optional model name', () => {
-		expect(readQuestions({ questions: { by: 'ai' } })).toEqual({ by: 'ai', rules: null, max: 60, model: null });
+		expect(readQuestions({ questions: { by: 'ai' } })).toEqual({ by: 'ai', rules: null, max: 60, model: null, personMinutes: null });
 		expect(readQuestions({ questions: { by: 'ai', max: 200, model: 'haiku' } })).toMatchObject({ max: 200, model: 'haiku' });
 		expect(questionsProblems({ by: 'ai', max: 201 }).map((p) => p.field)).toEqual(['max']);
 		expect(questionsProblems({ by: 'ai', model: '--tools x' }).map((p) => p.field)).toEqual(['model']);

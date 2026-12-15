@@ -339,13 +339,20 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     expect(asks).not.toContain('"author"');
   });
   test("[TC-PDWEB-383] a queue's line follows the choice: what it does, that it does not push, when it closes, when a person is asked", async ({ page }) => {
-    const words = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ? korean.workflows : english.workflows;
+    const ko = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ?? false;
+    const words = ko ? korean.workflows : english.workflows;
+    // What each line must say, read off the English catalogue whatever the page's language (the public
+    // repository holds no Korean prose): a catalogue that stops saying one of these fails here.
+    const facts = { alone: [/without asking/u, /commits are checked/u, /never pushes|nothing is pushed/u, /waits 30 minutes for a person/u, /goes to a person with a comment/u], asks: [/asks before starting/u, /when a person says the work is done/u, /does not push/u] };
     const choice = (runs: string) => page.locator(`[data-testid="template-runs-choice"][data-runs="${runs}"]`);
+    const line = page.getByTestId("template-description");
     for (const id of ["githubIssues", "jiraIssues"] as const) {
       await openQuestions(page, id);
-      await expect(page.getByTestId("template-description")).toHaveText(words.templates[id].descriptionAlone);
+      await expect(line).toHaveText(words.templates[id].descriptionAlone);
+      for (const fact of facts.alone) expect(english.workflows.templates[id].descriptionAlone).toMatch(fact);
       await choice("asks").click();
-      await expect(page.getByTestId("template-description")).toHaveText(words.templates[id].description);
+      await expect(line).toHaveText(words.templates[id].description);
+      for (const fact of facts.asks) expect(english.workflows.templates[id].description).toMatch(fact);
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("workflow-gallery")).toHaveCount(0);
     }

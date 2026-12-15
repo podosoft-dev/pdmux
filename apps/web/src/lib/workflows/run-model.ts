@@ -355,6 +355,27 @@ export interface PendingApproval {
 }
 
 /**
+ * A question the step handed to a person and still waits on: an `agent.task` or `agent.wait` that is waiting with
+ * `output.desk.held` set (`ask-desk.ts`). It waits for a person as an approval does, so it is worded as one
+ * (`waitingFor.approval`); answered in the terminal or through pdmux, the desk clears `held` and this is null again.
+ */
+export function heldQuestionOf(step: Pick<WorkflowStepView, "status" | "nodeType" | "output">): { why: string; since: number | null } | null {
+  if (step.status !== "waiting" || (step.nodeType !== "agent.task" && step.nodeType !== "agent.wait")) return null;
+  const desk = step.output?.desk;
+  if (typeof desk !== "object" || desk === null) return null;
+  const held = (desk as { held?: unknown }).held;
+  if (typeof held !== "object" || held === null) return null;
+  const { why, since } = held as { why?: unknown; since?: unknown };
+  if (typeof why !== "string") return null;
+  return { why, since: typeof since === "number" && Number.isFinite(since) ? since : null };
+}
+
+/** What a waiting step waits for, in `runView.waitingFor`'s keys: a held question waits for a person's answer, like an approval. */
+export function stepWaitingFor(step: Pick<WorkflowStepView, "status" | "nodeType" | "output" | "waitingFor">): string | null {
+  return heldQuestionOf(step) ? "approval" : step.waitingFor;
+}
+
+/**
  * The approval a step is waiting on, read from the step itself: the engine records the
  * rendered title, message and options as the waiting step's output. Null for any step
  * that is not an unanswered approval.

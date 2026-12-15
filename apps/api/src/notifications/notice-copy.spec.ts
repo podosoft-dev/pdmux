@@ -62,6 +62,7 @@ async function everyNotice(send: (request: NotifyRequest) => Promise<unknown>): 
   workflows.approval(RUN, ASK, ASK.output);
   workflows.approval(RUN, START, START.output);
   workflows.approval(RUN, OPEN, OPEN.output);
+  workflows.question(RUN, OPEN, { id: "occ-1", kind: "permission" });
   workflows.decided(RUN, ASK, "go", { id: "user-1", name: "Alice" });
   workflows.decided(RUN, START, "approve", { id: "user-1", name: "Alice" });
   await workflows.notify({ organizationId: "org-1", ownerId: "user-1", workflowId: "wf-1", runId: "run-1", nodeId: "tell", title: "Shipped", message: "Build is out", level: "info" });
@@ -284,5 +285,20 @@ describe("[TC-PDNOTIFY-009] a Telegram chat gets the language of its reader", ()
     expect(team?.text).toContain("nightly: Start this run?");
     expect(team?.buttons.some((text) => text.includes("Do not start"))).toBe(true);
     expect(team?.text).not.toMatch(HANGUL);
+  });
+});
+
+describe("[TC-PDFLOW-687] a question the AI hands to a person is told as an approval is", () => {
+  it("is the approval event in the owner's feed, once per question, with no buttons and nothing from the screen", async () => {
+    const sent: Array<Record<string, unknown>> = [];
+    const workflows = workflowNotices({ emit: async (notice: Record<string, unknown>) => { sent.push(notice); } } as unknown as PdmuxNotices);
+    workflows.question(RUN, { ...OPEN, output: { desk: { held: { id: "occ-1" } }, secret: "npm test --token=abc" } } as unknown as WorkflowStep, { id: "occ-1", kind: "permission" });
+    for (let tries = 0; tries < 50 && sent.length === 0; tries++) await Bun.sleep(2);
+    expect(sent).toHaveLength(1);
+    const notice = sent[0] ?? {};
+    expect(notice).toMatchObject({ event: "workflow.approval.requested", path: "/workflows/runs/run-1", dedupeKey: "workflow.approval.requested:step-open:question:occ-1", personal: { audience: { approvalOwnerId: "user-1" } } });
+    expect(notice.actions ?? []).toEqual([]);
+    expect(JSON.stringify(notice)).not.toContain("abc");
+    expect(JSON.stringify(notice)).toContain("nightly");
   });
 });

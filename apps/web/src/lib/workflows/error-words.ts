@@ -58,10 +58,23 @@ export function failureWords(
 ): { text: string; detail: string | null } {
   const code = failure.code;
   if (code && Object.hasOwn(sentences, code)) return { text: sentences[code] ?? "", detail: null };
-  const sentence = code !== null && Object.hasOwn(known, code) ? known[code] : undefined;
+  const kindKey = code === null ? null : unansweredKindKey(code, failure.message);
+  const sentence = kindKey !== null && Object.hasOwn(known, kindKey) ? known[kindKey] : code !== null && Object.hasOwn(known, code) ? known[code] : undefined;
   const text = code !== null && Object.hasOwn(NAMED_IN_MESSAGE, code) ? namedWords(code, failure.message, known) ?? failure.message ?? noReason : (sentence ?? (failure.message || noReason));
   const quiet = sentence !== undefined && code !== null && ENDING_CODES.has(code);
   return { text, detail: quiet ? null : code || null };
+}
+
+/**
+ * A question nobody answered (`QUESTION_UNANSWERED`) is worded by its kind, which only the engine's English message
+ * names: `permission` and `plan` have sentences of their own (`QUESTION_UNANSWERED_PERMISSION`, `_PLAN`), any other
+ * kind reads as a question.
+ */
+function unansweredKindKey(code: string, message: string | null): string | null {
+  if (code !== "QUESTION_UNANSWERED") return null;
+  if (/\bpermission\b/iu.test(message ?? "")) return `${code}_PERMISSION`;
+  if (/\bplan\b/iu.test(message ?? "")) return `${code}_PLAN`;
+  return null;
 }
 
 /**

@@ -1850,7 +1850,7 @@
       "label": "Label to pick issues by",
       "runs": "How it runs",
       "runsAlone": "Without a person, to the end",
-      "runsAloneShort": "The CLI starts in auto mode and an AI answers its questions. Nothing waits for an approval; you see the result in the pull request or the issue’s comment.",
+      "runsAloneShort": "The CLI starts in auto mode and an AI answers its questions. Nothing waits for an approval; a question the AI leaves to a person waits 30 minutes for an answer in the session, and the run's owner is told. You see the result in the pull request or the issue’s comment.",
       "runsAloneNote": "Auto mode asks less; it does not make anything safe. The CLI may do whatever an issue says, so pick only issues you trust.",
       "runsAsks": "Ask me at the important moments",
       "runsAsksShort": "Asks for an approval before the work starts or before the push. The CLI starts in the host account’s own mode.",
@@ -1891,7 +1891,7 @@
         "title": "GitHub issue → pull request",
         "descriptionAlone": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Pushes without asking and comments with the pull request. What the run holds ends with the run.",
         "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds ends with the run.",
-        "aboutAlone": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over.",
+        "aboutAlone": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person: 30 minutes for an answer in the session, and the run's owner is told. With no answer the run stops and the issue gets a comment. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over.",
         "about": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts with no mode flag, so it uses the host account's own default mode, which may ask before it edits. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through.",
         "task": "Work on {{ subject.key }}: {{ nodes.read.output.title }}. The issue and its files are in ~/{{ nodes.read.output.saved.folder }}; start with issue.md. Work on a branch named pdmux/{{ nodes.find.output.number }}, run the tests after your last change, and commit. Do not push.\n\nThis is pass {{ repeat.tries.pass }} of {{ repeat.tries.max }}. On a later pass, the last check found the tests not run after the last change, a push, another branch or work not committed: put that right.\n\nWhen you stop, write on the first line of {{ task.resultPath }}: DONE when the work is committed and the tests pass, or BLOCKED: and the reason, on that same line, when you cannot go on.",
         "askTitle": "Push {{ subject.key }}?",
@@ -1944,13 +1944,13 @@
       "githubIssues": {
         "name": "GitHub issue queue",
         "title": "GitHub issues → AI session",
-        "descriptionAlone": "Every 30 minutes hands the oldest open issue of a repository to a coding CLI without asking. Once its commits are checked it comments and closes the issue; it never pushes. Anything else goes to a person with a comment.",
+        "descriptionAlone": "Every 30 minutes hands the oldest open issue of a repository to a coding CLI without asking. Once its commits are checked it comments and closes the issue; it never pushes. A question the AI cannot answer waits 30 minutes for a person; anything else goes to a person with a comment.",
         "description": "Every 30 minutes takes the oldest open issue of a repository and asks before starting. A coding CLI works on it, and the issue is closed with a comment when a person says the work is done. pdmux does not push."
       },
       "jiraIssues": {
         "name": "Jira issue queue",
         "title": "Jira issues → AI session",
-        "descriptionAlone": "The same queue for Jira: the oldest open issue of a project goes to a coding CLI without asking and moves to Done once its commits are checked; nothing is pushed. Anything else goes to a person with a comment.",
+        "descriptionAlone": "The same queue for Jira: the oldest open issue of a project goes to a coding CLI without asking and moves to Done once its commits are checked; nothing is pushed. A question the AI cannot answer waits 30 minutes for a person; anything else goes to a person with a comment.",
         "description": "The same queue for Jira: asks before starting, and moves the issue to Done when a person says the work is done. pdmux does not push."
       },
       "issueQueue": {
@@ -2184,6 +2184,8 @@
       "questionsRules": "What to go by",
       "questionsRulesPlaceholder": "Left empty, the AI goes by what the task is for",
       "questionsMax": "Most times to ask the AI",
+      "questionsPersonMinutes": "Minutes to wait for a person",
+      "questionsPersonMinutesHelp": "How long a question the AI gives to a person waits for an answer in the session. Empty: until the step's time limit.",
       "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing."
     },
     "fieldHints": {
@@ -2804,6 +2806,9 @@
         "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",
         "ISSUE_STEP_TIME_UP": "The step ran out of time before the next call to the tracker. Nothing more was sent.",
         "ISSUE_RESULT_UNSTORABLE": "The tracker's answer could not be stored, so the step stopped.",
+        "QUESTION_UNANSWERED": "The coding CLI asked a question that a person had to answer, and nobody answered it in the session in time.",
+        "QUESTION_UNANSWERED_PERMISSION": "The coding CLI asked for a permission that a person had to give, and nobody answered it in the session in time.",
+        "QUESTION_UNANSWERED_PLAN": "The coding CLI asked a person to approve its plan, and nobody answered it in the session in time.",
         "SAVE_CONFLICT": "A file the issue would be saved as is already in the folder. Nothing was replaced.",
         "SAVE_FOLDER_INVALID": "The folder is not a path a host can take. It must be under the home folder, with no empty part, no part that starts or ends with a dot, no reserved name such as CON or NUL, and no part over 255 bytes.",
         "SAVE_FAILED": "The host could not take the files.",
@@ -2987,6 +2992,7 @@
       "cancelled": "The run was cancelled.",
       "loadFailed": "Could not reload the run. What is shown may be out of date.",
       "approvals": "Waiting for an answer",
+      "heldQuestion": "The coding CLI asked something a person has to answer. Answer it in the session and the run goes on.",
       "timeline": "Timeline",
       "timelineEmpty": "No steps yet.",
       "timelineDropped": "{count} earlier steps are not shown.",

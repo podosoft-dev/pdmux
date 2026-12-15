@@ -15,6 +15,12 @@ export const QUESTIONS_RULES_MAX = 4_000;
 export const QUESTIONS_MAX = { min: 1, max: 200, default: 60 } as const;
 /** The same question, or a permission refused twice already, this many times in a step goes to a person. */
 export const QUESTIONS_REPEAT_LIMIT = 3;
+/**
+ * `personMinutes`: how long a question the AI hands to a person stays open for an answer in the
+ * session. Absent, until the step's own time limit. Then the step leaves by its `waiting` branch, or
+ * fails (`QUESTION_UNANSWERED`).
+ */
+export const QUESTIONS_PERSON_MINUTES = { min: 1, max: 1440 } as const;
 /** A model name the judge's CLI takes after `--model`. */
 export const QUESTIONS_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,127}$/;
 /** What a new task or wait placed in the editor starts with. */
@@ -27,6 +33,12 @@ export interface QuestionsConfig {
 	max: number;
 	/** The judge's model, passed as `agent.judge` passes it; null for the CLI's default. */
 	model: string | null;
+	/** Minutes a question handed to a person stays open (`QUESTIONS_PERSON_MINUTES`); null until the step's own time limit. */
+	personMinutes: number | null;
+}
+
+function personMinutesValid(value: unknown): value is number {
+	return typeof value === 'number' && Number.isInteger(value) && value >= QUESTIONS_PERSON_MINUTES.min && value <= QUESTIONS_PERSON_MINUTES.max;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -40,16 +52,17 @@ export function readQuestions(config: Record<string, unknown>): QuestionsConfig 
 	const max = typeof value.max === 'number' && Number.isInteger(value.max) && value.max >= QUESTIONS_MAX.min && value.max <= QUESTIONS_MAX.max ? value.max : QUESTIONS_MAX.default;
 	const rules = typeof value.rules === 'string' && value.rules.trim() !== '' ? value.rules : null;
 	const model = typeof value.model === 'string' && QUESTIONS_MODEL.test(value.model) ? value.model : null;
-	return { by: 'ai', rules, max, model };
+	const personMinutes = personMinutesValid(value.personMinutes) ? value.personMinutes : null;
+	return { by: 'ai', rules, max, model, personMinutes };
 }
 
 /** What is wrong with a `questions` block, field by field (`field` null for the block itself). */
 export function questionsProblems(value: unknown): Array<{ field: string | null; message: string }> {
 	const block = record(value);
-	if (!block) return [{ field: null, message: 'questions is { by, rules, max, model }' }];
+	if (!block) return [{ field: null, message: 'questions is { by, rules, max, model, personMinutes }' }];
 	const problems: Array<{ field: string | null; message: string }> = [];
 	for (const key of Object.keys(block)) {
-		if (key !== 'by' && key !== 'rules' && key !== 'max' && key !== 'model') problems.push({ field: key, message: `questions has no setting ${key}` });
+		if (key !== 'by' && key !== 'rules' && key !== 'max' && key !== 'model' && key !== 'personMinutes') problems.push({ field: key, message: `questions has no setting ${key}` });
 	}
 	if (block.by !== 'ai') problems.push({ field: 'by', message: 'by is ai: leave questions out to give them to a person' });
 	if (block.rules !== undefined && (typeof block.rules !== 'string' || block.rules.length > QUESTIONS_RULES_MAX)) {
@@ -60,6 +73,9 @@ export function questionsProblems(value: unknown): Array<{ field: string | null;
 	}
 	if (block.model !== undefined && !(typeof block.model === 'string' && QUESTIONS_MODEL.test(block.model))) {
 		problems.push({ field: 'model', message: 'model is a model name such as haiku or claude-opus-5-5' });
+	}
+	if (block.personMinutes !== undefined && !personMinutesValid(block.personMinutes)) {
+		problems.push({ field: 'personMinutes', message: `personMinutes is a whole number of minutes from ${QUESTIONS_PERSON_MINUTES.min} to ${QUESTIONS_PERSON_MINUTES.max}` });
 	}
 	return problems;
 }

@@ -545,15 +545,17 @@ written twice is refused: without letter case on GitHub, exactly on Jira, whose 
 The same dialog asks **how it runs**. *Without a person, to the end* is chosen at first: the
 definition has no `approval` step (neither before the start nor before the push), the CLI starts
 in `auto` (§3.8; where the CLI cannot use it, it starts in its manual mode and the AI answers), and
-every step that waits for a turn has `questions: { "by": "ai" }` (§3.6.1). The review is the pull
+every step that waits for a turn has `questions: { "by": "ai", "personMinutes": 30 }` (§3.6.1): a
+question the AI gives to a person waits 30 minutes for an answer in the session (the owner is told
+as of an approval), then ends the step. The review is the pull
 request or the issue's comment. A queue then sends one `agent.task` in place of the prompt, the
 wait and the question *is the work done?*. The CLI commits on the current branch, never pushes, and
 answers `DONE` with the hashes of its commits. `DONE` closes the issue only after a `session.check`
 (§3.9, a `clean` rule with `scope: "run"`) finds that the run committed and left nothing uncommitted;
 the comment quotes the hashes and says nothing was pushed (or that the CLI pushed them itself).
 Everything else ends **handed over** (§5.4) with one comment in the queue's own words that says
-where it stopped and what a person can do: blocked, a question the AI gave to a person (the task's
-`waiting` branch), no answer, an interrupted turn, a person who typed, an hour without an end, a
+where it stopped and what a person can do: blocked, a question the AI gave to a person that nobody
+answered in 30 minutes (the task's `waiting` branch), no answer, an interrupted turn, a person who typed, an hour without an end, a
 session that could not be used, and a `DONE` the check did not confirm. A session whose folder is
 not a git repository is that last case: the check answers `not-a-repository` and the issue stays
 open. A run that fails or is cancelled elsewhere gets the same kind of comment from its clean-up.
@@ -766,7 +768,9 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
 - **Config.** Absent, the step does what it always did: a question is a person's, or the step's
   `waiting` branch. `{ "by": "ai", "rules": "<the author's own words>", "max": 60 }`: `rules` is
   optional, a template of up to 4,000 characters; `max` is 1 to 200 (default 60), the judge calls
-  one step may make (**Counts**). A new task or wait placed in the editor starts
+  one step may make (**Counts**). `personMinutes` (optional, 1 to 1440) is how long a question
+  given to a person stays open for an answer in the session; absent, until the step's own time
+  limit. The editor shows it as a number of minutes. A new task or wait placed in the editor starts
   with `{ "by": "ai" }`; its panel says *When the CLI asks*: *An AI decides and answers* or *Hand
   it to a person*.
 - **What runs.** When the turn stops at a question the agent holds (`ask`, from the CLI's hooks),
@@ -892,10 +896,15 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
 - **Auto mode.** A permission asked while the CLI's mode (the ask's `mode`, the CLI's own word) is
   `auto` was blocked or left by the CLI's own classifier: the AI may refuse it or give it to a
   person, never allow it, also not from an earlier allow. Questions and plans are as in any mode.
-- **To a person** means the step's `waiting` branch where it has one, and otherwise what an open
-  question does without `questions`: the step keeps waiting, the person answers in the terminal.
-  The run then says so as a run that needs attention does (`workflow.run.needs-attention`, once per
-  question, to the notification rules), while its status stays `running` and the step waits.
+- **To a person** means the step's `waiting` branch at once where it has one and no
+  `personMinutes`; otherwise the question stays open: the step keeps waiting, the person answers in
+  the terminal or through pdmux. While it is open the run's status stays `running`, its page says it
+  waits for an answer, Home lists the session with a way to it and to the run, and the people who
+  may answer are told once per question as of an approval (`workflow.approval.requested` in the
+  owner's feed, no buttons, nothing from the screen). An answer ends all of that and the turn goes
+  on. When `personMinutes` passes, or the step's own time limit, the step leaves by `waiting` where
+  it has one, else fails `QUESTION_UNANSWERED` ("Nobody answered the CLI's permission question in
+  30 minutes"). The judge's own time limit never shortens the step's.
   That happens for a question with several answers at once or several parts, a cut question
   (`truncated`), a kind the judge cannot answer, a judge that fails or runs out of time, the same
   question (or a permission refused twice already) a third time in the step in any order, more

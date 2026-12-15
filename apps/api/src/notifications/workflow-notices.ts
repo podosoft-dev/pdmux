@@ -197,6 +197,26 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     });
   }
 
+  /**
+   * A question of the coding CLI the AI handed to a person while the run waits for the session. Told
+   * as an approval is (the same event, so the same rules and targets hear it, and the owner's personal
+   * feed), with no buttons: it is answered in the session. Once per question (`held.id`).
+   * ⚠ NOTHING FROM THE SCREEN: the question's words can hold a secret; only the workflow's name leaves.
+   */
+  question(run: WorkflowRun, step: WorkflowStep, held: { id: string; kind: string }): void {
+    void this.withName(run, (name) => this.notices.emit({
+      event: "workflow.approval.requested",
+      ...noticeText((copy) => {
+        const words = copy.workflow.approval.question;
+        return { title: fill(words.title, { workflow: name }), message: fill(words.message, { workflow: name }) };
+      }),
+      path: `/workflows/runs/${run.id}`,
+      link: "run",
+      dedupeKey: `workflow.approval.requested:${step.id}:question:${held.id}`,
+      personal: { organizationId: run.organizationId, hostId: null, hostName: null, session: null, audience: { approvalOwnerId: run.ownerId } },
+    }));
+  }
+
   decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void {
     void this.withName(run, (name) => {
       const chosen = optionsOf(step.output).find((candidate) => candidate.id === option);

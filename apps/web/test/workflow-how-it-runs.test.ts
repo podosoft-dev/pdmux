@@ -47,7 +47,7 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
         expect(starts.map((node) => node.config.permissionMode)).toEqual(["auto"]);
         const turns = definition.nodes.filter((node) => TURN_STEPS.has(node.type));
         expect(turns.length).toBeGreaterThan(0);
-        for (const turn of turns) expect([turn.id, turn.config.questions]).toEqual([turn.id, { by: "ai" }]);
+        for (const turn of turns) expect([turn.id, turn.config.questions]).toEqual([turn.id, { by: "ai", personMinutes: 30 }]);
         const ids = new Set(definition.nodes.map((node) => node.id));
         expect(definition.edges.filter((edge) => !ids.has(edge.from) || !ids.has(edge.to))).toEqual([]);
         expect(byId(definition, "find")?.config.author).toBe("reporter");
@@ -62,7 +62,7 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
     expect(next(definition, "ship", "failure")).toBe("unshipped");
     expect(byId(definition, "unshipped")?.config.message).toBe(words.unshippedAlone);
     expect(definition.description).toBe(words.aboutAlone);
-    expect(byId(definition, "ship")?.config.questions).toEqual({ by: "ai" });
+    expect(byId(definition, "ship")?.config.questions).toEqual({ by: "ai", personMinutes: 30 });
   });
 
 

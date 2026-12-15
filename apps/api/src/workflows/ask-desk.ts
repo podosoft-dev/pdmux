@@ -42,7 +42,13 @@ interface DeskState {
   refused: Record<string, number>;
   /** The permissions the judge allowed in this step, by `askKey`: the same again is allowed without it. */
   allowedKeys: string[];
-  held: { id: string; why: AskHeld } | null;
+  /**
+   * The question handed to a person while it is open: its occurrence, why, when (ms) and its kind.
+   * Null again once the session no longer shows it (answered in the terminal or through pdmux).
+   */
+  held: { id: string; why: AskHeld; since?: number; kind?: AskDecision["kind"] } | null;
+  /** Why the last question went to a person, kept once it was answered (`deskPublic`). */
+  heldWhy?: AskHeld | null;
   decisions: AskDecision[];
   costUsd: number;
   since: DeskSince | null;
@@ -76,6 +82,22 @@ export interface AskGate {
   settle(activity: MuxActivity): "desk" | "branch";
   /** The desk's last request to the session, which the turn now answers to. */
   since: DeskSince | null;
+  /** Each reading of the session the turn makes, before it decides: how the desk sees a held question go. */
+  seen?(activity: MuxActivity): void;
+}
+
+/**
+ * The step's own time limit stays its limit. ⚠ A REQUEST THE DESK WAITS FOR (the judge's command)
+ * HAS A SHORTER ONE OF ITS OWN, and a wait's `deadlineAt` is stored as the step's: the judge's 2
+ * minutes and its grace became the step's limit, and a question held after it ended the step 3
+ * minutes after the judge started (2026-12-15, a 2-hour step). A shorter limit becomes a wake time.
+ */
+export function keepStepLimit(result: DeskResult, deadline: Date): DeskResult {
+  if (result.kind !== "wait") return result;
+  const own = result.deadlineAt;
+  if (!own || own.getTime() >= deadline.getTime()) return { ...result, deadlineAt: deadline };
+  const wakeAt = result.wakeAt && result.wakeAt.getTime() < own.getTime() ? result.wakeAt : own;
+  return { ...result, deadlineAt: deadline, wakeAt };
 }
 
 /** Structural copies of the engine's own types, so this file does not import the engine. */
@@ -118,11 +140,11 @@ export interface DeskPort<Run, Step extends DeskStep, Session> {
   awaitDispatch(run: Run, step: Step, session: Session, action: "keys" | "send"): Promise<DeskResult>;
   allowed(run: Run, step: Step, hostId: string, entry: { decision: "allow-once" | "refuse"; subject: string; by: "ai" | "pdmux" }): void;
   /**
-   * A question went to a person and the step goes on waiting for the terminal: tell people as a run
-   * that needs attention is told (`workflow.run.needs-attention`), once per question. A step with a
-   * `waiting` branch leaves by it instead, and what that branch leads to tells them.
+   * A question went to a person and the step goes on waiting for the terminal: tell the people who
+   * may answer it as they are told of an approval, once per question. A step whose `waiting` branch
+   * leaves at once (no `personMinutes`) does not: what that branch leads to tells them.
    */
-  heldForPerson?(run: Run, step: Step): void;
+  heldForPerson?(run: Run, step: Step, held: { id: string; kind: AskDecision["kind"] }): void;
   hasBranch(definition: WorkflowDefinition, node: WorkflowNode, branch: string): boolean;
   /** Whether the host reported the CLI's hooks absent for this session's program (`stepHookNote`). */
   hooksAbsent?(run: Run, node: WorkflowNode, session: Session): Promise<boolean>;
@@ -157,15 +179,27 @@ export function deskState(output: Record<string, unknown> | null): DeskState {
 /** What a later step, the run page and the run's detail read: the decisions, their cost and why the last went to a person. */
 export function deskPublic(desk: DeskState): Record<string, unknown> {
   if (desk.decisions.length === 0 && desk.costUsd === 0) return {};
-  return { decisions: desk.decisions, costUsd: desk.costUsd, ...(desk.held ? { held: desk.held.why } : {}) };
+  const why = desk.held?.why ?? desk.heldWhy ?? null;
+  return { decisions: desk.decisions, costUsd: desk.costUsd, ...(why ? { held: why } : {}) };
 }
 
-function gateOf(desk: DeskState): AskGate {
+function gateOf(desk: DeskState, reading: { last: MuxActivity | null }): AskGate {
   return {
     settle: (activity) => (desk.held?.id === occurrence(activity.ask ?? null) ? "branch" : "desk"),
     since: desk.since,
+    seen: (activity) => {
+      reading.last = activity;
+    },
   };
 }
+
+/** Whether the session still shows the held question: the same occurrence, still waiting. */
+function stillHeld(held: NonNullable<DeskState["held"]>, activity: MuxActivity): boolean {
+  return activity.state === "waiting" && occurrence(activity.ask ?? null) === held.id;
+}
+
+/** The kind of a held question in a reason: a permission, a question, a plan, or a question. */
+const KIND_WORD: Record<AskDecision["kind"], string> = { permission: "permission", question: "question", plan: "plan", other: "" };
 
 /** An ask's occurrence: the id its agent gave it; "none" for no ask or an agent that gives none. */
 function occurrence(ask: MuxAsk | null): string {
@@ -249,13 +283,18 @@ class Desk<Run, Step extends DeskStep, Session> {
 
   /** The turn, through the task or the wait; a question it stops at comes back here. */
   private async turn(): Promise<DeskResult> {
-    const result = await this.inner(gateOf(this.desk), this.step);
+    const reading: { last: MuxActivity | null } = { last: null };
+    const result = await this.inner(gateOf(this.desk, reading), this.step);
     // ⚠ THE 10 S CLOCK IS ONE QUESTION'S. A reading that is not `waiting` (a person answered in the terminal
     // before the hook's report) ends it, or the next question would be handed over at once as `unreported`.
     if ((this.desk.noAskSince ?? null) !== null && !(result.kind === "done" && result.status === "succeeded" && result.branch === "waiting")) {
       if (result.kind === "wait" && result.output) this.desk = { ...this.desk, noAskSince: null };
       else if (!this.step.dispatchId && !(await this.save({ noAskSince: null }))) return this.conflict();
     }
+    // Answered in the terminal or through pdmux: the question is no longer a person's, and the run goes on.
+    if (this.desk.held && reading.last && !stillHeld(this.desk.held, reading.last) && !(await this.save({ held: null, heldWhy: this.desk.held.why }))) return this.conflict();
+    const open = this.desk.held ? this.whileHeld(this.desk.held, result) : null;
+    if (open) return open;
     if (result.kind === "wait") return result.output ? { ...result, output: { ...withoutValues(result.output), desk: this.desk } } : result;
     if (result.kind === "done" && result.status === "succeeded" && result.branch === "waiting") {
       const ask = askOf(result.output?.ask);
@@ -290,6 +329,37 @@ class Desk<Run, Step extends DeskStep, Session> {
     return { kind: "wait", wakeKind: "session", wakeKey: hostId, hostId, deadlineAt: this.context.deadline, wakeAt: new Date(first + ASK_REPORT_WAIT_MS) };
   }
 
+  /**
+   * A question a person has not answered yet: the step waits for the session until the question's
+   * time (`personMinutes`, else the step's own limit), then leaves by `waiting` or fails saying nobody
+   * answered. Null: the result is not about the held question.
+   */
+  private whileHeld(held: NonNullable<DeskState["held"]>, result: DeskResult): DeskResult | null {
+    const minutes = this.questions.personMinutes;
+    const branch = this.port.hasBranch(this.context.definition, this.context.node, "waiting");
+    const atBranch = result.kind === "done" && result.status === "succeeded" && result.branch === "waiting" && occurrence(askOf(result.output?.ask)) === held.id;
+    const timedOut = result.kind === "done" && result.status === "failed" && result.code === "WAIT_TIMEOUT";
+    // ⚠ WITHOUT `personMinutes` A `waiting` BRANCH LEAVES AT ONCE, as it always did.
+    if (atBranch && minutes === null) return null;
+    if (result.kind !== "wait" && !atBranch && !timedOut) return null;
+    const limit = this.context.deadline.getTime();
+    const ends = minutes === null ? limit : Math.min(limit, (held.since ?? this.port.now()) + minutes * 60_000);
+    if (timedOut || this.port.now() >= ends) {
+      if (branch) return this.finish(atBranch ? result : { kind: "done", status: "succeeded", branch: "waiting", output: { ask: null } });
+      const kind = held.kind ? KIND_WORD[held.kind] : "";
+      const words = kind ? `Nobody answered the CLI's ${kind} question` : "Nobody answered the CLI's question";
+      const when = minutes !== null && ends < limit ? `in ${minutes} minutes` : "before the step's time limit";
+      return this.finish({ kind: "done", status: "failed", code: "QUESTION_UNANSWERED", message: `${words} ${when}`, retry: "never", output: result.kind === "done" ? result.output : {} });
+    }
+    const hostId = this.context.session.hostId;
+    const wakeAt = new Date(ends);
+    if (result.kind === "wait") {
+      const sooner = result.wakeAt && result.wakeAt.getTime() < ends ? result.wakeAt : wakeAt;
+      return { ...result, wakeAt: sooner, ...(result.output ? { output: { ...withoutValues(result.output), desk: this.desk } } : {}) };
+    }
+    return { kind: "wait", wakeKind: "session", wakeKey: hostId, hostId, deadlineAt: this.context.deadline, wakeAt };
+  }
+
   /** A result that ends the step: what was decided goes on its output; the desk's own state does not. */
   private finish(result: DeskResult): DeskResult {
     if (result.kind !== "done" && result.kind !== "attention") return result;
@@ -306,12 +376,13 @@ class Desk<Run, Step extends DeskStep, Session> {
   private async hold(ask: MuxAsk | null, why: AskHeld, reason: string, cost: { costUsd: number | null; durationMs: number | null } = { costUsd: null, durationMs: null }, settled?: DeskResult): Promise<DeskResult> {
     const entry = this.decision(askKind(ask), ask ? askLine(ask) : "", "person", "", reason, cost);
     const fresh = this.desk.held?.id !== occurrence(ask);
-    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
-    if (this.port.hasBranch(this.context.definition, this.context.node, "waiting")) {
+    const since = fresh ? this.port.now() : (this.desk.held?.since ?? this.port.now());
+    if (!(await this.save({ phase: "turn", ask: null, held: { id: occurrence(ask), why, since, kind: entry.kind }, decisions: withDecision(this.desk.decisions, entry), press: null, verdict: null, judgeUntil: null, noAskSince: null }))) return this.conflict();
+    if (this.port.hasBranch(this.context.definition, this.context.node, "waiting") && this.questions.personMinutes === null) {
       if (settled?.kind === "done") return this.finish(settled);
       return this.finish({ kind: "done", status: "succeeded", branch: "waiting", output: { ask } });
     }
-    if (fresh) this.port.heldForPerson?.(this.context.run, this.context.step);
+    if (fresh) this.port.heldForPerson?.(this.context.run, this.context.step, { id: occurrence(ask), kind: entry.kind });
     return this.turn();
   }
 

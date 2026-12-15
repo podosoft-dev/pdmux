@@ -188,8 +188,11 @@ function findBy(answers: TemplateAnswers): { labels?: string[]; author?: string 
   return { ...(answers.label ? { labels: [answers.label] } : {}), ...(answers.author ? { author: answers.author } : {}) };
 }
 
-/** Every step that waits for a turn, in a run without a person: an AI answers what the CLI asks (WORKFLOWS.md §3.6.1). */
-const AI_ANSWERS = { questions: { by: "ai" } } as const;
+/**
+ * Every step that waits for a turn, in a run without a person: an AI answers what the CLI asks (WORKFLOWS.md §3.6.1).
+ * A question it hands to a person waits 30 minutes for an answer in the session, then the run hands over.
+ */
+const AI_ANSWERS = { questions: { by: "ai", personMinutes: 30 } } as const;
 
 /**
  * The connection a definition names. A definition must name one to be saved, so when none

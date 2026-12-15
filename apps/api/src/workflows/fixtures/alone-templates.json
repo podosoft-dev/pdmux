@@ -118,7 +118,8 @@
             }
           ],
           "questions": {
-            "by": "ai"
+            "by": "ai",
+            "personMinutes": 30
           }
         },
         "position": {
@@ -193,7 +194,8 @@
             }
           ],
           "questions": {
-            "by": "ai"
+            "by": "ai",
+            "personMinutes": 30
           }
         },
         "position": {
@@ -382,7 +384,7 @@
         "when": "success"
       }
     ],
-    "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over."
+    "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person: 30 minutes for an answer in the session, and the run's owner is told. With no answer the run stops and the issue gets a comment. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over."
   },
   "githubIssues": {
     "schema": "pdmux.workflow/v1",
@@ -475,7 +477,8 @@
             }
           ],
           "questions": {
-            "by": "ai"
+            "by": "ai",
+            "personMinutes": 30
           }
         },
         "position": {
@@ -937,7 +940,8 @@
             }
           ],
           "questions": {
-            "by": "ai"
+            "by": "ai",
+            "personMinutes": 30
           }
         },
         "position": {

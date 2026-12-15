@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -44,6 +44,7 @@
     questionsFor,
     questionsOf,
     withQuestionsMax,
+    withQuestionsPersonMinutes,
     withQuestionsRules,
     withSkip,
     saveOf,
@@ -683,6 +684,12 @@
           <Label for={`${id}-max`}>{copy.sheet.questionsMax}</Label>
           <Input class="tap-target" id={`${id}-max`} type="number" inputmode="numeric" min={QUESTIONS_MAX.min} max={QUESTIONS_MAX.max} placeholder={String(QUESTIONS_MAX.default)} value={asked.max === undefined ? "" : String(asked.max)} disabled={!editable}
             oninput={(event) => setField(spec.name, withQuestionsMax(block, numberOf(event.currentTarget.value)))} data-testid="workflow-questions-max" />
+        </div>
+        <div class="grid gap-1.5">
+          <Label for={`${id}-person`}>{copy.sheet.questionsPersonMinutes}</Label>
+          <Input class="tap-target" id={`${id}-person`} type="number" inputmode="numeric" min={QUESTIONS_PERSON_MINUTES.min} max={QUESTIONS_PERSON_MINUTES.max} value={asked.personMinutes === undefined ? "" : String(asked.personMinutes)} disabled={!editable}
+            aria-describedby={`${id}-person-help`} oninput={(event) => setField(spec.name, withQuestionsPersonMinutes(block, numberOf(event.currentTarget.value)))} data-testid="workflow-questions-person-minutes" />
+          <p id={`${id}-person-help`} class="text-muted-foreground text-xs">{copy.sheet.questionsPersonMinutesHelp}</p>
         </div>
       {/if}
     </div>

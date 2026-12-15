@@ -132,6 +132,8 @@
         </div>
         <div class="flex items-center gap-2">
           <Button size="sm" variant="outline" class={ACTION} onclick={() => onOpenSession(item.session.slot)} data-testid="home-session-open">{copy.openInTerminal}</Button>
+          <!-- A session a run holds waits on a question the run handed to a person: the run is the other way in. -->
+          {#if item.session.run}<Button size="sm" variant="ghost" class={ACTION} href={`/workflows/runs/${encodeURIComponent(item.session.run.runId)}`} data-testid="home-session-run">{copy.viewRun}</Button>{/if}
         </div>
       {/if}
     </li>

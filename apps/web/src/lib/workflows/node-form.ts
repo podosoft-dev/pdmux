@@ -30,6 +30,7 @@ import {
   installedPrograms,
   QUESTIONS_MAX,
   QUESTIONS_NEW,
+  QUESTIONS_PERSON_MINUTES,
   REPEAT_TYPE,
   sessionNodeOf,
   TASK_RESULT_FIELDS,
@@ -731,11 +732,15 @@ export function withSkip(rule: NonNullable<ReturnType<typeof skipOf>>, key: "max
 }
 
 /** A node's `questions` block as the form draws it, or null when a person answers what the CLI asks. */
-export function questionsOf(value: unknown): { rules: string; max: number | undefined } | null {
+export function questionsOf(value: unknown): { rules: string; max: number | undefined; personMinutes: number | undefined } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const block = value as Record<string, unknown>;
   if (block.by !== "ai") return null;
-  return { rules: typeof block.rules === "string" ? block.rules : "", max: typeof block.max === "number" ? block.max : undefined };
+  return {
+    rules: typeof block.rules === "string" ? block.rules : "",
+    max: typeof block.max === "number" ? block.max : undefined,
+    personMinutes: typeof block.personMinutes === "number" ? block.personMinutes : undefined,
+  };
 }
 
 /** The `questions` value for a choice of who answers: the AI starts from the defaults, and a person is no block at all. */
@@ -748,6 +753,16 @@ export function questionsFor(by: "ai" | "person", current: unknown): Record<stri
 export function withQuestionsRules(block: Record<string, unknown>, rules: string): Record<string, unknown> {
   const { rules: _removed, ...rest } = block;
   return rules.trim() === "" ? rest : { ...rest, rules };
+}
+
+/**
+ * The block with the minutes a question handed to a person stays open changed: a number is held to
+ * QUESTIONS_PERSON_MINUTES (1..1440), an empty box takes it out (open until the step's own time limit).
+ */
+export function withQuestionsPersonMinutes(block: Record<string, unknown>, minutes: number | undefined): Record<string, unknown> {
+  const { personMinutes: _removed, ...rest } = block;
+  if (minutes === undefined || !Number.isFinite(minutes)) return rest;
+  return { ...rest, personMinutes: Math.min(QUESTIONS_PERSON_MINUTES.max, Math.max(QUESTIONS_PERSON_MINUTES.min, Math.round(minutes))) };
 }
 
 /** The block with the most judge calls changed: a number is held to QUESTIONS_MAX (1..200), an empty box takes it out (the default). */

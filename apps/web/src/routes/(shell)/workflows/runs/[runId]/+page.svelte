@@ -73,7 +73,7 @@
   import { takenDefaults } from "#lib/workflows/defaults.js";
   import { indexIssues } from "#lib/workflows/graph.js";
   import { judgeCostText } from "#lib/workflows/outcome-period.js";
-  import { approvalOfStep, cleanupTone, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
+  import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
@@ -173,6 +173,8 @@
   const focusDef = $derived(focusNode ? (definition?.nodes.find((node) => node.id === focusNode) ?? null) : null);
   const focusSession = $derived(definition && focusNode ? sessionOfNode(definition, run.steps, focusNode) : null);
   const waiting = $derived(run.steps.flatMap((step) => approvalOfStep(step, run) ?? []));
+  // A question the AI handed to a person: it waits for an answer in the session, worded as an approval wait is.
+  const heldQuestions = $derived(active ? [...latest.values()].flatMap((step) => (heldQuestionOf(step) ? [{ step, session: definition ? sessionOfNode(definition, run.steps, step.nodeId) : null }] : [])) : []);
   const changed = $derived(changedNodes(run.changes ?? []));
   // The default branches this run took: the canvas draws them, dotted, beside the drawn lines.
   const taken = $derived(definition ? takenDefaults(definition, run.steps) : []);
@@ -525,6 +527,17 @@
         <section class="grid shrink-0 gap-2" aria-label={copy.runView.approvals} data-testid="workflow-run-approvals">
           {#each waiting as approval (approval.stepId)}
             <ApprovalCard {approval} onAnswered={() => void reload()} />
+          {/each}
+        </section>
+      {/if}
+      {#if heldQuestions.length > 0}
+        <section class="grid shrink-0 gap-2" aria-label={copy.runView.waitingFor.approval} data-testid="workflow-run-held-questions">
+          {#each heldQuestions as held (held.step.id)}
+            <div class="bg-card border-line-soft grid min-w-0 gap-2 rounded-lg border border-s-[3px] border-s-status-warning p-3" data-testid="workflow-run-held-question" data-node-id={held.step.nodeId}>
+              <p class="text-status-warning text-sm font-medium">{copy.runView.waitingFor.approval}</p>
+              <p class="text-sm break-words">{copy.runView.heldQuestion}</p>
+              {#if held.session}<SessionActions session={held.session} />{/if}
+            </div>
           {/each}
         </section>
       {/if}

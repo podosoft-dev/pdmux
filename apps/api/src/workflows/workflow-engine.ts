@@ -146,7 +146,7 @@ import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } fro
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
-import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
+import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
 export const FLOW_START_JOB = "pdmux.flow.start";
@@ -353,6 +353,8 @@ export interface WorkflowEvents {
   /** An approval still unanswered when its reminder came due: the same notice again, saying so. */
   reminded(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null, reminder: ApprovalReminder): void;
   decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void;
+  /** A question of the coding CLI handed to a person while the step waits: told as an approval is (`ask-desk.ts`). */
+  question?(run: WorkflowRun, step: WorkflowStep, held: { id: string; kind: string }): void;
 }
 
 /** Which reminder this is (`n` of `of`) and how long the approval has waited. */
@@ -2764,6 +2766,7 @@ export class WorkflowEngine {
     const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
     if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
     const activity = found?.activity;
+    if (activity) turn.gate?.seen?.(activity);
     // ⚠ AN IDLE FROM BEFORE THE PROMPT IS NOT AN ANSWER. The last heartbeat may still
     // show the CLI idle from before the text went in; only a state entered after the
     // latest request this run sent to the session counts.
@@ -3409,7 +3412,8 @@ export class WorkflowEngine {
     if (!isRecord(node.config.questions)) return inner(undefined, step);
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
-    return (await withQuestions(this.askPort(), { run, definition, node, step, session, deadline: this.deadline(step, node, fallbackMs) }, inner)) as StepResult;
+    const deadline = this.deadline(step, node, fallbackMs);
+    return keepStepLimit(await withQuestions(this.askPort(), { run, definition, node, step, session, deadline }, inner), deadline) as StepResult;
   }
 
   private askPort(): DeskPort<WorkflowRun, WorkflowStep, HeldSession> {
@@ -3456,7 +3460,7 @@ export class WorkflowEngine {
         return stepHookNote(node.type, found?.activity?.profile ?? null, view.hookState)?.state === "absent";
       },
       // No status changes: the step still waits for the terminal, where the person answers.
-      heldForPerson: (run) => this.event((events) => events.run(run, "needs-attention", null)),
+      heldForPerson: (run, step, held) => this.event((events) => events.question?.(run, step, held)),
       resultFile: (run, node, step) => (node.type === TASK_TYPE && taskFormat(node.config) ? taskTemplateValues(taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt })).task.resultPath : null),
       hasBranch: (definition, node, branch) => branchLeaves(definition, node, branch),
     };
