@@ -19,7 +19,8 @@
    * The dialog is placed in the visible part of the window (the on-screen keyboard open, read from
    * the visual viewport, since the keyboard does not change the layout a media query reads). On a low
    * window it takes that part's whole height, so its edge never cuts across the app's tab bar, the row is slimmer, and a field that has
-   * the focus is scrolled whole into view each time the visible part changes. A field's error takes
+   * the focus is scrolled whole into view each time the visible part changes; the dialog follows that part at once, with no
+   * transition, so the field is scrolled against the height it ends at. A field's error takes
    * the place of its hint: both would say the same shape twice. The line at the top and the hints of
    * the label and the author follow how it runs: without a person they pick, they are not optional.
    */
@@ -188,8 +189,13 @@
   const low = $derived(asking !== null && visible !== null && visible.height < LOW_WINDOW);
   /** The visible part, for the classes to place the dialog in (`WINDOW_PHONE` on a phone). */
   const placed = $derived(visible ? `--pdmux-visible-top: ${visible.top}px; --pdmux-visible-height: ${visible.height}px` : undefined);
-  /** Centred in the visible part, at most 90% of it; the questions at a height of their own, which no answer changes. */
-  const CENTRED = "top-[calc(var(--pdmux-visible-top,0px)_+_var(--pdmux-visible-height,100dvh)/2)] max-h-[calc(var(--pdmux-visible-height,100dvh)*0.9)] sm:max-w-2xl";
+  /**
+   * Centred in the visible part, at most 90% of it; the questions at a height of their own, which no answer changes.
+   * ⚠ `transition-none`: shadcn's `duration-100` with no transition property makes every property a transition, so
+   * the dialog took 100ms to follow the keyboard, and the focused field, still in view when `keepFocusedInView` ran,
+   * ended under the fold. The opening animation is a keyframe animation and keeps its `duration-100`.
+   */
+  const CENTRED = "top-[calc(var(--pdmux-visible-top,0px)_+_var(--pdmux-visible-height,100dvh)/2)] max-h-[calc(var(--pdmux-visible-height,100dvh)*0.9)] transition-none sm:max-w-2xl";
   const QUESTIONS_HEIGHT = "h-[min(48rem,calc(var(--pdmux-visible-height,100dvh)*0.9))]";
   // After `WINDOW_PHONE`, so a low phone window keeps 8px under its buttons, not the phone's 16.
   const LOW_HEIGHT = "h-[var(--pdmux-visible-height,100dvh)] max-h-none gap-2 p-2 max-[899px]:pb-[calc(0.5rem+env(safe-area-inset-bottom))]";

@@ -268,22 +268,28 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     }
 
     // The keyboard opens after the field takes the focus: the window gets lower under it, and the field stays whole in view.
-    const phone = await browser.newContext({ viewport: { width: 320, height: 568 }, hasTouch: true, isMobile: true, storageState: "playwright/.auth/pdmux-e2e.json" });
-    try {
-      const small = await phone.newPage();
-      await openQuestions(small, "githubIssues");
-      await small.getByTestId("template-progress").click();
-      const field = small.locator('[data-template-field="blocked"]');
-      await field.focus();
-      await small.setViewportSize({ width: 320, height: 300 });
-      await expect
-        .soft(async () => {
-          const [box, body] = [await field.boundingBox(), await small.getByTestId("template-questions-body").boundingBox()];
-          expect((box?.y ?? 0) >= (body?.y ?? 0) - 1 && (box?.y ?? 0) + (box?.height ?? 0) <= (body?.y ?? 0) + (body?.height ?? 0) + 1).toBe(true);
-        })
-        .toPass({ timeout: 3_000 });
-    } finally {
-      await phone.close();
+    // On a slow phone (the CPU at a quarter), measured once the dialog has settled at the window's height. The dialog
+    // used to take 100ms to follow the window (shadcn's `duration-100` made its height a transition): the field was
+    // scrolled against the height the dialog started at and ended under the fold, and a measure taken inside those
+    // 100ms still passed, so a quiet machine passed and a loaded one failed.
+    for (const [width, height, keyboard] of [[320, 568, 300], [390, 844, 460]] as const) {
+      const phone = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true, storageState: "playwright/.auth/pdmux-e2e.json" });
+      try {
+        const small = await phone.newPage();
+        await openQuestions(small, "githubIssues");
+        await small.getByTestId("template-progress").click();
+        const field = small.locator('[data-template-field="blocked"]');
+        await (await phone.newCDPSession(small)).send("Emulation.setCPUThrottlingRate", { rate: 4 });
+        await field.focus();
+        await small.setViewportSize({ width, height: keyboard });
+        const gallery = small.getByTestId("workflow-gallery");
+        await expect.poll(async () => Math.round((await gallery.boundingBox())?.height ?? 0), `${width}x${keyboard}`).toBe(keyboard);
+        const [box, body] = [await field.boundingBox(), await small.getByTestId("template-questions-body").boundingBox()];
+        expect.soft((box?.y ?? 0) >= (body?.y ?? 0) - 1 && (box?.y ?? 0) + (box?.height ?? 0) <= (body?.y ?? 0) + (body?.height ?? 0) + 1, `${width}x${height} to ${keyboard}`).toBe(true);
+        await expect.soft(small.getByTestId("template-create"), `${width}x${keyboard}`).toBeInViewport({ ratio: 1 });
+      } finally {
+        await phone.close();
+      }
     }
   });
 
