@@ -1,10 +1,6 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { createHmac } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { Elysia } from "elysia";
-import type { DataSource } from "typeorm";
 
 import { applyRunEdit, boxesOf, layoutPositions, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
 
@@ -12,23 +8,19 @@ import { apiKeySessionRecord } from "../auth/api-key-policy";
 import { AppException } from "../common/app-exception";
 import type { AppContext } from "../core/services";
 import { ServiceRegistry } from "../core/services";
-import { createAppDataSource } from "../database/app-data-source";
-import { APP_ENTITIES } from "../database/entities";
-import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { API_KEY_PREFIX } from "@podosoft/podokit-contracts";
 import { approvalKeyNotAllowed, approvalSkipNeedsPerson, WORKFLOW_APPROVE_SCOPE } from "../mcp/approval-right";
 import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PodokitKeyIdentities } from "../mcp/podokit-key-identity";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { WORKFLOW_DOCUMENTED_HTTP_ROUTES, WORKFLOW_HTTP_ROUTES } from "./workflow.contract";
-import { approvalDecided, type WorkflowEngine } from "./workflow-engine";
-import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion, type WorkflowDecisionVia } from "./workflow.entity";
+import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
-import { runForReader, WEBHOOK_BODY_MAX, WorkflowsService, type RunDetail } from "./workflows.service";
+import { runForReader, WEBHOOK_BODY_MAX, type RunDetail } from "./workflows.service";
+import { at, cleanFixtures, fixture, mcpOf, ORG, withKey, type Fixture } from "./workflow-http.fixture";
 
-const ORG = "personal:owner";
-const at = { x: 0, y: 0 };
+afterEach(cleanFixtures);
 
 describe("workflow routes", () => {
   it("serves exactly the routes its contract lists, in the documented form", () => {
@@ -42,130 +34,6 @@ describe("workflow routes", () => {
     expect(WORKFLOW_DOCUMENTED_HTTP_ROUTES).toContain("POST /workflows/hooks/{token}");
   });
 });
-
-interface Fixture {
-  db: DataSource;
-  root: string;
-  service: WorkflowsService;
-  /** `admins`: who is a server administrator now, as a key's approval right asks (`approval-right.ts`). */
-  state: { enabled: boolean; session: Record<string, unknown>; admins: Set<string> };
-  queued: string[];
-  /** The `enabled` of each workflow the service asked the engine to arm a schedule for. */
-  armed: boolean[];
-  /** Each audited request: its action and what it named. */
-  audited: Array<{ action: string; target: unknown }>;
-  /** The session each audited request was recorded under: who did it. */
-  auditedBy: unknown[];
-  /** The organization's members, as the service asks about an approval's named approvers. */
-  members: Set<string>;
-  handle(path: string, body: string, headers?: Record<string, string>): Promise<Response>;
-  get(path: string): Promise<Response>;
-  put(path: string, body: string): Promise<Response>;
-}
-
-const fixtures: Fixture[] = [];
-
-afterEach(async () => {
-  for (const fixture of fixtures.splice(0)) {
-    await fixture.db.destroy();
-    await rm(fixture.root, { recursive: true, force: true });
-  }
-});
-
-/**
- * The webhook route over a real service and a stand-in engine that records runs as
- * the real one does (one per delivery id) and queues nothing.
- */
-async function fixture(): Promise<Fixture> {
-  const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-http-"));
-  const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
-  await db.initialize();
-  const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep), notifyMemory: db.getRepository(WorkflowNotifyMemory) };
-  const queued: string[] = [];
-  const armed: boolean[] = [];
-  const engine = {
-    applySchedule: async (workflow: { enabled: boolean }) => { armed.push(workflow.enabled); },
-    createRun: async (input: Parameters<WorkflowEngine["createRun"]>[0]) => {
-      const version = await repos.versions.findOneOrFail({ where: { workflowId: input.workflow.id, version: input.workflow.currentVersion } });
-      const id = crypto.randomUUID();
-      try {
-        await repos.runs.insert({
-          id, organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
-          ownerTier: null, trigger: input.trigger, deliveryId: input.deliveryId, status: "pending", revision: 0, inputs: input.inputs, triggerData: null,
-          code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null, dryRun: input.dryRun === true,
-          startedViaKeyId: input.startedViaKeyId ?? null,
-        });
-      } catch {
-        const existing = await repos.runs.findOneOrFail({ where: { workflowId: input.workflow.id, deliveryId: input.deliveryId ?? "" } });
-        return { run: existing, duplicate: true };
-      }
-      queued.push(id);
-      return { run: await repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
-    },
-    // As the real one records a continue: a new run that names the run and the step it continues.
-    continueRun: async (input: Parameters<WorkflowEngine["continueRun"]>[0]) => {
-      const id = crypto.randomUUID();
-      const { workflowId, versionId, version, ownerId, ownerName, inputs } = input.from;
-      await repos.runs.insert({
-        id, organizationId: ORG, workflowId, versionId, version, ownerId, ownerName, ownerTier: null, trigger: "continue", deliveryId: null, status: "queued",
-        revision: 0, inputs, triggerData: null, code: null, message: null, startedById: input.startedBy.id, startedByName: input.startedBy.name,
-        continuedFromRunId: input.from.id, continuedFromNodeId: input.nodeId, startedAt: null, finishedAt: null,
-      });
-      queued.push(id);
-      return repos.runs.findOneOrFail({ where: { id } });
-    },
-    // As the real one records an answer: the first wins, and a later one is told who gave it.
-    decide: async (step: WorkflowStep, option: string, by: { id: string; name: string; via?: WorkflowDecisionVia }) => {
-      const current = await repos.steps.findOneOrFail({ where: { id: step.id } });
-      if (current.decision) throw approvalDecided(current);
-      await repos.steps.update({ id: step.id }, { status: "succeeded", wakeKind: null, decision: { option, byId: by.id, byName: by.name, at: new Date().toISOString(), ...(by.via ? { via: by.via } : {}) } });
-    },
-    // A person's changes to a running run. The real ones move the run; these only answer, so a
-    // test can read what each route gives back.
-    pause: async () => undefined,
-    resume: async () => undefined,
-    editRun: async (_run: WorkflowRun, _revision: number, edit: { nodeId: string }) => ({ nodeId: edit.nodeId, fields: [] }),
-    retryStep: async () => ({ outcome: "retried" }),
-    skipStep: async () => undefined,
-    // As the real one stops a clean-up: only one that is running.
-    stopCleanup: async (run: WorkflowRun) => {
-      const moved = await repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: "cancelled" });
-      if (!moved.affected) throw new AppException("CLEANUP_NOT_RUNNING", "This run has no clean-up running", 409);
-      return repos.runs.findOneOrFail({ where: { id: run.id } });
-    },
-  } as unknown as WorkflowEngine;
-  const audited: Array<{ action: string; target: unknown }> = [];
-  const auditedBy: unknown[] = [];
-  const members = new Set(["owner", "reviewer"]);
-  const service = new WorkflowsService(repos, engine, Date.now, undefined, {
-    present: async (_organizationId, ids) => new Set(ids.filter((id) => members.has(id))),
-    names: async (_organizationId, ids) => new Map(ids.filter((id) => members.has(id)).map((id) => [id, `Name of ${id}`])),
-  });
-  // The person signed in: an administrator of the fleet `ORG`.
-  const person = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
-  const state = { enabled: true, session: person as Record<string, unknown>, admins: new Set(["owner"]) };
-  const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
-    auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
-  services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
-  const app = new Elysia()
-    .onError(({ error, set }) => {
-      if (error instanceof AppException) {
-        set.status = error.statusCode;
-        return { error: { code: error.code } };
-      }
-      return undefined;
-    })
-    .use(workflowHttpPlugin({ services } as AppContext));
-  const made: Fixture = {
-    db, root, service, state, queued, armed, audited, auditedBy, members,
-    handle: (path, body, headers = {}) => app.handle(new Request(`http://localhost${path}`, { method: "POST", body, headers: { "content-type": "application/json", ...headers } })),
-    get: (path) => app.handle(new Request(`http://localhost${path}`)),
-    put: (path, body) => app.handle(new Request(`http://localhost${path}`, { method: "PUT", body, headers: { "content-type": "application/json" } })),
-  };
-  fixtures.push(made);
-  return made;
-}
 
 async function hook(f: Fixture, signature: boolean): Promise<{ path: string; secret: string | null }> {
   const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
@@ -834,14 +702,6 @@ async function runWithScreen(f: Fixture): Promise<string> {
   return id;
 }
 
-function mcpOf(f: Fixture, tier: "read" | "admin", key: { keyId: string; keyName: string; canApprove: boolean } = { keyId: "tok-1", keyName: "laptop", canApprove: false }): ApiFleetGateway {
-  return new ApiFleetGateway(
-    { userId: "owner", organizationId: ORG, tier, effectiveTier: tier, credential: "api-key", ...key },
-    { hosts: {} as never, hostServices: {} as never, metrics: {} as never, git: {} as never, enrollments: {} as never, exec: {} as never, updates: {} as never, origin: "https://pdmux.example.test", scopeLabel: "my fleet", audit: () => undefined,
-      workflows: { service: f.service, enabled: async () => true, programs: { catalog: async () => [] } as never, connections: { list: async () => [] } as never, nameOf: async () => "Owner" } },
-  );
-}
-
 function asKey(f: Fixture, tier: "read" | "write"): void {
   f.state.session = { ...f.state.session, apiKey: { keyId: "key-1", name: "ci", userId: "owner", tier, scopes: [], organizationId: ORG } };
 }
@@ -1035,12 +895,6 @@ async function waitingApproval(f: Fixture, runId: string): Promise<string> {
     output: { title: "Ship?", options: [{ id: "go", label: "Ship" }, { id: "hold", label: "Hold" }] }, startedAt: new Date(), finishedAt: null,
   });
   return id;
-}
-
-/** The session a personal API key gets on the REST API, as the auth layer builds it (`AuthService`). */
-function withKey(f: Fixture, keyId: string, name: string, scopes: string[] = []): void {
-  const identity = { keyId, name, userId: "owner", tier: "write" as const, scopes, organizationId: ORG };
-  f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: apiKeySessionRecord(identity, new Date(Date.now() + 60_000)), apiKey: identity };
 }
 
 async function startOverRest(f: Fixture, workflowId: string): Promise<string> {

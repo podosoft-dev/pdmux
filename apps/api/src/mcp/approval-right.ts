@@ -35,6 +35,16 @@ export function approvalKeyNotAllowed(): AppException {
   return new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key is not allowed to decide approvals. ${APPROVAL_GATE_NOTE}`, 403);
 }
 
+/** Why turning a workflow on needs the approval right, told with every refusal and every workflow saved turned off. */
+export const ENABLE_NOTE =
+  "Turning a workflow on lets its schedule or webhook start runs with nobody there, so a key needs the workflow:approve scope a server " +
+  "administrator gave. Without it, a workflow is saved turned off: tell the person to turn it on from the workflows page. Turning one off needs no scope.";
+
+/** A key without the approval right turning a workflow on (or importing one turned on), refused the same way at both doors. */
+export function enableKeyNotAllowed(): AppException {
+  return new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key may not turn a workflow on. ${ENABLE_NOTE}`, 403);
+}
+
 /**
  * ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it
  * lets the run on. No key does it, allowed to approve or not; a person skips it on the page.

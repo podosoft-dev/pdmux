@@ -549,7 +549,18 @@ not being allowed to remove the question.
 So, for a token, the API refuses each of these with `APPROVAL_NEEDS_PERSON` (403) and the
 reason. The check is one pure function (`apps/api/src/mcp/approval-gate.ts`), run on a
 save against the current version and on a run edit against the run's own copy (its
-version's when it has none). An existing approval must:
+version's when it has none). Both doors call it through the same functions
+(`apps/api/src/mcp/approval-doors.ts`): MCP for every token, the REST API for a personal API
+key without the `workflow:approve` scope (`POST /workflows`, `POST /workflows/import`,
+`PUT /workflows/:workflowId`, `POST /workflows/runs/:runId/edits`), each refusal audited.
+
+**Continuing past an approval nobody granted is deciding it.** A continue carries the steps
+before the one it starts from and runs that one and all after it. From past an approval that
+was answered the other way, timed out or never reached in the run it continues, it would run
+what a person never let run. So a key without the scope is refused that continue with
+`APPROVAL_NEEDS_PERSON` (403), over `workflow_run_continue` (and its plan) and over
+`POST /workflows/runs/:runId/continue` alike. Continuing from the approval itself asks it again,
+and continuing past one somebody granted in that run goes on. An existing approval must:
 
 1. keep its settings (type, config, timeout, retry, `onError`), apart from its name and
    place on the canvas;
@@ -583,13 +594,15 @@ off. The same runs then start on the same schedule, and nobody is asked. That ha
 update and went in as a new workflow, with the old one turned off.
 
 A workflow that is on starts runs with nobody there (its schedule, its webhook). Deciding
-that it may is the decision the `workflow:approve` scope stands for, so through MCP:
+that it may is the decision the `workflow:approve` scope stands for, so through MCP and the
+REST API alike:
 
-- `workflow_create` from a key without the scope saves the workflow **turned off**, and the
-  answer adds a note to ask the person to turn it on from the workflows page. The admin
-  tier is not the scope: an admin key without it is held the same way;
-- `workflow_set_enabled` with `enabled: true` from such a key is refused with
-  `APPROVAL_KEY_NOT_ALLOWED` (403) and audited. Turning one off needs no scope;
+- `workflow_create` (and `POST /workflows`) from a key without the scope saves the workflow
+  **turned off**, and the tool's answer adds a note to ask the person to turn it on from the
+  workflows page. The admin tier is not the scope: an admin key without it is held the same way;
+- `workflow_set_enabled` with `enabled: true` (and `PATCH /workflows/:workflowId` with
+  `enabled: true`, or `POST /workflows/import` with `enabled: true`) from such a key is refused
+  with `APPROVAL_KEY_NOT_ALLOWED` (403) and audited. Turning one off needs no scope;
 - a key with the scope saves workflows on and turns them on. It may already answer the
   gates of runs it did not start, so this gives it nothing more.
 

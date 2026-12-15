@@ -40,7 +40,7 @@ import type {
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hostHooksReport } from "./host-hooks-report";
-import { applyRunEdit, asksBeforeNothing, cutText, isTimeZone, parseWorkflow, storeSchedule, textLength, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { asksBeforeNothing, cutText, isTimeZone, storeSchedule, textLength } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -52,7 +52,8 @@ import { MetricsService } from "../metrics/metrics.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
-import { approvalKeyNotAllowed, approvalSkipNeedsPerson } from "./approval-right";
+import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate } from "./approval-doors";
+import { approvalKeyNotAllowed, approvalSkipNeedsPerson, ENABLE_NOTE, enableKeyNotAllowed } from "./approval-right";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { ClaimsService } from "../claims/claims.service";
 import type { SessionNotesService } from "../notes/session-notes.service";
@@ -68,7 +69,6 @@ import { approvalForReadKey, runForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import { assertTraceCaller, MCP_TRACE_METER, traceGivenOf } from "../workflows/trace-input";
-import { assertGateKept, NO_WORKFLOW } from "./approval-gate";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 
 /** How long a session tool waits for its outcome before answering with the dispatch id. */
@@ -948,14 +948,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
     const { definition, schedule } = withSchedule(input.definition, input.schedule);
     // A new workflow has no approval to weaken, but it may not bring a grant of its own.
-    const parsed = parseWorkflow(definition);
-    if (parsed.ok) {
-      try {
-        assertGateKept(NO_WORKFLOW, parsed.definition);
-      } catch (error) {
-        this.deps.audit({ tool: "workflow_create", target: { type: "workflow" }, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
-        throw error;
-      }
+    try {
+      await assertSaveKeepsGate(this.workflows.service, this.scope, null, definition);
+    } catch (error) {
+      this.deps.audit({ tool: "workflow_create", target: { type: "workflow" }, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
+      throw error;
     }
     const enabled = this.identity.canApprove;
     const created = await this.workflows.service.create(this.scope, await this.workflowActor(), definition, { enabled });
@@ -972,15 +969,13 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowUpdate(workflowId: string, input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown> {
     const { service } = this.workflows;
     const { definition, schedule } = withSchedule(input.definition, input.schedule);
-    const parsed = parseWorkflow(definition);
-    if (parsed.ok) {
-      const current = await service.definition(this.scope, workflowId);
-      try {
-        assertGateKept(current, parsed.definition);
-      } catch (error) {
+    try {
+      await assertSaveKeepsGate(service, this.scope, workflowId, definition);
+    } catch (error) {
+      if (error instanceof AppException && error.code === "APPROVAL_NEEDS_PERSON") {
         this.deps.audit({ tool: "workflow_update", target: { type: "workflow", id: workflowId }, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
-        throw error;
       }
+      throw error;
     }
     const updated = await service.update(this.scope, workflowId, await this.workflowActor(), definition);
     this.deps.audit({ tool: "workflow_update", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { version: updated.currentVersion, nodes: updated.definition.nodes.length } });
@@ -990,7 +985,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowSetEnabled(workflowId: string, enabled: boolean): Promise<unknown> {
     if (enabled && !this.identity.canApprove) {
       this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: workflowId }, metadata: { enabled, refused: "APPROVAL_KEY_NOT_ALLOWED" } });
-      throw new AppException("APPROVAL_KEY_NOT_ALLOWED", `This key may not turn a workflow on. ${ENABLE_NOTE}`, 403);
+      throw enableKeyNotAllowed();
     }
     const updated = await this.workflows.service.setEnabled(this.scope, workflowId, await this.workflowActor(), enabled);
     this.deps.audit({ tool: "workflow_set_enabled", target: { type: "workflow", id: updated.id, label: updated.name }, metadata: { enabled } });
@@ -1051,6 +1046,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    * a model hears the refusal before it asks a person anything.
    */
   async workflowRunContinuePlan(runId: string, nodeId: string): Promise<DestroyPlan | null> {
+    await this.assertContinueKept(runId, nodeId);
     const preview = await this.workflows.service.continuePreview(this.scope, runId, await this.workflowActor(), nodeId, { allowDisabled: this.identity.canApprove });
     if (!preview.confirm) return null;
     this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: runId }, metadata: { nodeId, dryRun: true, confirmed: false } });
@@ -1070,12 +1066,26 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowRunContinue(runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunStarted> {
     const { service, enabled } = this.workflows;
     if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
+    await this.assertContinueKept(runId, nodeId);
     const run = await service.continueRun(this.scope, runId, await this.workflowActor(), { nodeId, confirm }, {
       // ⚠ Only a key that may approve can run what is turned off, as for a start.
       allowDisabled: this.identity.canApprove,
     });
     this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: run.id }, metadata: { workflowId: run.workflowId, fromRunId: runId, nodeId, status: run.status, confirmed: confirm } });
     return { run };
+  }
+
+  /** A key without the approval right continues no run past an approval nobody granted in it (`assertContinueKeepsGate`). */
+  private async assertContinueKept(runId: string, nodeId: string): Promise<void> {
+    if (this.identity.canApprove) return;
+    try {
+      await assertContinueKeepsGate(this.workflows.service, this.scope, runId, nodeId);
+    } catch (error) {
+      if (error instanceof AppException && error.code === "APPROVAL_NEEDS_PERSON") {
+        this.deps.audit({ tool: "workflow_run_continue", target: { type: "workflow-run", id: runId }, metadata: { nodeId, refused: "APPROVAL_NEEDS_PERSON" } });
+      }
+      throw error;
+    }
   }
 
   async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number; includeCheckOnly?: boolean }): Promise<unknown> {
@@ -1144,24 +1154,13 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    */
   async workflowRunEdit(runId: string, edit: WorkflowRunEditInput): Promise<unknown> {
     const { service } = this.workflows;
-    const run = await service.getRun(this.scope, runId);
-    // ⚠ THE PREVIEW HOLDS ONLY AT THE REVISION IT READ. A run's definition changes only with
-    // its revision, and the engine applies an edit only at the revision it is given — so
-    // when the two agree here, the definition checked is the one the edit will change.
-    if (run.revision !== edit.revision) {
-      throw new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: run.revision });
-    }
-    // Null is "as its version has it" — an un-edited run is checked against that, not skipped.
-    const definition = run.definition ?? (await service.definition(this.scope, run.workflowId, run.version));
-    const started = new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId));
-    const preview = applyRunEdit(definition, runEditOf(edit), started);
-    if (preview.ok) {
-      try {
-        assertGateKept(definition, preview.definition);
-      } catch (error) {
+    try {
+      await assertRunEditKeepsGate(service, this.scope, runId, edit);
+    } catch (error) {
+      if (error instanceof AppException && error.code === "APPROVAL_NEEDS_PERSON") {
         this.deps.audit({ tool: "workflow_run_edit", target: { type: "workflow-run", id: runId }, metadata: { action: edit.action, nodeId: edit.nodeId, refused: "APPROVAL_NEEDS_PERSON" } });
-        throw error;
       }
+      throw error;
     }
     const result = await service.editRun(this.scope, runId, await this.workflowActor(), edit);
     // Ids and setting names only: a step's settings can hold a prompt.
@@ -1482,10 +1481,6 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
   };
 }
 
-const ENABLE_NOTE =
-  "Turning a workflow on lets its schedule or webhook start runs with nobody there, so through MCP it needs a key a server administrator " +
-  "gave the workflow:approve scope. Without one, a workflow is saved turned off: tell the person to turn it on from the workflows page. Turning one off needs no scope.";
-
 function settableFlags(): string[] {
   return Object.keys(APP_FLAG_DEFAULTS).filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));
 }
@@ -1558,15 +1553,6 @@ function targetBrief(view: TargetView): NotifyTargetBrief {
     createdAt: view.createdAt,
     updatedAt: view.updatedAt,
   };
-}
-
-/** The engine's edit from the tool's arguments; what the engine does not take is dropped. */
-function runEditOf(edit: WorkflowRunEditInput): RunEdit {
-  // The engine validates the node itself (NODE_TYPE_INVALID, WORKFLOW_INVALID); this is the tool's object, passed on.
-  const node = { config: {}, ...(edit.node ?? {}) } as RunEditNode & { type: string };
-  if (edit.action === "delete") return { action: "delete", nodeId: edit.nodeId };
-  if (edit.action === "insert") return { action: "insert", nodeId: edit.nodeId, position: edit.position ?? "after", node };
-  return { action: "update", nodeId: edit.nodeId, node };
 }
 
 /**

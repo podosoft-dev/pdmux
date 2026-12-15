@@ -4,6 +4,11 @@
 
 ## 0.23.0
 
+- Changed: over the REST API a personal API key without `workflow:approve` is now held to what MCP
+  holds it to. A save, a run edit or a continue that would get past an approval nobody granted is
+  refused with `APPROVAL_NEEDS_PERSON`; turning a workflow on (`PATCH`, or an import with `enabled: true`)
+  with `APPROVAL_KEY_NOT_ALLOWED`; and `POST /workflows` saves the workflow turned off. Over MCP, such a key
+  is now also refused a continue past an approval nobody granted.
 - Fixed: the coding CLI's words quoted in an issue's comment, and the questions and answers a run keeps,
   now mask a secret named with spaces around its sign, AWS key ids and secret keys, well-known token
   prefixes and hex keys of 32 or more digits; a `file://` address and a Windows share keep only their last part.

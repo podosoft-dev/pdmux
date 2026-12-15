@@ -1,0 +1,83 @@
+import { applyRunEdit, parseWorkflow, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
+
+import { AppException } from "../common/app-exception";
+import type { WorkflowsService } from "../workflows/workflows.service";
+import { assertGateKept, continuePastApproval, NO_WORKFLOW } from "./approval-gate";
+
+/**
+ * What a credential that may not get past a person's approval is asked before it saves a workflow,
+ * edits a run or continues one.
+ *
+ * ⚠ ONE PLACE DECIDES, TWO DOORS ASK IT. MCP (`fleet-gateway.ts`) and the REST API
+ * (`workflow.http.ts`) call these same functions and refuse with the same code
+ * (`APPROVAL_NEEDS_PERSON`). The REST door asked only the key's tier here once, and a key MCP
+ * refused took an approval out of a run over REST. Who is asked is each door's: MCP asks every key
+ * on a save and a run edit, REST a key without the approval right (`approval-right.ts`); a person
+ * signed in is never asked.
+ */
+
+/** What these read of the workflows service: a run, and a workflow's definition. */
+type Reader = Pick<WorkflowsService, "getRun" | "definition">;
+
+/** The parts of a run edit both doors take: MCP's tool arguments and the REST body. */
+export interface RunEditAsked {
+  revision: number;
+  action: "update" | "delete" | "insert";
+  nodeId: string;
+  position?: "before" | "after";
+  node?: Record<string, unknown>;
+}
+
+/**
+ * A new workflow (`workflowId` null) or a new version, checked against what is saved now. A document
+ * the parser refuses goes on to the service, which answers with its issues.
+ */
+export async function assertSaveKeepsGate(service: Reader, organizationId: string, workflowId: string | null, raw: unknown): Promise<void> {
+  const parsed = parseWorkflow(raw);
+  if (!parsed.ok) return;
+  assertGateKept(workflowId === null ? NO_WORKFLOW : await service.definition(organizationId, workflowId), parsed.definition);
+}
+
+/**
+ * ⚠ THE EDIT IS TRIED ON THE RUN'S OWN COPY FIRST, read-only, and refused when it would take out,
+ * change or route around an approval still ahead. An edit the engine itself refuses (a stale
+ * revision, a step already started) goes on to it for its own answer.
+ */
+export async function assertRunEditKeepsGate(service: Reader, organizationId: string, runId: string, edit: RunEditAsked): Promise<void> {
+  const run = await service.getRun(organizationId, runId);
+  // ⚠ THE PREVIEW HOLDS ONLY AT THE REVISION IT READ. A run's definition changes only with
+  // its revision, and the engine applies an edit only at the revision it is given — so
+  // when the two agree here, the definition checked is the one the edit will change.
+  if (run.revision !== edit.revision) {
+    throw new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: run.revision });
+  }
+  // Null is "as its version has it" — an un-edited run is checked against that, not skipped.
+  const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
+  const started = new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId));
+  const preview = applyRunEdit(definition, runEditOf(edit), started);
+  if (preview.ok) assertGateKept(definition, preview.definition);
+}
+
+/**
+ * ⚠ CONTINUING PAST AN APPROVAL NOBODY GRANTED IS DECIDING IT. A continue carries the steps before
+ * the one it starts from and runs that one and all after it, so from past an approval that was
+ * answered the other way or timed out it runs what a person never let run.
+ */
+export async function assertContinueKeepsGate(service: Reader, organizationId: string, runId: string, nodeId: string): Promise<void> {
+  const run = await service.getRun(organizationId, runId);
+  const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
+  const gate = continuePastApproval(definition, run.steps, nodeId);
+  if (gate !== null) {
+    throw new AppException("APPROVAL_NEEDS_PERSON", `Continuing from ${nodeId} would pass the approval ${gate}, which nobody granted in this run. ${APPROVAL_GATE_NOTE}`, 403, { approval: gate });
+  }
+}
+
+/** The engine's edit from what was asked; what the engine does not take is dropped. */
+function runEditOf(edit: RunEditAsked): RunEdit {
+  // The engine validates the node itself (NODE_TYPE_INVALID, WORKFLOW_INVALID); this is the caller's object, passed on.
+  const node = { config: {}, ...(edit.node ?? {}) } as RunEditNode & { type: string };
+  if (edit.action === "delete") return { action: "delete", nodeId: edit.nodeId };
+  if (edit.action === "insert") return { action: "insert", nodeId: edit.nodeId, position: edit.position ?? "after", node };
+  return { action: "update", nodeId: edit.nodeId, node };
+}

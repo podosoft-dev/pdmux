@@ -166,6 +166,41 @@ export function assertGateKept(before: Graph, after: Graph): void {
   }
 }
 
+/** A step of the run being continued, as far as an approval's answer goes. */
+interface AnsweredStep {
+  nodeId: string;
+  status: string;
+  branch: string | null;
+  decision: unknown;
+  pass?: number;
+}
+
+/**
+ * The approval a continue from `nodeId` would pass without anybody having granted it in the run it
+ * continues, or null. An approval the continue runs again asks again; one it carries was granted
+ * only when somebody answered it and the answer leads on to the step continued from. Answered the
+ * other way, timed out, skipped or never reached: not granted.
+ */
+export function continuePastApproval(definition: Graph, steps: readonly AnsweredStep[], nodeId: string): string | null {
+  const graph = followed(definition);
+  const node = graph.nodes.find((candidate) => candidate.id === nodeId);
+  // The engine refuses a step that is not there on its own (`NODE_NOT_FOUND`).
+  if (!node) return null;
+  // Inside a group, the pass starts again at the group: everything in it runs again.
+  const from = node.group ?? node.id;
+  const again = reachable(graph, [from], null);
+  for (const gate of graph.nodes) {
+    if (gate.type !== APPROVAL || again.has(gate.id) || !reachable(graph, [gate.id], null).has(from)) continue;
+    const step = steps.filter((candidate) => candidate.nodeId === gate.id).sort((a, b) => (b.pass ?? 0) - (a.pass ?? 0))[0];
+    if (step?.status === "succeeded" && step.decision) {
+      const answer = graph.edges.filter((edge) => edge.from === gate.id && edge.when === step.branch).map((edge) => edge.to);
+      if (reachable(graph, answer, null).has(from)) continue;
+    }
+    return gate.id;
+  }
+  return null;
+}
+
 /** As the engine decides it when it makes a run: asked for, or a webhook by default. */
 function asksBeforeStart(definition: Graph): boolean {
   const trigger = definition.nodes.find((node) => node.type.startsWith("trigger."));

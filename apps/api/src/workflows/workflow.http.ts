@@ -9,7 +9,8 @@ import { dto } from "../common/dto";
 import { clientAddressOf } from "../core/client-address";
 import type { AppPlugin } from "../core/services";
 import { resolveScopeId } from "../fleet/session-scope";
-import { approvalKeyNotAllowed, approvalSkipNeedsPerson, keyMayApprove } from "../mcp/approval-right";
+import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate } from "../mcp/approval-doors";
+import { approvalKeyNotAllowed, approvalSkipNeedsPerson, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, isReadKey, runForReadKey } from "./run-redaction";
@@ -47,6 +48,20 @@ async function assertKeyMayApprove(session: AuthSession, isServerAdmin: (userId:
   if (keyOf(session) === null) return;
   if (!session.apiKey || !(await keyMayApprove(session.apiKey, isServerAdmin))) throw approvalKeyNotAllowed();
 }
+
+/**
+ * ⚠ A KEY WITHOUT THE APPROVAL RIGHT IS HELD TO WHAT MCP HOLDS IT TO (`approval-doors.ts`): it saves,
+ * edits and continues nothing past a person's approval, and it turns no workflow on. These routes
+ * asked only the key's tier once, so what MCP refused a key went through here. A person signed in,
+ * and a key a server administrator gave the right, are not asked.
+ */
+async function keyWithoutRight(session: AuthSession, isServerAdmin: (userId: string) => Promise<boolean>): Promise<boolean> {
+  if (keyOf(session) === null) return false;
+  return !session.apiKey || !(await keyMayApprove(session.apiKey, isServerAdmin));
+}
+
+/** The refusals of the approval right a key without it hears here, each left as an audit row as MCP leaves it. */
+const GATE_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_NEEDS_PERSON", "APPROVAL_KEY_NOT_ALLOWED"]);
 
 /** The refusals of an answer that name the key, each left as an audit row as MCP leaves it. */
 const KEY_ANSWER_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_KEY_NOT_ALLOWED", "APPROVAL_STARTED_BY_THIS_KEY"]);
@@ -109,6 +124,17 @@ async function boundedText(request: Request): Promise<string> {
 export const workflowHttpPlugin: AppPlugin = (context) => {
   const pdmux = context.services.resolve(PDMUX);
   const { service, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
+  /** Runs `check` for a key without the approval right; a refusal it gives leaves an audit row under `action`. */
+  const heldToGate = async (request: Request, session: AuthSession, action: string, target: { type: string; id?: string; metadata?: Record<string, unknown> }, check: () => Promise<void>): Promise<void> => {
+    try {
+      await check();
+    } catch (error) {
+      if (error instanceof AppException && GATE_REFUSALS.has(error.code)) {
+        await pdmux.audit.recordRequest(action, request, session, { ...target, metadata: { ...target.metadata, refused: error.code } });
+      }
+      throw error;
+    }
+  };
 
   return new Elysia({ name: "pdmux.workflows.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
@@ -120,9 +146,12 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .post("/workflows", async ({ request, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowSaveDto, body);
+      // As over MCP: such a key saves no grant, and saves the workflow turned off for a person to turn on.
+      const held = await keyWithoutRight(session, isServerAdmin);
+      if (held) await heldToGate(request, session, "workflow.create", { type: "workflow" }, () => assertSaveKeepsGate(service, resolveScopeId(session), null, input.definition));
       set.status = 201;
       return audit(pdmux, request, session, "workflow.create",
-        () => service.create(resolveScopeId(session), actorOf(session), input.definition),
+        () => service.create(resolveScopeId(session), actorOf(session), input.definition, held ? { enabled: false } : {}),
         (created) => ({ type: "workflow", id: created.id, label: created.name, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } }));
     })
     .post("/workflows/import", async ({ request, body, set }) => {
@@ -132,6 +161,12 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       // thing beside it is `enabled`, taken out first so the document stays an exported one.
       // ⚠ Absent means turned off: an import must not start firing a schedule it was never asked to.
       const { document, enabled: turnedOn } = importOf(body);
+      if (await keyWithoutRight(session, isServerAdmin)) {
+        await heldToGate(request, session, "workflow.import", { type: "workflow", metadata: { enabled: turnedOn } }, async () => {
+          if (turnedOn) throw enableKeyNotAllowed();
+          await assertSaveKeepsGate(service, resolveScopeId(session), null, document);
+        });
+      }
       return audit(pdmux, request, session, "workflow.import",
         () => service.create(resolveScopeId(session), actorOf(session), document, { enabled: turnedOn }),
         (created) => ({ type: "workflow", id: created.id, label: created.name, metadata: { version: created.currentVersion, nodes: created.definition.nodes.length } }));
@@ -172,6 +207,10 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .post("/workflows/runs/:runId/edits", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunEditDto, body);
+      if (await keyWithoutRight(session, isServerAdmin)) {
+        await heldToGate(request, session, `workflow.run.${input.action}`, { type: "workflow-run", id: params.runId, metadata: { action: input.action, nodeId: input.nodeId } },
+          () => assertRunEditKeepsGate(service, resolveScopeId(session), params.runId, input));
+      }
       return audit(pdmux, request, session, `workflow.run.${input.action}`,
         async () => shown(session, await service.editRun(resolveScopeId(session), params.runId, actorOf(session), input)),
         (result) => ({
@@ -201,6 +240,10 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       await assertEnabled(enabled);
       const input = dto(WorkflowRunContinueDto, body);
       const allowDisabled = apiKeyOfSession(session) === null;
+      if (await keyWithoutRight(session, isServerAdmin)) {
+        await heldToGate(request, session, "workflow.run.continue", { type: "workflow-run", id: params.runId, metadata: { nodeId: input.nodeId } },
+          () => assertContinueKeepsGate(service, resolveScopeId(session), params.runId, input.nodeId));
+      }
       set.status = 202;
       return audit(pdmux, request, session, "workflow.run.continue",
         async () => ({ run: await service.continueRun(resolveScopeId(session), params.runId, actorOf(session), input, { allowDisabled }) }),
@@ -286,6 +329,9 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .put("/workflows/:workflowId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowSaveDto, body);
+      if (await keyWithoutRight(session, isServerAdmin)) {
+        await heldToGate(request, session, "workflow.update", { type: "workflow", id: params.workflowId }, () => assertSaveKeepsGate(service, resolveScopeId(session), params.workflowId, input.definition));
+      }
       return audit(pdmux, request, session, "workflow.update",
         () => service.update(resolveScopeId(session), params.workflowId, actorOf(session), input.definition),
         (updated) => ({ type: "workflow", id: updated.id, label: updated.name, metadata: { version: updated.currentVersion, nodes: updated.definition.nodes.length } }));
@@ -293,6 +339,11 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .patch("/workflows/:workflowId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowPatchDto, body);
+      if (input.enabled && (await keyWithoutRight(session, isServerAdmin))) {
+        await heldToGate(request, session, "workflow.enable", { type: "workflow", id: params.workflowId, metadata: { enabled: true } }, async () => {
+          throw enableKeyNotAllowed();
+        });
+      }
       return audit(pdmux, request, session, input.enabled ? "workflow.enable" : "workflow.disable",
         () => service.setEnabled(resolveScopeId(session), params.workflowId, actorOf(session), input.enabled),
         (updated) => ({ type: "workflow", id: updated.id, label: updated.name }));
