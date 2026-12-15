@@ -3713,7 +3713,7 @@ describe("[TC-PDFLOW-064] agent.judge asks the CLI once and branches on its answ
       expect(sent.args).toEqual([
         "-p", "--output-format", "json",
         "--json-schema", '{"type":"object","properties":{"choice":{"enum":["accept","revise"]},"reason":{"type":"string","maxLength":600}},"required":["choice","reason"],"additionalProperties":false}',
-        "--permission-prompts", "none", "--model", "sonnet",
+        "--permission-prompts", "none", "--no-session-persistence", "--model", "sonnet",
       ]);
       expect(sent.stdin?.startsWith(`Review this plan ${SECRET}\n\n`)).toBe(true);
       expect(sent.stdin).toContain("- accept: The plan is sound");

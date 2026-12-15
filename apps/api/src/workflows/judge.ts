@@ -27,6 +27,13 @@ export function judgeSchema(ids: readonly string[]): string {
 }
 
 /**
+ * A judge's question is asked once and never resumed. Without this flag the CLI keeps a transcript of
+ * it, one folder a question, under the account's `~/.claude/projects`. Claude Code 2.1.259, the first
+ * that knows `--permission-prompts`, has it too, so it asks for no newer CLI.
+ */
+export const JUDGE_NO_RECORD = "--no-session-persistence";
+
+/**
  * The arguments, nothing else. The flags and the result fields read below were checked against
  * a real run of Claude Code 2.1.345 on 2026-12-13 (fixtures/judge-result.json), not only
  * against `claude --help`, which lists: `-p/--print`, `--output-format json` ("single
@@ -35,7 +42,7 @@ export function judgeSchema(ids: readonly string[]): string {
  * `--model`. The prompt is not here: it goes on standard input, where `ps` cannot see it.
  */
 export function judgeArgs(ids: readonly string[], model: string | undefined): string[] {
-  return ["-p", "--output-format", "json", "--json-schema", judgeSchema(ids), "--permission-prompts", "none", ...(model ? ["--model", model] : [])];
+  return ["-p", "--output-format", "json", "--json-schema", judgeSchema(ids), "--permission-prompts", "none", JUDGE_NO_RECORD, ...(model ? ["--model", model] : [])];
 }
 
 /** The prompt, a blank line, and the fixed instruction listing the answers. `null` when it exceeds what an exec may carry. */

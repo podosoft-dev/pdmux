@@ -638,7 +638,8 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   has `questions` (§3.6.1), with its own answer shape and no branch of its own.
 - **Flags.** The CLI is run with `-p`, `--output-format json`, `--json-schema`,
   `--permission-prompts none` (anything that would prompt is denied, so the run cannot hang on a
-  question) and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
+  question), `--no-session-persistence` (the CLI keeps no transcript of the question on the host)
+  and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
   `claude --help`, and the flags and the answer's fields were checked against a real run of
   Claude Code 2.1.345 on 2026-12-13.
 

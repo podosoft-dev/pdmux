@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { MuxAsk } from "@pdmux/protocol";
 
 import { allowedSubject, askPress, askUnjudgeable, decideArgs, decideStdin, judgeExec, JUDGE_FOLDER_SCRIPT, programOf, readDecision, type AskDecision } from "./ask-decide";
+import { judgeArgs } from "./judge";
 import { runForReadKey } from "./run-redaction";
 import type { StepView } from "./workflows.service";
 
@@ -93,6 +94,12 @@ describe("[TC-PDFLOW-655] the judge sees only text: no tool, no MCP server, an e
     expect(args).not.toContain("--model");
     expect(JUDGE_FOLDER_SCRIPT).toContain("mktemp -d");
     expect(JUDGE_FOLDER_SCRIPT).toContain('rm -rf -- "$d"');
+  });
+
+  it("[TC-PDFLOW-719] neither judge leaves a transcript on the host", () => {
+    // Without the flag each question became a folder under the account's ~/.claude/projects (2.1.347: 49 KB each).
+    expect(decideArgs(permission, null)).toContain("--no-session-persistence");
+    expect(judgeArgs(["accept", "revise"], undefined)).toContain("--no-session-persistence");
   });
 
   it("stops a judge past its own limit before the agent kills sh, and leaves no folder behind", async () => {

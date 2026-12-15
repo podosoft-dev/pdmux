@@ -3,7 +3,7 @@ import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type AgentDispatch, type ExecResult, type MuxAsk } from "@pdmux/protocol";
 import { maskValues } from "./ask-mask";
 import { COMMAND_ADVICE } from "./prompt-added";
-import { JUDGE_DEFAULT_COMMAND } from "./judge";
+import { JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD } from "./judge";
 
 /**
  * `questions: { by: "ai" }` on an `agent.task` or `agent.wait`: what the CLI asks during the
@@ -143,7 +143,7 @@ export function decideSchema(ask: MuxAsk): string {
  * FLAGS: a CLI that does not know one fails, and the question goes to a person.
  */
 export function decideArgs(ask: MuxAsk, model: string | null): string[] {
-  return ["-p", "--output-format", "json", "--json-schema", decideSchema(ask), "--permission-prompts", "none", "--tools", "", "--strict-mcp-config", "--safe-mode", ...(model ? ["--model", model] : [])];
+  return ["-p", "--output-format", "json", "--json-schema", decideSchema(ask), "--permission-prompts", "none", JUDGE_NO_RECORD, "--tools", "", "--strict-mcp-config", "--safe-mode", ...(model ? ["--model", model] : [])];
 }
 
 /**

@@ -66,6 +66,8 @@
   hours is gone, and a count that is zero is not shown. A run's detail sums what its AI decisions
   cost: its judge steps and the AI's answers to the CLI's questions in a task (an answer by rule
   costs nothing) (#64).
+- Changed: an AI judge no longer leaves a transcript of its question under the host account's
+  `~/.claude/projects`; before, every judged question left one folder there.
 - New: a workflow step that waits on an AI CLI's turn says, in one quiet line on the run page, when its host's hooks were partial or absent: which events, what it falls back on and about how long, with the command to run on the host. The step itself runs as before.
 - A failed step says why in a sentence in the page's language, whatever the way it failed; a
   condition that compares numbers names the value that is not one.
