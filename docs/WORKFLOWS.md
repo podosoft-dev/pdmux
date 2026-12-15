@@ -832,8 +832,10 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   person. The agent checks it when it presses. A Write or Edit is never allowed from the memory of
   an earlier allow of the same path: each one is judged.
 - **The result file.** For a task, the judge is told, as a fact from pdmux and outside the data,
-  which file pdmux told the CLI to write its result to, so it can allow that write; a command that
-  does more than that is judged as a whole.
+  which file pdmux told the CLI to write its result to, so it can allow a command that only makes
+  that file's folder and writes that file; a command that does more than that is judged as a whole.
+  The file is in the home folder, outside the session's folder and below a dot folder, so the CLI's
+  own Write or Edit of it always goes to a person.
 - **No values in the record.** The question, the judge's reason and a refusal's words are kept
   with values masked: `NAME=value`, secret flags and headers, an address's user and password,
   every value of a URL's query, `-u user:password`, the value after `-p`, a JSON key that names a
@@ -866,7 +868,9 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `waiting`, so the agent's `since` does not move; a question with another id than the one just
   answered is new all the same, and is judged. A wait the step still cannot take up (it began before
   the last request and names nothing new) goes to a person 20 s after that request (`unseen`)
-  instead of running out the step's time.
+  instead of running out the step's time. An `agent.wait` after an `agent.answer` reads it the same
+  way: the answer keeps the id of the question open when its keys went in (`answeredAsk`), and a
+  question with another id is new.
 - **Time and restarts.** The step's own time limit includes every judge and answer. The step's
   state is written before each request leaves, so a server that restarts reads the outcome of the
   request it finds on the step and never presses an answer twice; a judge whose answer was lost
@@ -881,7 +885,8 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `reason`, `by` (`ai`, or `person` when it was handed over), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost; `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
-  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`). A refusal whose Escape
+  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`; the run page says
+  each in a sentence). A refusal whose Escape
   went in but whose words could not follow is recorded as refused, with a note. A question that
   goes to a person by the `waiting` branch keeps its `ask` on the step's output masked the same
   way. The run page lists them under the step; the run's detail
@@ -1739,7 +1744,10 @@ every key itself, before the agent could tell an answer from typing); a server o
 `humanAnswerAt`, so an answer there is simply not recorded and stops nothing. A person signed in through the browser may also answer the
 question through `POST /terminal/:hostId/sessions/keys` with the question's `askId` while a run
 holds the session: the run goes on and the step keeps when (AUTOMATION.md). A key or an MCP tool is
-still refused (`SESSION_LEASED`); only the holder sends there. pdmux draws no card for this yet.
+still refused (`SESSION_LEASED`); only the holder sends there. pdmux draws no card for this yet. When
+the agent does not press such keys because the dialog on the screen may be another question, the
+request fails with `ASK_IN_TERMINAL`; the card that sends it is to say so in words
+(`dash.error.answerInTerminal`, through `codeMessage`).
 
 **A question nobody answers.** While the CLI asks and nobody answers, an `agent.wait` or the turn
 of an `agent.task` with a `waiting` branch follows it at once. Without that branch the step keeps

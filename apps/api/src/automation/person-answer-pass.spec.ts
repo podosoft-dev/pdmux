@@ -169,3 +169,33 @@ describe("[TC-PDAUTO-102] a person's answer to the question shown passes a run's
     expect(h.frames).toEqual([]);
   });
 });
+
+describe("[TC-PDAUTO-102] the question a person answers is named to the agent, and only an answer counts as one", () => {
+  it("sends the question's id with the keys, so the agent presses nothing when another is open", async () => {
+    const h = await harness();
+    await h.service.lease(ORG, HOST, A, run);
+    const answer = await h.service.submit(keys(person, { personAnswer: true, askId: askIdOf(PERMISSION)! }));
+    await h.drain();
+    const frame = h.frames.find((sent) => sent.type === "dispatch" && sent.dispatch.commandId === answer.id);
+    expect(frame?.type === "dispatch" ? frame.dispatch.askId : undefined).toBe(askIdOf(PERMISSION));
+  });
+
+  it("does not count keys a person sent without naming a question as an answer", async () => {
+    const h = await harness();
+    const since = h.clock.now;
+    const answer = await h.service.submit(keys(person, { personAnswer: true, askId: askIdOf(PERMISSION)! }));
+    await h.drain();
+    h.clock.now += 500;
+    await h.service.settle(HOST, { commandId: answer.id, code: "ok", message: "", lines: [] });
+    const answeredAt = h.clock.now;
+    // Later keys through the same request that name no question: typing, though they are newer.
+    h.clock.now += 2_000;
+    const typed = await h.service.submit(keys(person, { personAnswer: true }));
+    await h.drain();
+    h.clock.now += 500;
+    await h.service.settle(HOST, { commandId: typed.id, code: "ok", message: "", lines: [] });
+    expect((await h.row(typed.id)).status).toBe("done");
+    expect(await h.service.personAnsweredSince(ORG, HOST, A, since)).toBe(answeredAt);
+    expect(await h.service.personAnsweredSince(ORG, HOST, A, answeredAt + 1)).toBeNull();
+  });
+});
