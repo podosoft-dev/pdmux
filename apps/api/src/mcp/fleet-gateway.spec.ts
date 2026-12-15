@@ -551,6 +551,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       })),
       continueRun: mock(async (scope: string, _runId: string, _actor?: unknown, _input?: unknown, _options?: unknown) => (inScope(scope), { id: "run-2", workflowId: WORKFLOW, status: "queued", revision: 0 })),
       listRuns: mock(async (scope: string, _filter?: unknown) => (inScope(scope), [{ id: "run-1", status: "succeeded" }])),
+      listRunsPage: mock(async (scope: string, _filter?: unknown) => (inScope(scope), { runs: [{ id: "run-1", status: "succeeded" }], quietHidden: 3 })),
       getRun: mock(async (scope: string) => (inScope(scope), run(options.run))),
       editRun: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy", fields: ["config.title"] })),
       skipStep: mock(async (scope: string) => (inScope(scope), { run: run({ revision: 5 }), nodeId: "deploy" })),
@@ -806,14 +807,22 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
   it("[TC-PDMCP-132] a run list asks for one issue by its key, and a run starts about the issue it is given", async () => {
     const queue = withWorkflows();
     await queue.gateway.workflowRunsList({ subject: "acme/app#5" });
-    expect(queue.service.listRuns.mock.calls[0]?.[1]).toMatchObject({ subject: "acme/app#5" });
+    expect(queue.service.listRunsPage.mock.calls[0]?.[1]).toMatchObject({ subject: "acme/app#5", showCheckOnly: false });
     await queue.gateway.workflowRunsList({});
-    expect(queue.service.listRuns.mock.calls[1]?.[1]).not.toHaveProperty("subject");
-    expect(queue.service.listRuns.mock.calls[0]?.[1]).not.toHaveProperty("includeDry");
+    expect(queue.service.listRunsPage.mock.calls[1]?.[1]).not.toHaveProperty("subject");
+    expect(queue.service.listRunsPage.mock.calls[0]?.[1]).not.toHaveProperty("includeDry");
     await queue.gateway.workflowRunsList({ subject: "acme/app#5", includeDry: true });
-    expect(queue.service.listRuns.mock.calls[2]?.[1]).toMatchObject({ subject: "acme/app#5", includeDry: true });
+    expect(queue.service.listRunsPage.mock.calls[2]?.[1]).toMatchObject({ subject: "acme/app#5", includeDry: true });
     await queue.gateway.workflowRunStart(WORKFLOW, {}, { subject: { key: "OPS-7", url: "https://tracker.example/OPS-7" } });
     expect(queue.service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, subject: { key: "OPS-7", url: "https://tracker.example/OPS-7" } });
+  });
+
+  it("[TC-PDMCP-153] a run list leaves out runs that only checked and says how many, unless it is told to include them", async () => {
+    const { gateway, service } = withWorkflows();
+    expect(await gateway.workflowRunsList({ workflowId: WORKFLOW })).toEqual({ runs: [{ id: "run-1", status: "succeeded" }], quietHidden: 3 });
+    expect(service.listRunsPage.mock.calls[0]?.[1]).toMatchObject({ workflowId: WORKFLOW, showCheckOnly: false });
+    await gateway.workflowRunsList({ includeCheckOnly: true });
+    expect(service.listRunsPage.mock.calls[1]?.[1]).toMatchObject({ showCheckOnly: true });
   });
 
   it("[TC-PDMCP-140] starts a dry run when the key asks for one, and audits that it did", async () => {

@@ -8,6 +8,8 @@ import { assertMigrationsApplied, initializeApplicationDataSource } from "../src
 import { Host } from "../src/hosts/host.entity";
 import { FileTransfer, FileTransferEntry } from "../src/file-transfers/file-transfer.entity";
 import { WorkClaim } from "../src/claims/work-claim.entity";
+import { Workflow, WorkflowNotifyMemory } from "../src/workflows/workflow.entity";
+import { claimNotice, NOTIFY_KEYS_MAX } from "../src/workflows/notify-hold";
 
 if (process.env.PDMUX_MIGRATION_TEST_ISOLATED !== "1" || process.env.POSTGRES_HOST !== "127.0.0.1") {
   throw new Error("Run this destructive fixture only through bun run test:migrations");
@@ -193,6 +195,27 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
       await expect(claims.insert(claim)).rejects.toThrow("IDX_work_claims_session_repo");
       await source.query(`DELETE FROM hosts WHERE id = '${claimHost}'`);
       expect(await claims.countBy({ hostId: claimHost })).toBe(0);
+
+      // A notify step's memory on PostgreSQL: a row written without "holdUntil" (an API that does not know it) holds until the moment it
+      // was written, and a full list pushes out only a key past its own hold. Counted after the insert, so the cap is never passed.
+      const flows = runtime.getRepository(Workflow);
+      const flow = await flows.save(flows.create({ organizationId: "podokit", ownerId: "podokit", ownerName: "podokit", name: "notify-memory", description: null, triggerType: "manual", currentVersion: 1, webhookTokenHash: null, webhookSecret: null }));
+      const memory = runtime.getRepository(WorkflowNotifyMemory);
+      const hour = 3_600_000;
+      const at = new Date();
+      await source.query(`INSERT INTO workflow_notify_memory ("workflowId", key, "lastSentAt") VALUES ('${flow.id}', 'old-writer', now())`);
+      expect((await memory.findOneByOrFail({ workflowId: flow.id, key: "old-writer" })).holdUntil).toBeInstanceOf(Date);
+      await source.query(`DELETE FROM workflow_notify_memory WHERE "workflowId" = '${flow.id}'`);
+      await memory.insert({ workflowId: flow.id, key: "daily", lastSentAt: new Date(at.getTime() - 90 * 60_000), holdUntil: new Date(at.getTime() + 22.5 * hour), held: 0 });
+      await memory.insert(Array.from({ length: NOTIFY_KEYS_MAX - 1 }, (_, n) => ({ workflowId: flow.id, key: `k${n}`, lastSentAt: at, holdUntil: new Date(at.getTime() + hour), held: 0 })));
+      expect((await claimNotice(memory, flow.id, "fresh", hour, at, false)).kind).toBe("full");
+      expect((await claimNotice(memory, flow.id, "daily", 24 * hour, at, false)).kind).toBe("held");
+      const claims40 = await Promise.all(Array.from({ length: 40 }, (_, n) => claimNotice(memory, flow.id, `new${n}`, hour, new Date(at.getTime() + hour + 60_000), false)));
+      expect(claims40.filter((entry) => entry.kind === "send").length).toBeLessThanOrEqual(NOTIFY_KEYS_MAX - 1);
+      expect(await memory.countBy({ workflowId: flow.id })).toBeLessThanOrEqual(NOTIFY_KEYS_MAX);
+      expect(await memory.countBy({ workflowId: flow.id, key: "daily" })).toBe(1);
+      await flows.delete({ id: flow.id });
+      expect(await memory.countBy({ workflowId: flow.id })).toBe(0);
 
       // An old API can still INSERT without the new column and update its existing fields.
       await source.query(`INSERT INTO hosts ("organizationId", label) VALUES ('podokit', 'localhost')`);

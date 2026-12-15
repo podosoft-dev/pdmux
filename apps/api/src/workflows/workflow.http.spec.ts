@@ -19,7 +19,7 @@ import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { WORKFLOW_DOCUMENTED_HTTP_ROUTES, WORKFLOW_HTTP_ROUTES } from "./workflow.contract";
 import type { WorkflowEngine } from "./workflow-engine";
-import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
 import { runForReader, WEBHOOK_BODY_MAX, WorkflowsService, type RunDetail } from "./workflows.service";
@@ -72,7 +72,7 @@ async function fixture(): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-workflow-http-"));
   const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
   await db.initialize();
-  const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep) };
+  const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep), notifyMemory: db.getRepository(WorkflowNotifyMemory) };
   const queued: string[] = [];
   const armed: boolean[] = [];
   const engine = {

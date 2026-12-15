@@ -4,13 +4,22 @@
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
-  import { getI18n } from "#lib/i18n/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import { statusIcon } from "#lib/workflows/status-icons.js";
   import { runStatusLabel } from "#lib/workflows/wording.js";
   import { agoWords } from "../disconnected";
   import type { WorkflowRunView } from "#lib/workflows/types.js";
 
-  let { runs, state, now }: { runs: WorkflowRunView[]; state: "loading" | "ok" | "failed"; now: number } = $props();
+  let {
+    runs,
+    state,
+    now,
+    quietHidden = 0,
+    showQuiet = false,
+    onShowQuiet,
+  }: { runs: WorkflowRunView[]; state: "loading" | "ok" | "failed"; now: number; quietHidden?: number; showQuiet?: boolean; onShowQuiet?: (value: boolean) => void } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.overview.workflows);
   const home = $derived(i18n.t.overview.home);
@@ -36,7 +45,7 @@
     {#if state === "failed"}
       <p class="text-status-danger py-4 text-ui" role="alert">{copy.loadFailed}</p>
     {:else if state === "ok" && runs.length === 0}
-      <p class="text-muted-foreground flex items-center gap-2 py-6 text-sm" data-testid="overview-workflows-empty"><WorkflowIcon class="size-4" aria-hidden="true" />{copy.empty}</p>
+      <p class="text-muted-foreground flex items-center gap-2 py-6 text-sm" data-testid="overview-workflows-empty"><WorkflowIcon class="size-4" aria-hidden="true" />{quietHidden > 0 ? fmt(i18n.t.workflows.runs.emptyQuiet, { count: quietHidden }) : copy.empty}</p>
     {:else}
       <ul>
         {#each runs as run (run.id)}
@@ -54,6 +63,14 @@
           </li>
         {/each}
       </ul>
+    {/if}
+    <!-- The card never says there is nothing while runs that only checked are hidden, and one control brings them back. -->
+    {#if state === "ok" && (quietHidden > 0 || showQuiet) && onShowQuiet}
+      <div class="border-line-soft -mx-4 mt-1 flex items-center gap-2 border-t px-4 pt-2 pb-2 pointer-coarse:pb-3" data-testid="overview-workflows-quiet">
+        <Switch id="overview-runs-quiet" checked={showQuiet} onCheckedChange={onShowQuiet} class="tap-area" data-testid="overview-workflows-quiet-switch" />
+        <Label for="overview-runs-quiet" class="text-muted-foreground text-xs font-normal">{i18n.t.workflows.runs.quietShow}</Label>
+        {#if quietHidden > 0}<span class="text-muted-foreground ml-auto text-xs tabular-nums" data-testid="overview-workflows-quiet-count">{fmt(i18n.t.workflows.runs.quietCount, { count: quietHidden })}</span>{/if}
+      </div>
     {/if}
   </Card.Content>
 </Card.Root>

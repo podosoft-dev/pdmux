@@ -134,6 +134,46 @@ describe('[TC-PDFLOW-074] continuing a closed run from a step', () => {
 		expect(planRunContinue(hooked.definition, { ...run, trigger: { body: { ref: 'main' } } }, 'tell')).toMatchObject({ ok: true });
 	});
 
+	it('[TC-PDFLOW-569] continuing from a notify step that reads notify.held is not refused', () => {
+		const parsed = parseWorkflow({
+			schema: WORKFLOW_SCHEMA,
+			name: 'Held',
+			inputs: [],
+			nodes: [
+				{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+				{ id: 'tell', type: 'notify', config: { title: 'Build', key: 'build', minIntervalMinutes: 10, message: 'Held {{ notify.held }}' }, position: at },
+			],
+			edges: [{ id: 'e1', from: 'start', to: 'tell', when: 'success' }],
+		});
+		if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+		const run = { steps: [] as ContinueSourceStep[], inputs: {}, trigger: null };
+		expect(planRunContinue(parsed.definition, run, 'tell')).toMatchObject({ ok: true, runs: ['tell'] });
+	});
+
+	it('[TC-PDFLOW-596] refuses up front a notify step that names notify.held before a reference that cannot be filled, as it does without it', () => {
+		const build = (message: string) => {
+			const parsed = parseWorkflow({
+				schema: WORKFLOW_SCHEMA,
+				name: 'Held',
+				inputs: [],
+				nodes: [
+					{ id: 'start', type: 'trigger.manual', config: {}, position: at },
+					{ id: 'tell', type: 'notify', config: { title: 'Build', key: 'build', minIntervalMinutes: 10, message }, position: at },
+				],
+				edges: [{ id: 'e1', from: 'start', to: 'tell', when: 'success' }],
+			});
+			if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
+			return parsed.definition;
+		};
+		const run = { steps: [] as ContinueSourceStep[], inputs: {}, trigger: null };
+		const plain = planRunContinue(build('{{ trigger.body.ref }}'), run, 'tell');
+		const first = planRunContinue(build('Held {{ notify.held }} of {{ trigger.body.ref }}'), run, 'tell');
+		expect(plain).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'trigger.body.ref' });
+		expect(first).toEqual(plain);
+		const title = planRunContinue(build('{{ trigger.body.ref }} {{ notify.held }}'), run, 'tell');
+		expect(title).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'trigger.body.ref' });
+	});
+
 	it('refuses a session step whose session the run did not keep', () => {
 		const steps: ContinueSourceStep[] = [{ nodeId: 'pick', status: 'succeeded', output: {} }, { nodeId: 'launch', status: 'succeeded' }];
 		expect(plan(steps, 'ask')).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'session' });

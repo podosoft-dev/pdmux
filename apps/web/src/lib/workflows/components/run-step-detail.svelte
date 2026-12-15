@@ -17,6 +17,7 @@
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { shownOutputKey, taskOutcomeText } from "../task-view";
+  import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
   import { outputRows } from "../step-output";
@@ -84,6 +85,8 @@
     const saved = savedOf(step?.output ?? null);
     return saved ? savedSentence(saved, copy) : null;
   });
+  /** What a notify step with a key did: held back, or sent after holding some. */
+  const holdWords = $derived(step ? noticeHoldSentence(step.nodeType, step.output ?? null, copy.runView, (iso) => formatFlowDateTime(iso, i18n.locale)) : null);
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
   /** A wait that went the person's way: what the person did, or that it is not known. */
   const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
@@ -107,6 +110,7 @@
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
         {#if step.waitingFor}<p data-testid="workflow-step-waiting">{waitingWords[step.waitingFor] ?? step.waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
+        {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
         {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}
         {#if intervention}<p class="break-words" data-testid="workflow-step-intervention">{intervention}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}

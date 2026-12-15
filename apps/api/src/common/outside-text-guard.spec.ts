@@ -119,6 +119,8 @@ const VARCHAR_SAFE: Record<string, string[]> = {
   "cut by the shared cut, which drops a NUL (cutText)": [
     "WorkflowRun.startedByName", "WorkflowRun.code", "WorkflowRun.message",
     "WorkflowStep.code", "WorkflowStep.message",
+    // A notify step's key: rendered, then cut by @pdmux/core's cutText before it is claimed, which drops a NUL and makes half of a character U+FFFD.
+    "WorkflowNotifyMemory.key",
   ],
   "an agent's answer, cleaned when a dispatch settles": [
     "SessionDispatch.code", "SessionDispatch.message",

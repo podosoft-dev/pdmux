@@ -78,6 +78,7 @@ import {
   type ClaimStage,
   cutText,
   ruleLooksAtRun,
+  NOTIFY_KEY_MAX,
   textLength,
   stepFailureMessage,
   cleanupEntryOutput,
@@ -106,6 +107,7 @@ import type { McpTier } from "../mcp/mcp-tier";
 import type {
   Workflow,
   WorkflowCleanupStatus,
+  WorkflowNotifyMemory,
   WorkflowDecisionVia,
   WorkflowRun,
   WorkflowRunChange,
@@ -124,8 +126,9 @@ import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfe
 import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, NotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
-import { nodeActs, stepActs } from "./run-acts";
+import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
+import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
@@ -144,6 +147,10 @@ export const OWNER_RUN_CAP = 5;
 /** A host's command slots for workflow steps; at most the agent's own `execSlots`. */
 export const HOST_EXEC_CAPACITY = 2;
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+/** How many check-only runs one sweep pass removes, and how many passes an organization gets in a sweep. */
+const QUIET_SWEEP_SLICE = 1_000;
+const QUIET_SWEEP_PASSES = 20;
 const MISSED_WAKE_MS = 60_000;
 /** A loop that took a step and never put it down died with it. */
 const STALE_RUNNING_MS = 2 * 60_000;
@@ -290,7 +297,8 @@ export interface WorkflowNotifier {
  * once: a notice is sent beside the transition and never holds it up or fails it.
  */
 export interface WorkflowEvents {
-  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): void;
+  /** May return the work it does in the background, so a caller that needs the notice out before something else can wait for it. */
+  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): void | Promise<void>;
   stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void;
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void;
   /** An approval still unanswered when its reminder came due: the same notice again, saying so. */
@@ -361,6 +369,8 @@ export interface EngineRepositories {
   versions: Repository<WorkflowVersion>;
   runs: Repository<WorkflowRun>;
   steps: Repository<WorkflowStep>;
+  /** What a notify step with a key remembers (`notify-hold.ts`). */
+  notifyMemory: Repository<WorkflowNotifyMemory>;
 }
 
 export interface EngineDependencies {
@@ -2191,7 +2201,7 @@ export class WorkflowEngine {
       case "approval":
         return this.approval(run, definition, node, step);
       case "notify":
-        return this.notify(run, node);
+        return this.notify(run, definition, node, step);
       case "condition":
         return this.condition(run, node);
       case "delay":
@@ -2250,7 +2260,7 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task"> = {}, encode?: (value: string) => string): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string): Promise<{ ok: true; value: string } | { ok: false; result: StepResult }> {
     const rendered = renderTemplate(text, { ...(await this.context(run)), ...extra }, { missing, ...(encode ? { encode } : {}) });
     if (rendered.ok) return rendered;
     return { ok: false, result: fail(rendered.code, rendered.message) };
@@ -2260,7 +2270,7 @@ export class WorkflowEngine {
    * The templates of a node's settings, filled in from the run: the first one that cannot be is the step's failure.
    * ⚠ ONE FUNCTION FILLS THEM FOR A STEP AND FOR A TRACE (`renderNodeFields`); a trace shows what this sends.
    */
-  private async fields(run: WorkflowRun, node: WorkflowNode, only?: readonly string[], extra?: Pick<TemplateContext, "task">): Promise<{ ok: true; rendered: RenderedNode } | { ok: false; result: StepResult }> {
+  private async fields(run: WorkflowRun, node: WorkflowNode, only?: readonly string[], extra?: Pick<TemplateContext, "task" | "notify">): Promise<{ ok: true; rendered: RenderedNode } | { ok: false; result: StepResult }> {
     const rendered = renderNodeFields(node, await this.context(run), { first: true, ...(only ? { only } : {}), ...(extra ? { extra } : {}) });
     const [problem] = rendered.problems;
     return problem ? { ok: false, result: fail(problem.code, problem.message) } : { ok: true, rendered };
@@ -3959,22 +3969,63 @@ export class WorkflowEngine {
     return { ok: true, value: { names, session: session.view } };
   }
 
-  private async notify(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {
+  private async notify(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const { notifier } = this.outward(run, node);
     // Until PodoKit's notifier is wired in, a notify step says so and the run goes on.
     if (!notifier) return done("skipped", { code: "NOTIFIER_UNAVAILABLE", message: "No notifier is configured on this server" });
-    const filled = await this.fields(run, node);
-    if (!filled.ok) return filled.result;
-    const title = { value: fieldOf(filled.rendered, "title") ?? "" };
-    const message = { value: fieldOf(filled.rendered, "message") ?? "" };
-    const level = node.config.level === "warning" || node.config.level === "error" ? node.config.level : "info";
-    try {
-      await notifier.notify({ organizationId: run.organizationId, ownerId: run.ownerId, workflowId: run.workflowId, runId: run.id, nodeId: node.id, title: title.value, message: message.value, level });
-    } catch (error: unknown) {
-      if (!(error instanceof NotSent)) throw error;
-      return done("succeeded", { output: { title: title.value, sent: false, wouldSend: error.wouldSend } });
+    const hold = noticeHoldOf(node.config);
+    let claim: NoticeClaim | null = null;
+    if (hold) {
+      const key = await this.render(run, hold.key);
+      if (!key.ok) return key.result;
+      // ⚠ CUT BY CODE POINTS, never by UTF-16 units: the key is stored, and a lone surrogate would be stored as U+FFFD, so two different keys could become one.
+      const cut = cutText(key.value.trim(), NOTIFY_KEY_MAX);
+      if (cut.length === 0) return fail("NOTIFY_KEY_EMPTY", "The key rendered to nothing, so there is nothing to hold a notification back by");
+      // ⚠ A DRY RUN ONLY READS: what it says is what a real run would do, and the last send does not move.
+      claim = await claimNotice(this.repos.notifyMemory, run.workflowId, cut, hold.minutes * 60_000, this.date(), run.dryRun);
+      if (claim.kind === "full") return fail("NOTIFY_KEYS_FULL", `This workflow already remembers ${NOTIFY_KEYS_MAX} keys; use fewer different keys or wait for the oldest to expire`);
+      // ⚠ COUNTS AND THE FACT ONLY: the key and the message are never logged or audited as text.
+      if (claim.kind === "held") {
+        return done("succeeded", { output: { held: true, lastSentAt: claim.lastSentAt.toISOString(), heldCount: claim.held, sent: false } });
+      }
     }
-    return done("succeeded", { output: { title: title.value } });
+    const undo = claim?.kind === "send" ? claim.undo : null;
+    try {
+      const extra = claim?.kind === "send" ? { notify: { held: claim.held } } : {};
+      const filled = await this.fields(run, node, undefined, extra);
+      if (!filled.ok) {
+        await undo?.();
+        return filled.result;
+      }
+      const title = { value: fieldOf(filled.rendered, "title") ?? "" };
+      const message = { value: fieldOf(filled.rendered, "message") ?? "" };
+      const level = node.config.level === "warning" || node.config.level === "error" ? node.config.level : "info";
+      const held = claim?.kind === "send" ? { held: false, heldBefore: claim.held } : {};
+      if (claim && !run.dryRun) await this.announceStart(run, definition, step);
+      try {
+        await notifier.notify({ organizationId: run.organizationId, ownerId: run.ownerId, workflowId: run.workflowId, runId: run.id, nodeId: node.id, title: title.value, message: message.value, level });
+      } catch (error: unknown) {
+        if (!(error instanceof NotSent)) throw error;
+        return done("succeeded", { output: { title: title.value, sent: false, wouldSend: error.wouldSend, ...held } });
+      }
+      return done("succeeded", { output: { title: title.value, ...held } });
+    } catch (error: unknown) {
+      // ⚠ A FAILED SEND GIVES THE KEY BACK: one bad request must not silence the key for a whole interval.
+      await undo?.().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /**
+   * Announces a run's start when its first acting step is a notify step that is about to send: a notify step with a key
+   * is not counted as acting until it sends (`run-acts.ts`), so `advance` did not announce the run when it made the step.
+   * The path is the same one (`events.run(run, "running")`), and it is taken only when no step before this one acted.
+   */
+  private async announceStart(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep): Promise<void> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id } });
+    if (steps.some((other) => other.id !== step.id && !other.carriedFromRunId && stepActs(other, definition))) return;
+    // Waited for, so the start is out before the notification it introduces; a port that fails does not fail the step.
+    await Promise.resolve(this.ports.events?.run(run, "running", null)).catch(() => undefined);
   }
 
   private async condition(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {
@@ -4250,7 +4301,9 @@ export class WorkflowEngine {
       metadata: { runId: run.id, code },
     });
     // A run that only looked was never announced, so its success is not news either.
-    if (status !== "succeeded" || (await this.acted(run, steps))) this.event((events) => events.run(run, status, code));
+    const acted = status !== "succeeded" || (await this.acted(run, steps));
+    if (acted) this.event((events) => events.run(run, status, code));
+    else await this.classQuiet(run, steps);
     this.changed(run.organizationId);
     await this.refreshWatch();
     // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
@@ -4393,6 +4446,21 @@ export class WorkflowEngine {
   }
 
   // ---------------------------------------------------------------- waking
+
+  /**
+   * Stores that a run that has just ended only checked (`runOnlyChecked`), so the lists can leave it out and the sweep can keep it
+   * for less time. Read from the database again for what a person did to it: the row in hand may be from before.
+   */
+  private async classQuiet(run: WorkflowRun, steps: WorkflowStep[]): Promise<void> {
+    try {
+      const fresh = await this.repos.runs.findOne({ where: { id: run.id }, select: { id: true, status: true, trigger: true, dryRun: true, changes: true, subjectKey: true } });
+      if (!fresh) return;
+      const { definition } = await this.runDefinition(run);
+      if (runOnlyChecked(fresh, steps, definition)) await this.repos.runs.update({ id: run.id }, { checkOnly: true });
+    } catch {
+      // Not classed: the run stays an ordinary one, which is shown and kept as before.
+    }
+  }
 
   /** Whether any of a run's own steps acted (not one it carried over); a definition that cannot be read counts as acted. */
   private async acted(run: WorkflowRun, steps: WorkflowStep[]): Promise<boolean> {
@@ -4612,7 +4680,53 @@ export class WorkflowEngine {
       await this.deps.dispatch.renewLease(pick.organizationId, leaseId, LEASE_TTL_MS).catch(() => undefined);
     }
     await this.repos.runs.delete({ status: In(FINAL_RUN as WorkflowRunStatus[]), finishedAt: LessThan(new Date(now - RETENTION_MS)) });
+    await sweepNoticeMemory(this.repos.notifyMemory, now);
+    await this.sweepQuietRuns(now);
     await this.refreshWatch();
+  }
+
+  /**
+   * Removes the runs that only checked once they are older than the organization's own setting
+   * (`workflowQuietRunRetentionDays`, a day by default, at most thirty).
+   *
+   * ⚠ THE NEWEST CHECK-ONLY RUN OF EACH WORKFLOW STAYS, however old: a workflow that checks and finds nothing
+   * is otherwise a workflow with no runs at all, and its row could not say when it last checked. (The ordinary
+   * thirty-day sweep still takes it when nothing has checked for a month.)
+   *
+   * ⚠ ONE ORGANIZATION AT A TIME, with that organization's cutoff in the query. A read of "some 500 old check-only runs" across all
+   * organizations starved: rows that were old but inside their own organization's setting came back on every sweep, and the
+   * rest never got a turn. Each pass takes a bounded slice in the oldest-first order, so one sweep stays small.
+   */
+  private async sweepQuietRuns(now: number): Promise<void> {
+    const dayAgo = new Date(now - DAY_MS);
+    // The shortest setting is a day: nothing younger is looked at, so a sweep with nothing old costs one read.
+    const orgs = await this.repos.runs
+      .createQueryBuilder("r")
+      .select("r.organizationId", "organizationId")
+      .distinct(true)
+      .where("r.checkOnly = :quiet AND r.finishedAt < :dayAgo", { quiet: true, dayAgo })
+      .getRawMany<{ organizationId: string }>();
+    for (const { organizationId } of orgs) {
+      const days = (await this.deps.settings.resolve(organizationId)).workflowQuietRunRetentionDays;
+      const cutoff = new Date(now - days * DAY_MS);
+      for (let pass = 0; pass < QUIET_SWEEP_PASSES; pass += 1) {
+        const stale = await this.repos.runs
+          .createQueryBuilder("r")
+          .select("r.id")
+          .where("r.organizationId = :organizationId AND r.checkOnly = :quiet AND r.finishedAt < :cutoff", { organizationId, quiet: true, cutoff })
+          .andWhere((qb) => {
+            const newest = qb.subQuery().select("k.id").from(this.repos.runs.target, "k").where("k.organizationId = :organizationId AND k.checkOnly = :quiet")
+              .andWhere((inner) => `k.finishedAt = ${inner.subQuery().select("MAX(m.finishedAt)").from(this.repos.runs.target, "m").where("m.workflowId = k.workflowId AND m.checkOnly = :quiet").getQuery()}`);
+            return `r.id NOT IN ${newest.getQuery()}`;
+          })
+          .orderBy("r.finishedAt", "ASC")
+          .limit(QUIET_SWEEP_SLICE)
+          .getMany();
+        if (stale.length === 0) break;
+        await this.repos.runs.delete({ id: In(stale.map((run) => run.id)) });
+        if (stale.length < QUIET_SWEEP_SLICE) break;
+      }
+    }
   }
 
   private caller(run: WorkflowRun): { id: string; name: string; via: "flow" } {

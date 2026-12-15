@@ -117,8 +117,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     });
   }
 
-  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): void {
-    void this.sendRun(run, status, code);
+  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): Promise<void> {
+    return this.sendRun(run, status, code);
   }
 
   stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void {

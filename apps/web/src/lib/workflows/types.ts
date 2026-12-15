@@ -21,6 +21,8 @@ export interface WorkflowSummary {
   last24h: { succeeded: number; failed: number };
   /** How the runs that ended in the last 7 days ended; a run still open counts nowhere. */
   outcomes7d?: { succeeded: number; failed: number; cancelled: number; handedOver: number };
+  /** When the newest run that only checked ended; null when none is kept, absent on an older API. */
+  lastCheckedAt?: string | null;
   updatedAt: string;
 }
 
@@ -55,6 +57,8 @@ export interface WorkflowRunView {
   cleanup?: { status: WorkflowCleanupStatus; deadlineAt: string | null };
   /** A dry run: its writes to outside services were recorded, not sent. Absent on any other run. */
   dryRun?: true;
+  /** The run only checked: succeeded unattended and sent, changed and asked nothing. The lists leave it out unless asked. */
+  checkOnly?: true;
   /** The issue the run is about, when it is about one. */
   subject?: { key: string; url: string | null } | null;
   createdAt: string;

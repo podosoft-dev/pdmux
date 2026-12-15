@@ -15,8 +15,11 @@
   import DataTable, { type DataTableColumn } from "#lib/components/data-table.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
+  import { Label } from "#lib/components/ui/label/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import * as Table from "#lib/components/ui/table/index.js";
-  import { getI18n } from "#lib/i18n/index.js";
+  import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { subjectHref } from "../queue-text";
   import { workflowsApi } from "../api";
@@ -35,11 +38,19 @@
   /** What the box holds, and what was asked for: the list is read again when the person submits, not on every key. */
   let typed = $state("");
   let subject = $state("");
+  /**
+   * Runs that only checked are left out of the list until the person asks (a schedule that finds nothing makes hundreds). The server counts
+   * what it left out under the same filters, so the count answers the search too.
+   */
+  let showQuiet = $state(false);
+  let quietHidden = $state(0);
 
   async function load(): Promise<void> {
     loading = true;
     try {
-      runs = await workflowsApi.runs(workflowId, 50, subject);
+      const page = await workflowsApi.runs(workflowId, 50, subject, showQuiet);
+      runs = page.runs;
+      quietHidden = page.quietHidden;
       problem = "";
     } catch (cause) {
       problem = workflowError(cause, copy);
@@ -63,6 +74,12 @@
     return (copy.runs.byTrigger as Record<string, string>)[trigger] ?? trigger;
   }
 
+  /** A list with nothing but hidden runs does not say there are no runs. */
+  const emptyWords = $derived.by(() => {
+    if (quietHidden > 0) return fmt(subject ? copy.runs.searchEmptyQuiet : copy.runs.emptyQuiet, { count: quietHidden });
+    return subject ? copy.runs.searchEmpty : copy.runs.empty;
+  });
+
   const columns = $derived<DataTableColumn<WorkflowRunView>[]>([
     { key: "status", icon: CircleDotIcon, label: copy.runs.columns.status, sortable: true },
     { key: "subject", icon: TicketIcon, label: copy.runs.subject, sortable: true, hideBelow: "sm", value: (row) => row.subject?.key ?? "" },
@@ -80,15 +97,22 @@
       <Input class="tap-target w-56 max-w-full" type="search" bind:value={typed} aria-label={copy.runs.searchLabel} placeholder={copy.runs.searchPlaceholder} maxlength={200} data-testid="workflow-runs-search" />
       <Button type="submit" variant="outline" size="sm" class="pointer-coarse:h-11" data-testid="workflow-runs-search-submit"><SearchIcon class="size-4" aria-hidden="true" />{copy.runs.search}</Button>
     </form>
+    <div class="flex items-center gap-2" data-testid="workflow-runs-quiet">
+      <Switch id="workflow-runs-quiet-switch" checked={showQuiet} onCheckedChange={(value) => { showQuiet = value; void load(); }} class="tap-area" data-testid="workflow-runs-quiet-switch" />
+      <Label for="workflow-runs-quiet-switch" class="text-ui font-normal whitespace-nowrap">{copy.runs.quietShow}</Label>
+      {#if quietHidden > 0}<span class="text-muted-foreground text-xs whitespace-nowrap tabular-nums" data-testid="workflow-runs-quiet-count">{fmt(copy.runs.quietCount, { count: quietHidden })}</span>{/if}
+      <InfoHint label={copy.runs.quietShow} text={copy.runs.quietHint} />
+    </div>
     <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={loading} onclick={load}><RefreshCwIcon class="size-4" aria-hidden="true" />{copy.runs.refresh}</Button>
   </div>
   {#if problem}<p class="text-status-danger text-sm">{problem}</p>{/if}
-  <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={subject ? copy.runs.searchEmpty : copy.runs.empty} ariaLabel={copy.editor.tabs.runs} perPage={25}>
+  <DataTable {columns} rows={runs} getKey={(row) => row.id} empty={emptyWords} ariaLabel={copy.editor.tabs.runs} perPage={25}>
     {#snippet row(run, context)}
       <Table.Cell>
         <span class="flex items-center gap-2">
           <a href={`/workflows/runs/${run.id}`} class="pointer-coarse:min-h-11 inline-flex items-center rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a>
           {#if run.dryRun}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
+          {#if run.checkOnly}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.runs.quietHint} data-testid="workflow-run-quiet-word">{copy.runs.quietWord}</span>{/if}
         </span>
         <!-- The subject has no column of its own on a phone, and it is what the list is searched by: it goes under the status there. -->
         {#if run.subject}<span class="text-muted-foreground mt-1 block max-w-48 truncate text-xs sm:hidden" title={run.subject.key} data-testid="workflow-run-subject-inline">{run.subject.key}</span>{/if}

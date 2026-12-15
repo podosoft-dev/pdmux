@@ -121,12 +121,14 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       }
       const limit = Number(stringOf(query.limit) ?? "50");
       return {
-        runs: await service.listRuns(resolveScopeId(session), {
+        // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`.
+        ...await service.listRunsPage(resolveScopeId(session), {
           ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
           ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
           ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
           ...(status ? { status: status as WorkflowRunStatus } : {}),
           limit: Number.isFinite(limit) ? limit : 50,
+          showCheckOnly: stringOf(query.checkOnly) === "show",
         }),
       };
     })

@@ -16,7 +16,7 @@ import { PDMUX } from "../pdmux/pdmux.services";
 import { createPatternEvaluator } from "./pattern-evaluator";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET, WORKFLOW_TRACE_BUDGET } from "./workflow.contract";
-import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS } from "./workflow.module-key";
 import { WorkflowsService } from "./workflows.service";
@@ -46,6 +46,7 @@ export const workflowModule: PodokitModule = {
       versions: dataSource.getRepository(WorkflowVersion),
       runs: dataSource.getRepository(WorkflowRun),
       steps: dataSource.getRepository(WorkflowStep),
+      notifyMemory: dataSource.getRepository(WorkflowNotifyMemory),
     };
     const queue = services.resolve(JOBS);
     const authority = new McpAuthorityService(dataSource);

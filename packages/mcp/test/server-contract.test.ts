@@ -1542,3 +1542,15 @@ describe("[TC-PDMCP-124] the issue steps are described to a model before it writ
     expect(tools.find((tool) => tool.name === "http_connections_list")?.description).toMatch(/issue\.find, issue\.get and issue\.update/);
   });
 });
+
+describe("[TC-PDMCP-152] the workflow tools tell an AI about holding a notification back by a key", () => {
+  it("[TC-PDMCP-152] names the key, the interval, the held count in the message and what a held step records", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const definition = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema);
+    expect(definition).toMatch(/key \(a template, up to 200 characters\) and minIntervalMinutes \(1 to 43200\), both or neither/);
+    expect(definition).toMatch(/\{\{ notify\.held \}\}/);
+    const run = tools.find((tool) => tool.name === "workflow_run_get")?.description ?? "";
+    expect(run).toMatch(/output\.held: true when it sent nothing because the same key sent less than the interval ago/);
+    expect(run).toMatch(/output\.lastSentAt and output\.heldCount/);
+  });
+});

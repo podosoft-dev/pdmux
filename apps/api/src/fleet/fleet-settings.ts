@@ -39,6 +39,14 @@ export interface FleetSettings {
   /** Days of metric history kept before the prune job deletes it. */
   metricRetentionDays: number;
   /**
+   * Days a workflow run that only checked is kept (`WorkflowRun.checkOnly`). Real runs keep their own
+   * thirty days. The newest check-only run of each workflow is always kept, whatever this says, so a
+   * workflow's row can still say when it last checked.
+   *
+   * ⚠ NOT PUSHED TO AGENTS: a server-side retention rule, like `staleHostRetentionDays`.
+   */
+  workflowQuietRunRetentionDays: number;
+  /**
    * Days a host may stay silent before the sweep DELETES IT. `0` disables the
    * sweep entirely, and that is the default.
    *
@@ -116,6 +124,7 @@ export const FLEET_SETTING_DEFAULTS: FleetSettings = {
   terminalBufferBytes: 262_144,
   metricStepSec: 30,
   metricRetentionDays: 7,
+  workflowQuietRunRetentionDays: 1,
   // 0 = never remove a host automatically. See the field's comment: this is the
   // one default whose other values delete data the operator did not point at.
   staleHostRetentionDays: 0,
@@ -142,6 +151,7 @@ const NUMBER_BOUNDS: Record<string, { min: number; max: number }> = {
   terminalBufferBytes: { min: 4096, max: 4_000_000 },
   metricStepSec: { min: 5, max: 3600 },
   metricRetentionDays: { min: 1, max: 3650 },
+  workflowQuietRunRetentionDays: { min: 1, max: 30 },
   // ⚠ `min: 0` IS LOAD-BEARING, and it is the only key here where 0 is a value
   // rather than a stale client's mistake: it is the off switch. Clamping it to 1
   // the way `metricRetentionDays` is clamped would turn "never remove a host" into
@@ -199,6 +209,7 @@ export function resolveFleetSettings(rows: { key: string; value: string }[]): Fl
       case "terminalBufferBytes":
       case "metricStepSec":
       case "metricRetentionDays":
+      case "workflowQuietRunRetentionDays":
       case "staleHostRetentionDays":
         out[row.key] = clampNumber(row.key, Number(row.value), FLEET_SETTING_DEFAULTS[row.key]);
         break;

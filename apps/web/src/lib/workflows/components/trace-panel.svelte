@@ -80,7 +80,8 @@
   const unfilled = $derived(result ? unfilledFirst(result) : []);
 
   onMount(() => {
-    void workflowsApi.runs(workflowId, 30).then((list) => (runs = list), () => (runs = []));
+    // The run list's default: runs that only checked are left out here as on the runs page.
+    void workflowsApi.runs(workflowId, 30).then((page) => (runs = page.runs), () => (runs = []));
   });
 
   async function trace(): Promise<void> {

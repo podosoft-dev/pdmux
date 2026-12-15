@@ -6,6 +6,8 @@ import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
 import type { TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
 
+type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
+const runPage = (page: RunPage): { runs: WorkflowRunView[]; quietHidden: number } => ({ runs: page.runs, quietHidden: page.quietHidden ?? 0 });
 const runPath = (runId: string): string => `/workflows/runs/${encodeURIComponent(runId)}`;
 
 export const workflowsApi = {
@@ -23,10 +25,15 @@ export const workflowsApi = {
   /** `dryRun` starts a dry run: what writes to an outside service is recorded, not sent. */
   run: async (id: string, inputs: Record<string, string | number | boolean>, options: { dryRun?: boolean } = {}): Promise<WorkflowRunView> =>
     (await api.post<{ run: WorkflowRunView }>(`/workflows/${id}/runs`, { inputs, ...(options.dryRun ? { dryRun: true } : {}) })).run,
-  runs: async (workflowId: string, limit = 50, subject = ""): Promise<WorkflowRunView[]> =>
-    (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?workflowId=${encodeURIComponent(workflowId)}&limit=${limit}${subject ? `&subject=${encodeURIComponent(subject)}` : ""}`)).runs,
-  /** The latest runs of every workflow, newest first (the overview dashboard). */
-  recent: async (limit = 50): Promise<WorkflowRunView[]> => (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?limit=${limit}`)).runs,
+  /**
+   * A workflow's runs. Runs that only checked are left out unless `showQuiet`; `quietHidden` is how many were left out
+   * under the same filters (an API from before it answers without, which reads as none).
+   */
+  runs: async (workflowId: string, limit = 50, subject = "", showQuiet = false): Promise<{ runs: WorkflowRunView[]; quietHidden: number }> =>
+    runPage(await api.get<RunPage>(`/workflows/runs?workflowId=${encodeURIComponent(workflowId)}&limit=${limit}${subject ? `&subject=${encodeURIComponent(subject)}` : ""}${showQuiet ? "&checkOnly=show" : ""}`)),
+  /** The latest runs of every workflow, newest first (the overview dashboard), without those that only checked unless `showQuiet`. */
+  recent: async (limit = 50, showQuiet = false): Promise<{ runs: WorkflowRunView[]; quietHidden: number }> =>
+    runPage(await api.get<RunPage>(`/workflows/runs?limit=${limit}${showQuiet ? "&checkOnly=show" : ""}`)),
   runsWith: async (status: WorkflowRunStatus, limit = 50): Promise<WorkflowRunView[]> =>
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?status=${status}&limit=${limit}`)).runs,
   getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,

@@ -181,7 +181,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
-| `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below) | `title` |
+| `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
@@ -1039,7 +1039,7 @@ clean-up (cleanup.start, when: both)
 - **Counting how runs ended.** `GET /workflows` (and the MCP tool `workflow_list`) carries
   `outcomes7d` for each workflow: `{ succeeded, failed, cancelled, handedOver }`, the runs that
   ended in the last 7 days, read in one grouped query. A run still open counts nowhere, and a dry run
-  counts nowhere at all, here, in `last24h` or as the workflow's `lastRun`. The workflow list shows
+  counts nowhere at all, here, in `last24h` or as the workflow's `lastRun`. Runs that only checked (§3.15) are left out, here, in `last24h`, and in the home counts: the lists leave them out and they are deleted after a day by default, so counting them would make the numbers swing with the sweep. The workflow list shows
   the numbers that are not zero, without colour.
 
 ### 3.11 Claims from a workflow
@@ -1208,6 +1208,96 @@ server matches it off its main thread and under a deadline.
   step fails with `PATTERN_TIMEOUT` or `PATTERN_BUSY`.
 - **Not here.** A `session.check` pattern runs on the host in a linear-time engine. A notify rule's
   `*` is matched by the notifier, not by this evaluator.
+### 3.14 Saying it once in a while: a notify key
+
+A workflow that runs every ten minutes and finds the same condition each time can still tell people
+once per six hours. Give the `notify` node a `key` (a template, at most 200 characters, cut by
+whole characters) and `minIntervalMinutes` (1 to 43,200: a minute to thirty days). Both or neither.
+
+- A notification whose key was last sent less than the interval ago is **held**: it is not sent, and
+  the step still succeeds. Its output says `held: true`, when the last one went out (`lastSentAt`)
+  and how many were held since then (`heldCount`). The run page says the same in a sentence.
+- A notification that is sent has `held: false`, and `{{ notify.held }}` in its title or message is the
+  number held since the last one sent (0 for the first). `notify.held` can be named only in the title
+  and the message of a notify node that has a key and an interval, never in its key and never anywhere
+  else: a step that holds nothing has no count, so saving refuses it (`TEMPLATE_NOTIFY_OUTSIDE`) instead of
+  failing the run when it gets there.
+- The key belongs to the workflow: the same key in another workflow is separate. One small table
+  (`workflow_notify_memory`) keeps the last send and the count per workflow and key, and goes with the
+  workflow. A key is forgotten 31 days after its last send, and a workflow remembers at most 500
+  keys: a step that would make the 501st fails with `NOTIFY_KEYS_FULL`. Each key also remembers until
+  when it holds (its last send plus the interval that send asked for), and a full list pushes out only
+  a key past its own hold, the one that held earliest. A key is never pushed out while it is still
+  held, whatever interval the step asking for room has; when every key is held the answer is
+  `NOTIFY_KEYS_FULL`.
+- **Clocks.** The interval is measured with the server's clock. A clock that goes back (a correction,
+  a restored machine), or two server copies whose clocks differ, can send one extra notification: a
+  last send that lies in the future counts as due, and a copy that is behind sees a send from a copy
+  that is ahead as recent for longer. The product does not synchronize clocks; run them with NTP.
+- Two runs reaching one key at the same moment send exactly one: the last send is claimed with a
+  compare-and-set before sending. If the send then fails, the claim is put back, so one bad request
+  does not silence the key for a whole interval.
+- A dry run reads the memory and writes nothing: it records what it would send, and says `held` when a
+  real run would hold, without moving the last send.
+- The key and the message are never logged or audited as text, only the facts and the counts.
+- A held notification is not an error, and a run whose only notification was held is a run that only
+  checked (it sends no started or succeeded notice). A keyed notify counts as acting only when it sends: when it is about to send for
+  the first acting step of a run, the run's start is announced first, so a run that sends is announced
+  from its start to its end.
+
+### 3.15 Runs that only checked
+
+A workflow that runs every ten minutes and finds nothing makes 144 runs a day that nobody wants to read.
+When a run ends, pdmux decides whether it **only checked** and stores that on the run (`checkOnly`).
+
+A run only checked when **all** of these hold:
+
+- it **succeeded**, and it was started by a schedule, a webhook or an event (a run a person started or
+  continued is one they look for, and a dry run is a test);
+- no person changed it (edit, retry, skip), and none of its own steps **failed**, even one that a branch handled;
+- none of its own steps acted. A step acts when it sends (`notify`, unless its key held it back), changes
+  something (`issue.update`, `claim.set`, `claim.release`, an `http.request` that is not a GET, the agent and
+  session steps that pick, start, prompt, answer, wait for or read a session), asks a person (`approval`), or runs a command.
+  A `condition`, `delay`, `issue.find`, an `issue.get` that does not save, `claim.check`, an `agent.judge` that runs no `command` of its own, `session.check`, a GET request and `handoff` only look (`repeat` is a frame: its steps count on their own).
+- **A command node acts unless it says `readOnly: true`.** The engine cannot know what a command changed, so
+  it never calls a command a check on its own. Mark the ones that only look. **An `agent.judge` that names its own
+  `command` is a command** and acts the same way unless it says `readOnly: true`; one that runs the default CLI only looks.
+- **A run about an issue is never check-only** (`subject` is set). The skip rules (`skip.maxAttempts`) count the
+  runs that tried an issue, so those runs are kept as long as any run is and are shown in the lists.
+
+A node type that is not in either list acts: a new kind is never hidden by accident, and a test fails
+until each kind is classed on purpose (`TC-PDFLOW-369`).
+
+**What counts as only looking is the author's choice.** The author marks it: a command with `readOnly: true`, an
+HTTP `GET`, a judge. Plainly, what that does:
+
+- A run whose steps all count as only looking sends no "ran" notices (no started or succeeded notice; a failure
+  still notifies), is left out of the lists and counts, and is deleted after one day (the organization setting).
+- **pdmux cannot check a command's or a judge's claim.** It does not know what a command changed or whether a
+  judge's own command writes anything; a wrong mark hides a run that did something. Mark only what looks.
+- **A judge asked to change something is not a check.** An `agent.judge` that is told to edit, fix or deploy acts,
+  whatever the mark says: leave `readOnly` off, or do not use a judge for it.
+- Deleting a workflow deletes its runs, check-only or not (the run rows go with it), and a run's start is written
+  to the audit log whatever its class (`workflow.run.start`, when the run begins, before anyone knows it only checked).
+
+What it changes:
+
+- **The lists leave them out.** A workflow's runs, `GET /workflows/runs`, the home page's recent runs and
+  the MCP tool `workflow_runs_list` hide them by default and say how many they hid under the current
+  filters (`quietHidden`; a search by issue counts what it hid for that issue). One control shows them
+  (`checkOnly=show`, or `includeCheckOnly: true` for the tool), and a list with nothing but hidden runs says
+  none are shown and how many are hidden, never "no runs". A shown run carries `checkOnly: true`.
+  The delete plan and the status board are not filtered: they look at runs that are not over, or at all of them.
+- **They are kept for less.** `workflowQuietRunRetentionDays` (an organization setting beside the stored
+  history, 1 to 30, **1 by default**) removes check-only runs after that many days; every other run keeps
+  its 30 days, and a check-only run never outlives a run that acted. The sweep goes one organization at a time with
+  that organization's own cutoff, so one organization's long setting cannot hold back another's. **The newest check-only run of each workflow is always kept**, so a workflow's row can still
+  say when it **last checked** (`lastCheckedAt` on `GET /workflows`). (After thirty days without a run, the ordinary thirty-day sweep takes that one too.)
+- **After an upgrade.** Migration `1792900000000` adds the column, false for every run that exists,
+  and **backfills nothing**: the judgement needs each run's steps and the definition it ran, and a guess
+  would hide runs that did something. Older runs stay visible as ordinary runs and keep 30 days; only runs that end
+  after the upgrade are classed, and the first sweep after that starts removing the old ones among them.
+  The setting is read per organization, so changing it needs no restart.
 
 ## 4. Choosing a session
 
@@ -1868,7 +1958,7 @@ follows the draft as the server would parse it, not the editor's unsaved layout.
 - **Limits.** Five running runs per owner; more wait in line and start as others end. A
   definition's `concurrency.maxRuns` limits one workflow; a schedule tick that finds the workflow
   at `maxRuns` (running, waiting or queued runs) is skipped, not queued. Webhook and manual
-  starts wait in line. Finished runs are deleted after 30 days.
+  starts wait in line. Finished runs are deleted after 30 days, runs that only checked after a day by default (§3.15).
 - **The host-wide pause** stops new steps; a waiting step keeps waiting.
 
 ## 7. Webhooks
@@ -1910,7 +2000,7 @@ All except the webhook need a session.
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
-| `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) |
+| `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
@@ -1977,7 +2067,7 @@ answers held in the API process.
 
 | Screen | What it shows |
 |---|---|
-| `/workflows` — list | every workflow, its trigger, switch, last run and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
+| `/workflows` — list | every workflow, its trigger, switch, last run (and when it last checked, §3.15) and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
 | `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A repeat group (§5.5) is a frame with its steps inside, and "again" is a return mark on the step it leaves from, not a line. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | `/workflows/:id` — Trace | the *Trace* button opens a panel beside the graph (420 px on a wide screen, under it on a phone): a note that nothing was sent, a past run to take outputs from (or none), outputs given by hand (pick a step by its name, then how it ends and, if wanted, an output as JSON), what is unfilled, then the path, one item per step with its source, branch and text; the canvas marks the visited cards (§5.7) |

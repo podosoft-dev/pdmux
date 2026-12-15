@@ -120,9 +120,9 @@ test.describe.serial("pdmux fleet settings", () => {
       // Visible ones only: the other tabs stay in the page, hidden, so a draft survives a switch.
       fields += await page.locator("[data-testid^='fleet-field-']:visible").count();
     }
-    // ⚠ THE COUNT IS THE POINT. Twelve numbers and two lists; a setting missing from
+    // ⚠ THE COUNT IS THE POINT. Thirteen numbers and two lists; a setting missing from
     // the screen is a setting that is still curl-only.
-    expect(fields).toBe(14);
+    expect(fields).toBe(15);
     await page.locator("[data-testid='fleet-tab-collection']").click();
 
     // Supporting explanations live behind the field's information button.

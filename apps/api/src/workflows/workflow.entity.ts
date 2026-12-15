@@ -146,6 +146,7 @@ export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "con
 @Index("IDX_workflow_runs_owner_status", ["ownerId", "status"])
 @Index("IDX_workflow_runs_status_created", ["status", "createdAt"])
 @Index("IDX_workflow_runs_subject", ["organizationId", "subjectKey"])
+@Index("IDX_workflow_runs_check_only", ["organizationId", "checkOnly", "createdAt"])
 export class WorkflowRun {
   @PrimaryColumn({ type: "uuid" })
   id!: string;
@@ -272,6 +273,15 @@ export class WorkflowRun {
    */
   @Column({ type: "boolean", default: false, update: false })
   dryRun!: boolean;
+
+  /**
+   * The run only checked: it succeeded, nobody asked for it by hand, nothing in it sent, changed or asked
+   * (`runOnlyChecked` in `run-acts.ts`). Set once when the run ends. The lists hide such runs by default and
+   * they are kept for their own, shorter time. Runs from before this column are `false`: they are not classed
+   * afterwards, and keep the thirty days.
+   */
+  @Column({ type: "boolean", default: false })
+  checkOnly!: boolean;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
@@ -409,4 +419,32 @@ export class WorkflowStep {
 
   @UpdateDateColumn({ type: "timestamptz" })
   updatedAt!: Date;
+}
+
+/**
+ * What a notify step with a key remembers (`notify-hold.ts`): when the key last sent and how many
+ * notifications it held back since. One row per workflow and key, removed with the workflow. The key
+ * is the rendered text, never logged or audited.
+ */
+@Entity("workflow_notify_memory")
+export class WorkflowNotifyMemory {
+  @PrimaryColumn({ type: "uuid" })
+  workflowId!: string;
+
+  @ManyToOne(() => Workflow, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "workflowId" })
+  workflow?: Workflow;
+
+  @PrimaryColumn({ type: "varchar", length: 200 })
+  key!: string;
+
+  @Column({ type: "timestamptz" })
+  lastSentAt!: Date;
+
+  /** When the key stops holding: the last send plus the interval that send asked for. A key is only pushed out of a full list after this. */
+  @Column({ type: "timestamptz" })
+  holdUntil!: Date;
+
+  @Column({ type: "integer", default: 0 })
+  held!: number;
 }

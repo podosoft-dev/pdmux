@@ -186,7 +186,7 @@ export interface FleetWorkflowTools {
   service: Pick<
     WorkflowsService,
     | "list" | "get" | "create" | "update" | "setEnabled" | "remove" | "versions" | "definition"
-    | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
+    | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
     | "decide"
   >;
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
@@ -1077,10 +1077,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return { run };
   }
 
-  async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number }): Promise<unknown> {
+  async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number; includeCheckOnly?: boolean }): Promise<unknown> {
     const status = RUN_STATUSES.find((value) => value === filter.status);
     return {
-      runs: await this.workflows.service.listRuns(this.scope, {
+      ...await this.workflows.service.listRunsPage(this.scope, {
+        showCheckOnly: filter.includeCheckOnly === true,
         ...(filter.workflowId ? { workflowId: filter.workflowId } : {}),
         ...(filter.subject ? { subject: filter.subject } : {}),
         ...(filter.includeDry === true ? { includeDry: true } : {}),

@@ -143,7 +143,10 @@ function usesSession(node: WorkflowNode): boolean {
 function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: boolean): string | null {
 	for (const { field, text } of nodeTemplateTexts(node)) {
 		if (node.type === 'condition' && field === 'left' && node.config.op === 'exists') continue;
-		const rendered = renderTemplate(text, context);
+		// ⚠ `notify.held` is the step's own memory of its key, read when it sends: no earlier step holds it, so it is given a value here
+		// and the REST of the text is still checked (skipping the whole text let a missing reference after it through).
+		const own = node.type === 'notify' && field !== 'key' && node.config.key !== undefined ? { ...context, notify: { held: 0 } } : context;
+		const rendered = renderTemplate(text, own);
 		if (rendered.ok) continue;
 		if (!checkTrigger && (rendered.path === 'trigger' || rendered.path.startsWith('trigger.'))) continue;
 		return rendered.path;

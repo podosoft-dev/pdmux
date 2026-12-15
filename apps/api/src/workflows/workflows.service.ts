@@ -74,6 +74,8 @@ export interface WorkflowSummary {
   last24h: { succeeded: number; failed: number };
   /** Runs that ended in the last 7 days, by how they ended (handed over included). */
   outcomes7d: { succeeded: number; failed: number; cancelled: number; handedOver: number };
+  /** When the newest run that only checked ended; null when none is kept. The newest one of each workflow is never swept. */
+  lastCheckedAt: string | null;
   updatedAt: string;
 }
 
@@ -122,6 +124,10 @@ export interface RunView {
    * run, whose view is as it was before dry runs existed.
    */
   dryRun?: true;
+  /**
+   * The run only checked (`runOnlyChecked`): the lists leave it out unless asked. Absent on any other run, whose view is as it was.
+   */
+  checkOnly?: true;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -240,6 +246,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     subject: run.subjectKey ? { key: run.subjectKey, url: run.subjectUrl ?? null } : null,
     cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
     ...(run.dryRun ? { dryRun: true as const } : {}),
+    ...(run.checkOnly ? { checkOnly: true as const } : {}),
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
     finishedAt: run.finishedAt?.toISOString() ?? null,
@@ -511,6 +518,22 @@ export class WorkflowsService {
     });
     const names = await this.names(rows.map((row) => row.workflowId));
     return rows.map((row) => runView(row, names));
+  }
+
+  /**
+   * The runs a list shows, and how many more it left out. A run that only checked is left out unless `showCheckOnly`; the count is of
+   * what is left out under the same filters (workflow, status, issue), not of all of them, and is 0 when they are shown.
+   */
+  async listRunsPage(
+    organizationId: string,
+    filter: { workflowId?: string; status?: WorkflowRunStatus; subject?: string; includeDry?: boolean; limit?: number; showCheckOnly?: boolean },
+  ): Promise<{ runs: RunView[]; quietHidden: number }> {
+    const base = { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status ? { status: filter.status } : {}), ...(filter.subject ? { subjectKey: filter.subject, ...(filter.includeDry === true ? {} : { dryRun: false }) } : {}) };
+    if (filter.showCheckOnly) return { runs: await this.listRuns(organizationId, filter), quietHidden: 0 };
+    const rows = await this.repos.runs.find({ where: { ...base, checkOnly: false }, order: { createdAt: "DESC" }, take: Math.min(200, Math.max(1, filter.limit ?? 50)) });
+    const quietHidden = await this.repos.runs.count({ where: { ...base, checkOnly: true } });
+    const names = await this.names(rows.map((row) => row.workflowId));
+    return { runs: rows.map((row) => runView(row, names)), quietHidden };
   }
 
   /**
@@ -957,8 +980,10 @@ export class WorkflowsService {
       if (run) latest.set(row.id, run);
     }
     const outcomes = await this.outcomes(rows.map((row) => row.id));
+    const checked = await this.lastChecked(rows.map((row) => row.id));
     return rows.map((row) => {
-      const mine = recent.filter((run) => run.workflowId === row.id);
+      // The same runs the lists show: one that only checked is left out of the counts, as of the 7-day bar.
+      const mine = recent.filter((run) => run.workflowId === row.id && !run.checkOnly);
       const last = latest.get(row.id);
       return {
         id: row.id,
@@ -972,9 +997,25 @@ export class WorkflowsService {
         lastRun: last ? { id: last.id, status: last.status, createdAt: last.createdAt.toISOString() } : null,
         last24h: { succeeded: mine.filter((run) => run.status === "succeeded").length, failed: mine.filter((run) => run.status === "failed").length },
         outcomes7d: outcomes.get(row.id) ?? { succeeded: 0, failed: 0, cancelled: 0, handedOver: 0 },
+        lastCheckedAt: checked.get(row.id) ?? null,
         updatedAt: row.updatedAt.toISOString(),
       };
     });
+  }
+
+  /** When the newest check-only run of each workflow ended: one grouped read. */
+  private async lastChecked(ids: readonly string[]): Promise<Map<string, string>> {
+    const rows: Array<{ workflowId: string; at: Date | string | null }> = await this.repos.runs
+      .createQueryBuilder("run")
+      .select("run.workflowId", "workflowId")
+      .addSelect("MAX(run.finishedAt)", "at")
+      .where("run.workflowId IN (:...ids)", { ids })
+      .andWhere("run.checkOnly = :quiet", { quiet: true })
+      .groupBy("run.workflowId")
+      .getRawMany();
+    const byWorkflow = new Map<string, string>();
+    for (const row of rows) if (row.at !== null) byWorkflow.set(row.workflowId, new Date(row.at).toISOString());
+    return byWorkflow;
   }
 
   /**
@@ -993,6 +1034,9 @@ export class WorkflowsService {
       .andWhere("run.status IN (:...final)", { final: ["succeeded", "failed", "cancelled", "handed-over"] })
       .andWhere("run.finishedAt > :since", { since })
       .andWhere("NOT run.dryRun")
+      // ⚠ THE RUNS THE LISTS SHOW, no others: runs that only checked are left out of every list by default and are deleted after a day,
+      // so counting them would make this bar drop and swing with the sweep. Leaving them out changes no number when they go.
+      .andWhere("run.checkOnly = :quiet", { quiet: false })
       .groupBy("run.workflowId")
       .addGroupBy("run.status")
       .getRawMany();

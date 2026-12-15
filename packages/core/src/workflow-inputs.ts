@@ -45,7 +45,7 @@ export interface RenderOptions {
 	/** Stop at the first problem, as a step does. Without it, every problem is listed. */
 	first?: boolean;
 	/** For an `agent.task`'s own text: the file this attempt's result goes in. */
-	extra?: Pick<TemplateContext, 'task'>;
+	extra?: Pick<TemplateContext, 'task' | 'notify'>;
 	/** A trace's: what it may spend filling in text. Spent, the rest of the node is left unfilled. Ignored with `first`. */
 	budget?: RenderBudget;
 }

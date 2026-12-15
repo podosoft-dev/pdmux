@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { In, type DataSource } from "typeorm";
 
-import { layoutPositions, parseWorkflow, prepareMatch, traceWorkflow, WORKFLOW_ANSWER_KEYS, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
+import { isTriggerType, layoutPositions, parseWorkflow, prepareMatch, traceWorkflow, WORKFLOW_ANSWER_KEYS, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
 import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -21,7 +21,7 @@ import { AppException } from "../common/app-exception";
 import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
-import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { FLEET_SETTING_DEFAULTS, resolveFleetSettings } from "../fleet/fleet-settings";
 import { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
@@ -33,10 +33,11 @@ import { PdmuxNotices, type PdmuxNotice } from "../notifications/pdmux-notices";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { createPatternEvaluator, type PatternEvaluator } from "./pattern-evaluator";
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies, type WorkflowNotice } from "./workflow-engine";
-import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { runChipResolver } from "./run-chips";
 import { cleanSubject } from "./issue-queue";
-import { nodeActs, stepActs } from "./run-acts";
+import { ACTS_ON_PURPOSE, LOOKING_TYPES, nodeActs, runOnlyChecked, stepActs } from "./run-acts";
+import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory } from "./notify-hold";
 import { readVerdict } from "./judge";
 import issueTemplate from "./fixtures/issue-template.json";
 import realJudgeResult from "./fixtures/judge-result.json";
@@ -507,6 +508,7 @@ async function harness(extra: Partial<EngineDependencies> = {}): Promise<Harness
     versions: db.getRepository(WorkflowVersion),
     runs: db.getRepository(WorkflowRun),
     steps: db.getRepository(WorkflowStep),
+    notifyMemory: db.getRepository(WorkflowNotifyMemory),
   };
   const deps: EngineDependencies = {
     repos,
@@ -8262,5 +8264,527 @@ describe("[TC-PDFLOW-584] the clean-up's message is cut at 512 characters, a who
     expect(Array.from(message)).toHaveLength(512);
     expect(message.endsWith("\u{1F600}")).toBe(true);
     expect(message.startsWith("Cancelled by aaaa")).toBe(true);
+  });
+});
+
+describe("[TC-PDFLOW-369] every node type is classed on purpose as looking or acting", () => {
+  it("[TC-PDFLOW-369] has no node type that is in neither list, and none in both", () => {
+    const types = Object.keys(WORKFLOW_NODE_TYPES).filter((type) => !isTriggerType(type) && type !== "notify");
+    const unclassed = types.filter((type) => !LOOKING_TYPES.includes(type) && !ACTS_ON_PURPOSE.includes(type));
+    // Fails with the name of a type somebody added without deciding what a run that only has it is called.
+    expect(unclassed).toEqual([]);
+    expect(LOOKING_TYPES.filter((type) => ACTS_ON_PURPOSE.includes(type))).toEqual([]);
+    expect(ACTS_ON_PURPOSE.filter((type) => !(type in WORKFLOW_NODE_TYPES))).toEqual([]);
+    for (const type of ACTS_ON_PURPOSE) expect(nodeActs({ type, config: {} }), type).toBe(true);
+    // A keyed notify acts when it sent, not before and not when held or when a dry run recorded it.
+    const nodes = [{ id: "tell", type: "notify", config: { title: "t", key: "k", minIntervalMinutes: 5 }, position: at }];
+    expect(nodeActs(nodes[0]!)).toBe(false);
+    expect(stepActs({ nodeId: "tell", decision: null, output: { held: false } }, { nodes })).toBe(true);
+    expect(stepActs({ nodeId: "tell", decision: null, output: { held: true } }, { nodes })).toBe(false);
+    expect(stepActs({ nodeId: "tell", decision: null, output: { held: false, sent: false } }, { nodes })).toBe(false);
+    expect(stepActs({ nodeId: "tell", decision: null, output: null }, { nodes })).toBe(false);
+    expect(nodeActs({ type: "notify", config: { title: "t" } })).toBe(true);
+  });
+});
+
+describe("[TC-PDFLOW-370] a notify step with a key and an interval is held back inside the interval", () => {
+  const HOUR = 3_600_000;
+  const flowOf = (extra: Json = {}, message = "Still waiting. Held since the last: {{ notify.held }}"): Json =>
+    definition([{ id: "tell", type: "notify", config: { title: "Waiting", message, key: "waiting", minIntervalMinutes: 360, ...extra } }], [["start", "tell"]]);
+  const notices = (sent: PdmuxNotice[]): PdmuxNotice[] => sent.filter((notice) => notice.event === "workflow.notify");
+
+  it("sends one per six hours for runs every ten minutes, says what it held, and says how many on the next one", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const ids: string[] = [];
+    // 37 runs ten minutes apart: the first, 35 inside six hours, and the one at exactly six hours.
+    for (let tick = 0; tick < 37; tick += 1) {
+      const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+      await h.drain();
+      ids.push(run.id);
+      await h.pass(10 * 60_000);
+    }
+    expect(notices(sent)).toHaveLength(2);
+    expect(notices(sent)[0]?.message).toBe("Still waiting. Held since the last: 0");
+    expect(notices(sent)[1]?.message).toBe("Still waiting. Held since the last: 35");
+    const held = await h.steps(ids[1]!);
+    expect(held.get("tell")).toMatchObject({ status: "succeeded", output: { held: true, sent: false, heldCount: 1, lastSentAt: expect.any(String) } });
+    expect((await h.steps(ids[35]!)).get("tell")).toMatchObject({ output: { held: true, heldCount: 35 } });
+    expect((await h.steps(ids[36]!)).get("tell")).toMatchObject({ output: { held: false, heldBefore: 35 } });
+    expect((await h.run(ids[1]!)).status).toBe("succeeded");
+    // The next one is a full interval after the one at six hours.
+    await h.pass(HOUR);
+    const next = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    expect((await h.steps(next.id)).get("tell")).toMatchObject({ output: { held: true, heldCount: 1 } });
+  });
+
+  it("[TC-PDFLOW-371] does not hold other keys or the same key in another workflow", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const one = await h.service.create(ORG, OWNER, flowOf());
+    const other = await h.service.create(ORG, OWNER, flowOf());
+    const otherKey = await h.service.create(ORG, OWNER, flowOf({ key: "other" }));
+    for (const workflow of [one, other, otherKey, one, other, otherKey]) {
+      await h.service.runManual(ORG, workflow.id, OWNER, {});
+      await h.drain();
+    }
+    expect(notices(sent)).toHaveLength(3);
+  });
+
+  it("[TC-PDFLOW-372] sends exactly one when two steps reach the same key at the same moment", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const runs = await Promise.all(Array.from({ length: 6 }, () => h.service.runManual(ORG, workflow.id, OWNER, {})));
+    await h.drain();
+    expect(notices(sent)).toHaveLength(1);
+    const outputs = await Promise.all(runs.map(async (run) => (await h.steps(run.id)).get("tell")?.output));
+    expect(outputs.filter((output) => output?.held === false)).toHaveLength(1);
+    expect(outputs.filter((output) => output?.held === true)).toHaveLength(5);
+    expect((await h.db.getRepository(WorkflowNotifyMemory).findOneByOrFail({ workflowId: runs[0]!.workflowId, key: "waiting" })).held).toBe(5);
+  });
+
+  it("[TC-PDFLOW-373] claims the key once at the repository level when many claim at once", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    // The key is due again (sent two hours ago, three held): twenty steps all read it as due before any wrote.
+    await repo.insert({ workflowId: workflow.id, key: "k", lastSentAt: new Date(h.clock.now - 2 * HOUR), holdUntil: new Date(h.clock.now - HOUR), held: 3 });
+    const claims = await Promise.all(Array.from({ length: 20 }, () => claimNotice(repo, workflow.id, "k", HOUR, new Date(h.clock.now), false)));
+    expect(claims.filter((claim) => claim.kind === "send")).toHaveLength(1);
+    expect(claims.filter((claim) => claim.kind === "send").map((claim) => (claim.kind === "send" ? claim.held : -1))).toEqual([3]);
+    expect((await repo.findOneByOrFail({ workflowId: workflow.id, key: "k" })).held).toBe(19);
+  });
+
+  it("[TC-PDFLOW-374] a dry run sends nothing and does not move the last send, and says what a real run would do", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const dry = await h.service.runManual(ORG, workflow.id, OWNER, {}, { dryRun: true });
+    await h.drain();
+    expect(notices(sent)).toHaveLength(0);
+    expect(await h.db.getRepository(WorkflowNotifyMemory).count()).toBe(0);
+    expect((await h.steps(dry.id)).get("tell")).toMatchObject({ output: { sent: false, held: false, wouldSend: { kind: "notify" } } });
+    await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    const before = await h.db.getRepository(WorkflowNotifyMemory).find();
+    const again = await h.service.runManual(ORG, workflow.id, OWNER, {}, { dryRun: true });
+    await h.drain();
+    expect((await h.steps(again.id)).get("tell")).toMatchObject({ output: { held: true, sent: false } });
+    expect(await h.db.getRepository(WorkflowNotifyMemory).find()).toEqual(before);
+    expect(notices(sent)).toHaveLength(1);
+  });
+
+  it("[TC-PDFLOW-375] gives the key back when the send fails, so one bad request does not silence it", async () => {
+    const h = await harness();
+    let fail = true;
+    const delivered: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => { if (fail) throw new Error("the notifier is down"); delivered.push(notice.title); } } });
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const first = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    expect((await h.run(first.id)).status).not.toBe("succeeded");
+    expect(await h.db.getRepository(WorkflowNotifyMemory).count()).toBe(0);
+    fail = false;
+    await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    expect(delivered).toEqual(["Waiting"]);
+  });
+
+  it("[TC-PDFLOW-376] bounds the keys a workflow remembers, and forgets old ones", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, { ...flowOf({ key: "{{ inputs.n }}" }), inputs: [{ key: "n", label: "N", type: "string", default: "x" }] });
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    const at0 = new Date(h.clock.now);
+    for (let n = 0; n < NOTIFY_KEYS_MAX; n += 1) await repo.insert({ workflowId: workflow.id, key: `k${n}`, lastSentAt: at0, holdUntil: new Date(at0.getTime() + HOUR), held: 0 });
+    expect((await claimNotice(repo, workflow.id, "one-more", HOUR, at0, false)).kind).toBe("full");
+    // A key it already has is still decided, not refused.
+    expect((await claimNotice(repo, workflow.id, "k1", HOUR, at0, false)).kind).toBe("held");
+    await sweepNoticeMemory(repo, at0.getTime() + 32 * 24 * HOUR);
+    expect(await repo.count()).toBe(0);
+  });
+
+  it("[TC-PDFLOW-511] keeps a key whose interval has not ended when the memory is swept, and forgets one a month old", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    const now = h.clock.now;
+    await repo.insert([
+      { workflowId: workflow.id, key: "hour", lastSentAt: new Date(now - HOUR), holdUntil: new Date(now), held: 2 },
+      { workflowId: workflow.id, key: "week", lastSentAt: new Date(now - 7 * 24 * HOUR), holdUntil: new Date(now - 7 * 24 * HOUR + HOUR), held: 0 },
+      { workflowId: workflow.id, key: "old", lastSentAt: new Date(now - 32 * 24 * HOUR), holdUntil: new Date(now - 32 * 24 * HOUR + HOUR), held: 0 },
+    ]);
+    await sweepNoticeMemory(repo, now);
+    expect((await repo.find()).map((row) => row.key).sort()).toEqual(["hour", "week"]);
+  });
+
+  it("[TC-PDFLOW-512] gives a failed send's key back by adding what was held meanwhile, not by overwriting it", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    const at = new Date(h.clock.now);
+    await repo.insert({ workflowId: workflow.id, key: "k", lastSentAt: new Date(h.clock.now - 2 * HOUR), holdUntil: new Date(h.clock.now - HOUR), held: 3 });
+    const claim = await claimNotice(repo, workflow.id, "k", HOUR, at, false);
+    expect(claim.kind).toBe("send");
+    // While that send is under way another step reaches the key and is held.
+    expect((await claimNotice(repo, workflow.id, "k", HOUR, at, false)).kind).toBe("held");
+    if (claim.kind === "send") await claim.undo();
+    expect(await repo.findOneByOrFail({ workflowId: workflow.id, key: "k" })).toMatchObject({ held: 4, lastSentAt: new Date(h.clock.now - 2 * HOUR) });
+  });
+
+  it("[TC-PDFLOW-513] never remembers more than the cap under many new keys, makes room by an old key, and tells a dry run the truth", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    const now = new Date(h.clock.now);
+    const recent = new Date(h.clock.now - 60_000);
+    await repo.insert(Array.from({ length: NOTIFY_KEYS_MAX - 5 }, (_, n) => ({ workflowId: workflow.id, key: `k${n}`, lastSentAt: recent, holdUntil: new Date(recent.getTime() + HOUR), held: 0 })));
+    const claims = await Promise.all(Array.from({ length: 40 }, (_, n) => claimNotice(repo, workflow.id, `new${n}`, HOUR, now, false)));
+    expect(claims.filter((claim) => claim.kind === "send").length).toBeLessThanOrEqual(5);
+    expect(await repo.count({ where: { workflowId: workflow.id } })).toBeLessThanOrEqual(NOTIFY_KEYS_MAX);
+    // Fill it exactly, then a key whose interval has passed is replaced instead of failing every new key for a month.
+    await repo.delete({ workflowId: workflow.id });
+    await repo.insert(Array.from({ length: NOTIFY_KEYS_MAX }, (_, n) => ({ workflowId: workflow.id, key: `k${n}`, lastSentAt: n === 0 ? new Date(h.clock.now - 2 * HOUR) : recent, holdUntil: n === 0 ? new Date(h.clock.now - HOUR) : new Date(recent.getTime() + HOUR), held: 0 })));
+    expect((await claimNotice(repo, workflow.id, "fresh", HOUR, now, true)).kind).toBe("send");
+    expect((await claimNotice(repo, workflow.id, "fresh", HOUR, now, false)).kind).toBe("send");
+    expect(await repo.count({ where: { workflowId: workflow.id } })).toBe(NOTIFY_KEYS_MAX);
+    expect(await repo.findOneBy({ workflowId: workflow.id, key: "k0" })).toBeNull();
+    // Now nothing is old: a real claim is refused, and so is a dry run, which sends nothing and writes nothing.
+    expect((await claimNotice(repo, workflow.id, "another", HOUR, now, true)).kind).toBe("full");
+    expect((await claimNotice(repo, workflow.id, "another", HOUR, now, false)).kind).toBe("full");
+    expect(await repo.count({ where: { workflowId: workflow.id } })).toBe(NOTIFY_KEYS_MAX);
+  });
+
+  it("[TC-PDFLOW-595] never pushes out a key that is still inside its own interval, whatever interval the step asking for room has", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    const now = new Date(h.clock.now);
+    // A day-long key sent 90 minutes ago still holds for 22 and a half hours; the other 499 hold for an hour more.
+    await repo.insert({ workflowId: workflow.id, key: "daily", lastSentAt: new Date(now.getTime() - 90 * 60_000), holdUntil: new Date(now.getTime() + 22.5 * HOUR), held: 0 });
+    await repo.insert(Array.from({ length: NOTIFY_KEYS_MAX - 1 }, (_, n) => ({ workflowId: workflow.id, key: `k${n}`, lastSentAt: now, holdUntil: new Date(now.getTime() + HOUR), held: 0 })));
+    // A step with a one-hour interval: by its own interval "daily" looks old (90 minutes), but it is held. Nothing may make room.
+    expect((await claimNotice(repo, workflow.id, "fresh", HOUR, now, true)).kind).toBe("full");
+    expect((await claimNotice(repo, workflow.id, "fresh", HOUR, now, false)).kind).toBe("full");
+    expect(await repo.count({ where: { workflowId: workflow.id } })).toBe(NOTIFY_KEYS_MAX);
+    // The key kept is still held: its next claim is held, not sent a second time inside its interval.
+    expect((await claimNotice(repo, workflow.id, "daily", 24 * HOUR, now, false)).kind).toBe("held");
+    // One minute past a key's own hold, it may be pushed out (the oldest hold first).
+    const later = new Date(now.getTime() + HOUR + 60_000);
+    expect((await claimNotice(repo, workflow.id, "fresh", HOUR, later, false)).kind).toBe("send");
+    expect(await repo.count({ where: { workflowId: workflow.id } })).toBe(NOTIFY_KEYS_MAX);
+    expect(await repo.findOneBy({ workflowId: workflow.id, key: "daily" })).not.toBeNull();
+    const row = await repo.findOneByOrFail({ workflowId: workflow.id, key: "fresh" });
+    expect(row.holdUntil.getTime()).toBe(later.getTime() + HOUR);
+  });
+
+  it("[TC-PDFLOW-514] treats a last send in the future as due", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, flowOf());
+    const repo = h.db.getRepository(WorkflowNotifyMemory);
+    await repo.insert({ workflowId: workflow.id, key: "k", lastSentAt: new Date(h.clock.now + 30 * 24 * HOUR), holdUntil: new Date(h.clock.now + 30 * 24 * HOUR + HOUR), held: 2 });
+    const claim = await claimNotice(repo, workflow.id, "k", HOUR, new Date(h.clock.now), false);
+    expect(claim).toMatchObject({ kind: "send", held: 2 });
+    expect((await repo.findOneByOrFail({ workflowId: workflow.id, key: "k" })).lastSentAt.getTime()).toBe(h.clock.now);
+  });
+
+  it("[TC-PDFLOW-377] cuts the key by code points, keeps it and the message out of the audit, and goes with its workflow", async () => {
+    const h = await harness();
+    noticesFor(h);
+    const workflow = await h.service.create(ORG, OWNER, { ...flowOf({ key: "{{ inputs.k }}" }, "secret words"), inputs: [{ key: "k", label: "K", type: "string", default: "x" }] });
+    const key = `${"a".repeat(199)}\u{1F680}tail`;
+    await h.service.runManual(ORG, workflow.id, OWNER, { k: key });
+    await h.drain();
+    const rows = await h.db.getRepository(WorkflowNotifyMemory).find();
+    // 199 letters and a whole emoji: never half of it.
+    expect(rows.map((row) => row.key)).toEqual([`${"a".repeat(199)}\u{1F680}`]);
+    expect(JSON.stringify(h.audits)).not.toContain("secret words");
+    expect(JSON.stringify(h.audits)).not.toContain("aaaaaaaaaa");
+    await h.service.remove(ORG, workflow.id, OWNER);
+    expect(await h.db.getRepository(WorkflowNotifyMemory).count()).toBe(0);
+  });
+});
+
+describe("[TC-PDNOTIFY-038] a run whose only notify was held is quiet, and one that sends is announced from its start", () => {
+  it("sends neither a start nor a success notice for a held run, and both around the one that sends", async () => {
+    const h = await harness();
+    const { sent } = noticesFor(h);
+    const workflow = await h.service.create(ORG, OWNER, definition([{ id: "tell", type: "notify", config: { title: "Waiting", key: "w", minIntervalMinutes: 60 } }], [["start", "tell"]]));
+    const first = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    await Bun.sleep(20);
+    const second = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    await Bun.sleep(20);
+    const eventsOf = (id: string): string[] => sent.filter((notice) => notice.path === `/workflows/runs/${id}`).map((notice) => notice.event);
+    expect(eventsOf(first.id)).toEqual(["workflow.run.started", "workflow.notify", "workflow.run.succeeded"]);
+    expect(eventsOf(second.id)).toEqual([]);
+  });
+});
+
+/** An event-started run of a workflow with these nodes: nobody asked for it by hand, as a schedule's or a webhook's run. */
+async function eventRun(h: Harness, nodes: Json[], extra: Json = {}): Promise<{ workflowId: string; run: WorkflowRun }> {
+  const workflow = await h.service.create(ORG, OWNER, onEvent({ event: "session.waiting" }, nodes, extra));
+  await h.engine.noteNotice(waiting());
+  await h.drain();
+  const [run] = await eventRuns(h, workflow.id);
+  return { workflowId: workflow.id, run: run! };
+}
+
+/** A finished run row as the lists read it, for the volume a ten-minute schedule makes. */
+function finishedRun(workflowId: string, version: WorkflowVersion, at0: number, overrides: Partial<WorkflowRun>): WorkflowRun {
+  return Object.assign(new WorkflowRun(), {
+    id: randomUUID(), organizationId: ORG, workflowId, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner", ownerTier: null,
+    trigger: "schedule", deliveryId: null, status: "succeeded", revision: 3, inputs: {}, definition: null, changes: null, triggerData: null, code: null, message: null,
+    startedById: null, startedByName: null, startedViaKeyId: null, continuedFromRunId: null, continuedFromNodeId: null, subjectKey: null, subjectUrl: null,
+    cleanupStatus: "none", cleanupDeadlineAt: null, dryRun: false, checkOnly: false,
+    createdAt: new Date(at0), startedAt: new Date(at0), finishedAt: new Date(at0 + 1_000), updatedAt: new Date(at0),
+  }, overrides) as WorkflowRun;
+}
+
+describe("[TC-PDFLOW-380] a run that only checked is told apart when it ends, hidden from the lists, and kept for less time", () => {
+  const MIN = 60_000;
+  const DAY = 24 * 60 * MIN;
+  const step = (nodeId: string, extra: Json = {}): Parameters<typeof runOnlyChecked>[1][number] => ({ nodeId, decision: null, carriedFromRunId: null, status: "succeeded", ...extra }) as never;
+  const ended: { status: string; trigger: string; dryRun: boolean; changes: WorkflowRun["changes"] } = { status: "succeeded", trigger: "schedule", dryRun: false, changes: null };
+
+  it("takes a succeeded, unattended run whose steps only looked, and nothing that acted, failed or was done by hand", () => {
+    const nodes = [
+      { id: "look", type: "condition", config: {}, position: at },
+      { id: "cmd", type: "host.exec", config: { command: "make" }, position: at },
+      { id: "read", type: "host.exec", config: { command: "make", readOnly: true }, position: at },
+      { id: "ask", type: "approval", config: { title: "t", options: [] }, position: at },
+      { id: "tell", type: "notify", config: { title: "t" }, position: at },
+    ];
+    const only = (run: Partial<typeof ended>, steps = [step("look"), step("read")]): boolean => runOnlyChecked({ ...ended, ...run } as never, steps, { nodes } as never);
+    expect(only({})).toBe(true);
+    expect(only({ trigger: "webhook" })).toBe(true);
+    expect(only({ trigger: "event" })).toBe(true);
+    // Sent, changed or asked.
+    expect(only({}, [step("look"), step("tell")]), "a notification").toBe(false);
+    expect(only({}, [step("look"), step("cmd")]), "a command not marked read-only").toBe(false);
+    expect(only({}, [step("ask", { decision: { option: "yes", byId: "owner", byName: "Owner", at: "2026-12-14T00:00:00.000Z" } })]), "an answered approval").toBe(false);
+    expect(only({}, [step("ask")]), "an approval").toBe(false);
+    expect(only({}, [step("look", { status: "failed" })]), "a failure a branch handled").toBe(false);
+    // Not an unattended success.
+    for (const status of ["failed", "cancelled", "handed-over", "running"]) expect(only({ status }), status).toBe(false);
+    expect(only({ trigger: "manual" }), "started by a person").toBe(false);
+    expect(only({ trigger: "continue" }), "continued by a person").toBe(false);
+    expect(only({ dryRun: true }), "a dry run").toBe(false);
+    expect(only({ changes: [{ at: "x", byId: "o", byName: "O", action: "skip", revision: 2 }] }), "a person changed it").toBe(false);
+    // A step carried over from the run it continues did not happen in this one.
+    expect(only({}, [step("tell", { carriedFromRunId: "earlier" }), step("look")])).toBe(true);
+    // A notification held back by its key did not send.
+    const keyed = [{ id: "tell", type: "notify", config: { title: "t", key: "k", minIntervalMinutes: 5 }, position: at }];
+    expect(runOnlyChecked(ended as never, [step("tell", { output: { held: true } })], { nodes: keyed } as never)).toBe(true);
+    expect(runOnlyChecked(ended as never, [step("tell", { output: { held: false } })], { nodes: keyed } as never)).toBe(false);
+  });
+
+  it("stores the class when the run ends: looked is check-only, sent or asked by hand is not", async () => {
+    const h = await harness();
+    noticesFor(h);
+    const looked = await eventRun(h, [{ id: "tell", type: "condition", config: { left: "{{ trigger.event.host.label }}", op: "exists" } }]);
+    expect(looked.run.status).toBe("succeeded");
+    expect(looked.run.checkOnly).toBe(true);
+    const sent = await eventRun(h, [{ id: "tell", type: "notify", config: { title: "Hello" } }]);
+    expect(sent.run.status).toBe("succeeded");
+    expect(sent.run.checkOnly).toBe(false);
+    // A held notification leaves the run check-only; the one that sends does not.
+    const keyedNode = (key: string): Json[] => [{ id: "tell", type: "notify", config: { title: "Hello", key, minIntervalMinutes: 60 } }];
+    const keyedFlow = await h.service.create(ORG, OWNER, onEvent({ event: "session.waiting" }, keyedNode("same")));
+    await h.engine.noteNotice(waiting());
+    await h.drain();
+    await h.engine.noteNotice(waiting());
+    await h.drain();
+    // Two runs can share a millisecond, so the order is not asserted: one sent, one was held.
+    expect((await eventRuns(h, keyedFlow.id)).map((run) => run.checkOnly).sort()).toEqual([false, true]);
+    // A person started it: they look for it.
+    const hand = await h.service.create(ORG, OWNER, definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]]));
+    const manual = await h.service.runManual(ORG, hand.id, OWNER, {});
+    await h.drain();
+    expect((await h.run(manual.id)).checkOnly).toBe(false);
+    // A dry run is a test, never a check: it is not classed, so it is not hidden from the lists either.
+    const dry = await h.service.runManual(ORG, hand.id, OWNER, {}, { dryRun: true });
+    await h.drain();
+    expect((await h.run(dry.id)).checkOnly).toBe(false);
+    // And the run's view says so only when it is true.
+    const view = await h.service.listRunsPage(ORG, { workflowId: looked.workflowId, showCheckOnly: true });
+    expect(view.runs.find((run) => run.id === looked.run.id)?.checkOnly).toBe(true);
+    expect((await h.service.listRunsPage(ORG, { workflowId: sent.workflowId })).runs.find((run) => run.id === sent.run.id)).not.toHaveProperty("checkOnly");
+  });
+
+  it("opens a list on the three real runs among three hundred that only checked, says how many it left out, and shows them when asked", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]]));
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const base = h.clock.now - 2 * DAY;
+    const runs = h.db.getRepository(WorkflowRun);
+    for (let n = 0; n < 300; n += 1) await runs.save(finishedRun(workflow.id, version, base + n * 10 * MIN, { checkOnly: true }));
+    const real = [finishedRun(workflow.id, version, base + 20 * MIN, {}), finishedRun(workflow.id, version, base + 1_000 * MIN, { status: "failed" }), finishedRun(workflow.id, version, base + 2_000 * MIN, { trigger: "manual" })];
+    for (const run of real) await runs.save(run);
+    const page = await h.service.listRunsPage(ORG, { workflowId: workflow.id, limit: 50 });
+    expect(page.runs).toHaveLength(3);
+    expect(page.quietHidden).toBe(300);
+    expect(page.runs.map((run) => run.id).sort()).toEqual(real.map((run) => run.id).sort());
+    // The count is of what is hidden under the filters: a status filter that no check-only run has hides none.
+    expect((await h.service.listRunsPage(ORG, { workflowId: workflow.id, status: "failed" })).quietHidden).toBe(0);
+    expect((await h.service.listRunsPage(ORG, { workflowId: workflow.id, subject: "nothing#1" })).quietHidden).toBe(0);
+    const all = await h.service.listRunsPage(ORG, { workflowId: workflow.id, limit: 200, showCheckOnly: true });
+    expect(all.runs).toHaveLength(200);
+    expect(all.quietHidden).toBe(0);
+    // Another organization's runs are not counted.
+    expect((await h.service.listRunsPage("personal:other", { workflowId: workflow.id })).quietHidden).toBe(0);
+  });
+
+  it("removes check-only runs older than the organization's own setting, keeps real runs and the newest check, and the row says when it checked", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]]));
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const runs = h.db.getRepository(WorkflowRun);
+    const now = h.clock.now;
+    const quiet = (ageMs: number): WorkflowRun => finishedRun(workflow.id, version, now - ageMs, { checkOnly: true });
+    const old = [quiet(10 * DAY), quiet(5 * DAY), quiet(3 * DAY), quiet(2 * DAY)];
+    const fresh = quiet(2 * 60 * MIN);
+    const real = finishedRun(workflow.id, version, now - 10 * DAY, {});
+    // A dry run that looks like a check (an old, succeeded, unattended-looking run) is still not swept by the check-only rule.
+    const dry = finishedRun(workflow.id, version, now - 10 * DAY, { dryRun: true, trigger: "manual" });
+    for (const run of [...old, fresh, real, dry]) await runs.save(run);
+    await h.engine.sweep();
+    // The default is a day: everything older than that goes, and the real run is not touched.
+    expect((await runs.find({ where: { workflowId: workflow.id } })).map((run) => run.id).sort()).toEqual([real.id, fresh.id, dry.id].sort());
+    // With a longer setting for this organization, a check one day and a half old stays.
+    (h.engine as unknown as { deps: { settings: { resolve: () => Promise<unknown> } } }).deps.settings.resolve = async () => ({ ...FLEET_SETTING_DEFAULTS, workflowQuietRunRetentionDays: 7 });
+    const aged = quiet(3 * DAY);
+    await runs.save(aged);
+    await h.engine.sweep();
+    expect(await runs.count({ where: { id: aged.id } })).toBe(1);
+    // The newest check of a workflow stays however old, so its row can still say when it last checked.
+    h.clock.now += 20 * DAY;
+    await h.engine.sweep();
+    expect((await runs.find({ where: { workflowId: workflow.id, checkOnly: true } })).map((run) => run.id)).toEqual([fresh.id]);
+    expect((await h.service.get(ORG, workflow.id)).lastCheckedAt).toBe(fresh.finishedAt!.toISOString());
+    // A workflow that never checked says nothing.
+    const none = await h.service.create(ORG, OWNER, definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]]));
+    expect((await h.service.get(ORG, none.id)).lastCheckedAt).toBeNull();
+  });
+
+  const settingFor = (h: Harness, days: Record<string, number>): void => {
+    (h.engine as unknown as { deps: { settings: { resolve: (organizationId: string) => Promise<unknown> } } }).deps.settings.resolve = async (organizationId) => ({ ...FLEET_SETTING_DEFAULTS, workflowQuietRunRetentionDays: days[organizationId] ?? 1 });
+  };
+  const looker = (): Json => definition([{ id: "look", type: "condition", config: { left: "a", op: "exists" } }], [["start", "look"]]);
+
+  for (const starving of ["aa:short", "zz:short"]) it(`[TC-PDFLOW-515] sweeps each organization by its own setting, so one organization's long setting cannot keep another's runs (the organization with the stale runs sorts ${starving < ORG ? "first" : "last"})`, async () => {
+    const h = await harness();
+    const long = await h.service.create(ORG, OWNER, looker());
+    const short = await h.service.create(ORG, OWNER, looker());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: long.id });
+    const runs = h.db.getRepository(WorkflowRun);
+    const now = h.clock.now;
+    settingFor(h, { [ORG]: 30, [starving]: 1 });
+    // 600 old runs the long setting keeps, written first, then the short organization's: an unordered read of 500 old runs from
+    // everywhere would only ever see the first kind and never reach the second.
+    const kept = Array.from({ length: 600 }, (_, n) => finishedRun(long.id, version, now - (2 + (n % 18)) * DAY - n, { checkOnly: true }));
+    for (let at = 0; at < kept.length; at += 100) await runs.save(kept.slice(at, at + 100));
+    const stale = Array.from({ length: 10 }, (_, n) => finishedRun(short.id, version, now - (3 + (n % 3)) * DAY - n, { checkOnly: true, organizationId: starving }));
+    const fresh = finishedRun(short.id, version, now - 2 * 60 * MIN, { checkOnly: true, organizationId: starving });
+    await runs.save([...stale, fresh]);
+    await h.engine.sweep();
+    expect(await runs.count({ where: { workflowId: short.id } })).toBe(1);
+    expect((await runs.findOneByOrFail({ workflowId: short.id })).id).toBe(fresh.id);
+    expect(await runs.count({ where: { workflowId: long.id } })).toBe(600);
+  });
+
+  it("[TC-PDFLOW-516] keeps a check no longer than a run that acted: the setting stops at thirty days, and the ordinary sweep takes both", async () => {
+    expect(resolveFleetSettings([{ key: "workflowQuietRunRetentionDays", value: "100" }]).workflowQuietRunRetentionDays).toBe(30);
+    expect(resolveFleetSettings([{ key: "workflowQuietRunRetentionDays", value: "0" }]).workflowQuietRunRetentionDays).toBe(1);
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, looker());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const runs = h.db.getRepository(WorkflowRun);
+    settingFor(h, { [ORG]: 30 });
+    const check = finishedRun(workflow.id, version, h.clock.now - 31 * DAY, { checkOnly: true });
+    const newer = finishedRun(workflow.id, version, h.clock.now - 2 * DAY, { checkOnly: true });
+    const acted = finishedRun(workflow.id, version, h.clock.now - 31 * DAY, {});
+    await runs.save([check, newer, acted]);
+    await h.engine.sweep();
+    expect((await runs.find({ where: { workflowId: workflow.id } })).map((run) => run.id)).toEqual([newer.id]);
+    // "Both" means the NEWEST check too: the quiet sweep keeps it however old, so only the ordinary sweep can take a lone one past thirty days.
+    const lone = await h.service.create(ORG, OWNER, looker());
+    const loneCheck = finishedRun(lone.id, version, h.clock.now - 31 * DAY, { checkOnly: true });
+    const loneActed = finishedRun(lone.id, version, h.clock.now - 31 * DAY, {});
+    const young = finishedRun(lone.id, version, h.clock.now - 29 * DAY, { checkOnly: true });
+    await runs.save([loneCheck, loneActed]);
+    await h.engine.sweep();
+    expect(await runs.count({ where: { workflowId: lone.id } })).toBe(0);
+    await runs.save(young);
+    await h.engine.sweep();
+    expect(await runs.count({ where: { id: young.id } })).toBe(1);
+  });
+
+  it("[TC-PDFLOW-597] keeps a check until its setting has run out to the minute: half a minute inside stays, half a minute past goes", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, looker());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const runs = h.db.getRepository(WorkflowRun);
+    for (const days of [1, 7]) {
+      settingFor(h, { [ORG]: days });
+      const newest = finishedRun(workflow.id, version, h.clock.now - 60_000, { checkOnly: true });
+      const inside = finishedRun(workflow.id, version, h.clock.now - days * DAY + 30_000, { checkOnly: true });
+      const past = finishedRun(workflow.id, version, h.clock.now - days * DAY - 30_000, { checkOnly: true });
+      await runs.save([newest, inside, past]);
+      await h.engine.sweep();
+      expect((await runs.find({ where: { workflowId: workflow.id } })).map((run) => run.id).sort()).toEqual([newest.id, inside.id].sort());
+      await runs.delete({ workflowId: workflow.id });
+    }
+  });
+
+  it("[TC-PDFLOW-517] classes an agent.judge that runs its own command as a command: it acts unless it says readOnly", () => {
+    const judge = (config: Json): boolean => nodeActs({ type: "agent.judge", config });
+    expect(judge({ prompt: "p", choices: [] })).toBe(false);
+    expect(judge({ prompt: "p", choices: [], command: "/opt/deploy.sh" })).toBe(true);
+    expect(judge({ prompt: "p", choices: [], command: "/opt/deploy.sh", readOnly: true })).toBe(false);
+    expect(judge({ prompt: "p", choices: [], command: "/opt/deploy.sh", readOnly: "true" })).toBe(true);
+  });
+
+  it("[TC-PDFLOW-518] never classes a run about an issue as check-only, so the skip rules keep counting it", () => {
+    const nodes = [{ id: "look", type: "condition", config: {}, position: at }];
+    const steps = [step("look")];
+    expect(runOnlyChecked({ ...ended, subjectKey: null } as never, steps, { nodes } as never)).toBe(true);
+    expect(runOnlyChecked({ ...ended, subjectKey: "owner/repo#1" } as never, steps, { nodes } as never)).toBe(false);
+  });
+
+  it("[TC-PDFLOW-518] the engine reads the run's subject when it classes the run, not only the function it calls", async () => {
+    const h = await harness();
+    noticesFor(h);
+    const looked = await eventRun(h, [{ id: "tell", type: "condition", config: { left: "{{ trigger.event.host.label }}", op: "exists" } }]);
+    expect(looked.run.checkOnly).toBe(true);
+    const runs = h.db.getRepository(WorkflowRun);
+    const steps = await h.db.getRepository(WorkflowStep).find({ where: { runId: looked.run.id } });
+    const classQuiet = (h.engine as unknown as { classQuiet(run: WorkflowRun, steps: WorkflowStep[]): Promise<void> }).classQuiet.bind(h.engine);
+    // The same ended run, once about an issue and once not: the row is read again, so the subject is what decides.
+    await runs.update({ id: looked.run.id }, { checkOnly: false, subjectKey: "owner/repo#1" });
+    await classQuiet(looked.run, steps);
+    expect((await h.run(looked.run.id)).checkOnly).toBe(false);
+    await runs.update({ id: looked.run.id }, { subjectKey: null });
+    await classQuiet(looked.run, steps);
+    expect((await h.run(looked.run.id)).checkOnly).toBe(true);
+  });
+
+  it("[TC-PDFLOW-520] counts the runs the lists show: a run that only checked is in neither the 7-day nor the 24-hour numbers", async () => {
+    const h = await harness();
+    const workflow = await h.service.create(ORG, OWNER, looker());
+    const version = await h.db.getRepository(WorkflowVersion).findOneByOrFail({ workflowId: workflow.id });
+    const runs = h.db.getRepository(WorkflowRun);
+    const now = h.clock.now;
+    await runs.save([
+      ...Array.from({ length: 5 }, (_, n) => finishedRun(workflow.id, version, now - (n + 1) * MIN * 10, { checkOnly: true })),
+      finishedRun(workflow.id, version, now - 3 * MIN * 10, {}),
+      finishedRun(workflow.id, version, now - 2 * DAY, { status: "failed" }),
+    ]);
+    const row = (await h.service.list(ORG)).find((entry) => entry.id === workflow.id)!;
+    expect(row.outcomes7d).toEqual({ succeeded: 1, failed: 1, cancelled: 0, handedOver: 0 });
+    expect(row.last24h).toEqual({ succeeded: 1, failed: 0 });
   });
 });

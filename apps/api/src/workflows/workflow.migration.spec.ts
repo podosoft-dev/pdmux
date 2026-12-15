@@ -10,7 +10,10 @@ import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/17927300000
 import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
 import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
-import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { AddWorkflowRunCheckOnly1792900000000 } from "../migrations/1792900000000-AddWorkflowRunCheckOnly";
+import { AddWorkflowNotifyMemory1792890000000 } from "../migrations/1792890000000-AddWorkflowNotifyMemory";
+import { AddNotifyMemoryHoldUntil1792940000000 } from "../migrations/1792940000000-AddNotifyMemoryHoldUntil";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
   return {
@@ -43,6 +46,7 @@ describe("workflow migration", () => {
     const later: string[] = [];
     await new AddWorkflowStepPass1792740000000().up(recordingRunner(later));
     await new AddWorkflowRunSubject1792800000000().up(recordingRunner(later));
+    await new AddWorkflowRunCheckOnly1792900000000().up(recordingRunner(later));
     const all = [...queries, ...later].join("\n");
     const created = new Set([...all.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]));
     for (const match of all.matchAll(/DROP INDEX "([^"]+)"/g)) created.delete(match[1]);
@@ -195,5 +199,53 @@ describe("workflow migration", () => {
       'ALTER TABLE "workflow_runs" DROP COLUMN "subjectUrl"',
       'ALTER TABLE "workflow_runs" DROP COLUMN "subjectKey"',
     ]);
+  });
+
+  it("[TC-PDFLOW-379] adds a notify step's memory as a new table that goes with its workflow, and drops it again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowNotifyMemory1792890000000().up(recordingRunner(up));
+    expect(up).toHaveLength(1);
+    expect(up[0]).toContain('CREATE TABLE "workflow_notify_memory"');
+    // One row per workflow and key; removing the workflow removes its keys.
+    expect(up[0]).toContain('PRIMARY KEY ("workflowId", "key")');
+    expect(up[0]).toContain('REFERENCES "workflows"("id") ON DELETE CASCADE');
+    // Nothing in a table the older code reads is touched.
+    expect(up[0]).not.toContain("ALTER TABLE");
+    const keys = getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowNotifyMemory && entry.options.primary).map((entry) => entry.propertyName);
+    expect(keys.sort()).toEqual(["key", "workflowId"]);
+    const down: string[] = [];
+    await new AddWorkflowNotifyMemory1792890000000().down(recordingRunner(down));
+    expect(down).toEqual(['DROP TABLE "workflow_notify_memory"']);
+  });
+
+  it("[TC-PDFLOW-380] adds the check-only class as a column that every existing run answers false to, backfills nothing, and takes it away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunCheckOnly1792900000000().up(recordingRunner(up));
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" ADD COLUMN "checkOnly" boolean NOT NULL DEFAULT false',
+      'CREATE INDEX "IDX_workflow_runs_check_only" ON "workflow_runs" ("organizationId", "checkOnly", "createdAt")',
+    ]);
+    // Nothing is rewritten: an UPDATE would class old runs by a guess.
+    expect(up.join("\n")).not.toContain("UPDATE");
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === "checkOnly")?.options;
+    expect(column).toMatchObject({ type: "boolean", default: false });
+    expect(getMetadataArgsStorage().indices.find((entry) => entry.target === WorkflowRun && entry.name === "IDX_workflow_runs_check_only")).toMatchObject({ columns: ["organizationId", "checkOnly", "createdAt"] });
+    const down: string[] = [];
+    await new AddWorkflowRunCheckOnly1792900000000().down(recordingRunner(down));
+    expect(down).toEqual(['DROP INDEX "IDX_workflow_runs_check_only"', 'ALTER TABLE "workflow_runs" DROP COLUMN "checkOnly"']);
+  });
+
+  it("[TC-PDFLOW-595] adds when a notify key stops holding as a new migration with a default, backfills it, and drops it again", async () => {
+    const up: string[] = [];
+    await new AddNotifyMemoryHoldUntil1792940000000().up(recordingRunner(up));
+    expect(up).toHaveLength(2);
+    // A default, so the code that does not know the column can still insert while the migration runs ahead of it.
+    expect(up[0]).toContain('ADD COLUMN "holdUntil" timestamptz NOT NULL DEFAULT now()');
+    expect(up[1]).toContain('SET "holdUntil" = "lastSentAt"');
+    const down: string[] = [];
+    await new AddNotifyMemoryHoldUntil1792940000000().down(recordingRunner(down));
+    expect(down).toEqual(['ALTER TABLE "workflow_notify_memory" DROP COLUMN "holdUntil"']);
+    const columns = getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowNotifyMemory).map((entry) => entry.propertyName);
+    expect(columns).toContain("holdUntil");
   });
 });

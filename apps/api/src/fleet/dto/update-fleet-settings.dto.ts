@@ -76,6 +76,12 @@ export class UpdateFleetSettingsDto {
   @IsOptional()
   @IsInt()
   @Min(1)
+  @Max(30)
+  workflowQuietRunRetentionDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
   @Max(3650)
   metricRetentionDays?: number;
 

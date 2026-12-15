@@ -427,6 +427,8 @@ export interface FleetSettingsView {
    * `fleet-settings.ts` is the single place that turns the absence into `0`.
    */
   staleHostRetentionDays?: number;
+  /** Days a workflow run that only checked is kept; absent on an API from before the setting, which reads as the default, 1. */
+  workflowQuietRunRetentionDays?: number;
   /** Whether this fleet accepts fleet-wide MCP tokens. Host-scoped keys are unaffected. */
   mcpUserTokens: boolean;
   /**

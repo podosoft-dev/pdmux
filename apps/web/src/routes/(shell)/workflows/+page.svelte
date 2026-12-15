@@ -238,6 +238,10 @@
               {#snippet row(workflow, context)}
                 <Table.Cell class="max-w-0 min-w-32 font-medium">
                   <a class="block truncate hover:underline pointer-coarse:leading-11" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>
+                  <!-- The "last run" column is not drawn on a narrow screen, so the line that says a quiet workflow is still checking sits here, under the name. -->
+                  {#if workflow.lastCheckedAt}
+                    <span class="text-muted-foreground block truncate text-xs md:hidden" data-testid="workflow-row-last-checked-narrow">{fmt(copy.listColumn.lastChecked, { time: formatFlowDateTime(workflow.lastCheckedAt, i18n.locale) })}</span>
+                  {/if}
                 </Table.Cell>
                 {@const TriggerIcon = nodeIcon(workflow.triggerType)}
                 <Table.Cell class={context.cellClass("triggerType")}>
@@ -261,6 +265,10 @@
                     </span>
                   {:else}
                     <span class="text-muted-foreground">{copy.listColumn.noRuns}</span>
+                  {/if}
+                  <!-- Runs that only checked are left out of the run lists, so this is where a quiet workflow shows that it is still checking. -->
+                  {#if workflow.lastCheckedAt}
+                    <span class="text-muted-foreground block text-xs" data-testid="workflow-row-last-checked">{fmt(copy.listColumn.lastChecked, { time: formatFlowDateTime(workflow.lastCheckedAt, i18n.locale) })}</span>
                   {/if}
                 </Table.Cell>
                 <Table.Cell class="text-muted-foreground tabular-nums {context.cellClass('last24h')}" data-testid="workflow-row-24h">

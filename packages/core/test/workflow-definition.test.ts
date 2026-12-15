@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { answerKeys, approvalGrants, CLAIM_BRANCHES, approvalTiming, APPROVAL_MINUTES_MAX, APPROVAL_REMINDERS_MAX, APPROVAL_TIMEOUT_BRANCH, asksBeforeNothing, nextApprovalReminder, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
+import { renderTemplate, answerKeys, approvalGrants, CLAIM_BRANCHES, approvalTiming, APPROVAL_MINUTES_MAX, APPROVAL_REMINDERS_MAX, APPROVAL_TIMEOUT_BRANCH, asksBeforeNothing, nextApprovalReminder, LEASE_GRANT_PATTERN, LEASE_GRANTS_MAX, WORKFLOW_ANSWER_KEY_LIMIT, approvalOptionLabel, approvalWords, edgeConditions, hostInWorkflowScope, parseWorkflow, resolveInputs, sessionNodeOf, workflowLanguage, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowIssue } from '../src/index.js';
 
 const at = { x: 0, y: 0 };
 
@@ -724,5 +724,51 @@ describe('[TC-PDFLOW-422] a save checks a literal matches pattern as a run does'
 		const started = performance.now();
 		expect(check('(a+)+$')).toEqual([]);
 		expect(performance.now() - started).toBeLessThan(500);
+	});
+});
+
+describe('[TC-PDFLOW-378] a notify step holds a key back for a minimum interval', () => {
+	const notifying = (config: Record<string, unknown>): string[] => {
+		const definition = mutate((d) => {
+			d.nodes.push({ id: 'tell', type: 'notify', config: { title: 'Waiting', ...config }, position: at });
+			d.edges.push({ id: 'e9', from: 'done', to: 'tell', when: 'success' });
+		});
+		return issuesOf(definition).map((issue) => `${issue.code} ${issue.path}`);
+	};
+
+	it('takes both a key and an interval, or neither', () => {
+		expect(notifying({})).toEqual([]);
+		expect(notifying({ key: 'waiting', minIntervalMinutes: 360 })).toEqual([]);
+		expect(notifying({ key: 'waiting' })).toEqual(['NOTIFY_HOLD_INCOMPLETE nodes[8].config.minIntervalMinutes']);
+		expect(notifying({ minIntervalMinutes: 5 })).toEqual(['NOTIFY_HOLD_INCOMPLETE nodes[8].config.key']);
+	});
+
+	it('[TC-PDFLOW-519] lets only the message and title of a keyed notify name notify.held, and never its key', () => {
+		const held = '{{ notify.held }}';
+		expect(notifying({ key: 'k', minIntervalMinutes: 5, title: `Held ${held}`, message: held })).toEqual([]);
+		expect(notifying({ key: held, minIntervalMinutes: 5 })).toEqual(['TEMPLATE_NOTIFY_OUTSIDE nodes[8].config.key']);
+		// A step that holds nothing never has a count, so naming it fails at save and not when the run gets there.
+		expect(notifying({ title: held })).toEqual(['TEMPLATE_NOTIFY_OUTSIDE nodes[8].config.title']);
+		const elsewhere = mutate((d) => {
+			d.nodes.push({ id: 'tell', type: 'notify', config: { title: 'Waiting' }, position: at });
+			d.nodes.push({ id: 'wait', type: 'condition', config: { left: held, op: 'exists' }, position: at });
+			d.edges.push({ id: 'e9', from: 'done', to: 'tell', when: 'success' });
+			d.edges.push({ id: 'e10', from: 'tell', to: 'wait', when: 'success' });
+		});
+		expect(issuesOf(elsewhere).map((issue) => issue.code)).toContain('TEMPLATE_NOTIFY_OUTSIDE');
+	});
+
+	it('keeps the interval between a minute and thirty days and the key to 200 characters', () => {
+		expect(notifying({ key: 'k', minIntervalMinutes: 0 })).toEqual(['FIELD_INVALID nodes[8].config.minIntervalMinutes']);
+		expect(notifying({ key: 'k', minIntervalMinutes: APPROVAL_MINUTES_MAX + 1 })).toEqual(['FIELD_INVALID nodes[8].config.minIntervalMinutes']);
+		expect(notifying({ key: 'k', minIntervalMinutes: APPROVAL_MINUTES_MAX })).toEqual([]);
+		expect(notifying({ key: 'k'.repeat(201), minIntervalMinutes: 5 })).toEqual(['FIELD_INVALID nodes[8].config.key']);
+	});
+
+	it('names the number held back as notify.held and nothing else under notify', () => {
+		expect(notifying({ key: 'k', minIntervalMinutes: 5, message: 'Held: {{ notify.held }}' })).toEqual([]);
+		expect(notifying({ key: 'k', minIntervalMinutes: 5, message: '{{ notify.sent }}' })).toEqual(['TEMPLATE_SYNTAX nodes[8].config.message']);
+		expect(notifying({ key: 'k', minIntervalMinutes: 5, message: '{{ notify }}' })).toEqual(['TEMPLATE_SYNTAX nodes[8].config.message']);
+		expect(renderTemplate('{{ notify.held }}', { inputs: {}, trigger: {}, nodes: {}, notify: { held: 4 } })).toEqual({ ok: true, value: '4' });
 	});
 });

@@ -267,6 +267,10 @@ export const LEASE_GRANT_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
 export const LEASE_GRANTS_MAX = 8;
 /** The longest an approval's time limit or reminder spacing may be, in minutes: thirty days, as a step's timeout. */
 export const APPROVAL_MINUTES_MAX = 30 * 24 * 60;
+/** The longest a notify step's key may be, as written and as rendered (it is cut by code points). */
+export const NOTIFY_KEY_MAX = 200;
+/** The shortest and longest a notify step holds a key back: a minute to thirty days, as an approval's time limit. */
+export const NOTIFY_INTERVAL_MINUTES = { min: 1, max: APPROVAL_MINUTES_MAX } as const;
 /** Most reminders one approval sends. */
 export const APPROVAL_REMINDERS_MAX = 10;
 /** The branch an approval with a time limit takes when nobody answered in time. */
@@ -542,6 +546,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			command: { kind: 'string', maxLength: 256, pattern: /^[^{}\0]+$/ },
 			cwd: { kind: 'template', maxLength: 1024 },
 			timeoutSec: { kind: 'number', min: 10, max: 600 },
+			// With a `command`: says it only checks, as a command node may (run-acts.ts).
+			readOnly: { kind: 'boolean' },
 		},
 		branches: (config) => judgeChoiceIds(config.choices),
 	},
@@ -589,6 +595,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			title: { kind: 'template', required: true, maxLength: 200 },
 			message: { kind: 'template', maxLength: 4_000 },
 			level: { kind: 'enum', values: ['info', 'warning', 'error'] },
+			// Both or neither (`notifyHoldIssues`): a key without an interval, or the reverse, holds nothing.
+			key: { kind: 'template', maxLength: NOTIFY_KEY_MAX },
+			minIntervalMinutes: { kind: 'number', min: NOTIFY_INTERVAL_MINUTES.min, max: NOTIFY_INTERVAL_MINUTES.max },
 		},
 	},
 	condition: {
@@ -1512,6 +1521,14 @@ function approvalTimingIssues(node: WorkflowNode, path: string, at: { nodeId: st
 	}
 }
 
+/** A notify step's key and its minimum interval go together: one without the other holds nothing back. */
+function notifyHoldIssues(config: Record<string, unknown>, path: string, at: { nodeId: string }, issues: Issues): void {
+	const key = config.key !== undefined;
+	const interval = config.minIntervalMinutes !== undefined;
+	if (key && !interval) issues.add(`${path}.minIntervalMinutes`, 'NOTIFY_HOLD_INCOMPLETE', 'A key needs the minutes to hold it back (minIntervalMinutes)', at);
+	if (interval && !key) issues.add(`${path}.key`, 'NOTIFY_HOLD_INCOMPLETE', 'A minimum interval needs the key it applies to (key)', at);
+}
+
 function optionLabelsIssues(labels: unknown, path: string, issues: Issues, at: { nodeId: string }): void {
 	if (!isRecord(labels) || Object.keys(labels).length > WORKFLOW_LANGUAGE_LIMIT) {
 		issues.add(path, 'FIELD_INVALID', `An option's labels map at most ${WORKFLOW_LANGUAGE_LIMIT} languages to a label`, at);
@@ -1897,6 +1914,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 					if (root === 'task' && (node.type !== TASK_TYPE || (name !== 'text' && name !== 'nudge') || taskFormat(node.config) === null)) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_TASK_OUTSIDE', 'Only the prompt and the reminder of an agent.task that reads a result file name task.resultPath', at);
 					}
+					// Only a notify step that holds by a key knows how many it held, and not when naming its own key: the key decides whether it was held.
+					if (root === 'notify' && (node.type !== 'notify' || name === 'key' || node.config.key === undefined)) {
+						issues.add(`${path}.${name}`, 'TEMPLATE_NOTIFY_OUTSIDE', 'Only the title and the message of a notify step with a key and an interval name notify.held', at);
+					}
 					if (root === 'subject' && (segments.length !== 2 || !(RUN_SUBJECT_KEYS as readonly string[]).includes(first ?? ''))) {
 						issues.add(`${path}.${name}`, 'TEMPLATE_UNKNOWN_SUBJECT', `subject has ${RUN_SUBJECT_KEYS.join(', ')}`, at);
 					}
@@ -1939,6 +1960,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
+		if (node.type === 'notify') notifyHoldIssues(node.config, path, at, issues);
 		if (node.type === 'session.check') {
 			checkSinceIssues(graph, node, byId, ancestors, path, at, issues);
 			checkNoteIssues(graph, node, byId, ancestors, path, at, issues);

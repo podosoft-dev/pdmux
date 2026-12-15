@@ -63,6 +63,13 @@
   const stacked = new MediaQuery(SHELL_STACKED_QUERY);
 
   let runs = $state<WorkflowRunView[]>([]);
+  /**
+   * Runs that only checked are left out of every number and of the card, and the card says how many (a schedule that finds
+   * nothing makes hundreds a day). Asking for them changes the card only: the numbers above it stay what they were.
+   */
+  let quietHidden = $state(0);
+  let showQuiet = $state(false);
+  let allRuns = $state<WorkflowRunView[]>([]);
   /** The organization's work claims; the section is drawn only when there is one. */
   let claims = $state<ClaimListItem[]>([]);
   let runState = $state<"loading" | "ok" | "failed">("loading");
@@ -95,7 +102,10 @@
     if (reading) return;
     reading = true;
     try {
-      runs = await workflowsApi.recent(RUN_LIMIT);
+      const page = await workflowsApi.recent(RUN_LIMIT);
+      runs = page.runs;
+      quietHidden = page.quietHidden;
+      if (untrack(() => showQuiet)) allRuns = (await workflowsApi.recent(RUN_LIMIT, true)).runs;
       runState = "ok";
     } catch {
       // Keep the last list on a failed refresh; only a first read that fails says so.
@@ -221,7 +231,7 @@
         </Card.Root>
 
         {#if workflows === "on"}
-          <WorkflowsCard runs={recentRuns(runs, 5)} state={runState} {now} />
+          <WorkflowsCard runs={recentRuns(showQuiet ? allRuns : runs, 5)} state={runState} {now} {quietHidden} {showQuiet} onShowQuiet={(value) => { showQuiet = value; if (value) void readRuns(); }} />
         {/if}
       </div>
     </div>
