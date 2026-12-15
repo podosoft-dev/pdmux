@@ -496,7 +496,10 @@ test("[TC-PDWEB-136] while the relay reconnects the header keeps the session's n
   // the rebuilt stack): at 320 the name had 63 of its 79px beside a 7px stub of a 91px host; at 390
   // the name was cut by 1px while the host kept 62px.
   const listed = { name: "nightly-build", backend: "native" as const, sessionId: "00000000-0000-4000-8000-0000000000f3", attached: 0, windows: 1 };
-  const answering = mockHost("tablet-grid-host", { agentVersion: "1.5.0", agentVersionState: "current", sessions: [listed] });
+  // The stack's own host id: the server draws the first screen from the real host list, and a pane on a
+  // host that list lacks is dropped there. It came back only when the layout was read again after the
+  // faked list, an order two full runs lost (2026-12-15).
+  const answering = mockHost("tablet-grid-host", { id: host!.id, agentVersion: "1.5.0", agentVersionState: "current", sessions: [listed] });
   const cases = [
     { label: "Checkout API release train for the storefront", tags, slot: { hostId: host!.id, kind: "new", session: workerSession() } },
     { label: undefined, tags: [], slot: { hostId: answering.id as string, kind: "attach", backend: "native", session: listed.name, sessionId: listed.sessionId } },
@@ -512,7 +515,11 @@ test("[TC-PDWEB-136] while the relay reconnects the header keeps the session's n
         await page.setViewportSize({ width, height });
         await ready(page, "/terminals");
         const where = `${language} ${width}px ${shape.tags.length ? "named and tagged" : "session and host"}`;
-        if (!shape.label) await expect(page.getByTestId("phone-session-name")).toHaveText(listed.name);
+        if (!shape.label) {
+          await expect(page.getByTestId("phone-session-name")).toHaveText(listed.name);
+          // The faked list has arrived: the button's name says the session and the faked host.
+          await expect(page.getByTestId("phone-session-button")).toHaveAttribute("aria-label", new RegExp(String(answering.label)));
+        }
         const notice = page.getByTestId("phone-notice");
         await expect(notice, `${where}: no reconnecting notice to measure`).toBeVisible({ timeout: 20_000 });
         await expect(notice).toHaveAttribute("title", text(language, "dash.terminal.reconnecting"));

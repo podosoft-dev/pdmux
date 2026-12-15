@@ -322,7 +322,9 @@ test.describe("hosts page", () => {
      * REVIEWED (2026-12): the host page filled every card's add button like the page's own main
      * action, so the eye had five places to go. A screen has at most one filled button; the
      * others are outline. Measured on the hosts page and on both kinds of host page.
+     * Five full page loads: 13 to 18 s alone and up to 30.3 s in a full run (2026-12-15).
      */
+    test.setTimeout(60_000);
     await page.setViewportSize({ width: 1440, height: 900 });
     const never = mockHost("popups-new", { lastSeenAt: null, online: false, connected: false, agentVersion: null, agentVersionState: "unknown" });
     const current = mockHost("popups-live", { agentVersion: "1.5.0", agentVersionState: "current" });
