@@ -93,10 +93,15 @@ test("[TC-PDFILE-050] a printed path opens the file at its line, and the keyboar
     await expect(page.getByTestId("file-viewer-failed")).toBeVisible();
     await expect(page.getByTestId("file-viewer-retry")).toBeVisible();
     await shot(page, `viewer-failed-1440-${theme}`);
-    await page.waitForTimeout(Math.max(0, lockedAt + restoreMs + 700 - Date.now()));
+    await page.waitForTimeout(Math.max(0, lockedAt + restoreMs - Date.now()));
     asked.broken.delete(PRINTED.locked);
-    await page.getByTestId("file-viewer-retry").click();
-    await expect(viewer).toContainText("secret");
+    // The shell restores the file on its own clock and one click reads it once, so a person presses Try again
+    // until the file shows. Bounded: a file that is never restored still fails here.
+    await expect(async () => {
+      const retry = page.getByTestId("file-viewer-retry");
+      if (await retry.isVisible()) await retry.click({ timeout: 1_000 });
+      await expect(viewer).toContainText("secret", { timeout: 1_500 });
+    }).toPass({ timeout: 10_000, intervals: [250] });
     await expect(page.getByTestId("file-viewer-failed")).toHaveCount(0);
     await page.keyboard.press("Escape");
 

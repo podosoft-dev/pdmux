@@ -696,9 +696,10 @@ function issueWorkflow(): { nodes: unknown[]; edges: unknown[] } {
 }
 
 /** Where every card is on screen, and every point of every line that passes through a card other than its own two. */
-type EdgeLabelBox = { source: string; target: string; when: string; x: number; y: number };
+type EdgeLabelBox = { id: string; source: string; target: string; when: string; x: number; y: number; width: number; height: number };
+type Point = { x: number; y: number };
 
-async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: number; y: number; width: number; height: number }>; crossings: string[]; curves: number; labels: EdgeLabelBox[] }> {
+async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: number; y: number; width: number; height: number }>; crossings: string[]; curves: number; labels: EdgeLabelBox[]; lines: Record<string, Point[]> }> {
   return page.evaluate(() => {
     const cards: Record<string, { x: number; y: number; width: number; height: number }> = {};
     for (const element of document.querySelectorAll<HTMLElement>(".svelte-flow__node")) {
@@ -706,6 +707,7 @@ async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: 
       cards[element.dataset.id ?? ""] = { x: box.x, y: box.y, width: box.width, height: box.height };
     }
     const crossings: string[] = [];
+    const lines: Record<string, { x: number; y: number }[]> = {};
     for (const edge of document.querySelectorAll<SVGGElement>(".svelte-flow__edge")) {
       const path = edge.querySelector<SVGPathElement>("path.svelte-flow__edge-path");
       const id = edge.dataset.id ?? "";
@@ -713,6 +715,13 @@ async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: 
       const matrix = path?.getScreenCTM();
       if (!path || !matrix) continue;
       const length = path.getTotalLength();
+      const points: { x: number; y: number }[] = [];
+      for (let at = 0; at <= length + 2; at += 2) {
+        const raw = path.getPointAtLength(Math.min(at, length));
+        const point = new DOMPoint(raw.x, raw.y).matrixTransform(matrix);
+        points.push({ x: point.x, y: point.y });
+      }
+      lines[id] = points;
       const source = label?.dataset.source ?? "";
       const target = label?.dataset.target ?? "";
       for (let at = 0; at <= length; at += 4) {
@@ -729,9 +738,9 @@ async function canvasGeometry(page: Page): Promise<{ cards: Record<string, { x: 
     const curves = document.querySelectorAll('[data-testid="workflow-edge"][data-route="curve"]').length;
     const labels = [...document.querySelectorAll<HTMLElement>('[data-testid="workflow-edge"]')].map((element) => {
       const box = element.getBoundingClientRect();
-      return { source: element.dataset.source ?? "", target: element.dataset.target ?? "", when: element.dataset.when ?? "", x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      return { id: element.dataset.edgeId ?? "", source: element.dataset.source ?? "", target: element.dataset.target ?? "", when: element.dataset.when ?? "", x: box.x + box.width / 2, y: box.y + box.height / 2, width: box.width, height: box.height };
     });
-    return { cards, crossings: [...new Set(crossings)], curves, labels };
+    return { cards, crossings: [...new Set(crossings)], curves, labels, lines };
   });
 }
 
@@ -750,7 +759,7 @@ test("[TC-PDFLOW-039] tidying up stands the main path in one column, steps branc
     // The fit after a tidy-up animates for 200 ms.
     await page.waitForTimeout(600);
     await page.screenshot({ path: testInfo.outputPath("layout-after-1280.png") });
-    const { cards, crossings, curves, labels } = await canvasGeometry(page);
+    const { cards, crossings, curves, labels, lines } = await canvasGeometry(page);
 
     const main = ["trigger", "find", "claim", "gate", "pick", "prep", "start", "prompt", "wait", "verify", "screen", "review", "push", "done", "quit", "release"];
     const column = cards.trigger!.x;
@@ -765,24 +774,50 @@ test("[TC-PDFLOW-039] tidying up stands the main path in one column, steps branc
     expect(cards.blocked!.x - column).toBeLessThan(cards.trigger!.width * 1.5);
     expect(crossings, "a line runs through a card").toEqual([]);
     expect(curves, "a line fell back to a curve").toBe(0);
-    // A branch's label names its own line. Where branches of one card share a run across, it
-    // sits past every nearer branch's turn: "Continue" once sat exactly where "Stop" turned down.
-    const centre = (nodeId: string): number => cards[nodeId]!.x + cards[nodeId]!.width / 2;
-    const across = labels.filter((label) => label.when !== "success" && Math.abs(label.x - centre(label.source)) > 2);
+    // A label names its own line, and a person can tell which: it is on its own line, it sits on no stretch
+    // that a line from another card also uses, it is nearer to its own line than to any other, and it is not
+    // on a card. Where along its line it sits is the layout's choice (the nearest stretch only that line uses,
+    // which can be the last one into the target), so the old rule "before its own turn" is not asserted.
+    // Lines from the same card share the run out of it, so a label is not checked against them in the loop below;
+    // the loop after it does: among the branches of one card that leave on the same side, a label sits past the turn
+    // of every branch that turns nearer. "Continue" once sat exactly where "Stop" turned down and read as Stop's label.
+    const nearest = (points: Point[], at: Point): number => Math.min(...points.map((point) => Math.hypot(point.x - at.x, point.y - at.y)));
+    const inside = (point: Point, label: EdgeLabelBox): boolean => Math.abs(point.x - label.x) < label.width / 2 - 1 && Math.abs(point.y - label.y) < label.height / 2 - 1;
+    const across = labels.filter((label) => label.when !== "success" && Math.abs(label.x - (cards[label.source]!.x + cards[label.source]!.width / 2)) > 2);
     expect(across.length, "no branch label on a run across").toBeGreaterThanOrEqual(5);
+    const centre = (nodeId: string): number => cards[nodeId]!.x + cards[nodeId]!.width / 2;
     for (const label of across) {
       const side = Math.sign(centre(label.target) - centre(label.source));
       const own = Math.abs(centre(label.target) - centre(label.source));
       const along = (label.x - centre(label.source)) * side;
       expect(along, `${label.source}'s ${label.when} label is not on its way to ${label.target}`).toBeGreaterThan(0);
-      expect(along).toBeLessThan(own);
+      // It may sit on the last stretch into its target (along == own), not past it.
+      expect(along, `${label.source}'s ${label.when} label is past ${label.target}`).toBeLessThanOrEqual(own + 1);
+      // Every branch of the card counts, whatever row its label is on: the lines of one card no longer share one
+      // row, and a label on a vertical stretch has no row of the run at all.
       for (const other of across) {
-        if (other === label || other.source !== label.source || Math.abs(other.y - label.y) > 2) continue;
+        if (other === label || other.source !== label.source) continue;
         const turn = (centre(other.target) - centre(label.source)) * side;
         if (turn > 0 && turn < own) expect(along, `${label.source}'s ${label.when} label sits where its ${other.when} line turns`).toBeGreaterThan(turn + 8);
       }
     }
-    // Failures are dashed; the main path is not.
+    for (const label of labels) {
+      const name = `${label.source}'s ${label.when} label to ${label.target}`;
+      const own = lines[label.id];
+      expect(own, `${name} has no line`).toBeTruthy();
+      const ownDistance = nearest(own!, label);
+      expect(ownDistance, `${name} is not on its own line`).toBeLessThanOrEqual(1.5);
+      for (const [otherId, points] of Object.entries(lines)) {
+        if (otherId === label.id || labels.find((other) => other.id === otherId)?.source === label.source) continue;
+        expect(nearest(points, label), `${name} is nearer to the line ${otherId} than to its own`).toBeGreaterThan(ownDistance);
+        expect(points.some((point) => inside(point, label)), `${name} sits on a stretch the line ${otherId} also uses`).toBe(false);
+      }
+      for (const [cardId, card] of Object.entries(cards)) {
+        const overlaps = Math.abs(card.x + card.width / 2 - label.x) < (card.width + label.width) / 2 && Math.abs(card.y + card.height / 2 - label.y) < (card.height + label.height) / 2;
+        expect(overlaps, `${name} is on the card ${cardId}`).toBe(false);
+      }
+    }
+      // Failures are dashed; the main path is not.
     const dashes = await page.evaluate(() => [...document.querySelectorAll<SVGGElement>(".svelte-flow__edge")].map((edge) => ({
       when: document.querySelector<HTMLElement>(`[data-testid="workflow-edge"][data-edge-id="${edge.dataset.id}"]`)?.dataset.when ?? "",
       dash: getComputedStyle(edge.querySelector("path.svelte-flow__edge-path")!).strokeDasharray,

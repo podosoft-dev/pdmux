@@ -100,8 +100,8 @@ const RUN = {
 test("[TC-PDFLOW-049] a run's screen leads with its question and timeline, beside a 320px graph card that widens on request", { tag: "@exclusive" }, async ({ page, request }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 900 });
-  // The question sits in a column to the right of the main path, as the hand-over did when `02fed0f8` was made:
-  // opening on the step in focus would then cut the main path off at the card's left.
+  // The question sits in a column to the right of the main path, where a 320px card at the readable zoom cuts it at
+  // the right edge: the card opens on the step the run waits on and pans by the least distance that brings it in whole.
   await withWaitingRun(request, async (runId) => {
     await ready(page, `/workflows/runs/${runId}`);
     await expect(page.getByTestId("workflow-node")).toHaveCount(4);
@@ -120,13 +120,15 @@ test("[TC-PDFLOW-049] a run's screen leads with its question and timeline, besid
     expect(Math.abs(box.side!.top - box.main!.top)).toBeLessThanOrEqual(1);
     expect(box.canvas!.height).toBeGreaterThanOrEqual(300);
     expect(box.main!.width).toBeGreaterThan(box.side!.width);
-    // The first view is the graph's top-left at the readable zoom, not a fit and not the step in focus:
-    // `02fed0f8` chose it, because panning to the step in focus cut the main path off at the left.
+    // The first view is at the readable zoom, not a fit, and the step the run waits on is whole inside the card on open
+    // (it was cut at the edge by 19px). The main path may be panned past the left edge to bring it in.
     const zoom = await page.locator('[data-testid="workflow-run-canvas"] .svelte-flow__viewport').evaluate((element) => new DOMMatrix(getComputedStyle(element).transform).a);
     expect(zoom, "the graph is fitted, not opened at the readable zoom").toBeCloseTo(0.75, 2);
-    const cards = await page.locator('[data-testid="workflow-run-canvas"] [data-testid="workflow-node"]').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()).map((r) => ({ left: r.left, top: r.top })));
-    expect(Math.min(...cards.map((card) => card.left)), "the leftmost card does not start inside the graph card").toBeGreaterThanOrEqual(box.canvas!.left);
-    expect(Math.min(...cards.map((card) => card.top)), "the topmost card does not start inside the graph card").toBeGreaterThanOrEqual(box.canvas!.top);
+    const opened = page.locator('[data-testid="workflow-run-canvas"] [data-testid="workflow-node"][data-node-id="ask"]');
+    await expect.poll(async () => {
+      const ask = (await opened.boundingBox())!;
+      return ask.x >= box.canvas!.left && ask.x + ask.width <= box.canvas!.right && ask.y >= box.canvas!.top && ask.y + ask.height <= box.canvas!.bottom;
+    }, { message: "the waiting step is not whole inside the graph card on open" }).toBe(true);
     // A step a person picks is panned whole into the card: another one first, then the one the run waits on.
     await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="start"]').click();
     await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click();
@@ -232,6 +234,10 @@ test("[TC-PDFLOW-051] the graph card of a failed two-node run shows the failed n
     const seen = await failedCardInGraph(page);
     await page.screenshot({ path: test.info().outputPath("failed-1440.png") });
     expect(inside(seen.card, seen.frame), `the failed node is not in the graph card: ${JSON.stringify(seen)}`).toBe(true);
+    // Nothing waits, so nothing is panned to: the graph opens from its top-left at the readable zoom, the main path from the card's left.
+    const first = await page.locator('[data-testid="workflow-run-canvas"] [data-testid="workflow-node"]').evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect()).map((r) => ({ left: r.left, top: r.top })));
+    expect(Math.min(...first.map((card) => card.left)), "a run with nothing waiting is panned: its main path is cut at the left").toBeGreaterThanOrEqual(seen.frame!.left);
+    expect(Math.min(...first.map((card) => card.top)), "a run with nothing waiting is panned: its main path is cut at the top").toBeGreaterThanOrEqual(seen.frame!.top);
   });
 });
 
