@@ -681,7 +681,7 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `interrupt` stops an AI CLI's turn. In state `idle` it answers `ok` and writes nothing. In
   `busy` or `waiting` it presses the profile's interrupt key (`aiProfile.interrupt`, `escape`
   when absent) and answers when the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
-- `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass` or `planBypass`; `start` adds the
+- `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass`, `planBypass` or `auto` (agent 0.1.49); `start` adds the
   arguments the profile lists for that mode and refuses a mode the profile has none for.
 - `acceptBypassWarning` (default `false`) lets a `start` in `bypass` or `planBypass` accept the
   CLI's own first-time warning about the mode, when the screen matches the profile's

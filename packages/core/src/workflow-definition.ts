@@ -234,7 +234,7 @@ export interface WorkflowNodeSpec {
  * first choice switches the session to bypass). Mirrors the protocol's
  * `dispatch.permissionMode`.
  */
-export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass', 'planBypass'] as const;
+export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto'] as const;
 export type WorkflowPermissionMode = (typeof WORKFLOW_PERMISSION_MODES)[number];
 
 /**

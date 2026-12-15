@@ -35,7 +35,7 @@ still in a state where writing is safe, and writes nothing otherwise:
   server) or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is
   never typed into a shell prompt.
 - **`start` goes only to an empty shell**, with the model, effort and permission mode given
-  (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`). The values become words of a
+  (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto`). The values become words of a
   command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
   The only questions it may answer itself are the CLI's first-time bypass warning and its question
@@ -534,6 +534,16 @@ the plan and switches the session to bypass (Claude Code 2.1.346 starts it with
 `--permission-mode plan --allow-dangerously-skip-permissions`). Without that flag, choice 1 of the
 same dialog is `Yes, and use auto mode`.
 
+`auto` starts the CLI in its own auto mode (Claude Code: `--permission-mode auto`), where the
+CLI's classifier judges each action instead of asking a person. It needs `operate` like `default`,
+not an administrator, and agent 0.1.49 or newer (an older one is never sent it: `AGENT_TOO_OLD`).
+Where the CLI cannot use auto mode (the model, the plan, an administrator's setting) it starts in
+its manual mode without an error. The agent reads the mode off the CLI's footer (the lowest such row
+on the screen): the answer's `activity.permissionMode` is `auto` when the footer shows auto mode
+and `default` when it shows the manual mode (WORKFLOWS.md §3.8). It is read off the screen, and a
+program's output can print a line that looks like the footer, so it informs a person and decides
+nothing.
+
 On a host where Claude Code's bypass warning has never been accepted (`WARNING: Claude Code running
 in Bypass Permissions mode`, `❯ No, exit` / `Yes, I accept`), the warning shows about 0.3 seconds
 after the command line (measured 2026-12-14 on 2.1.346, both modes). What happens next depends on
@@ -630,8 +640,8 @@ to answer. That covers hooks too: a repository cloned there later has its hooks 
 start with no question. pdmux's own answer is only for a new, empty kind of folder. Again it depends on who
 started the CLI:
 
-- **A route above, an MCP tool, a person, or a workflow in a mode that asks** (`default`,
-  `acceptEdits`, `plan`). `start` answers `START_WAITING`; a person answers the question once,
+- **A route above, an MCP tool, a person, or a workflow in any other mode** (`default`,
+  `acceptEdits`, `plan`, `auto`). `start` answers `START_WAITING`; a person answers the question once,
   in the terminal, for each new folder.
 - **A workflow whose owner allowed bypass, in `bypass` or `planBypass`.** Its `agent.start` also
   sends `acceptFolderTrust`, and an agent from 0.1.48 accepts the plain question with the same care

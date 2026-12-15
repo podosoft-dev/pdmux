@@ -32,6 +32,13 @@ export type AiProfileRule = z.infer<typeof aiProfileRuleSchema>;
 export const aiProfilePermissionSchema = z.object({
 	mode: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,31}$/),
 	args: z.array(argSchema).max(8),
+	/**
+	 * An RE2 pattern for a screen row that shows the CLI is in this mode, such as its footer. The
+	 * agent reports the mode in the session's activity (`permissionMode`), so a start can tell a
+	 * mode the CLI did not take: Claude Code starts in its manual mode, without an error, where
+	 * `auto` is not available to the account, the model or an administrator's settings.
+	 */
+	shown: z.string().min(1).max(256).optional(),
 });
 export type AiProfilePermission = z.infer<typeof aiProfilePermissionSchema>;
 
@@ -181,6 +188,14 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				// further prompts) for this session` (2.1.346, 2026-12-14). A host that never
 				// accepted bypass shows the bypass warning at start, as `bypass` does.
 				{ mode: 'planBypass', args: ['--permission-mode', 'plan', '--allow-dangerously-skip-permissions'] },
+				// `default` sends no flag. Its row is the manual mode's footer, `⏸ manual mode on · ? for
+				// shortcuts`, so a start asked for `auto` can tell the CLI came up asking (2.1.347, 2026-12-15).
+				{ mode: 'default', args: [], shown: '^\\s*⏸ manual mode on\\b' },
+				// The CLI's own auto mode: its classifier judges each action, so it shows no permission
+				// dialog for most of them. Its footer reads `⏵⏵ auto mode on (shift+tab to cycle)`, cut
+				// at 50 columns after `· ← for`; where auto is not available the CLI starts in manual
+				// mode without an error, `⏸ manual mode on · ? for shortcuts` (2.1.347, 2026-12-15).
+				{ mode: 'auto', args: ['--permission-mode', 'auto'], shown: '^\\s*⏵⏵ auto mode on\\b' },
 			],
 			enterDelayMs: 250,
 			paste: true,

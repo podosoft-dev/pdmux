@@ -96,7 +96,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'keys', keys: ['Enter'] }).success).toBe(false);
 		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'keys', keys: Array(33).fill('down') }).success).toBe(false);
 		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'type' }).success).toBe(false);
-		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'start', permissionMode: 'auto' }).success).toBe(false);
+		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'start', permissionMode: 'dontAsk' }).success).toBe(false);
 		expect(aiProfileSchema.safeParse({ id: 'x', interrupt: 'f13' }).success).toBe(false);
 	});
 
@@ -127,7 +127,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 			'folderTrustWhy', 'lines', 'message',
 		]);
 		expect(Object.keys(muxActivitySchema.shape).sort()).toEqual([
-			'ask', 'conversation', 'effort', 'ended', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'profile', 'program', 'since', 'source', 'state',
+			'ask', 'conversation', 'effort', 'ended', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'permissionMode', 'profile', 'program', 'since', 'source', 'state',
 		]);
 		expect(Object.keys(muxAskSchema.shape).sort()).toEqual(['kind', 'path', 'questions', 'text', 'tool', 'truncated']);
 		expect(agentDispatchSchema.shape.action.options).toEqual(['send', 'start', 'screen', 'keys', 'interrupt']);

@@ -49,10 +49,21 @@ function rulesOf(spec: AiProgramSpec): AiProfileRule[] {
 export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
   const builtin = builtinOf(spec.id);
   const ownRules = hasScreenRules(spec);
-  const permission = PROGRAM_PERMISSION_MODES.flatMap((mode) => {
-    const args = permissionArgsOf(spec, mode);
-    return args.length > 0 ? [{ mode, args }] : [];
-  });
+  // The rows that show which mode the CLI is in are drawn by the CLI, like its screen: kept while
+  // the built-in's screen rules are, so a start in `auto` can still tell the CLI did not take it
+  // (the manual mode's row only with arguments for `auto`: that is all it is read for).
+  const shownOf = (mode: string): { shown?: string } => {
+    const shown = ownRules ? undefined : builtin?.launch?.permission?.find((entry) => entry.mode === mode)?.shown;
+    return shown === undefined ? {} : { shown };
+  };
+  const manual = permissionArgsOf(spec, "auto").length > 0 ? shownOf("default") : {};
+  const permission = [
+    ...(manual.shown === undefined ? [] : [{ mode: "default", args: [], ...manual }]),
+    ...PROGRAM_PERMISSION_MODES.flatMap((mode) => {
+      const args = permissionArgsOf(spec, mode);
+      return args.length > 0 ? [{ mode, args, ...shownOf(mode) }] : [];
+    }),
+  ];
   const profile: AiProfileInput = {
     id: spec.id,
     names: spec.processNames.length > 0 ? spec.processNames : builtin?.names ?? [baseName(spec.command)],

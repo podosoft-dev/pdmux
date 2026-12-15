@@ -828,13 +828,13 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     "session_start_agent",
     {
       description:
-        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. permissionMode plan has it write a plan and ask before changing anything; a program without plan arguments, or a host whose agent is older than 0.1.47, refuses it. permissionMode planBypass starts it in plan mode with bypass on offer: approving the plan with the dialog's first choice switches the session to bypass, so it needs an admin token too, and an agent of 0.1.48 or newer. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
+        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. permissionMode plan has it write a plan and ask before changing anything; a program without plan arguments, or a host whose agent is older than 0.1.47, refuses it. permissionMode planBypass starts it in plan mode with bypass on offer: approving the plan with the dialog's first choice switches the session to bypass, so it needs an admin token too, and an agent of 0.1.48 or newer. permissionMode auto starts the CLI's own auto mode (Claude Code): fewer questions, because the CLI judges each command itself; it may stop a risky command but also runs one the prompt asks for, so put what must not happen without a person behind an approval step. It needs an agent of 0.1.49 or newer and operate; where the CLI cannot use it (some models, plans and administrators do not allow it) the CLI starts in the mode that asks, without an error, and the result's activity then has permissionMode "default". permissionMode default sends no flag: the CLI starts in its own default mode, which is auto on some accounts. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
       inputSchema: {
         ...SESSION_REF,
         program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).describe("The AI CLI, such as claude, codex or opencode"),
         model: z.string().max(128).regex(/^[A-Za-z0-9._:/@-]+$/).optional(),
         effort: z.string().max(32).regex(/^[A-Za-z0-9._:/@-]+$/).optional(),
-        permissionMode: z.enum(["default", "acceptEdits", "plan", "bypass", "planBypass"]).default("default"),
+        permissionMode: z.enum(["default", "acceptEdits", "plan", "bypass", "planBypass", "auto"]).default("default"),
         cwd: z.string().min(1).max(1024).optional().describe("Directory to start in; omit for the shell's own"),
       },
     },

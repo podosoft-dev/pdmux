@@ -574,6 +574,10 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	activity.HumanInputBy = humanInputBy(target.HumanInputAt, judged)
 	activity.Ask = judged.ask
 	activity.Conversation = judged.conversation
+	if judged.permissionMode != "" {
+		mode := judged.permissionMode
+		activity.PermissionMode = &mode
+	}
 	if judged.ended != "" {
 		ended := judged.ended
 		activity.Ended = &ended
@@ -644,6 +648,8 @@ func (p *Pass) findAI(members []Proc) (Profile, int, bool) {
 
 // aiJudgement is what judgeAI concluded about an AI CLI.
 type aiJudgement struct {
+	// permissionMode is the mode the CLI's screen shows (ScreenVerdict).
+	permissionMode               string
 	state, source, model, effort string
 	// ended is how the last turn ended, only while state is idle.
 	ended string
@@ -881,7 +887,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		effort = memory.effort
 	}
 	memory.model, memory.effort = model, effort
-	return aiJudgement{state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin, conversation: p.o.conversationOf(hook)}
+	return aiJudgement{permissionMode: verdict.PermissionMode, state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin, conversation: p.o.conversationOf(hook)}
 }
 
 // turnRunning is whether a hook of a CLI that reports every turn's end says a

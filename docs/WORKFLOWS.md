@@ -169,7 +169,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
-| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, or `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there and the folder has nothing for it to load (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` with `trustedFolder` and `bypassWarningAccepted: true` when the step accepted those; `folderTrustDeclares` when it left the folder's question to a person; `startConsentFloor`, the agent release a start needs, when the server sent no consent because the host's agent was older; `conversationId` and `transcriptPath` (below) |
+| `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit), or `auto` (the CLI's own auto mode, where its classifier judges each action: §3.8; it needs no `allowBypass` and agent 0.1.49); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there and the folder has nothing for it to load (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` with `trustedFolder` and `bypassWarningAccepted: true` when the step accepted those; `folderTrustDeclares` when it left the folder's question to a person; `startConsentFloor`, the agent release a start needs, when the server sent no consent because the host's agent was older; `permissionModeShown`, the mode the CLI's footer showed once ready (`auto`), and `autoModeOff: true` when the step asked for `auto` and the CLI came up in another mode (the run page says so and the run goes on); `conversationId` and `transcriptPath` (below) |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `conversationId` and `transcriptPath`, the conversation current when it settled (below); `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null; `humanInputBy`, what that was (`source`: `keys` or `prompt`, and for a prompt `tag` and `origin`; never its text), or null when nobody typed or the host's agent is older than 0.1.49. The run's step says it in a sentence |
@@ -810,6 +810,41 @@ approval make that wait bounded and noticed:
 A workflow can start Claude Code, let it plan, approve the plan into bypass and wait for the
 finished task, with no key pressed by a person. Every step below is a step of the same run, on
 the session its `session.pick` holds.
+
+**Start in `auto` first.** `auto` (Claude Code's `--permission-mode auto`) means fewer questions:
+the CLI judges each command itself. It may stop a risky command, but it also runs one the prompt
+asks for, so put what must not happen without a person behind an approval step (`approval`). No
+`allowBypass` is needed. Measured on Claude Code 2.1.347 on 2026-12-15: an edit, a test run and a
+local commit went ahead with no dialog (8 seconds). With the CLI's default rules, `curl … | sh` asked
+for by a file in the folder, a force push and a fake deploy script also ran, because the prompt told
+the CLI to follow that file; they were blocked (`Blocked by auto mode`, a `PermissionDenied` hook)
+only with deny rules of the CLI's own auto-mode settings passed with `--settings` (a repository's own
+settings file did not apply them). What is still left:
+
+- after three blocked actions in a row the CLI asks `Auto mode needs your confirmation for this
+  command.` (`3 consecutive actions were blocked`) with `1. Yes` selected, and says it will block the
+  action itself when a countdown runs out (it read `1:57` when first captured; nobody waited it out,
+  and a second dialog later in the same run showed no countdown) (hooks: a `PermissionRequest` with `permission_mode: "auto"`, a
+  `permission_prompt` notification 6 seconds later; refusing it does not reset the count); its own
+  questions; and the folder-trust question in a new folder, which a start in `auto` never answers.
+  Leave them to a person, or to an AI that answers (§3.5): in a session really in auto mode such an
+  AI may refuse a permission or hand it to a person, never allow it.
+- where the CLI cannot use auto mode (some models, plans and administrators do not allow it) it
+  starts in its manual mode without an error (`⏸ manual mode on`, hooks `permission_mode: "default"`).
+  The agent reads the footer: the step's output then has `permissionModeShown: "default"` and
+  `autoModeOff: true`, the run page says so in one sentence, and the run goes on with a CLI that
+  asks. `permissionModeShown: "auto"` says the footer shows auto mode. The mode is read off the
+  screen and a program's output can imitate the footer, so it informs a person and decides nothing.
+  A program whose profile has no such rows (an organization's own) shows no mode, and then nothing
+  is said. Claude Code can also start in auto with no flag, where that is its own default (seen on
+  one account): `default` sends no flag, so it does not mean that the CLI asks. The output then has
+  `permissionModeShown: "auto"` and `autoModeByDefault: true`, and the run page says so in one
+  sentence, as a fact and not as a warning.
+- a CLI too old to know `auto` refuses the flag and exits at once (`argument … is invalid`, seen
+  with an unknown value on 2.1.347), so the start fails and the screen shows why.
+
+**This is the vendor's check, not a guarantee of pdmux**: what passes is the classifier's
+judgement. The recipe below, with `planBypass`, is for what auto mode does not cover.
 
 1. **`session.pick`** with `want: "shell"` takes an empty shell and a lease on it.
 2. **A new folder for the task**, when the work needs one: a `host.exec` step such as `mkdir` with
@@ -2136,9 +2171,12 @@ follows the draft as the server would parse it, not the editor's unsaved layout.
   there), the step accepts it, and that is part of what `allowBypass` allows: the owner's consent
   covers the CLI's own first-time warning on any host the workflow starts it on (§3.8). It also
   covers the CLI's question about trusting the folder the start names (what trusting a folder
-  allows: §3.8), for a folder it has never worked in, in those two modes only. A start in a mode that asks (`default`, `acceptEdits`,
-  `plan`) still stops at that question, so a person answers it once for each new folder, as does
+  allows: §3.8), for a folder it has never worked in, in those two modes only. A start in any other mode (`default`, `acceptEdits`,
+  `plan`, `auto`) still stops at that question, so a person answers it once for each new folder, as does
   anyone who starts a CLI from the dashboard, REST or MCP.
+- **`auto` is not bypass.** A start in `auto` needs no `allowBypass`: the CLI still judges every
+  action and blocks some, and it answers neither start question for the owner. What it lets
+  through is the vendor's judgement, not a check pdmux makes (§3.8).
 - **What `allowBypass` covers, and what it does not.** It is checked when a workflow starts a CLI:
   `agent.start` in `bypass` or `planBypass`. It is not checked when a step answers a dialog.
   `agent.answer` presses keys in whatever session the run holds, and a session someone else

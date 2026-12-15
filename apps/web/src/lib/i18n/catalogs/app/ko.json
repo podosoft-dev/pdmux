@@ -2069,9 +2069,10 @@
       "effortHint": "프로그램 기본값은 노력 수준 플래그를 보내지 않습니다.",
       "effortNotSupported": "{program}은(는) 노력 수준을 지정할 수 없습니다.",
       "permissionDefault": "프로그램 기본값",
-      "permissionHint": "프로그램 기본값은 권한 플래그를 보내지 않으며, 프로그램이 평소대로 확인을 요청합니다.",
+      "permissionHint": "프로그램 기본값은 권한 플래그를 보내지 않아서 프로그램이 자기 기본 모드로 시작합니다. 보통은 동작하기 전에 묻지만, 기본이 auto 모드인 계정에서는 auto 모드로 시작합니다.",
       "permissionLimited": "{program}에는 다른 권한 모드가 없습니다.",
       "permissionPlanBypass": "이 모드에서는 계획하는 동안에도 대부분의 명령과 편집을 실행하기 전에 묻지 않습니다. 세션을 시작할 때 Claude Code가 그렇게 알립니다. 계획을 첫 번째 선택지로 승인하면 그 세션은 더는 아무것도 묻지 않습니다.",
+      "permissionAuto": "CLI가 명령마다 스스로 판단해서 묻는 일이 줄어듭니다. 위험한 명령을 막기도 하지만, 요청에 적힌 명령은 위험해도 실행할 수 있습니다. 사람 없이 일어나면 안 되는 일은 승인 단계 뒤에 두세요.",
       "chooseProgramFirst": "먼저 프로그램을 고르세요.",
       "programNotReportedTag": "범위 안의 호스트가 보고하지 않음",
       "connectionChoose": "연결 고르기",
@@ -2233,11 +2234,12 @@
         "idle": "유휴 상태인 코딩 CLI"
       },
       "permissionMode": {
-        "default": "평소처럼 묻기",
+        "default": "프로그램 기본 모드",
         "acceptEdits": "편집 허용",
         "plan": "계획 모드",
         "bypass": "아무것도 묻지 않기",
-        "planBypass": "계획 먼저, 승인하면 묻지 않기"
+        "planBypass": "계획 먼저, 승인하면 묻지 않기",
+        "auto": "CLI가 스스로 판단(auto)"
       },
       "level": {
         "info": "정보",
@@ -2841,6 +2843,8 @@
       "declaresHooks": "명령을 실행하는 훅",
       "declaresMcp": "MCP 서버",
       "acceptedBypassWarning": "CLI의 묻지 않기 경고에 소유자를 대신해 동의함 (「{setting}」)",
+      "autoModeOff": "CLI가 auto 모드가 아니라 묻는 모드로 시작했습니다. 모델, 요금제, 관리자 설정에 따라 auto 모드를 쓸 수 없기도 합니다.",
+      "autoModeByDefault": "CLI가 auto 모드로 시작했습니다(프로그램 기본값).",
       "decisionViaKey": "{name} 님이 「{option}」(으)로 답함 (키: {key})",
       "decisionViaTelegram": "{name} 님이 텔레그램에서 「{option}」(으)로 답함",
       "decisionViaLink": "{name} 님이 알림 링크에서 「{option}」(으)로 답함",
@@ -3697,6 +3701,7 @@
       "planArgs": "계획 모드 플래그",
       "bypassArgs": "확인 생략(bypass) 플래그",
       "planBypassArgs": "계획 승인 뒤 확인 생략 플래그",
+      "autoArgs": "스스로 판단(auto) 플래그",
       "permissionHint": "비우면 그 모드가 없는 프로그램입니다.",
       "processNames": "프로세스 이름",
       "processNamesHint": "쉼표로 구분합니다. 비우면 명령 이름을 씁니다.",

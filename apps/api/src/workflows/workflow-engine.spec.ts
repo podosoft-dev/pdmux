@@ -1007,6 +1007,22 @@ describe("[TC-PDFLOW-104] a start under allowBypass carries the consent to accep
   });
 });
 
+describe("[TC-PDFLOW-661] a start's output keeps the mode its CLI came up in", () => {
+  it("[TC-PDFLOW-661] a start that sent no mode flag and found the CLI in auto keeps the mode and says it was the program's default", async () => {
+    const h = await current();
+    const raw = definition(
+      [
+        { id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } },
+        { id: "launch", type: "agent.start", config: { program: "claude", model: "haiku" } },
+      ],
+      [["start", "pick"], ["pick", "launch"]],
+    );
+    const { runId } = await started(h, raw);
+    await h.finish(h.dispatch.submits[0]?.id ?? "", "done", { activity: { state: "idle", source: "screen", permissionMode: "auto" } });
+    expect((await h.steps(runId)).get("launch")).toMatchObject({ status: "succeeded", output: expect.objectContaining({ program: "claude", state: "idle", permissionModeShown: "auto", autoModeByDefault: true }) });
+  });
+});
+
 describe("[TC-PDFLOW-106] an accepted warning is on the step's record and in the audit", () => {
   const flow = (): Json => definition(
     [

@@ -2069,9 +2069,10 @@
       "effortHint": "Program default sends no effort flag.",
       "effortNotSupported": "{program} has no effort setting.",
       "permissionDefault": "Program default",
-      "permissionHint": "Program default sends no permission flag; the program asks as it normally does.",
+      "permissionHint": "Program default sends no permission flag: the program starts in its own default mode. That mode usually asks before acting, but on an account whose default is auto mode it is auto.",
       "permissionLimited": "{program} has no other permission mode.",
       "permissionPlanBypass": "In this mode the program does not ask before most commands or edits, even while it plans: Claude Code says so when the session starts. Approving the plan with its first choice stops all asking for the rest of the session.",
+      "permissionAuto": "Fewer questions: the CLI judges each command itself. It may stop a risky command, but it also runs one the prompt asks for. Put what must not happen without a person behind an approval step.",
       "chooseProgramFirst": "Choose a program first.",
       "programNotReportedTag": "not reported by the hosts in scope",
       "connectionChoose": "Choose a connection",
@@ -2233,11 +2234,12 @@
         "idle": "An idle coding CLI"
       },
       "permissionMode": {
-        "default": "Ask as usual",
+        "default": "The program's own default",
         "acceptEdits": "Accept edits",
         "plan": "Plan first (plan mode)",
         "bypass": "Ask before nothing (bypass)",
-        "planBypass": "Plan first, bypass after approval"
+        "planBypass": "Plan first, bypass after approval",
+        "auto": "The CLI decides for itself (auto)"
       },
       "level": {
         "info": "Information",
@@ -2841,6 +2843,8 @@
       "declaresHooks": "hooks that run commands",
       "declaresMcp": "MCP servers",
       "acceptedBypassWarning": "Accepted for the owner the CLI's warning that it will ask before nothing, as “{setting}” allows",
+      "autoModeOff": "The CLI started in the mode that asks, not in auto mode. Some models, plans and administrators do not allow auto mode.",
+      "autoModeByDefault": "The CLI started in auto mode (the program’s default).",
       "decisionViaKey": "Answered “{option}” by {name} with the key “{key}”",
       "decisionViaTelegram": "Answered “{option}” by {name} in Telegram",
       "decisionViaLink": "Answered “{option}” by {name} from a notification link",
@@ -3697,6 +3701,7 @@
       "planArgs": "Flags for plan mode",
       "bypassArgs": "Flags for bypass",
       "planBypassArgs": "Flags for plan first, then bypass",
+      "autoArgs": "Flags for auto mode (the CLI decides for itself)",
       "permissionHint": "Empty: the program has no such mode.",
       "processNames": "Process names",
       "processNamesHint": "Separated by commas. Empty: the command's name.",

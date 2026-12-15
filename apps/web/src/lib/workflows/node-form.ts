@@ -488,6 +488,7 @@ export function constraintText(field: WorkflowField, copy: Copy): string | null 
 export function permissionHint(chosen: string, program: { label: string; permissions: readonly string[] } | undefined, copy: Copy): string {
   if (program && program.permissions.length === 0) return fmt(copy.sheet.permissionLimited, { program: program.label });
   if (chosen === "planBypass") return copy.sheet.permissionPlanBypass;
+  if (chosen === "auto") return copy.sheet.permissionAuto;
   return copy.sheet.permissionHint;
 }
 

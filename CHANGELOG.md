@@ -4,6 +4,10 @@
 
 ## 0.23.0
 
+- New: a coding CLI can be started in its own auto mode (`permissionMode: "auto"`, Claude Code's
+  `--permission-mode auto`): fewer questions, as the CLI judges each command itself, but it may run a
+  risky one the prompt asks for; no `allowBypass`. The step says when the CLI came up in the mode that
+  asks instead, and when a start with no flag found it in auto, its own default. Needs agent 0.1.49 (#51).
 - New: home's claims section shows, apart from claims and quietly, when pdmux finds the same file
   changed and not committed in one repository on two hosts (address, hosts, shared branch, files);
   agents now send a repository's address without any credential.

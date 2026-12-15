@@ -580,6 +580,10 @@ export interface AcceptedCopy {
   /** The same, naming the folder (`{folder}`), for a record that has it (`trustedFolder`). */
   acceptedFolderTrustIn: string;
   acceptedBypassWarning: string;
+  /** A start asked for `auto` that the CLI did not take (`autoModeOff`). */
+  autoModeOff: string;
+  /** A start that sent no mode flag and found the CLI in auto, its own default (`autoModeByDefault`). */
+  autoModeByDefault: string;
 }
 
 /**
@@ -623,6 +627,8 @@ export const ACCEPTED_KEYS = [
   "dryRunStart",
   "startConsentFloor",
   "bypassWarningAccepted",
+  "autoModeOff",
+  "autoModeByDefault",
 ] as const;
 
 const folderOf = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
@@ -642,6 +648,8 @@ export function acceptedText(output: WorkflowStepView["output"], copy: AcceptedC
     sentences.push(folder !== null ? withFolder(copy.acceptedFolderTrustIn, { setting }, folder) : withFolder(copy.acceptedFolderTrust, { setting }, null));
   }
   if (output.bypassWarningAccepted === true) sentences.push(withFolder(copy.acceptedBypassWarning, { setting }, null));
+  if (output.autoModeOff === true) sentences.push(withFolder(copy.autoModeOff, {}, null));
+  if (output.autoModeByDefault === true) sentences.push(withFolder(copy.autoModeByDefault, {}, null));
   return sentences;
 }
 

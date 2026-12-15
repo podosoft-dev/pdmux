@@ -18,6 +18,9 @@ type ScreenVerdict struct {
 	// recognises, which is not the same as idle.
 	State         string
 	Model, Effort string
+	// PermissionMode is the mode whose `shown` row is on the screen; empty when
+	// none is, which for Claude Code is its manual mode.
+	PermissionMode string
 }
 
 // ReadScreen applies a profile's rules to a screen.
@@ -53,6 +56,7 @@ func ReadScreen(profile Profile, screen Screen) ScreenVerdict {
 			break
 		}
 	}
+	verdict.PermissionMode = shownMode(profile, screen)
 	return verdict
 }
 

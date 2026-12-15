@@ -226,6 +226,9 @@ type MuxActivity struct {
 	HumanInputAt *int64  `json:"humanInputAt,omitempty"`
 	Model        *string `json:"model,omitempty"`
 	Effort       *string `json:"effort,omitempty"`
+	// PermissionMode is the permission mode the AI CLI's screen shows, by its
+	// profile's `shown` patterns; absent when it shows none the profile knows.
+	PermissionMode *string `json:"permissionMode,omitempty"`
 	// Ask is what the AI CLI is asking; only while State is waiting and a hook said so.
 	Ask *MuxAsk `json:"ask,omitempty"`
 	// Ended is how the last turn ended (stop, interrupt, failure); only while idle.
@@ -1112,6 +1115,8 @@ type AiProfileLaunch struct {
 type AiProfilePermission struct {
 	Mode string   `json:"mode"`
 	Args []string `json:"args"`
+	// Shown is an RE2 pattern for a screen row that shows the CLI is in this mode.
+	Shown *string `json:"shown,omitempty"`
 }
 
 // AgentUpdate is "replace yourself with this build".

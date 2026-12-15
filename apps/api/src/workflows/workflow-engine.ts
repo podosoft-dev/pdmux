@@ -659,7 +659,28 @@ function conversationOutput(activity: MuxActivity | null | undefined): Record<st
 
 /** A step's permission mode as the dispatch takes it; anything else is the program's default. */
 function permissionModeOf(value: unknown): NonNullable<DispatchRequest["permissionMode"]> {
-  return value === "bypass" || value === "acceptEdits" || value === "plan" || value === "planBypass" ? value : "default";
+  return value === "bypass" || value === "acceptEdits" || value === "plan" || value === "planBypass" || value === "auto" ? value : "default";
+}
+
+/**
+ * What a start's output says of the permission mode the CLI came up in, as its agent read it off
+ * the screen (`activity.permissionMode`): `permissionModeShown` when it saw one, and
+ * `autoModeOff: true` when the step asked for `auto` and the ready CLI showed another mode. Claude Code
+ * starts in its manual mode, without an error, where some models, plans and administrators do not
+ * allow auto; its footer then shows `default`. The other way round, `autoModeByDefault: true` when
+ * the step sent no mode flag and the ready CLI shows `auto`: that is the program's own default (Claude
+ * Code starts in auto on some accounts), a fact for a person and not a warning. A program without
+ * such rows shows none, and then nothing is said: pdmux does not know. The mode is read off the
+ * screen, so it informs a person and decides nothing. The run goes on.
+ */
+export function startedModeOutput(asked: string | undefined, activity: { state?: string; permissionMode?: string } | null | undefined): { permissionModeShown?: string; autoModeOff?: true; autoModeByDefault?: true } {
+  const shown = activity?.permissionMode;
+  const ready = activity?.state === "idle";
+  return {
+    ...(shown ? { permissionModeShown: shown } : {}),
+    ...(asked === "auto" && shown !== undefined && shown !== "auto" && ready ? { autoModeOff: true as const } : {}),
+    ...((asked === undefined || asked === "default") && shown === "auto" && ready ? { autoModeByDefault: true as const } : {}),
+  };
 }
 
 /**
@@ -2587,7 +2608,8 @@ export class WorkflowEngine {
         if (action === "start") {
           const output = { program: row.request?.program ?? null, model: row.request?.model ?? null, effort: row.request?.effort ?? null, state: row.activity?.state ?? null, ...conversationOutput(row.activity), sentAt, sessionKey };
           const accepted = this.dialogsAccepted(run, step, session, row);
-          return done("succeeded", { output: { ...output, ...accepted.output }, ...accepted.audits });
+          const mode = startedModeOutput(row.request?.permissionMode, row.activity);
+          return done("succeeded", { output: { ...output, ...mode, ...accepted.output }, ...accepted.audits });
         }
         if (action === "keys") return done("succeeded", { output: { state: row.activity?.state ?? null, sentAt, sessionKey } });
         return done("succeeded", { output: { textBytes: row.textBytes, sentAt, sessionKey } });

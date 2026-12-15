@@ -19,6 +19,8 @@ export const AGENT_FLOOR = {
   planMode: "0.1.47-0",
   /** `dispatch` `permissionMode: "planBypass"`. */
   planBypassMode: "0.1.48-0",
+  /** `dispatch` `permissionMode: "auto"`, and the mode the CLI shows in its activity. */
+  autoMode: "0.1.49-0",
   /** `exec` with `stdin`. */
   execStdin: "0.1.47-0",
   /** `sessionCheck`, and the record of tool calls it reads. */
@@ -60,5 +62,6 @@ export function dispatchFloor(action: string, request: { permissionMode?: string
   if (action === "keys" || action === "interrupt") return "dispatchKeys";
   if (action === "start" && request.permissionMode === "plan") return "planMode";
   if (action === "start" && request.permissionMode === "planBypass") return "planBypassMode";
+  if (action === "start" && request.permissionMode === "auto") return "autoMode";
   return null;
 }

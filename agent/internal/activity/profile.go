@@ -60,6 +60,9 @@ type Profile struct {
 	Model *regexp.Regexp
 	// Launch starts the CLI in an empty shell; nil means the agent does not.
 	Launch *Launch
+	// Shown are the rows that show the CLI is in a permission mode (its footer),
+	// from the launch's permission entries; the row lowest on the screen wins.
+	Shown []ShownMode
 	// Commands are the executables that run the CLI, looked for in this order on
 	// the PATH a terminal has (FindInstalled). None means it is not looked for.
 	Commands []string
@@ -187,6 +190,11 @@ func compileProfile(def protocol.AiProfile) (Profile, error) {
 			for _, mode := range def.Launch.Permission {
 				launch.Permission[mode.Mode] = mode.Args
 			}
+			shown, err := compileShown(def.Launch.Permission)
+			if err != nil {
+				return Profile{}, err
+			}
+			profile.Shown = shown
 		}
 		profile.Launch = launch
 	}

@@ -200,6 +200,12 @@ export const muxActivitySchema = z.object({
 	/** The model and effort the AI CLI reported or was started with; absent when unknown. */
 	model: z.string().min(1).max(128).optional(),
 	effort: z.string().min(1).max(32).optional(),
+	/**
+	 * The permission mode the AI CLI's screen shows, by its profile's `shown` patterns (Claude
+	 * Code's footer for `auto`); absent when the screen shows none the profile knows, which for
+	 * Claude Code is its manual mode, and from an older agent.
+	 */
+	permissionMode: z.string().regex(/^[A-Za-z][A-Za-z0-9-]{0,31}$/).optional(),
 	/** What the AI CLI is asking; present only while `state` is `waiting` and a hook reported it. */
 	ask: muxAskSchema.optional(),
 	/**
@@ -1397,7 +1403,8 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * - `send` pastes `text` into an AI CLI and, with `submit`, presses Enter.
  * - `start` starts `program` in an empty shell with the model, effort and permission
  *   mode given, and waits until it is ready for a prompt. `planBypass` starts it in plan
- *   mode with bypass on offer: approving the plan can switch the session to bypass. With
+ *   mode with bypass on offer: approving the plan can switch the session to bypass. `auto`
+ *   starts it in the CLI's own auto mode, where the CLI judges each action itself. With
  *   `acceptBypassWarning`, in `bypass` or `planBypass`, the agent accepts the CLI's own
  *   first-time warning about that mode when the profile's `bypassWarning` matches the
  *   screen whole; anything else it asks answers `START_WAITING`. With `acceptFolderTrust`,
@@ -1435,7 +1442,7 @@ export const agentDispatchSchema = z.object({
 	program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 	model: z.string().max(128).regex(LAUNCH_VALUE_PATTERN).optional(),
 	effort: z.string().max(32).regex(LAUNCH_VALUE_PATTERN).optional(),
-	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass', 'planBypass']).default('default'),
+	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto']).default('default'),
 	/** `keys`: the keys to press, in order, before `text`. */
 	keys: z.array(z.enum(DISPATCH_KEYS)).max(32).default([]),
 	/** Where `start` runs the program; absent keeps the shell's directory. */
