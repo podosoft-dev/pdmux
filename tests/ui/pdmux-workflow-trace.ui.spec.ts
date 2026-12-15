@@ -1,6 +1,6 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
 import korean from "../../apps/web/src/lib/i18n/catalogs/app/ko.json";
 import english from "../../apps/web/src/lib/i18n/catalogs/app/en.json";

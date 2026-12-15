@@ -1,7 +1,7 @@
 import { devices, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { mockAppearance } from "../helpers/appearance";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { expectLabelsClear } from "../helpers/workflow-labels";
 
 /**

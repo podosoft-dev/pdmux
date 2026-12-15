@@ -1,7 +1,7 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { e2eOwnerState } from "../helpers/pdmux-accounts";
-import { ready } from "../helpers/hydration";
+import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, writeLayout } from "../helpers/pdmux-layout";
 import { text } from "../helpers/catalogue";
 import { ensureWorkerSession, workerSessionSlot } from "../helpers/worker-session";
