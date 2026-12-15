@@ -21,6 +21,7 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import BypassSetting from "./bypass-setting.svelte";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
   import { ANY_SCOPE, defaultBranches, defaultRows, defaultScopes, defaultTargets, newDefaultRow, withDefaultRows, type DefaultRow } from "../defaults";
@@ -184,7 +185,7 @@
         <Label for="workflow-enabled">{copy.settings.enabled}</Label>
         <p class="text-muted-foreground text-xs">{copy.settings.enabledHelp}</p>
       </div>
-      <Switch id="workflow-enabled" checked={detail.enabled} disabled={!editable || toggling} onCheckedChange={toggleEnabled} data-testid="workflow-settings-enabled" />
+      <Switch id="workflow-enabled" class="tap-area" checked={detail.enabled} disabled={!editable || toggling} onCheckedChange={toggleEnabled} data-testid="workflow-settings-enabled" />
     </div>
     <div class="grid gap-1.5">
       <Label for="workflow-name">{copy.settings.name} *</Label>
@@ -235,7 +236,7 @@
             {/if}
           </div>
           <Label class="flex h-8 items-center gap-2 font-normal">
-            <Switch checked={input.required === true} disabled={!editable} onCheckedChange={(checked) => patchInput(index, (current) => { if (checked) current.required = true; else delete current.required; return current; })} />
+            <Switch class="tap-area" checked={input.required === true} disabled={!editable} onCheckedChange={(checked) => patchInput(index, (current) => { if (checked) current.required = true; else delete current.required; return current; })} />
             {copy.settings.inputRequired}
           </Label>
           {#if editable}
@@ -339,7 +340,7 @@
         id="workflow-max-runs"
         type="number"
         inputmode="numeric"
-        class="w-32"
+        class="tap-target w-32"
         value={draft.concurrency ? String(draft.concurrency.maxRuns) : ""}
         disabled={!editable}
         oninput={(event) => (event.currentTarget.value === "" ? set({}, ["concurrency"]) : set({ concurrency: { maxRuns: Number(event.currentTarget.value) } }))}
@@ -355,7 +356,7 @@
         disabled={!editable}
         onValueChange={(value) => (value === "interrupt" ? set({ onCancel: "interrupt" }) : set({}, ["onCancel"]))}
       >
-        <Select.Trigger id="workflow-on-cancel" class="w-full sm:w-80" data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
+        <Select.Trigger id="workflow-on-cancel" class="tap-target w-full sm:w-80" data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
         <Select.Content>
           {#each WORKFLOW_ON_CANCEL as value (value)}<Select.Item {value}>{copy.settings.onCancelValues[value]}</Select.Item>{/each}
         </Select.Content>
@@ -368,22 +369,16 @@
         <Label for="workflow-layout-auto">{copy.settings.layoutAuto}</Label>
         <p class="text-muted-foreground text-xs">{copy.settings.layoutAutoHelp}</p>
       </div>
-      <Switch id="workflow-layout-auto" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
+      <Switch id="workflow-layout-auto" class="tap-area" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
     </div>
-    <div class="flex items-center justify-between gap-4 rounded-md border p-3">
-      <div class="grid gap-0.5">
-        <Label for="workflow-allow-bypass">{copy.settings.allowBypass}</Label>
-        <p class="text-muted-foreground text-xs">{copy.settings.allowBypassHelp}</p>
-      </div>
-      <Switch id="workflow-allow-bypass" checked={draft.allowBypass === true} disabled={!editable} onCheckedChange={(checked) => (checked ? set({ allowBypass: true }) : set({}, ["allowBypass"]))} data-testid="workflow-settings-bypass" />
-    </div>
+    <BypassSetting checked={draft.allowBypass === true} disabled={!editable} onCheckedChange={(checked) => (checked ? set({ allowBypass: true }) : set({}, ["allowBypass"]))} />
     {#if webhookDraft}
       <div class="flex items-center justify-between gap-4 rounded-md border p-3">
         <div class="grid gap-0.5">
           <Label for="workflow-start-approval">{copy.settings.requireStartApproval}</Label>
           <p class="text-muted-foreground text-xs">{copy.settings.requireStartApprovalHelp}</p>
         </div>
-        <Switch id="workflow-start-approval" checked={draft.requireStartApproval !== false} disabled={!editable} onCheckedChange={(checked) => (checked ? set({}, ["requireStartApproval"]) : set({ requireStartApproval: false }))} />
+        <Switch id="workflow-start-approval" class="tap-area" checked={draft.requireStartApproval !== false} disabled={!editable} onCheckedChange={(checked) => (checked ? set({}, ["requireStartApproval"]) : set({ requireStartApproval: false }))} />
       </div>
     {/if}
   </section>
