@@ -204,6 +204,24 @@ describe('[TC-PDUI-330] a run chip is the last chip to fold, and "+N" is what th
 		expect(crowded.more, 'a count stays when anything is hidden').toBe(true);
 	});
 
+	it('gives the chevron and the name above its floor before the run chip folds (a 390px phone, settled)', () => {
+		// Measured 2026-12-15 (Chromium, iPhone 13 profile, dpr 3, English): the label's room once "fit to this screen" and
+		// the pane's menu are in the head, a 12-character name, the run's chip "acme#412" with its icon, and "+1".
+		const phone: PaneHeadMeasure = { room: 175, gap: 8, labelGap: 8, fixed: 16, fixedCount: 1, name: 98, original: 0, host: 0, chips: [81], more: 26, tagGap: 4, activity: null, spare: [16], hostAfterName: true, lead: true, chipBeforeSpares: true };
+		const fit = fitPaneHead(phone);
+		expect(fit, 'the chip whole and the chevron gone, not "+1" beside a whole name').toMatchObject({ shown: 1, more: false, spared: 1 });
+		expect(fit.nameMax, 'the name keeps its floor').toBeGreaterThanOrEqual(64);
+		expect(fit.nameMax + 8 + fit.tagsWidth, 'the line is used, and not overrun').toBeCloseTo(175, 0);
+		// No room for the name at its floor beside the whole chip (the 320px head): "+1" stays.
+		expect(fitPaneHead({ ...phone, room: 105 })).toMatchObject({ shown: 0, more: true });
+		// A run tag beside it (360px, a 3-letter name): the chip and "+1", not "+2" with 79px nobody used.
+		expect(fitPaneHead({ ...phone, room: 166, name: 27, chips: [81, 48] })).toMatchObject({ shown: 1, more: true, spared: 1 });
+		// A person's tag alone keeps the chevron: only a run's chip outranks it.
+		expect(fitPaneHead({ ...phone, lead: false })).toMatchObject({ shown: 0, more: true, spared: 0 });
+		// A grid's pane keeps its marks and folds the chip ([TC-PDUI-320]: no cut chip at 270px).
+		expect(fitPaneHead({ ...phone, chipBeforeSpares: false })).toMatchObject({ shown: 0, more: true, spared: 0 });
+	});
+
 	it('keeps the name at its floor and "+N" at 270px for a held session', () => {
 		const pane: PaneHeadMeasure = { room: 270 - 28 - 50, gap: 6, labelGap: 6, fixed: 36, fixedCount: 2, name: 96, original: 0, host: 40, chips: [84, 40, 70, 60], more: 26, tagGap: 4, activity: null, spare: [16, 16], lead: true };
 		const fit = fitPaneHead(pane);

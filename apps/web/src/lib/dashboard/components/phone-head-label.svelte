@@ -95,6 +95,8 @@
         // The host is in the sheet too: it gets what the whole name leaves, or goes (as without a notice).
         hostAfterName: true,
         lead: run !== null && run !== undefined,
+        // One session on screen: the chevron goes before its run's chip folds.
+        chipBeforeSpares: true,
       });
       const same =
         fit &&

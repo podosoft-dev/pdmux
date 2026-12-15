@@ -94,6 +94,12 @@ export interface PaneHeadMeasure {
 	 * tag and after "+N": it folds only when the name at its floor and the chip do not fit together.
 	 */
 	lead?: boolean;
+	/**
+	 * A phone's header (one session on screen, its marks also in the session sheet): the spare marks go
+	 * before the run's chip folds into "+N". A grid's pane keeps its marks and folds the chip first, so a
+	 * narrow pane draws no cut chip (`[TC-PDUI-320]`).
+	 */
+	chipBeforeSpares?: boolean;
 	/** The width of "+N" in its tight form (less padding), tried when the line has no room for the usual one. */
 	moreTight?: number;
 }
@@ -170,7 +176,12 @@ function fitHead(m: PaneHeadMeasure): { result: PaneHeadFit; keeps: boolean } {
 		return { ...fit, result: { ...fit.result, control, spared } };
 	});
 	// The fewest spares gone that keeps the name's floor and "+N"; failing that, the name's floor alone.
-	let chosen = tries.find((fit) => fit.keeps) ?? tries.find((fit) => fit.keepsName) ?? tries[tries.length - 1]!;
+	// ⚠ ON A PHONE A RUN'S CHIP OUTRANKS THE MARKS TOO (2026-12-15, 390px): "+N" alone kept the line, so the
+	// chevron stayed and the run's chip folded into "+1" once "fit to this screen" took its room, although
+	// the name above its floor and the chevron could give it. There the chip folds only when the name at its
+	// floor and the chip do not fit together with every spare gone. A grid's pane keeps its marks: at 270px
+	// they would have bought a cut chip.
+	let chosen = (m.lead && m.chipBeforeSpares ? tries.find((fit) => fit.keepsChip) : undefined) ?? tries.find((fit) => fit.keeps) ?? tries.find((fit) => fit.keepsName) ?? tries[tries.length - 1]!;
 	// The name outranks the marks: a mark also goes when that is what draws the name whole (a phone's
 	// header at 320px cut the name by 1px beside its chevron), and never at the cost of a tag.
 	if (chosen.result.nameMax < m.name - 0.5) {
@@ -222,7 +233,7 @@ function controlForm(m: PaneHeadMeasure, form: ActivityForm | null): SizeControl
  * One try at the line with the label's fixed items as given. `keepsName` says whether the name fits at
  * its floor, `keeps` whether "+N" (or a chip) fits beside it too.
  */
-function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneHeadFit; keeps: boolean; keepsName: boolean } {
+function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneHeadFit; keeps: boolean; keepsName: boolean; keepsChip: boolean } {
 	const hasTags = m.chips.length > 0;
 	const labelWidth = (name: number, original: number, host: number): number => labelWidthOf(m, name, original, host);
 	let hostMin = Math.min(m.host, PANE_HOST_FLOOR);
@@ -275,7 +286,7 @@ function fitLine(m: PaneHeadMeasure, form: ActivityForm | null): { result: PaneH
 		nameMax = Math.min(m.name, Math.max(nameMax, avail + m.labelGap));
 	}
 	const keepsName = labelWidth(floorName, 0, 0) <= captionRoom;
-	// With a run's chip, "+N" alone is not keeping: the chip is what the line keeps.
+	// "+N" alone keeps the line; `keepsChip` says whether a run's chip itself is drawn, which `fitHead` prefers.
 	const keeps = keepsName && (hasTags ? tags.shown > 0 || tags.more : true);
-	return { result: { form, control: null, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName };
+	return { result: { form, control: null, original, nameMax, hostMax, shown: tags.shown, more: tags.more, tagsWidth, spared: 0 }, keeps, keepsName, keepsChip: keepsName && tags.shown > 0 };
 }

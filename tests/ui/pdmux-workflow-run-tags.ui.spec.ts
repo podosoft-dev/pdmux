@@ -49,6 +49,86 @@ const workflow = (tags: string[] = ["plan", "pass 1 of 2"]): Record<string, unkn
   ],
 });
 
+interface HeadRead {
+  width: number;
+  room: number;
+  name: number;
+  nameWhole: boolean;
+  run: { text: string; cut: boolean } | null;
+  /** The run chip's own width, from the head's measuring copy. */
+  chipNatural: number;
+  more: string | null;
+  unused: number;
+  outside: boolean;
+}
+
+/**
+ * The phone head once it has settled: the pane's buttons in it (with "fit to this screen"), the fonts loaded and
+ * the same read two frames apart; null until then. Runs in the page, so it refers to nothing outside itself.
+ */
+async function readHead(head: HTMLElement): Promise<HeadRead | null> {
+  const once = (): HeadRead & { settled: boolean } => {
+    const label = head.querySelector<HTMLElement>("[data-testid='phone-session-label']")!;
+    const name = head.querySelector<HTMLElement>("[data-testid='phone-session-name']")!;
+    const chip = [...head.querySelectorAll<HTMLElement>("[data-pdmux-run-chip]")].find((node) => node.getClientRects().length > 0) ?? null;
+    const text = chip?.querySelector<HTMLElement>(".pdmux-pane-tag-text") ?? null;
+    const parts = [...label.children].filter((node) => !node.hasAttribute("data-tags-measure") && node.getBoundingClientRect().width > 0);
+    const used = parts.reduce((sum, node) => sum + node.getBoundingClientRect().width, 0) + 8 * Math.max(0, parts.length - 1);
+    const box = head.getBoundingClientRect();
+    return {
+      settled:
+        document.fonts.status === "loaded" &&
+        head.querySelector("[data-testid='phone-session-tags']")?.getAttribute("data-tags-ready") === "true" &&
+        head.querySelector("#pdmux-phone-pane-actions button") !== null &&
+        head.querySelector("[data-testid='phone-size-take']") !== null,
+      width: window.innerWidth,
+      room: label.getBoundingClientRect().width,
+      name: name.getBoundingClientRect().width,
+      nameWhole: name.scrollWidth <= name.clientWidth + 0.5,
+      run: chip && text ? { text: text.textContent ?? "", cut: text.scrollWidth > text.clientWidth + 0.5 } : null,
+      chipNatural: label.querySelector("[data-probe='chip'].pdmux-pane-tag-run")?.getBoundingClientRect().width ?? 0,
+      more: head.querySelector("[data-testid='phone-session-tags-more']")?.textContent ?? null,
+      unused: label.getBoundingClientRect().width - used,
+      outside: [...head.querySelectorAll("*")].some((node) => {
+        if (node.closest("[data-tags-measure]") || node.getClientRects().length === 0) return false;
+        const rect = node.getBoundingClientRect();
+        return rect.left < box.left - 0.5 || rect.right > box.right + 0.5;
+      }),
+    };
+  };
+  const first = once();
+  await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  const second = once();
+  if (!first.settled || JSON.stringify(first) !== JSON.stringify(second)) return null;
+  const { settled: _settled, ...read } = second;
+  void _settled;
+  return read;
+}
+
+/**
+ * [TC-PDWEB-361] What the phone head draws for the run, from its first frame: the run's chip (whole or cut) or
+ * "folded", then "+N", then the width. A new entry only when that changes. Runs in the page before the app.
+ */
+function recordRunChip(): void {
+  const seen: string[] = [];
+  (window as unknown as { __runChip: string[] }).__runChip = seen;
+  const tick = (): void => {
+    const head = document.querySelector("[data-testid='phone-terminal-head']");
+    if (head?.querySelector("[data-testid='phone-session-tags']")?.getAttribute("data-tags-ready") === "true") {
+      const chip = [...head.querySelectorAll<HTMLElement>("[data-pdmux-run-chip]")].find((node) => !node.closest("[data-tags-measure]") && node.getClientRects().length > 0);
+      const text = chip?.querySelector<HTMLElement>(".pdmux-pane-tag-text") ?? null;
+      const drawn = chip && text ? `${text.textContent ?? ""}${text.scrollWidth > text.clientWidth + 0.5 ? " cut" : ""}` : "folded";
+      const state = `${drawn} ${head.querySelector("[data-testid='phone-session-tags-more']")?.textContent ?? "-"} ${window.innerWidth}`;
+      if (seen[seen.length - 1] !== state) seen.push(state);
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
+
+const runChipSeen = (page: Page, width: number): Promise<string[]> =>
+  page.evaluate((at) => (window as unknown as { __runChip?: string[] }).__runChip?.filter((state) => state.endsWith(` ${at}`)) ?? [], width);
+
 async function startRun(request: APIRequestContext, workflowId: string, subject?: string, dryRun = false): Promise<string> {
   let runId = "";
   await expect
@@ -61,7 +141,7 @@ async function startRun(request: APIRequestContext, workflowId: string, subject?
   return runId;
 }
 
-test("[TC-PDWEB-263] [TC-PDWEB-310] [TC-PDWEB-311] [TC-PDWEB-336] a run's chip and tags appear on the held session for everyone and go when the run ends, not when a person types", { tag: "@exclusive" }, async ({ page, request, browser, e2eState }) => {
+test("[TC-PDWEB-263] [TC-PDWEB-310] [TC-PDWEB-311] [TC-PDWEB-336] [TC-PDWEB-361] a run's chip and tags appear on the held session for everyone and go when the run ends, not when a person types", { tag: "@exclusive" }, async ({ page, request, browser, e2eState }) => {
   test.setTimeout(240_000);
   const flags = ((await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean; automationEnabled?: boolean } }).appFlags ?? {};
   const saved = await readLayout(request);
@@ -152,19 +232,25 @@ test("[TC-PDWEB-263] [TC-PDWEB-310] [TC-PDWEB-311] [TC-PDWEB-336] a run's chip a
     await writeLayout(request, { name: saved?.name ?? "default", isDefault: true, payload: { mode: "split4", page: 0, slots: [workerSessionSlot(host!, SLOT)], focusId: SLOT, zoomId: null } });
     runs.push(await startRun(request, plainId, "acme#412"));
     const phonePage = await phone.newPage();
+    await phonePage.addInitScript(recordRunChip);
     await ready(phonePage, "/");
     await phonePage.getByTestId("shell-tab-terminal").click();
     const phoneHead = phonePage.getByTestId("phone-terminal-head");
     const phoneChip = phoneHead.locator("[data-pdmux-run-chip]");
+    let headRead: HeadRead | null = null;
     await expect(phoneChip.first(), `hold: ${JSON.stringify(((await (await request.get("/api/hosts")).json()) as HostRow[]).flatMap((row) => row.sessions ?? []).map((entry) => ({ name: entry.name, automation: (entry as { automation?: unknown }).automation })))}`).toBeVisible({ timeout: 60_000 });
-    const whole = async (): Promise<{ text: string; cut: boolean; inside: boolean }> =>
-      phoneChip.first().evaluate((chip) => {
-        const text = chip.querySelector<HTMLElement>(".pdmux-pane-tag-text")!;
-        const head = chip.closest("[data-testid='phone-terminal-head']")!.getBoundingClientRect();
-        const rect = chip.getBoundingClientRect();
-        return { text: text.textContent ?? "", cut: text.scrollWidth > text.clientWidth + 0.5, inside: rect.left >= head.left && rect.right <= head.right };
-      });
-    expect(await whole()).toEqual({ text: "acme#412", cut: false, inside: true });
+    // ⚠ READ THE SETTLED HEAD (2026-12-15). The head is fitted once the page hydrates, with the pane's menu already
+    // in it (the server's frame fits nothing and draws no chip); "fit to this screen" comes later, with this screen
+    // not the size's owner (the desktop typed). A read taken before that saw the chip whole and a later one "+1",
+    // so this passed by timing. Wait for the condition, then hold the rule.
+    await expect.poll(async () => (headRead = await phoneHead.evaluate(readHead)) !== null, { timeout: 30_000, message: "390px: the head settles (buttons in, fonts loaded, the same read twice)" }).toBe(true);
+    // [TC-PDWEB-361] The chip the head first draws is the chip it keeps once "fit to this screen" takes its room
+    // (before the fix it was drawn whole, then folded into "+1" while the chevron stayed).
+    expect(await runChipSeen(phonePage, 390), "390px: the run's chip changed after the head's first draw").toHaveLength(1);
+    expect(headRead!.outside, "390px: everything inside the head").toBe(false);
+    expect(headRead!.run, `390px: the run's chip is drawn whole beside the pane's buttons: ${JSON.stringify(headRead)}`).toEqual({ text: "acme#412", cut: false });
+    expect(headRead!.nameWhole || headRead!.name >= 63.5, "390px: the name keeps its 64px floor").toBe(true);
+    if (!headRead!.nameWhole) expect(headRead!.unused, `390px: the cut name leaves ${headRead!.unused}px unused`).toBeLessThanOrEqual(8.5);
     await expect(phoneHead.locator("[data-testid='phone-session-name']")).toHaveText(/^pdmux-e2e-w\d+$/);
     await phonePage.screenshot({ path: test.info().outputPath("held-phone-390.png") });
 
@@ -190,12 +276,20 @@ test("[TC-PDWEB-263] [TC-PDWEB-310] [TC-PDWEB-311] [TC-PDWEB-336] a run's chip a
     // 320px (a separate case): what is drawn there is the whole chip or none, never half, and the list stays
     // in the head's name. The measured outcome is attached.
     await phonePage.setViewportSize({ width: 320, height: 568 });
+    // [TC-PDWEB-361] A first draw at 320 too: no chip drawn and then folded.
+    await phonePage.reload();
     await expect(phoneHead).toBeVisible();
-    await phonePage.waitForTimeout(500);
-    const drawn320 = await phoneChip.count();
-    if (drawn320 > 0) expect((await whole()).cut, "at 320px the chip is whole or not drawn").toBe(false);
-    await test.info().attach("phone-320", { body: `chip drawn whole: ${drawn320 > 0}` });
-    await expect(phoneHead.locator("[data-testid='phone-session-tags'], [data-pdmux-run-chip]").first()).toBeAttached();
+    await expect.poll(async () => (headRead = await phoneHead.evaluate(readHead)) !== null && headRead!.width === 320, { timeout: 30_000, message: "320px: the head settles" }).toBe(true);
+    expect(headRead!.outside, "320px: everything inside the head").toBe(false);
+    // The run's chip folds only when the name at its floor and the whole chip do not fit, and "+N" stays.
+    if (headRead!.run) expect(headRead!.run.cut, "320px: the chip is whole").toBe(false);
+    else {
+      expect(64 + 8 + headRead!.chipNatural, `320px: the chip folded with room for it beside the name at its floor: ${JSON.stringify(headRead)}`).toBeGreaterThan(headRead!.room - 0.5);
+      expect(headRead!.more, "320px: the folded chip is counted").toBe("+1");
+    }
+    expect(headRead!.nameWhole || headRead!.name >= 63.5, "320px: the name keeps its 64px floor").toBe(true);
+    expect(await runChipSeen(phonePage, 320), "320px: the run's chip changed after the head's first draw").toHaveLength(1);
+    await test.info().attach("phone-320", { body: JSON.stringify(headRead) });
     await phonePage.screenshot({ path: test.info().outputPath("held-phone-320.png") });
     await phonePage.setViewportSize({ width: 390, height: 664 });
 
