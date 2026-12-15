@@ -140,6 +140,16 @@ function layoutSaved(page: Page, accepts: (saved: NonNullable<SavedLayout["paylo
   });
 }
 
+/** A card's own preference written for `hostId`, right at the click (it wins over the layout's copy on the next load). */
+function hostPrefSaved(page: Page, hostId: string, accepts: (widgets: Record<string, unknown>) => boolean): Promise<unknown> {
+  return page.waitForResponse((response) => {
+    const request = response.request();
+    if (request.method() !== "PUT" || !response.url().endsWith(`/api/prefs/hosts/${hostId}`) || !response.ok()) return false;
+    const body = request.postDataJSON() as { widgets?: Record<string, unknown> } | null;
+    return body?.widgets ? accepts(body.widgets) : false;
+  });
+}
+
 /**
  * The dock at its default width, with the panel preference cleared. The layout is
  * persisted per user, so a previous run — or a person clicking around — otherwise
@@ -323,7 +333,9 @@ test.describe.serial("pdmux dashboard", () => {
     // exactly what was there — if the fold wrote through the widget switches, this count would drop.
     await same.locator("[data-pdmux-fold]").click();
     await expect(same).toHaveAttribute("data-pdmux-collapsed", "true");
-    const reopened = layoutSaved(page, (saved) => saved.cards?.[hostId ?? ""]?.open === true);
+    // The card's own preference, not the layout: a fold and an opening inside the layout's debounce
+    // leave the layout as the server has it, so no layout save is due (`layout-card-fold.test.ts`).
+    const reopened = hostPrefSaved(page, hostId ?? "", (widgets) => widgets.open === true);
     await same.locator("[data-pdmux-fold]").click();
     await expect(same.locator("[data-pdmux-sessions] > li")).toHaveCount(before);
     await reopened;
