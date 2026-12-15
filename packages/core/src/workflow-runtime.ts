@@ -11,6 +11,9 @@
  */
 import { MATCH_SUBJECT_MAX, matchPatternProblem, simplifyMatchPattern, type PatternAsk } from './workflow-match.js';
 import { cutText } from './workflow-task.js';
+
+/** How much of a value that is not a number a condition's failure repeats: enough to recognise it. */
+const NOT_A_NUMBER_SHOWN = 80;
 import { execOutcomeBranches, type ExecOutcomeWarning } from './workflow-exec.js';
 import { edgeConditions, effectiveEdges, isTriggerType, outerGraph, repeatBody, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
@@ -175,7 +178,8 @@ export function compareCondition(left: string, op: ConditionOperator, right = ''
 		case 'lt': {
 			const a = left.trim() === '' ? Number.NaN : Number(left);
 			const b = right.trim() === '' ? Number.NaN : Number(right);
-			if (!Number.isFinite(a) || !Number.isFinite(b)) return { ok: false, code: 'NOT_A_NUMBER', message: 'gt and lt compare numbers' };
+			// The message names the side that is not a number (cut by code point), so the page can say which value it was.
+			if (!Number.isFinite(a) || !Number.isFinite(b)) return { ok: false, code: 'NOT_A_NUMBER', message: `gt and lt compare numbers, and "${cutText(Number.isFinite(a) ? right : left, NOT_A_NUMBER_SHOWN)}" is not one` };
 			return { ok: true, value: op === 'gt' ? a > b : a < b };
 		}
 	}

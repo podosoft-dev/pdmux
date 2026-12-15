@@ -52,56 +52,12 @@ function sentenced(): Set<string> {
   return new Set([...said].map((entry) => entry.slice(3)).filter((code) => said.has(`en:${code}`) && said.has(`ko:${code}`)));
 }
 
-/** Known debts: written by the engine since before 0.22.0, no sentence yet. Remove an entry when it gets one. */
-const NO_SENTENCE: readonly string[] = [
-  "AGENT_EXITED",
-  "AGENT_TURN_FAILED",
-  "AGENT_TURN_INTERRUPTED",
-  "APPROVAL_TIMEOUT",
-  "AUTOMATION_DISABLED",
-  "BYPASS_NOT_ALLOWED",
-  "CONNECTION_NOT_FOUND",
-  "CONNECTION_NOT_TRACKER",
-  "DISPATCH_FAILED",
-  "DISPATCH_NOT_SENT",
-  "DISPATCH_UNCONFIRMED",
-  "EXEC_FAILED",
-  "EXEC_NOT_SENT",
-  "EXEC_TIMEOUT",
-  "EXEC_UNCONFIRMED",
-  "EXIT_NONZERO",
-  "HOST_BUSY",
-  "HOST_OUT_OF_SCOPE",
-  "HTTP_FAILED",
-  "HTTP_METHOD_NOT_ALLOWED",
-  "HTTP_REDIRECT_NOT_FOLLOWED",
-  "HTTP_STATUS",
-  "HTTP_UNAVAILABLE",
-  "HTTP_UNCONFIRMED",
-  "INPUT_DEFAULT_REQUIRED",
-  "ISSUE_TRACKER_FAILED",
-  "ISSUE_UNCONFIRMED",
-  "JUDGE_FAILED",
-  "JUDGE_NO_ANSWER",
-  "JUDGE_PROMPT_TOO_LONG",
-  "NODE_MISSING",
-  "NOTIFIER_UNAVAILABLE",
-  "NO_SESSION",
-  "QUEUE_EXPIRED",
-  "SESSION_GONE",
-  "SKIPPED_BY_PERSON",
-  "STEP_CONFLICT",
-  "STEP_ERROR",
-  "STEP_FAILED",
-  "TIER_INSUFFICIENT",
-  "UNKNOWN_NODE_TYPE",
-  "WAIT_TIMEOUT",
-];
+/** Written by the engine with no sentence: a problem of a definition, told when it is saved, never a step's or a run's. */
+const NO_SENTENCE: readonly string[] = ["INPUT_DEFAULT_REQUIRED"];
 
 /**
- * Found by review, not by the read: written onto a step from another folder, in `v0.22.0` too, no sentence yet.
- * The read cannot see these, so the test does not ask whether the engine still writes them; it asks only that
- * none has gained a sentence (then remove it here).
+ * Found by review, not by the read: written onto a step from another folder. The read cannot see these, so the
+ * test does not ask whether the engine still writes them; it asks that each has its sentence.
  */
 // `TEXT_TOO_LONG` is the engine's, returned by `@pdmux/core`'s `dispatchTextProblem` (a trace says it too).
 const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "AUTOMATION_PAUSED", "TEXT_TOO_LONG"];
@@ -127,7 +83,8 @@ describe("[TC-PDFLOW-463] every code the engine writes has a sentence, or is a k
     const missing = [...written].filter((code) => !said.has(code) && !TRACE_NOTES.includes(code)).sort();
     const debts = new Set(NO_SENTENCE);
     expect(missing.filter((code) => !debts.has(code)), "written by the engine, no sentence in en and ko, not in the list").toEqual([]);
-    expect([...NO_SENTENCE, ...FOUND_BY_REVIEW].filter((code) => said.has(code)), "listed, but a sentence exists now: remove it from the list").toEqual([]);
+    expect(NO_SENTENCE.filter((code) => said.has(code)), "listed, but a sentence exists now: remove it from the list").toEqual([]);
+    expect(FOUND_BY_REVIEW.filter((code) => !said.has(code)), "written from another folder, no sentence in en and ko").toEqual([]);
     expect(NO_SENTENCE.filter((code) => !written.has(code)), "listed, but the engine no longer writes it: remove it from the list").toEqual([]);
     expect(TRACE_NOTES.filter((code) => !traceNotesSaid().has(code) || !written.has(code)), "a trace note the panel does not say, or no longer read: fix the list").toEqual([]);
   });

@@ -77,3 +77,69 @@ describe("[TC-PDFLOW-666] the codes of the continue, retry, start and approval r
     expect(OTHER_ROUTES.filter((code) => !thrownHere().has(code) || answered.has(code))).toEqual([]);
   });
 });
+
+/**
+ * [TC-PDWEB-381] Every code a step or a run can end with has a sentence in `workflows.runView.codes` (or the clean-up's),
+ * in both languages: without one, a Korean page showed the server's English message ("gt and lt compare numbers").
+ *
+ * The list was found by reading where a step or a run takes its code: the engine's `fail(...)` and its direct writes
+ * (time-outs, cancel, skip, clean-up), the results of `@pdmux/core` the engine passes on (conditions, templates, repeat
+ * groups), the judge, the issue and claim steps, and the codes the host agent answers a step with. A ratchet keeps the
+ * engine's side honest: a new `fail("CODE", …)` in this folder fails until the code is listed here, with its sentences.
+ */
+const STEP_CODES: readonly string[] = [
+  "AGENT_BUSY", "AGENT_DISCONNECTED", "AGENT_EXITED", "AGENT_SILENT", "AGENT_TOO_OLD", "AGENT_TURN_FAILED", "AGENT_TURN_INTERRUPTED",
+  "ALREADY_RUNNING", "APPROVAL_TIMED_OUT", "APPROVAL_TIMEOUT", "ASK_CHANGED", "AUTOMATION_DISABLED", "AUTOMATION_PAUSED", "BAD_PATTERN",
+  "BYPASS_NOT_ALLOWED", "CANCELLED", "CHECK_FAILED", "CHECK_INVALID", "CHECK_NO_RECORD", "CHECK_PROMPT_NOT_SENT", "CHECK_UNANSWERED",
+  "CHECK_UNAVAILABLE", "CLAIMS_UNAVAILABLE", "CLAIM_BRANCH_INVALID", "CLAIM_ISSUE_INVALID", "CLAIM_LIMIT_REACHED", "CLAIM_NO_LEASE",
+  "CLAIM_PATHS_TOO_MANY", "CLAIM_PATH_INVALID", "CLAIM_REPO_INVALID", "CLAIM_SESSION_NOT_FOUND", "CLAIM_TTL_INVALID", "CLEANUP_ENDED",
+  "CLEANUP_STOPPED", "CLEANUP_TIMED_OUT", "COMMAND_NOT_FOUND", "CONNECTION_NOT_FOUND", "CONNECTION_NOT_TRACKER", "DISPATCH_DISABLED",
+  "DISPATCH_FAILED", "DISPATCH_NOT_SENT", "DISPATCH_TIMEOUT", "DISPATCH_UNCONFIRMED", "DISPATCH_UNSUPPORTED", "EXEC_BUSY", "EXEC_FAILED",
+  "EXEC_NOT_SENT", "EXEC_OUTCOME_PATTERN", "EXEC_TIMEOUT", "EXEC_UNCONFIRMED", "EXIT_NONZERO", "GRANT_LIMIT_REACHED", "GRANT_NO_LEASE",
+  "HOST_BUSY", "HOST_DISABLED", "HOST_DISPATCH_UNSUPPORTED", "HOST_EXEC_UNSUPPORTED", "HOST_NOT_FOUND", "HOST_OFFLINE",
+  "HOST_OUT_OF_SCOPE", "HTTP_CONNECT_FAILED", "HTTP_FAILED", "HTTP_HOST_NOT_FOUND", "HTTP_METHOD_NOT_ALLOWED", "HTTP_ORIGIN_MISMATCH",
+  "HTTP_PATH_INVALID", "HTTP_PRIVATE_ADDRESS", "HTTP_REDIRECT_NOT_FOLLOWED", "HTTP_STATUS", "HTTP_TIMEOUT", "HTTP_UNAVAILABLE",
+  "HTTP_UNCONFIRMED", "INTERRUPT_NO_EFFECT", "INVALID_SESSION_ACTION", "ISSUE_ASSIGNEE_INVALID", "ISSUE_ASSIGNEE_REFUSED",
+  "ISSUE_KEY_INVALID", "ISSUE_LABEL_INVALID", "ISSUE_NOT_FOUND", "ISSUE_PROJECT_INVALID", "ISSUE_PROJECT_REQUIRED",
+  "ISSUE_QUERY_UNSUPPORTED", "ISSUE_READ_TIMEOUT", "ISSUE_RESULT_UNSTORABLE", "ISSUE_STATUS_INVALID", "ISSUE_STEP_TIME_UP",
+  "ISSUE_TRACKER_ANSWER_INVALID", "ISSUE_TRACKER_ANSWER_TOO_LARGE", "ISSUE_TRACKER_DENIED", "ISSUE_TRACKER_FAILED",
+  "ISSUE_TRACKER_RATE_LIMITED", "ISSUE_TRACKER_REFUSED", "ISSUE_TRACKER_UNAVAILABLE", "ISSUE_TRANSITION_NOT_FOUND", "ISSUE_UNCONFIRMED",
+  "JUDGE_FAILED", "JUDGE_NO_ANSWER", "JUDGE_PROMPT_TOO_LONG", "KEYS_EMPTY", "KEYS_NO_EFFECT", "KEYS_TEXT_UNWRITTEN", "KEY_UNKNOWN",
+  "LEASE_INTERVENED", "LEASE_NOT_FOUND", "NODE_MISSING", "NOTIFIER_UNAVAILABLE", "NOTIFY_KEYS_FULL", "NOTIFY_KEY_EMPTY", "NOT_AI_CLI",
+  "NOT_A_NUMBER", "NOT_JUDGED", "NOT_READY", "NOT_SHELL", "NOT_WAITING", "NO_SESSION", "OWNER_AUTHORITY_REDUCED", "OWNER_UNAUTHORIZED",
+  "PASTE_UNCONFIRMED", "PATTERN_BUSY", "PATTERN_TIMEOUT", "PROGRAM_NOT_STARTABLE", "QUEUE_EXPIRED", "REPEAT_ENTRY", "REPEAT_MAX_INVALID",
+  "RUN_ENDED", "SAVE_CONFLICT", "SAVE_FAILED", "SAVE_FOLDER_INVALID", "SAVE_LINK", "SAVE_TIMEOUT", "SAVE_UNAVAILABLE", "SEND_EMPTY",
+  "SEND_FOREGROUND_CHANGED", "SEND_FOREGROUND_UNKNOWN", "SEND_INPUT_CHANGED", "SEND_INVALID", "SEND_INVALID_KEY", "SEND_INVALID_TEXT",
+  "SEND_MULTILINE_UNMARKED", "SEND_OUTPUT_CHANGED", "SEND_PASTE_IN_PROGRESS", "SEND_TIMEOUT", "SEND_TOO_LONG", "SESSION_AUTOMATION_OFF",
+  "SESSION_BUSY", "SESSION_ENGINE_UPDATE_REQUIRED", "SESSION_GONE", "SESSION_INPUT_BUSY", "SESSION_INPUT_LIMIT", "SESSION_LEASED",
+  "SESSION_NOT_FOUND", "SESSION_NOT_PICKED", "SKIPPED_BY_PERSON", "START_APPROVAL_EXPIRED", "START_FAILED", "START_REJECTED",
+  "START_TIMEOUT", "START_WAITING", "STEP_CONFLICT", "STEP_ERROR", "STEP_FAILED", "SUBMIT_UNCONFIRMED", "TAGS_NO_LEASE",
+  "TASK_PATTERN_INVALID", "TASK_RESULT_UNSUPPORTED", "TEMPLATE_MISSING", "TEMPLATE_SYNTAX", "TEXT_TOO_LONG", "TIER_INSUFFICIENT",
+  "UNKNOWN_NODE_TYPE", "WAIT_TIMEOUT",
+];
+
+function stepSentences(language: string): Record<string, string> {
+  const catalogue = JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as {
+    workflows: { runView: { codes: Record<string, string>; cleanup: { codes: Record<string, string> } } };
+  };
+  return { ...catalogue.workflows.runView.codes, ...catalogue.workflows.runView.cleanup.codes };
+}
+
+describe("[TC-PDWEB-381] the codes a step or a run ends with are said in words", () => {
+  for (const language of ["en", "ko"]) {
+    it(`each has a sentence in ${language}`, () => {
+      const sentences = stepSentences(language);
+      expect(STEP_CODES.filter((code) => typeof sentences[code] !== "string" || sentences[code]!.trim() === "")).toEqual([]);
+    });
+  }
+
+  it("every code this folder fails a step with is listed", () => {
+    const failed = new Set<string>();
+    for (const name of readdirSync(__dirname)) {
+      if (!name.endsWith(".ts") || name.includes(".spec.")) continue;
+      for (const match of readFileSync(join(__dirname, name), "utf8").matchAll(/\bfail\(\s*"([A-Z][A-Z0-9_]+)"/g)) failed.add(match[1]!);
+    }
+    expect(failed.size).toBeGreaterThan(20);
+    expect([...failed].filter((code) => !STEP_CODES.includes(code)).sort()).toEqual([]);
+  });
+});

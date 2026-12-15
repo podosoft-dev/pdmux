@@ -281,7 +281,7 @@ describe("[TC-PDWEB-337] a start that waits with no cause says so in the reader'
     // A wait that names its cause keeps its own sentence; another code keeps its own words.
     expect(said(panel("en", { output: { folderTrustWhy: "home", folderTrustFolder: "/home/u" } }))).toContain(copies.en.runView.trustWait.home);
     expect(said(panel("en", { output: { folderTrustWhy: "home", folderTrustFolder: "/home/u" } }))).not.toContain(copies.en.runView.trustWait.leftAtStart);
-    expect(said(panel("en", { code: "START_TIMEOUT", message: "claude did not become ready in time" }))).toContain("claude did not become ready in time");
+    expect(said(panel("en", { code: "START_TIMEOUT", message: "claude did not become ready in time" }))).toContain("The AI program did not become ready in time");
     expect(startWaitingText({}, copies.en.runView, false, "START_TIMEOUT")).toBeNull();
   });
 });

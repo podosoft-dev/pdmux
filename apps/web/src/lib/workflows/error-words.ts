@@ -59,19 +59,30 @@ export function failureWords(
   const code = failure.code;
   if (code && Object.hasOwn(sentences, code)) return { text: sentences[code] ?? "", detail: null };
   const sentence = code !== null && Object.hasOwn(known, code) ? known[code] : undefined;
-  const text = code === "CANCELLED" ? cancelledWords(failure.message, known) ?? failure.message ?? noReason : (sentence ?? (failure.message || noReason));
+  const text = code !== null && Object.hasOwn(NAMED_IN_MESSAGE, code) ? namedWords(code, failure.message, known) ?? failure.message ?? noReason : (sentence ?? (failure.message || noReason));
   const quiet = sentence !== undefined && code !== null && ENDING_CODES.has(code);
   return { text, detail: quiet ? null : code || null };
 }
 
 /**
- * The kind is the code; only the person's name comes out of the message (`Cancelled by <name>`, written by
- * the engine), because no other place records who cancelled. With no name, the sentence that needs none.
+ * The codes whose sentence names something only the message records: who cancelled (`Cancelled by <name>`, written
+ * by the engine), and the value a condition could not read as a number (`… and "<value>" is not one`, written by
+ * `compareCondition` of `@pdmux/core`, after the step's name on a run).
  */
-function cancelledWords(message: string | null, known: Readonly<Record<string, string>>): string | null {
-  const name = isolatedName(/^Cancelled by ([\s\S]*)$/u.exec(message ?? "")?.[1] ?? "");
-  const sentence = name === null ? known.CANCELLED_UNNAMED : known.CANCELLED;
-  return sentence === undefined ? null : sentence.replace("{name}", name ?? "");
+const NAMED_IN_MESSAGE: Readonly<Record<string, { pattern: RegExp; placeholder: string }>> = {
+  CANCELLED: { pattern: /^Cancelled by ([\s\S]*)$/u, placeholder: "{name}" },
+  NOT_A_NUMBER: { pattern: /compare numbers, and "([\s\S]*)" is not one$/u, placeholder: "{value}" },
+};
+
+/**
+ * The kind is the code; only the name comes out of the message, because no other place records it. With no name,
+ * the sentence that needs none (`<CODE>_UNNAMED`).
+ */
+function namedWords(code: string, message: string | null, known: Readonly<Record<string, string>>): string | null {
+  const { pattern, placeholder } = NAMED_IN_MESSAGE[code] ?? { pattern: /$^/u, placeholder: "" };
+  const name = isolatedName(pattern.exec(message ?? "")?.[1] ?? "");
+  const sentence = name === null ? known[`${code}_UNNAMED`] : known[code];
+  return sentence === undefined ? null : sentence.replace(placeholder, name ?? "");
 }
 
 /** The sentence a step's row carries beside its name: the catalogue's for an engine code, else its message. */
