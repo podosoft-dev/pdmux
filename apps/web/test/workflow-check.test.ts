@@ -162,7 +162,7 @@ describe("session.check in the editor", () => {
     // The counts are filled in; the run screen says the stand-in and the dry run apart.
     const config = { rules: [{ id: "mine", kind: "git", test: "clean", scope: "run" }] };
     const said = (verdict: Record<string, unknown>, catalog = en) => checkLines(config, { verdicts: [verdict] }, catalog)[0]?.text;
-    expect(said({ id: "mine", passed: false, reason: "run-unpushed", count: 3 })).toBe("Files this run committed and did not push: 3.");
+    expect(said({ id: "mine", passed: false, reason: "run-unpushed", count: 3 })).toBe("Files this run changed and did not push: 3. They are committed or put aside (git stash).");
     expect(said({ id: "mine", passed: false, reason: "run-uncommitted", count: 2 }, ko)).toBe(ko.check.sentences["run-uncommitted"].replace("{count}", "2"));
     expect(said({ id: "mine", passed: false, reason: "clean", count: 0, wholeFolder: true })).toBe(en.check.sentences["clean-whole-folder"]);
     expect(said({ id: "mine", passed: false, reason: "dirty", count: 4, wholeFolder: true })).toContain("4");
