@@ -833,7 +833,7 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     await expect(gateway.workflowsList()).rejects.toMatchObject({ code: "WORKFLOWS_UNAVAILABLE" });
   });
 
-  it("[TC-PDAUTO-085] gives a session step's transcript path only at the operate tier and above, and its conversation id at every tier", async () => {
+  it("[TC-PDAUTO-085] gives a session step's transcript path and conversation id at the operate tier and above, and no output to a read key", async () => {
     const transcriptPath = "/home/dev/.claude/projects/-work/3f1c.jsonl";
     const steps = [
       { id: "s-start", nodeId: "start", nodeType: "agent.start", status: "succeeded", started: true, output: { sessionKey: "$1", conversationId: "3f1c", transcriptPath } },
@@ -848,9 +848,9 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
       if (tier !== "read") answers.push(await gateway.workflowStepRetry("run-1", "s-start", 4));
       for (const answer of answers) {
         const [start, deploy] = outputs(answer);
-        expect(start?.conversationId).toBe("3f1c");
-        if (tier === "read") expect(start).not.toHaveProperty("transcriptPath");
-        else expect(start?.transcriptPath).toBe(transcriptPath);
+        // A read key gets a run's status, not a step's output (runForReadKey): not even the conversation id.
+        if (tier === "read") expect(start).toBeNull();
+        else expect(start).toMatchObject({ conversationId: "3f1c", transcriptPath });
         expect(deploy).toBeNull();
       }
     }
