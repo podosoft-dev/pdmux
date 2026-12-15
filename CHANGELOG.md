@@ -21,6 +21,20 @@
   agents now send a repository's address without any credential.
 - New: the workflow list counts runs over 1, 7 or 30 days and shows their median duration; a run's detail sums what its judge steps cost.
 - New: a workflow step that waits on an AI CLI's turn says, in one quiet line on the run page, when its host's hooks were partial or absent: which events, what it falls back on and about how long, with the command to run on the host. The step itself runs as before.
+- Changed: the workflow list counts runs in one column, the runs that ended in the chosen 1, 7 or
+  30 days; the last day's column is gone, and a count that is zero is not shown.
+- A failed step says why in a sentence in the page's language, whatever the way it failed; a
+  condition that compares numbers names the value that is not one.
+- A member who may not answer an approval sees who may, on the run page, instead of answer buttons
+  the server refuses.
+- Continuing a run whose issue another run works on says so in the continue dialog, with a link to
+  that run, instead of a toast that covered the button on a tablet; every refusal of a continue,
+  a retry, a start or an approval's answer is said in a sentence.
+- A run page's step detail draws an approval's facts as its card does, waiting or answered, instead
+  of raw JSON, and fact labels wrap whole instead of being cut.
+- Korean text breaks between words on every page, also inside an English page, and a long address
+  still fits its box.
+- On a phone, a repository address in home's claims section wraps instead of being cut.
 - Changed: a person who answers the coding CLI's own question in a pdmux terminal no longer stops
   the run that holds the session. The run goes on and its page notes the answer; other typing
   still makes the run let go (#69). A person signed in can also answer it through
