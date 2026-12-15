@@ -283,7 +283,10 @@ function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneSta
  * starts in auto mode and an AI answers what it asks; the issue's comment is the review.
  *
  * - DONE closes the issue only after the session's repository is checked (`check`, WORKFLOWS.md
- *   §3.9, `scope: "run"`): the run left no change uncommitted and made at least one commit. The
+ *   §3.9, `scope: "run"`): the run left no change uncommitted and made at least one commit of its
+ *   own (`own`: what the reflogs of HEAD record as `git commit`s since the run's note, absent when
+ *   the run put work aside in a stash or a file could not be decided, or from an older agent). A
+ *   pull, a checkout or a reset to somebody else's commits is not the run's work. The
  *   CLI names its commits on the DONE line, and the closing comment quotes that line, which the
  *   pattern allows to hold only commit hashes. Nothing is pushed, and the comment says so; a CLI
  *   that pushed by itself gets a comment that says that instead.
@@ -304,6 +307,8 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
   const done = { connection, issue: key, ...moved(progress.done, progress.started), status: tracker.doneStatus };
   const held = (id: string, comment: string): WorkflowNode => node(id, "issue.update", { connection, issue: key, ...moved(progress.blocked, progress.started), comment });
   const reason = "{{ nodes.check.output.verdicts.0.reason }}";
+  // The run's own commits: absent (an older agent, work put aside, a file undecided) fails the condition, which goes to a person.
+  const own = "{{ nodes.check.output.verdicts.0.own }}";
   // Each comment after the CLI's answer quotes its words when it wrote some.
   const saidDone = saidOrNot("saidDone", "work", "finishSaid", "finish");
   const saidPushed = saidOrNot("saidPushed", "work", "finishPushedSaid", "finishPushed");
@@ -330,6 +335,9 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     node("kept", "condition", { left: reason, op: "matches", right: "^run-(unpushed|no-upstream)$" }),
     // Passed: committed and pushed, by the CLI itself; a run that changed nothing passes too, with no file.
     node("pushed", "condition", { left: "{{ nodes.check.output.verdicts.0.count }}", op: "gt", right: "0" }),
+    // Either way, only work the run committed itself closes the issue.
+    node("keptOwn", "condition", { left: own, op: "gt", right: "0" }),
+    node("pushedOwn", "condition", { left: own, op: "gt", right: "0" }),
     named("namedDone"),
     node("finishUnnamed", "issue.update", { ...done, comment: words.doneAloneUnnamed }),
     saidDone.node,
@@ -372,13 +380,13 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ["check", "kept", "fail"],
     ["check", "saidUnchecked", "no-record"],
     ["check", "saidUnchecked", "failure"],
-    ["kept", "namedDone", "true"],
+    ["kept", "keptOwn", "true"],
     ["namedDone", "saidDone", "true"],
     ["namedDone", "finishUnnamed", "false"],
     ["namedDone", "finishUnnamed", "failure"],
     ["kept", "saidUnchecked", "false"],
     ["kept", "saidUnchecked", "failure"],
-    ["pushed", "namedPushed", "true"],
+    ["pushed", "pushedOwn", "true"],
     ["namedPushed", "saidPushed", "true"],
     ["namedPushed", "finishPushedUnnamed", "false"],
     ["namedPushed", "finishPushedUnnamed", "failure"],
@@ -401,6 +409,13 @@ function issueQueueAlone(copy: Copy, locale: string, tracker: { name: string; do
     ["heldUnchecked", "person", "success"],
     ["heldUncheckedSaid", "person", "success"],
     ["cleanup", "note", "success"],
+    // Last, so the edges before keep their ids.
+    ["keptOwn", "namedDone", "true"],
+    ["keptOwn", "saidUnchecked", "false"],
+    ["keptOwn", "saidUnchecked", "failure"],
+    ["pushedOwn", "namedPushed", "true"],
+    ["pushedOwn", "saidUnchecked", "false"],
+    ["pushedOwn", "saidUnchecked", "failure"],
   ];
   const edges = links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when }));
   return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });

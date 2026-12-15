@@ -62,7 +62,7 @@ describe('session check frames', () => {
 		// The shapes are frozen: a field that could carry a command, a path or output is a
 		// contract change, not a side effect.
 		expect(Object.keys(sessionCheckResultSchema.shape).sort()).toEqual(['code', 'commandId', 'message', 'verdicts']);
-		expect(Object.keys(sessionCheckVerdictSchema.shape).sort()).toEqual(['count', 'id', 'passed', 'reason']);
+		expect(Object.keys(sessionCheckVerdictSchema.shape).sort()).toEqual(['count', 'id', 'own', 'passed', 'reason']);
 		// A reason is a code: no spaces, slashes, quotes or capitals fit.
 		for (const reason of ['git push origin main', '/home/user/work', 'Exit code 3', 'called"x']) {
 			expect(sessionCheckVerdictSchema.safeParse({ id: 'r', passed: false, reason }).success).toBe(false);

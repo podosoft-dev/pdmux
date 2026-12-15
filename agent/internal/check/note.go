@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -365,7 +366,30 @@ func (g *Git) heldElsewhere(ctx context.Context, top string) ([]string, error) {
 		return nil, errTooMany
 	}
 	held := strings.Fields(output)
-	output, _, err = g.call(ctx, gitLocalLimit, []string{"rev-parse", "--git-common-dir", "--git-dir"}, nil)
+	names, err := g.otherHeads(ctx, top)
+	if err != nil {
+		return nil, err
+	}
+	if len(held)+len(names) > noteTipsMax {
+		return nil, errTooMany
+	}
+	if len(names) == 0 {
+		return held, nil
+	}
+	output, _, err = g.call(ctx, gitLocalLimit, append([]string{"rev-list", "--no-walk", "--ignore-missing"}, names...), nil)
+	if err != nil {
+		return nil, err
+	}
+	if len(output) >= sys.DefaultMaxOutput {
+		return nil, errTooMany
+	}
+	return append(held, strings.Fields(output)...), nil
+}
+
+// otherHeads are git's names for the HEADs of the repository's other worktrees
+// (main-worktree/HEAD, worktrees/<name>/HEAD). top is this worktree's top.
+func (g *Git) otherHeads(ctx context.Context, top string) ([]string, error) {
+	output, _, err := g.call(ctx, gitLocalLimit, []string{"rev-parse", "--git-common-dir", "--git-dir"}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -393,20 +417,10 @@ func (g *Git) heldElsewhere(ctx context.Context, top string) ([]string, error) {
 			names = append(names, "worktrees/"+entry.Name()+"/HEAD")
 		}
 	}
-	if len(held)+len(names) > noteTipsMax {
+	if len(names) > noteTipsMax {
 		return nil, errTooMany
 	}
-	if len(names) == 0 {
-		return held, nil
-	}
-	output, _, err = g.call(ctx, gitLocalLimit, append([]string{"rev-list", "--no-walk", "--ignore-missing"}, names...), nil)
-	if err != nil {
-		return nil, err
-	}
-	if len(output) >= sys.DefaultMaxOutput {
-		return nil, errTooMany
-	}
-	return append(held, strings.Fields(output)...), nil
+	return names, nil
 }
 
 // configuredUpstream is the full name of the checked-out branch's upstream,
@@ -723,17 +737,107 @@ func runChanges(ctx context.Context, rule protocol.SessionCheckRule, run RunNote
 			unpushed = aside
 		}
 	}
+	// The run's own commits ride on the verdicts that can close an issue, and
+	// only when nothing of the run is undecided: a commit beside a file that
+	// could not be decided says nothing about what is left uncommitted.
+	withOwn := func(verdict protocol.SessionCheckVerdict) protocol.SessionCheckVerdict {
+		if undecided > 0 || expired(ctx) {
+			return verdict
+		}
+		if own, ok := g.ownCommits(ctx, note); ok {
+			verdict.Own = counted(own)
+		}
+		return verdict
+	}
 	switch {
 	case uncommitted > 0:
 		return Verdict(rule.ID, false, ReasonRunUncommitted, counted(uncommitted))
 	case unpushed > 0:
-		return Verdict(rule.ID, false, ReasonRunUnpushed, counted(unpushed))
+		return withOwn(Verdict(rule.ID, false, ReasonRunUnpushed, counted(unpushed)))
 	case noUpstream > 0:
-		return Verdict(rule.ID, false, ReasonRunNoUpstream, counted(noUpstream))
+		return withOwn(Verdict(rule.ID, false, ReasonRunNoUpstream, counted(noUpstream)))
 	case undecided > 0:
 		return Verdict(rule.ID, false, ReasonRunStartPartial, counted(undecided))
 	}
-	return Verdict(rule.ID, true, ReasonRunClean, counted(len(changed)))
+	return withOwn(Verdict(rule.ID, true, ReasonRunClean, counted(len(changed))))
+}
+
+// ownSubjects begin the reflog entries of a commit made by `git commit`: the
+// run's own. A pull, a checkout, a reset, a rebase, a cherry-pick or a merge
+// git concluded by itself records other words.
+var ownSubjects = []string{"commit: ", "commit (initial): ", "commit (amend): ", "commit (merge): "}
+
+// ownEntryWidth is how much of an entry's subject is read: the longest of
+// ownSubjects, and a little more. git cuts the rest, so a line stays short.
+const ownEntryWidth = 24
+
+// ownCommits counts the commits the run made itself: the `git commit` entries
+// the reflogs of this worktree's HEAD and of the other worktrees' HEADs record
+// after the note's second. ok=false is a count the host cannot vouch for: a
+// stash entry the note did not hold (the run put work aside), a note that did
+// not keep every held commit, no reflog of HEAD (core.logAllRefUpdates off), or
+// more entries than one call reads.
+//
+// ⚠ ONE READ-ONLY CALL, as heldElsewhere reads the stash: `log --walk-reflogs`
+// over HEAD, the other worktrees' HEADs and refs/stash, each subject cut by
+// git. Nothing of an entry is kept but its time, its commit and whether it is
+// a commit's.
+func (g *Git) ownCommits(ctx context.Context, note *Note) (int, bool) {
+	if !note.TipsAll {
+		return 0, false
+	}
+	names, err := g.otherHeads(ctx, note.Top)
+	if err != nil {
+		return 0, false
+	}
+	args := []string{"log", "--walk-reflogs", "--date=unix", "--format=%gd%x00%H%x00%<(" + strconv.Itoa(ownEntryWidth) + ",trunc)%gs", "--ignore-missing", "HEAD", "refs/stash"}
+	output, _, err := g.call(ctx, gitLocalLimit, append(append(args, names...), "--"), nil)
+	if err != nil || len(output) >= sys.DefaultMaxOutput {
+		return 0, false
+	}
+	noted := make(map[string]bool, len(note.Tips))
+	for _, tip := range note.Tips {
+		noted[tip] = true
+	}
+	own, logged := 0, false
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.SplitN(line, "\x00", 3)
+		at := strings.LastIndex(fields[0], "@{")
+		if len(fields) != 3 || at < 0 || !strings.HasSuffix(fields[0], "}") {
+			continue
+		}
+		ref := fields[0][:at]
+		when, err := strconv.ParseInt(fields[0][at+2:len(fields[0])-1], 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		if ref == "stash" || ref == "refs/stash" {
+			if !noted[fields[1]] {
+				return 0, false
+			}
+			continue
+		}
+		logged = logged || ref == "HEAD"
+		// After the note's second: an entry of that same second may be from
+		// before it, and a commit missed sends the issue to a person.
+		if when*1000 > note.At && ownEntry(fields[2]) {
+			own++
+		}
+	}
+	if !logged {
+		return 0, false
+	}
+	return own, true
+}
+
+// ownEntry is whether a reflog subject is a `git commit`'s.
+func ownEntry(subject string) bool {
+	for _, prefix := range ownSubjects {
+		if strings.HasPrefix(subject, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // asideFiles counts the files of the commits made since the note that no remote

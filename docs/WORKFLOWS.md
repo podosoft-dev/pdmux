@@ -551,8 +551,14 @@ as of an approval), then ends the step. The review is the pull
 request or the issue's comment. A queue then sends one `agent.task` in place of the prompt, the
 wait and the question *is the work done?*. The CLI commits on the current branch, never pushes, and
 answers `DONE` with the hashes of its commits. `DONE` closes the issue only after a `session.check`
-(§3.9, a `clean` rule with `scope: "run"`) finds that the run committed and left nothing uncommitted;
-the comment quotes the hashes and says nothing was pushed (or that the CLI pushed them itself).
+(§3.9, a `clean` rule with `scope: "run"`) finds that the run committed and left nothing uncommitted,
+and the verdict's `own` says it made at least one of those commits itself (`git commit`, as the
+reflogs of `HEAD` record it since the note); the comment quotes the hashes and says nothing was
+pushed (or that the CLI pushed them itself). So work only put aside in a stash, a commit beside a
+stash entry or a file the check could not decide, a pull, a checkout or a reset to somebody else's
+commits, and the answer of an agent that predates `own`, all keep the issue open for a person, whose
+comment says pdmux could not confirm that the CLI committed work of its own and left nothing
+uncommitted or put aside.
 Everything else ends **handed over** (§5.4) with one comment in the queue's own words that says
 where it stopped and what a person can do: blocked, a question the AI gave to a person that nobody
 answered in 30 minutes (the task's `waiting` branch), no answer, an interrupted turn, a person who typed, an hour without an end, a
@@ -1268,6 +1274,18 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     and not committed), `run-unpushed` (committed, not on the upstream), `run-no-upstream` (committed,
     and the branch has no upstream to push to), `run-start-partial` (the note did not cover some
     changed files: too many or too large), or `run-clean` (passed; count: files committed and pushed).
+  - **The run's own commits (`own`).** With `run-clean`, `run-unpushed` and `run-no-upstream` the
+    verdict also counts the commits the run made itself: the entries `commit`, `commit (amend)`,
+    `commit (initial)` and `commit (merge)` that the reflogs of this worktree's `HEAD` and of the
+    other worktrees' `HEAD`s record after the note's second. An amend or a rebase of its own commit
+    keeps it counted; a pull, a checkout, a reset, a cherry-pick or a merge that git concluded by
+    itself is not a commit of its own (a merge the run committed after editing it is). The agent
+    leaves `own` out when it cannot vouch for it: a changed file it could not decide, a stash entry
+    the note did not hold (work put aside), a note that did not keep every held commit, no reflog of
+    `HEAD` (`core.logAllRefUpdates` off), or more entries than one call reads. It reads them with one
+    `git log --walk-reflogs`, each subject cut to 24 characters, and keeps nothing of an entry but
+    its time, its commit and whether it is a commit's. An older agent never sends it, and an older
+    server drops it.
   - **Cannot tell.** `run-start-unknown` when there is no note to compare with: a dry run (which takes
     none), a run longer than the note's 24 hours, a different state folder, no start or prompt that
     reached the host (each was refused or expired), or an agent older than the one that takes

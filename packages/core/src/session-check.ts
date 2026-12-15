@@ -374,6 +374,12 @@ export interface CheckVerdict {
 	reason: string;
 	count?: number;
 	/**
+	 * A `run` rule's commits the run made itself, as the host's reflogs of HEAD record them.
+	 * Absent when the host cannot vouch for it (a file it could not decide, work put aside in a
+	 * stash, no reflog) or its agent predates the field: what closes an issue reads it.
+	 */
+	own?: number;
+	/**
 	 * A `run` rule an older agent answered for the whole folder (`clean` or `dirty`): it does
 	 * not know the scope. Its `dirty` fails; its `clean` is not a pass, since it cannot say
 	 * whether the run's commits are pushed (`runVerdict`).

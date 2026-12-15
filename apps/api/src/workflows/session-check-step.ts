@@ -45,7 +45,8 @@ export type CheckOutcome =
  * What a check's answer means for its step. `ok` picks a branch from the verdicts; anything
  * else checked nothing and fails the step.
  *
- * ⚠ ONLY VERDICTS ARE KEPT: rule id, passed, a reason from the contract's list and a count. A
+ * ⚠ ONLY VERDICTS ARE KEPT: rule id, passed, a reason from the contract's list, a count and the
+ * run's own commits (`own`, a count; absent from an agent that predates it). A
  * reason this server does not know is kept as `unknown` rather than as whatever text came,
  * so the step's output holds nothing the agent could have filled with the session's words.
  *
@@ -72,6 +73,7 @@ export function checkOutcome(rules: readonly { id: string; kind?: unknown; test?
           passed: verdict.passed,
           reason: CHECK_REASONS.includes(verdict.reason) ? verdict.reason : "unknown",
           ...(verdict.count !== undefined ? { count: verdict.count } : {}),
+          ...(verdict.own !== undefined ? { own: verdict.own } : {}),
         },
         options.dryRun === true,
       ),

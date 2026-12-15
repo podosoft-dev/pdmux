@@ -115,10 +115,10 @@ describe("[TC-PDFLOW-681] the queue without a person closes only checked, commit
         expect(["pick", "launch"].map((from) => next(definition, from, "failure"))).toEqual(["heldStopped", "heldStopped"]);
         // DONE closes only when the session's repository says the run committed and left nothing uncommitted.
         expect(byId(definition, "check")?.config).toEqual({ since: "work", rules: [{ id: "work", kind: "git", test: "clean", scope: "run" }] });
-        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true")]).toEqual(["kept", "namedDone", "pushed", "namedPushed"]);
+        expect([next(definition, "check", "fail"), next(definition, "kept", "true"), next(definition, "keptOwn", "true"), next(definition, "check", "pass"), next(definition, "pushed", "true"), next(definition, "pushedOwn", "true")]).toEqual(["kept", "keptOwn", "namedDone", "pushed", "pushedOwn", "namedPushed"]);
         // The comment names the commits only where the CLI's line held some; else it says it named none.
         expect(["namedDone", "namedPushed"].map((from) => [next(definition, from, "true"), next(definition, from, "false"), next(definition, from, "failure")])).toEqual([["saidDone", "finishUnnamed", "finishUnnamed"], ["saidPushed", "finishPushedUnnamed", "finishPushedUnnamed"]]);
-        const unchecked: Array<[string, string]> = [["check", "no-record"], ["check", "failure"], ["kept", "false"], ["kept", "failure"], ["pushed", "false"], ["pushed", "failure"]];
+        const unchecked: Array<[string, string]> = [["check", "no-record"], ["check", "failure"], ["kept", "false"], ["kept", "failure"], ["pushed", "false"], ["pushed", "failure"], ["keptOwn", "false"], ["keptOwn", "failure"], ["pushedOwn", "false"], ["pushedOwn", "failure"]];
         expect(unchecked.map(([from, when]) => next(definition, from, when))).toEqual(unchecked.map(() => "saidUnchecked"));
         const closing = definition.nodes.filter((node) => node.type === "issue.update" && node.config.status !== undefined).map((node) => node.id);
         expect(closing).toEqual(["finishUnnamed", "finish", "finishSaid", "finishPushedUnnamed", "finishPushed", "finishPushedSaid"]);
@@ -151,3 +151,23 @@ describe("[TC-PDFLOW-681] the queue without a person closes only checked, commit
   });
 });
 
+describe("[TC-PDFLOW-713] the queue without a person closes only on commits the run made itself", () => {
+  it("routes through the run's own commits, and the comment that keeps the issue open is true of work put aside", () => {
+    for (const id of ["githubIssues", "jiraIssues"] as const) {
+      for (const [locale, catalog] of [["en", english], ["ko", korean]] as const) {
+        const definition = workflowTemplate(id, catalog.workflows.templates, locale, alone(id));
+        // Committed and not pushed, or pushed: either way the run's own commits, which an older agent does not report.
+        for (const own of ["keptOwn", "pushedOwn"]) expect([own, byId(definition, own)?.config]).toEqual([own, { left: "{{ nodes.check.output.verdicts.0.own }}", op: "gt", right: "0" }]);
+        expect(definition.edges.filter((edge) => edge.to === "namedDone" || edge.to === "namedPushed").map((edge) => [edge.from, edge.when])).toEqual([["keptOwn", "true"], ["pushedOwn", "true"]]);
+        // The comment that keeps the issue open is the catalogue's, in each language.
+        expect([byId(definition, "heldUnchecked")?.config.comment, byId(definition, "heldUncheckedSaid")?.config.comment]).toEqual([catalog.workflows.templates.issueQueue.heldUnchecked, catalog.workflows.templates.issueQueue.heldUncheckedSaid]);
+      }
+    }
+    // It names what pdmux could not confirm, not a finding that a stash or a pull would make false.
+    const words = english.workflows.templates.issueQueue;
+    for (const text of [words.heldUnchecked, words.heldUncheckedSaid]) {
+      expect(text).toContain("could not confirm that it committed work of its own and left nothing uncommitted or put aside");
+      expect(text).not.toContain("found no new commit");
+    }
+  });
+});

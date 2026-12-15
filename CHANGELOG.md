@@ -4,6 +4,10 @@
 
 ## 0.23.0
 
+- Fixed: the issue queue without a person no longer closes an issue on work the coding CLI only put
+  aside in a stash, on a commit beside a file the check could not decide, or on commits it only
+  pulled or checked out. It closes only on commits the run made itself, which the session check now
+  reports as `own`; everything else, and the answer of an older agent, is left to a person.
 - Fixed: a question handed to a person after the AI's answer was refused twice on the same dialog now
   tells that person once, and their minutes run once from then, so the step ends when they are up.
 - Changed: over the REST API a personal API key without `workflow:approve` is now held to what MCP

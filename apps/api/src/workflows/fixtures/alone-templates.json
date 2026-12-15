@@ -576,6 +576,32 @@
         }
       },
       {
+        "id": "keptOwn",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.own }}",
+          "op": "gt",
+          "right": "0"
+        },
+        "position": {
+          "x": 864,
+          "y": 1280
+        }
+      },
+      {
+        "id": "pushedOwn",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.own }}",
+          "op": "gt",
+          "right": "0"
+        },
+        "position": {
+          "x": 0,
+          "y": 1280
+        }
+      },
+      {
         "id": "namedDone",
         "type": "condition",
         "config": {
@@ -584,7 +610,7 @@
         },
         "position": {
           "x": 864,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -598,7 +624,7 @@
         },
         "position": {
           "x": 576,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -610,7 +636,7 @@
         },
         "position": {
           "x": 1152,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -624,7 +650,7 @@
         },
         "position": {
           "x": 1152,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -638,7 +664,7 @@
         },
         "position": {
           "x": 1440,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -650,7 +676,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -664,7 +690,7 @@
         },
         "position": {
           "x": 864,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -676,7 +702,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -690,7 +716,7 @@
         },
         "position": {
           "x": 1728,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -704,7 +730,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -780,7 +806,7 @@
         },
         "position": {
           "x": 576,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -789,11 +815,11 @@
         "config": {
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
-          "comment": "The coding CLI said this issue is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again."
+          "comment": "The coding CLI said this issue is done, but pdmux could not confirm that it committed work of its own and left nothing uncommitted or put aside, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again."
         },
         "position": {
           "x": 1440,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -802,11 +828,11 @@
         "config": {
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
-          "comment": "pdmux left this issue open: the coding CLI it started said the work is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository. The CLI wrote, in its own words: “{{ nodes.work.output.words }}” A person looks at the folder it worked in, commits what belongs to this issue and closes it; pdmux will not take this issue again."
+          "comment": "pdmux left this issue open: the coding CLI it started said the work is done, but pdmux could not confirm that it committed work of its own and left nothing uncommitted or put aside. The CLI wrote, in its own words: “{{ nodes.work.output.words }}” A person looks at the folder it worked in, commits what belongs to this issue and closes it; pdmux will not take this issue again."
         },
         "position": {
           "x": 1728,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -817,7 +843,7 @@
         },
         "position": {
           "x": 288,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -826,7 +852,7 @@
         "config": {},
         "position": {
           "x": 0,
-          "y": 1760
+          "y": 1920
         }
       },
       {
@@ -966,7 +992,7 @@
       {
         "id": "e19",
         "from": "kept",
-        "to": "namedDone",
+        "to": "keptOwn",
         "when": "true"
       },
       {
@@ -1002,7 +1028,7 @@
       {
         "id": "e25",
         "from": "pushed",
-        "to": "namedPushed",
+        "to": "pushedOwn",
         "when": "true"
       },
       {
@@ -1184,6 +1210,42 @@
         "from": "cleanup",
         "to": "note",
         "when": "success"
+      },
+      {
+        "id": "e56",
+        "from": "keptOwn",
+        "to": "namedDone",
+        "when": "true"
+      },
+      {
+        "id": "e57",
+        "from": "keptOwn",
+        "to": "saidUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e58",
+        "from": "keptOwn",
+        "to": "saidUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e59",
+        "from": "pushedOwn",
+        "to": "namedPushed",
+        "when": "true"
+      },
+      {
+        "id": "e60",
+        "from": "pushedOwn",
+        "to": "saidUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e61",
+        "from": "pushedOwn",
+        "to": "saidUnchecked",
+        "when": "failure"
       }
     ],
     "concurrency": {
@@ -1337,6 +1399,32 @@
         }
       },
       {
+        "id": "keptOwn",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.own }}",
+          "op": "gt",
+          "right": "0"
+        },
+        "position": {
+          "x": 864,
+          "y": 1280
+        }
+      },
+      {
+        "id": "pushedOwn",
+        "type": "condition",
+        "config": {
+          "left": "{{ nodes.check.output.verdicts.0.own }}",
+          "op": "gt",
+          "right": "0"
+        },
+        "position": {
+          "x": 0,
+          "y": 1280
+        }
+      },
+      {
         "id": "namedDone",
         "type": "condition",
         "config": {
@@ -1345,7 +1433,7 @@
         },
         "position": {
           "x": 864,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -1359,7 +1447,7 @@
         },
         "position": {
           "x": 576,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1371,7 +1459,7 @@
         },
         "position": {
           "x": 1152,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1385,7 +1473,7 @@
         },
         "position": {
           "x": 1152,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -1399,7 +1487,7 @@
         },
         "position": {
           "x": 1440,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -1411,7 +1499,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -1425,7 +1513,7 @@
         },
         "position": {
           "x": 864,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1437,7 +1525,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1451,7 +1539,7 @@
         },
         "position": {
           "x": 1728,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -1465,7 +1553,7 @@
         },
         "position": {
           "x": 0,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -1541,7 +1629,7 @@
         },
         "position": {
           "x": 576,
-          "y": 1280
+          "y": 1440
         }
       },
       {
@@ -1550,11 +1638,11 @@
         "config": {
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
-          "comment": "The coding CLI said this issue is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again."
+          "comment": "The coding CLI said this issue is done, but pdmux could not confirm that it committed work of its own and left nothing uncommitted or put aside, so the issue stays open. Look at the session's folder, commit what belongs to this issue and close it yourself. pdmux will not take this issue again."
         },
         "position": {
           "x": 1440,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1563,11 +1651,11 @@
         "config": {
           "connection": "tracker",
           "issue": "{{ nodes.find.output.key }}",
-          "comment": "pdmux left this issue open: the coding CLI it started said the work is done, but pdmux found no new commit, changes that were not committed, or a folder that is not a git repository. The CLI wrote, in its own words: “{{ nodes.work.output.words }}” A person looks at the folder it worked in, commits what belongs to this issue and closes it; pdmux will not take this issue again."
+          "comment": "pdmux left this issue open: the coding CLI it started said the work is done, but pdmux could not confirm that it committed work of its own and left nothing uncommitted or put aside. The CLI wrote, in its own words: “{{ nodes.work.output.words }}” A person looks at the folder it worked in, commits what belongs to this issue and closes it; pdmux will not take this issue again."
         },
         "position": {
           "x": 1728,
-          "y": 1440
+          "y": 1600
         }
       },
       {
@@ -1578,7 +1666,7 @@
         },
         "position": {
           "x": 288,
-          "y": 1600
+          "y": 1760
         }
       },
       {
@@ -1587,7 +1675,7 @@
         "config": {},
         "position": {
           "x": 0,
-          "y": 1760
+          "y": 1920
         }
       },
       {
@@ -1727,7 +1815,7 @@
       {
         "id": "e19",
         "from": "kept",
-        "to": "namedDone",
+        "to": "keptOwn",
         "when": "true"
       },
       {
@@ -1763,7 +1851,7 @@
       {
         "id": "e25",
         "from": "pushed",
-        "to": "namedPushed",
+        "to": "pushedOwn",
         "when": "true"
       },
       {
@@ -1945,6 +2033,42 @@
         "from": "cleanup",
         "to": "note",
         "when": "success"
+      },
+      {
+        "id": "e56",
+        "from": "keptOwn",
+        "to": "namedDone",
+        "when": "true"
+      },
+      {
+        "id": "e57",
+        "from": "keptOwn",
+        "to": "saidUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e58",
+        "from": "keptOwn",
+        "to": "saidUnchecked",
+        "when": "failure"
+      },
+      {
+        "id": "e59",
+        "from": "pushedOwn",
+        "to": "namedPushed",
+        "when": "true"
+      },
+      {
+        "id": "e60",
+        "from": "pushedOwn",
+        "to": "saidUnchecked",
+        "when": "false"
+      },
+      {
+        "id": "e61",
+        "from": "pushedOwn",
+        "to": "saidUnchecked",
+        "when": "failure"
       }
     ],
     "concurrency": {

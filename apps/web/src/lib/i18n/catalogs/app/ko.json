@@ -1966,11 +1966,11 @@
         "heldBlocked": "pdmux가 이 이슈의 작업을 멈췄습니다. 코딩 CLI가 끝낼 수 없다고 답했습니다. pdmux에서 실행을 열어 그 답을 읽고, 작업을 마치거나 이슈를 고쳐 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "heldQuestion": "pdmux가 이 이슈의 작업을 멈췄습니다. 코딩 CLI가 사람이 답해야 하는 질문을 했습니다. pdmux에서 실행을 열어 질문을 보고 그 세션에서 답하거나, 직접 작업해 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "heldStopped": "코딩 CLI가 끝났다고 답하기 전에 pdmux가 이 이슈의 작업을 멈췄습니다. 한 시간이 지났거나, 세션을 쓸 수 없었거나, 누군가 세션에 입력했습니다. pdmux에서 실행을 열어 멈춘 단계부터 이어 가거나, 직접 작업해 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
-        "heldUnchecked": "코딩 CLI는 끝났다고 답했지만, pdmux가 새 커밋을 찾지 못했거나 커밋하지 않은 변경이 있거나 폴더가 git 저장소가 아니어서 이슈를 열어 둡니다. 세션의 폴더를 보고 이 이슈의 변경을 커밋한 뒤 직접 닫아 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
+        "heldUnchecked": "코딩 CLI는 끝났다고 답했지만, CLI가 자기 작업을 직접 커밋했는지, 커밋하지 않았거나 따로 치워 둔 변경이 없는지 pdmux가 확인하지 못해서 이슈를 열어 둡니다. 세션의 폴더를 보고 이 이슈의 변경을 커밋한 뒤 직접 닫아 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "doneAloneSaid": "pdmux가 이 이슈를 닫았습니다. pdmux가 시작한 코딩 CLI가 커밋 {{ nodes.work.output.detail }} 을 만들었고 푸시하지 않았습니다. 커밋은 작업한 기기에만 있으니 사람이 검토하고 푸시하세요. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}”",
         "donePushedSaid": "pdmux가 이 이슈를 닫았습니다. pdmux가 시작한 코딩 CLI가 커밋 {{ nodes.work.output.detail }} 을 만들고 직접 푸시했습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}”",
         "heldBlockedSaid": "pdmux가 이 이슈를 열어 둡니다. pdmux가 시작한 코딩 CLI가 작업을 끝냈다고 하지 않았습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}” 다음 일은 사람이 정합니다. pdmux는 이 이슈를 다시 가져가지 않습니다.",
-        "heldUncheckedSaid": "pdmux가 이 이슈를 열어 둡니다. 코딩 CLI는 끝냈다고 했지만, pdmux가 새 커밋을 찾지 못했거나 커밋하지 않은 변경이 있거나 폴더가 git 저장소가 아니었습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}” 사람이 작업한 폴더를 보고 이 이슈의 변경을 커밋한 뒤 닫아 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
+        "heldUncheckedSaid": "pdmux가 이 이슈를 열어 둡니다. 코딩 CLI는 끝냈다고 했지만, CLI가 자기 작업을 직접 커밋했는지, 커밋하지 않았거나 따로 치워 둔 변경이 없는지 pdmux가 확인하지 못했습니다. 코딩 CLI가 직접 쓴 말: “{{ nodes.work.output.words }}” 사람이 작업한 폴더를 보고 이 이슈의 변경을 커밋한 뒤 닫아 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "stoppedAlone": "pdmux가 이 이슈의 작업을 멈췄습니다. 실행이 실패했거나 취소되었습니다. pdmux에서 실행을 열어 멈춘 곳을 보거나, 직접 작업해 주세요. pdmux는 이 이슈를 다시 가져가지 않습니다.",
         "handedOver": "이 이슈를 사람에게 넘깁니다. 멈춘 곳은 이슈의 댓글에 있습니다."
       }

@@ -1999,6 +1999,13 @@ export const sessionCheckVerdictSchema = z.object({
 	reason: z.string().regex(/^[a-z][a-z0-9-]{0,47}$/),
 	/** `ran`: the calls counted; `didNot`: the calls found; `clean`: changed paths; `ahead`: commits. */
 	count: z.number().int().min(0).max(1_000_000).optional(),
+	/**
+	 * A `clean` rule with `scope: 'run'` only: the commits the run made itself, as the reflogs of
+	 * HEAD (this worktree's and the others') record them since the note. Absent when the host
+	 * cannot vouch for it: a changed file it could not decide, a stash entry the run left, no
+	 * reflog, or an agent that predates the field. Additive: a server that predates it drops it.
+	 */
+	own: z.number().int().min(0).max(1_000_000).optional(),
 });
 export type SessionCheckVerdict = z.infer<typeof sessionCheckVerdictSchema>;
 
