@@ -201,7 +201,8 @@
         "position": {
           "x": 0,
           "y": 1336
-        }
+        },
+        "onError": "continue"
       },
       {
         "id": "saidShipped",
@@ -270,9 +271,23 @@
           "message": "pdmux could not finish the push for {{ subject.key }}. The push step on the run page says why. Nobody allowed this push, so a host whose push hook asks pdmux refuses it. The work is committed on the branch pdmux/{{ nodes.find.output.number }}, for a person to push."
         },
         "position": {
+          "x": 880,
+          "y": 1656
+        }
+      },
+      {
+        "id": "unshippedNote",
+        "type": "issue.update",
+        "config": {
+          "connection": "tracker",
+          "issue": "{{ subject.key }}",
+          "comment": "pdmux could not confirm a pull request for this issue, so a person takes it from here. The work is on the branch pdmux/{{ nodes.find.output.number }}."
+        },
+        "position": {
           "x": 592,
           "y": 1496
-        }
+        },
+        "onError": "continue"
       },
       {
         "id": "cleanup",
@@ -394,7 +409,8 @@
         "id": "e17",
         "from": "ship",
         "to": "saidShipped",
-        "when": "pushed"
+        "when": "pushed",
+        "main": true
       },
       {
         "id": "e17c",
@@ -417,17 +433,31 @@
       {
         "id": "e17b",
         "from": "ship",
-        "to": "unshipped",
-        "when": "failure"
+        "to": "unshippedNote",
+        "when": "success"
       },
       {
         "id": "e18",
         "from": "cleanup",
         "to": "note",
         "when": "success"
+      },
+      {
+        "id": "e19",
+        "from": "unshippedNote",
+        "to": "unshipped",
+        "when": "success"
       }
     ],
-    "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person: 30 minutes for an answer in the session, and the run's owner is told. With no answer the run stops and the issue gets a comment. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over."
+    "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times, then pushes and comments with the pull request. No person is asked on the way: the pull request is the review. What the run holds (the session and the claim) ends with the run.\n\nThe coding CLI starts in auto mode, which means fewer questions, not a safety check, and an AI answers what it asks. A command auto mode blocked, trusting a new folder and a question the AI cannot judge still wait for a person: 30 minutes for an answer in the session, and the run's owner is told. With no answer the run stops and the issue gets a comment. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. Nobody allows the push, so a host whose push hook asks pdmux refuses it and the run is handed over.",
+    "defaults": {
+      "kinds": {
+        "repeat": {
+          "waiting": "stuck",
+          "interrupted": "stuck"
+        }
+      }
+    }
   },
   "githubIssues": {
     "schema": "pdmux.workflow/v1",

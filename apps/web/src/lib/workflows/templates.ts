@@ -274,7 +274,8 @@ function issueQueue(copy: Copy, locale: string, tracker: { name: string; doneSta
     ["hold", "release", "success"],
   ];
   const edges = links.map(([from, to, when], index) => ({ id: `e${index + 1}`, from, to, when }));
-  return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 } });
+  // However the turn ended, a person says whether the work is done.
+  return build(tracker.name, nodes, edges, { concurrency: { maxRuns: 1 }, defaults: { kinds: { "agent.wait": { interrupted: "review", intervened: "review" } } } });
 }
 
 /**
@@ -496,13 +497,16 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
             timeLimitMinutes: 60,
           }),
         ]),
-    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: pullRequestPattern(repo), ...labelsIn(locale, words.outcomePushed) }], ...answered }),
+    // Every way but a pull request's address, a failure too, goes on to the issue's comment and the hand-over.
+    node("ship", TASK_TYPE, { session: "pick", text: words.ship, result: "line", outcomes: [{ name: "pushed", pattern: pullRequestPattern(repo), ...labelsIn(locale, words.outcomePushed) }], ...answered }, { onError: "continue" }),
     ...(alone ? [node("saidShipped", "condition", { left: said("work"), op: "exists" })] : []),
     node("update", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneComment }),
     ...(alone ? [node("updateSaid", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.doneSaid })] : []),
     node("stuck", "handoff", { message: words.stuck }),
     node("spent", "handoff", { message: words.spent }),
     node("unshipped", "handoff", { message: alone ? words.unshippedAlone : words.unshipped }),
+    // Whatever kept the push from naming a pull request, the issue hears it before the person takes over.
+    node("unshippedNote", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.unshippedComment }, { onError: "continue" }),
     node("cleanup", CLEANUP_ENTRY_TYPE, { when: "both" }),
     node("note", "issue.update", { connection, issue: "{{ subject.key }}", comment: words.stoppedComment }),
   ];
@@ -530,15 +534,20 @@ function issueEndToEnd(copy: Copy, locale: string, questions: TemplateQuestions,
     ...(alone ? [] : [edge("e15", "ask", "ship", "push"), edge("e16", "ask", "stuck", "timeout")]),
     // Without a person the comment quotes the words the CLI wrote after its last pass's answer, when it wrote some.
     ...(alone
-      ? [edge("e17", "ship", "saidShipped", "pushed"), edge("e17c", "saidShipped", "updateSaid", "true"), edge("e17d", "saidShipped", "update", "false"), edge("e17e", "saidShipped", "update", "failure")]
-      : [edge("e17", "ship", "update", "pushed")]),
+      ? [{ ...edge("e17", "ship", "saidShipped", "pushed"), main: true as const }, edge("e17c", "saidShipped", "updateSaid", "true"), edge("e17d", "saidShipped", "update", "false"), edge("e17e", "saidShipped", "update", "failure")]
+      : [{ ...edge("e17", "ship", "update", "pushed"), main: true as const }]),
     // Whatever stopped the push (a person typed after the work's turn, the CLI could not
-    // push), the run is handed over from that step rather than ending failed. Not on
-    // `intervened`: a person answering the CLI's own question during the push is the push.
-    edge("e17b", "ship", "unshipped", "failure"),
+    // push, said BLOCKED or wrote no address), the issue is told and the run is handed over
+    // from that step: no branch of the push ends the run succeeded without a pull request.
+    // A person who answers the CLI's own question during the push does not intervene.
+    edge("e17b", "ship", "unshippedNote", "success"),
     edge("e18", "cleanup", "note", "success"),
+    edge("e19", "unshippedNote", "unshipped", "success"),
   ];
-  return build(words.name, nodes, edges, { description: alone ? words.aboutAlone : words.about });
+  // A pass whose task waited past the person's time or was interrupted checked nothing: the group ends with that
+  // branch and a person takes over, instead of the pass ending "done" and the push starting.
+  const defaults = { kinds: { [REPEAT_TYPE]: { waiting: "stuck", interrupted: "stuck" } } };
+  return build(words.name, nodes, edges, { description: alone ? words.aboutAlone : words.about, defaults });
 }
 
 /**
@@ -574,7 +583,8 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
         { id: "e5", from: "wait", to: "review", when: "idle" },
         { id: "e6", from: "review", to: "release", when: "done" },
       ];
-      return build(copy.issueToSession.name, nodes, edges);
+      // However the turn ended, a person looks before the session is let go.
+      return build(copy.issueToSession.name, nodes, edges, { defaults: { kinds: { "agent.wait": { waiting: "review", interrupted: "review", intervened: "review" } } } });
     }
     case "alertInvestigation": {
       const nodes = [
@@ -585,13 +595,15 @@ export function workflowTemplate(id: WorkflowTemplateId, copy: Copy, locale = "e
         node("wait", "agent.wait", {}, { timeoutMs: 3_600_000 }),
         node("tell", "notify", { title: copy.alertInvestigation.notifyTitle, level: "warning" }),
         node("release", "lease.release"),
+        node("person", "handoff", { message: copy.alertInvestigation.handedOver }),
       ];
       const edges = [
         ...chain(["alert", "pick", "launch", "ask", "wait"]),
         { id: "e5", from: "wait", to: "tell", when: "idle" },
         { id: "e6", from: "tell", to: "release", when: "success" },
       ];
-      return build(copy.alertInvestigation.name, nodes, edges);
+      // A turn that did not end idle did not finish the look: a person takes the session.
+      return build(copy.alertInvestigation.name, nodes, edges, { defaults: { kinds: { "agent.wait": { waiting: "person", interrupted: "person", intervened: "person" } } } });
     }
     case "scheduledCheck": {
       const nodes = [

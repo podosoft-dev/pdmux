@@ -4,6 +4,10 @@
 
 ## 0.23.0
 
+- Fixed: no gallery template ends a run as succeeded without its result. When the push of the issue
+  template names no pull request (the CLI wrote BLOCKED, no address, or stopped), the issue gets a
+  comment and a person takes over; a pass whose question waited out or was interrupted no longer goes
+  on to the push; a turn that ends in any other way than expected goes to the person's review or to a hand-over.
 - Fixed: the issue queue without a person no longer closes an issue on work the coding CLI only put
   aside in a stash, on a commit beside a file the check could not decide, or on commits it only
   pulled or checked out. It closes only on commits the run made itself, which the session check now

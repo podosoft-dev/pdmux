@@ -218,7 +218,8 @@
       "position": {
         "x": 0,
         "y": 1496
-      }
+      },
+      "onError": "continue"
     },
     {
       "id": "update",
@@ -263,8 +264,22 @@
       },
       "position": {
         "x": 592,
-        "y": 1656
+        "y": 1816
       }
+    },
+    {
+      "id": "unshippedNote",
+      "type": "issue.update",
+      "config": {
+        "connection": "github",
+        "issue": "{{ subject.key }}",
+        "comment": "pdmux could not confirm a pull request for this issue, so a person takes it from here. The work is on the branch pdmux/{{ nodes.find.output.number }}."
+      },
+      "position": {
+        "x": 592,
+        "y": 1656
+      },
+      "onError": "continue"
     },
     {
       "id": "cleanup",
@@ -398,20 +413,35 @@
       "id": "e17",
       "from": "ship",
       "to": "update",
-      "when": "pushed"
+      "when": "pushed",
+      "main": true
     },
     {
       "id": "e17b",
       "from": "ship",
-      "to": "unshipped",
-      "when": "failure"
+      "to": "unshippedNote",
+      "when": "success"
     },
     {
       "id": "e18",
       "from": "cleanup",
       "to": "note",
       "when": "success"
+    },
+    {
+      "id": "e19",
+      "from": "unshippedNote",
+      "to": "unshipped",
+      "when": "success"
     }
   ],
-  "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts with no mode flag, so it uses the host account's own default mode, which may ask before it edits. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through."
+  "description": "Takes the oldest open issue no run holds, saves it on the host, claims it and has a coding CLI work on it, checking the work up to three times. Asks before the push and comments with the pull request. What the run holds (the session, the claim and the permission to push) ends with the run.\n\nThe coding CLI starts with no mode flag, so it uses the host account's own default mode, which may ask before it edits. An answer typed in the pdmux terminal to the CLI’s question keeps the run going; anything else typed there stops it. To run with nobody at the keys, a fleet administrator turns on Allow bypass in this workflow's settings and sets the start to Plan first, bypass after approval, or to Ask before nothing. The answer Push grants the session push, which a hook on the host can check before it lets a push through.",
+  "defaults": {
+    "kinds": {
+      "repeat": {
+        "waiting": "stuck",
+        "interrupted": "stuck"
+      }
+    }
+  }
 }

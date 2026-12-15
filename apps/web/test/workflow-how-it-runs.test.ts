@@ -59,7 +59,8 @@ describe("[TC-PDFLOW-644] without a person, no step waits for one; asking a pers
     const words = english.workflows.templates.issueEndToEnd;
     const definition = workflowTemplate("issueEndToEnd", english.workflows.templates, "en", alone("issueEndToEnd"));
     expect(next(definition, "tries", "done")).toBe("ship");
-    expect(next(definition, "ship", "failure")).toBe("unshipped");
+    expect([byId(definition, "ship")?.onError, next(definition, "ship", "success")]).toEqual(["continue", "unshippedNote"]);
+    expect(next(definition, "unshippedNote", "success")).toBe("unshipped");
     expect(byId(definition, "unshipped")?.config.message).toBe(words.unshippedAlone);
     expect(definition.description).toBe(words.aboutAlone);
     expect(byId(definition, "ship")?.config.questions).toEqual({ by: "ai", personMinutes: 30 });
