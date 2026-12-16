@@ -66,6 +66,9 @@ type FileConfig struct {
 	// Hooks false keeps the agent from installing AI CLI hooks by itself, whatever
 	// the server says. Absent allows it.
 	Hooks *bool `json:"hooks,omitempty"`
+	// ServiceRepair false keeps the agent from changing its own systemd service. Absent
+	// allows it.
+	ServiceRepair *bool `json:"serviceRepair,omitempty"`
 	// SessionRoot is the native session engine root to use instead of the
 	// per-config default. Absolute only.
 	SessionRoot string `json:"sessionRoot,omitempty"`
@@ -130,6 +133,9 @@ type Resolved struct {
 	// HooksOff is the file's `"hooks": false`: the agent installs no AI CLI hooks by
 	// itself. Read when the agent starts, like the two above.
 	HooksOff bool
+	// ServiceRepairOff is the file's `"serviceRepair": false`: the agent leaves the
+	// service it runs under as it is.
+	ServiceRepairOff bool
 	// SessionRoot is the file's `sessionRoot`, empty when it named none or an
 	// unusable one (a warning says which).
 	SessionRoot string
@@ -267,6 +273,13 @@ func parseFile(text string) (FileConfig, error) {
 		config.Hooks = &off
 		config.warning = joinWarning(config.warning, `"hooks" must be true or false; the agent installs no AI CLI hooks by itself`)
 	}
+	if value, ok := record["serviceRepair"].(bool); ok {
+		config.ServiceRepair = &value
+	} else if _, present := record["serviceRepair"]; present {
+		off := false
+		config.ServiceRepair = &off
+		config.warning = joinWarning(config.warning, `"serviceRepair" must be true or false; the agent leaves its service as it is`)
+	}
 	return config, nil
 }
 
@@ -358,6 +371,8 @@ func Resolve(in Input) Resolved {
 		HooksOff:     file.Hooks != nil && !*file.Hooks,
 		SessionRoot:  file.SessionRoot,
 		Role:         file.Role,
+
+		ServiceRepairOff: file.ServiceRepair != nil && !*file.ServiceRepair,
 		Sources: Sources{
 			Server:   serverSource,
 			Token:    tokenSource,

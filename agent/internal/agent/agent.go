@@ -149,6 +149,8 @@ type Options struct {
 	// Update handles the `update` frame. nil declines every update with
 	// `NOT_SUPPORTED` — see update.go.
 	Update UpdateHandler
+	// Diagnostics are entries another part of the process has for the host page; nil is none.
+	Diagnostics func() []protocol.AgentDiagnostic
 	// OnSessionEnd sees how every connection ended (internal/net.End). Only the
 	// desktop's server link sets it, to notice the one refusal that removes it.
 	OnSessionEnd func(end net.End)
@@ -434,7 +436,7 @@ func New(options Options) *Agent {
 		TTLSec: config.UsageIntervalSec,
 		Log:    logger,
 	})
-	a.diagnostics = collect.NewDiagnosticsCollector(collect.DiagnosticsOptions{})
+	a.diagnostics = collect.NewDiagnosticsCollector(collect.DiagnosticsOptions{More: options.Diagnostics})
 	a.ledger = git.NewDetailLedger(git.DefaultPerRepoCap, store)
 
 	deps := collect.NewDeps(a.usage)

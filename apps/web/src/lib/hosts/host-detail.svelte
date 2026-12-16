@@ -69,6 +69,7 @@
   import AgentVersionCell from "#lib/dashboard/components/agent-version-cell.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import HostHooksCard from "#lib/dashboard/components/host-hooks-card.svelte";
+  import HostServiceCard from "#lib/dashboard/components/host-service-card.svelte";
   import HostAiProgramsCard from "#lib/dashboard/components/host-ai-programs-card.svelte";
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
   import { hostLinkSentence, hostStandingWords } from "./standing-words.js";
@@ -849,6 +850,9 @@
   {/if}
 
   <VmHostCard {host} canManage={canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
+
+  <!-- Only when the agent's own service can cut the terminals off and the agent could not fix it. -->
+  <HostServiceCard diagnostics={host.diagnostics} />
 
   <Card.Root class="shrink-0" data-testid="host-services">
     <Card.Header>

@@ -58,6 +58,9 @@ const (
 	// More ports than the contract carries. Without this the table shows a full
 	// list and nothing says it is not the whole one.
 	CodeListenersTruncated = "listeners.truncated"
+	// CodeServicePrefix starts the codes about the agent's own service, which lacks a
+	// setting the agent could not put in; the rest of the code says why.
+	CodeServicePrefix = "service."
 )
 
 // maxDiagnosticMessage is agentDiagnostic.message's maxLength in the contract. A
@@ -94,6 +97,9 @@ type DiagnosticsOptions struct {
 	// than the TypeScript's `which` child process: same answer, and the point of
 	// this file is not to add work to a pass that runs every few seconds.
 	HasBinary func(name string) bool
+	// More are entries another part of the agent already has; nil is none. One of them
+	// must keep to the rule about messages above.
+	More func() []protocol.AgentDiagnostic
 }
 
 // DiagnosticsCollector is a VIEW over facts the agent already has, plus two
@@ -125,6 +131,7 @@ type DiagnosticsCollector struct {
 	now              func() int64
 	ptyFallbackProbe PTYFallbackFunc
 	hasBinary        func(name string) bool
+	more             func() []protocol.AgentDiagnostic
 }
 
 // NewDiagnosticsCollector builds a collector, filling in the host lookups for
@@ -135,6 +142,7 @@ func NewDiagnosticsCollector(options DiagnosticsOptions) *DiagnosticsCollector {
 		now:              options.Now,
 		ptyFallbackProbe: options.PTYFallback,
 		hasBinary:        options.HasBinary,
+		more:             options.More,
 	}
 	if collector.ttlSec <= 0 {
 		collector.ttlSec = DiagnosticTTLSec
@@ -268,6 +276,12 @@ func (d *DiagnosticsCollector) Collect(ctx context.Context, config protocol.Agen
 	if silent := configured(d.usageUnavailable, config.UsageProviders); len(silent) > 0 {
 		add(protocol.DiagnosticWarn, CodeUsageUnavailable,
 			joinNames("Configured usage provider reported nothing: ", silent, maxDiagnosticMessage))
+	}
+
+	if d.more != nil {
+		for _, notice := range d.more() {
+			add(notice.Level, notice.Code, truncateRunes(notice.Message, maxDiagnosticMessage))
+		}
 	}
 
 	// Deterministic order — a card that reshuffles its badges every beat reads as

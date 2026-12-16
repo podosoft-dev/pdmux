@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -70,6 +71,8 @@ type DaemonConfig struct {
 	TempFilesOff bool
 	// HooksOff keeps the agent from installing AI CLI hooks by itself.
 	HooksOff bool
+	// ServiceRepairOff keeps the agent from changing its own systemd service.
+	ServiceRepairOff bool
 	// SessionRoot is the config's explicit engine root, empty for the default.
 	SessionRoot string
 	// Role is config.RoleLink for the desktop's server link, empty otherwise.
@@ -117,6 +120,8 @@ type Deps struct {
 	// AccountHome is an account's home directory, and RunAs runs this binary as an account.
 	AccountHome func(account string) (string, bool)
 	RunAs       func(account, home string, argv []string) int
+	// Service is what `doctor` reads the agent's service with; nil is this machine's systemd.
+	Service *serviceHost
 	// InstallIO applies an install plan; nil writes to the real filesystem.
 	InstallIO *InstallIO
 	// LinkSystem runs `link` commands; nil acts on this machine.
@@ -310,6 +315,8 @@ func commandRun(ctx context.Context, args Args, deps Deps) int {
 		HooksOff:     resolved.HooksOff,
 		SessionRoot:  resolved.SessionRoot,
 		Role:         resolved.Role,
+
+		ServiceRepairOff: resolved.ServiceRepairOff,
 	})
 	if err != nil && ctx.Err() == nil {
 		logger.Error("Agent stopped", log.F("error", err))
@@ -349,18 +356,10 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 		return exitRefused
 	}
 
-	token := resolved.Token
-	if args.Code != "" {
-		enrolled, code := redeemForInstall(ctx, args, resolved, deps, logger)
-		if code != exitOK {
-			return code
-		}
-		token = enrolled
-	}
-
 	input := InstallInput{
+		HooksOff:        args.NoHooks,
 		Server:          resolved.Server,
-		Token:           token,
+		Token:           resolved.Token,
 		User:            args.User,
 		Instance:        args.Instance,
 		Home:            deps.Home,
@@ -370,10 +369,34 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 		GOOS:            deps.GOOS,
 		ExecDirWritable: deps.ExecDirWritable,
 	}
-	// A host that said no to the hooks keeps saying it when it is installed again.
-	input.HooksOff = args.NoHooks || config.Resolve(config.Input{
-		Env: map[string]string{}, ReadFile: deps.ReadConfigFile, Candidates: []string{ConfigPathFor(input)},
-	}).HooksOff
+	// ⚠ ALSO BEFORE THE CODE IS REDEEMED: a file this cannot keep the settings of stops
+	// the install with the code still good and the old token still in the file.
+	existing, err := readInstalled(ConfigPathFor(input), !args.User)
+	if err != nil && args.DryRun && errors.Is(err, fs.ErrPermission) {
+		fmt.Fprintf(deps.Stdout, "[dry-run] cannot see as this user whether %s is there; an install keeps the settings in it\n\n", ConfigPathFor(input))
+		err = nil
+	}
+	input.Existing = existing
+	if existing != nil && resolved.Sources.Hostname == config.SourceFile {
+		// Not said on this command line: the file's own name stays. The one resolved may
+		// come from another agent's file.
+		input.Hostname = ""
+	}
+	if err == nil {
+		_, err = PlanInstall(input)
+	}
+	if err != nil {
+		logger.Error("Refusing to install", log.F("error", err),
+			log.F("hint", "nothing was changed and no enrollment code was used; if it is the config file, repair it or move it away and run this again"))
+		return exitRefused
+	}
+	if args.Code != "" {
+		enrolled, code := redeemForInstall(ctx, args, resolved, deps, logger)
+		if code != exitOK {
+			return code
+		}
+		input.Token = enrolled
+	}
 	plan, err := PlanInstall(input)
 	if err != nil {
 		logger.Error("Refusing to install", log.F("error", err))
@@ -484,6 +507,14 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		Which:        deps.Which,
 		Connect: func(url, token string) ProbeResult {
 			return deps.Probe(ctx, url, token)
+		},
+		Service: func() (Check, bool) {
+			host := serviceHost{goos: deps.GOOS}
+			if deps.Service != nil {
+				host = *deps.Service
+			}
+			host = host.withDefaults(deps.Home)
+			return host.doctorService(ctx, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, resolved.ServiceRepairOff)
 		},
 		NativeCheck: func() Check {
 			probe, cancel := context.WithTimeout(ctx, time.Second)

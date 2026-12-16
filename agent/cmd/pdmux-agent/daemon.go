@@ -55,7 +55,10 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 
 	hookReporter := cli.NewHookReporter()
 	hookReporter.Off, hookReporter.ConfigPath, hookReporter.Logger = cfg.HooksOff, cfg.ConfigPath, cfg.Logger
+	service := cli.NewServiceRepair(cfg.ServiceRepairOff, cfg.Version, cfg.Logger)
+	go service.Run(ctx)
 	daemon := agent.New(agent.Options{
+		Diagnostics:    service.Notices,
 		NativeSessions: session.LocalClient(cfg.ConfigPath, cfg.SessionRoot, "", cfg.Version),
 		URL:            cfg.URL,
 		Token:          cfg.Token,

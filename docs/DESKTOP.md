@@ -281,7 +281,7 @@ setting). The service definition depends on the OS:
 
 | OS | Service | Definition |
 |---|---|---|
-| Linux | `systemd --user` unit `pdmux-link-desk-<id>.service` (`KillMode=process`, `Restart=always`) | `~/.config/systemd/user/pdmux-link-desk-<id>.service` |
+| Linux | `systemd --user` unit `pdmux-link-desk-<id>.service` (`KillMode=process`, `OOMPolicy=continue`, `Restart=always`) | `~/.config/systemd/user/pdmux-link-desk-<id>.service` |
 | macOS | LaunchAgent `dev.pdmux.link.desk-<id>` in the user's `gui/<uid>` domain (`KeepAlive`, `AbandonProcessGroup`) | `~/Library/LaunchAgents/dev.pdmux.link.desk-<id>.plist`, log in `~/Library/Logs/pdmux-link-desk-<id>.log` |
 | Windows | start at logon, value `pdmux-link-desk-<id>` of `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, started at once by the installer | the registry value |
 

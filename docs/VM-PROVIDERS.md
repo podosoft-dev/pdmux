@@ -159,8 +159,9 @@ Before turning the machine into a template, empty `/etc/machine-id` (and remove
 fixed machine-id gives every clone the same DHCP client id — and therefore **the same
 address**. Also worth having in it: the guest agent, a swap file, a time source that steps
 after a resume from hibernation (chrony with the `ptp_kvm` clock and `makestep`), and
-`KillMode=process` for `pdmux-agent.service` so restarting the agent does not take the tmux
-sessions with it.
+`KillMode=process` and `OOMPolicy=continue` for `pdmux-agent.service`, so that neither a restart of
+the agent nor one program that runs out of memory takes the terminals with it. The installer writes
+both.
 
 If machines reach pdmux by a different address than browsers do — a private network, a
 tunnel — set it as the provider's *Address new machines reach pdmux at*.

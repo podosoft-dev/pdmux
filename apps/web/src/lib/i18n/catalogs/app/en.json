@@ -1132,6 +1132,25 @@
         "not-checked": "The agent has not checked yet."
       }
     },
+    "service": {
+      "title": "Agent service settings",
+      "cost": {
+        "OOMPolicy": "When a program in a terminal runs out of memory and is ended, the agent stops with it and every terminal of this host is cut off.",
+        "KillMode": "When the agent restarts, the programs running in its terminals are ended.",
+        "other": "A setting of the agent's service can cut off the terminals of this host."
+      },
+      "why": {
+        "sudo_refused": "The agent could not fix this itself: sudo asks for a password or does not allow it.",
+        "not_admin": "The agent could not fix this itself: its account is in no administrator group (sudo, wheel or admin).",
+        "no_sudo": "The agent could not fix this itself: this host has no sudo.",
+        "repair_failed": "The agent tried to fix this and failed.",
+        "not_applied": "The agent changed the setting, but it is not in effect.",
+        "other": "The agent could not fix this itself."
+      },
+      "run": "Run this once on the host. The agent and the terminals keep running.",
+      "runRoot": "Run this once on the host as root. The agent and the terminals keep running.",
+      "doctor": "Run \"pdmux-agent doctor\" on the host to see the command that fixes it."
+    },
     "gitRoots": {
       "title": "Git repositories",
       "subtitle": "Folders on this host to scan for Git repositories.",

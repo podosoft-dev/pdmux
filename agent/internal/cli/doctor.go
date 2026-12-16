@@ -23,6 +23,9 @@ type Check struct {
 	Name   string
 	OK     bool
 	Detail string
+	// Warn marks a check that passed and still has something to do for a person. The agent
+	// works, so it is not a failure: the install script stops at one.
+	Warn bool
 }
 
 // ptyDetail replaces the TypeScript's node-pty/script(1) branch.
@@ -51,6 +54,8 @@ type DoctorInput struct {
 	Connect func(url, token string) ProbeResult
 	// NativeCheck is read-only: an idle engine is available on first attachment.
 	NativeCheck func() Check
+	// Service is the line about the service that runs the agent; ok is false for none.
+	Service func() (check Check, ok bool)
 	// HooksOff is the config file's `"hooks": false`.
 	HooksOff bool
 	// DispatchOff is the config file's `"dispatch": false`.
@@ -95,6 +100,11 @@ func RunDoctor(in DoctorInput) []Check {
 
 	if in.NativeCheck != nil {
 		checks = append(checks, in.NativeCheck())
+	}
+	if in.Service != nil {
+		if check, ok := in.Service(); ok {
+			checks = append(checks, check)
+		}
 	}
 	// Informational either way: off is a choice, not a fault.
 	checks = append(checks, Check{Name: "AI CLI hooks", OK: true, Detail: pick(in.HooksOff,
@@ -147,18 +157,24 @@ func FormatChecks(checks []Check) string {
 		}
 	}
 	lines := make([]string, 0, len(checks)+2)
-	failed := 0
+	failed, warned := 0, 0
 	for _, check := range checks {
 		status := "FAIL"
-		if check.OK {
-			status = "PASS"
-		} else {
+		switch {
+		case !check.OK:
 			failed++
+		case check.Warn:
+			status = "WARN"
+			warned++
+		default:
+			status = "PASS"
 		}
 		lines = append(lines, fmt.Sprintf("%s  %-*s  %s", status, width, check.Name, check.Detail))
 	}
-	if failed == 0 {
+	if failed == 0 && warned == 0 {
 		lines = append(lines, "", "All checks passed.")
+	} else if failed == 0 {
+		lines = append(lines, "", fmt.Sprintf("No check failed; %d to look at.", warned))
 	} else {
 		lines = append(lines, "", fmt.Sprintf("%d check(s) failed.", failed))
 	}

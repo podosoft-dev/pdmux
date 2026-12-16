@@ -121,6 +121,10 @@ func commandUninstall(args Args, deps Deps) int {
 		}
 		fmt.Fprintf(deps.Stdout, "%sdeleted %s\n", would, file)
 	}
+	if target.Platform == PlatformSystemd && !args.DryRun {
+		// Goes only when nothing else is in it: an operator's own drop-ins stay.
+		_ = os.Remove(target.UnitPath + ".d")
+	}
 	fmt.Fprintf(deps.Stdout, "\nThe service may still be running. Stop it with:\n")
 	for _, line := range target.stopCommands() {
 		fmt.Fprintf(deps.Stdout, "  %s\n", line)
@@ -129,7 +133,8 @@ func commandUninstall(args Args, deps Deps) int {
 	return exitOK
 }
 
-// files are what install wrote, and the links `systemctl enable` made to it.
+// files are what install wrote, the links `systemctl enable` made to it, and the drop-in
+// the running agent may have added.
 func (t uninstallTarget) files() []string {
 	var files []string
 	if t.UnitPath != "" {
@@ -140,6 +145,10 @@ func (t uninstallTarget) files() []string {
 				if info, err := os.Lstat(link); err == nil && info.Mode()&fs.ModeSymlink != 0 {
 					files = append(files, link)
 				}
+			}
+			dropIn := filepath.Join(t.UnitPath+".d", serviceDropIn)
+			if _, err := os.Lstat(dropIn); err == nil {
+				files = append(files, dropIn)
 			}
 		}
 	}

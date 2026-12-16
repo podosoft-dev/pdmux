@@ -235,6 +235,8 @@ func RenderLinkUnit(binary, configPath string, env [][2]string) string {
 		// this unit's cgroup. The default KillMode=control-group would end it, and
 		// every program in it, on each restart, upgrade and removal of the link.
 		"KillMode=process",
+		// Same cgroup: one program in it that runs out of memory must not end the rest.
+		"OOMPolicy=continue",
 	}
 	for _, pair := range env {
 		lines = append(lines, "Environment="+systemdQuote(pair[0]+"="+pair[1]))

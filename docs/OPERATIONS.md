@@ -300,9 +300,9 @@ The installer writes a systemd unit (Linux) or a launchd plist (macOS) with `Res
 `KeepAlive`. That fact is **the premise of remote update**: an update — sent automatically when an
 outdated agent connects (`docs/VERSIONING.md` §7, step 5), or triggered from the dashboard — makes
 the agent fetch a new binary, verify it, swap it and **`exit(0)`**, and the service manager does
-the rest. So the agent needs neither extra privileges nor a service-manager client.
+the rest. So an update needs neither extra privileges nor a service-manager client.
 
-Four operational consequences follow:
+Five operational consequences follow:
 
 - **With no supervisor the update is refused** (`NO_RESTART_SOURCE`). For an agent installed with
   `--no-service` or started by hand in a terminal, exiting is a hole it cannot come back out of, so
@@ -318,23 +318,40 @@ Four operational consequences follow:
   The new agent then recreates an **empty** session under the same name, so the loss looks like
   "the session is there but the work is gone". With `process`, only the agent is signalled.
   launchd needs no equivalent: it cleans up by process group, and the tmux server leads its own.
+- **The unit carries `OOMPolicy=continue`.** What a terminal runs is in the agent's cgroup too. Under
+  systemd's default, `stop`, one program that the kernel ends for using too much memory ends the whole
+  service: the agent stops, and every terminal of the host is cut off. With `continue` only that program
+  ends. An agent that is ended itself is still started again (`Restart=always`).
 - **A restart kills shell panes.** Multiplexer sessions survive and reattach; `shell`-target panes and
   whatever was running in them end. That is why the confirmation dialog shows both numbers up front.
   ⚠ The first half holds only where the tmux server is outside the agent's cgroup or the unit has
   `KillMode=process`.
 
-⚠ **An update does not rewrite the unit.** Hosts installed before the unit carried
-`KillMode=process` keep the old unit until the installer is run again. To fix one in place without
-restarting anything:
+⚠ **An update does not rewrite the unit, so the running agent adds what an older one lacks.** When it
+starts under a systemd unit that does not have one of these two settings, it writes one drop-in,
+`<unit>.d/50-pdmux-agent.conf`, has systemd read the unit files again (`daemon-reload`), and checks
+what is in force. It restarts nothing.
+
+| Agent | How it writes the file |
+|---|---|
+| a `--user` service, or a system service that runs as root | itself |
+| a system service of another account | `sudo -n`, when the account is in the group `sudo`, `wheel` or `admin`. `-n` never asks for a password |
+| any other, or one whose sudo asks for a password | not at all: the host page and `pdmux-agent doctor` say why and show one command to run on the host |
+
+- **This is the only thing the agent runs as root.** The command and the file's text are compiled into
+  it. The one part that varies is the unit's name, which is checked. The server cannot ask for it, and
+  nothing from the config file or the environment is in it. The host's sudo log shows it.
+- **A value you wrote wins**, in the unit or in another drop-in, also one you write later. systemd's own
+  default does not count as a choice. `systemctl edit pdmux-agent` is the place for yours.
+- **One try per agent version.** A refusal counts as one, so a host whose sudo says no is asked once
+  after an update and not at every start.
+- **To switch it off**, put `"serviceRepair": false` in the host's `agent.json` and restart the agent.
+  Do it before the update if the agent must not touch the service at all. The file an earlier start
+  wrote stays until you delete it. `pdmux-agent uninstall` deletes it with the unit.
 
 ```bash
-sudo mkdir -p /etc/systemd/system/pdmux-agent.service.d
-printf '[Service]\nKillMode=process\n' | sudo tee /etc/systemd/system/pdmux-agent.service.d/keep-sessions.conf
-sudo systemctl daemon-reload        # takes effect for the next stop; the agent keeps running
-systemctl show pdmux-agent -p KillMode
+systemctl show pdmux-agent -p OOMPolicy -p KillMode     # what is in force
 ```
-
-For a `--user` install, use `~/.config/systemd/user/pdmux-agent.service.d/` and `systemctl --user`.
 
 On Debian and Ubuntu, `needrestart` maps processes holding an outdated library to the unit whose cgroup
 they are in. The shells inside tmux sessions make it pick `pdmux-agent.service` after routine upgrades,
@@ -356,6 +373,13 @@ sudo pdmux-agent install --server https://pdmux.example.com --token pdmux_xxx
 sudo systemctl daemon-reload && sudo systemctl enable --now pdmux-agent.service
 pdmux-agent doctor          # configuration, tools, PTY and a real handshake
 ```
+
+**Installing again keeps the host's own settings.** `install` puts the new server and token into the
+`agent.json` that is there and leaves every other key as it is: `dispatch`, `tempFiles`, `hooks`,
+`sessionRoot`, `role`, `logLevel`, and keys the agent does not know. What the command line says
+(`--hostname`, `--no-hooks`) wins over the file. A file that cannot be read, or is not a JSON object,
+stops the install before the enrollment code is used, and the file is not changed: repair it, or move
+it away to start from nothing. For a system install the file must not be a symbolic link.
 
 **A zero-downtime token change is: issue a new token → update the agent's configuration
 (`pdmux-agent install --token …` then restart) → revoke the old token.** Follow that order and there
@@ -408,8 +432,8 @@ on that machine is refused forever.**
 >    configuration to the new host — `sudo pdmux-agent install --server <origin> --code pdmxe_…` and
 >    restart the service (`sudo systemctl restart pdmux-agent.service`, or
 >    `systemctl --user restart …` for a per-user install). **The binary does not need re-downloading**
->    — `install` only rewrites the configuration file and the unit. If air-gapped, issue a token and
->    swap it in with `install --token` as in §2-4. Finish with `pdmux-agent doctor` to confirm the
+>    — `install` only puts the new server and token in the configuration file and rewrites the unit.
+>    If air-gapped, issue a token and swap it in with `install --token` as in §2-4. Finish with `pdmux-agent doctor` to confirm the
 >    handshake.
 > 3. The card starts filling again. **Metrics and commit details accumulate from scratch** (the agent
 >    re-collects within its budget).

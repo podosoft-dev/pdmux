@@ -70,6 +70,23 @@ func TestDiagnostics(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-439] passes on what another part of the agent has to say, for as long as it says it", func(t *testing.T) {
+		said := []protocol.AgentDiagnostic{{Level: protocol.DiagnosticWarn, Code: CodeServicePrefix + "no_sudo", Message: strings.Repeat("x", 600)}}
+		collector := NewDiagnosticsCollector(DiagnosticsOptions{
+			PTYFallback: func(context.Context) bool { return false },
+			HasBinary:   func(string) bool { return true },
+			More:        func() []protocol.AgentDiagnostic { return said },
+		})
+		got := collector.Collect(t.Context(), testConfig(nil, nil))
+		if len(got) != 1 || got[0].Code != "service.no_sudo" || got[0].Level != protocol.DiagnosticWarn || len([]rune(got[0].Message)) > maxDiagnosticMessage {
+			t.Fatalf("diagnostics = %+v", got)
+		}
+		said = nil
+		if got := collector.Collect(t.Context(), testConfig(nil, nil)); len(got) != 0 {
+			t.Fatalf("still says %+v", got)
+		}
+	})
+
 	t.Run("[TC-PDAGENT-043] reports the PTY fallback as information, not a failure", func(t *testing.T) {
 		p := newProbes(true, true)
 		got := p.collector.Collect(t.Context(), testConfig(nil, nil))

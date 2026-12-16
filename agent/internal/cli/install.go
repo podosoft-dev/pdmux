@@ -8,6 +8,9 @@
 // It deliberately does NOT run `systemctl` (or `launchctl`): enabling a unit needs
 // privileges the installer may not have, and a half-applied install that already
 // claimed success is worse than printing two commands for a human to paste.
+// The RUNNING agent does call it, for a setting its unit lacks (service_repair.go):
+// nobody is there to paste a command after an update, the unit is already in force
+// and stays running, and all it asks of systemd is to read the unit files again.
 //
 // Ported from apps/agent/src/cli/install.ts, with four changes the Go agent needs:
 //
@@ -24,7 +27,9 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -229,8 +234,12 @@ type InstallInput struct {
 	// RunAs is the Unix user a SYSTEM unit runs as. Empty means the unit does not
 	// name one, which for systemd means root — so it is normally set.
 	RunAs string
-	// Hostname overrides the reported hostname; empty leaves it to the host.
+	// Hostname overrides the reported hostname; empty leaves it to the host, or to what
+	// Existing says.
 	Hostname string
+	// Existing is the config file this install finds at ConfigPathFor; nil when there is
+	// none. See RenderConfig.
+	Existing []byte
 	// GOOS is the target platform; empty means the platform this binary was built
 	// for. Injected so a spec can plan a macOS install from Linux.
 	GOOS string
@@ -378,8 +387,16 @@ func (in InstallInput) serviceUser() string {
 }
 
 // RenderConfig is the 0600 file: the credential, and nothing that is not needed
-// to dial.
-func RenderConfig(in InstallInput) string {
+// to dial. A host that already has the file keeps everything else in it.
+//
+// ⚠ AN ABSENT KEY MEANS ALLOWED. `"dispatch": false` left out of the new file would
+// turn automated input back on for a host whose operator had turned it off, and
+// nothing would say so. The file is therefore changed as text, key by key, and the
+// keys this agent does not know stay as well: a newer or older agent may.
+func RenderConfig(in InstallInput) (string, error) {
+	if in.Existing != nil {
+		return editConfig(in)
+	}
 	document := struct {
 		Server   string `json:"server"`
 		Token    string `json:"token"`
@@ -394,11 +411,36 @@ func RenderConfig(in InstallInput) string {
 	// file that reformats itself on every install is a diff nobody can read.
 	encoded, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
-		// Three strings cannot fail to marshal; returning an error here would push
-		// a nil check into every caller for a branch that cannot execute.
-		return ""
+		return "", err
 	}
-	return string(encoded) + "\n"
+	return string(encoded) + "\n", nil
+}
+
+// editConfig is the existing file with the server, the token and what the command line
+// said put in. Any other value, and the file's own form, stay.
+func editConfig(in InstallInput) (string, error) {
+	if len(bytes.TrimSpace(in.Existing)) == 0 {
+		return "", errors.New("the file is empty")
+	}
+	text, err := newJSONText(in.Existing)
+	if err != nil {
+		return "", errors.New("the file is not a JSON object")
+	}
+	set := []struct{ key, value string }{{"server", jsString(in.Server)}, {"token", jsString(in.Token)}}
+	if in.Hostname != "" {
+		set = append(set, struct{ key, value string }{"hostname", jsString(in.Hostname)})
+	}
+	if in.HooksOff {
+		set = append(set, struct{ key, value string }{"hooks", "false"})
+	}
+	for _, member := range set {
+		// A key that is there twice is refused: with one of the two changed, the old
+		// token would stay in the file.
+		if err := text.set(member.key, []byte(member.value)); err != nil {
+			return "", err
+		}
+	}
+	return string(text.data), nil
 }
 
 // RenderUnit is the systemd unit.
@@ -436,6 +478,12 @@ func RenderUnit(in InstallInput, execPath string) string {
 		// shell-target panes are process groups the agent ends itself on the way
 		// out.
 		"KillMode=process",
+		// ⚠ LOAD-BEARING, for the same cgroup. The default, `stop`, ends the service when the
+		// kernel ends any one process in it for using too much memory: a test run in a
+		// terminal would take every terminal of the host with it. `continue` leaves the rest
+		// running. When it is the agent itself that is ended, Restart=always starts it again.
+		// systemd before 243 does not know the key, says so in its log and goes on.
+		"OOMPolicy=continue",
 		// The credential lives in the 0600 config file, never in the unit — units
 		// are world-readable and end up in support bundles.
 		fmt.Sprintf("Environment=PDMUX_CONFIG=%s", ConfigPathFor(in)),
@@ -623,6 +671,14 @@ func PlanInstall(in InstallInput) (InstallPlan, error) {
 	unitPath := UnitPathFor(in)
 	stateDir := StateDirFor(in)
 	owner := in.serviceUser()
+	configText, err := RenderConfig(in)
+	if err != nil {
+		return InstallPlan{}, fmt.Errorf("%s: %w", configPath, err)
+	}
+	kept := ""
+	if in.Existing != nil {
+		kept = "; every other setting in it stays"
+	}
 
 	actions := []InstallAction{
 		mkdirAction(filepath.Dir(configPath), configDirMode, owner, "", true),
@@ -630,7 +686,7 @@ func PlanInstall(in InstallInput) (InstallPlan, error) {
 			Kind:    ActionWrite,
 			Path:    configPath,
 			Mode:    configMode,
-			Content: RenderConfig(in),
+			Content: configText,
 			// 0600 AND owned by the service user, or the daemon cannot read its own
 			// credential: a system install runs under `User=<runAs>` while the
 			// installer runs under sudo, so a file left owned by root at 0600 is
@@ -638,8 +694,8 @@ func PlanInstall(in InstallInput) (InstallPlan, error) {
 			Owner: owner,
 			// The describe line is what --dry-run prints, so it names the token
 			// without showing it.
-			Describe: fmt.Sprintf("write %s (%04o%s) with server=%s token=%s",
-				configPath, configMode.Perm(), ownerSuffix(owner, ""), in.Server, log.Redacted),
+			Describe: fmt.Sprintf("write %s (%04o%s) with server=%s token=%s%s",
+				configPath, configMode.Perm(), ownerSuffix(owner, ""), in.Server, log.Redacted, kept),
 		},
 	}
 

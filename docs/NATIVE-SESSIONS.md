@@ -45,8 +45,9 @@ sockets and metadata are private, and Windows uses a named-pipe ACL restricted t
 current user and SYSTEM. Agents that share a root must therefore run as the same OS user,
 which the desktop's embedded agent and its server link do. No server token is passed to the helper. An empty engine
 exits after one minute; an engine with running sessions remains alive without viewers.
-Linux service units need `KillMode=process`, as they already do for agent-created
-tmux servers. Existing units with `KillMode=control-group` need the same correction.
+Linux service units need `KillMode=process` and `OOMPolicy=continue`, as they already do for
+agent-created tmux servers. The agent adds them to an older unit
+([`OPERATIONS.md`](OPERATIONS.md) §2-3).
 
 ## After the host restarts
 

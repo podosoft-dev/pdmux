@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -8,6 +9,8 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
 // InstallIO is the applier's side of the planner/applier split. Every field is a
@@ -115,16 +118,52 @@ func createdAncestors(path string) []string {
 	return missing
 }
 
+// writeFile writes a new file beside path and renames it into place, so a write that
+// fails leaves the file that was there: an agent.json cut short has lost the host's token
+// and its settings.
 func writeFile(path, content string, mode fs.FileMode) error {
-	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+	target, err := sys.ResolveLink(path)
+	if err != nil {
 		return err
 	}
-	// WriteFile's perm applies only when it CREATES the file, and is masked by the
-	// umask even then — so re-running install over an agent.json that was once
-	// written 0644 would leave the credential world-readable while the plan
-	// claimed 0600. (The TypeScript installer has the same latent bug; it is fixed
-	// here rather than ported.)
-	return os.Chmod(path, mode)
+	// ⚠ A masked unit is a link to /dev/null, and a rename would replace that device.
+	if info, err := os.Lstat(target); err == nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", target)
+	}
+	temporary, err := writeSibling(target, []byte(content), nil)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temporary)
+	// The new file is 0600 whatever the old one was; only chmod gives it the mode the
+	// plan printed, whatever the umask.
+	if err := os.Chmod(temporary, mode); err != nil {
+		return err
+	}
+	return os.Rename(temporary, target)
+}
+
+// readInstalled reads the config file an install is about to change; nil when there is
+// none. A system install runs as root over a folder that belongs to the service's
+// account, so a link there is not followed: what it points to would be read as root and
+// handed to that account.
+func readInstalled(path string, system bool) ([]byte, error) {
+	before, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	data, info, err := readForEdit(path)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	// True for a link, and for one that took the file's place just now.
+	if system && !os.SameFile(before, info) {
+		return nil, fmt.Errorf("%s is a link, and a system install does not follow one", path)
+	}
+	return data, nil
 }
 
 // copyFile writes through a temporary file and renames.

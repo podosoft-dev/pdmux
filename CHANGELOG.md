@@ -78,6 +78,27 @@
   - Hooks you delete or change are not put back or overwritten.
 - `pdmux-agent uninstall` takes an agent off a host: its hooks, its config and its service files. It
   prints the commands that stop the service.
+- Installing an agent again on a host that has one, with a new enrollment code or token, keeps what
+  `agent.json` says besides the server and the token. Until now `"dispatch": false`,
+  `"tempFiles": false` and every other setting were dropped, which turned automated input and the
+  viewer's temporary files back on without a word. **If you installed a host again and had turned
+  something off there, look at its `agent.json`.** An `agent.json` that is not valid JSON now stops
+  the install before the code is used.
+- A program that runs out of memory in a terminal no longer takes the agent, and with it every
+  terminal of the host, down. New services are installed with `OOMPolicy=continue`.
+  - **The agent changes its own systemd service on existing hosts.** On its first start after the
+    update it adds one file, `pdmux-agent.service.d/50-pdmux-agent.conf`, when the service lacks this
+    setting or `KillMode=process` (which keeps the terminals through a restart of the agent), and has
+    systemd read it. Nothing is restarted.
+  - **It uses sudo for that** where the service is a system service and the agent's account is not
+    root, but is in the group `sudo`, `wheel` or `admin` and may use sudo without a password. It is the
+    first and only command the agent runs as root: it is fixed in the program, the server cannot ask
+    for it, and the host's sudo log shows it. Where sudo says no, the host page and
+    `pdmux-agent doctor` show one command to run.
+  - **To keep the agent away from the service**, put `"serviceRepair": false` in the host's
+    `agent.json` before you update. A value of your own in the service or a drop-in is never changed.
+  - `pdmux-agent doctor` has a line about the service, and marks with `WARN` what works and still needs
+    a person. A warning does not change its exit code.
 - `pdmux-agent hooks status` and the host page count hooks that call another pdmux-agent of the host,
   as long as that file is there.
 - Hooks: the host page says in its first lines what hooks are, then for each coding CLI one

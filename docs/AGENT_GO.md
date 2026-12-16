@@ -400,6 +400,30 @@ but which only a Mac can prove.
 the installer may not have, and **a half-finished install that has already declared success**
 is worse than printing two lines to paste.
 
+Installed again over an existing `agent.json`, it changes `server` and `token` in the text of that
+file (and `hostname` or `hooks` when the command line says so) and leaves every other byte. A key
+left out means "allowed", so a file written anew would switch back on what the operator switched off.
+
+### The agent's own service
+
+The running agent does call `systemctl`, for one thing: a unit that an older installer wrote has no
+`OOMPolicy=continue` or no `KillMode=process`, and an update never rewrites a unit
+(`internal/cli/service_repair.go`; what an operator sees is in [`OPERATIONS.md`](OPERATIONS.md) §2-3).
+
+- **Which unit** comes from `/proc/self/cgroup`, and the unit's `MainPID` must be this process. A shell
+  in one of the host's terminals is in the same cgroup, and so is a second agent started there.
+- **What is in force** comes from `systemctl show`, before and after. The unit and its drop-ins are read
+  only to tell an operator's value from systemd's default. If one cannot be read, nothing is changed.
+- **The file is written beside and renamed**, then `daemon-reload`. Never a start, stop or restart.
+- **`sudo -n` gets constants**: `/bin/sh -c <script>` with the drop-in folder, the path of `systemctl`
+  and one of three texts as its arguments, a fixed `PATH`, and nothing else of the environment. The
+  programs are looked up in `/usr/bin` and `/bin`, not on the account's `PATH`.
+- **One try per agent version and unit**, written to `service-repair.json` in the state directory before
+  it is made. When that file cannot be written, no try is made.
+- **The host page** gets it as a heartbeat diagnostic, `service.<reason>`: `sudo_refused`, `not_admin`,
+  `no_sudo`, `repair_failed` or `not_applied`. The page builds the command itself from the unit's name
+  and the two known settings. While the notice is up the agent reads the unit again every minute.
+
 ### The hooks the agent installs, and the hook state it reports
 
 What is written, when, and every reason not to is in [`AUTOMATION.md`](AUTOMATION.md) §2.2. The code is

@@ -52,6 +52,8 @@ func newHarness(t *testing.T) *harness {
 		// has its own tests.
 		ExecDirWritable: func(string, string) bool { return true },
 		Which:           func(string) bool { return true },
+		// No systemd: what `doctor` says about a service has its own tests.
+		Service: &serviceHost{goos: "linux", roots: DefaultInstanceRoots(h.home), tool: func(string) string { return "" }},
 		Probe: func(context.Context, string, string) ProbeResult {
 			return ProbeResult{OK: true, Detail: "welcomed as host abc"}
 		},
@@ -124,11 +126,11 @@ func TestCommandInstall(t *testing.T) {
 
 	t.Run("exits 1 when a write fails", func(t *testing.T) {
 		h := newHarness(t)
-		// Something else is already sitting on the config path. Whatever the cause
+		// Something else is already sitting on the unit's path. Whatever the cause
 		// — a directory left by a packaging mistake, a read-only mount, no
 		// permission — the install must fail loudly rather than print the enable
-		// commands for a unit whose credential never landed.
-		if err := os.MkdirAll(filepath.Join(h.home, ".config", "pdmux", "agent.json"), 0o755); err != nil {
+		// commands for a unit that never landed.
+		if err := os.MkdirAll(filepath.Join(h.home, ".config", "systemd", "user", UnitName), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		code := h.run("install", "--server", "https://pdmux.example.com", "--token", commandToken, "--user")

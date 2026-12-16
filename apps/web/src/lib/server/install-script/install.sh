@@ -421,7 +421,9 @@ if [ "$dry_run" -eq 1 ]; then
   else
     note "service      not registered (--no-service)"
   fi
-  if [ "$upgrade" -eq 1 ]; then
+  if [ "$upgrade" -eq 1 ] && [ -n "$code" ]; then
+    note "mode         install again (the code would be redeemed for a new token; the other settings in the configuration are kept)"
+  elif [ "$upgrade" -eq 1 ]; then
     note "mode         upgrade in place (existing configuration is kept)"
   else
     note "mode         first install (the enrollment code would be redeemed by '$BINARY_NAME install')"
@@ -513,7 +515,7 @@ if [ -n "$code" ]; then
   case "$install_status" in
     0) ;;
     1) die "$EX_WRITE" "'$BINARY_NAME install' could not write its configuration (see above)" ;;
-    2) die "$EX_USAGE" "'$BINARY_NAME install' refused the arguments this script gave it (see above)" ;;
+    2) die "$EX_USAGE" "'$BINARY_NAME install' refused (see above)" ;;
     3) die "$EX_ENROLL" "the server rejected the enrollment code — codes are single use and expire, so get a fresh one from the dashboard" ;;
     4) die "$EX_ENROLL" "the host this code belongs to is disabled; the code was NOT spent — enable the host in the dashboard and re-run this command unchanged" ;;
     5) die "$EX_ENROLL" "the server is rate limiting enrollment; wait a few minutes and re-run (retrying sooner only extends the block)" ;;

@@ -333,6 +333,39 @@ func TestUninstallAgent(t *testing.T) {
 		h.wantReason(h.run(h.agent(), programs, false, "claude"), reasonOffAccount)
 	})
 
+	t.Run("[TC-PDAGENT-444] uninstall takes the file the agent added to its service with it, and no drop-in of the operator's", func(t *testing.T) {
+		h, deps := setup(t)
+		unit := filepath.Join(h.home, ".config", "systemd", "user", "pdmux-agent.service")
+		ours, theirs := filepath.Join(unit+".d", serviceDropIn), filepath.Join(unit+".d", "limits.conf")
+		writeFileAt(t, ours, serviceText([]string{"OOMPolicy", "KillMode"}), 0o644)
+		writeFileAt(t, theirs, "[Service]\nLimitNOFILE=4096\n", 0o644)
+		before := treeOf(t, h.home)
+		if out, code := h.hand("2.1.348", deps, "uninstall", "--dry-run"); code != 0 || !strings.Contains(out, ours) || strings.Contains(out, theirs) {
+			t.Fatalf("dry run: %d %s", code, out)
+		}
+		h.wantNothing(before)
+		if out, code := h.hand("2.1.348", deps, "uninstall"); code != 0 {
+			t.Fatalf("%d %s", code, out)
+		}
+		if _, err := os.Lstat(ours); !os.IsNotExist(err) {
+			t.Fatal("the agent's own drop-in is still there")
+		}
+		if text, err := os.ReadFile(theirs); err != nil || string(text) != "[Service]\nLimitNOFILE=4096\n" {
+			t.Fatalf("the operator's drop-in: %q %v", text, err)
+		}
+
+		// With only its own file in it, the folder goes too.
+		h, deps = setup(t)
+		folder := filepath.Join(h.home, ".config", "systemd", "user", "pdmux-agent.service.d")
+		writeFileAt(t, filepath.Join(folder, serviceDropIn), serviceText([]string{"OOMPolicy", "KillMode"}), 0o644)
+		if out, code := h.hand("2.1.348", deps, "uninstall"); code != 0 {
+			t.Fatalf("%d %s", code, out)
+		}
+		if _, err := os.Lstat(folder); !os.IsNotExist(err) {
+			t.Fatal("an empty drop-in folder is left behind")
+		}
+	})
+
 	t.Run("[TC-PDAGENT-427] when the hooks cannot be taken out, the config and the service stay", func(t *testing.T) {
 		h, deps := setup(t)
 		settings := filepath.Join(h.claude, "settings.json")

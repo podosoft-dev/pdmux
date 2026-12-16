@@ -103,6 +103,19 @@ func (t *jsonText) splice(start, end int, with []byte) {
 // replace puts value (its own text, kept as it is) where node is.
 func (t *jsonText) replace(node jsonNode, value []byte) { t.splice(node.start, node.end, value) }
 
+// set gives the object's member key a value (compact JSON), adding it when there is none.
+func (t *jsonText) set(key string, value []byte) error {
+	node, ok, err := t.find(key)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return t.add(value, key)
+	}
+	t.replace(node, value)
+	return nil
+}
+
 // add appends value (compact JSON) to the object or list at path; key is "" for a list.
 func (t *jsonText) add(value []byte, key string, path ...any) error {
 	into, ok, err := t.find(path...)
