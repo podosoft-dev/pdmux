@@ -4,6 +4,10 @@
 
 - PodoKit 1.13.2: several writes into a new local storage folder at once no longer fail, and Better
   Auth moves to 1.7.30 (web, desktop and the Electron plugin together).
+- The session check counts the run's own commits (`own`) from the reflog of its own worktree only,
+  so a commit made in another worktree or the main checkout while the run works no longer lets an
+  issue queue close an issue the run did not commit for; a commit made only in a worktree the run
+  created goes to a person.
 
 ## 0.23.0
 

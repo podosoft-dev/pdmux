@@ -2000,10 +2000,11 @@ export const sessionCheckVerdictSchema = z.object({
 	/** `ran`: the calls counted; `didNot`: the calls found; `clean`: changed paths; `ahead`: commits. */
 	count: z.number().int().min(0).max(1_000_000).optional(),
 	/**
-	 * A `clean` rule with `scope: 'run'` only: the commits the run made itself, as the reflogs of
-	 * HEAD (this worktree's and the others') record them since the note. Absent when the host
-	 * cannot vouch for it: a changed file it could not decide, a stash entry the run left, no
-	 * reflog, or an agent that predates the field. Additive: a server that predates it drops it.
+	 * A `clean` rule with `scope: 'run'` only: the commits the run made itself, as this worktree's
+	 * HEAD reflog records them since the note (agents up to 0.1.49 counted the other worktrees'
+	 * too). Absent when the host cannot vouch for it: a changed file it could not decide, a stash
+	 * entry the run left, no reflog, or an agent that predates the field. Additive: a server that
+	 * predates it drops it.
 	 */
 	own: z.number().int().min(0).max(1_000_000).optional(),
 });

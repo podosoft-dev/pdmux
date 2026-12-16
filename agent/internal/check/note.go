@@ -772,26 +772,23 @@ var ownSubjects = []string{"commit: ", "commit (initial): ", "commit (amend): ",
 const ownEntryWidth = 24
 
 // ownCommits counts the commits the run made itself: the `git commit` entries
-// the reflogs of this worktree's HEAD and of the other worktrees' HEADs record
-// after the note's second. ok=false is a count the host cannot vouch for: a
-// stash entry the note did not hold (the run put work aside), a note that did
-// not keep every held commit, no reflog of HEAD (core.logAllRefUpdates off), or
-// more entries than one call reads.
+// this worktree's HEAD reflog records after the note's second. Another
+// worktree's commits are not counted, a worktree the run made on the way
+// included: nothing tells a commit made there from a person's, and a commit
+// missed sends the issue to a person. ok=false is a count the host cannot vouch
+// for: a stash entry the note did not hold (the run put work aside), a note
+// that did not keep every held commit, no reflog of HEAD
+// (core.logAllRefUpdates off), or more entries than one call reads.
 //
 // ⚠ ONE READ-ONLY CALL, as heldElsewhere reads the stash: `log --walk-reflogs`
-// over HEAD, the other worktrees' HEADs and refs/stash, each subject cut by
-// git. Nothing of an entry is kept but its time, its commit and whether it is
-// a commit's.
+// over HEAD and refs/stash, each subject cut by git. Nothing of an entry is
+// kept but its time, its commit and whether it is a commit's.
 func (g *Git) ownCommits(ctx context.Context, note *Note) (int, bool) {
 	if !note.TipsAll {
 		return 0, false
 	}
-	names, err := g.otherHeads(ctx, note.Top)
-	if err != nil {
-		return 0, false
-	}
-	args := []string{"log", "--walk-reflogs", "--date=unix", "--format=%gd%x00%H%x00%<(" + strconv.Itoa(ownEntryWidth) + ",trunc)%gs", "--ignore-missing", "HEAD", "refs/stash"}
-	output, _, err := g.call(ctx, gitLocalLimit, append(append(args, names...), "--"), nil)
+	args := []string{"log", "--walk-reflogs", "--date=unix", "--format=%gd%x00%H%x00%<(" + strconv.Itoa(ownEntryWidth) + ",trunc)%gs", "--ignore-missing", "HEAD", "refs/stash", "--"}
+	output, _, err := g.call(ctx, gitLocalLimit, args, nil)
 	if err != nil || len(output) >= sys.DefaultMaxOutput {
 		return 0, false
 	}

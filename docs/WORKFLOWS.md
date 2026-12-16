@@ -1281,8 +1281,11 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     changed files: too many or too large), or `run-clean` (passed; count: files committed and pushed).
   - **The run's own commits (`own`).** With `run-clean`, `run-unpushed` and `run-no-upstream` the
     verdict also counts the commits the run made itself: the entries `commit`, `commit (amend)`,
-    `commit (initial)` and `commit (merge)` that the reflogs of this worktree's `HEAD` and of the
-    other worktrees' `HEAD`s record after the note's second. An amend or a rebase of its own commit
+    `commit (initial)` and `commit (merge)` that the reflog of this worktree's `HEAD` records after
+    the note's second. Commits made in another worktree of the repository, or in the main checkout
+    when the run is in a linked worktree, are not counted, and neither are those of a worktree the
+    run made on the way: a run that committed only there has `own` 0 and the issue goes to a person.
+    Two sessions in the same folder cannot be told apart. An amend or a rebase of its own commit
     keeps it counted; a pull, a checkout, a reset, a cherry-pick or a merge that git concluded by
     itself is not a commit of its own (a merge the run committed after editing it is). The agent
     leaves `own` out when it cannot vouch for it: a changed file it could not decide, a stash entry

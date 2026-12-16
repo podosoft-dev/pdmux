@@ -174,17 +174,6 @@ func TestRunOwnCommits(t *testing.T) {
 		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, -1)
 	})
 
-	t.Run("[TC-PDFLOW-713] a commit in a worktree of its own is its own", func(t *testing.T) {
-		work, root := upstreamed(t)
-		note := noted(t, work)
-		mine := filepath.Join(root, "mine")
-		byRun(t, work, "worktree", "add", "-q", "-b", "fix", mine)
-		put(t, mine, "m.txt", "the run's\n")
-		byRun(t, mine, "add", "m.txt")
-		byRun(t, mine, "commit", "-q", "-m", "mine")
-		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 1)
-	})
-
 	t.Run("[TC-PDFLOW-713] with no reflog of HEAD it cannot say", func(t *testing.T) {
 		work, _ := upstreamed(t)
 		runGit(t, work, "config", "core.logAllRefUpdates", "false")
@@ -195,5 +184,63 @@ func TestRunOwnCommits(t *testing.T) {
 		put(t, work, "a.txt", "the run's\n")
 		byRun(t, work, "commit", "-q", "-am", "run")
 		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, -1)
+	})
+}
+
+// commitIn adds a worktree on a new branch and commits a file there, as the run
+// does a few seconds after the note.
+func commitIn(t *testing.T, work, dir, branch, file string) {
+	t.Helper()
+	byRun(t, work, "worktree", "add", "-q", "-b", branch, dir)
+	put(t, dir, file, file+"\n")
+	byRun(t, dir, "add", file)
+	byRun(t, dir, "commit", "-q", "-m", file)
+}
+
+func TestOwnCommitsOfThisWorktree(t *testing.T) {
+	t.Run("[TC-PDAGENT-389] a commit of another worktree or the main checkout is not the run's own", func(t *testing.T) {
+		work, root := upstreamed(t)
+		other := filepath.Join(root, "other")
+		runGit(t, work, "worktree", "add", "-q", "-b", "other", other)
+		note := noted(t, work)
+		put(t, other, "o.txt", "somebody's\n")
+		byRun(t, other, "add", "o.txt")
+		byRun(t, other, "commit", "-q", "-m", "other")
+		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 0)
+
+		// The run is in a linked worktree; a person commits in the main checkout.
+		main, root := upstreamed(t)
+		mine := filepath.Join(root, "mine")
+		runGit(t, main, "worktree", "add", "-q", "-b", "mine", mine)
+		note = noted(t, mine)
+		put(t, main, "m.txt", "a person's\n")
+		byRun(t, main, "add", "m.txt")
+		byRun(t, main, "commit", "-q", "-m", "main")
+		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 0)
+	})
+
+	t.Run("[TC-PDAGENT-390] one commit of the run beside two of another worktree counts one", func(t *testing.T) {
+		work, root := upstreamed(t)
+		other := filepath.Join(root, "other")
+		runGit(t, work, "worktree", "add", "-q", "-b", "other", other)
+		note := noted(t, work)
+		put(t, work, "a.txt", "the run's\n")
+		byRun(t, work, "commit", "-q", "-am", "run")
+		for _, file := range []string{"o1.txt", "o2.txt"} {
+			put(t, other, file, file+"\n")
+			byRun(t, other, "add", file)
+			byRun(t, other, "commit", "-q", "-m", file)
+		}
+		got := changes(t, note)
+		if got.Reason != ReasonRunUnpushed || own(got) != 1 {
+			t.Fatalf("reason %s, own %d, want %s and 1", got.Reason, own(got), ReasonRunUnpushed)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-391] a worktree made after the note is not counted, the run's own included", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		commitIn(t, work, filepath.Join(root, "late"), "late", "l.txt")
+		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 0)
 	})
 }

@@ -1581,7 +1581,7 @@ type SessionCheckVerdict struct {
 	Reason string `json:"reason"`
 	Count  *int   `json:"count,omitempty"`
 	// Own is, for a clean rule with scope "run", the commits the run made
-	// itself as the HEAD reflogs record them; nil when the host cannot vouch
+	// itself as the HEAD reflog of its own worktree records them; nil when the host cannot vouch
 	// that nothing of the run is put aside or undecided.
 	Own *int `json:"own,omitempty"`
 }
