@@ -25,6 +25,8 @@
   import { filesApi } from "../api";
   import type { FileViewerState } from "../file-links.svelte";
   import FilePreviewPane from "./file-preview.svelte";
+  import FileCopyButton from "./file-copy-button.svelte";
+  import { copyableFile } from "../file-copy";
 
   let {
     viewer,
@@ -51,6 +53,8 @@
   const loader = $derived(viewer.loader);
   const markdown = $derived(loader.preview?.kind === "markdown");
   const failed = $derived(!viewer.gone && Boolean(loader.file?.error));
+  /** The text to copy: only while a text file is on screen, not while it loads, failed or is gone. */
+  const copyFile = $derived(viewer.gone ? null : copyableFile(loader.preview, loader.file, loader.fileLoading));
   let mode = $state("preview");
   // A link with a line points into the source; a Markdown file without one opens rendered.
   $effect(() => {
@@ -140,6 +144,9 @@
             <Button variant="ghost" size="icon" class={ICON_BUTTON} title={copy.openInFiles} aria-label={copy.openInFiles} onclick={showInFiles} data-testid="file-viewer-show-in-files">
               <FolderOpenIcon class="size-4" aria-hidden="true" />
             </Button>
+          {/if}
+          {#if copyFile}
+            <FileCopyButton file={copyFile} url={filesApi.url(viewer.hostId ?? "", path, false, temp)} class={ICON_BUTTON} testid="file-viewer-copy" />
           {/if}
           {#if viewer.hostId && path}
             <Button variant="ghost" size="icon" class={ICON_BUTTON} href={filesApi.url(viewer.hostId, path, false, temp)} title={i18n.t.dash.files.downloadLabel} aria-label={i18n.t.dash.files.downloadLabel} data-testid="file-viewer-download">

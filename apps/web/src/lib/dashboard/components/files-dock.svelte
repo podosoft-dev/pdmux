@@ -23,6 +23,8 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import SelectName from "#lib/components/select-name.svelte";
+  import FileCopyButton from "./file-copy-button.svelte";
+  import { copyableFile } from "../file-copy";
   import { toast } from "svelte-sonner";
   import { filesApi } from "../api";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -196,6 +198,8 @@
   });
   const listingDate = (epochSeconds: number): string => listingStamp.format(new Date(epochSeconds * 1000));
 
+  /** The previewed file when it has text to copy; null for a picture, a binary file or a failed read. */
+  const copyFile = $derived(copyableFile(files.preview, files.file, files.fileLoading));
   const hostName = $derived(hosts.find((host) => host.id === files.hostId)?.label ?? i18n.t.dash.files.pickHost);
 
   /**
@@ -467,7 +471,8 @@
     {#if files.preview?.kind === "markdown"}
       <Tabs.List class="h-7"><Tabs.Trigger value="preview" class="px-2 text-xs">{i18n.t.dash.files.preview.rendered}</Tabs.Trigger><Tabs.Trigger value="source" class="px-2 text-xs">{i18n.t.dash.files.preview.source}</Tabs.Trigger></Tabs.List>
     {/if}
-    {#if files.preview && files.hostId}<Button variant="ghost" size="icon" class="size-7 shrink-0" href={filesApi.url(files.hostId, files.preview.path)} aria-label={i18n.t.dash.files.downloadLabel}><DownloadIcon class="size-4" /></Button>{/if}
+    {#if copyFile}<FileCopyButton file={copyFile} url={filesApi.url(files.hostId ?? "", files.preview?.path ?? copyFile.path)} class="size-7 shrink-0 tap-target" testid="file-preview-copy" />{/if}
+    {#if files.preview && files.hostId}<Button variant="ghost" size="icon" class="size-7 shrink-0 tap-target" href={filesApi.url(files.hostId, files.preview.path)} aria-label={i18n.t.dash.files.downloadLabel}><DownloadIcon class="size-4" /></Button>{/if}
   {/snippet}
   {#snippet previewContent()}
     {#if files.preview && files.hostId}

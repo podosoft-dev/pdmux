@@ -399,7 +399,7 @@ export interface SelectionSource {
  * stopped working purely because Shift+drag had just copied that line. Writing the same
  * string to the clipboard twice costs nothing; refusing to costs the user their copy.
  */
-export function selectionCopier(term: SelectionSource, copy: (text: string) => void | Promise<void>): () => void {
+export function selectionCopier(term: SelectionSource, copy: (text: string) => void | Promise<unknown>): () => void {
 	return () => {
 		const selection = term.getSelection();
 		if (!selection) return;
@@ -1486,7 +1486,8 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 };
 
 /**
- * Put text on the clipboard.
+ * Put text on the clipboard. Resolves `true` when the browser took it and `false` when it
+ * refused (it never rejects), so a screen that has a button for this can say so.
  *
  * `navigator.clipboard` needs a secure context, and a self-hosted deployment is
  * reachable over plain http while it is being set up — losing copy there would be
@@ -1496,20 +1497,20 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 export async function writeClipboard(
 	text: string,
 	clipboard: Pick<Clipboard, 'writeText'> | null = typeof navigator !== 'undefined' ? navigator.clipboard : null,
-): Promise<void> {
+): Promise<boolean> {
 	if (clipboard && typeof clipboard.writeText === 'function') {
 		try {
 			await clipboard.writeText(text);
-			return;
+			return true;
 		} catch {
 			// falls through to the legacy path
 		}
 	}
-	legacyCopy(text);
+	return legacyCopy(text);
 }
 
-function legacyCopy(text: string): void {
-	if (typeof document === 'undefined') return;
+function legacyCopy(text: string): boolean {
+	if (typeof document === 'undefined') return false;
 	const area = document.createElement('textarea');
 	area.value = text;
 	area.style.position = 'fixed';
@@ -1522,7 +1523,9 @@ function legacyCopy(text: string): void {
 	const previous = document.activeElement;
 	area.select();
 	try {
-		document.execCommand('copy');
+		return document.execCommand('copy');
+	} catch {
+		return false;
 	} finally {
 		area.remove();
 		if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });

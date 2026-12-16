@@ -43,6 +43,18 @@
   VM providers, notification targets, workflow steps and sessions), end the name in an ellipsis,
   carry the whole name as a tooltip and show it in full, wrapped, in the open list. The git panel's
   host select also takes a share of the room the header has left, up to 10rem.
+- The file preview, in the files panel and in the viewer a terminal link opens, has a "Copy all"
+  button beside the download button. It copies the whole file as its text, without line numbers and
+  the same for a rendered Markdown file: what the preview holds when that is all of the file, and
+  otherwise the raw file fetched from the host (a file the preview cut by lines, line length or size,
+  and a file with Windows line ends, which is copied with them). The button shows that it is working,
+  a second tap sends no second request, and opening another file or closing the panel drops the copy
+  and leaves the clipboard alone. A file that cannot be read whole (an error, a host that drops half
+  way) copies nothing and says so. A file over 20 MB is not copied and the sentence says its size and
+  to download it. Where the browser accepts a copy only in the tap itself (Safari) the text is handed
+  over as a promise inside the tap; where it still refuses, the whole file is kept ready and one more
+  tap copies it. It has no button for a picture, a PDF, sound, video, a binary file or a file that
+  could not be read, and it works on a plain-http address too.
 
 ## 0.23.0
 

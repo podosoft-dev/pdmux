@@ -11,15 +11,22 @@ import { selectionCopier, writeClipboard } from '../src/adapters/terminal-surfac
 describe('[TC-PDUI-050] copying text survives a hostile clipboard', () => {
 	it('[TC-PDUI-050] uses the async clipboard when it is available', async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
-		await writeClipboard('hello', { writeText });
+		await expect(writeClipboard('hello', { writeText })).resolves.toBe(true);
 		expect(writeText).toHaveBeenCalledWith('hello');
 	});
 
 	it('[TC-PDUI-050] falls back when the write is refused, and never throws', async () => {
 		const exec = vi.fn().mockReturnValue(true);
 		Object.defineProperty(document, 'execCommand', { value: exec, configurable: true });
-		await expect(writeClipboard('x', { writeText: vi.fn().mockRejectedValue(new Error('denied')) })).resolves.toBeUndefined();
+		await expect(writeClipboard('x', { writeText: vi.fn().mockRejectedValue(new Error('denied')) })).resolves.toBe(true);
 		expect(exec).toHaveBeenCalledWith('copy');
+	});
+
+	it('[TC-PDUI-050] says so when neither path took the text, and still never throws', async () => {
+		Object.defineProperty(document, 'execCommand', { value: vi.fn().mockReturnValue(false), configurable: true });
+		await expect(writeClipboard('x', { writeText: vi.fn().mockRejectedValue(new Error('denied')) })).resolves.toBe(false);
+		Object.defineProperty(document, 'execCommand', { value: vi.fn().mockImplementation(() => { throw new Error('blocked'); }), configurable: true });
+		await expect(writeClipboard('x', null)).resolves.toBe(false);
 	});
 
 	it('[TC-PDUI-050] falls back when there is no clipboard API at all', async () => {

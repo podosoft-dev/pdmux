@@ -13,7 +13,8 @@
     "lint": "bunx --bun svelte-kit sync && bunx --bun svelte-check --tsconfig ./tsconfig.json",
     "test": "bunx --bun vitest run",
     "test:file-transfers-ui": "bunx playwright test --config test/file-transfers-ui/playwright.config.ts",
-    "test:select-names-ui": "bunx playwright test --config test/select-names-ui/playwright.config.ts"
+    "test:select-names-ui": "bunx playwright test --config test/select-names-ui/playwright.config.ts",
+    "test:file-copy-ui": "bunx playwright test --config test/file-copy-ui/playwright.config.ts"
   },
   "dependencies": {
     "@better-auth/electron": "1.7.30",
