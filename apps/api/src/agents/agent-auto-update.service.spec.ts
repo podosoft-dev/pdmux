@@ -82,13 +82,13 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     await ctx.auto.idle();
   }
 
-  async function report(hostId: string, phase: UpdateStatus["phase"], agentVersion?: string): Promise<void> {
+  async function report(hostId: string, phase: UpdateStatus["phase"], agentVersion?: string, why: { code: string | null; message: string } = { code: null, message: "" }): Promise<void> {
     const sent = ctx.frames.get(hostId)?.at(-1);
     await ctx.hostRepo.update(
       { id: hostId },
       {
         ...(agentVersion ? { agentVersion } : {}),
-        lastUpdate: { commandId: sent?.update.commandId ?? crypto.randomUUID(), phase, progressPct: null, currentVersion: agentVersion ?? "1.1.0", targetVersion: LATEST, code: null, message: "", shellPanes: 0, sessionPanes: 0 },
+        lastUpdate: { commandId: sent?.update.commandId ?? crypto.randomUUID(), phase, progressPct: null, currentVersion: agentVersion ?? "1.1.0", targetVersion: LATEST, ...why, shellPanes: 0, sessionPanes: 0 },
       },
     );
     ctx.auto.handleEvent({ type: "host.update", hostId });
@@ -178,6 +178,34 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     const third = ids.find((id) => id !== first && id !== second) as string;
     await hello(third);
     expect(sent(third)).toEqual([]);
+  });
+
+  it("[TC-PDAGENT-485] hosts that kept their sessions do not hold the version back from the others, and are not sent it again", async () => {
+    const line =
+      "the new binary failed its connection check (exit 1): This update would end the sessions that are open on this host (service.sudo_refused). " +
+      "The agent cannot change that itself: sudo asks for a password or does not allow it. pdmux-agent.service needs OOMPolicy=continue and KillMode=process.";
+    const ids = await Promise.all(["a", "b", "c"].map((label) => host(label, "1.1.0")));
+    for (const id of ids) await hello(id);
+    const refused: string[] = [];
+    while (refused.length < 2) {
+      const next = ids.find((id) => !refused.includes(id) && sent(id).length > 0) as string;
+      expect(next).toBeDefined();
+      refused.push(next);
+      await report(next, "failed", undefined, { code: "VERIFY_FAILED", message: line });
+    }
+    const third = ids.find((id) => !refused.includes(id)) as string;
+    expect(sent(third)).toEqual([LATEST]);
+    for (const id of refused) {
+      await hello(id);
+      expect(sent(id)).toEqual([LATEST]);
+    }
+    // Any other failure of the trial still counts.
+    const more = await Promise.all(["d", "e", "f"].map((label) => host(label, "1.1.0")));
+    await report(third, "failed", undefined, { code: "VERIFY_FAILED", message: line.replace("KillMode", "patience") });
+    for (const id of more) await hello(id);
+    const fourth = more.find((id) => sent(id).length > 0) as string;
+    await report(fourth, "failed", undefined, { code: "VERIFY_FAILED", message: "the new binary failed its connection check (exit 1): verify failed: no connection within 8000ms" });
+    expect(more.filter((id) => sent(id).length > 0)).toEqual([fourth]);
   });
 
   it("frees the slot of an update that never reported back", async () => {

@@ -420,8 +420,22 @@ The running agent does call `systemctl`, for one thing: a unit that an older ins
 - **`sudo -n` gets constants**: `/bin/sh -c <script>` with the drop-in folder, the path of `systemctl`
   and one of three texts as its arguments, a fixed `PATH`, and nothing else of the environment. The
   programs are looked up in `/usr/bin` and `/bin`, not on the account's `PATH`.
-- **One try per agent version and unit**, written to `service-repair.json` in the state directory before
-  it is made. When that file cannot be written, no try is made.
+- **Before an update, `verify` does it** (`internal/cli/update_guard.go`), so that the restart of the
+  update itself leaves the sessions. Every release since 0.1.7 runs `<new binary> verify --server
+  <url>?mode=verify --config <path>` before the swap, gives it 60 seconds, and on a failure keeps the
+  old binary and reports `VERIFY_FAILED` with the first line of the output, cut at 300 bytes. So this
+  works for agents that know nothing of it. It acts only for such a URL, and only when its parent is
+  the unit's `MainPID`; a `verify` somebody types connects and nothing else.
+- **What would end** is looked for in `/proc`: a tmux server, or a session engine with a program, in the
+  unit's cgroup. With none, or with an operator's own `KillMode`, the update goes on whatever the unit
+  says. Otherwise `verify` ends with 1 and the line `This update would end the sessions that are open on
+  this host (service.<reason>). <why>. <unit> needs KillMode=process.`, with `OOMPolicy=continue and`
+  before the setting where that is missing too. The server and the host page read the reason, the unit
+  and the settings out of that line. A change to it is a change of contract.
+- **It never waits long.** 40 seconds are for all of it. A sudo that hangs runs as root and cannot be
+  ended by the agent's account, so it is left behind.
+- **One try per agent version and unit when the agent starts**, written to `service-repair.json` in the
+  state directory before it is made. When that file cannot be written, no try is made.
 - **The host page** gets it as a heartbeat diagnostic, `service.<reason>`: `sudo_refused`, `not_admin`,
   `no_sudo`, `repair_failed` or `not_applied`. The page builds the command itself from the unit's name
   and the two known settings. While the notice is up the agent reads the unit again every minute.

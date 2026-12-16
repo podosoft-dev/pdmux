@@ -147,6 +147,11 @@
     update it adds one file, `pdmux-agent.service.d/50-pdmux-agent.conf`, when the service lacks this
     setting or `KillMode=process` (which keeps the terminals through a restart of the agent), and has
     systemd read it. Nothing is restarted.
+  - **An update no longer ends the sessions of a host whose service lacks `KillMode=process`**, also
+    when the agent there is an older one. The new version adds the setting before it is put in place.
+    Where it may not and sessions are open, **the update is given up**: the old agent and the sessions
+    go on, and the host page shows one command to run before you update that host again. Such a host
+    does not stop the automatic update of the others.
   - **It uses sudo for that** where the service is a system service and the agent's account is not
     root, but is in the group `sudo`, `wheel` or `admin` and may use sudo without a password. It is the
     first and only command the agent runs as root: it is fixed in the program, the server cannot ask

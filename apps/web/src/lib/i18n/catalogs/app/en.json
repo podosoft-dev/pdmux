@@ -648,6 +648,7 @@
         "REDIRECT_REFUSED": "The download was sent to another server, so the agent refused it.",
         "DOWNLOAD_FAILED": "The download did not finish.",
         "VERIFY_FAILED": "The new version could not connect, so the old one stays.",
+        "SESSIONS_OPEN": "The update would have ended the sessions open on this host, so the old version stays. One command on the host fixes that: see Agent service settings on the host's page.",
         "SWAP_FAILED": "The new file could not be put in place, so the old one stays.",
         "STATE_UNWRITABLE": "The agent cannot write to its state folder.",
         "PROBATION_EXPIRED": "The new version was not confirmed in time, so the agent went back to the old one.",
@@ -1153,11 +1154,18 @@
         "no_sudo": "The agent could not fix this itself: this host has no sudo.",
         "repair_failed": "The agent tried to fix this and failed.",
         "not_applied": "The agent changed the setting, but it is not in effect.",
+        "off": "The host's config file says the agent leaves its service alone (\"serviceRepair\": false).",
+        "not_known": "The agent could not read the settings of its service.",
         "other": "The agent could not fix this itself."
       },
       "run": "Run this once on the host. The agent and the terminals keep running.",
       "runRoot": "Run this once on the host as root. The agent and the terminals keep running.",
-      "doctor": "Run \"pdmux-agent doctor\" on the host to see the command that fixes it."
+      "doctor": "Run \"pdmux-agent doctor\" on the host to see the command that fixes it.",
+      "update": {
+        "run": "Run this once on the host, then update the agent again. The agent and the terminals keep running.",
+        "root": "Run this once on the host as root, then update the agent again. The agent and the terminals keep running.",
+        "user": "Run this once on the host with the account the agent runs as, then update the agent again. The agent and the terminals keep running."
+      }
     },
     "gitRoots": {
       "title": "Git repositories",

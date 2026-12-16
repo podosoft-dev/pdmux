@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { serviceNotice } from "../src/lib/hosts/service-words.js";
+import type { UpdateStatus } from "@pdmux/protocol";
+import { updateFailure } from "../src/lib/dashboard/agent-update.js";
+import type { HostView } from "../src/lib/dashboard/types.js";
+import { keptNotice, serviceNotice, sessionsKept } from "../src/lib/hosts/service-words.js";
 import en from "../src/lib/i18n/catalogs/app/en.json";
 import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import type { Messages } from "../src/lib/i18n/messages.js";
@@ -61,5 +64,61 @@ describe("[TC-PDAGENT-439] what the host page says about a service the agent cou
   it("[TC-PDAGENT-439] says nothing for a host whose service is fine", () => {
     expect(serviceNotice(said("sudo_refused", BOTH).slice(0, 1), t)).toBeNull();
     expect(serviceNotice([], t)).toBeNull();
+  });
+});
+
+describe("[TC-PDWEB-482] what the host page says about an update that was given up to keep the sessions", () => {
+  // What an agent of 0.1.49 sends: its own words, then the new binary's line (updateRefusal in
+  // agent/internal/cli/update_guard.go).
+  const failed = (line: string, over: Partial<UpdateStatus> = {}) =>
+    ({ phase: "failed", code: "VERIFY_FAILED", targetVersion: "0.1.51", message: `the new binary failed its connection check (exit 1): ${line}`, ...over }) as UpdateStatus;
+  const line = (why: string, unit: string, text = "The agent cannot change that itself: sudo asks for a password or does not allow it", needs = "OOMPolicy=continue and KillMode=process") =>
+    `This update would end the sessions that are open on this host (service.${why}). ${text}. ${unit} needs ${needs}.`;
+
+  it("[TC-PDWEB-482] says why and the one command, in both languages", () => {
+    const update = failed(line("sudo_refused", "pdmux-agent.service"));
+    expect(keptNotice(update, t)).toEqual({
+      costs: [en.dash.service.cost.OOMPolicy, en.dash.service.cost.KillMode],
+      why: en.dash.service.why.sudo_refused,
+      todo: en.dash.service.update.run,
+      command:
+        "sudo sh -c 'umask 022; mkdir -p /etc/systemd/system/pdmux-agent.service.d && printf \"[Service]\\nOOMPolicy=continue\\nKillMode=process\\n\" > /etc/systemd/system/pdmux-agent.service.d/50-pdmux-agent.conf && systemctl daemon-reload'",
+    });
+    expect(keptNotice(update, tKo)).toMatchObject({ why: ko.dash.service.why.sudo_refused, todo: ko.dash.service.update.run });
+    const host = { agentVersion: "0.1.49", lastUpdate: update } as HostView;
+    expect(updateFailure(host, en.dash.agent)).toEqual({ word: en.dash.agent.chip.failed, code: "SESSIONS_OPEN", sentence: en.dash.agent.reason.SESSIONS_OPEN });
+    expect(updateFailure(host, ko.dash.agent)?.sentence).toBe(ko.dash.agent.reason.SESSIONS_OPEN);
+  });
+
+  it("[TC-PDWEB-482] gives the command for root where there is no sudo, and the account's own for its own service", () => {
+    expect(keptNotice(failed(line("no_sudo", "pdmux-agent.service")), t)).toMatchObject({ todo: en.dash.service.update.root, command: expect.stringMatching(/^sh -c .*\/etc\/systemd\/system\//) });
+    const user = keptNotice(failed(line("off", "pdmux-agent-dev.service (--user)", `The config file's "serviceRepair" is false`, "KillMode=process")), t);
+    expect(user).toMatchObject({ why: en.dash.service.why.off, todo: en.dash.service.update.user });
+    expect(user?.command).toBe(
+      "sh -c 'umask 022; mkdir -p ~/.config/systemd/user/pdmux-agent-dev.service.d && printf \"[Service]\\nKillMode=process\\n\" > ~/.config/systemd/user/pdmux-agent-dev.service.d/50-pdmux-agent.conf && systemctl --user daemon-reload'",
+    );
+    for (const why of ["repair_failed", "not_applied", "not_known", "a_later_reason"]) {
+      expect(keptNotice(failed(line(why, "pdmux-agent.service")), t)?.command).toContain("KillMode=process");
+    }
+    expect(keptNotice(failed(line("a_later_reason", "pdmux-agent.service")), t)?.why).toBe(en.dash.service.why.other);
+  });
+
+  it("[TC-PDWEB-482] leaves every other outcome as it was, and takes no command from a host", () => {
+    for (const update of [
+      null,
+      failed("verify failed: no connection within 8000ms"),
+      failed(line("off", "pdmux-agent.service"), { code: "SWAP_FAILED" }),
+      failed(line("off", "pdmux-agent.service"), { phase: "done" }),
+      failed(line("off", "pdmux-agent.service;reboot")),
+      failed(line("off", "ssh.service")),
+      failed(`${line("off", "pdmux-agent.service")} reboot`),
+      failed(line("off", "pdmux-agent.service", "x", "ExecStart=reboot")),
+      failed(line("off", "pdmux-agent.service", "x", "OOMPolicy=continue")),
+    ]) {
+      expect(sessionsKept(update)).toBeNull();
+      expect(keptNotice(update, t)).toBeNull();
+    }
+    const host = { agentVersion: "0.1.49", lastUpdate: failed("verify failed: no connection") } as HostView;
+    expect(updateFailure(host, en.dash.agent)).toMatchObject({ code: "VERIFY_FAILED", sentence: en.dash.agent.reason.VERIFY_FAILED });
   });
 });

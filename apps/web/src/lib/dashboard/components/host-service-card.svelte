@@ -2,7 +2,8 @@
   /**
    * The agent's own systemd service lacks a setting that keeps this host's terminals alive, and
    * the agent could not add it (`serviceNotice`). Drawn only then: the agent fixes most hosts
-   * itself, and the card goes when a person has run the command.
+   * itself, and the card goes when a person has run the command. An update that was given up for
+   * the same reason shows it too (`keptNotice`), until an update goes through.
    */
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
@@ -10,14 +11,15 @@
   import CopyIcon from "@lucide/svelte/icons/copy";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import { writeClipboard } from "@pdmux/ui";
-  import type { AgentDiagnostic } from "@pdmux/protocol";
+  import type { AgentDiagnostic, UpdateStatus } from "@pdmux/protocol";
   import { getI18n } from "#lib/i18n/index.js";
-  import { serviceNotice } from "#lib/hosts/service-words.js";
+  import { keptNotice, serviceNotice } from "#lib/hosts/service-words.js";
 
-  let { diagnostics }: { diagnostics: AgentDiagnostic[] } = $props();
+  /** `update`: the last update that still stands (`updateNotice`). */
+  let { diagnostics, update }: { diagnostics: AgentDiagnostic[]; update: UpdateStatus | null } = $props();
 
   const i18n = getI18n();
-  const notice = $derived(serviceNotice(diagnostics, i18n.t));
+  const notice = $derived(serviceNotice(diagnostics, i18n.t) ?? keptNotice(update, i18n.t));
   let copied = $state(false);
 
   async function copy(command: string): Promise<void> {

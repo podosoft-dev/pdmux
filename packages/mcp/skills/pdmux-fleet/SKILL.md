@@ -120,6 +120,9 @@ it worked. Only `HOST_OFFLINE`, `AGENT_RELEASE_UNAVAILABLE` and
 host — `VERIFY_FAILED`, `SWAP_FAILED`, `NO_RESTART_SOURCE`, `PROBATION_EXPIRED`,
 `ROLLBACK_FAILED` and the rest — and is read with
 `host_agent_update_status { hostId }`. Poll it and correlate on `commandId`.
+A `VERIFY_FAILED` whose message ends in `KillMode=process.` means the update
+would have ended the sessions open on that host, so the agent kept the old version.
+A person runs the command on the host's page once, then the update works.
 
 The plain path is safe: the agent proves the new binary can connect **before**
 swapping and restores the old one if it cannot. `force` skips the version check,

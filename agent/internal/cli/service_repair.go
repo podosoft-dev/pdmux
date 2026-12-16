@@ -188,17 +188,38 @@ func systemTool(name string) string {
 	return ""
 }
 
+// runServiceCommand gives a command 30 seconds, or what is left of ctx. ⚠ SUDO CANNOT BE ENDED
+// BY THE ACCOUNT THAT STARTED IT: it runs as root, so a signal is refused and waiting for it has
+// no end. One that hangs is left behind, and the answer is that it did not finish.
 func runServiceCommand(ctx context.Context, env, argv []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	command := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	command.Dir, command.Env, command.WaitDelay = "/", env, time.Second
-	out, err := command.Output()
-	var exited *exec.ExitError
-	if errors.As(err, &exited) && len(exited.Stderr) > 0 {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exited.Stderr)))
+	type answer struct {
+		out string
+		err error
 	}
-	return string(out), err
+	answered := make(chan answer, 1)
+	go func() {
+		defer cancel()
+		out, err := command.Output()
+		var exited *exec.ExitError
+		if errors.As(err, &exited) && len(exited.Stderr) > 0 {
+			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(exited.Stderr)))
+		}
+		answered <- answer{string(out), err}
+	}()
+	select {
+	case done := <-answered:
+		return done.out, done.err
+	case <-ctx.Done():
+	}
+	select {
+	case done := <-answered:
+		return done.out, done.err
+	case <-time.After(2 * time.Second):
+		return "", fmt.Errorf("%s did not finish: %w", argv[0], ctx.Err())
+	}
 }
 
 // serviceLook is what is in force for a unit and what this agent's drop-in should hold.
@@ -249,7 +270,7 @@ func (h serviceHost) look(ctx context.Context, unit serviceUnit) (serviceLook, e
 	}
 	look.mainPID = look.force["MainPID"]
 
-	ours := filepath.Join(unit.folder(h.roots), serviceDropIn)
+	ours, theirs := filepath.Join(unit.folder(h.roots), serviceDropIn), false
 	if info, err := os.Lstat(ours); err == nil {
 		text := []byte{}
 		if info.Mode().IsRegular() {
@@ -261,14 +282,13 @@ func (h serviceHost) look(ctx context.Context, unit serviceUnit) (serviceLook, e
 		if look.now, unchanged = keysOfServiceText(string(text)); !unchanged || len(look.now) == 0 {
 			// Somebody's own file under this name: edited, made with serviceCommand, or a
 			// link that masks it. It is theirs, so there is nothing left to write.
-			look.now = nil
-			return look, nil
+			look.now, theirs = nil, true
 		}
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return look, err
 	}
 	for _, path := range append([]string{look.force["FragmentPath"]}, strings.Fields(look.force["DropInPaths"])...) {
-		if path == "" || filepath.Clean(path) == ours {
+		if path == "" || filepath.Clean(path) == ours && !theirs {
 			continue
 		}
 		text, err := os.ReadFile(path)
@@ -278,6 +298,9 @@ func (h serviceHost) look(ctx context.Context, unit serviceUnit) (serviceLook, e
 		for key, value := range serviceValues(string(text)) {
 			look.chosen[key] = value
 		}
+	}
+	if theirs {
+		return look, nil
 	}
 	for _, setting := range serviceSettings {
 		inForce, known := look.force[setting.key]
@@ -358,8 +381,10 @@ type ServiceRepair struct {
 	pid, uid          int
 	cgroup            func() string
 	groups            func() []string
-	again             time.Duration
-	notice            atomic.Pointer[protocol.AgentDiagnostic]
+	// proc is /proc.
+	proc   string
+	again  time.Duration
+	notice atomic.Pointer[protocol.AgentDiagnostic]
 }
 
 // NewServiceRepair is the repair of this process's service.
@@ -372,6 +397,7 @@ func NewServiceRepair(off bool, version string, logger *log.Logger) *ServiceRepa
 		pid:      os.Getpid(), uid: os.Getuid(),
 		cgroup: func() string { text, _ := config.ReadFileOrMissing("/proc/self/cgroup"); return text },
 		groups: accountGroups,
+		proc:   "/proc",
 		again:  time.Minute,
 	}
 }
@@ -409,7 +435,7 @@ func (s *ServiceRepair) start(ctx context.Context) (unit serviceUnit, reason str
 	if !ok {
 		return unit, ""
 	}
-	look, reason := s.repair(ctx, unit)
+	look, reason, _ := s.repair(ctx, unit, false)
 	s.tell(unit, look, reason)
 	return unit, reason
 }
@@ -422,34 +448,34 @@ func (s *ServiceRepair) tell(unit serviceUnit, look serviceLook, reason string) 
 	s.notice.Store(&protocol.AgentDiagnostic{Level: protocol.DiagnosticWarn, Code: collect.CodeServicePrefix + reason, Message: serviceMessage(unit, look.missing, repairReasons[reason])})
 }
 
-// repair makes the one try. reason is why a setting is still missing, "" when none is or
-// when it is not this agent's to change.
-func (s *ServiceRepair) repair(ctx context.Context, unit serviceUnit) (look serviceLook, reason string) {
-	look, err := s.host.look(ctx, unit)
+// repair makes the one try, or with again set another one. reason is why a setting is still
+// missing, "" when none is or when it is not this agent's to change, and err what went wrong.
+func (s *ServiceRepair) repair(ctx context.Context, unit serviceUnit, again bool) (look serviceLook, reason string, err error) {
+	look, err = s.host.look(ctx, unit)
 	// ⚠ THE CGROUP ALONE DOES NOT SAY THIS IS THE SERVICE: a shell in a terminal of this host
 	// is in it too, and so is an agent somebody starts there to try something out.
 	if err != nil || look.mainPID != fmt.Sprint(s.pid) {
 		if err != nil {
 			s.Logger.Info("Left the service settings as they are", log.F("unit", unit.name), log.F("error", err))
 		}
-		return serviceLook{}, ""
+		return serviceLook{}, "", err
 	}
 	if look.settled() {
-		return look, ""
+		return look, "", nil
 	}
 	before := readServiceRecords(s.stateDir)[unit.recordKey()]
-	if before.Version == s.version && (before.Reason != "" || slices.Equal(before.Keys, look.want)) {
+	if !again && before.Version == s.version && (before.Reason != "" || slices.Equal(before.Keys, look.want)) {
 		if before.Reason == "" {
 			before.Reason = repairNotApplied
 		}
-		return look, before.Reason
+		return look, before.Reason, nil
 	}
 	// Written down first: a try that ends the agent, or that nothing could be written about,
 	// must not be made again at every start.
 	record := serviceRecord{Version: s.version, Keys: look.want, Reason: repairFailed}
 	if err := writeServiceRecord(s.stateDir, unit, record); err != nil {
 		s.Logger.Warn("Left the service settings as they are: the state directory cannot be written", log.F("unit", unit.name), log.F("error", err))
-		return look, repairFailed
+		return look, repairFailed, err
 	}
 	record.Reason, err = s.put(ctx, unit, serviceText(look.want))
 	// What counts is what systemd answers now, not that a file was written.
@@ -473,7 +499,7 @@ func (s *ServiceRepair) repair(ctx context.Context, unit serviceUnit) (look serv
 	} else {
 		s.Logger.Warn("Service settings could not be put right", append(fields, log.F("reason", record.Reason), log.F("error", err))...)
 	}
-	return look, record.Reason
+	return look, record.Reason, err
 }
 
 // put writes the drop-in, or deletes it when text is "", and has systemd read it.

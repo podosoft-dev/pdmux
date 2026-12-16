@@ -62,7 +62,7 @@
   import { discoveredPorts, filterPorts, suggestServiceLabel, type DiscoveredPort } from "@pdmux/core";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { agentUpdateApi, cloudflareApi, errorCode, gitApi, hostsApi, servicesApi, tokensApi } from "#lib/dashboard/api.js";
-  import { paneSlots, updateFailure, updateInFlight } from "#lib/dashboard/agent-update.js";
+  import { paneSlots, updateFailure, updateInFlight, updateNotice } from "#lib/dashboard/agent-update.js";
   import { disconnectedWords } from "#lib/dashboard/disconnected.js";
   import { updateOffered } from "./host-filters.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
@@ -852,7 +852,7 @@
   <VmHostCard {host} canManage={canManage} now={shell.feed.now} onChanged={() => shell.feed.refresh()} onDeleted={() => goto("/hosts")} />
 
   <!-- Only when the agent's own service can cut the terminals off and the agent could not fix it. -->
-  <HostServiceCard diagnostics={host.diagnostics} />
+  <HostServiceCard diagnostics={host.diagnostics} update={updateNotice(host)} />
 
   <Card.Root class="shrink-0" data-testid="host-services">
     <Card.Header>

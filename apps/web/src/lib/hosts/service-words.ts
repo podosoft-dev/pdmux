@@ -11,7 +11,7 @@
  * shell, and the message came from a host. Only a unit name of the installer's own form and
  * the two known settings go into it; anything else shows the sentences without a command.
  */
-import type { AgentDiagnostic } from "@pdmux/protocol";
+import type { AgentDiagnostic, UpdateStatus } from "@pdmux/protocol";
 import type { Messages } from "#lib/i18n/messages.js";
 
 const PREFIX = "service.";
@@ -38,7 +38,7 @@ export function serviceNotice(diagnostics: readonly AgentDiagnostic[], t: Messag
   const named = needs?.[2]?.split(" and ") ?? [];
   const settings = SETTINGS.filter((setting) => named.includes(setting));
   const command = needs?.[1] && settings.length > 0 && BY_HAND.includes(reason) ? serviceCommand(needs[1], settings, reason !== "no_sudo") : null;
-  const costs = settings.map((setting) => (setting === "KillMode=process" ? words.cost.KillMode : words.cost.OOMPolicy));
+  const costs = settings.map(costOf(words));
   return {
     costs: costs.length > 0 ? costs : [words.cost.other],
     why: Object.entries(words.why).find(([key]) => key === reason)?.[1] ?? words.why.other,
@@ -47,9 +47,42 @@ export function serviceNotice(diagnostics: readonly AgentDiagnostic[], t: Messag
   };
 }
 
+/**
+ * The line a new agent binary fails an update with when the restart would end the host's sessions
+ * (`updateRefusal`, agent/internal/cli/update_guard.go). Agents that know nothing of it pass it on
+ * as why the new binary failed, so the code is `VERIFY_FAILED` like any other.
+ */
+const KEPT = /\(service\.([a-z_]{1,32})\)\. .* (pdmux-agent(?:-[a-z0-9][a-z0-9-]{0,15})?\.service)( \(--user\))? needs ((?:OOMPolicy=continue and )?KillMode=process)\.$/;
+
+/** Why an update was given up to keep the host's sessions. Null for every other outcome. */
+export function sessionsKept(update: Pick<UpdateStatus, "phase" | "code" | "message"> | null): { why: string; unit: string; user: boolean; settings: string[] } | null {
+  if (update?.phase !== "failed" || update.code !== "VERIFY_FAILED") return null;
+  const said = KEPT.exec(update.message ?? "");
+  return said ? { why: said[1]!, unit: said[2]!, user: said[3] !== undefined, settings: said[4]!.split(" and ") } : null;
+}
+
+/**
+ * The same card for a host whose update was given up. The agent there may be too old to say
+ * anything about its service itself, so here the command is always given.
+ */
+export function keptNotice(update: UpdateStatus | null, t: Messages): ServiceNotice | null {
+  const kept = sessionsKept(update);
+  if (!kept) return null;
+  const words = t.dash.service;
+  const root = kept.why === "no_sudo";
+  return {
+    costs: kept.settings.map(costOf(words)),
+    why: Object.entries(words.why).find(([key]) => key === kept.why)?.[1] ?? words.why.other,
+    todo: kept.user ? words.update.user : root ? words.update.root : words.update.run,
+    command: serviceCommand(kept.unit, kept.settings, !root, kept.user),
+  };
+}
+
+const costOf = (words: Messages["dash"]["service"]) => (setting: string) => (setting === "KillMode=process" ? words.cost.KillMode : words.cost.OOMPolicy);
+
 /** The same command `pdmux-agent doctor` prints (agent/internal/cli/service_repair.go). */
-function serviceCommand(unit: string, settings: readonly string[], sudo: boolean): string {
-  const folder = `/etc/systemd/system/${unit}.d`;
+function serviceCommand(unit: string, settings: readonly string[], sudo: boolean, user = false): string {
+  const folder = `${user ? "~/.config/systemd/user" : "/etc/systemd/system"}/${unit}.d`;
   const lines = settings.map((setting) => `${setting}\\n`).join("");
-  return `${sudo ? "sudo " : ""}sh -c 'umask 022; mkdir -p ${folder} && printf "[Service]\\n${lines}" > ${folder}/50-pdmux-agent.conf && systemctl daemon-reload'`;
+  return `${sudo && !user ? "sudo " : ""}sh -c 'umask 022; mkdir -p ${folder} && printf "[Service]\\n${lines}" > ${folder}/50-pdmux-agent.conf && systemctl ${user ? "--user " : ""}daemon-reload'`;
 }

@@ -335,15 +335,24 @@ Five operational consequences follow:
   systemd's default, `stop`, one program that the kernel ends for using too much memory ends the whole
   service: the agent stops, and every terminal of the host is cut off. With `continue` only that program
   ends. An agent that is ended itself is still started again (`Restart=always`).
-- **A restart kills shell panes.** Multiplexer sessions survive and reattach; `shell`-target panes and
+- **A restart kills shell panes.** Sessions survive and reattach; `shell`-target panes and
   whatever was running in them end. That is why the confirmation dialog shows both numbers up front.
   ⚠ The first half holds only where the tmux server is outside the agent's cgroup or the unit has
-  `KillMode=process`.
+  `KillMode=process`. An update from 0.1.51 on sees to that first (below).
 
-⚠ **An update does not rewrite the unit, so the running agent adds what an older one lacks.** When it
-starts under a systemd unit that does not have one of these two settings, it writes one drop-in,
+⚠ **An update does not rewrite the unit, so the agent adds what an older one lacks.** Under a systemd
+unit that does not have one of these two settings, it writes one drop-in,
 `<unit>.d/50-pdmux-agent.conf`, has systemd read the unit files again (`daemon-reload`), and checks
 what is in force. It restarts nothing.
+
+**For `KillMode` this happens before the new binary is put in place**, because the restart of that very
+update would end the sessions. The agent that updates runs the new binary once to see that it can
+connect (that is so in every version), and in that run the new binary has the service put right. Where
+it cannot, and a session is open that would end, the run fails: **the update is given up, and the old
+agent and its sessions go on.** The host page says so and shows one command. Run it on the host and
+update the agent again. A host without open sessions is updated all the same, and so is one whose
+operator wrote another `KillMode`. `OOMPolicy` never holds an update up; the agent adds it when it
+starts.
 
 | Agent | How it writes the file |
 |---|---|
@@ -356,10 +365,11 @@ what is in force. It restarts nothing.
   nothing from the config file or the environment is in it. The host's sudo log shows it.
 - **A value you wrote wins**, in the unit or in another drop-in, also one you write later. systemd's own
   default does not count as a choice. `systemctl edit pdmux-agent` is the place for yours.
-- **One try per agent version.** A refusal counts as one, so a host whose sudo says no is asked once
-  after an update and not at every start.
+- **One try per agent version when it starts, and one in each update.** A refusal counts as one, so a
+  host whose sudo says no is not asked at every start.
 - **To switch it off**, put `"serviceRepair": false` in the host's `agent.json` and restart the agent.
-  Do it before the update if the agent must not touch the service at all. The file an earlier start
+  Do it before the update if the agent must not touch the service at all. An update that would end open
+  sessions is given up there too. The file an earlier start
   wrote stays until you delete it. `pdmux-agent uninstall` deletes it with the unit.
 
 ```bash

@@ -122,6 +122,9 @@ type Deps struct {
 	RunAs       func(account, home string, argv []string) int
 	// Service is what `doctor` reads the agent's service with; nil is this machine's systemd.
 	Service *serviceHost
+	// UpdateGuard is what `verify` asks when an agent runs it before an update; nil is the
+	// service of the agent that started this process.
+	UpdateGuard func(off bool) *ServiceRepair
 	// InstallIO applies an install plan; nil writes to the real filesystem.
 	InstallIO *InstallIO
 	// LinkSystem runs `link` commands; nil acts on this machine.
@@ -156,6 +159,9 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Executable == "" {
 		d.Executable, _ = ExecutablePath()
+	}
+	if d.UpdateGuard == nil {
+		d.UpdateGuard = NewUpdateGuard
 	}
 	if d.AccountHome == nil {
 		d.AccountHome = func(account string) (string, bool) {
@@ -560,6 +566,15 @@ func commandVerify(ctx context.Context, args Args, deps Deps) int {
 	if !result.OK {
 		fmt.Fprintf(deps.Stderr, "verify failed: %s (%s)\n", result.Detail, url)
 		return exitFailed
+	}
+	// ⚠ AN AGENT THAT IS UPDATING RUNS THIS LAST BEFORE IT REPLACES ITSELF, so here is where its
+	// service is put right (update_guard.go). Run by hand, this only connects. Its line is the
+	// first this prints: the agent passes on no other.
+	if isUpdateRun(url) {
+		if refusal := deps.UpdateGuard(resolved.ServiceRepairOff).KeepSessions(ctx); refusal != "" {
+			fmt.Fprintln(deps.Stderr, refusal)
+			return exitFailed
+		}
 	}
 	fmt.Fprintf(deps.Stdout, "verified: %s (%s)\n", result.Detail, url)
 	return exitOK

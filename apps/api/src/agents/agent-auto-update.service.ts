@@ -16,6 +16,17 @@ export const AUTO_UPDATE_SWEEP_MS = 5 * 60_000;
 const RUNNING: ReadonlySet<UpdateStatus["phase"]> = new Set(["accepted", "downloading", "verifying", "swapping", "restarting"]);
 const FAILED: ReadonlySet<UpdateStatus["phase"]> = new Set(["failed", "rolledBack"]);
 
+/**
+ * The new build passed its trial and then gave the update up, because the restart would have ended
+ * the sessions open on that host (agent, internal/cli/update_guard.go: the line ends this way). Its
+ * agent goes on as it was. That is the host's service and says nothing about the build.
+ */
+const SESSIONS_KEPT = /\(service\.[a-z_]+\)\. .* needs (?:OOMPolicy=continue and )?KillMode=process\.$/;
+
+function keptSessions(status: UpdateStatus | null): boolean {
+  return status?.phase === "failed" && status.code === "VERIFY_FAILED" && SESSIONS_KEPT.test(status.message ?? "");
+}
+
 interface InFlight {
   organizationId: string;
   version: string;
@@ -36,7 +47,8 @@ interface InFlight {
  *   machine, which rolls itself back.
  * - TWO FAILURES STOP THE VERSION. After `MAX_FAILURES` hosts report `failed` or
  *   `rolledBack` for a version, it is no longer sent automatically. A fixed release has a
- *   new version and starts again.
+ *   new version and starts again. A host that kept its sessions instead (`keptSessions`) is
+ *   not one of them: two such hosts would hold the version back from all the others.
  * - A HOST THAT FAILED A VERSION IS NOT SENT IT AGAIN, and neither is one whose update never
  *   reported back within `AUTO_UPDATE_TIMEOUT_MS`. Retrying on every reconnect would restart
  *   its terminals over and over for the same result. Updating it by hand still works.
@@ -115,7 +127,7 @@ export class AgentAutoUpdateService {
       if (failed) {
         if (expired && !(status !== null && FAILED.has(status.phase))) this.silent.add(`${hostId} ${running.version}`);
         const key = `${running.organizationId} ${running.version}`;
-        const count = (this.failures.get(key) ?? 0) + 1;
+        const count = (this.failures.get(key) ?? 0) + (keptSessions(status) ? 0 : 1);
         this.failures.set(key, count);
         this.logger.warn(
           `Automatic agent update did not finish host=${hostId} version=${running.version} ` +

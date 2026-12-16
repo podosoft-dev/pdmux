@@ -12,6 +12,7 @@
 import type { GridCell } from "@pdmux/core";
 import type { UpdateStatus } from "@pdmux/protocol";
 import { type AgentVersionState, compareVersionStrings } from "@pdmux/protocol/semver";
+import { sessionsKept } from "#lib/hosts/service-words.js";
 import type { FleetUpdateFailure, HostView } from "./types";
 
 /** Phases in which the agent is still working on a job we started. */
@@ -427,10 +428,12 @@ export function updateFailure(
 ): { word: string; code: string | null; sentence: string } | null {
   const outcome = updateNotice(host);
   if (!outcome || (outcome.phase !== "failed" && outcome.phase !== "rolledBack")) return null;
+  // The agent has one code for every way the new binary can fail; this one is not about connecting.
+  const code = sessionsKept(outcome) ? "SESSIONS_OPEN" : (outcome.code ?? null);
   return {
     word: outcome.phase === "rolledBack" ? copy.chip.rolledBack : copy.chip.failed,
-    code: outcome.code ?? null,
-    sentence: outcome.code ? updateReason(outcome.code, copy.reason) : (copy.phase[outcome.phase] ?? ""),
+    code,
+    sentence: code ? updateReason(code, copy.reason) : (copy.phase[outcome.phase] ?? ""),
   };
 }
 

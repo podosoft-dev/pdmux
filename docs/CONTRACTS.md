@@ -379,6 +379,11 @@ still has to be one that server actually holds, which on a container deployment 
   speak in numbers, and an attached terminal is **a warning, not a refusal** (a development fleet
   always has something attached, so refusing would make the button never work and send people
   looking for `force` — at which point the safeguard is just noise).
+- **Sessions that would end are a refusal.** Where the restart would end the host's open sessions and
+  the new binary cannot change the service that does it, the new binary fails its trial and the old
+  agent goes on. Agents of every version report that as `VERIFY_FAILED`, with a `message` that ends in
+  `(service.<reason>). <why>. <unit> needs [OOMPolicy=continue and ]KillMode=process.` Automatic updates do not count it as a
+  failure of the version ([`OPERATIONS.md`](OPERATIONS.md) §2-3).
 
 **The verification dial**: a candidate binary connects to `/agent/ws?mode=verify`. Authentication
 is exactly identical (same token, same disabled-host rule) and it receives the same `welcome`, but
