@@ -139,6 +139,9 @@
       <ShieldCheckIcon class="text-muted-foreground mt-0.5 size-4 shrink-0" aria-hidden="true" />
       <span>{words.banner}</span>
     </p>
+    {#if definition.concurrency?.group && definition.concurrency.mode}
+      <p class="text-muted-foreground text-xs break-words" data-testid="workflow-trace-group">{fmt(words.lockGroup[definition.concurrency.mode], { group: definition.concurrency.group })}</p>
+    {/if}
 
     <div class="grid gap-1">
       <Label for="workflow-trace-run" class="text-xs font-normal">{words.pickLabel}</Label>

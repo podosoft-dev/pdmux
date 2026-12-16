@@ -4,7 +4,7 @@
  * editor and the server agree on it by construction.
  */
 import type { ApprovalFact } from "@pdmux/core";
-import type { TraceResult, WorkflowDefinition, WorkflowNode } from "@pdmux/core";
+import type { TraceResult, WorkflowDefinition, WorkflowGroupMode, WorkflowNode } from "@pdmux/core";
 
 /** `handed-over`: a hand-over step ended the run for a person to take on; neither a success nor a failure. */
 export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
@@ -25,7 +25,35 @@ export interface WorkflowSummary {
   outcomes?: WorkflowOutcomes;
   /** When the newest run that only checked ended; null when none is kept, absent on an older API. */
   lastCheckedAt?: string | null;
+  /** The lock group its current version names, and how many of its runs wait for it now; absent on an older API. */
+  concurrencyGroup?: { name: string; mode: WorkflowGroupMode; waiting: number } | null;
   updatedAt: string;
+}
+
+/** A run in another's way in a lock group. */
+export interface GroupBlocker {
+  runId: string;
+  workflowId: string;
+  workflowName: string | null;
+  status: WorkflowRunStatus;
+  mode: WorkflowGroupMode;
+}
+
+/** A run's lock group: `none` when the run never had it and is not in line for it. */
+export interface RunGroupView {
+  name: string;
+  mode: WorkflowGroupMode;
+  state: "waiting" | "held" | "released" | "none";
+  since: string | null;
+  expiresAt: string | null;
+  blockedBy: GroupBlocker[];
+}
+
+export interface LockGroupView {
+  name: string;
+  holders: Array<GroupBlocker & { since: string | null }>;
+  waiting: Array<GroupBlocker & { since: string | null }>;
+  workflows: Array<{ id: string; name: string; mode: WorkflowGroupMode }>;
 }
 
 export interface WorkflowOutcomes {
@@ -73,6 +101,8 @@ export interface WorkflowRunView {
   checkOnly?: true;
   /** The issue the run is about, when it is about one. */
   subject?: { key: string; url: string | null } | null;
+  /** The lock group it shares with other workflows' runs, and who is ahead while it waits; absent on an older API. */
+  group?: RunGroupView | null;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
@@ -136,12 +166,14 @@ export interface WorkflowRunChange {
   at: string;
   byId: string;
   byName: string;
-  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel";
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now";
   revision: number;
   nodeId?: string;
   newNodeId?: string;
   position?: "before" | "after";
   fields?: string[];
+  /** `start-now`: the runs that were ahead in the lock group. */
+  aheadRunIds?: string[];
   /** A cancel that interrupted the AI CLIs: what each held session answered (`ok` or a code). */
   interrupts?: Array<{ hostId: string; sessionKey: string; outcome: string }>;
 }

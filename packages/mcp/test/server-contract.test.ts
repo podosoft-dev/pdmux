@@ -1175,6 +1175,23 @@ describe("[TC-PDMCP-130] the issue queue through the workflow tools", () => {
   });
 });
 
+describe("[TC-PDMCP-173] the open runs through the run list", () => {
+  it("[TC-PDMCP-173] takes status open, hands it on, gives the total back, and refuses a status it does not know", async () => {
+    const { client, gateway } = await connectFleet("read");
+    const asked: unknown[] = [];
+    gateway.workflowRunsList = async (filter) => {
+      asked.push(filter.status);
+      return { runs: [{ id: "run-1", status: "running" }], quietHidden: 0, total: 41 };
+    };
+    const answer = await client.callTool({ name: "workflow_runs_list", arguments: { status: "open", limit: 1 } });
+    expect(JSON.stringify(answer.content)).toContain("41");
+    expect((await client.callTool({ name: "workflow_runs_list", arguments: { status: "opened" } })).isError).toBe(true);
+    expect(asked).toEqual(["open"]);
+    const list = (await client.listTools()).tools.find((tool) => tool.name === "workflow_runs_list");
+    expect(JSON.stringify(list?.inputSchema)).toMatch(/total 0 means none is going on/);
+  });
+});
+
 describe("[TC-PDMCP-137] the workflow tools say issue.get can save to a host", () => {
   it("[TC-PDMCP-137] names the save block, its limits, the paths it returns and the conflict code", async () => {
     const tools = (await (await connectFleet("operate")).client.listTools()).tools;

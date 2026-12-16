@@ -76,6 +76,9 @@ whether a laptop should act on hosts unattended is a decision of its own.
   `defaults` reads exactly the edges it draws.
 - **Positions are optional** (§2.1): leave them out and pdmux places the cards; set `"layout": "auto"`
   to keep it that way. An edge may carry `"main": true` to name the main path out of its node.
+- **How many runs go together** is `concurrency`: `maxRuns` (1 to 100) counts this workflow's own
+  runs, and `group` with `mode` names a lock group it shares with other workflows (§5.8). Either may
+  stand alone.
 - **Repeat groups** (§5.5) run some steps again: a `repeat` node is the frame, and each step in it
   says `"group": "<its id>"`. No edge crosses the frame; an edge from a step inside to the frame
   is that step's "again".
@@ -2170,7 +2173,10 @@ instead of changing a run that is no longer the one the person saw.
 - **Paused** (`paused`): steps already under way finish — a step waiting for an answer still takes
   it — and nothing new starts until it is resumed. The lease stays the run's (§4).
 - **Trying again** puts the step back to `queued` at attempt 0. On a run that `failed` it reopens
-  the run: the leases it held are taken again first (`SESSION_TAKEN` when the session went to
+  the run: it gave its place among the workflow's `maxRuns` up when it ended, so while none is free
+  it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and
+  nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the
+  answer is 409 `GROUP_BUSY`. The leases it held are then taken again (`SESSION_TAKEN` when the session went to
   someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
   branches. **An `agent.start` that ended `needs-attention` looks at the session first**, never
   typing the CLI twice: the requested CLI in front and idle → the step succeeds as carried on by a
@@ -2519,7 +2525,8 @@ webhook body that says `dryRun` is a body, not an option).
   for it nor counts it as an attempt or a cool-down. It is not in the workflow's outcome counts or its
   last run (§3.10), and the runs about an issue leave it out unless asked for.
   It stays in the workflow's own runs list, marked as dry.
-  The concurrency limits (§6) still count an open dry run, because its sessions and hosts are used for real.
+  The concurrency limits (§6) still count an open dry run, because its sessions and hosts are used for real; for the
+  same reason it waits for its lock group and holds it (§5.8).
 - **Seen and recorded.** The runs list and the run page show the quiet word *Dry run* beside the
   status; the timeline says *Not sent (dry run)* on each held-back step (*Not saved to the host
   (dry run)* on a save), and the step panel shows what it would have sent or saved as fields. Starting a dry run is audited with `dryRun: true`; each held-back
@@ -2664,6 +2671,60 @@ free or a host is there, or what a person would decide: those are the outputs yo
 assumed step is a guess. A trace of a draft
 follows the draft as the server would parse it, not the editor's unsaved layout.
 
+### 5.8 Lock groups: workflows that may not run beside each other
+
+`maxRuns` counts one workflow's runs. When runs of **different** workflows must not overlap (a
+deployment and the workflow that merges issues into the branch it deploys), give both the same group:
+
+```json
+"concurrency": { "group": "release", "mode": "exclusive" }
+"concurrency": { "group": "release", "mode": "shared", "maxRuns": 3 }
+```
+
+The first is the deployment: it runs alone. The second is the issue workflow: up to three of its runs
+go together, and none beside a deployment. A group is only its name, in one organization; nothing is
+created first, and a name typed differently is a different group (the settings screen offers the names
+in use and says which other workflows have the one you chose). A workflow is in one group at most.
+
+| Key | Meaning |
+|---|---|
+| `group` | lower-case letters, digits and hyphens, from a letter, at most 48; never a template |
+| `mode` | `exclusive`: alone. `shared`: beside other shared runs. Required with `group` (`CONCURRENCY_MODE_REQUIRED`) |
+| `waitMinutes` | how long a run waits for its turn: 0 to 10080, 1440 (a day) when left out. 0 does not wait |
+| `noticeMinutes` | after how long somebody is told, once: 10 to 10080, 240 (four hours) when left out |
+
+`mode`, `waitMinutes` or `noticeMinutes` without `group` is refused (`CONCURRENCY_GROUP_REQUIRED`).
+
+- **The run is the lock.** A run holds its group from its start until it and its clean-up have ended,
+  however it ends: the write that ends it lets go. A run that waits on an approval, is paused or needs
+  attention keeps it. Nothing else lets go, and there is no unlock: cancel the run that holds it. A
+  run handed over to a person has ended, so it does not hold the group.
+- **The line.** A run that finds the group taken stays `queued` and waits in the order it came. A
+  shared run that comes while an exclusive one waits goes behind it, so a stream of shared runs does
+  not keep an exclusive one waiting for ever. A run held back by `maxRuns` or by its owner's limit is
+  not in the line and holds nobody up; when it has room again it takes the place it had. A run that
+  waits for its start approval is not in the line yet.
+- **Every start waits**: by hand, by a webhook, an event, a key, a dry run, and in a workflow that is
+  turned off. A schedule's tick makes one run that waits, and no second one while it does. Trying a
+  failed run's step again is refused (409 `GROUP_BUSY`, naming the runs) while another run holds the
+  group or waits for it; *Run from here* makes a new run, which lines up.
+- **Waiting ends.** Past `waitMinutes` the run ends `cancelled` with `GROUP_WAIT_EXPIRED`; it never
+  started, so no clean-up runs. With `waitMinutes: 0` a start that finds the group taken ends with
+  `GROUP_BUSY`, and a schedule's tick makes no run. Past `noticeMinutes` one notice goes out as
+  `workflow.run.needs-attention`, with words of its own; the run's status does not change, and no
+  workflow starts on it.
+- **A group, not a count.** `GET /workflows/runs?status=open` (§8) says whether anything is going on now.
+  Asking it before a start leaves a gap: another run can start between the answer and the start. The
+  group has none.
+- **Start without waiting.** The run's page names the runs ahead and how long the run has waited. The
+  workflow's owner or a fleet administrator, signed in, may start it beside them; `maxRuns` and the
+  owner's limit still hold. The run's history and the audit log (`workflow.run.group-skip`) keep who
+  did it and which runs were ahead. No key does it (`APPROVAL_NEEDS_PERSON`).
+
+⚠ **A run must not wait for another run of its own group.** A command that starts a workflow of the
+same group and waits for it to end waits until its step times out: the run it started stands in line
+behind its own. pdmux cannot see that.
+
 ## 6. Safety
 
 - A task or a wait with `questions` (§3.6.1) lets an AI answer the CLI's permissions. It can allow
@@ -2709,8 +2770,12 @@ follows the draft as the server would parse it, not the editor's unsaved layout.
   fleet administrator's: a run acts with the owner's authority, so starting it is borrowing that
   authority.
 - **Limits.** Five running runs per owner; more wait in line and start as others end. A
-  definition's `concurrency.maxRuns` limits one workflow; a schedule tick that finds the workflow
-  at `maxRuns` (running, waiting or queued runs) is skipped, not queued. Webhook and manual
+  definition's `concurrency.maxRuns` limits one workflow, and `concurrency.group` keeps runs of
+  different workflows apart (§5.8). A run has its place from its start to its
+  end, also while it is paused, needs attention or is in clean-up: resuming it is always allowed, and
+  a new run waits. The check and the start are one transaction, so two starts at the same moment do
+  not both take the last place. A schedule tick that finds the workflow
+  at `maxRuns` (those runs and the queued ones) is skipped, not queued. Webhook and manual
   starts wait in line. Finished runs are deleted after 30 days, runs that only checked after a day by default (§3.15).
 - **The host-wide pause** stops new steps; a waiting step keeps waiting.
 
@@ -2762,11 +2827,13 @@ not asked.
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
-| `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
+| `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403) |
+| `GET /workflows/groups` | the organization's lock groups (§5.8): `{ groups: [{ name, holders, waiting, workflows }] }`, the runs by id, workflow, status and mode |
+| `POST /workflows/runs/:runId/start-now` `{ revision }` | start a run that waits for its lock group without waiting (`{ run, ahead }`); the workflow's owner or a fleet administrator, signed in (§5.8) |
 | `POST /workflows/runs/:runId/cleanup/stop` | stop the run's clean-up while it runs (200, `{ run }`); the run's own end is unchanged (§5.3) |
 | `POST /workflows/runs/:runId/continue` `{ nodeId, confirm? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what. A personal API key decides only when a server administrator gave it the `workflow:approve` scope and is still one, as over MCP (`APPROVAL_KEY_NOT_ALLOWED`, 403), and never on a run it started ([MCP.md](MCP.md) §11) |
@@ -2774,7 +2841,10 @@ not asked.
 | `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
 
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;
-screens re-read the routes above. No run detail travels on the stream. A run's `ownerId` is in its
+screens re-read the routes above. No run detail travels on the stream. A run's `group` (null without a lock group)
+is `{ name, mode, state, since, expiresAt, blockedBy }`: `state` is `waiting`, `held`, `released` or `none` (not in line
+and never held), and `blockedBy` names up to ten runs ahead of a waiting one. A workflow's `concurrencyGroup` is
+`{ name, mode, waiting }`. A run's `ownerId` is in its
 view so a screen can hide a cancel the API would refuse, and its `revision` so a change names the
 run the person saw.
 
@@ -2788,7 +2858,8 @@ each HTTP request (`workflow.http`: the run, step, method and status — never t
 answer); each change to a connection (its origin, whether internal and how many headers); each
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
-revision); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
+revision); a person starting a run without waiting for its lock group (`workflow.run.group-skip`: the group and the
+runs that were ahead); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
 (`workflow.run.cleanup.stop`); a grant attached (`lease.grant.attached`: who chose the answer,
 the run, step, host, session and the names) and its end (`lease.grant.ended`: the run, host,
@@ -2853,7 +2924,7 @@ answers held in the API process.
 | `/workflows/:id` — Trace | the *Trace* button opens a panel beside the graph (420 px on a wide screen, under it on a phone): a note that nothing was sent, a past run to take outputs from (or none), outputs given by hand (pick a step by its name, then how it ends and, if wanted, an output as JSON), what is unfilled, then the path, one item per step with its source, branch and text; the canvas marks the visited cards (§5.7) |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
-| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out |
+| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out. A run that waits for its lock group says so, with a link to each run ahead, how long it has waited and *Start without waiting* (§5.8) |
 | approval inbox | the approvals waiting on this person, answerable in place: on home they lead the page, the terminals toolbar holds the inbox, and on a phone it is in the head of the home tab |
 
 - **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and

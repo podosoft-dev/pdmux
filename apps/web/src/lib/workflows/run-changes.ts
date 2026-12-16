@@ -96,6 +96,7 @@ export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) 
     sessions: change.interrupts?.length ?? 0,
     stopped: change.interrupts?.filter((entry) => entry.outcome === "ok").length ?? 0,
     unconfirmed,
+    ahead: change.aheadRunIds?.length ?? 0,
   });
 }
 

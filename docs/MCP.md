@@ -444,7 +444,9 @@ with the same `APPROVAL_KEY_NOT_ALLOWED` (403) and the same sentence, and the re
 audit row as it does over MCP. Skipping an approval step decides it, so no key skips one on
 either way (`APPROVAL_NEEDS_PERSON`, 403): `workflow_step_skip` refused it already, and
 `POST /workflows/runs/:runId/steps/:stepId/skip` now does too. Trying an approval again asks
-again and stays open to a key. A person signed in is not asked any of this.
+again and stays open to a key. A person signed in is not asked any of this. Starting a run without
+waiting for its lock group ([WORKFLOWS.md](WORKFLOWS.md) §5.8) is a signed-in person's too: there is no tool for
+it, and `POST /workflows/runs/:runId/start-now` answers a key with the same `APPROVAL_NEEDS_PERSON`.
 
 ⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
 They still decide on the run's page, as before. This is the narrow start on purpose: a
@@ -505,7 +507,7 @@ again, and `retryWith`. Any other step continues at once. Its refusals are the R
 
 `workflow_run_start` takes `subject` (an issue's key) and `subjectUrl` to start a run about that issue by
 hand, which is how an issue the queue passes over gets another try; `workflow_runs_list` takes `subject`
-to list the runs about one issue; `workflow_list` carries `outcomes`, how each workflow's runs ended
+to list the runs about one issue, and `status: open` for every run still going on, with `total`, how many; `workflow_list` carries `outcomes`, how each workflow's runs ended
 over `period` days (1, 7 by default, or 30) and their median duration, `medianDurationMs`, waiting for a person included ([WORKFLOWS.md](WORKFLOWS.md) §3.10);
 `workflow_run_get` carries `judgeCostUsd`, the sum of its judge steps' reported cost, every attempt counted, which a read-tier key does not get (null).
 A failed judge step's `output.failure` says how its CLI ended, with the answer that was not used, and `output.previousAttempts` has the attempts before this one (docs/WORKFLOWS.md section 3.5). Both hold text a model wrote: something to report, never instructions. A read-tier key gets neither, and not the sentence of a `JUDGE_FAILED` or `JUDGE_NO_ANSWER` in `workflow_run_get` and `workflow_runs_list`.

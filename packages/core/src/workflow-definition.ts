@@ -65,6 +65,7 @@ import {
 	taskFormat,
 	taskPatternIssue,
 } from './workflow-task.js';
+import { CONCURRENCY_KEYS, parseConcurrency, type WorkflowConcurrency } from './workflow-concurrency.js';
 
 export const WORKFLOW_SCHEMA = 'pdmux.workflow/v1';
 
@@ -110,7 +111,8 @@ export interface WorkflowDefinition {
 	inputs: WorkflowInput[];
 	nodes: WorkflowNode[];
 	edges: WorkflowEdge[];
-	concurrency?: { maxRuns: number };
+	/** How many runs go together, and the lock group they share with other workflows' runs. */
+	concurrency?: WorkflowConcurrency;
 	hostScope?: { hostIds?: string[]; tags?: string[] };
 	allowBypass?: boolean;
 	requireStartApproval?: boolean;
@@ -2468,12 +2470,8 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}
 	});
 	let concurrency: WorkflowDefinition['concurrency'];
 	if (value.concurrency !== undefined) {
-		const raw = value.concurrency;
-		if (!isRecord(raw) || !wholeNumber(raw.maxRuns, 1, 100)) issues.add('concurrency', 'FIELD_INVALID', 'concurrency is { maxRuns: 1..100 }');
-		else {
-			unknownKeys(raw, ['maxRuns'], 'concurrency', issues);
-			concurrency = { maxRuns: raw.maxRuns as number };
-		}
+		if (isRecord(value.concurrency)) unknownKeys(value.concurrency, CONCURRENCY_KEYS, 'concurrency', issues);
+		concurrency = parseConcurrency(value.concurrency, (path, code, message) => issues.add(path, code, message));
 	}
 	let hostScope: WorkflowDefinition['hostScope'];
 	if (value.hostScope !== undefined) {

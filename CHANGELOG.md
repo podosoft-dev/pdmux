@@ -171,6 +171,20 @@
   on `{{ repeat.<group>.pass }}` before the command. Other prompts, messages and conditions read such a value as empty, as
   before, and from the second pass on the command gets what the step left. A trace says so beforehand
   (docs/WORKFLOWS.md §5.5).
+- Changed: a workflow's `concurrency.maxRuns` holds in every case. A paused run keeps its place, so
+  with `maxRuns: 1` a new run waits until the paused one has ended instead of starting beside it, and
+  a schedule tick is skipped meanwhile; resuming is always allowed. Trying a step of a failed run
+  again, or skipping it, is refused while the workflow has no place free (409 `RUN_LIMIT_REACHED`,
+  naming the open runs). Two starts at the same moment no longer both take the last place.
+- Added: lock groups, for workflows that may not run beside each other. `concurrency.group` names the
+  group and `mode` says how a workflow's runs use it: `exclusive` alone, `shared` beside other shared
+  runs. A run holds the group until it and its clean-up have ended; the others wait in the order they
+  came (`waitMinutes`, a day by default), and somebody is told once when a run waits long
+  (`noticeMinutes`, four hours). The run's page names the runs ahead, and its owner or a fleet
+  administrator can start it without waiting. Routes: `GET /workflows/groups`,
+  `POST /workflows/runs/:runId/start-now`. Adds columns to `workflow_runs`.
+- Added: `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list`: every run that has
+  not ended, and every run whose clean-up still runs, in one question, with `total`, how many there are.
 
 ## 0.23.0
 

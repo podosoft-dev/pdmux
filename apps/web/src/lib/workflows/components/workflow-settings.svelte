@@ -23,6 +23,7 @@
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import BypassSetting from "./bypass-setting.svelte";
+  import ConcurrencySettings from "./concurrency-settings.svelte";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
   import { clearedDefault, offersEmptyDefault, withEmptyDefault, withRequired } from "../empty-input";
@@ -345,20 +346,13 @@
   </section>
 
   <section class="grid gap-4 border-t pt-6">
-    <div class="grid gap-1.5">
-      <Label for="workflow-max-runs">{copy.settings.maxRuns}</Label>
-      <Input
-        id="workflow-max-runs"
-        type="number"
-        inputmode="numeric"
-        class="tap-target w-32"
-        value={draft.concurrency ? String(draft.concurrency.maxRuns) : ""}
-        disabled={!editable}
-        oninput={(event) => (event.currentTarget.value === "" ? set({}, ["concurrency"]) : set({ concurrency: { maxRuns: Number(event.currentTarget.value) } }))}
-      />
-      <p class="text-muted-foreground text-xs">{copy.settings.maxRunsHelp}</p>
-      {@render problemList(problemsAt("concurrency"))}
-    </div>
+    <ConcurrencySettings
+      value={draft.concurrency}
+      workflowId={detail.id}
+      {editable}
+      problemsAt={(path) => editor.issues.filter((issue) => issue.path === path).map((issue) => issueText(issue, copy))}
+      onChange={(concurrency) => (concurrency ? set({ concurrency }) : set({}, ["concurrency"]))}
+    />
     <div class="grid gap-1.5">
       <Label for="workflow-on-cancel">{copy.settings.onCancel}</Label>
       <Select.Root

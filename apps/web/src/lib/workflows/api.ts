@@ -5,7 +5,7 @@
 import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
 import type { WorkflowMember } from "./approval-facts";
-import type { TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
+import type { LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
 
 type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
 const runPage = (page: RunPage): { runs: WorkflowRunView[]; quietHidden: number } => ({ runs: page.runs, quietHidden: page.quietHidden ?? 0 });
@@ -58,6 +58,10 @@ export const workflowsApi = {
     api.post<{ run: WorkflowRunDetail; nodeId: string }>(`${runPath(runId)}/edits`, { revision, ...edit }),
   pauseRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/pause`, { revision })).run,
   resumeRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/resume`, { revision })).run,
+  /** Starts a run that waits for its lock group now: only a signed-in person, at the revision they saw. */
+  startNow: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/start-now`, { revision })).run,
+  /** The lock groups of the organization: who holds each, who waits, and which workflows name it. */
+  lockGroups: async (): Promise<LockGroupView[]> => (await api.get<{ groups: LockGroupView[] }>("/workflows/groups")).groups,
   retryStep: async (runId: string, stepId: string, revision: number): Promise<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }> =>
     api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision }),
   skipStep: async (runId: string, stepId: string, revision: number): Promise<WorkflowRunDetail> =>

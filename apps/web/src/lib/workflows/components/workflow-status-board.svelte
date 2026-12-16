@@ -19,6 +19,7 @@
   import { ACTIVE_RUN_STATUSES, STATUS_BOARD_LIMIT, approvalOfStep, currentSteps, formatElapsed, runElapsedMs, runSession, stepElapsedMs } from "../run-model";
   import type { WorkflowRunDetail } from "../types";
   import ApprovalCard from "./approval-card.svelte";
+  import RunGroupWait from "./run-group-wait.svelte";
   import RunStatus from "./run-status.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -120,6 +121,7 @@
           {/each}
         </dl>
         <p class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-board-elapsed">{fmt(copy.board.elapsed, { time: formatElapsed(runElapsedMs(run, now), copy.elapsed) })}</p>
+        <RunGroupWait {run} {now} />
         {#if approvals.length > 0}
           <p class="text-xs font-medium" data-testid="workflow-board-waiting">{fmt(copy.board.waitingApprovals, { count: approvals.length })}</p>
           {#each approvals as approval (approval.stepId)}

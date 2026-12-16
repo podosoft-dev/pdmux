@@ -17,6 +17,7 @@ import { approvalForReadKey, isReadKey, runForReadKey, runsForReader } from "./r
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
@@ -174,21 +175,26 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .get("/workflows/runs", async ({ request, query }) => {
       const session = await sessionFor(pdmux, request);
       const status = stringOf(query.status);
-      if (status !== undefined && !RUN_STATUSES.includes(status as WorkflowRunStatus)) {
+      if (status !== undefined && status !== "open" && !RUN_STATUSES.includes(status as WorkflowRunStatus)) {
         throw new AppException("VALIDATION_ERROR", "Unknown run status", 400);
       }
       const limit = Number(stringOf(query.limit) ?? "50");
       return {
-        // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`.
+        // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`. `status=open` adds `total`.
         ...runsForReader(await service.listRunsPage(resolveScopeId(session), {
           ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
           ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
           ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
-          ...(status ? { status: status as WorkflowRunStatus } : {}),
+          ...(status ? { status: status as RunStatusFilter } : {}),
           limit: Number.isFinite(limit) ? limit : 50,
           showCheckOnly: stringOf(query.checkOnly) === "show",
         }), isReadKey(session)),
       };
+    })
+    // The lock groups of the organization: names, states and times, which a read-tier key reads too.
+    .get("/workflows/groups", async ({ request }) => {
+      const session = await sessionFor(pdmux, request);
+      return { groups: await service.lockGroups(resolveScopeId(session)) };
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
@@ -232,6 +238,22 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       return audit(pdmux, request, session, "workflow.run.resume",
         async () => ({ run: shown(session, await service.resumeRun(resolveScopeId(session), params.runId, actorOf(session), input.revision)) }),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, revision: result.run.revision } }));
+    })
+    // A person starts a run that waits for its lock group now. No key does, as no key skips an approval.
+    .post("/workflows/runs/:runId/start-now", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      await assertEnabled(enabled);
+      const input = dto(WorkflowRunRevisionDto, body);
+      if (keyOf(session) !== null) {
+        await pdmux.audit.recordRequest("workflow.run.group-skip", request, session, { type: "workflow-run", id: params.runId, metadata: { refused: "APPROVAL_NEEDS_PERSON" } });
+        throw new AppException("APPROVAL_NEEDS_PERSON", "Only a person signed in on the run's page may start it without waiting for its lock group", 403);
+      }
+      return audit(pdmux, request, session, "workflow.run.group-skip",
+        async () => {
+          const { run, ahead } = await service.startNow(resolveScopeId(session), params.runId, actorOf(session), input.revision);
+          return { run: shown(session, run), ahead };
+        },
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, group: result.run.group?.name ?? null, aheadRunIds: result.ahead, revision: result.run.revision } }));
     })
     // A new run that continues an ended one from a step. Starting a run needs workflows on,
     // and a key is held to a turned-off workflow as on the start route below.

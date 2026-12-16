@@ -65,6 +65,7 @@
   import { changedNodes, editableNodes, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
+  import RunGroupWait from "#lib/workflows/components/run-group-wait.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
@@ -79,6 +80,7 @@
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
+  import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
   import { subjectHref } from "#lib/workflows/queue-text.js";
@@ -306,7 +308,11 @@
     } catch (cause) {
       // `sent` is the step the person typed: a refusal inside it names the step by its title and keeps the path as the muted line.
       const words = workflowErrorWords(cause, copy, "", sent);
-      toast.error(words.text, words.detail ? { description: words.detail } : undefined);
+      const blocking = runInTheWay(cause);
+      toast.error(words.text, {
+        ...(words.detail ? { description: words.detail } : {}),
+        ...(blocking ? { action: { label: copy.runView.continueHeldRun, onClick: () => void goto(`/workflows/runs/${blocking}`) } } : {}),
+      });
       if (errorCode(cause) === "RUN_REVISION_CHANGED" || errorCode(cause) === "STEP_STARTED") await reload();
       return false;
     } finally {
@@ -492,6 +498,7 @@
       {#if run.status === "paused"}
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
+      <RunGroupWait {run} {now} {busy} onStart={mayCancel ? () => change(() => workflowsApi.startNow(run.id, run.revision), copy.groupWait.started) : undefined} />
       {#if continuedFromText && run.continuedFrom}
         <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-continued-from">
           {#if run.continuedFrom.createdAt}

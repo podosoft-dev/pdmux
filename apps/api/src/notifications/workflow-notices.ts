@@ -217,6 +217,25 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     }));
   }
 
+  /**
+   * A run that has waited long for its lock group. The event is the one for a run that needs a person, so the rules and
+   * targets that hear of those hear of this; the words are its own. ⚠ NO SUBJECT: the run's status has not changed, so a
+   * workflow that starts when a run needs attention does not start on this.
+   */
+  groupWaiting(run: WorkflowRun, group: string, waitedMs: number): void {
+    void this.withName(run, (name) => this.notices.emit({
+      event: "workflow.run.needs-attention",
+      ...noticeText((copy) => {
+        const words = copy.workflow.run.groupWaiting;
+        const values = { workflow: name, group, waited: durationText(waitedMs, copy) };
+        return { title: fill(words.title, values), message: fill(words.message, values) };
+      }),
+      path: `/workflows/runs/${run.id}`,
+      link: "run",
+      dedupeKey: `group-wait:${run.id}`,
+    }));
+  }
+
   decided(run: WorkflowRun, step: WorkflowStep, option: string, by: { id: string; name: string }): void {
     void this.withName(run, (name) => {
       const chosen = optionsOf(step.output).find((candidate) => candidate.id === option);

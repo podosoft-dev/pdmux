@@ -27,6 +27,7 @@ const en = {
       cancelled: { title: "{workflow}: cancelled", message: "A run of {workflow} was cancelled." },
       needsAttention: { title: "{workflow}: needs attention", message: "A run of {workflow} stopped and needs attention." },
       handedOver: { title: "{workflow}: handed over to a person", message: "A run of {workflow} handed its work over to a person. Its page says what to do next." },
+      groupWaiting: { title: "{workflow}: still waiting", message: "A run of {workflow} has waited {waited} for the lock group {group}. Its page shows which run is ahead." },
       code: "Code: {code}.",
     },
     step: {
@@ -117,6 +118,7 @@ const ko: NoticeCopy = {
       cancelled: { title: "{workflow}: 취소됨", message: "{workflow} 워크플로의 실행이 취소됐습니다." },
       needsAttention: { title: "{workflow}: 확인 필요", message: "{workflow} 워크플로의 실행이 멈춰 확인이 필요합니다." },
       handedOver: { title: "{workflow}: 사람에게 넘김", message: "{workflow} 워크플로의 실행이 일을 사람에게 넘겼습니다. 다음에 할 일은 실행 화면에 있습니다." },
+      groupWaiting: { title: "{workflow}: 계속 기다리는 중", message: "{workflow} 워크플로의 실행이 잠금 그룹 {group} 차례를 {waited} 동안 기다리고 있습니다. 앞에 있는 실행은 실행 화면에 있습니다." },
       code: "코드: {code}.",
     },
     step: {

@@ -1089,7 +1089,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number; includeCheckOnly?: boolean }): Promise<unknown> {
-    const status = RUN_STATUSES.find((value) => value === filter.status);
+    const status = filter.status === "open" ? "open" : RUN_STATUSES.find((value) => value === filter.status);
     return {
       ...runsForReader(await this.workflows.service.listRunsPage(this.scope, {
         showCheckOnly: filter.includeCheckOnly === true,

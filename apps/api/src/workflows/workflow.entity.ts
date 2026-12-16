@@ -109,7 +109,7 @@ export interface WorkflowRunChange {
   at: string;
   byId: string;
   byName: string;
-  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel";
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now";
   /** The run's revision the change made. */
   revision: number;
   nodeId?: string;
@@ -118,6 +118,8 @@ export interface WorkflowRunChange {
   position?: "before" | "after";
   /** Which settings an update or an insert set (`config.text`), never what to. */
   fields?: string[];
+  /** `start-now`: the runs that were ahead in the lock group, which it did not wait for. */
+  aheadRunIds?: string[];
   /** A cancel that interrupted the AI CLIs: what each session the run held answered. */
   interrupts?: WorkflowRunInterrupt[];
 }
@@ -152,6 +154,7 @@ export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "con
 @Index("IDX_workflow_runs_status_created", ["status", "createdAt"])
 @Index("IDX_workflow_runs_subject", ["organizationId", "subjectKey"])
 @Index("IDX_workflow_runs_check_only", ["organizationId", "checkOnly", "createdAt"])
+@Index("IDX_workflow_runs_lock_group", ["organizationId", "lockGroup"], { where: '"lockGroup" IS NOT NULL' })
 export class WorkflowRun {
   @PrimaryColumn({ type: "uuid" })
   id!: string;
@@ -295,6 +298,32 @@ export class WorkflowRun {
    */
   @Column({ type: "boolean", default: false })
   checkOnly!: boolean;
+
+  /**
+   * The lock group this run shares with other workflows' runs, from its version's `concurrency` when it was
+   * recorded, and how it uses it. Null: no group.
+   */
+  @Column({ type: "varchar", length: 48, nullable: true })
+  lockGroup!: string | null;
+
+  @Column({ type: "varchar", length: 9, nullable: true })
+  lockMode!: "exclusive" | "shared" | null;
+
+  /** It stands in the group's line now. A run held back by anything else is not in line, so it blocks nobody. */
+  @Column({ type: "boolean", default: false })
+  lockWaiting!: boolean;
+
+  /** When it first stood in line; kept when it leaves and comes back, so its place in the line is the same. */
+  @Column({ type: "timestamptz", nullable: true })
+  lockWaitSince!: Date | null;
+
+  /** When it took the group. It holds the group from then until it, and its clean-up, has ended (`run-places.ts`). */
+  @Column({ type: "timestamptz", nullable: true })
+  lockTakenAt!: Date | null;
+
+  /** When somebody was told that it waits long; told once. */
+  @Column({ type: "timestamptz", nullable: true })
+  lockNoticeAt!: Date | null;
 
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;

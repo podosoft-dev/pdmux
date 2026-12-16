@@ -8,6 +8,7 @@ import { AddWorkflowRunContinue1792710000000 } from "../migrations/1792710000000
 import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-AddWorkflowRunCleanup";
 import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/1792730000000-AddWorkflowRunHandedOver";
 import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
+import { AddWorkflowRunGroup1793010000000 } from "../migrations/1793010000000-AddWorkflowRunGroup";
 import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { AddWorkflowRunCheckOnly1792900000000 } from "../migrations/1792900000000-AddWorkflowRunCheckOnly";
@@ -49,6 +50,7 @@ describe("workflow migration", () => {
     await new AddWorkflowStepPass1792740000000().up(recordingRunner(later));
     await new AddWorkflowRunSubject1792800000000().up(recordingRunner(later));
     await new AddWorkflowRunCheckOnly1792900000000().up(recordingRunner(later));
+    await new AddWorkflowRunGroup1793010000000().up(recordingRunner(later));
     const all = [...queries, ...later].join("\n");
     const created = new Set([...all.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]));
     for (const match of all.matchAll(/DROP INDEX "([^"]+)"/g)) created.delete(match[1]);
@@ -269,5 +271,28 @@ describe("workflow migration", () => {
     expect(down).toEqual(['ALTER TABLE "workflow_notify_memory" DROP COLUMN "holdUntil"']);
     const columns = getMetadataArgsStorage().columns.filter((entry) => entry.target === WorkflowNotifyMemory).map((entry) => entry.propertyName);
     expect(columns).toContain("holdUntil");
+  });
+
+  it("[TC-PDFLOW-937] gives a run its lock group's columns and an index, all additive, and takes them away again", async () => {
+    const columns = ["lockGroup", "lockMode", "lockWaiting", "lockWaitSince", "lockTakenAt", "lockNoticeAt"];
+    const up: string[] = [];
+    await new AddWorkflowRunGroup1793010000000().up(recordingRunner(up));
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" ADD COLUMN "lockGroup" varchar(48)',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "lockMode" varchar(9)',
+      // The only one that is not null has a default: the older code inserts runs without it while this is applied first.
+      'ALTER TABLE "workflow_runs" ADD COLUMN "lockWaiting" boolean NOT NULL DEFAULT false',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "lockWaitSince" timestamptz',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "lockTakenAt" timestamptz',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "lockNoticeAt" timestamptz',
+      'CREATE INDEX "IDX_workflow_runs_lock_group" ON "workflow_runs" ("organizationId", "lockGroup") WHERE "lockGroup" IS NOT NULL',
+    ]);
+    const { columns: known, indices } = getMetadataArgsStorage();
+    expect(columns.filter((name) => !known.some((entry) => entry.target === WorkflowRun && entry.propertyName === name))).toEqual([]);
+    expect(indices.find((entry) => entry.name === "IDX_workflow_runs_lock_group")).toMatchObject({ columns: ["organizationId", "lockGroup"], where: '"lockGroup" IS NOT NULL' });
+
+    const down: string[] = [];
+    await new AddWorkflowRunGroup1793010000000().down(recordingRunner(down));
+    expect(down).toEqual(['DROP INDEX "IDX_workflow_runs_lock_group"', ...[...columns].reverse().map((name) => `ALTER TABLE "workflow_runs" DROP COLUMN "${name}"`)]);
   });
 });

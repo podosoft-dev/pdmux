@@ -13,6 +13,8 @@ import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
+import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
+import { RunGroupViews, rowGroup, type LockGroupView, type RunGroupView } from "./run-group-views";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
@@ -24,7 +26,6 @@ export const WEBHOOK_BODY_MAX = 64 * 1024;
 /** Headers a sender may name its delivery by, first match wins. */
 const DELIVERY_HEADERS = ["x-pdmux-delivery", "x-github-delivery", "x-gitea-delivery", "x-gitlab-event-uuid", "idempotency-key"];
 const SIGNATURE_HEADERS = ["x-pdmux-signature", "x-hub-signature-256"];
-const OPEN_RUNS: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
 /** Who is asking, and whether they may change this fleet (a fleet administrator, or a personal fleet's owner). */
 export interface WorkflowActor {
@@ -86,6 +87,8 @@ export interface WorkflowSummary {
   outcomes: WorkflowOutcomes;
   /** When the newest run that only checked ended; null when none is kept. The newest one of each workflow is never swept. */
   lastCheckedAt: string | null;
+  /** The lock group its current version names, and how many of its runs stand in that group's line now; null without one. */
+  concurrencyGroup: { name: string; mode: "exclusive" | "shared"; waiting: number } | null;
   updatedAt: string;
 }
 
@@ -129,6 +132,11 @@ export interface RunView {
    * until `deadlineAt`, then how it went. `status` above stays the run's own end.
    */
   cleanup: { status: WorkflowCleanupStatus; deadlineAt: string | null };
+  /**
+   * The lock group the run shares with other workflows' runs, and where it stands in it: who is ahead while it waits.
+   * Null for a run of no group.
+   */
+  group: RunGroupView | null;
   /**
    * A dry run: its writes to outside services were recorded, not sent. Absent on an ordinary
    * run, whose view is as it was before dry runs existed.
@@ -260,7 +268,8 @@ function header(headers: Headers, names: readonly string[]): string | null {
   return null;
 }
 
-function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView {
+/** Without `groups` (an answer to a change) a waiting run's view does not name the runs ahead. */
+function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: ReadonlyMap<string, RunGroupView>): RunView {
   return {
     id: run.id,
     workflowId: run.workflowId,
@@ -277,6 +286,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>): RunView 
     continuedFrom: run.continuedFromRunId ? { runId: run.continuedFromRunId, nodeId: run.continuedFromNodeId ?? "" } : null,
     subject: run.subjectKey ? { key: run.subjectKey, url: run.subjectUrl ?? null } : null,
     cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
+    group: groups?.get(run.id) ?? rowGroup(run),
     ...(run.dryRun ? { dryRun: true as const } : {}),
     ...(run.checkOnly ? { checkOnly: true as const } : {}),
     createdAt: run.createdAt.toISOString(),
@@ -393,15 +403,19 @@ function stepView(step: WorkflowStep): StepView {
 const DEFINITION_WALK: StorableWalk = { depth: WORKFLOW_JSON_DEPTH + 8, count: Number.POSITIVE_INFINITY };
 
 export class WorkflowsService {
+  private readonly groups: RunGroupViews;
+
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
     /** The organization's members now, for an approval's named approvers; absent, nobody named may answer or be saved. */
     private readonly members?: WorkflowMembers,
-  ) {}
+  ) {
+    this.groups = new RunGroupViews(repos);
+  }
 
   // ---------------------------------------------------------------- workflows
 
@@ -566,35 +580,54 @@ export class WorkflowsService {
    * `subject` is the issue's exact key; the newest runs about it come first like any list. The runs about an issue
    * leave dry runs out unless `includeDry` asks for them: a dry run is not a try at the issue. Any other list keeps them.
    */
-  async listRuns(organizationId: string, filter: { workflowId?: string; status?: WorkflowRunStatus; subject?: string; includeDry?: boolean; limit?: number }): Promise<RunView[]> {
+  async listRuns(organizationId: string, filter: { workflowId?: string; status?: RunStatusFilter; subject?: string; includeDry?: boolean; limit?: number }): Promise<RunView[]> {
     const rows = await this.repos.runs.find({
-      where: {
+      where: runsWhere({
         organizationId,
         ...(filter.workflowId ? { workflowId: filter.workflowId } : {}),
-        ...(filter.status ? { status: filter.status } : {}),
         ...(filter.subject ? { subjectKey: filter.subject, ...(filter.includeDry === true ? {} : { dryRun: false }) } : {}),
-      },
+      }, filter.status),
       order: { createdAt: "DESC" },
       take: Math.min(200, Math.max(1, filter.limit ?? 50)),
     });
     const names = await this.names(rows.map((row) => row.workflowId));
-    return rows.map((row) => runView(row, names));
+    const groups = await this.groups.ofRuns(rows);
+    return rows.map((row) => runView(row, names, groups));
+  }
+
+  /** The organization's lock groups: who holds each, who waits, and the workflows that name it. */
+  lockGroups(organizationId: string): Promise<LockGroupView[]> {
+    return this.groups.ofOrganization(organizationId);
+  }
+
+  /**
+   * Starts a run that waits for its lock group without waiting any longer. ⚠ ONLY A SIGNED-IN PERSON, the workflow's
+   * owner or a fleet administrator: it runs beside what the group was there to keep it from.
+   */
+  async startNow(organizationId: string, runId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; ahead: string[] }> {
+    const run = await this.mayChange(organizationId, runId, actor);
+    if (actor.person !== true || actor.viaKey) throw new AppException("APPROVAL_NEEDS_PERSON", "Only a person signed in on the run's page may start it without waiting for its lock group", 403);
+    const { ahead } = await this.engine.startNow(run, revision, actor);
+    return { run: await this.getRun(organizationId, runId, actor), ahead };
   }
 
   /**
    * The runs a list shows, and how many more it left out. A run that only checked is left out unless `showCheckOnly`; the count is of
    * what is left out under the same filters (workflow, status, issue), not of all of them, and is 0 when they are shown.
+   * The list of open runs leaves none out, and only it has a `total`: how many are open, also when the page holds fewer.
    */
   async listRunsPage(
     organizationId: string,
-    filter: { workflowId?: string; status?: WorkflowRunStatus; subject?: string; includeDry?: boolean; limit?: number; showCheckOnly?: boolean },
-  ): Promise<{ runs: RunView[]; quietHidden: number }> {
-    const base = { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status ? { status: filter.status } : {}), ...(filter.subject ? { subjectKey: filter.subject, ...(filter.includeDry === true ? {} : { dryRun: false }) } : {}) };
+    filter: { workflowId?: string; status?: RunStatusFilter; subject?: string; includeDry?: boolean; limit?: number; showCheckOnly?: boolean },
+  ): Promise<{ runs: RunView[]; quietHidden: number; total?: number }> {
+    const base = { organizationId, ...(filter.workflowId ? { workflowId: filter.workflowId } : {}), ...(filter.status && filter.status !== "open" ? { status: filter.status } : {}), ...(filter.subject ? { subjectKey: filter.subject, ...(filter.includeDry === true ? {} : { dryRun: false }) } : {}) };
+    if (filter.status === "open") return { runs: await this.listRuns(organizationId, filter), quietHidden: 0, total: await this.repos.runs.count({ where: runsWhere(base, "open") }) };
     if (filter.showCheckOnly) return { runs: await this.listRuns(organizationId, filter), quietHidden: 0 };
     const rows = await this.repos.runs.find({ where: { ...base, checkOnly: false }, order: { createdAt: "DESC" }, take: Math.min(200, Math.max(1, filter.limit ?? 50)) });
     const quietHidden = await this.repos.runs.count({ where: { ...base, checkOnly: true } });
     const names = await this.names(rows.map((row) => row.workflowId));
-    return { runs: rows.map((row) => runView(row, names)), quietHidden };
+    const groups = await this.groups.ofRuns(rows);
+    return { runs: rows.map((row) => runView(row, names, groups)), quietHidden };
   }
 
   /**
@@ -696,7 +729,7 @@ export class WorkflowsService {
       take: 20,
     });
     const earlier = run.continuedFromRunId ? await this.repos.runs.findOne({ where: { id: run.continuedFromRunId, organizationId }, select: { id: true, createdAt: true } }) : null;
-    const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []));
+    const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []), await this.groups.ofRuns([run]));
     const read = await this.readRun(run);
     return {
       ...view,
@@ -1128,6 +1161,7 @@ export class WorkflowsService {
     }
     const outcomes = await workflowOutcomes(this.repos.runs, rows.map((row) => row.id), days, this.now());
     const checked = await this.lastChecked(rows.map((row) => row.id));
+    const groups = await this.groups.ofWorkflows(rows);
     return rows.map((row) => {
       const last = latest.get(row.id);
       return {
@@ -1143,6 +1177,7 @@ export class WorkflowsService {
         lastRun: last ? { id: last.id, status: last.status, createdAt: last.createdAt.toISOString() } : null,
         outcomes: outcomes.get(row.id) ?? emptyOutcomes(days),
         lastCheckedAt: checked.get(row.id) ?? null,
+        concurrencyGroup: groups.get(row.id) ?? null,
         updatedAt: row.updatedAt.toISOString(),
       };
     });

@@ -114,6 +114,13 @@ export async function fixture(): Promise<Fixture> {
     skipStep: async () => undefined,
     // As the real one answers a trace's pattern, with no deadline: no test here has a pattern that takes long.
     tracePattern: async (_organizationId: string, _workflowId: string, pattern: string, subject: string) => ({ ok: true, value: new RegExp(pattern).test(subject) }),
+    // As the real one starts a run in line: only one that is, at the revision the person saw.
+    startNow: async (run: WorkflowRun, expected: number) => {
+      if (run.revision !== expected) throw new AppException("RUN_REVISION_CHANGED", "The run has moved on", 409);
+      const moved = await repos.runs.update({ id: run.id, status: "queued", lockWaiting: true, revision: expected }, { status: "running", lockWaiting: false, lockTakenAt: new Date(), revision: expected + 1 });
+      if (!moved.affected) throw new AppException("GROUP_NOT_WAITING", "This run is not waiting for its lock group", 409);
+      return { run: await repos.runs.findOneOrFail({ where: { id: run.id } }), ahead: ["run-ahead"] };
+    },
     // As the real one stops a clean-up: only one that is running.
     stopCleanup: async (run: WorkflowRun) => {
       const moved = await repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: "cancelled" });
@@ -164,7 +171,7 @@ export function mcpOf(f: Fixture, tier: "read" | "admin", key: { keyId: string; 
 }
 
 /** The session a personal API key gets on the REST API, as the auth layer builds it (`AuthService`). */
-export function withKey(f: Fixture, keyId: string, name: string, scopes: string[] = []): void {
-  const identity = { keyId, name, userId: "owner", tier: "write" as const, scopes, organizationId: ORG };
+export function withKey(f: Fixture, keyId: string, name: string, scopes: string[] = [], tier: "read" | "write" = "write"): void {
+  const identity = { keyId, name, userId: "owner", tier, scopes, organizationId: ORG };
   f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: apiKeySessionRecord(identity, new Date(Date.now() + 60_000)), apiKey: identity };
 }

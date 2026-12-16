@@ -1859,6 +1859,12 @@
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
+      "RUN_LIMIT_REACHED": "This workflow already has as many open runs as it may have. Try again once one of them has ended.",
+      "GROUP_BUSY": "Another run holds this run's lock group, or is waiting for it. Try again once that run has ended.",
+      "GROUP_NOT_WAITING": "This run is not waiting for its lock group any more.",
+      "OWNER_RUN_LIMIT": "The workflow's owner already has as many runs going as a person may have. Try again once one of them has ended.",
+      "OWNER_UNAUTHORIZED": "The workflow's owner no longer has access to these hosts. Ask an administrator to give the access back or to change the owner.",
+      "APPROVAL_NEEDS_PERSON": "Only a person signed in on the run’s page can do this.",
       "SESSION_NOT_PICKED": "The session this step works on is no longer held.",
       "APPROVER_NOT_MEMBER": "A person named to answer an approval is not a member of this organization. Remove them and save again.",
       "APPROVAL_GRANT_NEEDS_PERSON": "This answer grants a permission, so only a person signed in on the run’s page can choose it.",
@@ -2617,6 +2623,8 @@
       "FIELD_REQUIRED": "Required.",
       "FIELD_INVALID": "Not a valid value here.",
       "UNKNOWN_FIELD": "A field this version of pdmux does not know.",
+      "CONCURRENCY_GROUP_REQUIRED": "This says how runs share a lock group. Name the group, or leave this out.",
+      "CONCURRENCY_MODE_REQUIRED": "Choose how this workflow uses the lock group: alone, or together with others.",
       "TEMPLATE_SYNTAX": "A {{ … }} placeholder is not written correctly.",
       "TEMPLATE_UNKNOWN_INPUT": "Names an input the workflow does not declare.",
       "TEMPLATE_UNKNOWN_NODE": "Names a node that does not run before this one.",
@@ -2742,7 +2750,22 @@
       "scopeHelp": "Session picks look only at these hosts. Nothing chosen: every host.",
       "scopeTags": "Host tags",
       "maxRuns": "Runs at once",
-      "maxRunsHelp": "How many runs of this workflow may be open together. Empty: no limit of its own.",
+      "maxRunsHelp": "How many runs of this workflow may be open together. A paused run, and one waiting on a person, count too. Empty: no limit of its own.",
+      "group": "Lock group",
+      "groupHelp": "Runs of the workflows that name the same group wait for each other. Lower-case letters, digits and hyphens. Empty: this workflow waits for no other.",
+      "groupKnown": "Groups in use:",
+      "groupPeers": "Also in this group: {workflows}",
+      "groupAlone": "No other workflow names this group yet.",
+      "groupMode": "How it uses the group",
+      "groupModes": {
+        "exclusive": "Runs alone",
+        "shared": "Runs together with others"
+      },
+      "groupModeHelp": "Alone: a run starts when no other run of the group is open, and no other starts until it has ended. Together: runs go side by side, and wait only for one that runs alone.",
+      "groupWait": "How long to wait (minutes)",
+      "groupWaitHelp": "A run that has not had its turn by then is cancelled. Empty: 1440 (24 hours). 0: do not wait, cancel at once.",
+      "groupNotice": "Notify after (minutes)",
+      "groupNoticeHelp": "Sends one notification when a run is still waiting after this long. Empty: 240 (4 hours).",
       "onCancel": "When the run is cancelled",
       "onCancelHelp": "Stopping the work interrupts the coding CLI's current turn in each session the run still holds, as Escape would. The coding CLI stays open. The cancel confirmation can change this for one cancel.",
       "onCancelValues": {
@@ -2853,6 +2876,18 @@
       "openRun": "Open run",
       "activeCount": "{count} in progress"
     },
+    "groupWait": {
+      "title": "Waiting for the lock group {group}",
+      "ahead": "Ahead of it",
+      "more": "and {count} more",
+      "waited": "It has waited {time}.",
+      "until": "It waits until {time} and is cancelled then.",
+      "startNow": "Start without waiting",
+      "startTitle": "Start without waiting?",
+      "startWarning": "This run will go beside the runs ahead of it. The lock group is there to keep them apart. Who started it is kept in the run's history.",
+      "started": "The run started",
+      "listWaiting": "{count} waiting for the lock group {group}"
+    },
     "runView": {
       "unassigned": "The issue now has no assignee.",
       "hookNote": {
@@ -2899,6 +2934,8 @@
         "RUN_ENDED": "The run ended before this step finished.",
         "START_REJECTED": "A person declined to start this run.",
         "START_APPROVAL_EXPIRED": "Nobody approved the start in time.",
+        "GROUP_BUSY": "Another run held the lock group, and this workflow is set not to wait for it.",
+        "GROUP_WAIT_EXPIRED": "It waited for its lock group as long as the workflow lets it, and its turn did not come.",
         "CANCELLED_UNNAMED": "The run was cancelled.",
         "NOT_A_NUMBER": "The condition compares numbers, and “{value}” is not a number.",
         "NOT_A_NUMBER_UNNAMED": "The condition compares numbers, and one side is empty or not a number.",
@@ -3191,6 +3228,7 @@
         "resume": "{name} resumed the run",
         "retry": "{name} tried {node} again",
         "skip": "{name} skipped {node}",
+        "start-now": "{name} started the run without waiting for {ahead} runs ahead of it in the lock group",
         "continue": "{name} carried on past {node}: the CLI was ready",
         "cancel": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions",
         "cancelUnconfirmed": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions; {unconfirmed} did not answer in time and may still stop"
@@ -3478,6 +3516,10 @@
       "title": "Trace",
       "close": "Close the trace",
       "banner": "Nothing was sent. A trace reaches no host, tracker or service and makes no run, hold or notification.",
+      "lockGroup": {
+        "exclusive": "To start, a run needs the lock group {group} to itself.",
+        "shared": "To start, a run waits until no run has the lock group {group} to itself."
+      },
       "pickLabel": "Take outputs from a run",
       "pickNone": "No past run",
       "pickHint": "A run of any version of this workflow. Its outputs are matched to steps, and by pass in a repeat.",
