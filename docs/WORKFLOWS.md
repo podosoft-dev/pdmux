@@ -518,12 +518,15 @@ against either tracker by changing only the connection.
     nothing. `untilSucceeded`: once the run ends `succeeded`, each file this step wrote is removed by its name, then
     `attachments/` and the folder when they are empty. A run that failed, was cancelled or was handed over keeps its
     files. **Only what the step wrote goes**: a file somebody added,
-    or a saved file whose size changed since, stays, and the folder stays with it. The parents of the folder stay
-    too. A run continued from another removes what it saved itself, not what the earlier run saved. The removal
-    does not hold the run up. It is tried right after the run ends, then after 1 minute, 10 minutes, 1 hour, 6 hours
+    or a saved file whose size changed since, stays, and the folder stays with it. A change that keeps the size is not
+    noticed. Nothing is removed through a link: when the folder, or one on the way to it, was replaced by one, the files stay. When another run has saved to the same folder since, nothing is removed: the files there are that run's. While
+    another run is saving to that host, the try waits for the next one. The parents of the folder stay
+    too. A run continued from another removes what it saved itself, not what the earlier run saved. The earlier run
+    leaves its files as well when a step of it is tried again and it succeeds after all: the continued run may read
+    them. The removal does not hold the run up. It is tried right after the run ends, then after 1 minute, 10 minutes, 1 hour, 6 hours
     and 24 hours while the host is away, also across a restart of the server. The run page says how it ended, and
     the step's `saved` says it as `removed` (with `folderKept` when the folder stayed) or `left` when the last try
-    failed; the audit log has `workflow.saved.removed` or `workflow.saved.left` with the host's id and a count.
+    failed (with `inUse` when nothing was tried, because another run may read the files); the audit log has `workflow.saved.removed` or `workflow.saved.left` with the host's id and a count.
     With a folder of your own in `save.folder` and runs close together, the next run can find the last one's files
     still there and fail as `SAVE_CONFLICT`; the default folder is new for each run.
   - *Who may save.* Saving writes to a host as `host.exec` does and is held to the same thing: the run's owner

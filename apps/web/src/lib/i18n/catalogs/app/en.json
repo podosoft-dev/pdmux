@@ -3772,7 +3772,8 @@
       "separator": ", ",
       "removed": "The run succeeded, so the files were removed from the host.",
       "folderKept": "The run succeeded, so the files were removed from the host. The folder stays, because something else is in it.",
-      "notRemoved": "The files could not be removed from the host after the run succeeded. They are still in that folder."
+      "notRemoved": "The files could not be removed from the host after the run succeeded. They are still in that folder.",
+      "inUse": "The run succeeded and its files stay on the host: another run was continued from this one, or saved to the same folder since, and may read them."
     },
     "outcomes": {
       "item": "{count} {status}",
@@ -4522,7 +4523,7 @@
     "workflow_run_cleanup": "A workflow run's clean-up ended",
     "workflow_dry-run_files": "A dry run saved its issue files to a temporary folder",
     "workflow_saved_removed": "Files a workflow run saved were removed from the host",
-    "workflow_saved_left": "Files a workflow run saved could not be removed from the host",
+    "workflow_saved_left": "Files a workflow run saved were left on the host",
     "workflow_run_cleanup_stop": "Stopped a workflow run's clean-up",
     "claim_set": "Set a work claim",
     "claim_release": "Released a work claim",

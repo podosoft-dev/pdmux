@@ -13,7 +13,7 @@ import type { AuditEntry } from "../audit/audit-events";
 import { AppException } from "../common/app-exception";
 import type { EgressRequest, EgressResponse } from "../http-connections/http-egress";
 import type { HostView } from "../hosts/host-view";
-import { engineRun, flow, ORG, type EngineRun, type Json } from "./engine-run.fixture";
+import { engineRun, flow, HOST, ORG, type EngineRun, type Json } from "./engine-run.fixture";
 import type { EngineDependencies } from "./workflow-engine";
 
 export const BUILD = "22222222-2222-4222-8222-222222222222";
@@ -37,6 +37,8 @@ export class FakeHost {
   capabilities = ["files", "files-transfer-v1"];
   /** Every file by its path under the home; a folder is null. */
   readonly tree = new Map<string, Buffer | null>();
+  /** Links by their path, to where they lead. A path through one is followed, and a listing says that it is one: as the agent does. */
+  readonly links = new Map<string, string>();
   readonly removed: Array<{ path: string; recursive: boolean }> = [];
   constructor(readonly id: string, readonly label: string) {}
 
@@ -48,6 +50,11 @@ export class FakeHost {
   }
   text(path: string): string {
     return this.tree.get(path)?.toString("utf8") ?? "";
+  }
+  /** The path itself, with every link on the way followed. */
+  follow(path: string): string {
+    for (const [link, to] of this.links) if (path === link || path.startsWith(`${link}/`)) return this.follow(`${to}${path.slice(link.length)}`);
+    return path;
   }
   put(path: string, text: string): void {
     for (let folder = above(path); folder !== ""; folder = above(folder)) this.tree.set(folder, null);
@@ -93,8 +100,14 @@ export async function saveFlow(extra: Partial<EngineDependencies> = {}): Promise
       const at = reach(organizationId, hostId);
       const answer = { requestId: randomUUID(), path, home: at.home, entries: [] as Json[], dropped: 0, truncated: false, error: null as string | null };
       if (at.silent) return { ...answer, home: "", error: late };
-      if (path !== "" && at.tree.get(path) !== null) return { ...answer, error: `openat ${path}: no such file or directory` };
-      const entries = [...at.tree].filter(([name]) => name !== "" && above(name) === path).map(([name, data]) => ({ name: name.slice(path === "" ? 0 : path.length + 1), dir: data === null, symlink: false, size: data?.length ?? 4_096, modified: 0, mode: 0 }));
+      const real = at.follow(path);
+      if (real !== "" && at.tree.get(real) !== null) return { ...answer, error: `openat ${path}: no such file or directory` };
+      const here = (name: string): boolean => name !== "" && above(name) === real;
+      const entry = (name: string, dir: boolean, symlink: boolean, size: number): Json => ({ name: name.slice(real === "" ? 0 : real.length + 1), dir, symlink, size, modified: 0, mode: 0 });
+      const entries = [
+        ...[...at.tree].filter(([name]) => here(name)).map(([name, data]) => entry(name, data === null, false, data?.length ?? 4_096)),
+        ...[...at.links].filter(([name]) => here(name)).map(([name, to]) => entry(name, false, true, to.length)),
+      ];
       return { ...answer, entries: entries.slice(0, at.listMax), truncated: entries.length > at.listMax, dropped: Math.max(0, entries.length - at.listMax) };
     },
     remove: async (organizationId: string, hostId: string, path: string, recursive: boolean) => {
@@ -108,10 +121,13 @@ export async function saveFlow(extra: Partial<EngineDependencies> = {}): Promise
       if (at.dropsAfter !== null) at.dropsAfter -= 1;
       at.removed.push({ path, recursive });
       if (path === "") return { ...answer, error: "refusing to remove the home directory" };
-      if (!at.tree.has(path)) return { ...answer, error: `lstatat ${path}: no such file or directory` };
-      const inside = [...at.tree.keys()].filter((name) => name.startsWith(`${path}/`));
+      // The way to it is followed, the thing itself is not: a link is taken away as a link.
+      const real = `${at.follow(above(path))}/${path.slice(above(path).length).replace(/^\//, "")}`.replace(/^\//, "");
+      if (at.links.delete(real)) return { ...answer, removed: 1 };
+      if (!at.tree.has(real)) return { ...answer, error: `lstatat ${path}: no such file or directory` };
+      const inside = [...at.tree.keys(), ...at.links.keys()].filter((name) => name.startsWith(`${real}/`));
       if (inside.length > 0 && !recursive) return { ...answer, error: `unlinkat ${path}: directory not empty` };
-      for (const name of [...inside, path]) at.tree.delete(name);
+      for (const name of [...inside, real]) at.tree.delete(name);
       return { ...answer, removed: inside.length + 1 };
     },
   } as unknown as NonNullable<EngineDependencies["savedFiles"]>;
@@ -230,3 +246,18 @@ export function saving(save: Json = {}, nodes: Json[] = [], extra: Json = {}, co
   const names = ["start", ...all.map((node) => String(node.id))];
   return flow(all, names.slice(1).map((name, index): [string, string] => [names[index] ?? "start", name]), extra);
 }
+
+/** A save whose files go once the run has succeeded. */
+export const KEEP = { folder: "work/one", attachments: true, keep: "untilSucceeded" };
+export const command = (id: string): Json => ({ id, type: "host.exec", config: { hostId: HOST, command: id } });
+
+/** A flow whose issue has two attachments: a save of it is three files. */
+export async function attached(): Promise<SaveFlow> {
+  const e = await saveFlow();
+  e.attach("log.txt", "a log");
+  e.attach("shot.txt", "a longer shot");
+  return e;
+}
+
+/** What the audit says of removals: ids and counts, never a folder or a name. */
+export const told = (e: SaveFlow): Array<[string, unknown]> => e.audits.filter((entry) => entry.action.startsWith("workflow.saved.")).map((entry) => [entry.action, entry.metadata]);

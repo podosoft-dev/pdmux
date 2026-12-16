@@ -5398,7 +5398,7 @@ export class WorkflowEngine {
       await this.removeDryRunFiles(run, files, payload.over === true);
       return;
     }
-    const next = await removeSavedOf(this.repos.steps, files, run, attempt, (entry) => this.deps.audit(entry));
+    const next = await removeSavedOf(this.repos, files, run, attempt, (entry) => this.deps.audit(entry));
     if (next !== null) await this.enqueue(FLOW_SAVED_JOB, { runId, attempt: attempt + 1 }, { delayMs: next, deduplicationKey: `run:${runId}:saved:${attempt + 1}` });
     this.changed(run.organizationId);
   }

@@ -3,7 +3,10 @@
  *
  * ⚠ ONLY WHAT THE SAVE WROTE, ONE FILE AT A TIME, AND NEVER A FOLDER WITH SOMETHING IN IT. A person or an AI works in that
  * folder while the run goes on. What they added stays, and so does a file of the save whose size is no longer what was
- * written: somebody changed it, or another run saved to the same folder since.
+ * written: somebody changed it.
+ *
+ * ⚠ A FILE IS KNOWN BY ITS NAME AND SIZE, NO MORE. A change that keeps the size is not seen, and neither is the same issue
+ * saved again by a later run: whether one saved to this folder is for the caller to ask first (`saved-files.ts`).
  *
  * ⚠ THE AGENT'S ERROR IS A SENTENCE, NOT A CODE, so "it is already gone" is never read out of one. After an error the
  * folder above is listed, and only a listing that lacks the name says the thing is gone.
@@ -38,13 +41,28 @@ export async function isGone(files: HostFileRemover, organizationId: string, hos
   return false;
 }
 
+/**
+ * Whether the folder, or one on the way to it, is a link now. A save writes through none, so what is behind one was moved
+ * there since. A folder above that cannot be read, or whose listing is cut, does not say so.
+ */
+async function isBehindLink(files: HostFileRemover, organizationId: string, hostId: string, folder: string): Promise<boolean> {
+  for (let at = folder; at !== ""; at = parentOf(at)) {
+    const above = await files.list(organizationId, hostId, parentOf(at));
+    if (above.error !== null) return false;
+    if (above.entries.some((entry) => entry.name === nameOf(at) && entry.symlink)) return true;
+  }
+  return false;
+}
+
 export async function removeSavedFiles(files: HostFileRemover, organizationId: string, hostId: string, saved: IssueSaved): Promise<SavedRemoval> {
   const attached = saved.files.reduce((sum, file) => sum + (file.size ?? 0), 0);
   const written = [{ path: saved.issuePath, size: saved.bytes - attached }, ...saved.files.map(({ path, size }) => ({ path, size }))];
   let folderKept = false;
   try {
     // The attachments' folder first: the save's own is empty only once that one is gone.
-    for (const folder of saved.files.length > 0 ? [`${saved.folder}/attachments`, saved.folder] : [saved.folder]) {
+    const folders = saved.files.length > 0 ? [`${saved.folder}/attachments`, saved.folder] : [saved.folder];
+    if (await isBehindLink(files, organizationId, hostId, folders[0] ?? saved.folder)) return LATER;
+    for (const folder of folders) {
       const listing = await files.list(organizationId, hostId, folder);
       if (listing.error !== null) {
         if (await isGone(files, organizationId, hostId, folder)) continue;

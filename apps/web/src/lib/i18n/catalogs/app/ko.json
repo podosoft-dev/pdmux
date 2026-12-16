@@ -3772,7 +3772,8 @@
       "separator": ", ",
       "removed": "실행이 성공해서 호스트에서 파일을 지웠습니다.",
       "folderKept": "실행이 성공해서 호스트에서 파일을 지웠습니다. 폴더에는 다른 파일이 있어 남겼습니다.",
-      "notRemoved": "실행이 성공한 뒤 호스트에 저장한 파일을 지우지 못했습니다. 파일이 그 폴더에 남아 있습니다."
+      "notRemoved": "실행이 성공한 뒤 호스트에 저장한 파일을 지우지 못했습니다. 파일이 그 폴더에 남아 있습니다.",
+      "inUse": "실행이 성공했지만 호스트에 파일을 남겼습니다. 이 실행을 이어받았거나 같은 폴더에 나중에 저장한 다른 실행이 파일을 읽을 수 있습니다."
     },
     "outcomes": {
       "item": "{status} {count}",
@@ -4522,7 +4523,7 @@
     "workflow_run_cleanup": "워크플로 실행의 정리가 끝남",
     "workflow_dry-run_files": "모의 실행이 이슈 파일을 임시 폴더에 저장",
     "workflow_saved_removed": "워크플로 실행이 저장한 파일을 호스트에서 지움",
-    "workflow_saved_left": "워크플로 실행이 저장한 파일을 호스트에서 지우지 못함",
+    "workflow_saved_left": "워크플로 실행이 저장한 파일을 호스트에 남김",
     "workflow_run_cleanup_stop": "워크플로 실행의 정리 멈춤",
     "claim_set": "맡은 작업 알림",
     "claim_release": "맡은 작업 해제",

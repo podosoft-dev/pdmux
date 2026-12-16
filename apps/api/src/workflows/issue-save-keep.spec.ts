@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { IssueSaved } from "@pdmux/core";
 
 import { removeSavedFiles } from "../issue-trackers/issue-save-remove";
-import { cleanEngineRuns, flow, HOST, ORG, OWNER, type Json } from "./engine-run.fixture";
-import { BUILD, reads, saveFlow, saving, type SaveFlow } from "./issue-save.fixture";
+import { cleanEngineRuns, flow, ORG, OWNER } from "./engine-run.fixture";
+import { attached, BUILD, command, KEEP, reads, saveFlow, saving, told, type SaveFlow } from "./issue-save.fixture";
 import { SavedFilesLook } from "./saved-files";
 import { FLOW_SAVED_JOB } from "./workflow-engine";
 import { WorkflowRun, WorkflowStep } from "./workflow.entity";
@@ -13,17 +13,6 @@ afterEach(cleanEngineRuns);
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
-const KEEP = { folder: "work/one", attachments: true, keep: "untilSucceeded" };
-const command = (id: string): Json => ({ id, type: "host.exec", config: { hostId: HOST, command: id } });
-
-async function attached(): Promise<SaveFlow> {
-  const e = await saveFlow();
-  e.attach("log.txt", "a log");
-  e.attach("shot.txt", "a longer shot");
-  return e;
-}
-/** What the audit says of removals: ids and counts, never a folder or a name. */
-const told = (e: SaveFlow): Array<[string, unknown]> => e.audits.filter((entry) => entry.action.startsWith("workflow.saved.")).map((entry) => [entry.action, entry.metadata]);
 
 describe("[TC-PDFLOW-826] a run that succeeded removes what it saved", () => {
   it("[TC-PDFLOW-826] each file by its name, then the folders that are empty, and says so", async () => {

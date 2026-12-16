@@ -225,8 +225,10 @@ export interface IssueSaved {
 	/** The run succeeded and its files were removed. `folderKept`: something else is in the folder, so it stays. */
 	removed?: boolean;
 	folderKept?: boolean;
-	/** The run succeeded and its files could not be removed, however often that was tried. */
+	/** The run succeeded and its files stay: they could not be removed, however often that was tried, or they are `inUse`. */
 	left?: boolean;
+	/** Why they were left: another run was continued from this one and may read them, or saved to the same folder since. */
+	inUse?: boolean;
 	/** A dry run that was asked to keep its files wrote them to a folder of its own, which goes once the run has ended. */
 	temporary?: boolean;
 }

@@ -58,7 +58,7 @@ export function issueStepSentence(output: Record<string, unknown> | null, copy: 
  * What an `issue.get` step saved, read defensively from its stored output: nothing when it did not save. A dry run's
  * save keeps what it would have saved under the same name and wrote nothing (`sent: false`): that is not a save.
  */
-export function savedOf(output: Record<string, unknown> | null): { folder: string; files: number; cut: boolean; left: Array<{ reason: IssueSaveSkipReason; count: number }>; after?: "removed" | "folderKept" | "notRemoved" } | null {
+export function savedOf(output: Record<string, unknown> | null): { folder: string; files: number; cut: boolean; left: Array<{ reason: IssueSaveSkipReason; count: number }>; after?: "removed" | "folderKept" | "notRemoved" | "inUse" } | null {
   if (output?.sent === false) return null;
   const saved = output?.saved;
   if (typeof saved !== "object" || saved === null) return null;
@@ -74,7 +74,7 @@ export function savedOf(output: Record<string, unknown> | null): { folder: strin
     files: Array.isArray(value.files) ? value.files.length : 0,
     cut: value.issueCut === true,
     left: ISSUE_SAVE_SKIP_REASONS.flatMap((reason) => (counts.has(reason) ? [{ reason, count: counts.get(reason) ?? 0 }] : [])),
-    ...(value.removed === true ? { after: value.folderKept === true ? "folderKept" : "removed" } : value.left === true ? { after: "notRemoved" } : {}),
+    ...(value.removed === true ? { after: value.folderKept === true ? "folderKept" : "removed" } : value.left === true ? { after: value.inUse === true ? "inUse" : "notRemoved" } : {}),
   };
 }
 

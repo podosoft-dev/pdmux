@@ -67,7 +67,8 @@ describe("[TC-PDFLOW-826] [TC-PDFLOW-829] [TC-PDFLOW-831] the run page says what
       expect(words({ removed: true })).toBe(`${going} ${copy.saved.removed}`);
       expect(words({ removed: true, folderKept: true })).toBe(`${going} ${copy.saved.folderKept}`);
       expect(words({ left: true })).toBe(`${going} ${copy.saved.notRemoved}`);
-      expect(new Set([copy.saved.removed, copy.saved.folderKept, copy.saved.notRemoved]).size).toBe(3);
+      expect(words({ left: true, inUse: true })).toBe(`${going} ${copy.saved.inUse}`);
+      expect(new Set([copy.saved.removed, copy.saved.folderKept, copy.saved.notRemoved, copy.saved.inUse]).size).toBe(4);
     }
   });
 });

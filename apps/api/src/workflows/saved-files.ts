@@ -3,7 +3,7 @@
  * succeeded, one try at removing them, and when the next try is (`docs/WORKFLOWS.md` §3.4). The engine queues the tries.
  */
 import type { IssueSaved } from "@pdmux/core";
-import { And, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, type Repository } from "typeorm";
+import { And, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, type Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
 import type { AuditEntry } from "../audit/audit-events";
@@ -44,11 +44,38 @@ export function removedWithRun(from: Pick<WorkflowRun, "status">, kept: readonly
 }
 
 /**
+ * Whether another run was continued from this one: its carried steps name this run's files, and it may be tried again or
+ * continued itself, however it ended.
+ */
+const isContinued = (runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "id" | "workflowId">): Promise<boolean> =>
+  runs.exists({ where: { workflowId: run.workflowId, continuedFromRunId: run.id } });
+
+/**
+ * Whether the folder is another run's since: `used` when one saved there after this step did, `unknown` while one saves to
+ * that host, for its folder is told once its save has ended.
+ *
+ * ⚠ THE FILES THEMSELVES DO NOT SAY IT: the same issue saved again has the same names and the same sizes.
+ */
+async function savedSince(steps: Repository<WorkflowStep>, step: WorkflowStep, hostId: string, folder: string): Promise<"used" | "unknown" | "free"> {
+  const other = { nodeType: "issue.get", hostId, runId: Not(step.runId), carriedFromRunId: IsNull() };
+  const later = await steps.find({ where: { ...other, status: "succeeded", finishedAt: MoreThanOrEqual(step.finishedAt ?? new Date(0)) }, select: { id: true } });
+  for (const { id } of later) {
+    // One at a time: an output holds the whole issue.
+    const saved = await steps.findOne({ where: { id } }).then((found) => found && savedOf(found));
+    if (saved && !saved.removed && saved.folder === folder) return "used";
+  }
+  return (await steps.exists({ where: { ...other, status: In(["running", "waiting"]) } })) ? "unknown" : "free";
+}
+
+/**
  * One try at removing what a run that succeeded saved. A step whose files are gone says so in its output, and so does one
- * whose files are left after the last try. Returns when to try again, or null when there is nothing more to do.
+ * whose files are left: after the last try, or because another run may read them (`inUse`). Returns when to try again, or
+ * null when there is nothing more to do.
+ *
+ * ⚠ WHO ELSE READS THE FILES IS ASKED AT EVERY TRY, NOT WHEN THE REMOVAL IS QUEUED: a try may come a day after the run's end.
  */
 export async function removeSavedOf(
-  steps: Repository<WorkflowStep>,
+  { runs, steps }: { runs: Repository<WorkflowRun>; steps: Repository<WorkflowStep> },
   files: HostFileRemover | null,
   run: Pick<WorkflowRun, "id" | "workflowId" | "organizationId" | "ownerId" | "ownerName" | "status">,
   attempt: number,
@@ -60,12 +87,14 @@ export async function removeSavedOf(
   for (const step of await steps.find({ where: { runId: run.id, nodeType: "issue.get" } })) {
     const saved = goesOnSuccess(step);
     if (!saved || saved.removed || saved.left) continue;
-    const removal = files && step.hostId ? await removeSavedFiles(files, run.organizationId, step.hostId, saved) : { done: false as const };
-    if (!removal.done && next !== null) {
+    const folder = (await isContinued(runs, run)) ? "used" : step.hostId ? await savedSince(steps, step, step.hostId, saved.folder) : "free";
+    const inUse = folder === "used";
+    const removal = files && step.hostId && folder === "free" ? await removeSavedFiles(files, run.organizationId, step.hostId, saved) : { done: false as const };
+    if (!removal.done && !inUse && next !== null) {
       waiting = true;
       continue;
     }
-    const after = removal.done ? { removed: true, ...(removal.folderKept ? { folderKept: true } : {}) } : { left: true };
+    const after = removal.done ? { removed: true, ...(removal.folderKept ? { folderKept: true } : {}) } : { left: true, ...(inUse ? { inUse } : {}) };
     await steps.update({ id: step.id }, { output: { ...step.output, saved: { ...saved, ...after } } } as QueryDeepPartialEntity<WorkflowStep>);
     // ⚠ COUNTS AND IDS ONLY: the folder may be named after the issue, and the files are.
     audit({
@@ -74,7 +103,7 @@ export async function removeSavedOf(
       actorName: run.ownerName,
       targetType: "workflow-run",
       targetId: run.id,
-      metadata: { workflowId: run.workflowId, stepId: step.id, hostId: step.hostId, files: saved.files.length + 1 },
+      metadata: { workflowId: run.workflowId, stepId: step.id, hostId: step.hostId, files: saved.files.length + 1, ...(inUse ? { inUse } : {}) },
     });
   }
   return waiting ? next : null;
