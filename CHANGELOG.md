@@ -317,6 +317,8 @@
 - Fixed: the answer to a host command that came after its step had given it up, and after a person had
   tried the step again, gave back the place of the command that ran then. One command more than a host
   has places for could start.
+- Agent 0.1.51: everything in this list that runs on the host. Hosts receive it when they reconnect
+  to an updated server.
 
 ## 0.23.0
 
