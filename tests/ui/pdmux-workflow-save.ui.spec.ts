@@ -68,3 +68,60 @@ test("[TC-PDWEB-220] the issue.get panel offers save, shows its settings and the
     await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
   }
 });
+
+test("[TC-PDWEB-425] [TC-PDWEB-426] a host and removing the files are kept by a save, and switching save off takes the host away", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(90_000);
+  const hosts = (await (await request.get("/api/hosts")).json()) as Array<{ id: string; label: string }>;
+  const host = hosts[0];
+  test.skip(!host, "needs one host");
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
+  let workflowId = "";
+  const stored = async (): Promise<Record<string, unknown> | undefined> => {
+    const view = (await (await request.get(`/api/workflows/${workflowId}`)).json()) as { definition?: { nodes: Array<{ id: string; config: Record<string, unknown> }> } };
+    return view.definition?.nodes.find((node) => node.id === "get")?.config;
+  };
+  try {
+    expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);
+    const definition = {
+      schema: "pdmux.workflow/v1",
+      name: `save-host-${Date.now()}`,
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        { id: "get", type: "issue.get", config: { connection: "tracker", issue: "acme/app#1", hostId: host!.id, save: {} }, position: { x: 0, y: 120 } },
+      ],
+      edges: [{ id: "e1", from: "start", to: "get", when: "success" }],
+    };
+    const created = await request.post("/api/workflows", { data: { definition } });
+    expect(created.ok(), await created.text()).toBe(true);
+    workflowId = ((await created.json()) as { id: string }).id;
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const open = async (): Promise<void> => {
+      await ready(page, `/workflows/${workflowId}`);
+      await page.getByTestId("workflow-node").filter({ hasText: "acme/app#1" }).first().click();
+      await expect(page.getByTestId("workflow-field-save")).toBeVisible();
+    };
+    const picker = page.locator('[id="node-get-hostId"]');
+    await open();
+    await expect(picker).toContainText(host!.label);
+    await expect(page.locator('[id="node-get-session"]')).toHaveCount(0);
+    await expect(page.getByTestId("workflow-save-keep")).not.toBeChecked();
+    await page.getByTestId("workflow-save-keep").click();
+    await page.getByTestId("workflow-save").click();
+    await expect.poll(stored).toMatchObject({ hostId: host!.id, save: { keep: "untilSucceeded" } });
+
+    await open();
+    await expect(picker).toContainText(host!.label);
+    await expect(page.getByTestId("workflow-save-keep")).toBeChecked();
+    await page.getByTestId("workflow-save-switch").click();
+    await expect(picker).toHaveCount(0);
+    await expect(page.locator('[id="node-get-session"]')).toHaveCount(0);
+    await page.getByTestId("workflow-save").click();
+    await expect.poll(stored).toEqual({ connection: "tracker", issue: "acme/app#1" });
+  } finally {
+    if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
+    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+  }
+});

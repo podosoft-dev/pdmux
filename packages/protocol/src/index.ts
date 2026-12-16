@@ -889,8 +889,10 @@ export const fsDirSchema = z.object({
 	 * The absolute home directory this listing is relative to — for DISPLAY, and
 	 * for reading a path a person pasted.
 	 *
-	 * ⚠ IT IS NOT AN ADDRESS AND NOTHING MAY SEND IT BACK. Requests stay relative
-	 * (see the note above); this is here because a path bar showing `Project/pdmux`
+	 * ⚠ IT IS NOT AN ADDRESS AND NOTHING MAY SEND IT BACK in a file request. Requests stay relative
+	 * (see the note above). The one use beyond display: the server joins it with a folder it made
+	 * there itself, and gives the result as the working folder of a command on the same host (a
+	 * workflow's `saved.path`), which has to be absolute. This is here because a path bar showing `Project/pdmux`
 	 * cannot be compared with what `pwd` prints, and because pasting that output in
 	 * has to land somewhere sensible. Empty means "not told" — an agent from before
 	 * this field existed still answers, and the panel falls back to `~`. Empty and

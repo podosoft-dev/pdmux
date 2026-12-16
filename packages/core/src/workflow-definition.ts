@@ -18,6 +18,7 @@ import {
 	ISSUE_COMMENT_MAX,
 	ISSUE_FIND_ORDERS,
 	ISSUE_GET_LIMITS,
+	ISSUE_SAVE_KEEPS,
 	ISSUE_SAVE_LIMITS,
 	ISSUE_LABEL_LIMITS,
 	ISSUE_LABEL_PATTERN,
@@ -205,7 +206,7 @@ export type WorkflowFieldKind =
 	| 'checkRules'
 	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes?, countStatuses?, resetOnChange? }` (`ISSUE_SKIP_LIMITS`, `issue-skip.ts`). */
 	| 'skip'
-	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles? }` (`ISSUE_SAVE_LIMITS`). */
+	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles?, keep? }` (`ISSUE_SAVE_LIMITS`, `ISSUE_SAVE_KEEPS`). */
 	| 'save'
 	/** `approval`: up to `maxLength` facts `{ label, labels?, value }`, `value` a template (`approval-facts.ts`). */
 	| 'facts'
@@ -717,10 +718,11 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			comments: { kind: 'number', min: 0, max: ISSUE_GET_LIMITS.comments.max },
 			/** List the attachments (default: no). */
 			attachments: { kind: 'boolean' },
-			/** With `save`: the session whose host receives the files; named as `host.exec` names its own. */
-			session: { kind: 'sessionRef' },
-			/** Save the issue to that host as files (see `ISSUE_SAVE_LIMITS`); absent, nothing is written. */
+			/** Save the issue to a host as files (see `ISSUE_SAVE_LIMITS`); absent, nothing is written. */
 			save: { kind: 'save' },
+			/** With `save`: the host that receives the files, or the session whose host does; named as `host.exec` names its own. */
+			hostId: { kind: 'string', pattern: UUID_PATTERN },
+			session: { kind: 'sessionRef' },
 		},
 	},
 	'issue.update': {
@@ -801,9 +803,9 @@ export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, 
 /** Node types that run on a host named by `hostId` or by a session. */
 const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge'];
 
-/** A node that works on a session's host only when it is asked to save: `issue.get` with a `save` block. */
+/** A node that works on a session's host only when it is asked to save there: `issue.get` with a `save` block and no `hostId`. */
 function savesToSession(node: WorkflowNode): boolean {
-	return node.type === 'issue.get' && node.config.save !== undefined;
+	return node.type === 'issue.get' && node.config.save !== undefined && node.config.hostId === undefined;
 }
 
 /**
@@ -1476,10 +1478,10 @@ function parseField(
 		}
 		case 'save': {
 			if (!isRecord(value)) {
-				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { folder, attachments, maxFileMiB, maxFiles }`, at);
+				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { folder, attachments, maxFileMiB, maxFiles, keep }`, at);
 				return;
 			}
-			unknownKeys(value, ['folder', 'attachments', 'maxFileMiB', 'maxFiles'], fieldPath, issues, at);
+			unknownKeys(value, ['folder', 'attachments', 'maxFileMiB', 'maxFiles', 'keep'], fieldPath, issues, at);
 			if (value.folder !== undefined) {
 				if (typeof value.folder !== 'string' || value.folder === '' || value.folder.length > ISSUE_SAVE_LIMITS.folder) {
 					issues.add(`${fieldPath}.folder`, 'FIELD_INVALID', `folder is a path of 1 to ${ISSUE_SAVE_LIMITS.folder} characters`, at);
@@ -1498,6 +1500,9 @@ function parseField(
 			}
 			if (value.maxFiles !== undefined && !wholeNumber(value.maxFiles, maxFiles.min, maxFiles.max)) {
 				issues.add(`${fieldPath}.maxFiles`, 'FIELD_INVALID', `maxFiles must be a whole number from ${maxFiles.min} to ${maxFiles.max}`, at);
+			}
+			if (value.keep !== undefined && !(ISSUE_SAVE_KEEPS as readonly unknown[]).includes(value.keep)) {
+				issues.add(`${fieldPath}.keep`, 'FIELD_INVALID', `keep is one of ${ISSUE_SAVE_KEEPS.join(', ')}`, at);
 			}
 			return;
 		}
@@ -2125,7 +2130,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'issue.get' && node.config.save === undefined && node.config.session !== undefined) {
 			issues.add(`${path}.session`, 'FIELD_INVALID', 'A session is for save: without a save block issue.get reads only', at);
 		}
-		if (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId !== undefined && node.config.session !== undefined) {
+		if (node.type === 'issue.get' && node.config.save === undefined && node.config.hostId !== undefined) {
+			issues.add(`${path}.hostId`, 'FIELD_INVALID', 'A host is for save: without a save block issue.get reads only', at);
+		}
+		if ((HOST_TARGET_TYPES.includes(node.type) || node.type === 'issue.get') && node.config.hostId !== undefined && node.config.session !== undefined) {
 			issues.add(path, 'FIELD_INVALID', `${node.type} names a host or a session, not both`, at);
 		}
 		if (node.type === 'agent.start' && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {

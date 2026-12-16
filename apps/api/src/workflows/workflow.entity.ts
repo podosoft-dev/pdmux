@@ -1,4 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, PrimaryGeneratedColumn, UpdateDateColumn } from "typeorm";
+
+import type { DryRunFiles } from "./dry-run-files";
 import type { StepHookNote } from "@pdmux/core";
 import { WELL_FORMED_JSON, WELL_FORMED_TEXT } from "../common/text-cut";
 
@@ -301,6 +303,14 @@ export class WorkflowRun {
    */
   @Column({ type: "boolean", default: false, update: false })
   dryRun!: boolean;
+
+  /**
+   * The issue files a dry run saves to a folder of its own when it was started so (`dry-run-files.ts`): `kept` while they may
+   * be on a host, written when the run is recorded and so before any file is; `removed` once they are gone. Null for every
+   * other run.
+   */
+  @Column({ type: "varchar", length: 8, nullable: true })
+  dryRunFiles!: DryRunFiles | null;
 
   /**
    * The run only checked: it succeeded, nobody asked for it by hand, nothing in it sent, changed or asked

@@ -428,9 +428,10 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       // stays off (`WORKFLOW_DISABLED`) until a person turns it on.
       const allowDisabled = apiKeyOfSession(session) === null;
       const dryRun = input.dryRun === true;
+      const dryRunFiles = input.dryRunFiles === true;
       // Input keys are recorded, their values are not: an input can be a prompt.
       return audit(pdmux, request, session, "workflow.run.request",
-        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled, dryRun, subject: input.subject ? { key: input.subject, url: input.subjectUrl ?? null } : null }) }),
-        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32), ...(dryRun ? { dryRun } : {}) } }));
+        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled, dryRun, dryRunFiles, subject: input.subject ? { key: input.subject, url: input.subjectUrl ?? null } : null }) }),
+        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32), ...(dryRun ? { dryRun } : {}), ...(dryRunFiles ? { dryRunFiles } : {}) } }));
     });
 };

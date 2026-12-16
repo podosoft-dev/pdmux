@@ -852,6 +852,13 @@ describe("[TC-PDMCP-104] the workflow tools", () => {
     expect(audit.mock.calls.at(-1)?.[0]?.metadata).not.toHaveProperty("dryRun");
   });
 
+  it("[TC-PDMCP-175] asks the service for a dry run's files only when the key does, and audits that", async () => {
+    const { gateway, service, audit } = withWorkflows();
+    await gateway.workflowRunStart(WORKFLOW, {}, { dryRun: true, dryRunFiles: true });
+    expect(service.runManual.mock.calls[0]?.[4]).toEqual({ allowDisabled: false, dryRun: true, dryRunFiles: true, subject: null });
+    expect(audit.mock.calls.at(-1)?.[0]?.metadata).toMatchObject({ dryRun: true, dryRunFiles: true });
+  });
+
   it("[TC-PDMCP-104] answers WORKFLOWS_UNAVAILABLE on a server without the workflow module", async () => {
     const { gateway } = context();
     await expect(gateway.workflowsList()).rejects.toMatchObject({ code: "WORKFLOWS_UNAVAILABLE" });

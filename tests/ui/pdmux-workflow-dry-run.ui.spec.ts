@@ -165,3 +165,74 @@ test("[TC-PDWEB-232] a step a dry run held back says so, and what it would have 
     }
   });
 });
+
+test("[TC-PDWEB-427] [TC-PDWEB-428] a workflow that saves an issue offers its files to a dry run, and says what reads nothing without them", { tag: "@exclusive" }, async ({ page, request }) => {
+  test.setTimeout(120_000);
+  const hosts = (await (await request.get("/api/hosts")).json()) as Array<{ id: string }>;
+  const hostId = hosts[0]?.id;
+  test.skip(!hostId, "needs one host");
+  await withWorkflow(request, async (plainId) => {
+    // One that saves no issue has no files to ask about.
+    await ready(page, `/workflows/${plainId}`);
+    await openRunDialog(page, 1440);
+    await page.getByTestId("workflow-run-dry-switch").click();
+    await expect(page.getByTestId("workflow-run-dry-real")).toBeVisible();
+    await expect(page.getByTestId("workflow-run-dry-files")).toHaveCount(0);
+
+    const saving = {
+      ...definition(`dry-files-${Date.now().toString(36)}`),
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+        { id: "get", type: "issue.get", config: { connection: "tracker", issue: "acme/app#1", hostId, save: {} }, position: { x: 0, y: 120 } },
+        { id: "judge", type: "agent.judge", config: { hostId, prompt: "Read issue.md", cwd: "{{ nodes.get.output.saved.path }}", choices: [{ id: "yes", description: "Clear enough" }, { id: "no", description: "Not clear" }] }, position: { x: 0, y: 240 } },
+      ],
+      edges: [{ id: "e1", from: "start", to: "get", when: "success" }, { id: "e2", from: "get", to: "judge", when: "success" }],
+    };
+    const created = await request.post("/api/workflows", { data: { definition: saving } });
+    expect(created.status(), await created.text()).toBe(201);
+    const workflowId = ((await created.json()) as { id: string }).id;
+    try {
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: width > 600 ? 900 : 844 });
+        await ready(page, `/workflows/${workflowId}`);
+        await openRunDialog(page, width);
+        await expect(page.getByTestId("workflow-run-dry-files")).toHaveCount(0);
+        await page.getByTestId("workflow-run-dry-switch").click();
+        const files = page.getByTestId("workflow-run-dry-files-switch");
+        await expect(files).toHaveAttribute("aria-checked", "false");
+        await expect(page.getByTestId("workflow-run-dry-files-unread")).toBeVisible();
+        await page.screenshot({ path: test.info().outputPath(`dry-files-${width}.png`) });
+        const box = await rects(page, { dialog: '[data-testid="workflow-run-dialog"]', row: '[data-testid="workflow-run-dry-files"]', unread: '[data-testid="workflow-run-dry-files-unread"]', submit: '[data-testid="workflow-run-submit"]' });
+        for (const key of Object.keys(box)) expect(box[key], `${key} has no box at ${width}`).not.toBeNull();
+        expect(within(box.dialog!, box.row!), "the switch leaves the dialog").toBe(true);
+        expect(box.unread!.bottom, "the sentence sits under the start button").toBeLessThanOrEqual(box.submit!.top + 0.5);
+        await files.click();
+        await expect(page.getByTestId("workflow-run-dry-files-unread")).toHaveCount(0);
+        await expect(page.getByTestId("workflow-run-dry")).toContainText("goes only to a temporary folder");
+
+        // Asked for each time: opening it again starts with both off.
+        await page.keyboard.press("Escape");
+        await openRunDialog(page, width);
+        await page.getByTestId("workflow-run-dry-switch").click();
+        await expect(files).toHaveAttribute("aria-checked", "false");
+        await page.keyboard.press("Escape");
+      }
+      // What the switch sends, without starting a run: no tracker is reached and no host is written to.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await ready(page, `/workflows/${workflowId}`);
+      let sent: unknown = null;
+      await page.route(`**/api/workflows/${workflowId}/runs`, async (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        sent = route.request().postDataJSON();
+        await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ code: "FORBIDDEN", message: "Stopped by the test", details: null }) });
+      });
+      await openRunDialog(page, 1440);
+      await page.getByTestId("workflow-run-dry-switch").click();
+      await page.getByTestId("workflow-run-dry-files-switch").click();
+      await page.getByTestId("workflow-run-submit").click();
+      await expect.poll(() => sent).toEqual({ inputs: {}, dryRun: true, dryRunFiles: true });
+    } finally {
+      await request.delete(`/api/workflows/${workflowId}`);
+    }
+  });
+});

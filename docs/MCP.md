@@ -495,7 +495,8 @@ exactly as the dashboard's button does. The answer then adds `waitingForPerson: 
 the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
 `workflow_run_start` with `dryRun: true` starts a dry run: issue changes, notifications and requests
 other than `GET` or `HEAD` record what they would have sent and send nothing, and `issue.get` with
-`save` records what it would have saved and writes nothing to the host; everything else, what runs
+`save` records what it would have saved, and on which host, and writes nothing to it (with `dryRunFiles: true` as well, it saves them to a
+temporary folder that goes when the run ends); everything else, what runs
 on the host included, runs for real ([WORKFLOWS.md](WORKFLOWS.md) §5.6).
 
 `workflow_run_continue` (`runId`, `nodeId`, `confirm`) continues an ended run from one of its steps

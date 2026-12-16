@@ -526,7 +526,7 @@
 {/snippet}
 
 <JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />
-<RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} onStarted={() => { runsKey++; tab = "runs"; }} />
+<RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} definition={detail.definition} onStarted={() => { runsKey++; tab = "runs"; }} />
 <ConfirmDialog
   bind:open={leftApproversOpen}
   title={copy.editor.approversLeftTitle}

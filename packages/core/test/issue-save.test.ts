@@ -70,3 +70,25 @@ describe('[TC-PDFLOW-241] a workflow that saves exports and imports unchanged', 
 		}
 	});
 });
+
+describe('[TC-PDFLOW-814] [TC-PDFLOW-815] [TC-PDFLOW-816] issue.get saves to a host it names', () => {
+	const HOST = '11111111-1111-4111-8111-111111111111';
+
+	it('[TC-PDFLOW-814] needs no session.pick, with every setting of a save', () => {
+		expect(issues(flow({ hostId: HOST, save: {} }, false))).toEqual([]);
+		expect(issues(flow({ hostId: HOST, save: { folder: 'notes/{{ inputs.who }}', attachments: true, keep: 'untilSucceeded' } }, false))).toEqual([]);
+		// Without a host it still needs one, as before.
+		expect(codes(flow({ save: {} }, false))).toEqual(['SESSION_REF_REQUIRED nodes[1].config.session']);
+		expect(codes(flow({ hostId: 'build-1', save: {} }, false))).toEqual(['FIELD_INVALID nodes[1].config.hostId']);
+	});
+
+	it('[TC-PDFLOW-815] refuses a host and a session together, and [TC-PDFLOW-816] a host without save', () => {
+		expect(codes(flow({ hostId: HOST, session: 'pick', save: {} }))).toEqual(['FIELD_INVALID nodes[2].config']);
+		expect(codes(flow({ hostId: HOST }, false))).toEqual(['FIELD_INVALID nodes[1].config.hostId']);
+	});
+
+	it('[TC-PDFLOW-827] takes always and untilSucceeded for keep, and nothing else', () => {
+		expect(issues(flow({ save: { keep: 'always' } }))).toEqual([]);
+		for (const keep of ['never', true, '']) expect(codes(flow({ save: { keep } }))).toEqual([`FIELD_INVALID ${get('save.keep')}`]);
+	});
+});

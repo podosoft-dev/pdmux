@@ -6,9 +6,10 @@
  * `wouldSend` (the engine's `dry-run.ts`). Every field is checked for its shape before it is
  * read, as for any output: a step that does not have this shape is drawn as it always was.
  */
-import { humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, type IssueSaveSkipReason } from "@pdmux/core";
+import { humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, type IssueSaveSkipReason, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import type { WorkflowRunView } from "./types";
 
 type Copy = Messages["workflows"];
 
@@ -17,12 +18,41 @@ export type WouldSendView =
   | { kind: "http"; method: string; path: string; body: string | null; truncated: boolean }
   | { kind: "issue"; key: string; addLabels: string[]; removeLabels: string[]; assignee: string | null; status: string | null; comment: string | null; truncated: boolean }
   | { kind: "notify"; title: string; message: string; level: string; truncated: boolean }
-  | { kind: "save"; folder: string; files: Array<{ path: string; size: number | null }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean }
+  | { kind: "save"; host: string | null; folder: string; files: Array<{ path: string; size: number | null }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean; temporary?: true }
   | { kind: "claim"; action: "set" | "release"; repo: string | null; issue: string | null; branch: string | null; paths: string[]; stage: string | null; truncated: boolean }
   | { kind: "tags"; tags: string[]; truncated: boolean };
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+
+/** The folder a dry run that was asked to save its issue files put this step's in; null for any other step. */
+export function temporaryFolder(output: Record<string, unknown> | null): string | null {
+  const saved = output?.saved as Record<string, unknown> | null | undefined;
+  return typeof saved === "object" && saved !== null && saved.temporary === true ? text(saved.folder) : null;
+}
+
+/** What of a run says whether its files are still needed. */
+export type FilesRun = Pick<WorkflowRunView, "status" | "dryRunFiles" | "cleanup">;
+
+/** The states a run does not leave by itself. */
+const ENDED: readonly string[] = ["succeeded", "failed", "cancelled", "handed-over"];
+
+/** Where such a step's files are and what becomes of them, as far as the run has come. */
+export function temporaryWords(output: Record<string, unknown> | null, run: FilesRun, copy: Copy): string | null {
+  const folder = temporaryFolder(output);
+  if (folder === null) return null;
+  if (run.dryRunFiles === "removed") return copy.dryRun.filesRemoved;
+  const over = ENDED.includes(run.status) && run.cleanup?.status !== "running";
+  return over ? copy.dryRun.filesWaiting : fmt(copy.dryRun.filesKept, { folder });
+}
+
+/** Whether a dry run of this workflow has issue files to save, and whether an AI is asked to decide after such a save. */
+export function issueFilesOf(definition: Pick<WorkflowDefinition, "nodes" | "edges">): { saves: boolean; judged: boolean } {
+  const saving = definition.nodes.filter((node) => node.type === "issue.get" && node.config.save !== undefined).map((node) => node.id);
+  const after = new Set(saving);
+  for (const id of after) for (const edge of definition.edges) if (edge.from === id) after.add(edge.to);
+  return { saves: saving.length > 0, judged: definition.nodes.some((node) => node.type === "agent.judge" && after.has(node.id)) };
+}
 
 /** What the step would have sent, when a dry run held it back; null for any other step. */
 export function wouldSendOf(output: Record<string, unknown> | null): WouldSendView | null {
@@ -54,7 +84,7 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
         const item = entry as { name?: unknown; reason?: unknown } | null;
         return typeof item?.name === "string" && ISSUE_SAVE_SKIP_REASONS.includes(item.reason as IssueSaveSkipReason) ? [{ name: item.name, reason: item.reason as IssueSaveSkipReason }] : [];
       });
-      return { kind: "save", folder, files, skipped, truncated };
+      return { kind: "save", host: text(kept.host), folder, files, skipped, truncated, ...(temporaryFolder(output) !== null ? { temporary: true as const } : {}) };
     }
     case "claim": {
       if (kept.action !== "set" && kept.action !== "release") return null;
@@ -83,7 +113,7 @@ export function shownHeldBackKey(key: string, kind: WouldSendView["kind"]): bool
 
 /** The sentence and the heading of a held-back step: a save would have written to a host, a claim step would have set or released, the rest would have sent. */
 export function heldBackWords(view: WouldSendView, copy: Copy): { sentence: string; heading: string } {
-  if (view.kind === "save") return { sentence: copy.dryRun.notSaved, heading: copy.dryRun.wouldSave };
+  if (view.kind === "save") return { sentence: view.temporary ? copy.dryRun.savedForNow : copy.dryRun.notSaved, heading: copy.dryRun.wouldSave };
   if (view.kind === "tags") return { sentence: copy.dryRun.notTagged, heading: copy.dryRun.wouldTag };
   if (view.kind === "claim") {
     return view.action === "set" ? { sentence: copy.dryRun.notClaimed, heading: copy.dryRun.wouldClaim } : { sentence: copy.dryRun.notReleased, heading: copy.dryRun.wouldRelease };
@@ -135,6 +165,7 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       add("level", words.level, (copy.values.level as Record<string, string>)[view.level] ?? view.level);
       break;
     case "save":
+      add("host", words.host, view.host);
       add("folder", words.folder, view.folder);
       add("files", words.files, view.files.map((file) => `${file.path} (${file.size === null ? copy.dryRun.sizeUnknown : humanSize(file.size)})`).join("\n"), true);
       add("left", words.left, view.skipped.map((item) => `${item.name}: ${fmt(copy.saved.reason[item.reason], { count: 1 })}`).join("\n"), true);

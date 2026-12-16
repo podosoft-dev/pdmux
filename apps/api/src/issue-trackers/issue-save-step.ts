@@ -20,6 +20,8 @@ export interface SaveContext {
   /** What writes the files to the host: the server's file transfers, or a dry run's writer that holds them back. */
   write: FileWriter;
   owner: TransferOwner;
+  /** The host's name, which a dry run says. */
+  host: string;
   timeoutMs: number;
   deadlineAt: number | null;
   clock?: TrackerClock;
@@ -117,7 +119,7 @@ export async function saveIssue(
   const clock = context.clock ?? systemClock;
   const answer = { saved: { folder: settings.folder, issuePath: `${settings.folder}/issue.md`, issueCut: markdown.cut, files: saved, bytes }, skipped };
   ready?.(answer);
-  await context.write({ owner: context.owner, folder: settings.folder, files, skipped, deadlineAt: context.deadlineAt, control, now: () => clock.now() });
+  await context.write({ owner: context.owner, host: context.host, folder: settings.folder, files, skipped, deadlineAt: context.deadlineAt, control, now: () => clock.now() });
   return answer;
 }
 

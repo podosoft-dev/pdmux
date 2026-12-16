@@ -78,7 +78,7 @@ export async function fixture(): Promise<Fixture> {
         await repos.runs.insert({
           id, organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
           ownerTier: null, trigger: input.trigger, deliveryId: input.deliveryId, status: "pending", revision: 0, inputs: input.inputs, triggerData: null,
-          code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null, dryRun: input.dryRun === true,
+          code: null, message: null, startedById: null, startedByName: null, startedAt: null, finishedAt: null, dryRun: input.dryRun === true, dryRunFiles: input.dryRunFiles === true ? "kept" : null,
           startedViaKeyId: input.startedViaKeyId ?? null,
         });
       } catch {

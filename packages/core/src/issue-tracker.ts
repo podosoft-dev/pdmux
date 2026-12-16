@@ -182,7 +182,7 @@ export const ISSUE_SKIP_LIMITS = {
 	reportedKeys: 20,
 } as const;
 /**
- * What `issue.get` may save to a session's host (its `save` block). The folder is relative to the
+ * What `issue.get` may save to a host (its `save` block). The folder is relative to the
  * account's home; the default is unique to the step, so two runs never share one.
  * Limits are per step: `maxFileMiB` for each file, `maxFiles` for the attachments, `totalMiB` for all of them.
  */
@@ -194,6 +194,13 @@ export const ISSUE_SAVE_LIMITS = {
 	markdownBytes: 1_048_576,
 	folder: 200,
 } as const;
+
+/**
+ * What becomes of a save's files (`save.keep`). `always`, the same as leaving it out: they stay. `untilSucceeded`: the
+ * server removes what the run wrote once the run has succeeded; a run that ends any other way keeps them.
+ */
+export const ISSUE_SAVE_KEEPS = ['always', 'untilSucceeded'] as const;
+export type IssueSaveKeep = (typeof ISSUE_SAVE_KEEPS)[number];
 
 /** Why an attachment was not saved. */
 export const ISSUE_SAVE_SKIP_REASONS = ['too-large', 'over-count', 'over-total', 'host-not-allowed', 'fetch-failed', 'blocked-address'] as const;
@@ -211,6 +218,17 @@ export interface IssueSaved {
 	files: Array<{ name: string; path: string; size: number | null; mediaType: string | null }>;
 	/** `issue.md` and the files together. */
 	bytes: number;
+	/** The folder's absolute path on the host, for a later step's `cwd`; absent when the host did not say where its home is. */
+	path?: string;
+	/** Set when the files go once the run has succeeded (`save.keep`). */
+	keep?: 'untilSucceeded';
+	/** The run succeeded and its files were removed. `folderKept`: something else is in the folder, so it stays. */
+	removed?: boolean;
+	folderKept?: boolean;
+	/** The run succeeded and its files could not be removed, however often that was tried. */
+	left?: boolean;
+	/** A dry run that was asked to keep its files wrote them to a folder of its own, which goes once the run has ended. */
+	temporary?: boolean;
 }
 
 /** What `issue.get` puts in `skipped`: an attachment it was asked to save and did not, with why. */

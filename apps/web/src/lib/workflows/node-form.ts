@@ -153,8 +153,9 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
   if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
   if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
-  // The session an issue is saved to means nothing to a node that does not save.
-  if (type === "issue.get" && name === "session" && config.save === undefined) return true;
+  // Where an issue is saved to means nothing to a node that does not save, and a host that is named is the whole answer.
+  if (type === "issue.get" && (name === "session" || name === "hostId") && config.save === undefined) return true;
+  if (type === "issue.get" && name === "session" && config.hostId !== undefined) return true;
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
 }
 
@@ -756,7 +757,7 @@ export function skipOf(value: unknown): SkipForm | null {
 }
 
 /** A node's `save` block as the form draws it, or null when the node does not save. */
-export function saveOf(value: unknown): { folder?: string; attachments: boolean; maxFileMiB?: number; maxFiles?: number } | null {
+export function saveOf(value: unknown): { folder?: string; attachments: boolean; maxFileMiB?: number; maxFiles?: number; keep?: string } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const block = value as Record<string, unknown>;
   return {
@@ -764,11 +765,12 @@ export function saveOf(value: unknown): { folder?: string; attachments: boolean;
     attachments: block.attachments === true,
     ...(typeof block.maxFileMiB === "number" ? { maxFileMiB: block.maxFileMiB } : {}),
     ...(typeof block.maxFiles === "number" ? { maxFiles: block.maxFiles } : {}),
+    ...(typeof block.keep === "string" ? { keep: block.keep } : {}),
   };
 }
 
 /** The block with one setting changed, an empty box or a switch that is off taken out (absent is the default). */
-export function withSave(block: NonNullable<ReturnType<typeof saveOf>>, key: "folder" | "attachments" | "maxFileMiB" | "maxFiles", value: string | number | boolean | undefined): Record<string, unknown> {
+export function withSave(block: NonNullable<ReturnType<typeof saveOf>>, key: "folder" | "attachments" | "maxFileMiB" | "maxFiles" | "keep", value: string | number | boolean | undefined): Record<string, unknown> {
   const { [key]: _removed, ...rest } = block;
   return value === undefined || value === "" || value === false ? rest : { ...rest, [key]: value };
 }

@@ -20,7 +20,7 @@
   import { decisionHeldText, shownOutputKey, stepOutcomeText } from "../task-view";
   import { commentUrlOf, issueLinkOf } from "../run-end";
   import { noticeHoldSentence } from "../notice-hold";
-  import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
+  import { heldBackWords, shownHeldBackKey, temporaryWords, wouldSendCut, wouldSendOf, wouldSendRows, type FilesRun } from "../dry-run-view";
   import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { stopLines } from "../stop-view";
@@ -41,6 +41,7 @@
     now,
     carried = null,
     waitingSaidAbove = false,
+    run = null,
   }: {
     step: WorkflowStepView | null;
     node: WorkflowNode | null;
@@ -50,6 +51,8 @@
     carried?: string | null;
     /** The page says above the steps what this step waits for (a held question's card): the step does not say it again. */
     waitingSaidAbove?: boolean;
+    /** The run the step is of: whether a dry run's issue files are still on the host is the run's to say. */
+    run?: FilesRun | null;
   } = $props();
 
   const i18n = getI18n();
@@ -80,6 +83,7 @@
   const sendRows = $derived(wouldSend ? wouldSendRows(wouldSend, copy) : []);
   const sendCut = $derived(wouldSend ? wouldSendCut(wouldSend, copy) : null);
   const held = $derived(wouldSend ? heldBackWords(wouldSend, copy) : null);
+  const savedForNow = $derived(step && run ? temporaryWords(step.output, run, copy) : null);
   /** A held-back request, change or notice shows only what `shownHeldBackKey` keeps; a held-back save shows its read as a read's. */
   const shownRow = (key: string): boolean => {
     if (!step) return true;
@@ -141,6 +145,7 @@
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
         {#if held}<p class="text-foreground break-words" data-testid="workflow-step-not-sent">{held.sentence}</p>{/if}
+        {#if savedForNow}<p class="text-muted-foreground break-words" data-testid="workflow-step-temporary-files">{savedForNow}</p>{/if}
         {#if intervention}<p class="break-words" data-testid="workflow-step-intervention">{intervention}</p>{/if}
         {#if answered}<p class="break-words" data-testid="workflow-step-answered">{answered}</p>{/if}
         {#if step.decision}<p class="break-words" data-testid="workflow-step-decision" data-via={step.decision.via?.kind ?? "person"}>{decisionText(step.decision, copy.runView, step.output, i18n.locale, copy.approval)}</p>{/if}

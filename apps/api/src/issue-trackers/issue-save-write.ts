@@ -47,6 +47,8 @@ export interface SaveFile {
 /** One save's files on their way to the host. */
 export interface FileWrite {
   owner: TransferOwner;
+  /** The host's name: a writer that only records the write (a dry run's) says it. */
+  host: string;
   folder: string;
   files: readonly SaveFile[];
   /** What the save left out and why: a writer that only records the write (a dry run's) says it too. */

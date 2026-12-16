@@ -742,8 +742,8 @@
     </div>
   {:else if spec.widget === "save"}
     <!--
-      Saving the issue to the session's host as files. Off, the node only reads. On, the node needs a session (the field
-      above), and the sentence below says what authority that takes: the same as a command on that host.
+      Saving the issue to a host as files. Off, the node only reads. On, the node needs a host or a session (the fields
+      below), and the sentence below says what authority that takes: the same as a command on that host.
     -->
     {@const saving = saveOf(value)}
     <div class="grid gap-3" data-testid="workflow-field-save">
@@ -777,6 +777,13 @@
           </div>
           <p class="text-muted-foreground text-xs">{copy.sheet.saveFilesHint}</p>
         {/if}
+        <div class="grid gap-1.5">
+          <div class="flex items-center gap-2">
+            <Switch id={`${id}-keep`} class="tap-area" checked={saving.keep === "untilSucceeded"} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, withSave(saving, "keep", checked ? "untilSucceeded" : undefined))} data-testid="workflow-save-keep" />
+            <Label for={`${id}-keep`}>{copy.sheet.saveRemove}</Label>
+          </div>
+          <p class="text-muted-foreground text-xs">{copy.sheet.saveRemoveHint}</p>
+        </div>
       {:else}
         <p class="text-muted-foreground text-xs">{copy.sheet.saveOff}</p>
       {/if}

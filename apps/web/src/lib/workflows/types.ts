@@ -101,6 +101,8 @@ export interface WorkflowRunView {
   cleanup?: { status: WorkflowCleanupStatus; deadlineAt: string | null };
   /** A dry run: its writes to outside services were recorded, not sent. Absent on any other run. */
   dryRun?: true;
+  /** A dry run that saved its issue files to a folder of its own: `kept` until that folder is removed. */
+  dryRunFiles?: "kept" | "removed";
   /** The run only checked: succeeded unattended and sent, changed and asked nothing. The lists leave it out unless asked. */
   checkOnly?: true;
   /** The issue the run is about, when it is about one. */

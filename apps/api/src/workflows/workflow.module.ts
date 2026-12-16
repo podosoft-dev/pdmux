@@ -16,7 +16,7 @@ import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workfl
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { createPatternEvaluator } from "./pattern-evaluator";
-import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
+import { FLOW_ADVANCE_JOB, FLOW_SAVED_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_RUN_BUDGET, WORKFLOW_TRACE_BUDGET } from "./workflow.contract";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
@@ -69,6 +69,7 @@ export const workflowModule: PodokitModule = {
       connections: pdmux.httpConnections,
       http: createEgressSender(),
       files: pdmux.agentFiles,
+      savedFiles: pdmux.agentFiles,
       transfers: pdmux.fileTransfers,
       claims: pdmux.claims,
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
@@ -152,6 +153,7 @@ export const workflowModule: PodokitModule = {
       void queue.process(FLOW_START_JOB, (payload) => engine.start(payload));
       void queue.process(FLOW_ADVANCE_JOB, (payload) => engine.advance(payload));
       void queue.process(FLOW_STEP_JOB, (payload) => engine.step(payload));
+      void queue.process(FLOW_SAVED_JOB, (payload) => engine.removeSaved(payload));
       void queue.process(FLOW_SWEEP_JOB, () => engine.sweep());
       void queue.schedule(FLOW_SWEEP_JOB, FLOW_SWEEP_JOB, {}, { everyMs: 60_000 }).catch(() => undefined);
       // Heartbeats wake steps waiting on a session's state; no step polls a host.

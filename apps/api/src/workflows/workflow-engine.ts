@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
-import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Not, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
 import { cliWords } from "./cli-words";
 import { promptAdded, withAdded } from "./prompt-added";
@@ -85,6 +85,7 @@ import {
   waitBackground,
   ISSUE_GET_LIMITS,
   ISSUE_SKIP_LIMITS,
+  type IssueSaved,
   type IssueSkipHeld,
   type RunSubject,
   ISSUE_RATE_LIMIT_WAIT_MAX_MS,
@@ -153,6 +154,9 @@ import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfe
 import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, NotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { peekAt } from "./issue-peek";
+import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
+import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
+import { removedWithRun, removeSavedOf, removesSaved } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
@@ -178,6 +182,8 @@ export const FLOW_ADVANCE_JOB = "pdmux.flow.advance";
 export const FLOW_STEP_JOB = "pdmux.flow.step";
 /** The minute schedule that recovers lost wakeups, renews leases and prunes old runs. */
 export const FLOW_SWEEP_JOB = "pdmux.flow.sweep";
+/** One try at removing the files an ended run saved to hosts. Deduplicated by `run:<id>:saved:<n>`. */
+export const FLOW_SAVED_JOB = "pdmux.flow.saved";
 
 /** Runs one owner may have going at once; more wait in line. */
 export const OWNER_RUN_CAP = 5;
@@ -188,6 +194,8 @@ const DAY_MS = 24 * 60 * 60_000;
 /** How many check-only runs one sweep pass removes, and how many passes an organization gets in a sweep. */
 const QUIET_SWEEP_SLICE = 1_000;
 const QUIET_SWEEP_PASSES = 20;
+/** How many ended dry runs one sweep looks at whose issue files are still on a host. */
+const DRY_FILES_SLICE = 50;
 const MISSED_WAKE_MS = 60_000;
 /** A loop that took a step and never put it down died with it. */
 const STALE_RUNNING_MS = 2 * 60_000;
@@ -417,6 +425,13 @@ export interface WorkflowPorts {
   events: WorkflowEvents | null;
 }
 
+/** An `issue.get` ready to save. `planned`: what a dry run that keeps its files would have saved to had it been a run. */
+interface PreparedSave {
+  settings: SaveSettings;
+  context: SaveContext;
+  planned: { host: string; folder: string } | null;
+}
+
 /** Every way a step of one run reaches a service outside pdmux (`WorkflowEngine.outward`). */
 interface Outward {
   /** Sends a request through a connection; null when this server sends none. */
@@ -484,6 +499,11 @@ export interface EngineDependencies {
     list(organizationId: string, hostId: string, path: string): Promise<FsDir>;
     read(organizationId: string, hostId: string, path: string): Promise<FsFile>;
   };
+  /**
+   * Lists and removes files on a host. ⚠ NOT FOR A STEP: only the engine removes, after a run's end, and only what the run
+   * saved (`saved-files.ts`). Absent, what a run saved stays.
+   */
+  savedFiles?: HostFileRemover;
   /** The server's file transfers, which `issue.get` saves through; absent, a step that saves fails saying so. */
   transfers?: SaveTransfers;
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
@@ -1019,6 +1039,8 @@ export class WorkflowEngine {
   private watchedHosts = new Set<string>();
   private watchedOrgs = new Set<string>();
   private schedulesRestored = false;
+  /** Where the next look at dry runs' files goes on from (`sweepDryRunFiles`). */
+  private dryFilesAfter = NO_RUN;
   private readonly now: () => number;
 
   constructor(private readonly deps: EngineDependencies) {
@@ -1080,7 +1102,8 @@ export class WorkflowEngine {
       },
       notifier: notifier ? dryNotifier(options) : null,
       // A server without transfers refuses a save in a dry run as it would in a run.
-      hostFiles: hostFiles ? dryFileWriter(options) : null,
+      // One that was started to keep its files writes them, and only to its own folder.
+      hostFiles: hostFiles ? (run.dryRunFiles ? temporaryWriter(hostFiles, run.id) : dryFileWriter(options)) : null,
       // A claim row is seen by others and its overlap tells people: a dry run compares and sets nothing.
       claims: claims ? dryClaims(claims, options) : null,
       // The tags are shown on a real session to everyone: held back, though the hold and its chip are real.
@@ -1153,6 +1176,8 @@ export class WorkflowEngine {
     startedViaKeyId?: string | null;
     /** A dry run (`WorkflowRun.dryRun`): only a manual start, by a person or a key, asks for one. */
     dryRun?: boolean;
+    /** The dry run saves its issue files to a folder of its own and removes them when it ends (`WorkflowRun.dryRunFiles`). */
+    dryRunFiles?: boolean;
     /** The issue the run is about, when whoever started it said (a person, or a tool). */
     subject?: RunSubject | null;
   }): Promise<{ run: WorkflowRun; duplicate: boolean }> {
@@ -1189,6 +1214,7 @@ export class WorkflowEngine {
       continuedFromRunId: null,
       continuedFromNodeId: null,
       dryRun: input.dryRun === true,
+      dryRunFiles: input.dryRun === true && input.dryRunFiles === true ? "kept" : null,
       subjectKey: input.subject?.key ?? null,
       subjectUrl: input.subject?.url ?? null,
       ...lockOf(definition),
@@ -1304,6 +1330,7 @@ export class WorkflowEngine {
       continuedFromNodeId: input.nodeId,
       // A dry run continues dry: its earlier steps sent nothing, and the rest must not either.
       dryRun: from.dryRun,
+      dryRunFiles: from.dryRunFiles === null ? null : "kept",
       // The same issue: a continued run is another try at it, and its find does not skip it (`QueueMemory`).
       subjectKey: from.subjectKey,
       subjectUrl: from.subjectUrl,
@@ -1399,12 +1426,17 @@ export class WorkflowEngine {
       ? { hostLabel: typeof output.hostLabel === "string" ? output.hostLabel : null, sessionName: typeof output.sessionName === "string" ? output.sessionName : output.sessionKey }
       : null;
     const node = definition.nodes.find((candidate) => candidate.id === nodeId);
+    // The rows taken over: the run's own the plan carries, and each kept pass of a repeat group.
+    const kept = steps.filter((step) => !step.cleanup && continueCarriesStep(definition, plan, step));
+    const gone = removedWithRun(from, kept);
+    if (gone) throw new AppException("CONTINUE_SAVED_GONE", `The files ${gone.nodeId} saved were removed when this run succeeded; continue from ${gone.nodeId} to save them again`, 409, { nodeId: gone.nodeId });
+    const temporary = temporaryStep(kept);
+    if (temporary) throw this.filesGone(temporary);
     return {
       definition,
       steps,
       preview: { nodeId, nodeType: node?.type ?? "", carried: plan.carried, runs: plan.runs, confirm: plan.confirm, session },
-      // The rows taken over: the run's own the plan carries, and each kept pass of a repeat group.
-      kept: steps.filter((step) => !step.cleanup && continueCarriesStep(definition, plan, step)),
+      kept,
     };
   }
 
@@ -2135,6 +2167,11 @@ export class WorkflowEngine {
     return { run: await this.repos.runs.findOneOrFail({ where: { id: run.id } }), outcome: resumed ? "continued" : "retried" };
   }
 
+  /** What a dry run saved goes when it ends, so what comes after the save is not run again on top of it. */
+  private filesGone(step: WorkflowStep): AppException {
+    return new AppException("CONTINUE_FILES_GONE", `The files ${step.nodeId} saved for this dry run are removed when it ends; continue from ${step.nodeId} to save them again`, 409, { nodeId: step.nodeId });
+  }
+
   /** A person passes over a step that stopped the run: it counts as skipped and the run goes on past it. */
   async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<WorkflowRun> {
     const steps = await this.expectRecoverable(run, step, expected);
@@ -2209,6 +2246,8 @@ export class WorkflowEngine {
     }
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
+    const temporary = run.status === "failed" ? temporaryStep(steps) : null;
+    if (temporary) throw this.filesGone(temporary);
     if (run.status === "failed" && step.status === "failed") {
       const { definition } = await this.runDefinition(run);
       // Inside a repeat group, the step whose failure its group took on, in the pass it failed in.
@@ -2254,7 +2293,7 @@ export class WorkflowEngine {
     if (refused) throw refused;
     const leases = run.status === "failed" ? await this.relock(run, steps) : [];
     try {
-      await this.moveRun(run, expected, by, change, { status: "running", code: null, message: null, finishedAt: null, ...(limits && run.lockGroup ? { lockTakenAt: this.date() } : {}) }, run.status, limits);
+      await this.moveRun(run, expected, by, change, { status: "running", code: null, message: null, finishedAt: null, ...(run.dryRunFiles ? { dryRunFiles: "kept" as const } : {}), ...(limits && run.lockGroup ? { lockTakenAt: this.date() } : {}) }, run.status, limits);
     } catch (error: unknown) {
       for (const lease of leases) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
       throw error;
@@ -3985,6 +4024,8 @@ export class WorkflowEngine {
     const text = (value: unknown): string | null => (typeof value === "string" && value !== "" ? value : null);
     let operation: () => Promise<Record<string, unknown>>;
     let key: string | null = null;
+    // The host a save writes to: on the step before anything is written, so that the run page and a removal know it.
+    let hostId: string | null = null;
     if (node.type === "issue.find") {
       const query: IssueQuery = {
         project: text(node.config.project),
@@ -4015,7 +4056,7 @@ export class WorkflowEngine {
         attachments: listed || block?.attachments === true,
       };
       const target = key;
-      let save: { settings: SaveSettings; context: SaveContext } | null = null;
+      let save: PreparedSave | null = null;
       if (block) {
         // ⚠ SAVING IS WRITING TO A HOST, which `host.exec` is too: the same authority (`requiredTier`), the same
         // host scope (`execTarget`), and no write without the owner's say, which is the run's own tier.
@@ -4023,6 +4064,7 @@ export class WorkflowEngine {
         const prepared = await this.prepareSave(run, definition, node, block, connection, send, outward.hostFiles, timeoutMs, requestId, budgetMs);
         if ("result" in prepared) return prepared.result;
         save = prepared.save;
+        hostId = save.context.owner.hostId;
       }
       operation = async () => {
         const detail = await client.get(target, read);
@@ -4040,7 +4082,7 @@ export class WorkflowEngine {
           const keep = (answer: Awaited<ReturnType<typeof saveIssue>>): void => {
             prepared.answer = answer;
           };
-          outcome = run.dryRun
+          outcome = run.dryRun && !save.planned
             ? await saveIssue({ ...context, preview: true }, detail, save.settings, { aborted: false }, keep)
             : await this.saveSlots.run(run.organizationId, context.deadlineAt, () => this.now(), (control) => saveIssue(context, detail, save.settings, control, keep));
         } catch (error) {
@@ -4051,7 +4093,14 @@ export class WorkflowEngine {
           if (!(error instanceof NotSent)) throw error;
           return { ...kept, ...(prepared.answer ?? {}), sent: false, wouldSend: error.wouldSend };
         }
-        return { ...kept, saved: outcome.saved, skipped: outcome.skipped };
+        const path = await absoluteFolder(this.deps.savedFiles, run.organizationId, context.owner.hostId, outcome.saved.folder);
+        if (save.planned) {
+          // ⚠ COUNTS AND IDS ONLY, as a save that is removed says.
+          this.deps.audit({ action: "workflow.dry-run.files", actorId: run.ownerId, actorName: run.ownerName, targetType: "workflow-run", targetId: run.id, metadata: { workflowId: run.workflowId, stepId: step.id, hostId: context.owner.hostId, files: outcome.saved.files.length + 1 } });
+          return { ...kept, ...temporarySave(outcome, save.planned, path) };
+        }
+        const saved: IssueSaved = { ...outcome.saved, ...(path !== null ? { path } : {}), ...(block?.keep === "untilSucceeded" ? { keep: block.keep } : {}) };
+        return { ...kept, saved, skipped: outcome.skipped };
       };
     } else {
       const issue = await this.fields(run, node, ["issue", "comment"]);
@@ -4068,12 +4117,13 @@ export class WorkflowEngine {
       const target = key;
       operation = async () => ({ ...(await client.update(target, change)) });
     }
-    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, updatedAt: this.date() });
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: requestId, ...(hostId !== null ? { hostId } : {}), updatedAt: this.date() });
     if (!recorded.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
     const request = { connection: connection.name, tracker: connection.kind, operation: node.type === "issue.find" ? "find" : node.type === "issue.get" ? "get" : "update", ...(key ? { key } : {}), ...(isRecord(node.config.save) ? { save: true } : {}) };
     void operation()
       .then((output) => ({ output }), (error: unknown) => ({ error }))
       .then((outcome) => this.finishIssue(run, step.id, requestId, connection, request, outcome))
+      .finally(() => (run.dryRunFiles && hostId !== null ? this.savedAfterEnd(run.id) : undefined))
       .catch((error: unknown) => this.logger.warn(`Record issue result failed step=${step.id}: ${String(error)}`));
     return { kind: "wait", wakeKind: "http", wakeKey: requestId, deadlineAt: this.date(budgetMs) };
   }
@@ -4093,9 +4143,10 @@ export class WorkflowEngine {
     timeoutMs: number,
     requestId: string,
     budgetMs: number,
-  ): Promise<{ save: { settings: SaveSettings; context: SaveContext } } | { result: StepResult }> {
+  ): Promise<{ save: PreparedSave } | { result: StepResult }> {
     if (!write) return { result: fail("SAVE_UNAVAILABLE", "This server does not save files to hosts") };
-    const target = await this.execTarget(run, definition, node);
+    const named = typeof node.config.hostId === "string" ? node.config.hostId : null;
+    const target = named !== null ? { hostId: named } : await this.execTarget(run, definition, node);
     if ("result" in target) return target;
     let view: HostView;
     try {
@@ -4103,8 +4154,13 @@ export class WorkflowEngine {
     } catch {
       return { result: fail("HOST_NOT_FOUND", "The host this step saves to is not known") };
     }
+    // A host the node names was held to no scope yet; a session's was, when it was picked.
+    if (named !== null && !hostInWorkflowScope(view, definition.hostScope)) return { result: fail("HOST_OUT_OF_SCOPE", "This host is outside the workflow's host scope") };
     if (!view.enabled) return { result: fail("HOST_DISABLED", "The host this step saves to is disabled") };
+    if (named !== null && !view.online) return { result: fail("HOST_OFFLINE", "The host this step saves to is not connected", "auto") };
     if (!view.capabilities.includes(FILE_TRANSFER_CAPABILITY)) return { result: fail(AGENT_TOO_OLD, "This host's agent is too old to receive files. Update the agent from the Hosts screen.") };
+    // ⚠ NOTHING IS WRITTEN THAT COULD NOT BE REMOVED AGAIN.
+    if (run.dryRunFiles && !view.capabilities.includes("files")) return { result: fail(AGENT_TOO_OLD, "This host's agent is too old to remove files, so the dry run saves none there. Update the agent from the Hosts screen.") };
     // The default folder is the attempt's own: two runs, or two attempts, never write to the same place.
     let folder = `pdmux-issues/${requestId}`;
     if (typeof block.folder === "string") {
@@ -4116,10 +4172,13 @@ export class WorkflowEngine {
       if ("problem" in clean) return { result: fail("SAVE_FOLDER_INVALID", `The folder is not a path a host can take. ${clean.problem}`) };
       folder = clean.folder;
     }
+    // The folder the workflow names was held to what a run holds it to; a dry run's files go to the run's own all the same.
+    const temporary = run.dryRunFiles ? `${dryRunFolder(run.id)}/${requestId}` : null;
     return {
       save: {
-        settings: saveSettings(block, folder),
-        context: { connection, send, write, owner: { userId: run.ownerId, organizationId: run.organizationId, hostId: target.hostId }, timeoutMs, deadlineAt: this.now() + budgetMs, clock: { ...systemClock, now: () => this.now() } },
+        settings: saveSettings(block, temporary ?? folder),
+        planned: temporary === null ? null : { host: view.label, folder },
+        context: { connection, send, write, owner: { userId: run.ownerId, organizationId: run.organizationId, hostId: target.hostId }, host: view.label, timeoutMs, deadlineAt: this.now() + budgetMs, clock: { ...systemClock, now: () => this.now() } },
       },
     };
   }
@@ -4974,6 +5033,10 @@ export class WorkflowEngine {
     if (!moved.affected) return false;
     if (off) await this.pausedItself(run, status, code);
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
+    // A dry run's own files go however it ended, after its clean-up when one runs: `removeDryRunFiles` waits for it and `endCleanup`
+    // asks again. ⚠ NO KEY: a run that is tried again ends again, and the queue would drop that removal as one it had.
+    if (run.dryRunFiles) await this.enqueue(FLOW_SAVED_JOB, { runId: run.id, attempt: 0 }, {});
+    else if (removesSaved(status, steps)) await this.enqueue(FLOW_SAVED_JOB, { runId: run.id, attempt: 0 }, { deduplicationKey: `run:${run.id}:saved:0` });
     for (const step of steps) {
       if (ACTIVE_STEP.includes(step.status)) await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
     }
@@ -5004,6 +5067,81 @@ export class WorkflowEngine {
     for (const name of off ?? []) await this.wakeGroup(run.organizationId, name);
     if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
     return true;
+  }
+
+  /** A dry run's save is over. When the run ended meanwhile, what it wrote since may be there after the removal: it is removed again. */
+  private async savedAfterEnd(runId: string): Promise<void> {
+    const ended = await this.repos.runs.update({ id: runId, status: In(FINAL_RUN as WorkflowRunStatus[]), cleanupStatus: Not("running"), dryRunFiles: Not(IsNull()) }, { dryRunFiles: "kept" });
+    if (ended.affected) await this.enqueue(FLOW_SAVED_JOB, { runId, attempt: 0, over: true }, {});
+  }
+
+  /**
+   * One try at removing the folder a dry run saved its issue files to, on every host it saved to. `over`: no save of the run
+   * is still writing. `away` collects the hosts that did not answer, so that one pass asks each of them once.
+   */
+  private async removeDryRunFiles(run: WorkflowRun, files: HostFileRemover | null, over = false, away: Set<string> = new Set()): Promise<string[]> {
+    if (run.dryRunFiles !== "kept" || !FINAL_RUN.includes(run.status) || run.cleanupStatus === "running") return [];
+    const steps = await this.repos.steps.find({ where: { runId: run.id, nodeType: "issue.get" } });
+    const hosts = [...new Set(steps.flatMap((step) => (step.hostId !== null ? [step.hostId] : [])))];
+    if (!files || (!over && stillWriting(steps, this.now()))) return hosts;
+    const left: string[] = [];
+    for (const hostId of hosts) {
+      if (!away.has(hostId) && (await removeDryRunFolder(files, run.organizationId, hostId, run.id))) continue;
+      away.add(hostId);
+      left.push(hostId);
+    }
+    if (left.length > 0) return left;
+    // Not when a person opened the run again meanwhile: it may be writing.
+    await this.repos.runs.update({ id: run.id, status: In(FINAL_RUN as WorkflowRunStatus[]), dryRunFiles: "kept" }, { dryRunFiles: "removed" });
+    this.changed(run.organizationId);
+    return [];
+  }
+
+  /**
+   * Dry runs that ended with their files still on a host: the host was away, or this server went down before it removed
+   * them. A bounded page each time, going on where the last one stopped, so hosts that stay away do not hold up the rest.
+   */
+  private async sweepDryRunFiles(): Promise<void> {
+    if (!(await this.deps.flags.workflows())) return;
+    const runs = await this.repos.runs.find({
+      where: { dryRunFiles: "kept", status: In(FINAL_RUN as WorkflowRunStatus[]), cleanupStatus: Not("running"), id: MoreThan(this.dryFilesAfter) },
+      order: { id: "ASC" },
+      take: DRY_FILES_SLICE,
+    });
+    this.dryFilesAfter = runs.length < DRY_FILES_SLICE ? NO_RUN : (runs.at(-1)?.id ?? NO_RUN);
+    const away = new Set<string>();
+    for (const run of runs) await this.removeDryRunFiles(run, this.deps.savedFiles ?? null, false, away);
+  }
+
+  /** The last try at the files of dry runs whose rows are about to go. What is left after it stays on the host, which the log says. */
+  async leaveDryRunFiles(where: FindOptionsWhere<WorkflowRun>): Promise<void> {
+    const files = (await this.deps.flags.workflows()) ? (this.deps.savedFiles ?? null) : null;
+    const away = new Set<string>();
+    for (const run of await this.repos.runs.find({ where: { ...where, dryRunFiles: "kept" }, take: 500 })) {
+      const left = await this.removeDryRunFiles(run, files, true, away);
+      // ⚠ IDS ONLY: what the files are named after is the tracker's.
+      if (left.length > 0) this.logger.warn(`A dry run's issue files were left on a host run=${run.id} host=${left.join(",")}`);
+    }
+  }
+
+  /**
+   * One try at removing what a run that succeeded saved with `keep: "untilSucceeded"`, and the next try when a host was away.
+   * While workflows are switched off on this server nothing on a host is touched: that try counts as one that did not finish.
+   */
+  async removeSaved(payload: unknown): Promise<void> {
+    if (!isRecord(payload) || typeof payload.runId !== "string" || typeof payload.attempt !== "number") return;
+    const { runId, attempt } = payload;
+    const run = await this.repos.runs.findOne({ where: { id: runId } });
+    if (!run) return;
+    const files = (await this.deps.flags.workflows()) ? (this.deps.savedFiles ?? null) : null;
+    if (run.dryRunFiles) {
+      // The sweeper tries again (`sweepDryRunFiles`).
+      await this.removeDryRunFiles(run, files, payload.over === true);
+      return;
+    }
+    const next = await removeSavedOf(this.repos.steps, files, run, attempt, (entry) => this.deps.audit(entry));
+    if (next !== null) await this.enqueue(FLOW_SAVED_JOB, { runId, attempt: attempt + 1 }, { delayMs: next, deduplicationKey: `run:${runId}:saved:${attempt + 1}` });
+    this.changed(run.organizationId);
   }
 
   /** Why this end switches the run's workflow off, when its own version's `pauseOn` names it; null when it does not. */
@@ -5133,6 +5271,7 @@ export class WorkflowEngine {
       // A clean-up that ran out of time is a problem to look at; the step it cut short says so.
       if (outcome === "timed-out" && current) this.event((events) => events.stepFailed(current, step, closing.code));
     }
+    if (current?.dryRunFiles) await this.enqueue(FLOW_SAVED_JOB, { runId: run.id, attempt: 0 }, {});
     this.deps.audit({
       action: "workflow.run.cleanup",
       actorId: run.ownerId,
@@ -5414,10 +5553,14 @@ export class WorkflowEngine {
       if (typeof leaseId !== "string") continue;
       await this.deps.dispatch.renewLease(pick.organizationId, leaseId, LEASE_TTL_MS).catch(() => undefined);
     }
-    await this.repos.runs.delete({ status: In(FINAL_RUN as WorkflowRunStatus[]), finishedAt: LessThan(new Date(now - RETENTION_MS)) });
+    const old = { status: In(FINAL_RUN as WorkflowRunStatus[]), finishedAt: LessThan(new Date(now - RETENTION_MS)) };
+    await this.leaveDryRunFiles(old);
+    await this.repos.runs.delete(old);
     await sweepNoticeMemory(this.repos.notifyMemory, now);
     await this.sweepQuietRuns(now);
     await this.refreshWatch();
+    // Last: a host that does not answer takes its time.
+    await this.sweepDryRunFiles();
   }
 
   /**

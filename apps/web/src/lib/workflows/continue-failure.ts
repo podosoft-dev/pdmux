@@ -1,7 +1,8 @@
 /**
  * Why a continue was refused, said inside its own dialog next to the button that asked (a toast
  * there covers that button on a tablet). A refusal because another run works on the same issue
- * names the issue and links to that run, so the person can see what to wait for.
+ * names the issue and links to that run, so the person can see what to wait for; one because the
+ * files a step saved are gone names that step, which is where to continue from instead.
  */
 import { ApiError } from "@podosoft/podokit-api-client";
 import { cutText } from "@pdmux/core";
@@ -30,10 +31,12 @@ function subjectText(value: unknown): string {
   return Array.from(clean).length > SUBJECT_MAX ? `${cutText(clean, SUBJECT_MAX)}…` : clean;
 }
 
-export function continueFailureWords(cause: unknown, copy: Copy): ContinueFailure {
-  if (!(cause instanceof ApiError) || cause.code !== "CONTINUE_SUBJECT_HELD") return { text: workflowError(cause, copy), runId: null };
-  const details: unknown = cause.details;
+export function continueFailureWords(cause: unknown, copy: Copy, titleOf: (nodeId: string) => string = (nodeId) => nodeId): ContinueFailure {
+  const details: unknown = cause instanceof ApiError ? cause.details : null;
   const record = typeof details === "object" && details !== null ? (details as Record<string, unknown>) : {};
+  const gone = cause instanceof ApiError ? { CONTINUE_SAVED_GONE: copy.runView.continueSavedGone, CONTINUE_FILES_GONE: copy.runView.continueFilesGone }[cause.code] : undefined;
+  if (gone && typeof record.nodeId === "string") return { text: fmt(gone, { step: titleOf(record.nodeId) }), runId: null };
+  if (!(cause instanceof ApiError) || cause.code !== "CONTINUE_SUBJECT_HELD") return { text: workflowError(cause, copy), runId: null };
   const subject = subjectText(record.subject);
   const runId = typeof record.runId === "string" && RUN_ID.test(record.runId) ? record.runId : null;
   return { text: subject ? fmt(copy.runView.continueHeld, { subject }) : copy.errors.CONTINUE_SUBJECT_HELD, runId };

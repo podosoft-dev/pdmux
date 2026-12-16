@@ -10,6 +10,7 @@ import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/17927300000
 import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
 import { AddWorkflowRunGroup1793010000000 } from "../migrations/1793010000000-AddWorkflowRunGroup";
 import { AddWorkflowPause1793010100000 } from "../migrations/1793010100000-AddWorkflowPause";
+import { AddWorkflowRunDryRunFiles1793020000000 } from "../migrations/1793020000000-AddWorkflowRunDryRunFiles";
 import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { AddWorkflowRunCheckOnly1792900000000 } from "../migrations/1792900000000-AddWorkflowRunCheckOnly";
@@ -312,5 +313,17 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowPause1793010100000().down(recordingRunner(down));
     expect(down).toEqual(["pausedByRunId", "pauseReason", "pausedAt"].map((name) => `ALTER TABLE "workflows" DROP COLUMN "${name}"`));
+  });
+
+  it("[TC-PDFLOW-852] gives a run the state of a dry run's issue files, null for every run there is, and takes it away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunDryRunFiles1793020000000().up(recordingRunner(up));
+    expect(up).toEqual(['ALTER TABLE "workflow_runs" ADD COLUMN "dryRunFiles" varchar(8)']);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === "dryRunFiles");
+    expect(column?.options).toMatchObject({ type: "varchar", length: 8, nullable: true });
+
+    const down: string[] = [];
+    await new AddWorkflowRunDryRunFiles1793020000000().down(recordingRunner(down));
+    expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "dryRunFiles"']);
   });
 });

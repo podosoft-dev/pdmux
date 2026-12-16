@@ -129,6 +129,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "Workflow.pauseReason",
   ],
   "a lock group's name, which the definition's parser holds to lowercase letters, digits and hyphens": [
+    "WorkflowRun.dryRunFiles",
     "WorkflowRun.lockGroup",
   ],
   "an agent's answer, cleaned when a dispatch settles": [

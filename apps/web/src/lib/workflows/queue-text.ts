@@ -58,7 +58,7 @@ export function issueStepSentence(output: Record<string, unknown> | null, copy: 
  * What an `issue.get` step saved, read defensively from its stored output: nothing when it did not save. A dry run's
  * save keeps what it would have saved under the same name and wrote nothing (`sent: false`): that is not a save.
  */
-export function savedOf(output: Record<string, unknown> | null): { folder: string; files: number; cut: boolean; left: Array<{ reason: IssueSaveSkipReason; count: number }> } | null {
+export function savedOf(output: Record<string, unknown> | null): { folder: string; files: number; cut: boolean; left: Array<{ reason: IssueSaveSkipReason; count: number }>; after?: "removed" | "folderKept" | "notRemoved" } | null {
   if (output?.sent === false) return null;
   const saved = output?.saved;
   if (typeof saved !== "object" || saved === null) return null;
@@ -74,6 +74,7 @@ export function savedOf(output: Record<string, unknown> | null): { folder: strin
     files: Array.isArray(value.files) ? value.files.length : 0,
     cut: value.issueCut === true,
     left: ISSUE_SAVE_SKIP_REASONS.flatMap((reason) => (counts.has(reason) ? [{ reason, count: counts.get(reason) ?? 0 }] : [])),
+    ...(value.removed === true ? { after: value.folderKept === true ? "folderKept" : "removed" } : value.left === true ? { after: "notRemoved" } : {}),
   };
 }
 
@@ -84,12 +85,12 @@ function savedKey(files: number, cut: boolean): "done" | "doneOne" | "doneNone" 
   return cut ? "doneCut" : "done";
 }
 
-/** Two sentences at most: where it was saved, and what was left out with why. The names are in the output below. */
+/** Where it was saved, what was left out with why, and what became of it after the run succeeded. The names are in the output below. */
 export function savedSentence(saved: NonNullable<ReturnType<typeof savedOf>>, copy: Copy): string {
   const done = fmt(copy.saved[savedKey(saved.files, saved.cut)], { folder: saved.folder, count: saved.files });
   const total = saved.left.reduce((sum, entry) => sum + entry.count, 0);
   const reasons = saved.left.map((entry) => fmt(copy.saved.reason[entry.reason], { count: entry.count })).join(copy.saved.separator);
-  return total > 0 ? `${done} ${fmt(copy.saved.left, { count: total, reasons })}` : done;
+  return [done, total > 0 ? fmt(copy.saved.left, { count: total, reasons }) : null, saved.after ? copy.saved[saved.after] : null].filter(Boolean).join(" ");
 }
 
 /** The workflow list's last-week numbers: only those that are not zero, each with its status word. Empty when none. */

@@ -391,7 +391,7 @@
       return true;
     } catch (cause) {
       // In the dialog, above its buttons: a toast lands on the confirm button of a tablet's sheet.
-      continueFailure = continueFailureWords(cause, copy);
+      continueFailure = continueFailureWords(cause, copy, titleOf);
       await reload();
       return false;
     }
@@ -606,7 +606,7 @@
         </section>
       {/if}
         <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step" data-stop={stopShown ? "true" : undefined}>
-          <RunStepDetail step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} waitingSaidAbove={heldQuestions.some((held) => held.step.id === focusStep?.id)} />
+          <RunStepDetail {run} step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} waitingSaidAbove={heldQuestions.some((held) => held.step.id === focusStep?.id)} />
           {#if focusContinueRefusal}
             <p class="text-muted-foreground border-t pt-3 text-xs break-words" data-testid="workflow-step-continue-refusal">{focusContinueRefusal}</p>
           {/if}

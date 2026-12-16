@@ -1879,6 +1879,8 @@
       "CLEANUP_NOT_RUNNING": "The clean-up is not running.",
       "CONTINUE_FROM_CLEANUP": "A run is not continued from a clean-up step.",
       "CONTINUE_SUBJECT_HELD": "Another run is working on this issue. Continue once it has ended.",
+      "CONTINUE_FILES_GONE": "This run's temporary files were removed when it ended. Continue from the step that saves them.",
+      "CONTINUE_SAVED_GONE": "The files this run saved were removed when it succeeded. Continue from the step that saved them.",
       "RUN_NOT_FOUND": "This run no longer exists.",
       "HOST_NOT_FOUND": "The host of this step's session was removed.",
       "DRY_RUN_MANUAL_ONLY": "Only a workflow you start by hand can be tried out.",
@@ -2225,13 +2227,15 @@
       "skipOff": "Looks at every issue the search finds.",
       "saveOn": "Save the issue to a host",
       "saveOff": "Reads the issue and keeps it in the run only.",
-      "saveGate": "Saving writes files to the session's host, so it needs the same authority as running a command there. A run whose owner may not stops at this step.",
+      "saveGate": "Saving writes files to a host, so it needs the same authority as running a command there. A run whose owner may not stops at this step.",
       "saveFolder": "Folder in the home folder",
       "saveFolderHint": "Relative to the account's home folder, without .. Empty is a new folder for each run. A file already there stops the step; nothing is replaced.",
       "saveAttachments": "Also save the attached files",
       "saveMaxFile": "Largest file (MiB)",
       "saveMaxFiles": "Most files",
       "saveFilesHint": "At most 50 MiB in all. Files over a limit are left out and named in the output.",
+      "saveRemove": "Remove them once the run succeeds",
+      "saveRemoveHint": "Only what this step wrote, and the folder when nothing else is in it. A run that fails, is cancelled or is handed over keeps its files.",
       "optionGrants": "Permissions answer {label} grants",
       "optionGrantsNone": "Grants nothing",
       "factLabel": "Label",
@@ -2456,6 +2460,10 @@
         "approvers": "Also may answer",
         "remindTimes": "Reminders at most"
       },
+      "issue.get": {
+        "hostId": "Save to this host",
+        "session": "Or to the host of this session"
+      },
       "claim.check": {
         "repo": "Repository (empty: this session's claims)"
       },
@@ -2591,7 +2599,7 @@
       },
       "issue.get": {
         "label": "Read issue",
-        "description": "Reads one GitHub or Jira issue in full through a tracker connection: its description, the latest comments and, if you ask, the list of attached files. It can also save the issue and the files to a session's host. Long text is cut and says so."
+        "description": "Reads one GitHub or Jira issue in full through a tracker connection: its description, the latest comments and, if you ask, the list of attached files. It can also save the issue and the files to a host, with or without a session there. Long text is cut and says so."
       },
       "issue.update": {
         "label": "Update issue",
@@ -3417,6 +3425,8 @@
         "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took {branch}."
       },
       "continueHeld": "Another run is working on {subject}. Continue once it has ended.",
+      "continueSavedGone": "The files this run saved were removed when it succeeded. Continue from “{step}”, which saves them again.",
+      "continueFilesGone": "This run's temporary files were removed when it ended. Continue from “{step}”.",
       "continueHeldRun": "Open that run"
     },
     "session": {
@@ -3719,7 +3729,10 @@
         "fetch-failed": "{count} could not be downloaded",
         "blocked-address": "{count} at a private address"
       },
-      "separator": ", "
+      "separator": ", ",
+      "removed": "The run succeeded, so the files were removed from the host.",
+      "folderKept": "The run succeeded, so the files were removed from the host. The folder stays, because something else is in it.",
+      "notRemoved": "The files could not be removed from the host after the run succeeded. They are still in that folder."
     },
     "outcomes": {
       "item": "{count} {status}",
@@ -3840,6 +3853,9 @@
       "approval": {
         "message": "The value of a step that has not run is written as —."
       },
+      "issue.get": {
+        "hostId": "No session is taken. Not set: the files go to the host of a session this workflow picked."
+      },
       "issue.update": {
         "comment": "The value of a step that has not run is written as —."
       },
@@ -3854,9 +3870,17 @@
       "wordHint": "A dry run: what it would have written to outside services was recorded, not sent.",
       "switch": "Dry run",
       "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written, and no work claim is set or released and no tag is put on a session.",
+      "switchHintFiles": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host goes only to a temporary folder, and no work claim is set or released and no tag is put on a session.",
       "stillReal": "Everything else runs for real. Sessions are taken and typed into, coding CLIs run, host commands run, issues and GET requests are read, and approvals ask a person. A dry run protects the services pdmux writes to and the files pdmux itself would save to a host; it does not stop what runs on the host. It never answers a CLI's question about trusting a folder or accepts its warning about a mode that asks before nothing, so it stops at the first start in a folder or on a host where nobody answered them before. A session it holds shows the run's chip, marked as a dry run, because a person looking at that terminal must see who works in it.",
       "submit": "Start dry run",
       "started": "Started a dry run",
+      "filesSwitch": "Save the issue files to a temporary folder",
+      "filesHint": "Later steps can read them. They are removed when the run ends.",
+      "filesUnread": "The step that asks an AI to decide will be told to read files that are not there.",
+      "savedForNow": "Saved to a temporary folder (dry run)",
+      "filesKept": "In {folder}. It is removed when the run ends.",
+      "filesRemoved": "The temporary folder was removed.",
+      "filesWaiting": "The temporary folder is not removed yet. pdmux removes it once the host answers.",
       "notSent": "Not sent (dry run)",
       "notSaved": "Not saved to the host (dry run)",
       "wouldSend": "Would have sent",
@@ -3880,6 +3904,7 @@
         "title": "Title",
         "message": "Message",
         "level": "Level",
+        "host": "Host",
         "folder": "Folder",
         "files": "Files",
         "left": "Left out",
@@ -4422,6 +4447,9 @@
     "workflow_run_continue": "Continued a workflow run",
     "mcp_tool_workflow_run_continue": "MCP continued a workflow run",
     "workflow_run_cleanup": "A workflow run's clean-up ended",
+    "workflow_dry-run_files": "A dry run saved its issue files to a temporary folder",
+    "workflow_saved_removed": "Files a workflow run saved were removed from the host",
+    "workflow_saved_left": "Files a workflow run saved could not be removed from the host",
     "workflow_run_cleanup_stop": "Stopped a workflow run's clean-up",
     "claim_set": "Set a work claim",
     "claim_release": "Released a work claim",

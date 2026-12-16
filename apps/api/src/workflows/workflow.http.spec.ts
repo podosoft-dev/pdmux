@@ -184,6 +184,17 @@ describe("[TC-PDFLOW-271] a person starts a dry run from the start route, and it
 
     expect((await f.handle(`/workflows/${workflow.id}/runs`, JSON.stringify({ dryRun: "yes" }))).status).toBe(400);
     expect(await f.db.getRepository(WorkflowRun).count()).toBe(2);
+
+    // [TC-PDFLOW-849] Its issue files are a dry run's to keep: asked for beside `dryRun`, said on the run and in the audit, refused alone.
+    const keeping = await f.handle(`/workflows/${workflow.id}/runs`, JSON.stringify({ dryRun: true, dryRunFiles: true }));
+    const { run: kept } = (await keeping.json()) as { run: Record<string, unknown> };
+    expect([keeping.status, kept.dryRunFiles]).toEqual([202, "kept"]);
+    expect(f.audited.at(-1)).toMatchObject({ target: { metadata: { dryRun: true, dryRunFiles: true } } });
+    for (const body of [{ dryRunFiles: true }, { dryRun: false, dryRunFiles: true }, { dryRun: true, dryRunFiles: "yes" }]) {
+      const refused = await f.handle(`/workflows/${workflow.id}/runs`, JSON.stringify(body));
+      expect([refused.status, ((await refused.json()) as { error: { code: string } }).error.code]).toEqual([400, "VALIDATION_ERROR"]);
+    }
+    expect(await f.db.getRepository(WorkflowRun).count()).toBe(3);
   });
 });
 

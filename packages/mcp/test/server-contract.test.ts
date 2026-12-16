@@ -213,7 +213,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
       note(`workflowDeletePlan:${workflowId}`, { willDestroy: [{ type: "workflow", id: workflowId, label: "nightly" }], reversible: false, retryWith: { workflowId, confirm: true } }),
     workflowDelete: (workflowId) => note(`workflowDelete:${workflowId}`, { id: workflowId, name: "nightly" }),
     workflowRunStart: (workflowId, _inputs, options) =>
-      note(`workflowRunStart:${workflowId}${options?.dryRun ? ":dry" : ""}${options?.subject ? `:${options.subject.key}|${options.subject.url ?? ""}` : ""}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
+      note(`workflowRunStart:${workflowId}${options?.dryRun ? ":dry" : ""}${options?.dryRunFiles ? ":files" : ""}${options?.subject ? `:${options.subject.key}|${options.subject.url ?? ""}` : ""}`, { run: { id: "run-1", status: workflowId === "gated" ? "pending" : "queued", revision: 0, workflowId } }),
     // `ask` types into a session and needs confirm; any other step continues at once.
     workflowRunContinuePlan: (runId, nodeId) =>
       note(`workflowRunContinuePlan:${runId}:${nodeId}`, nodeId === "ask"
@@ -1118,6 +1118,16 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     expect(create).toContain("{{ run.id }}, {{ run.workflowId }} and {{ run.dryRun }}");
     expect(create.replaceAll("{{ run.dryRun }}", "")).not.toMatch(/dryRun/);
   });
+
+  it("[TC-PDMCP-175] passes dryRunFiles on only when it is asked for, and says where the files go and when they go", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain", dryRun: true, dryRunFiles: true } });
+    await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain", dryRun: true, dryRunFiles: false } });
+    expect(gateway.calls.filter((name) => name.startsWith("workflowRunStart"))).toEqual(["workflowRunStart:plain:dry:files", "workflowRunStart:plain:dry"]);
+    const start = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_start");
+    const said = (start?.inputSchema as { properties: Record<string, { description: string }> }).properties.dryRunFiles?.description ?? "";
+    for (const part of ["With dryRun: true only", "pdmux-issues/dry-run-<run id>/", "never to the folder the workflow names", "removed when the run ends", "CONTINUE_FILES_GONE"]) expect(said).toContain(part);
+  });
 });
 
 describe("[TC-PDMCP-112] continuing an ended run through a fleet token", () => {
@@ -1226,6 +1236,8 @@ describe("[TC-PDMCP-137] the workflow tools say issue.get can save to a host", (
     const tools = (await (await connectFleet("operate")).client.listTools()).tools;
     const text = JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema ?? {});
     for (const part of ["save { folder, attachments, maxFileMiB 1-25", "maxFiles 1-50", "saved { folder, issuePath", "SAVE_CONFLICT", "over-count", "same authority as host.exec"]) expect(text).toContain(part);
+    // A save without a session, for a judge that runs before one is taken, and files that go once the run succeeds.
+    for (const part of ["keep always or untilSucceeded", "with hostId (that host, no session needed)", "never both", "for cwd of an agent.judge", "CONTINUE_SAVED_GONE"]) expect(text).toContain(part);
   });
 });
 

@@ -7720,7 +7720,7 @@ describe("[TC-PDFLOW-237] issue.get can save the issue to the session's host", (
     // What a save would have answered, written or not: the folder, the paths and the sizes are pdmux's own.
     expect(step?.output?.saved).toEqual({ folder: "notes/anna", issuePath: "notes/anna/issue.md", issueCut: false, files: [{ name: "1-log", path: "notes/anna/attachments/1-log", size: null, mediaType: null }], bytes: issueBytes ?? 0 });
     expect(step?.output?.skipped).toEqual([]);
-    expect(step?.output?.wouldSend).toEqual({ kind: "save", folder: "notes/anna", files: [{ path: "issue.md", size: issueBytes }, { path: "attachments/1-log", size: null }], skipped: [] });
+    expect(step?.output?.wouldSend).toEqual({ kind: "save", host: "build-1", folder: "notes/anna", files: [{ path: "issue.md", size: issueBytes }, { path: "attachments/1-log", size: null }], skipped: [] });
     expect(issueBytes).toBeGreaterThan(0);
     // Nothing reached the host: no transfer was created, nothing was written.
     expect(t.owners).toEqual([]);

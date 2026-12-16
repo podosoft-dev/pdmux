@@ -52,7 +52,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   hostId: "shown", hostLabel: "shown", humanAnswerAt: "shown", humanInputAt: "shown", humanInputBy: "shown", interrupted: "shown", issue: "shown", json: "shown",
   kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
   options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown", previousAttempts: "shown",
-  program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", sent: "shown", sessionName: "shown",
+  program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionName: "shown",
   since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unconnected: "shown", url: "shown",
   value: "shown", values: "shown", verdicts: "shown", waitedMs: "shown", wouldSend: "shown",

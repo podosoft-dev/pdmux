@@ -18,7 +18,7 @@ import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
 import type { McpTier } from "../mcp/mcp-tier";
 import type { PatternEvaluator } from "./pattern-evaluator";
-import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { FLOW_ADVANCE_JOB, FLOW_SAVED_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
 
@@ -58,6 +58,10 @@ export interface EngineRun {
   run(id: string): Promise<WorkflowRun>;
   runsOf(workflowId: string): Promise<WorkflowRun[]>;
   steps(runId: string): Promise<Map<string, WorkflowStep>>;
+  /** The server process ends and another starts: a new engine over the same database and the same queue. */
+  restart(): void;
+  /** The minute's sweep of the server process that is there. */
+  sweep(): Promise<void>;
 }
 
 const made: Array<{ db: DataSource; root: string }> = [];
@@ -189,7 +193,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     now: () => clock.now,
     ...extra,
   };
-  const engine = new WorkflowEngine(deps);
+  let engine = new WorkflowEngine(deps);
   const service = new WorkflowsService(repos, engine, () => clock.now);
   const drain = async (): Promise<void> => {
     for (let ran = 0; ; ran++) {
@@ -200,6 +204,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
       if (job.name === FLOW_START_JOB) await engine.start(job.payload);
       else if (job.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
       else if (job.name === FLOW_STEP_JOB) await engine.step(job.payload);
+      else if (job.name === FLOW_SAVED_JOB) await engine.removeSaved(job.payload);
     }
   };
   const fixture: EngineRun = {
@@ -225,6 +230,12 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     async steps(runId) {
       return new Map((await repos.steps.find({ where: { runId } })).map((row) => [row.nodeId, row]));
     },
+    restart() {
+      // The queue keeps what a job holds as text.
+      for (const job of jobs) job.payload = JSON.parse(JSON.stringify(job.payload));
+      engine = new WorkflowEngine(deps);
+    },
+    sweep: () => engine.sweep(),
   };
   return fixture;
 }

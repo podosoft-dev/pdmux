@@ -23,9 +23,9 @@ export const workflowsApi = {
   remove: (id: string): Promise<{ id: string; name: string }> => api.del<{ id: string; name: string }>(`/workflows/${id}`),
   exportDefinition: (id: string): Promise<WorkflowDefinition> => api.get<WorkflowDefinition>(`/workflows/${id}/export`),
   rotateWebhook: (id: string): Promise<WebhookCredentials> => api.post<WebhookCredentials>(`/workflows/${id}/webhook`, {}),
-  /** `dryRun` starts a dry run: what writes to an outside service is recorded, not sent. */
-  run: async (id: string, inputs: Record<string, string | number | boolean>, options: { dryRun?: boolean } = {}): Promise<WorkflowRunView> =>
-    (await api.post<{ run: WorkflowRunView }>(`/workflows/${id}/runs`, { inputs, ...(options.dryRun ? { dryRun: true } : {}) })).run,
+  /** `dryRun` starts a dry run: what writes to an outside service is recorded, not sent. `dryRunFiles` lets it save its issue files until it ends. */
+  run: async (id: string, inputs: Record<string, string | number | boolean>, options: { dryRun?: boolean; dryRunFiles?: boolean } = {}): Promise<WorkflowRunView> =>
+    (await api.post<{ run: WorkflowRunView }>(`/workflows/${id}/runs`, { inputs, ...(options.dryRun ? { dryRun: true } : {}), ...(options.dryRun && options.dryRunFiles ? { dryRunFiles: true } : {}) })).run,
   /**
    * A workflow's runs. Runs that only checked are left out unless `showQuiet`; `quietHidden` is how many were left out
    * under the same filters (an API from before it answers without, which reads as none).

@@ -9,6 +9,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
 import { answersCost, attemptCosts } from "./judge-attempts";
+import type { DryRunFiles } from "./dry-run-files";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
@@ -147,6 +148,8 @@ export interface RunView {
    * run, whose view is as it was before dry runs existed.
    */
   dryRun?: true;
+  /** The issue files of a dry run that was started to save them: `kept` until they are removed from the host, then `removed`. */
+  dryRunFiles?: DryRunFiles;
   /**
    * The run only checked (`runOnlyChecked`): the lists leave it out unless asked. Absent on any other run, whose view is as it was.
    */
@@ -295,6 +298,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: 
     cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
     group: groups?.get(run.id) ?? rowGroup(run),
     ...(run.dryRun ? { dryRun: true as const } : {}),
+    ...(run.dryRunFiles ? { dryRunFiles: run.dryRunFiles } : {}),
     ...(run.checkOnly ? { checkOnly: true as const } : {}),
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
@@ -414,7 +418,7 @@ export class WorkflowsService {
 
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "switched">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "switched" | "leaveDryRunFiles">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -516,6 +520,8 @@ export class WorkflowsService {
     const open = await this.repos.runs.findOne({ where: [{ workflowId: id, status: In([...OPEN_RUNS]) }, { workflowId: id, cleanupStatus: "running" }] });
     if (open) throw new AppException("WORKFLOW_RUNNING", "Cancel this workflow's open runs before deleting it", 409);
     await this.schedule({ ...workflow, enabled: false }, null);
+    // The runs go with it, and with them what says where a dry run's files are.
+    await this.engine.leaveDryRunFiles({ workflowId: id });
     await this.repos.workflows.delete({ id });
     return { id, name: workflow.name };
   }
@@ -558,20 +564,22 @@ export class WorkflowsService {
    * may not approve must not pass it (an MCP key saves its workflows off so it cannot run them).
    * Schedules and webhooks never come through here, so they stay refused while it is off.
    *
-   * `dryRun` starts it as a dry run (`WorkflowRun.dryRun`); this is the only start that may.
+   * `dryRun` starts it as a dry run (`WorkflowRun.dryRun`); this is the only start that may. `dryRunFiles` lets that dry run
+   * save its issue files to a folder of its own until it ends (`WorkflowRun.dryRunFiles`).
    */
   async runManual(
     organizationId: string,
     id: string,
     actor: WorkflowActor,
     given: Record<string, unknown>,
-    options: { allowDisabled?: boolean; dryRun?: boolean; subject?: { key: string; url: string | null } | null } = {},
+    options: { allowDisabled?: boolean; dryRun?: boolean; dryRunFiles?: boolean; subject?: { key: string; url: string | null } | null } = {},
   ): Promise<RunView> {
     // Existence and access first: an unknown workflow answers 404 whatever the input holds, and nobody is made to pay for walking it.
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
     // What a person typed into the run dialog or an MCP call. Inputs a program sends (a webhook, a schedule) do not come here: those are cleaned.
     assertStorable({ inputs: given, subject: options.subject?.key, subjectUrl: options.subject?.url });
+    if (options.dryRunFiles === true && options.dryRun !== true) throw new AppException("VALIDATION_ERROR", "dryRunFiles is for a dry run: send dryRun as well", 400);
     if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
     const { definition } = await this.current(workflow);
     const inputs = resolveInputs(definition.inputs, given);
@@ -585,6 +593,7 @@ export class WorkflowsService {
       startedBy: { id: actor.id, name: actor.name },
       startedViaKeyId: actor.viaKey?.id ?? null,
       dryRun: options.dryRun === true,
+      dryRunFiles: options.dryRunFiles === true,
       subject: options.subject?.key ? { key: cutText(options.subject.key.trim(), RUN_SUBJECT_KEY_MAX), url: options.subject.url } : null,
     });
     return runView(run, new Map([[workflow.id, workflow.name]]));

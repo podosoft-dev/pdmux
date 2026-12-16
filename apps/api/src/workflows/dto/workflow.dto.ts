@@ -26,6 +26,11 @@ export class WorkflowRunDto {
   @IsBoolean()
   dryRun?: boolean;
 
+  /** With `dryRun`: save the issue files for real, to a folder of the run's own that is removed when the run ends. */
+  @IsOptional()
+  @IsBoolean()
+  dryRunFiles?: boolean;
+
   /** The issue this run is about, by the tracker's key (`owner/repo#12`, `ABC-12`); `issue.find` then skips it as an issue this run already has. */
   @IsOptional()
   @IsString()

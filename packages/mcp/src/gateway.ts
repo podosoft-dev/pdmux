@@ -725,7 +725,7 @@ export interface PdmuxFleetGateway {
    * `dryRun`: what writes to an outside service is recorded on the run, not sent. `subject`: the issue the run
    * is about, so its find does not pass it over for its tries; both may be given.
    */
-  workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options?: { dryRun?: boolean; subject?: { key: string; url?: string } }): Promise<WorkflowRunStarted>;
+  workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options?: { dryRun?: boolean; dryRunFiles?: boolean; subject?: { key: string; url?: string } }): Promise<WorkflowRunStarted>;
   /**
    * Read-only, like every plan here: what continuing the ended run from `nodeId` would do,
    * refused as the continue would be. Null when that step types into no session, so the

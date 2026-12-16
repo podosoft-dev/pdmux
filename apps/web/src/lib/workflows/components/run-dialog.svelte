@@ -8,11 +8,12 @@
    * press on a list row should not be all it takes.
    *
    * The dry run switch says, while it is on, what still runs for real: a dry run holds back
-   * what pdmux writes to outside services, and nothing it does on a host.
+   * what pdmux writes to outside services, and nothing it does on a host. When the workflow saves an issue's files, a
+   * second switch lets the dry run save them too, to a folder of its own that goes when it ends.
    */
   import PlayIcon from "@lucide/svelte/icons/play";
   import PopupIcon from "#lib/components/popup-icon.svelte";
-  import { resolveInputs, type WorkflowInput } from "@pdmux/core";
+  import { resolveInputs, type WorkflowDefinition, type WorkflowInput } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -27,7 +28,7 @@
   import { workflowsApi } from "../api";
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
-  import { startedText } from "../dry-run-view";
+  import { issueFilesOf, startedText } from "../dry-run-view";
   import { givenInputs } from "../empty-input";
 
   let {
@@ -35,12 +36,15 @@
     workflowId,
     name,
     inputs,
+    definition,
     onStarted,
   }: {
     open?: boolean;
     workflowId: string;
     name: string;
     inputs: readonly WorkflowInput[];
+    /** The version that would run: whether it saves an issue's files. */
+    definition: Pick<WorkflowDefinition, "nodes" | "edges">;
     onStarted?: (run: WorkflowRunView) => void;
   } = $props();
 
@@ -49,6 +53,8 @@
   let values = $state<Record<string, string | boolean>>({});
   let busy = $state(false);
   let dryRun = $state(false);
+  let dryRunFiles = $state(false);
+  const issueFiles = $derived(issueFilesOf(definition));
   let problems = $state<Record<string, string>>({});
 
   // A reopened dialog starts from the defaults again.
@@ -62,6 +68,7 @@
     values = fresh;
     problems = {};
     dryRun = false;
+    dryRunFiles = false;
   });
 
   async function start(): Promise<void> {
@@ -73,7 +80,7 @@
     }
     busy = true;
     try {
-      const run = await workflowsApi.run(workflowId, resolved.values, { dryRun });
+      const run = await workflowsApi.run(workflowId, resolved.values, { dryRun, dryRunFiles: dryRunFiles && issueFiles.saves });
       toast.success(startedText(dryRun, copy));
       open = false;
       onStarted?.(run);
@@ -123,7 +130,15 @@
         <Label for="run-dry-run">{copy.dryRun.switch}</Label>
         <Switch id="run-dry-run" checked={dryRun} onCheckedChange={(checked) => (dryRun = checked)} data-testid="workflow-run-dry-switch" />
       </div>
-      <p class="text-muted-foreground text-xs break-words">{copy.dryRun.switchHint}</p>
+      <p class="text-muted-foreground text-xs break-words">{dryRunFiles && issueFiles.saves ? copy.dryRun.switchHintFiles : copy.dryRun.switchHint}</p>
+      {#if dryRun && issueFiles.saves}
+        <div class="flex items-center justify-between gap-3 pt-1.5" data-testid="workflow-run-dry-files">
+          <Label for="run-dry-files">{copy.dryRun.filesSwitch}</Label>
+          <Switch id="run-dry-files" checked={dryRunFiles} onCheckedChange={(checked) => (dryRunFiles = checked)} data-testid="workflow-run-dry-files-switch" />
+        </div>
+        <p class="text-muted-foreground text-xs break-words">{copy.dryRun.filesHint}</p>
+        {#if issueFiles.judged && !dryRunFiles}<p class="text-xs break-words" data-testid="workflow-run-dry-files-unread">{copy.dryRun.filesUnread}</p>{/if}
+      {/if}
       {#if dryRun}<p class="text-xs break-words" data-testid="workflow-run-dry-real">{copy.dryRun.stillReal}</p>{/if}
     </div>
     <Dialog.Footer>

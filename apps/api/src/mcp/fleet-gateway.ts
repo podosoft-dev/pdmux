@@ -1024,21 +1024,23 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
    * The service starts it as the dashboard's button does — including a start approval: a
    * workflow that asks before each start leaves the run `pending` for a person.
    */
-  async workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options: { dryRun?: boolean; subject?: { key: string; url?: string } } = {}): Promise<WorkflowRunStarted> {
+  async workflowRunStart(workflowId: string, inputs: Record<string, unknown>, options: { dryRun?: boolean; dryRunFiles?: boolean; subject?: { key: string; url?: string } } = {}): Promise<WorkflowRunStarted> {
     const { service, enabled } = this.workflows;
     if (!(await enabled())) throw Object.assign(new Error("Workflows are turned off on this server"), { code: "WORKFLOWS_DISABLED" });
     const dryRun = options.dryRun === true;
+    const dryRunFiles = options.dryRunFiles === true;
     const run = await service.runManual(this.scope, workflowId, await this.workflowActor(), inputs, {
       // ⚠ Only a key that may approve can run what is turned off; see the rule on workflowCreate.
       allowDisabled: this.identity.canApprove,
       ...(dryRun ? { dryRun } : {}),
+      ...(dryRunFiles ? { dryRunFiles } : {}),
       subject: options.subject ? { key: options.subject.key, url: options.subject.url ?? null } : null,
     });
     // Input keys are recorded, their values are not: an input can be a prompt.
     this.deps.audit({
       tool: "workflow_run_start",
       target: { type: "workflow", id: workflowId },
-      metadata: { runId: run.id, status: run.status, inputKeys: Object.keys(inputs).slice(0, 32), ...(dryRun ? { dryRun } : {}) },
+      metadata: { runId: run.id, status: run.status, inputKeys: Object.keys(inputs).slice(0, 32), ...(dryRun ? { dryRun } : {}), ...(dryRunFiles ? { dryRunFiles } : {}) },
     });
     return { run };
   }

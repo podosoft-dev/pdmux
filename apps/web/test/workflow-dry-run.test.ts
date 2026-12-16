@@ -60,6 +60,7 @@ const SAVE = {
   sent: false,
   wouldSend: {
     kind: "save",
+    host: "build-2",
     folder: "notes/anna",
     files: [{ path: "issue.md", size: 412 }, { path: "attachments/1-log.txt", size: 2048 }],
     skipped: [{ name: "2-video.mp4", reason: "too-large" }],
@@ -88,7 +89,7 @@ describe("[TC-PDWEB-227] a step a dry run held back is read as held back, and no
     // Of a held-back step's own output only the connection is shown: the rest is an answer that never came.
     expect(Object.keys(HTTP).filter((key) => shownHeldBackKey(key, "http"))).toEqual(["connection"]);
     // A held-back save read the issue for real: its fields stay, only the dry fields go.
-    expect(wouldSendOf(SAVE)).toEqual({ kind: "save", folder: "notes/anna", files: SAVE.wouldSend.files, skipped: [{ name: "2-video.mp4", reason: "too-large" }], truncated: false });
+    expect(wouldSendOf(SAVE)).toEqual({ kind: "save", host: "build-2", folder: "notes/anna", files: SAVE.wouldSend.files, skipped: [{ name: "2-video.mp4", reason: "too-large" }], truncated: false });
     expect(Object.keys(SAVE).filter((key) => shownHeldBackKey(key, "save"))).toEqual(["key", "title", "url", "attachments", "attachmentsOmitted"]);
     expect(wouldSendOf({ ...SAVE, wouldSend: { kind: "save", files: [] } })).toBeNull();
   });
@@ -189,8 +190,8 @@ describe("[TC-PDWEB-229] the run page says a step was not sent, in the timeline 
     expect(raw).toContain("Crash on save");
     for (const key of ["wouldSend", ">sent<"]) expect(raw, key).not.toContain(key);
     const rows = wouldSendRows(wouldSendOf(SAVE)!, english.workflows as never);
-    expect(rows.map((row) => row.key)).toEqual(["folder", "files", "left"]);
-    expect(wouldSendRows(wouldSendOf(SAVE)!, korean.workflows as never).map((row) => row.label)).toEqual([korean.workflows.dryRun.rows.folder, korean.workflows.dryRun.rows.files, korean.workflows.dryRun.rows.left]);
+    expect(rows.map((row) => row.key)).toEqual(["host", "folder", "files", "left"]);
+    expect(wouldSendRows(wouldSendOf(SAVE)!, korean.workflows as never).map((row) => row.label)).toEqual([korean.workflows.dryRun.rows.host, korean.workflows.dryRun.rows.folder, korean.workflows.dryRun.rows.files, korean.workflows.dryRun.rows.left]);
   });
 });
 

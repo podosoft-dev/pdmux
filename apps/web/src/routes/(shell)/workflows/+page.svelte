@@ -365,7 +365,7 @@
 <TemplateGallery bind:open={galleryOpen} />
 <ImportDialog bind:open={importOpen} />
 {#if running}
-  <RunDialog bind:open={runOpen} workflowId={running.id} name={running.name} inputs={running.definition.inputs} onStarted={() => void refresh()} />
+  <RunDialog bind:open={runOpen} workflowId={running.id} name={running.name} inputs={running.definition.inputs} definition={running.definition} onStarted={() => void refresh()} />
 {/if}
 <ConfirmDialog
   bind:open={deleteOpen}

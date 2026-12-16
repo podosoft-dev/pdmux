@@ -258,6 +258,17 @@
   waits for the CLI to be idle again within its own time limit and sends the prompt once more. This
   also covers hosts whose agent does not report background work yet. A session the run did not wait
   for, an open question, a draft and a person's typing fail as before.
+- A workflow can save an issue to a host it names (`issue.get` with `save` and `hostId`), without picking
+  a session first, and `saved.path` gives the folder's absolute path for a command's working folder. So an AI can
+  judge an issue from its files before a session is taken. `save.keep: untilSucceeded` removes the files
+  once the run succeeds: only what the step wrote, and the folder when it is empty; a run that failed, was
+  cancelled or was handed over keeps them. A run that succeeded is then not continued from a step after the
+  save, but from the save itself. Workflows from before behave as they did.
+- A dry run can save its issue files to a temporary folder, so that a step that asks an AI to read them reads what
+  it would read in a run. It is a second switch in the run dialog (`dryRunFiles: true` beside `dryRun: true` in the API and in
+  MCP's `workflow_run_start`), off unless asked for. The folder is `pdmux-issues/dry-run-<run id>/` in the host account's home, never the
+  one the workflow names, and goes when the run ends, or once the host is back. Such a run is not continued, and no step of it is tried
+  again, past the save: continue from the step that saves.
 
 ## 0.23.0
 
