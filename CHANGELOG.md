@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- PodoKit 1.13.2: several writes into a new local storage folder at once no longer fail, and Better
+  Auth moves to 1.7.30 (web, desktop and the Electron plugin together).
+
 ## 0.23.0
 
 - A question the AI gives to a person stays open until the step's own limit or
