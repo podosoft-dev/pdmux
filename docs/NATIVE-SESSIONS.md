@@ -192,7 +192,7 @@ The browser's rendering buffer is separate from the application's buffer. A whee
 at a normal shell scrolls the engine's history, without sending arrow keys to the
 shell. A fullscreen program that enables mouse tracking receives the wheel itself;
 its private transcript is not part of the engine's history. Shift+wheel reaches
-main-screen history. Touch gestures and the scroll buttons use the same wheel path.
+main-screen history. Touch gestures use the same wheel path.
 History stays still while new output arrives. Typing or choosing cursor following
 returns to live output.
 

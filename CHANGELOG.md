@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The key row under a terminal on a phone now shows what a coding CLI's questions need on its first
+  page: esc, Shift+Tab, the four arrows and Enter, without turning a page or opening the phone's
+  keyboard. The other two pages hold tab and the Ctrl chords, and home, end, page up and down and
+  `/`, `|`, `~`. A wide pane (an unfolded foldable) shows as many whole pages side by side as leave
+  every key 44px wide, with no page button when all fit. Arrows, delete and the page keys repeat
+  while held. The two scroll buttons and the Backspace key are gone from the row (dragging a finger
+  on the terminal scrolls as before), and pressing a key no longer opens the phone's keyboard when
+  it was closed.
 - PodoKit 1.13.2: several writes into a new local storage folder at once no longer fail, and Better
   Auth moves to 1.7.30 (web, desktop and the Electron plugin together).
 - The session check counts the run's own commits (`own`) from the reflog of its own worktree only,

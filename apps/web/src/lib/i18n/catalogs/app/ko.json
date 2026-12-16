@@ -481,8 +481,6 @@
     "keys": {
       "label": "터미널 키",
       "cycle": "다음 키",
-      "scrollUp": "위로 스크롤",
-      "scrollDown": "아래로 스크롤",
       "esc": "Esc",
       "tab": "Tab",
       "ctrl": "Ctrl",
@@ -520,11 +518,13 @@
       "f10": "F10",
       "f11": "F11",
       "f12": "F12",
+      "slash": "슬래시",
+      "pipe": "세로줄",
+      "tilde": "물결표",
       "set": {
-        "nav": "방향",
-        "edit": "편집",
-        "move": "이동",
-        "ctrl": "Ctrl 조합"
+        "main": "주요 키",
+        "control": "제어 키",
+        "move": "이동과 기호"
       }
     },
     "history": {

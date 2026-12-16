@@ -1,80 +1,111 @@
 <script lang="ts">
 	/**
-	 * The keys a phone keyboard does not have, and the two things a finger cannot do.
+	 * The keys a phone keyboard does not have.
 	 *
-	 * Esc and the arrows are what a shell and a coding agent need constantly, and no
-	 * software keyboard offers them. Without this row a phone can type words at a terminal
-	 * and nothing else — no completion, no history, no interrupt.
+	 * Esc, Shift+Tab, the arrows and Enter are what a shell and a coding agent's questions need
+	 * constantly, and no software keyboard offers them together. Without this row a phone can
+	 * type words at a terminal and nothing else.
 	 *
 	 * ⚠ EVERY PRESS IS `pointerdown` + `preventDefault`, NEVER `click`.
 	 *
-	 * A button that takes focus takes it FROM the terminal's hidden textarea, and both iOS
-	 * and Android close the software keyboard the moment the focused element stops being
-	 * editable — the row would dismiss the very keyboard it exists to serve. Preventing the
-	 * default on pointerdown suppresses the focus change; handling the press there too is
-	 * required because a prevented pointerdown may never produce a click on Safari. This
-	 * applies to the cycle button and the scroll buttons exactly as it does to the keys.
+	 * A button that takes focus takes it FROM the terminal's hidden textarea, and both iOS and
+	 * Android close the software keyboard the moment the focused element stops being editable —
+	 * the row would dismiss the very keyboard it exists to serve. Preventing the default on
+	 * pointerdown suppresses the focus change; handling the press there too is required because
+	 * a prevented pointerdown may never produce a click on Safari. This applies to the page
+	 * button exactly as it does to the keys.
 	 *
-	 * ⚠ `⌘` TURNS THE PAGE — IT DOES NOT OPEN ANYTHING.
+	 * ⚠ THE ROW SHOWS AS MANY WHOLE PAGES AS FIT, AND TURNS IN PLACE.
 	 *
-	 * The other keys used to live in a POPOVER opened from here, and a popover is a thing on
-	 * top of the thing you are aiming at. Reported from a phone as covering the screen; even
-	 * shrunk to a single row it still measured 20.7% of the pane, and you still had to close
-	 * it to read what you had just typed. So the five key cells CYCLE IN PLACE instead: same
-	 * row, same eight controls, nothing ever drawn over the terminal, and the tap count is
-	 * unchanged (`⌘` then the key, exactly as before).
+	 * The pages are `@pdmux/core`'s (`HELPER_KEY_SETS`): three of seven. At 320px one page and
+	 * the page button share the row (eight cells, about 35px each). A wider pane shows more whole
+	 * pages side by side, as many as leave every key 44px wide, because a wider key is not a
+	 * better key and an empty margin is a wasted row. When every page fits there is no page
+	 * button at all. The page button is the LAST cell, so the keys never move when the row
+	 * regroups. It never opens anything: a popover is a thing on top of what you are aiming at.
 	 *
-	 * The sets are `@pdmux/core`'s (`HELPER_KEY_SETS`) — which keys, and why five is the
-	 * ceiling, is decided there against the width of a 320px row.
+	 * ⚠ THE FIRST PAINT IS ONE PAGE. The width is not known until the row is measured, and
+	 * guessing wide would draw keys that then shrink under a thumb.
 	 *
-	 * WHAT CHANGED BEFORE THAT: the row used to be `esc tab ctrl ← ↓ ↑ →`. `ctrl` was a
-	 * LATCH, and a latch whose state a finger cannot see is a trap. The width that freed went
-	 * to scrolling, which a phone had no way to do at all: a mouse has a wheel, a finger had
-	 * nothing, so everything above the fold was simply unreachable.
+	 * ⚠ ONLY SOME KEYS REPEAT, DECIDED IN ONE PLACE (`HELPER_REPEAT_KEYS`). A held arrow walks
+	 * the cursor as a keyboard's does; a held Enter would answer a question twice. The repeat
+	 * stops on every way a press can end — up, cancel, the finger leaving the key, any change of
+	 * the keys on the row, unmount, the window losing focus, the page being hidden — because a
+	 * timer that outlives its press keeps typing into a terminal nobody is touching.
 	 */
-	import { HELPER_KEY_SETS, type HelperKeyId, type HelperKeySet } from '@pdmux/core';
+	import {
+		HELPER_KEY_SETS,
+		HELPER_REPEAT_DELAY_MS,
+		HELPER_REPEAT_INTERVAL_MS,
+		HELPER_REPEAT_KEYS,
+		type HelperKeyId,
+		type HelperKeySet,
+	} from '@pdmux/core';
 	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
 	import ArrowLeftIcon from '@lucide/svelte/icons/arrow-left';
-	import ArrowLeftToLineIcon from '@lucide/svelte/icons/arrow-left-to-line';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
-	import ChevronsDownIcon from '@lucide/svelte/icons/chevrons-down';
-	import ChevronsUpIcon from '@lucide/svelte/icons/chevrons-up';
-	import CommandIcon from '@lucide/svelte/icons/command';
 	import CornerDownLeftIcon from '@lucide/svelte/icons/corner-down-left';
-	import DeleteIcon from '@lucide/svelte/icons/delete';
 	import type { Component } from 'svelte';
 	import { type Translate, translator } from '../i18n.js';
 
 	let {
 		sets = HELPER_KEY_SETS,
 		ctrl = false,
-		/** Hidden when the pane cannot scroll — see `onScroll`. */
-		scrollable = true,
 		t,
 		onKey,
-		onScroll,
 	}: {
-		/** The pages `⌘` turns through. The first one is what the row opens on. */
+		/** The pages the row shows. The first one is what it opens on. */
 		sets?: readonly HelperKeySet[];
 		/** Whether Ctrl is latched — the caller owns the latch, this only shows it. */
 		ctrl?: boolean;
-		scrollable?: boolean;
 		t?: Translate;
 		onKey?: (id: HelperKeyId) => void;
-		onScroll?: (direction: -1 | 1) => void;
 	} = $props();
 
 	const tr = $derived(translator(t));
 
+	/** The narrowest a key may be drawn, in px: a fingertip. */
+	const MIN_KEY = 44;
+	/** The row's own gap and padding, in px — the same numbers as `.pdmux-keys`. */
+	const GAP = 4;
+	const PAD = 4;
+
+	let bar: HTMLElement | undefined = $state();
+	/** The row's measured width. 0 until measured, which draws one page. */
+	let width = $state(0);
+	/** The first page showing. Kept as a PAGE, not a screen, so a resize keeps what was showing. */
+	let first = $state(0);
+
+	const total = $derived(Math.max(1, sets.length));
+
 	/**
-	 * Which page the row is on. Wraps, so `⌘` is never a control that does nothing — the
-	 * same rule the scroll buttons are held to. Clamped on read as well, so a shorter set
-	 * list cannot strand it.
+	 * How many whole pages share the row. As many as leave every cell at least `MIN_KEY` wide,
+	 * counting the page button unless every page fits and there is no button.
 	 */
-	let page = $state(0);
-	const set = $derived(sets[page % Math.max(1, sets.length)] ?? sets[0]);
-	const keys = $derived(set?.keys ?? []);
+	const perScreen = $derived.by(() => {
+		if (width <= 0 || sets.length === 0) return 1;
+		const cells = Math.floor((width - 2 * PAD + GAP) / (MIN_KEY + GAP));
+		const longest = Math.max(1, ...sets.map((set) => set.keys.length));
+		if (cells >= longest * total) return total;
+		return Math.max(1, Math.min(total, Math.floor((cells - 1) / longest)));
+	});
+	const screenCount = $derived(Math.ceil(total / perScreen));
+	/**
+	 * Whether the cells are narrower than a thumb-sized key (the 320px phone, about 35px). Words
+	 * such as `home` and `pgdn` do not fit a cell that narrow at the row's usual size, so the row
+	 * asks for the smallest type step instead of clipping them. Measured, not assumed: at 13px
+	 * `home` is 36.9px wide and the cell's face is 33px.
+	 */
+	const tight = $derived.by(() => {
+		if (width <= 0) return false;
+		const cells = screen.reduce((sum, page) => sum + page.keys.length, 0) + (screenCount > 1 ? 1 : 0);
+		return cells > 0 && (width - 2 * PAD - GAP * (cells - 1)) / cells < MIN_KEY - 4;
+	});
+	/** The screen that holds the page the row was last on. */
+	const current = $derived(Math.min(screenCount - 1, Math.floor(first / perScreen)));
+	const screen = $derived(sets.slice(current * perScreen, current * perScreen + perScreen));
+	const nextScreen = $derived(sets.slice(((current + 1) % screenCount) * perScreen).slice(0, perScreen));
 
 	/** Keys whose face is a symbol draw a Lucide icon, never a glyph character: a glyph follows
 	 *  the font, so it sat at a different size and weight from every icon around it. */
@@ -84,17 +115,15 @@
 		left: ArrowLeftIcon,
 		right: ArrowRightIcon,
 		enter: CornerDownLeftIcon,
-		shiftTab: ArrowLeftToLineIcon,
-		backspace: DeleteIcon,
 	};
 
-	/** Keys whose face is a word. ⚠ `pgup`/`pgdn` as WORDS: the two scroll buttons at the end
-	 *  of this same row are chevrons, and a key that looks like the control beside it but does
-	 *  something else is worse than either alone. */
+	/** Keys whose face is a word or a character. `⇧tab` is a word on purpose: an icon for it
+	 *  has no neighbour that explains it, and the word is what a CLI's own help calls it. */
 	const WORD: Partial<Record<HelperKeyId, string>> = {
 		esc: 'esc',
 		tab: 'tab',
 		ctrl: 'ctrl',
+		shiftTab: '⇧tab',
 		delete: 'del',
 		home: 'home',
 		end: 'end',
@@ -105,6 +134,9 @@
 		ctrlL: '^L',
 		ctrlR: '^R',
 		ctrlZ: '^Z',
+		slash: '/',
+		pipe: '|',
+		tilde: '~',
 	};
 
 	/** Spoken labels: an arrow glyph alone tells a screen reader nothing useful. */
@@ -129,102 +161,166 @@
 		ctrlL: 'Control L',
 		ctrlR: 'Control R',
 		ctrlZ: 'Control Z',
+		slash: 'Slash',
+		pipe: 'Vertical bar',
+		tilde: 'Tilde',
 	};
 
-	/** Set names, for the cycle button's spoken label — the glyphs carry the visible meaning. */
+	/** Page names, for the page button's spoken label — the keys on the row say which is showing. */
 	const SET_LABEL: Record<string, string> = {
-		nav: 'Arrows',
-		edit: 'Editing',
-		move: 'Movement',
-		ctrl: 'Control chords',
+		main: 'Main keys',
+		control: 'Control keys',
+		move: 'Movement and symbols',
 	};
 
-	const setName = (id: string | undefined): string =>
-		id ? tr(`pdmux.keys.set.${id}`, SET_LABEL[id] ?? id) : '';
+	const setName = (id: string): string => tr(`pdmux.keys.set.${id}`, SET_LABEL[id] ?? id);
+	const names = (pages: readonly HelperKeySet[]): string => pages.map((page) => setName(page.id)).join(', ');
+	const nextName = $derived(names(nextScreen));
+
+	/* --- measuring --------------------------------------------------------- */
+
+	$effect(() => {
+		const node = bar;
+		if (!node) return;
+		width = node.clientWidth;
+		if (typeof ResizeObserver === 'undefined') return;
+		const observer = new ResizeObserver(() => {
+			width = node.clientWidth;
+		});
+		observer.observe(node);
+		return () => observer.disconnect();
+	});
+
+	/* --- the held key ------------------------------------------------------ */
+
+	/** The press that is repeating: the key it landed on, and the finger that holds it. */
+	let held: { key: HTMLElement; pointer: number; timer: ReturnType<typeof setTimeout> } | undefined;
+
+	function stopRepeat(): void {
+		clearTimeout(held?.timer);
+		held = undefined;
+	}
+
+	function startRepeat(id: HelperKeyId, event: PointerEvent): void {
+		stopRepeat();
+		if (!HELPER_REPEAT_KEYS.has(id)) return;
+		const again = (): void => {
+			if (!held) return;
+			held.timer = setTimeout(again, HELPER_REPEAT_INTERVAL_MS);
+			onKey?.(id);
+		};
+		held = { key: event.currentTarget as HTMLElement, pointer: event.pointerId, timer: setTimeout(again, HELPER_REPEAT_DELAY_MS) };
+	}
+
+	/** Every key on the row and how it is paged: what a finger aimed at, as one value. */
+	const shown = $derived([screenCount, ...screen.map((page) => `${page.id}:${page.keys.join()}`)].join(' '));
+
+	/**
+	 * ⚠ EVERY WAY A HELD KEY ENDS IS HERE, AND THE KEY ITSELF IS NOT ASKED. A key that leaves the
+	 * row under the finger (a foldable closed while `del` is held) never hears the finger lift, and
+	 * a handler on the button would leave it typing for ever. So the document is listened to, and
+	 * this effect runs again, stopping the repeat first, whenever `shown` changes or the row goes.
+	 */
+	$effect(() => {
+		void shown;
+		const ending = new AbortController();
+		const on = { capture: true, signal: ending.signal };
+		const lifted = (event: PointerEvent): void => {
+			if (event.pointerId === held?.pointer) stopRepeat();
+		};
+		document.addEventListener('pointerup', lifted, on);
+		document.addEventListener('pointercancel', lifted, on);
+		document.addEventListener('lostpointercapture', lifted, on);
+		// A touch is captured by the key it landed on and leaves it without a `pointerleave`, so
+		// where it is now is read from every move, a mouse's as well.
+		document.addEventListener(
+			'pointermove',
+			(event) => {
+				if (!held || event.pointerId !== held.pointer) return;
+				const box = held.key.getBoundingClientRect();
+				const inside =
+					event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+				if (!inside) stopRepeat();
+			},
+			on,
+		);
+		document.addEventListener('visibilitychange', () => document.hidden && stopRepeat(), on);
+		window.addEventListener('blur', stopRepeat, { signal: ending.signal });
+		return () => {
+			ending.abort();
+			stopRepeat();
+		};
+	});
 
 	function press(event: PointerEvent, id: HelperKeyId): void {
 		event.preventDefault();
 		onKey?.(id);
+		startRepeat(id, event);
 	}
 
-	function hold(event: PointerEvent, run: () => void): void {
+	function turn(event: PointerEvent): void {
 		event.preventDefault();
-		run();
-	}
-
-	function turn(): void {
-		page = (page + 1) % Math.max(1, sets.length);
+		first = ((current + 1) % screenCount) * perScreen;
 	}
 </script>
 
 <div
+	bind:this={bar}
 	class="pdmux pdmux-keys"
 	data-pdmux-keys
-	data-pdmux-keyset={set?.id}
+	data-pdmux-keyset={screen[0]?.id}
+	data-pdmux-keysets={screen.map((page) => page.id).join(' ')}
+	data-pdmux-screens={screenCount}
+	data-pdmux-tight={tight ? '' : undefined}
 	data-testid="terminal-keys"
 	role="group"
 	aria-label={tr('pdmux.keys.label', 'Terminal keys')}
 >
-	<!--
-		The page turn. It is not a key, so it carries no `data-pdmux-key` — nothing may mistake
-		it for one and send it. Its spoken label names the set it will bring, because the row's
-		own faces are what say which set is showing.
-	-->
-	<button
-		class="pdmux-key pdmux-key-cycle"
-		type="button"
-		data-pdmux-keyset-next
-		data-testid="terminal-keys-cycle"
-		aria-label={tr('pdmux.keys.cycle', 'Next keys')}
-		tabindex="-1"
-		onpointerdown={(event) => hold(event, turn)}><CommandIcon aria-hidden="true" /></button
-	>
-
-	{#each keys as key (key)}
-		<button
-			class="pdmux-key"
-			type="button"
-			data-pdmux-key={key}
-			data-testid={`terminal-key-${key}`}
-			aria-label={tr(`pdmux.keys.${key}`, LABEL[key] ?? key)}
-			aria-pressed={key === 'ctrl' ? ctrl : undefined}
-			tabindex="-1"
-			onpointerdown={(event) => press(event, key)}
-			>{#if ICON[key]}{@const Icon = ICON[key]}<Icon aria-hidden="true" />{:else}{WORD[key] ?? key}{/if}</button
-		>
+	{#each screen as page (page.id)}
+		{#each page.keys as key (key)}
+			<button
+				class="pdmux-key"
+				type="button"
+				data-pdmux-key={key}
+				data-testid={`terminal-key-${key}`}
+				aria-label={tr(`pdmux.keys.${key}`, LABEL[key] ?? key)}
+				aria-pressed={key === 'ctrl' ? ctrl : undefined}
+				tabindex="-1"
+				onpointerdown={(event) => press(event, key)}
+				oncontextmenu={(event) => event.preventDefault()}
+				>{#if ICON[key]}{@const Icon = ICON[key]}<Icon aria-hidden="true" />{:else}{WORD[key] ?? key}{/if}</button
+			>
+		{/each}
 	{/each}
 
 	<!--
-		Scrolling, which a phone had no other way to do. These do NOT cycle: they are the wheel,
-		and a wheel is not one page of a keyboard.
-		⚠ Hidden rather than disabled when a wheel would reach nothing here — a control that
-		visibly does nothing is worse than no control. The pane decides; this only draws what it
-		is told.
+		The page turn, LAST. It is not a key, so it carries no `data-pdmux-key` — nothing may
+		mistake it for one and send it. One dot per screen, the current one filled; the spoken
+		label names the page it will bring, because the dots say only how many there are.
+		Absent when every page fits side by side: a control that has nowhere to go is noise.
 	-->
-	{#if scrollable}
+	{#if screenCount > 1}
 		<button
-			class="pdmux-key"
+			class="pdmux-key pdmux-key-cycle"
 			type="button"
-			data-pdmux-scroll="up"
-			data-testid="terminal-scroll-up"
-			aria-label={tr('pdmux.keys.scrollUp', 'Scroll up')}
+			data-pdmux-keyset-next
+			data-testid="terminal-keys-cycle"
+			aria-label={`${tr('pdmux.keys.cycle', 'Next keys')}: ${nextName}`}
 			tabindex="-1"
-			onpointerdown={(event) => hold(event, () => onScroll?.(-1))}><ChevronsUpIcon aria-hidden="true" /></button
+			onpointerdown={turn}
+			oncontextmenu={(event) => event.preventDefault()}
 		>
-		<button
-			class="pdmux-key"
-			type="button"
-			data-pdmux-scroll="down"
-			data-testid="terminal-scroll-down"
-			aria-label={tr('pdmux.keys.scrollDown', 'Scroll down')}
-			tabindex="-1"
-			onpointerdown={(event) => hold(event, () => onScroll?.(1))}><ChevronsDownIcon aria-hidden="true" /></button
-		>
+			<span class="pdmux-key-dots" aria-hidden="true">
+				{#each { length: screenCount } as _, index (index)}
+					<i class="pdmux-key-dot" data-on={index === current ? '' : undefined}></i>
+				{/each}
+			</span>
+		</button>
 	{/if}
 </div>
 
 <!--
-	The visible name of the page that is showing, for a screen reader only. The glyphs say it
+	The visible name of the pages that are showing, for a screen reader only. The dots say it
 	to a reader with eyes; without this a blind user turns the page and hears nothing change.
 -->
-<span class="pdmux-sr-only" aria-live="polite" data-testid="terminal-keyset-name">{setName(set?.id)}</span>
+<span class="pdmux-sr-only" aria-live="polite" data-testid="terminal-keyset-name">{names(screen)}</span>

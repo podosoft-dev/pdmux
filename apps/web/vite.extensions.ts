@@ -141,7 +141,7 @@ const devAllowedHosts = (process.env.DEV_ALLOWED_HOSTS ?? fileEnv.DEV_ALLOWED_HO
  * reads it and each of its icons would be found by the first page that draws it. `[TC-PDWEB-302]` keeps this list
  * equal to the package's imports.
  */
-export const UI_ICONS = ["arrow-down", "arrow-left", "arrow-left-to-line", "arrow-right", "arrow-up", "bot", "calendar", "chevron-down", "chevron-right", "chevron-up", "chevrons-down", "chevrons-up", "chevrons-up-down", "circle-dashed", "cog", "command", "copy", "corner-down-left", "corner-down-right", "delete", "ellipsis", "external-link", "focus", "fullscreen", "hard-drive", "loader-circle", "lock", "maximize-2", "message-circle-question-mark", "minimize-2", "pencil-line", "plus", "replace", "scroll-text", "sparkles", "square-dashed", "square-terminal", "terminal", "triangle-alert", "type", "workflow", "x"];
+export const UI_ICONS = ["arrow-down", "arrow-left", "arrow-right", "arrow-up", "bot", "calendar", "chevron-down", "chevron-right", "chevron-up", "chevrons-up-down", "circle-dashed", "cog", "copy", "corner-down-left", "corner-down-right", "ellipsis", "external-link", "focus", "fullscreen", "hard-drive", "loader-circle", "lock", "maximize-2", "message-circle-question-mark", "minimize-2", "pencil-line", "plus", "replace", "scroll-text", "sparkles", "square-dashed", "square-terminal", "terminal", "triangle-alert", "type", "workflow", "x"];
 /**
  * Icons of the app itself that were found late. A cold scan reaches them (measured 2026-12-14), but a dev server
  * that keeps its dependency cache does not scan again while the lockfile and this config are unchanged, so an icon

@@ -481,8 +481,6 @@
     "keys": {
       "label": "Terminal keys",
       "cycle": "Next keys",
-      "scrollUp": "Scroll up",
-      "scrollDown": "Scroll down",
       "esc": "Escape",
       "tab": "Tab",
       "ctrl": "Control",
@@ -520,11 +518,13 @@
       "f10": "F10",
       "f11": "F11",
       "f12": "F12",
+      "slash": "Slash",
+      "pipe": "Vertical bar",
+      "tilde": "Tilde",
       "set": {
-        "nav": "Arrows",
-        "edit": "Editing",
-        "move": "Movement",
-        "ctrl": "Control chords"
+        "main": "Main keys",
+        "control": "Control keys",
+        "move": "Movement and symbols"
       }
     },
     "history": {

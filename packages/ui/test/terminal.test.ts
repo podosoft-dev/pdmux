@@ -77,6 +77,8 @@ function fakeSurface(): {
 	factory: () => TerminalSurface;
 	written: string[];
 	scrolled: number[];
+	/** How many times the surface was asked to take focus. */
+	focuses: () => number;
 	type: (data: string) => void;
 	disposed: () => number;
 	/** What `canScroll` answers next — a real one changes its mind as the program runs. */
@@ -96,11 +98,14 @@ function fakeSurface(): {
 	let disposals = 0;
 	let scrollable = true;
 	let scrollback = true;
+	let focusCalls = 0;
 	const scrolled: number[] = [];
 	const surface: TerminalSurface = {
 		write: (data) => written.push(data),
 		fit: () => ({ cols: 80, rows: 24 }),
-		focus: () => undefined,
+		focus: () => {
+			focusCalls++;
+		},
 		scrollPages: (delta) => scrolled.push(delta),
 		canScroll: () => scrollable,
 		readHistory: () => ({ lines: written.join('').split('\n'), scrollback }),
@@ -121,6 +126,7 @@ function fakeSurface(): {
 		factory: () => surface,
 		written,
 		scrolled,
+		focuses: () => focusCalls,
 		emitGesture: (info) => {
 			for (const watcher of gestureWatchers) watcher(info);
 		},
@@ -1351,16 +1357,14 @@ describe('[TC-PDUI-048] the terminal opens on the previous client’s palette, n
 });
 
 /**
- * The two scroll buttons, and the gate that used to switch them off.
+ * The key row has no scroll buttons, and a key press no longer opens the phone's keyboard.
  *
- * REPORTED FROM A PHONE: "they do nothing, and they disappear the moment I press them."
- * Both halves had the same root — `canScroll` was read ONLY from inside `scrollPane`, i.e.
- * by the very press it gated — so a pane attached to a multiplexer drew buttons it believed
- * could not scroll, ignored the tap, and latched them off for the rest of the pane's life.
- * The gesture the buttons stand for is pinned in `terminal-scroll.test.ts`; this is the
- * wiring: WHEN the pane draws them, and when it stops.
+ * Scrolling is the finger's drag on the terminal (`terminal-scroll.test.ts` pins what it puts
+ * on the wire); two buttons for the same wheel took two of the row's cells from the keys a
+ * coding CLI's questions need. And a key used to call `surface.focus()` afterwards, which raised
+ * the keyboard when it was closed — the very thing the row exists to avoid.
  */
-describe('[TC-PDUI-196] the scroll buttons follow the buffer, and outlive the press', () => {
+describe('[TC-PDTERM-239] the row has no scroll buttons, and a key does not open the keyboard', () => {
 	const paneProps = (over: Record<string, unknown> = {}) => ({
 		slot: { id: 's1', hostId: 'h1', kind: 'attach' as const, session: 'main' },
 		index: 0,
@@ -1373,58 +1377,39 @@ describe('[TC-PDUI-196] the scroll buttons follow the buffer, and outlive the pr
 		...over,
 	});
 
-	const scrollButtons = (container: HTMLElement): number => container.querySelectorAll('[data-pdmux-scroll]').length;
-
-	it('never draws a button the first press would delete', async () => {
-		/**
-		 * THE FIRST HALF OF THE REPORT, AND THE ONE THAT MAKES THE SECOND POSSIBLE. A pane whose
-		 * surface says it cannot scroll must not draw the buttons at all — reproduced live at
-		 * `1 present, 0 frames sent, 0 present`. Under the old code the seed `true` put them on
-		 * screen and only the press ever asked, so the tap they were waiting for was also the
-		 * tap that removed them.
-		 */
-		const base = fakeSurface();
-		base.setScrollable(false);
-		const { container } = render(TerminalPane, { props: paneProps({ createSurface: base.factory }) });
-		await vi.waitFor(() => expect(base.written.join('')).toContain('pdmux echo terminal'));
-		expect(scrollButtons(container), 'buttons were drawn on a pane that cannot scroll').toBe(0);
+	it('draws no scroll button whether or not the wheel reaches anything', async () => {
+		for (const scrollable of [true, false]) {
+			const base = fakeSurface();
+			base.setScrollable(scrollable);
+			const { container, unmount } = render(TerminalPane, { props: paneProps({ createSurface: base.factory }) });
+			await vi.waitFor(() => expect(base.written.join('')).toContain('pdmux echo terminal'));
+			expect(container.querySelector('[data-pdmux-keys]'), 'the key row is not there').not.toBeNull();
+			expect(container.querySelectorAll('[data-pdmux-scroll]'), `scrollable ${scrollable}`).toHaveLength(0);
+			unmount();
+		}
 	});
 
-	it('still has both buttons after a press that reached the surface', async () => {
-		// The user-facing statement, plainly. What MAKES it true is the case above and the case
-		// below — the gate is asked before the press rather than by it — so this reads as the
-		// report's own words and leans on those two for its guarantee.
-		const base = fakeSurface();
-		const { container } = render(TerminalPane, { props: paneProps({ createSurface: base.factory }) });
-		await vi.waitFor(() => expect(base.written.join('')).toContain('pdmux echo terminal'));
-		expect(scrollButtons(container), 'a scrollable pane draws both buttons').toBe(2);
-
-		const up = container.querySelector('[data-pdmux-scroll="up"]') as HTMLElement;
-		up.dispatchEvent(new Event('pointerdown', { bubbles: true, cancelable: true }));
-		// It reached the surface…
-		expect(base.scrolled).toEqual([-1]);
-		// …and it is still there to be pressed again.
-		expect(scrollButtons(container), 'the press took the buttons with it').toBe(2);
-	});
-
-	it('drops them when the wheel stops reaching anything, and brings them back', async () => {
-		const base = fakeSurface();
-		const { container } = render(TerminalPane, { props: paneProps({ createSurface: base.factory }) });
-		await vi.waitFor(() => expect(base.written.join('')).toContain('pdmux echo terminal'));
-		expect(scrollButtons(container)).toBe(2);
-
-		// A pane runs into and out of these states while it is open: a program starts, takes the
-		// screen, gives it back. Each transition ARRIVES as output, which is where the pane asks
-		// again — so typing a byte and letting the echo come back is the real path, not a poke.
-		base.setScrollable(false);
-		base.type('x');
-		await vi.waitFor(() => expect(scrollButtons(container)).toBe(0));
-
-		base.setScrollable(true);
-		base.type('y');
-		// ⚠ THIS IS THE DIRECTION THE OLD CODE COULD NOT GO. The only thing that could set the
-		// gate true again was a handler on the buttons that had just been removed.
-		await vi.waitFor(() => expect(scrollButtons(container)).toBe(2));
+	it('leaves the focus where it was after a key, and never calls focus', async () => {
+		for (const had of [true, false]) {
+			const base = fakeSurface();
+			const { container, unmount } = render(TerminalPane, { props: paneProps({ createSurface: base.factory }) });
+			await vi.waitFor(() => expect(base.written.join('')).toContain('pdmux echo terminal'));
+			const field = document.createElement('textarea');
+			(container.querySelector('[data-pdmux-surface]') as HTMLElement).appendChild(field);
+			if (had) field.focus();
+			const active = document.activeElement;
+			expect(active === field).toBe(had);
+			const before = base.focuses();
+			const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+			const press = new Event('pointerdown', { bubbles: true, cancelable: true });
+			(container.querySelector('[data-pdmux-key="down"]') as HTMLElement).dispatchEvent(press);
+			expect(press.defaultPrevented, 'the press would take the focus').toBe(true);
+			expect(document.activeElement, `the terminal ${had ? 'had' : 'did not have'} the focus`).toBe(active);
+			// Android opens a closed keyboard for a field that is focused again, focused already or not.
+			expect([base.focuses(), focus.mock.calls.length], `had the focus: ${had}`).toEqual([before, 0]);
+			focus.mockRestore();
+			unmount();
+		}
 	});
 });
 

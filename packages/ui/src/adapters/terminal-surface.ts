@@ -99,13 +99,17 @@ export interface TerminalSurface {
 	 * wheel event a mouse would and lets it route it, because which of the three possible
 	 * answers is right depends on what the program is doing right now, and only the terminal
 	 * knows that. See `createXtermSurface`.
+	 *
+	 * For a consumer that wants a control of its own: the product's key row no longer draws a
+	 * button for it, and a finger drag is the wheel there.
 	 */
 	scrollPages(delta: number): void;
 	/**
 	 * Whether a wheel would reach anything here.
 	 *
-	 * ⚠ A QUESTION, NOT A FACT TO CACHE — the answer changes while the pane runs. See
-	 * `createXtermSurface`, and `TerminalPane`, which asks again as output arrives.
+	 * ⚠ A QUESTION, NOT A FACT TO CACHE — the answer changes while the pane runs, so a consumer
+	 * with a control for `scrollPages` asks again as output arrives. The product no longer draws
+	 * one and does not ask. See `createXtermSurface`.
 	 */
 	canScroll(): boolean;
 	/**

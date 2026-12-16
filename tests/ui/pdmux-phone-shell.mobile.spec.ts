@@ -160,7 +160,7 @@ async function inputRows(page: Page): Promise<{ id: string; w: number; h: number
  * takes its share ([TC-PDUI-269], 77.5% before, 76.5% after at 390x844; 66.5% and 65.1% at 320x568).
  *
  * The keys' width is the row's: eight cells share it, 35.5px each at 320px, so only their height is
- * asserted. A set holds at most five keys for that reason.
+ * asserted. Those are the seven keys of a page and the page button.
  */
 test("[TC-PDUI-283] the phone terminal's input row and key row are 44px tall on touch", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

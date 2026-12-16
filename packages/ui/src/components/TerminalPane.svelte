@@ -664,16 +664,7 @@
 			if (opened.onRestored) cleanups.push(opened.onRestored(() => { restoredNotice = true; }));
 			if (opened.onMissing) cleanups.push(opened.onMissing(() => { if (target.backend === 'native') missingSession = true; }));
 			if (opened.onViewport) cleanups.push(opened.onViewport(value => { nativeViewport = value; created.setRemoteScrollback?.({ alternate: value.alternate ?? false, history: value.history ?? 0 }); }));
-			// Ask once now and then after every write: a pane that attaches to a multiplexer is
-			// already in the alternate buffer before its first byte arrives.
-			refreshScrollable();
-			cleanups.push(
-				opened.onData((data) => {
-					created.write(data);
-					// The write is what may have switched the buffer or the mouse mode.
-					refreshScrollable();
-				}),
-			);
+			cleanups.push(opened.onData((data) => created.write(data)));
 			cleanups.push(
 				opened.onExit((code) => {
 					ended = true;
@@ -887,40 +878,10 @@
 	function helperKey(id: HelperKeyId): void {
 		const press = pressHelperKey({ ctrl: ctrlLatch }, id);
 		ctrlLatch = press.state.ctrl;
+		// ⚠ NO `focus()` AFTER IT. A press takes no focus (`pointerdown` is prevented), so there is
+		// none to give back, and on Android focusing a field that already has the focus opens a
+		// keyboard the person had closed.
 		sendInput(press.data);
-		// Focus goes straight back to the terminal, or the keyboard closes under the user.
-		surface?.focus();
-	}
-
-	/**
-	 * Whether the scroll buttons are worth drawing.
-	 *
-	 * ⚠ RE-READ AS OUTPUT ARRIVES — NEVER LATCHED. A pane enters and leaves the alternate
-	 * buffer and turns mouse reporting on and off while it runs (`vim` opens, a multiplexer
-	 * attaches, an agent's TUI starts), and every one of those changes the answer.
-	 *
-	 * THE BUG THIS COMMENT REPLACES: the only caller of `refreshScrollable` was `scrollPane`,
-	 * i.e. the very press the value was supposed to gate. So on a multiplexer pane the buttons
-	 * were drawn anyway (the seed is `true`), the tap did nothing, and the tap then latched
-	 * them off for the life of the pane — leaving `vim` could not bring them back, because the
-	 * only code that could set this true again was on the buttons that no longer existed.
-	 * Reported from a phone as "the scroll buttons do not work, and they disappear the moment
-	 * I press them", and reproduced exactly: present 1, frames sent 0, present 0.
-	 *
-	 * The data callback is where this belongs: a buffer switch and a mode change both ARRIVE
-	 * as output. Assigning the same boolean is free, so a busy pane costs nothing.
-	 */
-	let canScroll = $state(true);
-
-	function refreshScrollable(): void {
-		canScroll = surface?.canScroll() ?? true;
-	}
-
-	function scrollPane(direction: -1 | 1): void {
-		surface?.scrollPages(direction);
-		refreshScrollable();
-		// Same rule as every other control on this bar: the keyboard must not close.
-		surface?.focus();
 	}
 
 	/**
@@ -1558,10 +1519,10 @@
 		<!-- The composer is above the key row because that is the order they are used in:
 		     compose a line, then reach for a control key. Both only exist on a touch screen. -->
 		<TerminalComposer {t} bind:value={composerDraft} onSubmit={composerSubmit} />
-		<!-- ⚠ NO POPOVER. `⌘` on this row turns it to the next set of keys IN PLACE; the
+		<!-- ⚠ NO POPOVER. The page button on this row turns it to the next keys IN PLACE; the
 		     panel that used to open here was a thing on top of the terminal it types into,
 		     which is exactly what was reported. See `TerminalKeyBar`. -->
-		<TerminalKeyBar ctrl={ctrlLatch} scrollable={canScroll} {t} onKey={helperKey} onScroll={scrollPane} />
+		<TerminalKeyBar ctrl={ctrlLatch} {t} onKey={helperKey} />
 	{/if}
 
 	{#if history}

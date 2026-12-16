@@ -620,8 +620,9 @@
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	/* 44px tall. The width is the row's: eight cells share 320px at 35px each, which is why a set
-	   holds at most five keys (`HELPER_KEY_SETS` in `@pdmux/core`). */
+	/* 44px tall. The width is the row's: at 320px eight cells (seven keys and the page button)
+	   share the row at about 35px each, which is why a page holds at most seven keys
+	   (`HELPER_KEY_SETS` in `@pdmux/core`). A wider row shows more whole pages instead. */
 	min-height: 44px;
 	border: 1px solid var(--pdmux-line);
 	border-radius: 6px;
@@ -632,8 +633,16 @@
 	cursor: pointer;
 	touch-action: manipulation;
 	-webkit-tap-highlight-color: transparent;
-	/* A held key must not select its own label — the gesture belongs to the terminal. */
+	/* A held key must not select its own label or open a callout — a held arrow repeats. */
 	user-select: none;
+	-webkit-user-select: none;
+	-webkit-touch-callout: none;
+}
+
+/* A row whose cells are narrower than a thumb-sized key (a 320px phone) draws its words one step
+   smaller: `home` is 36.9px wide at the usual size and the cell's face is 33px. */
+.pdmux-keys[data-pdmux-tight] .pdmux-key {
+	font-size: var(--pdmux-text-2xs);
 }
 
 /* Ctrl LATCHES, so its state has to be visible: a user who cannot see the latch cannot
@@ -4144,15 +4153,31 @@ button.pdmux-card-pane:focus-visible {
 
 /* --- terminal key row: the page turn -------------------------------------- */
 /*
- * The button that turns the row to the next set of keys.
- *
- * Same cell size as a key, on purpose: it is marked apart by `data-pdmux-keyset-next`
- * rather than by width, because a wider cell here is width taken from the arrows, which
- * are what a finger hits most. There is no popover to style any more — the row IS the
- * panel, and that is the whole point (see `TerminalKeyBar`).
+ * The button that turns the row to the next screen of keys. It is the LAST cell and the same
+ * size as a key, on purpose: it is marked apart by `data-pdmux-keyset-next` rather than by
+ * width, because a wider cell here is width taken from the arrows. Its face is one dot per
+ * screen with the current one filled, in the muted colour so it reads as a control and not as
+ * a key. There is no popover — the row IS the panel (see `TerminalKeyBar`).
  */
 .pdmux-key-cycle {
-	font-weight: 500;
+	color: var(--pdmux-muted);
+}
+
+.pdmux-key-dots {
+	display: inline-flex;
+	gap: 3px;
+}
+
+.pdmux-key-dot {
+	width: 5px;
+	height: 5px;
+	border: 1px solid currentColor;
+	border-radius: 50%;
+	box-sizing: border-box;
+}
+
+.pdmux-key-dot[data-on] {
+	background: currentColor;
 }
 
 /*

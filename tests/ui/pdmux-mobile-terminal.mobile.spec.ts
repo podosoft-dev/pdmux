@@ -240,18 +240,15 @@ test.describe("pdmux terminal on a phone", () => {
     await expectOnScreen(keys, "soft keyboard helper row");
 
     /**
-     * Enter is one page turn away on the row — there is NO POPOVER any more.
+     * Enter is on the row's FIRST page — there is no popover, and no page to turn first.
      *
-     * It used to open one, and a popover is a thing on top of the terminal it types into:
-     * reported from a phone as covering the screen, and still 20.7% of the pane after it was
-     * shrunk to a single row. `⌘` now turns the row's own five key cells instead, so the
-     * terminal is never covered at all. TC-PDUI-197 owns the cycling; this is the live proof
-     * that a key reached this way actually arrives at the PTY.
+     * A coding CLI's question is answered with the arrows and Enter, and a row that hid Enter
+     * one turn away made the phone's own keyboard the only way to answer. TC-PDUI-197 owns the
+     * paging; this is the live proof that a key reached this way actually arrives at the PTY.
      */
     const marker = `pdmux-key-${Date.now().toString().slice(-5)}`;
     await page.keyboard.type(`echo ${marker}`);
     const paneBefore = await surface.boundingBox();
-    await page.locator("[data-testid='terminal-keys-cycle']").tap();
     await expect(page.locator("[data-testid='terminal-key-enter']")).toBeVisible();
     await page.locator("[data-testid='terminal-key-enter']").tap();
     await expect
@@ -262,13 +259,10 @@ test.describe("pdmux terminal on a phone", () => {
     // user's hand — which would make the whole row useless for its purpose.
     expect(await page.evaluate(() => document.activeElement?.className ?? "")).toContain("xterm-helper-textarea");
 
-    /**
-     * ⚠ AND NOTHING IS DRAWN OVER THE TERMINAL. This is the assertion the popover could never
-     * pass: no element claiming to be one exists, and turning the page does not cost the pane
-     * a single pixel of height — which only an engine can answer, because jsdom lays nothing
-     * out. The row was always there; the sets ride in it.
-     */
+    // Turning the page does not cost the pane a single pixel of height, and nothing is drawn
+    // over the terminal: only an engine can answer that, because jsdom lays nothing out.
     expect(await page.locator("[data-pdmux-popover='terminal-keys']").count(), "the popover came back").toBe(0);
+    await page.locator("[data-testid='terminal-keys-cycle']").tap();
     const paneAfter = await surface.boundingBox();
     expect(paneBefore && paneAfter, "no box to compare").toBeTruthy();
     if (paneBefore && paneAfter) {
@@ -282,18 +276,70 @@ test.describe("pdmux terminal on a phone", () => {
       .evaluateAll((els) => [...new Set(els.map((el) => Math.round(el.getBoundingClientRect().top)))]);
     expect(rowTops, `the key row wrapped onto ${rowTops.length} lines at 320px`).toHaveLength(1);
 
-    // Scrolling, which a phone had no way to do at all — a mouse has a wheel and a finger
-    // had nothing, so everything above the fold was unreachable. The buttons ARE that wheel
-    // now (TC-PDTERM-135 owns what they put on the wire); all that matters here is that
-    // pressing one does not take the focus, i.e. the software keyboard, with it.
-    const scrollUp = page.locator("[data-testid='terminal-scroll-up']");
-    if ((await scrollUp.count()) > 0) {
-      await scrollUp.tap();
-      expect(await page.evaluate(() => document.activeElement?.className ?? "")).toContain("xterm-helper-textarea");
-    }
+    // Scrolling is the finger's drag (TC-PDTERM-239): the row carries no scroll buttons.
+    expect(await page.locator("[data-pdmux-scroll]").count(), "a scroll button is back on the row").toBe(0);
     await expectViewportBound(page);
 
     // Give the user their own pane back.
+    await writeLayout(request, saved);
+  });
+
+  /**
+   * The phone's keyboard stays closed while the row's keys answer a question: a press does not
+   * take focus, and `helperKey` used to focus the terminal after every key, which OPENED the
+   * keyboard when it was closed. The two keys a coding CLI's yes/no needs are the first page's
+   * down arrow and Enter; they must reach the shell in that order with no focus in the terminal.
+   */
+  test("[TC-PDTERM-240] the first page's keys answer a question without opening the keyboard", async ({ page, request }) => {
+    const host = await onlineHost(request);
+    test.skip(!host, "no online host — start an agent to exercise the terminal relay");
+    if (!host) return;
+    test.slow();
+
+    const saved = await readLayout(request);
+    await page.addInitScript(() => {
+      const original = WebSocket.prototype.send;
+      const seen: string[] = [];
+      (window as unknown as { __pdmuxSent: string[] }).__pdmuxSent = seen;
+      WebSocket.prototype.send = function patched(this: WebSocket, data: Parameters<WebSocket["send"]>[0]) {
+        if (typeof data === "string") seen.push(data);
+        return original.call(this, data);
+      };
+    });
+    await ready(page, "/terminals");
+    await showTab(page, "terminal");
+    await useOwnSession(page, request, host);
+    const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
+    await expect(pane.locator("[data-pdmux-surface] .xterm-rows")).toBeVisible({ timeout: 20_000 });
+    // Nobody tapped the terminal: its input is not focused, so the keyboard is closed.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    expect(await page.evaluate(() => document.activeElement?.className ?? "")).not.toContain("xterm-helper-textarea");
+
+    const sentInputs = async (): Promise<string[]> =>
+      page.evaluate(() => {
+        const frames = (window as unknown as { __pdmuxSent?: string[] }).__pdmuxSent ?? [];
+        return frames
+          .map((raw) => {
+            try {
+              return JSON.parse(raw) as { type?: string; data?: string };
+            } catch {
+              return null;
+            }
+          })
+          .filter((frame): frame is { type: string; data: string } => frame?.type === "input" && typeof frame.data === "string")
+          .map((frame) => frame.data);
+      });
+    const before = (await sentInputs()).length;
+    await page.locator("[data-testid='terminal-key-down']").tap();
+    await page.locator("[data-testid='terminal-key-enter']").tap();
+    await expect.poll(async () => (await sentInputs()).slice(before).join(""), { timeout: 10_000 }).toContain("\u001b[B\r");
+    // The page that was showing is still the first one: no turn was needed.
+    await expect(page.locator("[data-pdmux-keys]")).toHaveAttribute("data-pdmux-keyset", "main");
+    expect(
+      await page.evaluate(() => document.activeElement?.className ?? ""),
+      "a key press opened the phone's keyboard",
+    ).not.toContain("xterm-helper-textarea");
+
     await writeLayout(request, saved);
   });
 

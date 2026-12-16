@@ -312,7 +312,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
    * ⚠ AND IN A SESSION OF ITS OWN, WHICH COST A RED RUN TO LEARN. Written against the shared
    * `pdmux-e2e` session, this left `mouse on` behind — the teardown types the option back off
    * through the pane and it does not always land — and the NEXT test in this serial file
-   * (`[TC-PDTERM-135]`, which asserts the buttons send cursor keys) got thirteen
+   * (`[TC-PDTERM-239]`, which asserts the drag sends cursor keys) got thirteen
    * `ESC[<64;24;19M` mouse reports instead. A test that arms the terminal differently has to own
    * the terminal it arms.
    */
@@ -459,18 +459,13 @@ test.describe("reaching a pane's scrollback from a phone", () => {
   });
 
   /**
-   * The two buttons at the end of the key row — the deliberate half of the same feature: a
-   * drag is a wheel you have to aim, and these are the wheel you can tap.
-   *
-   * REPORTED FROM A PHONE: "they do not work, and they disappear the moment I press them."
-   * Both halves came from `canScroll` being read only from inside the press it gated, so on a
-   * multiplexer pane the buttons were drawn, ignored, and then latched off for good. The bytes
-   * below are the fix: the button hands xterm a WHEEL EVENT and lets it route it, which is the
-   * only gesture that reaches all of the programs these panes hold — a full-screen program
-   * that captures the mouse scrolls its own transcript from the wheel and ignores PageUp
-   * entirely, and only the wheel is common to that, to `vim`, and to a plain shell.
+   * The key row has no scroll buttons any more: the finger's drag is the same wheel, so two
+   * buttons for it took two cells from the keys a coding CLI's questions need. What is asserted
+   * here is that nothing was lost with them: on a multiplexer pane, where xterm has no
+   * scrollback, the drag still reaches earlier output as cursor keys for the program.
    */
-  test("[TC-PDTERM-135] the scroll buttons reach a multiplexer pane, and outlive the press", async ({ page, request }) => {
+  test("[TC-PDTERM-239] the key row has no scroll buttons and the finger still reaches earlier output", async ({ page, request, browserName }) => {
+    test.skip(browserName !== "chromium", "the drag is dispatched over CDP; WebKit is covered by the unit spec");
     const host = await onlineHost(request);
     test.skip(!host, "no online host — start an agent to exercise the terminal relay");
     if (!host) return;
@@ -479,59 +474,23 @@ test.describe("reaching a pane's scrollback from a phone", () => {
     const saved = await readLayout(request);
     await recordSocket(page);
     try {
-      // The ALTERNATE buffer, which is what nearly every pane on this dashboard is showing.
       await seedSoloPane(request, saved, { id: "scroll4", hostId: host.id, kind: "new", session: scrollSession() });
       await ready(page, "/terminals");
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
-      // The premise, asserted rather than assumed: xterm has no scrollback of its own here, so
-      // the old implementation's `term.scrollPages()` was a no-op by construction.
-      await expect
-        .poll(
-          async () =>
-            surface.locator(".xterm-viewport").evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight),
-          { timeout: 20_000, message: "this pane has xterm scrollback, so it is not the alternate-buffer case" },
-        )
-        .toBe(0);
-
-      const up = page.locator("[data-testid='terminal-scroll-up']");
-      const down = page.locator("[data-testid='terminal-scroll-down']");
-      // Drawn because a wheel DOES reach this pane — not because a seeded `true` had yet to be
-      // corrected, which is what used to put them here.
-      await expect(up).toBeVisible();
-      await expect(down).toBeVisible();
+      await expect(page.locator("[data-pdmux-keys]")).toBeVisible();
+      expect(await page.locator("[data-testid='terminal-scroll-up'], [data-testid='terminal-scroll-down'], [data-pdmux-scroll]").count(), "a scroll button is back on the row").toBe(0);
 
       const before = (await sentInputs(page)).length;
-      await up.tap();
+      await dragDown(page);
       await expect
         .poll(async () => (await sentInputs(page)).slice(before).length, {
           timeout: 5_000,
-          message: "the scroll button still reaches nothing on a multiplexer pane",
+          message: "the finger no longer reaches earlier output on a multiplexer pane",
         })
         .toBeGreaterThan(0);
-
-      // Exactly what a wheel over this pane produces and nothing else: with no scrollback to
-      // move, xterm converts one into cursor keys for the program. Measured, not assumed.
-      const sentUp = (await sentInputs(page)).slice(before).join("");
-      expect(sentUp, `frames the press produced: ${JSON.stringify(sentUp)}`).toMatch(/^(\u001b(\[|O)A)+$/);
-      // A page, not a hundred keypresses — a phone pane is a few tens of rows.
-      expect(sentUp.length / 3).toBeLessThanOrEqual(60);
-
-      // ⚠ AND BOTH ARE STILL THERE. The second half of the report: the press used to take them
-      // with it, and nothing short of remounting the pane brought them back.
-      await expect(up, "the press took the scroll buttons with it").toBeVisible();
-      await expect(down, "the press took the scroll buttons with it").toBeVisible();
-      // Nor did it close the software keyboard — every control on this row answers
-      // `pointerdown` and prevents the default precisely so focus never leaves the terminal.
-      expect(await page.evaluate(() => document.activeElement?.className ?? "")).toContain("xterm-helper-textarea");
-
-      const beforeDown = (await sentInputs(page)).length;
-      await down.tap();
-      await expect
-        .poll(async () => (await sentInputs(page)).slice(beforeDown).length, { timeout: 5_000 })
-        .toBeGreaterThan(0);
-      const sentDown = (await sentInputs(page)).slice(beforeDown).join("");
-      expect(sentDown, `frames the press produced: ${JSON.stringify(sentDown)}`).toMatch(/^(\u001b(\[|O)B)+$/);
+      const sent = (await sentInputs(page)).slice(before).join("");
+      expect(sent, `frames the drag produced: ${JSON.stringify(sent)}`).toMatch(/^(\u001b(\[|O)A)+$/);
     } finally {
       await writeLayout(request, saved);
     }

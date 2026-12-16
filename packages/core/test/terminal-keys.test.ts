@@ -10,6 +10,9 @@ import { describe, expect, it } from 'vitest';
 import {
 	HELPER_KEYS,
 	HELPER_KEY_SETS,
+	HELPER_REPEAT_DELAY_MS,
+	HELPER_REPEAT_INTERVAL_MS,
+	HELPER_REPEAT_KEYS,
 	TERMINAL_NEWLINE,
 	ctrlChord,
 	isCopyCombo,
@@ -150,39 +153,76 @@ describe('[TC-PDCORE-089] the special-key table covers what a phone keyboard can
 		}
 	});
 
-	it('keeps every set short enough for the row it has to fit', () => {
-		/**
-		 * ⚠ FIVE IS MEASURED, NOT CHOSEN. The row is `1 + set + 2` cells wide — a page-turn
-		 * button, the set, and the two scroll buttons — and at the narrowest supported width
-		 * (320px) eight cells come out at 32px each. A sixth key in any set makes nine, and
-		 * every cell on the row narrows with it, including the arrows a finger hits most.
-		 */
+	it('keeps Backspace\'s bytes though the row no longer offers it', () => {
+		// The phone's own keyboard has Backspace; the row dropped it, the table did not.
+		const offered = new Set(HELPER_KEY_SETS.flatMap((set) => [...set.keys]));
+		expect(offered.has('backspace')).toBe(false);
+		expect(pressHelperKey({ ctrl: false }, 'backspace').data).toBe('\u007f');
+	});
+});
+
+describe('[TC-PDTERM-235] the key row is three pages of seven, the keys a CLI needs first', () => {
+	const ids = (id: string) => HELPER_KEY_SETS.find((set) => set.id === id)?.keys;
+
+	it('lists the pages in the agreed order', () => {
+		expect(HELPER_KEY_SETS.map((set) => set.id)).toEqual(['main', 'control', 'move']);
+		expect(ids('main')).toEqual(['esc', 'shiftTab', 'left', 'down', 'up', 'right', 'enter']);
+		expect(ids('control')).toEqual(['tab', 'ctrlC', 'ctrlD', 'ctrlR', 'ctrlL', 'ctrlZ', 'delete']);
+		expect(ids('move')).toEqual(['home', 'end', 'pageUp', 'pageDown', 'slash', 'pipe', 'tilde']);
+		expect(HELPER_KEYS).toEqual(ids('main'));
+	});
+
+	it('sends exactly one byte sequence per key, and never an empty one', () => {
+		const sent = new Map<string, string>();
 		for (const set of HELPER_KEY_SETS) {
-			expect(set.keys.length, `the ${set.id} set does not fit the row`).toBeLessThanOrEqual(5);
-			expect(set.keys.length, `the ${set.id} set is empty`).toBeGreaterThan(0);
+			for (const key of set.keys) {
+				expect(key, `${key} is the latch, which the row must not offer`).not.toBe('ctrl');
+				const data = pressHelperKey({ ctrl: false }, key).data;
+				expect(data, `${key} sends nothing`).not.toBe('');
+				sent.set(key, data);
+			}
+		}
+		expect(sent.size).toBe(21);
+		expect(new Set(sent.values()).size, 'two keys send the same bytes').toBe(21);
+		expect(sent.get('slash')).toBe('/');
+		expect(sent.get('pipe')).toBe('|');
+		expect(sent.get('tilde')).toBe('~');
+		expect(sent.get('shiftTab')).toBe('\u001b[Z');
+		expect(sent.get('enter')).toBe('\r');
+	});
+
+	it('keeps every page at seven, the most the 320px row fits', () => {
+		// Seven keys and the page button are eight cells: 35px each at 320px. An eighth key
+		// narrows every cell, the arrows included.
+		for (const set of HELPER_KEY_SETS) {
+			expect(set.keys.length, `the ${set.id} page does not fit the row`).toBe(7);
 		}
 		// Ids are what the i18n keys and the `data-pdmux-keyset` attribute are built from.
 		expect(new Set(HELPER_KEY_SETS.map((set) => set.id)).size).toBe(HELPER_KEY_SETS.length);
 	});
 
-	it('opens on the arrows, and never buries esc behind a page turn', () => {
-		// Interrupting an agent is the most common single tap there is, so `esc` may not be
-		// one page turn away; the arrows are what a shell needs constantly.
-		expect(HELPER_KEY_SETS[0]?.keys).toEqual(HELPER_KEYS);
-		expect(HELPER_KEYS.length).toBeLessThanOrEqual(5);
-		expect(HELPER_KEYS).toContain('esc');
-		for (const arrow of ['up', 'down', 'left', 'right'] as const) expect(HELPER_KEYS).toContain(arrow);
+	it('puts esc, Shift+Tab, the arrows and Enter on the first page', () => {
+		// A coding CLI's question needs these and nothing else; none may sit behind a turn.
+		for (const key of ['esc', 'shiftTab', 'up', 'down', 'left', 'right', 'enter'] as const) {
+			expect(HELPER_KEYS, `${key} is not on the first page`).toContain(key);
+		}
 	});
 
 	it('reaches the keys a phone has no other way to send', () => {
-		// The set list is the ONLY path to these now that the popover is gone, so what it
-		// carries is a product decision rather than an implementation detail.
 		const reachable = new Set(HELPER_KEY_SETS.flatMap((set) => [...set.keys]));
-		for (const key of ['shiftTab', 'tab', 'enter', 'backspace', 'delete', 'home', 'end', 'pageUp', 'pageDown'] as const) {
+		for (const key of ['shiftTab', 'tab', 'enter', 'delete', 'home', 'end', 'pageUp', 'pageDown', 'ctrlC'] as const) {
 			expect(reachable.has(key), `${key} is unreachable from a phone`).toBe(true);
 		}
-		// ^C above all: it is the interrupt, and a phone with no way to send it cannot stop
-		// a runaway process at all.
-		expect(reachable.has('ctrlC'), 'a phone cannot interrupt anything').toBe(true);
+	});
+});
+
+describe('[TC-PDTERM-238] only the keys a keyboard repeats are marked to repeat', () => {
+	it('names the arrows, delete and the page keys, with a 400ms then 100ms rhythm', () => {
+		expect([...HELPER_REPEAT_KEYS].sort()).toEqual(['delete', 'down', 'left', 'pageDown', 'pageUp', 'right', 'up']);
+		expect(HELPER_REPEAT_DELAY_MS).toBe(400);
+		expect(HELPER_REPEAT_INTERVAL_MS).toBe(100);
+		for (const key of ['enter', 'esc', 'tab', 'ctrlC', 'shiftTab', 'slash'] as const) {
+			expect(HELPER_REPEAT_KEYS.has(key), `${key} must not repeat`).toBe(false);
+		}
 	});
 });

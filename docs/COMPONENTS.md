@@ -350,21 +350,47 @@ Contract = TC-PDTERM-131, TC-PDTERM-220.
 
 | prop | type | description |
 |---|---|---|
-| `keys` | `HelperKeyId[]` | defaults to `HELPER_KEYS` (esc, tab, ctrl, ←↓↑→, ⏎) |
+| `sets` | `HelperKeySet[]` | the pages, defaults to `HELPER_KEY_SETS` (three of seven keys, below) |
 | `ctrl` | `boolean` | the Ctrl latch indicator — the state belongs to the caller |
+| `t` | `Translate` | optional translator for the spoken labels |
 | `onKey` | `(id: HelperKeyId) => void` | the key pressed. Byte conversion is `pressHelperKey` in `@pdmux/core` |
+
+The pages, in the order a coding CLI's questions need them:
+
+| page | keys |
+|---|---|
+| `main` | esc, Shift+Tab (drawn as the word `⇧tab`), left, down, up, right, Enter |
+| `control` | tab, Ctrl+C, Ctrl+D, Ctrl+R, Ctrl+L, Ctrl+Z, delete |
+| `move` | home, end, pgup, pgdn, `/`, `\|`, `~` |
+
+The row shows **as many whole pages side by side as leave every key at least 44px wide** (it measures
+itself with a `ResizeObserver`; 4px gaps and padding). At 320px that is one page and the page button
+(eight cells, about 35px each, drawn one type step smaller so `home` and `pgdn` are not clipped); an
+834px pane shows two pages; a pane wide enough for all three has no page button. The page button is the
+**last** cell and its face is one dot per screen with the current one filled; its spoken label names the
+page it will bring. The first paint, before the row is measured, is one page, and a resize keeps the page
+that was showing when it still exists. Backspace is not on the row (the phone's own keyboard has it);
+its bytes stay in `pressHelperKey`.
+
+**Hold to repeat.** The arrows, delete, pgup and pgdn repeat while held: the first repeat after 400ms,
+then every 100ms (`HELPER_REPEAT_*` in `@pdmux/core`). Every other key sends once however long it is
+held. The repeat stops when the finger lifts, the press is cancelled or its capture is lost, the finger
+leaves the key, the keys on the row change (a page turn, a fold, other `sets`), the row unmounts, the
+window loses the focus or the page is hidden. The keys have no long-press menu and no text selection.
 
 ⚠ **Every press is `pointerdown` + `preventDefault`, never `click`.** A button that takes focus steals
 it from the terminal's hidden textarea, and at that moment a mobile browser closes the soft keyboard —
-the row would be removing its own reason to exist. `TerminalPane` renders it via the `keyBar` prop, so
-no wiring to `TerminalConnection.send` or `surface.focus()` is needed.
+the row would be removing its own reason to exist. `TerminalPane` renders it via the `keyBar` prop and
+**never calls `focus()` after a key**: the press took no focus, and focusing the terminal opens a keyboard
+the person had closed (on Android also when the terminal has the focus already). The row has no scroll
+buttons; a finger drag on the terminal is the wheel.
 
-### Reaching earlier output — the gesture, the buttons and the sheet
+### Reaching earlier output — the gesture and the sheet
 
 **Everything that scrolls a pane is one path: it dispatches a WHEEL EVENT and lets xterm route it.**
-A finger drag on the surface, the ⇞/⇟ buttons in the key row and `surface.scrollPages()` all end up in
-the same call, because which of three answers is right is only knowable at that instant and only xterm
-knows it (`@xterm/xterm` 5.5.0, `Terminal.ts`):
+A finger drag on the surface and `surface.scrollPages()` (kept for consumers; the product draws no button
+for it) end up in the same call, because which of three answers is right is only knowable at that instant
+and only xterm knows it (`@xterm/xterm` 5.5.0, `Terminal.ts`):
 
 1. the program asked for wheel mouse reports → one report is encoded for it;
 2. else the buffer keeps no scrollback → `ESC[A`/`ESC[B` for the program (this is a multiplexer pane);

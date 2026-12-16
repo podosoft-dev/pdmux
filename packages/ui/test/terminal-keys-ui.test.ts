@@ -1,7 +1,7 @@
 import { render } from '@testing-library/svelte';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
-import { HELPER_KEY_SETS } from '@pdmux/core';
+import { HELPER_KEY_SETS, HELPER_REPEAT_KEYS } from '@pdmux/core';
 import TerminalKeyBar from '../src/components/TerminalKeyBar.svelte';
 
 /**
@@ -13,255 +13,466 @@ import TerminalKeyBar from '../src/components/TerminalKeyBar.svelte';
  * — the row would dismiss the very keyboard it exists to serve. This is the contract the
  * whole feature rests on, so it is asserted on every control rather than sampled.
  */
-function firePointerDown(el: Element): boolean {
-	const event = new Event('pointerdown', { bubbles: true, cancelable: true });
+function fire(el: Element, type: string, init: Record<string, number> = {}): boolean {
+	const event = new Event(type, { bubbles: true, cancelable: true });
+	Object.assign(event, init);
 	el.dispatchEvent(event);
 	return event.defaultPrevented;
 }
+const firePointerDown = (el: Element): boolean => fire(el, 'pointerdown');
 
-/** Turn the row to the next set. */
-const turn = (container: HTMLElement): boolean =>
-	firePointerDown(container.querySelector('[data-pdmux-keyset-next]') as HTMLElement);
+/**
+ * jsdom lays nothing out, so the row's width is a number the test owns. `clientWidth` is read
+ * from the stub and a resize is announced to the observer the component installed, the way a
+ * browser would.
+ */
+let rowWidth = 0;
+const observers: Array<() => void> = [];
 
-const showing = (container: HTMLElement): string =>
-	(container.querySelector('[data-pdmux-keys]') as HTMLElement).dataset.pdmuxKeyset ?? '';
+beforeEach(() => {
+	rowWidth = 0;
+	observers.length = 0;
+	vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => rowWidth);
+	vi.stubGlobal(
+		'ResizeObserver',
+		class {
+			constructor(callback: () => void) {
+				observers.push(callback);
+			}
+			observe(): void {}
+			disconnect(): void {}
+		},
+	);
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
+	vi.useRealTimers();
+});
+
+async function resize(width: number): Promise<void> {
+	rowWidth = width;
+	for (const notify of observers) notify();
+	await tick();
+}
+
+async function renderAt(width: number, props: Record<string, unknown> = {}) {
+	rowWidth = width;
+	const view = render(TerminalKeyBar, { props });
+	await tick();
+	return view;
+}
 
 const faces = (container: HTMLElement): string[] =>
 	[...container.querySelectorAll('[data-pdmux-key]')].map((el) => el.getAttribute('data-pdmux-key') ?? '');
+const turnButton = (container: HTMLElement): HTMLElement | null => container.querySelector('[data-pdmux-keyset-next]');
+const turn = async (container: HTMLElement): Promise<void> => {
+	firePointerDown(turnButton(container) as HTMLElement);
+	await tick();
+};
+const showing = (container: HTMLElement): string[] =>
+	((container.querySelector('[data-pdmux-keys]') as HTMLElement).dataset.pdmuxKeysets ?? '').split(' ');
+const keyOf = (container: HTMLElement, id: string): HTMLElement =>
+	container.querySelector(`[data-pdmux-key="${id}"]`) as HTMLElement;
 
-describe('[TC-PDUI-178] the key row offers the panel and scrolling without stealing focus', () => {
-	it('sends a key on pointerdown and prevents the default', () => {
+describe('[TC-PDUI-178] the key row answers a press without stealing focus', () => {
+	it('sends a key on pointerdown and prevents the default', async () => {
 		const onKey = vi.fn();
-		const { container } = render(TerminalKeyBar, { props: { onKey } });
-		const esc = container.querySelector('[data-pdmux-key="esc"]') as HTMLElement;
-		expect(firePointerDown(esc), 'the press did not preventDefault — the keyboard will close').toBe(true);
+		const { container } = await renderAt(320, { onKey });
+		expect(firePointerDown(keyOf(container, 'esc')), 'the press did not preventDefault — the keyboard will close').toBe(true);
 		expect(onKey).toHaveBeenCalledWith('esc');
 	});
 
-	it('never lets any control take focus', async () => {
-		const { container } = render(TerminalKeyBar, { props: {} });
-		// Walked, because a set that is not showing has no buttons to check — and the sets
-		// that appear only after a page turn are exactly the ones nobody looks at by hand.
+	it('never lets any control take focus, on any screen', async () => {
+		const { container } = await renderAt(320);
 		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
 			const controls = [...container.querySelectorAll('button')];
 			expect(controls.length).toBeGreaterThan(0);
 			for (const control of controls) {
 				expect(control.getAttribute('tabindex'), `${control.dataset.testid} is focusable`).toBe('-1');
 			}
-			expect(turn(container), 'the page turn did not preventDefault').toBe(true);
+			expect(firePointerDown(turnButton(container) as HTMLElement), 'the page turn did not preventDefault').toBe(true);
+			await tick();
 		}
 	});
 
-	it('turns the page from a trigger that is not itself a key', () => {
+	it('turns the page from a control that is not itself a key', async () => {
 		// It carries no `data-pdmux-key`, so nothing can mistake it for one and send it.
 		const onKey = vi.fn();
-		const { container } = render(TerminalKeyBar, { props: { onKey } });
-		const cycle = container.querySelector('[data-pdmux-keyset-next]') as HTMLElement;
-		expect(cycle.hasAttribute('data-pdmux-key')).toBe(false);
-		expect(firePointerDown(cycle)).toBe(true);
+		const { container } = await renderAt(320, { onKey });
+		const button = turnButton(container) as HTMLElement;
+		expect(button.hasAttribute('data-pdmux-key')).toBe(false);
+		expect(firePointerDown(button)).toBe(true);
 		expect(onKey, 'the page turn sent a key to the terminal').not.toHaveBeenCalled();
 	});
 
-	it('scrolls in both directions', () => {
-		// A phone had no way to reach scrollback at all: a mouse has a wheel, a finger had
-		// nothing, so everything above the fold was unreachable.
-		const onScroll = vi.fn();
-		const { container } = render(TerminalKeyBar, { props: { onScroll } });
-		firePointerDown(container.querySelector('[data-pdmux-scroll="up"]') as HTMLElement);
-		firePointerDown(container.querySelector('[data-pdmux-scroll="down"]') as HTMLElement);
-		expect(onScroll).toHaveBeenNthCalledWith(1, -1);
-		expect(onScroll).toHaveBeenNthCalledWith(2, 1);
-	});
-
-	it('hides the scroll buttons when the buffer cannot scroll', () => {
-		// A pane attached to a multiplexer runs in the alternate buffer, which keeps no
-		// scrollback — a scroll button there would visibly do nothing.
-		const { container } = render(TerminalKeyBar, { props: { scrollable: false } });
-		expect(container.querySelector('[data-pdmux-scroll]')).toBeNull();
-	});
-
-	it('keeps the scroll buttons out of the cycle', async () => {
-		// They are the wheel, not one page of a keyboard: a set that swapped them away would
-		// take scrolling with it for as long as the row stayed on that page.
-		const { container } = render(TerminalKeyBar, { props: {} });
-		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
-			expect(container.querySelectorAll('[data-pdmux-scroll]'), `set ${showing(container)}`).toHaveLength(2);
-			expect(container.querySelector('[data-pdmux-keyset-next]'), 'the page turn vanished').not.toBeNull();
-			turn(container);
+	it('gives the keys no long-press menu', async () => {
+		const { container } = await renderAt(320);
+		for (const button of container.querySelectorAll('button')) {
+			expect(fire(button, 'contextmenu'), `${button.dataset.testid} opens a context menu`).toBe(true);
 		}
 	});
 });
 
 describe('[TC-PDUI-179] the row reaches every key a phone cannot type', () => {
 	/**
-	 * ⚠ THE ROW IS NOW THE ONLY PATH. This contract used to belong to the popover; deleting
-	 * that widget would have deleted the guarantee with it, which is how a feature quietly
-	 * loses keys. So it moved here, and it is asserted over the UNION of the sets rather than
-	 * over what happens to be on screen.
+	 * ⚠ THE ROW IS THE ONLY PATH, so the guarantee is asserted over the UNION of the screens
+	 * rather than over what happens to be on screen.
 	 */
 	const reachable = async (container: HTMLElement): Promise<Set<string>> => {
 		const seen = new Set<string>();
 		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			// ⚠ FLUSH BEFORE READING. Svelte 5 lands a state change on a microtask, so a turn
-			// followed by a synchronous read returns the PREVIOUS set — which made this walk
-			// look like it had visited every page while it read the first one N times.
-			await tick();
 			for (const id of faces(container)) seen.add(id);
-			turn(container);
+			if (!turnButton(container)) break;
+			await turn(container);
 		}
 		return seen;
 	};
 
 	it('offers Shift+Tab, the editing keys, and the movement keys somewhere in the cycle', async () => {
-		const { container } = render(TerminalKeyBar, { props: {} });
+		const { container } = await renderAt(320);
 		const keys = await reachable(container);
-		// `shiftTab` first: a coding agent cycles its modes with it and no software keyboard
-		// can produce it — it is the key this whole feature was asked for.
-		for (const key of ['shiftTab', 'tab', 'enter', 'backspace', 'delete', 'home', 'end', 'pageUp', 'pageDown']) {
+		for (const key of ['shiftTab', 'tab', 'enter', 'delete', 'home', 'end', 'pageUp', 'pageDown', 'slash', 'pipe', 'tilde']) {
 			expect(keys.has(key), `${key} is unreachable from a phone`).toBe(true);
 		}
+		// Backspace is the phone keyboard's own key.
+		expect(keys.has('backspace')).toBe(false);
 	});
 
-	it('can still interrupt — ^C is reachable', async () => {
-		// It is the interrupt. A phone that cannot send it cannot stop a runaway process at
-		// all, and this row is the only keyboard it has.
-		const { container } = render(TerminalKeyBar, { props: {} });
-		expect((await reachable(container)).has('ctrlC'), 'a phone cannot interrupt anything').toBe(true);
-	});
-
-	it('sends a chord whole rather than arming anything', async () => {
-		// `^C` is one button and one byte: no latch to arm, nothing to half-happen when the
-		// next tap goes astray.
+	it('can still interrupt — ^C is reachable, and sent whole rather than armed', async () => {
 		const onKey = vi.fn();
-		const { container } = render(TerminalKeyBar, { props: { onKey } });
-		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
-			const ctrlC = container.querySelector('[data-pdmux-key="ctrlC"]');
-			if (ctrlC) {
-				expect(firePointerDown(ctrlC)).toBe(true);
-				expect(onKey).toHaveBeenCalledWith('ctrlC');
-				return;
-			}
-			turn(container);
+		const { container } = await renderAt(1100, { onKey });
+		expect(faces(container)).toContain('ctrlC');
+		expect(firePointerDown(keyOf(container, 'ctrlC'))).toBe(true);
+		expect(onKey).toHaveBeenCalledWith('ctrlC');
+	});
+
+	it('never offers the ctrl latch, on any page', async () => {
+		const { container } = await renderAt(1100);
+		expect(container.querySelector('[data-pdmux-key="ctrl"]')).toBeNull();
+	});
+
+	it('gives every key a spoken name', async () => {
+		// `^C` reads as "caret C" and means nothing aloud; `←` reads as nothing at all.
+		const { container } = await renderAt(1100);
+		expect(faces(container)).toHaveLength(21);
+		for (const key of container.querySelectorAll('[data-pdmux-key]')) {
+			expect((key.getAttribute('aria-label') ?? '').length, `${key.getAttribute('data-pdmux-key')}`).toBeGreaterThan(1);
 		}
-		throw new Error('^C never appeared on any set');
 	});
 });
 
 /**
- * The row CYCLES — there is no popover any more, and that is the point.
+ * The row turns IN PLACE — there is no popover, and that is the point.
  *
- * REPORTED FROM A PHONE, TWICE. First "the special-key popup covers too much of the screen"
- * (four stacked groups, 32 buttons, over a terminal a few hundred pixels tall). Shrinking it
- * to one row with ▲/▼ measured 20.7% of the pane — better, and still the wrong shape: a
- * popover is a thing ON TOP of what you are aiming at, so you had to close it to read what
- * you had just typed. The second report proposed the fix: turn the row's own keys instead.
- *
- * That costs zero screen, keeps every control where the thumb already learned it, and does
- * not cost a tap — `⌘` then the key, exactly as the popover did.
+ * REPORTED FROM A PHONE, TWICE. First "the special-key popup covers too much of the screen";
+ * then, after the row cycled four pages of five, that Shift+Tab took two taps, Ctrl+C four,
+ * and Enter sat on the second page so a CLI's yes/no question could not be answered without
+ * opening the phone's keyboard.
  */
-describe('[TC-PDUI-197] the row turns to the next set of keys, and covers nothing', () => {
+describe('[TC-PDUI-197] the row turns to the next page, keys first and the button last', () => {
 	it('draws no popover, ever — the row is the panel', async () => {
-		const { container } = render(TerminalKeyBar, { props: {} });
+		const { container } = await renderAt(320);
 		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
-			// Nothing is positioned over the terminal: every control this component owns lives
-			// inside the row itself.
 			expect(container.querySelector('[data-pdmux-popover]'), 'a popover came back').toBeNull();
 			expect(container.querySelectorAll('[data-pdmux-keys]')).toHaveLength(1);
 			for (const control of container.querySelectorAll('button')) {
 				expect(control.closest('[data-pdmux-keys]'), 'a control escaped the row').not.toBeNull();
 			}
-			turn(container);
+			await turn(container);
 		}
 	});
 
-	it('shows one set at a time, and reaches every one of them by turning', async () => {
-		const { container } = render(TerminalKeyBar, { props: {} });
-		const seen: string[] = [];
+	it('[TC-PDTERM-236] puts the page button last, with one dot per screen and the current one filled', async () => {
+		const { container } = await renderAt(320);
+		const cells = [...container.querySelectorAll('[data-pdmux-keys] > button')];
+		expect(cells.at(-1), 'the page button is not the last cell').toBe(turnButton(container));
+		expect(cells).toHaveLength(8);
+		const dots = () => [...container.querySelectorAll('.pdmux-key-dot')].map((dot) => dot.hasAttribute('data-on'));
+		expect(dots()).toEqual([true, false, false]);
+		await turn(container);
+		expect(dots()).toEqual([false, true, false]);
+		await turn(container);
+		expect(dots()).toEqual([false, false, true]);
+	});
+
+	it('[TC-PDTERM-236] shows one page per turn and wraps from the last back to the first', async () => {
+		const { container } = await renderAt(320);
+		const seen: string[][] = [];
 		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
 			seen.push(showing(container));
-			// Exactly this set's keys are on the row — no leftovers from the page before.
+			// Exactly this page's keys are on the row — no leftovers from the page before.
 			expect(faces(container)).toEqual([...(HELPER_KEY_SETS[visit]?.keys ?? [])]);
-			turn(container);
+			await turn(container);
 		}
-		expect(seen).toEqual(HELPER_KEY_SETS.map((set) => set.id));
-		await tick();
-		// ⚠ AND IT WRAPS. `⌘` that stops on the last set is a control that does nothing, which
-		// is the same rule the scroll buttons are held to — and here it would also strand the
-		// user one page away from `esc`.
-		expect(showing(container), 'the page turn stopped instead of wrapping').toBe(HELPER_KEY_SETS[0]?.id);
+		expect(seen).toEqual(HELPER_KEY_SETS.map((set) => [set.id]));
+		// ⚠ AND IT WRAPS: a button that stops on the last page does nothing there.
+		expect(showing(container), 'the page turn stopped instead of wrapping').toEqual([HELPER_KEY_SETS[0]?.id]);
 	});
 
-	it('opens on the arrows, so esc and the cursor keys cost no turn at all', () => {
-		const { container } = render(TerminalKeyBar, { props: {} });
-		expect(showing(container)).toBe(HELPER_KEY_SETS[0]?.id);
-		expect(faces(container)).toContain('esc');
-		for (const arrow of ['up', 'down', 'left', 'right']) expect(faces(container)).toContain(arrow);
+	it('[TC-PDTERM-236] names the page it will bring, in its spoken label', async () => {
+		const { container } = await renderAt(320, { t: (key: string, fallback: string) => (key.startsWith('pdmux.keys.set.') ? `page ${key.split('.').pop()}` : fallback) });
+		const label = () => turnButton(container)?.getAttribute('aria-label') ?? '';
+		expect(label()).toContain('page control');
+		await turn(container);
+		expect(label()).toContain('page move');
+		await turn(container);
+		expect(label()).toContain('page main');
 	});
 
-	it('never draws more than the row can hold', async () => {
-		/**
-		 * ⚠ THE MEASURED CEILING, ASSERTED ON THE RENDERED ROW rather than on the table. The
-		 * row is `1 + set + 2` cells and 320px gives eight cells 32px each; a ninth narrows
-		 * everything, the arrows included. jsdom cannot measure it, so the count is the proxy.
-		 */
-		const { container } = render(TerminalKeyBar, { props: {} });
-		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
-			expect(container.querySelectorAll('[data-pdmux-keys] button').length, `set ${showing(container)}`).toBeLessThanOrEqual(8);
-			turn(container);
-		}
+	it('[TC-PDTERM-235] opens on the first page, so esc, Shift+Tab, the arrows and Enter cost no turn', async () => {
+		const { container } = await renderAt(320);
+		expect(faces(container)).toEqual(['esc', 'shiftTab', 'left', 'down', 'up', 'right', 'enter']);
 	});
 
-	it('says which set is showing, for a reader that cannot see the glyphs', async () => {
-		// A sighted user reads the set off the key faces. Without this a blind user turns the
-		// page and hears nothing change at all.
-		const { container } = render(TerminalKeyBar, { props: {} });
+	it('[TC-PDTERM-235] draws Shift+Tab as the word, not an icon', async () => {
+		const { container } = await renderAt(320);
+		const key = keyOf(container, 'shiftTab');
+		expect(key.textContent?.trim()).toBe('⇧tab');
+		expect(key.querySelector('svg')).toBeNull();
+		expect(key.getAttribute('aria-label')).toBe('Shift Tab');
+	});
+
+	it('says which pages are showing, for a reader that cannot see the keys', async () => {
+		const { container } = await renderAt(320);
 		const names: string[] = [];
 		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
 			const live = container.querySelector('[data-testid="terminal-keyset-name"]') as HTMLElement;
-			expect(live.getAttribute('aria-live'), 'the set name is not announced on change').toBe('polite');
+			expect(live.getAttribute('aria-live'), 'the page name is not announced on change').toBe('polite');
 			names.push(live.textContent ?? '');
-			turn(container);
+			await turn(container);
 		}
-		for (const name of names) expect(name.length).toBeGreaterThan(1);
-		expect(new Set(names).size, 'two sets announce the same name').toBe(HELPER_KEY_SETS.length);
+		expect(new Set(names).size, 'two pages announce the same name').toBe(HELPER_KEY_SETS.length);
 	});
 
-	it('gives every key a spoken name on every set', async () => {
-		// `^C` reads as "caret C" and means nothing aloud; `←` reads as nothing at all.
-		const { container } = render(TerminalKeyBar, { props: {} });
-		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
-			for (const key of container.querySelectorAll('[data-pdmux-key]')) {
-				expect((key.getAttribute('aria-label') ?? '').length, `${key.getAttribute('data-pdmux-key')}`).toBeGreaterThan(1);
-			}
-			turn(container);
-		}
-	});
-
-	it('sends the key the set is showing, not the one the position used to hold', async () => {
+	it('sends the key the page is showing, not the one the position used to hold', async () => {
 		const onKey = vi.fn();
-		const { container } = render(TerminalKeyBar, { props: { onKey } });
-		turn(container);
-		await tick();
-		const first = container.querySelector('[data-pdmux-key]') as HTMLElement;
-		expect(firePointerDown(first)).toBe(true);
+		const { container } = await renderAt(320, { onKey });
+		await turn(container);
+		firePointerDown(container.querySelector('[data-pdmux-key]') as HTMLElement);
 		expect(onKey).toHaveBeenCalledWith(HELPER_KEY_SETS[1]?.keys[0]);
 	});
+});
 
-	it('never offers the ctrl latch, on any set', async () => {
-		// A latch a finger cannot see the state of is a trap; the ctrl set sends whole chords.
-		const { container } = render(TerminalKeyBar, { props: {} });
-		for (let visit = 0; visit < HELPER_KEY_SETS.length; visit += 1) {
-			await tick();
-			expect(container.querySelector('[data-pdmux-key="ctrl"]')).toBeNull();
-			turn(container);
+describe('[TC-PDTERM-237] the row shows as many whole pages as leave every key 44px wide', () => {
+	it('shows one page and the button at 320 and 390, and before it is measured', async () => {
+		for (const width of [0, 320, 390]) {
+			const { container, unmount } = await renderAt(width);
+			expect(showing(container), `width ${width}`).toHaveLength(1);
+			expect(turnButton(container), `width ${width}`).not.toBeNull();
+			unmount();
 		}
+	});
+
+	it('shows two pages side by side on an unfolded foldable pane, and still has the button', async () => {
+		const { container } = await renderAt(834);
+		expect(showing(container)).toEqual(['main', 'control']);
+		expect(faces(container)).toHaveLength(14);
+		expect(turnButton(container)).not.toBeNull();
+		expect(container.querySelectorAll('.pdmux-key-dot')).toHaveLength(2);
+		// The last screen holds the page that was left over.
+		await turn(container);
+		expect(showing(container)).toEqual(['move']);
+	});
+
+	it('draws no page button when every page fits', async () => {
+		const { container } = await renderAt(1100);
+		expect(showing(container)).toEqual(['main', 'control', 'move']);
+		expect(turnButton(container)).toBeNull();
+	});
+
+	it('counts only whole pages: a width one cell short does not widen the row', async () => {
+		// 21 cells need 21 * 48 + 4 = 1012px. 1011 holds only two pages and the button.
+		const short = await renderAt(1011);
+		expect(showing(short.container)).toEqual(['main', 'control']);
+		short.unmount();
+		const whole = await renderAt(1012);
+		expect(showing(whole.container)).toEqual(['main', 'control', 'move']);
+	});
+
+	it('keeps the page that was showing across a resize, when it still exists', async () => {
+		const { container } = await renderAt(320);
+		await turn(container);
+		expect(showing(container)).toEqual(['control']);
+		await resize(834);
+		expect(showing(container), 'the control page left the screen on a resize').toContain('control');
+		await resize(320);
+		expect(showing(container)).toEqual(['control']);
+		// Rotating to a width that fits all of them, and back, ends where it started.
+		await resize(1100);
+		expect(showing(container)).toEqual(['main', 'control', 'move']);
+		await resize(390);
+		expect(showing(container), 'the page that was showing was lost').toEqual(['control']);
+	});
+});
+
+describe('[TC-PDTERM-238] arrows, delete and the page keys repeat while held, and nothing else does', () => {
+	beforeEach(() => vi.useFakeTimers());
+
+	const heldKey = async (id: string, width = 1100) => {
+		const onKey = vi.fn();
+		const view = await renderAt(width, { onKey });
+		const key = keyOf(view.container, id);
+		return { ...view, onKey, key };
+	};
+
+	it('repeats an arrow after 400ms, then every 100ms, until the finger lifts', async () => {
+		const { key, onKey } = await heldKey('left');
+		fire(key, 'pointerdown');
+		expect(onKey).toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(399);
+		expect(onKey, 'repeated before 400ms').toHaveBeenCalledTimes(1);
+		vi.advanceTimersByTime(1);
+		expect(onKey).toHaveBeenCalledTimes(2);
+		vi.advanceTimersByTime(300);
+		expect(onKey).toHaveBeenCalledTimes(5);
+		fire(key, 'pointerup');
+		vi.advanceTimersByTime(1000);
+		expect(onKey, 'kept repeating after the finger lifted').toHaveBeenCalledTimes(5);
+		expect(onKey).toHaveBeenLastCalledWith('left');
+	});
+
+	it('repeats exactly the keys the table names', async () => {
+		for (const set of HELPER_KEY_SETS) {
+			for (const id of set.keys) {
+				const { key, onKey, unmount } = await heldKey(id);
+				fire(key, 'pointerdown');
+				vi.advanceTimersByTime(1000);
+				const expected = HELPER_REPEAT_KEYS.has(id) ? 1 + 1 + 6 : 1;
+				expect(onKey, `${id}`).toHaveBeenCalledTimes(expected);
+				fire(key, 'pointerup');
+				unmount();
+			}
+		}
+	});
+
+	it('stops on cancel, on a lost capture, and on moving off the key', async () => {
+		for (const stop of [
+			(key: HTMLElement) => fire(key, 'pointercancel'),
+			(key: HTMLElement) => fire(key, 'lostpointercapture'),
+			// The browser says it at the document when the key that had the capture is gone.
+			() => document.dispatchEvent(new Event('lostpointercapture')),
+			// A touch pointer is captured by the key it landed on: no leave event, only moves.
+			(key: HTMLElement) => fire(key, 'pointermove', { clientX: 500, clientY: 500 }),
+			// A mouse is not: the move arrives at whatever is under it now.
+			() => fire(document.body, 'pointermove', { clientX: 500, clientY: 500 }),
+		]) {
+			const { key, onKey, unmount } = await heldKey('down');
+			vi.spyOn(key, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 40, top: 0, bottom: 44, width: 40, height: 44, x: 0, y: 0, toJSON: () => ({}) });
+			fire(key, 'pointerdown');
+			vi.advanceTimersByTime(450);
+			expect(onKey).toHaveBeenCalledTimes(2);
+			stop(key);
+			vi.advanceTimersByTime(1000);
+			expect(onKey).toHaveBeenCalledTimes(2);
+			unmount();
+		}
+	});
+
+	it('keeps repeating while the finger moves inside the key', async () => {
+		const { key, onKey } = await heldKey('down');
+		vi.spyOn(key, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 40, top: 0, bottom: 44, width: 40, height: 44, x: 0, y: 0, toJSON: () => ({}) });
+		fire(key, 'pointerdown');
+		fire(key, 'pointermove', { clientX: 20, clientY: 20 });
+		vi.advanceTimersByTime(500);
+		expect(onKey).toHaveBeenCalledTimes(3);
+	});
+
+	it('is ended by the finger that holds it, not by another one', async () => {
+		const { key, onKey } = await heldKey('down');
+		vi.spyOn(key, 'getBoundingClientRect').mockReturnValue({ left: 0, right: 40, top: 0, bottom: 44, width: 40, height: 44, x: 0, y: 0, toJSON: () => ({}) });
+		fire(key, 'pointerdown', { pointerId: 1 });
+		fire(document.body, 'pointermove', { pointerId: 2, clientX: 500, clientY: 500 });
+		fire(document.body, 'pointerup', { pointerId: 2 });
+		vi.advanceTimersByTime(450);
+		expect(onKey).toHaveBeenCalledTimes(2);
+		// Wherever it lifts: the key may not be there any more.
+		fire(document.body, 'pointerup', { pointerId: 1 });
+		vi.advanceTimersByTime(1000);
+		expect(onKey).toHaveBeenCalledTimes(2);
+	});
+
+	it('stops when the row changes under the finger, also when the key is gone and never hears it lift', async () => {
+		for (const [id, from, change, stays] of [
+			// A foldable closed while `del` is held: its page leaves the row.
+			['delete', 834, () => resize(390), false],
+			['right', 390, () => resize(834), true],
+			['right', 834, () => resize(1100), true],
+		] as const) {
+			const { container, key, onKey, unmount } = await heldKey(id, from);
+			fire(key, 'pointerdown');
+			vi.advanceTimersByTime(450);
+			expect(onKey).toHaveBeenCalledTimes(2);
+			await change();
+			expect(container.contains(key), `${id} from ${from}px`).toBe(stays);
+			vi.advanceTimersByTime(1000);
+			expect(onKey, `${id} from ${from}px went on`).toHaveBeenCalledTimes(2);
+			unmount();
+		}
+	});
+
+	it('goes on through a resize that changes none of the keys', async () => {
+		const { key, onKey } = await heldKey('left', 390);
+		fire(key, 'pointerdown');
+		await resize(400);
+		vi.advanceTimersByTime(450);
+		expect(onKey).toHaveBeenCalledTimes(2);
+	});
+
+	it('stops when the caller gives the row other keys', async () => {
+		const { key, onKey, rerender } = await heldKey('left', 390);
+		fire(key, 'pointerdown');
+		await rerender({ sets: [{ id: 'main', keys: ['left', 'right'] }] });
+		vi.advanceTimersByTime(1000);
+		expect(onKey).toHaveBeenCalledTimes(1);
+	});
+
+	it('stops when the window loses the focus', async () => {
+		const { key, onKey } = await heldKey('right');
+		fire(key, 'pointerdown');
+		vi.advanceTimersByTime(450);
+		window.dispatchEvent(new Event('blur'));
+		vi.advanceTimersByTime(1000);
+		expect(onKey).toHaveBeenCalledTimes(2);
+	});
+
+	it('stops on a page turn', async () => {
+		const { container, onKey } = await heldKey('right', 320);
+		fire(keyOf(container, 'right'), 'pointerdown');
+		vi.advanceTimersByTime(450);
+		expect(onKey).toHaveBeenCalledTimes(2);
+		await turn(container);
+		vi.advanceTimersByTime(1000);
+		expect(onKey).toHaveBeenCalledTimes(2);
+	});
+
+	it('stops on unmount', async () => {
+		const { key, onKey, unmount } = await heldKey('right');
+		fire(key, 'pointerdown');
+		unmount();
+		vi.advanceTimersByTime(1000);
+		expect(onKey).toHaveBeenCalledTimes(1);
+	});
+
+	it('stops when the page is hidden', async () => {
+		const { key, onKey } = await heldKey('right');
+		fire(key, 'pointerdown');
+		vi.advanceTimersByTime(450);
+		expect(onKey).toHaveBeenCalledTimes(2);
+		vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+		document.dispatchEvent(new Event('visibilitychange'));
+		vi.advanceTimersByTime(1000);
+		expect(onKey).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe('[TC-PDTERM-239] the row has no scroll buttons', () => {
+	it('draws none on any screen', async () => {
+		const { container } = await renderAt(1100);
+		expect(container.querySelector('[data-pdmux-scroll]')).toBeNull();
+		expect(container.querySelector('[data-testid^="terminal-scroll"]')).toBeNull();
+		const narrow = await renderAt(320);
+		expect(narrow.container.querySelector('[data-pdmux-scroll]')).toBeNull();
 	});
 });
