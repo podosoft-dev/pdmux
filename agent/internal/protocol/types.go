@@ -1555,24 +1555,34 @@ type AgentLocalResult struct {
 	NoteSend     *LocalNoteSendResult     `json:"noteSend,omitempty"`
 }
 
+// SessionCheckInput is one condition on a tool call's input: the field's value,
+// as text, matches Pattern.
+type SessionCheckInput struct {
+	Field   string `json:"field"`
+	Pattern string `json:"pattern"`
+}
+
 // SessionCheckRule is one rule of a SessionCheck. Kind says which fields it
 // reads: ran (Tool, Command, AtLeast, AfterLastChange), didNot (Tool,
 // Command) or git (Test and the fields that test names).
 type SessionCheckRule struct {
-	ID              string  `json:"id"`
-	Kind            string  `json:"kind"`
-	Tool            *string `json:"tool,omitempty"`
-	Command         *string `json:"command,omitempty"`
-	AtLeast         *int    `json:"atLeast,omitempty"`
-	AfterLastChange *bool   `json:"afterLastChange,omitempty"`
-	Test            *string `json:"test,omitempty"`
-	Pattern         *string `json:"pattern,omitempty"`
-	Base            *string `json:"base,omitempty"`
-	Min             *int    `json:"min,omitempty"`
-	Max             *int    `json:"max,omitempty"`
-	Remote          *string `json:"remote,omitempty"`
-	Branch          *string `json:"branch,omitempty"`
-	Exists          *bool   `json:"exists,omitempty"`
+	ID      string  `json:"id"`
+	Kind    string  `json:"kind"`
+	Tool    *string `json:"tool,omitempty"`
+	Command *string `json:"command,omitempty"`
+	// Input, on a ran or didNot rule of a tool other than Bash: the conditions a
+	// call's input meets, all of them, for the call to count.
+	Input           *[]SessionCheckInput `json:"input,omitempty"`
+	AtLeast         *int                 `json:"atLeast,omitempty"`
+	AfterLastChange *bool                `json:"afterLastChange,omitempty"`
+	Test            *string              `json:"test,omitempty"`
+	Pattern         *string              `json:"pattern,omitempty"`
+	Base            *string              `json:"base,omitempty"`
+	Min             *int                 `json:"min,omitempty"`
+	Max             *int                 `json:"max,omitempty"`
+	Remote          *string              `json:"remote,omitempty"`
+	Branch          *string              `json:"branch,omitempty"`
+	Exists          *bool                `json:"exists,omitempty"`
 	// Scope, on a clean rule: "run" looks only at what changed since the note
 	// SessionCheck.StartNote names; nil or "folder" is the whole folder.
 	Scope *string `json:"scope,omitempty"`

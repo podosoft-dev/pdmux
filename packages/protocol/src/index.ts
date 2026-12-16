@@ -1908,8 +1908,13 @@ export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
  * CLI's own hooks report (`pdmux-agent hook claude`): time, tool name, the command line of a
  * shell call or the path of a file edit, and how the call ended. `calls` and `hours` bound
  * that record; `command` is how much of a command line it keeps, in characters.
+ *
+ * Of any other tool's input it keeps the top-level fields that are text, a number or true or
+ * false: `inputFields` of them, each up to `inputValue` characters, and `command` characters in
+ * one call together. A field past that, one that holds a list or an object, and one that holds a
+ * file's content is kept by name only. `inputs` bounds the conditions of one rule.
  */
-export const SESSION_CHECK_LIMITS = { rules: 16, pattern: 200, calls: 500, hours: 24, command: 2000, ahead: 10_000 } as const;
+export const SESSION_CHECK_LIMITS = { rules: 16, pattern: 200, calls: 500, hours: 24, command: 2000, ahead: 10_000, inputs: 4, inputFields: 16, inputValue: 500 } as const;
 
 /**
  * The reasons a check's verdict gives, one per rule. ⚠ CODES AND COUNTS ONLY: a verdict
@@ -1923,7 +1928,8 @@ export const SESSION_CHECK_LIMITS = { rules: 16, pattern: 200, calls: 500, hours
  *   `ahead-out-of-range`, `base-unknown`, `remote-branch-present`, `remote-branch-absent`,
  *   `remote-unreachable`, `not-a-repository`, `no-folder`, `git-failed`.
  * - The record could not answer (`SESSION_CHECK_NO_RECORD`): `no-hook`, `unsupported-cli`,
- *   `prompt-not-recorded`, `record-unreadable`.
+ *   `prompt-not-recorded`, `record-unreadable`, `input-not-recorded` (a call of the tool is in the
+ *   record without the whole value an `input` condition reads, so it may or may not match).
  * - Any rule: `rule-invalid`, `pattern-invalid`, `time-limit`.
  */
 export const SESSION_CHECK_REASONS = [
@@ -1931,7 +1937,7 @@ export const SESSION_CHECK_REASONS = [
 	'not-called', 'called',
 	'branch-matches', 'branch-differs', 'detached', 'clean', 'dirty', 'ahead-in-range', 'ahead-out-of-range', 'base-unknown',
 	'remote-branch-present', 'remote-branch-absent', 'remote-unreachable', 'not-a-repository', 'no-folder', 'git-failed',
-	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable',
+	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'input-not-recorded',
 	'rule-invalid', 'pattern-invalid', 'time-limit',
 	// A clean rule whose scope is run: what the run changed since its note of the folder.
 	'run-clean', 'run-uncommitted', 'run-unpushed', 'run-no-upstream', 'run-start-unknown', 'run-start-partial',
@@ -1943,7 +1949,7 @@ export type SessionCheckReason = (typeof SESSION_CHECK_REASONS)[number];
  * wrong: no record of tool calls, or no note of the folder from the run's start (or one that
  * did not cover every changed file).
  */
-export const SESSION_CHECK_NO_RECORD: readonly SessionCheckReason[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'run-start-unknown', 'run-start-partial'];
+export const SESSION_CHECK_NO_RECORD: readonly SessionCheckReason[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'input-not-recorded', 'run-start-unknown', 'run-start-partial'];
 
 /** A git ref a rule names: a branch or a base. It cannot start like an option. */
 export const CHECK_REF_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
@@ -1951,6 +1957,19 @@ export const CHECK_REF_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
 export const CHECK_REMOTE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
 /** A tool's name as the CLI reports it (`Bash`, `Edit`, `mcp__server__tool`). */
 export const CHECK_TOOL_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
+/** A top-level field of a tool's input (`skill`, `file_path`). */
+export const CHECK_INPUT_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * One condition on a tool call's input: the field's value, as text, matches `pattern` (RE2).
+ * A number or true or false is compared as it is written; a field the call did not have does
+ * not match.
+ */
+export const sessionCheckInputSchema = z.object({
+	field: z.string().regex(CHECK_INPUT_FIELD_PATTERN),
+	pattern: z.string().min(1).max(SESSION_CHECK_LIMITS.pattern),
+});
+export type SessionCheckInput = z.infer<typeof sessionCheckInputSchema>;
 
 /**
  * One rule of a check. Flat, with `kind` saying which fields it reads:
@@ -1959,6 +1978,9 @@ export const CHECK_TOOL_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
  *   succeeded at least `atLeast` times since the prompt, and with `afterLastChange`, after the
  *   last file change (a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` call).
  * - `didNot`: no call of `tool` (matching `command`) since the prompt, however it ended.
+ * - Both, for a tool other than `Bash`: only calls whose input meets every condition of `input`
+ *   count. ⚠ AN AGENT THAT PREDATES `input` IGNORES IT and counts any call of the tool, so the
+ *   server never sends it one.
  * - `git`: measured by the agent in the session's working folder with read-only git: `test`
  *   `branch` (the branch matches `pattern`), `clean` (with `scope: 'run'`, only what changed
  *   since the run started its CLI), `ahead` (commits ahead of `base`, between `min` and `max`),
@@ -1969,6 +1991,7 @@ export const sessionCheckRuleSchema = z.object({
 	kind: z.enum(['ran', 'didNot', 'git']),
 	tool: z.string().regex(CHECK_TOOL_PATTERN).optional(),
 	command: z.string().min(1).max(SESSION_CHECK_LIMITS.pattern).optional(),
+	input: z.array(sessionCheckInputSchema).min(1).max(SESSION_CHECK_LIMITS.inputs).optional(),
 	atLeast: z.number().int().min(1).max(SESSION_CHECK_LIMITS.calls).optional(),
 	afterLastChange: z.boolean().optional(),
 	test: z.enum(['branch', 'clean', 'ahead', 'remoteBranch']).optional(),

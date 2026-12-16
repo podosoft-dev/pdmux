@@ -54,6 +54,7 @@ const (
 	ReasonUnsupportedCLI    = "unsupported-cli"
 	ReasonPromptNotRecorded = "prompt-not-recorded"
 	ReasonRecordUnreadable  = "record-unreadable"
+	ReasonInputNotRecorded  = "input-not-recorded"
 
 	ReasonRuleInvalid    = "rule-invalid"
 	ReasonPatternInvalid = "pattern-invalid"
@@ -98,6 +99,7 @@ func Compile(pattern string) (*regexp.Regexp, error) {
 // ended on (-1 when no end was recorded: interrupted, or still running).
 type Call struct {
 	Tool, Command string
+	Input         *activity.ToolInput
 	Start, End    int
 	Failed        bool
 }
@@ -143,14 +145,14 @@ func Calls(lines []activity.ToolLine, from int) ([]Call, bool) {
 			heard = true
 		case activity.LineStart:
 			heard = true
-			calls = append(calls, Call{Tool: line.Tool, Command: line.Command, Start: i, End: -1})
+			calls = append(calls, Call{Tool: line.Tool, Command: line.Command, Input: line.Input, Start: i, End: -1})
 			if line.ID != "" {
 				open[line.ID] = len(calls) - 1
 			}
 		case activity.LineEnd:
 			heard = true
 			if line.ID == "" {
-				calls = append(calls, Call{Tool: line.Tool, Command: line.Command, Start: i, End: i, Failed: line.Failed})
+				calls = append(calls, Call{Tool: line.Tool, Command: line.Command, Input: line.Input, Start: i, End: i, Failed: line.Failed})
 				continue
 			}
 			if at, ok := open[line.ID]; ok {
@@ -196,17 +198,50 @@ func (r Record) after(since string) recordState {
 	return recordState{calls: calls}
 }
 
-// matcher is a rule's tool and command.
+// matcher is a rule's tool, command and conditions on the input.
 type matcher struct {
 	tool    string
 	command *regexp.Regexp
+	input   []inputCondition
 }
 
-func (m matcher) match(call Call) bool {
+type inputCondition struct {
+	field   string
+	pattern *regexp.Regexp
+}
+
+// matched is whether a call is one a rule means. cannotTell is a call that may
+// be: nothing recorded of it differs, and a value a condition reads is not in
+// the record whole.
+type matched int
+
+const (
+	differs matched = iota
+	matches
+	cannotTell
+)
+
+func (m matcher) match(call Call) matched {
 	if call.Tool != m.tool {
-		return false
+		return differs
 	}
-	return m.command == nil || call.Command != "" && m.command.MatchString(call.Command)
+	if m.command != nil && (call.Command == "" || !m.command.MatchString(call.Command)) {
+		return differs
+	}
+	result := matches
+	for _, condition := range m.input {
+		switch value, state := call.Input.Field(condition.field); state {
+		case activity.FieldUnknown:
+			result = cannotTell
+		case activity.FieldAbsent:
+			return differs
+		default:
+			if !condition.pattern.MatchString(value) {
+				return differs
+			}
+		}
+	}
+	return result
 }
 
 func matcherOf(rule protocol.SessionCheckRule) (matcher, string) {
@@ -221,13 +256,27 @@ func matcherOf(rule protocol.SessionCheckRule) (matcher, string) {
 		}
 		m.command = pattern
 	}
+	if rule.Input != nil {
+		// A shell call's input is its command line, and the record keeps no other.
+		if m.tool == "Bash" || len(*rule.Input) == 0 || len(*rule.Input) > protocol.SessionCheckLimitsInputs {
+			return matcher{}, ReasonRuleInvalid
+		}
+		for _, condition := range *rule.Input {
+			pattern, err := Compile(condition.Pattern)
+			if err != nil {
+				return matcher{}, ReasonPatternInvalid
+			}
+			m.input = append(m.input, inputCondition{field: condition.Field, pattern: pattern})
+		}
+	}
 	return m, ""
 }
 
 func expired(ctx context.Context) bool { return ctx.Err() != nil }
 
 // ran: a matching call succeeded at least atLeast times since the prompt (and
-// with afterLastChange, after the last file change).
+// with afterLastChange, after the last file change). Short of that, a call that
+// may be a matching one makes it "cannot tell" rather than "no".
 func ran(ctx context.Context, rule protocol.SessionCheckRule, state recordState) protocol.SessionCheckVerdict {
 	m, invalid := matcherOf(rule)
 	if invalid != "" {
@@ -248,15 +297,18 @@ func ran(ctx context.Context, rule protocol.SessionCheckRule, state recordState)
 			}
 		}
 	}
-	passed, failed, before := 0, 0, 0
+	passed, failed, before, unsure := 0, 0, 0, 0
 	for _, call := range state.calls {
 		if expired(ctx) {
 			return Verdict(rule.ID, false, ReasonTimeLimit, nil)
 		}
-		if !m.match(call) {
+		match := m.match(call)
+		if match == differs {
 			continue
 		}
 		switch {
+		case match == cannotTell:
+			unsure++
 		case call.Start < after:
 			if call.ok() {
 				before++
@@ -270,6 +322,8 @@ func ran(ctx context.Context, rule protocol.SessionCheckRule, state recordState)
 	switch {
 	case passed >= atLeast:
 		return Verdict(rule.ID, true, ReasonRan, counted(passed))
+	case unsure > 0:
+		return Verdict(rule.ID, false, ReasonInputNotRecorded, counted(unsure))
 	case failed > 0:
 		return Verdict(rule.ID, false, ReasonFailed, counted(failed))
 	case before > 0:
@@ -278,7 +332,8 @@ func ran(ctx context.Context, rule protocol.SessionCheckRule, state recordState)
 	return Verdict(rule.ID, false, ReasonNotRun, counted(passed))
 }
 
-// didNot: no matching call since the prompt, however it ended.
+// didNot: no matching call since the prompt, however it ended, and none that may
+// be one.
 func didNot(ctx context.Context, rule protocol.SessionCheckRule, state recordState) protocol.SessionCheckVerdict {
 	m, invalid := matcherOf(rule)
 	if invalid != "" {
@@ -287,17 +342,23 @@ func didNot(ctx context.Context, rule protocol.SessionCheckRule, state recordSta
 	if state.reason != "" {
 		return Verdict(rule.ID, false, state.reason, nil)
 	}
-	found := 0
+	found, unsure := 0, 0
 	for _, call := range state.calls {
 		if expired(ctx) {
 			return Verdict(rule.ID, false, ReasonTimeLimit, nil)
 		}
-		if m.match(call) {
+		switch m.match(call) {
+		case matches:
 			found++
+		case cannotTell:
+			unsure++
 		}
 	}
 	if found > 0 {
 		return Verdict(rule.ID, false, ReasonCalled, counted(found))
+	}
+	if unsure > 0 {
+		return Verdict(rule.ID, false, ReasonInputNotRecorded, counted(unsure))
 	}
 	return Verdict(rule.ID, true, ReasonNotCalled, counted(0))
 }

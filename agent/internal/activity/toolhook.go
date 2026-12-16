@@ -19,7 +19,9 @@ import (
 // ⚠ THE PAYLOAD MAY BE CUT. A hook reads at most 1 MiB, and a Write of a large
 // file sends its whole content. The fields are read one by one as they come,
 // and what came before the cut still counts: the event, the tool and the path
-// or command come first, the call's id after the tool's response.
+// or command come first, the call's id after the tool's response. An input that
+// was cut says so (ToolInput.More), so nobody reads a field that did not arrive
+// as one the call did not have.
 func ParseToolHook(adapter string, payload []byte, at time.Time) (ToolLine, bool) {
 	if adapter != "claude" {
 		return ToolLine{}, false
@@ -45,7 +47,11 @@ func ParseToolHook(adapter string, payload []byte, at time.Time) (ToolLine, bool
 	line.ID, line.Tool = keepRunes(fields.id, toolIDMax), keepRunes(fields.tool, toolNameMax)
 	// An end names its call by id; one whose id was cut off says what it was.
 	if line.Kind == LineStart || line.ID == "" {
-		line.Command = keepRunes(fields.command, ToolCommandMax)
+		if fields.tool == shellTool {
+			line.Command = keepRunes(fields.command, ToolCommandMax)
+		} else {
+			line.Input = fields.input.input(fields.tool)
+		}
 		if ChangeTools[fields.tool] {
 			line.Path = keepRunes(fields.path, toolPathMax)
 		}
@@ -55,6 +61,7 @@ func ParseToolHook(adapter string, payload []byte, at time.Time) (ToolLine, bool
 
 type hookFields struct {
 	event, tool, id, command, path string
+	input                          inputKeeper
 }
 
 // scanHook reads the fields a tool record needs from a payload, as far as the
@@ -62,6 +69,8 @@ type hookFields struct {
 func scanHook(payload []byte) hookFields {
 	var fields hookFields
 	decoder := json.NewDecoder(bytes.NewReader(payload))
+	// A number is compared as it was written.
+	decoder.UseNumber()
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return fields
 	}
@@ -90,7 +99,7 @@ func scanHook(payload []byte) hookFields {
 }
 
 // scanInput reads a tool's input: the command of a shell call, the path of a
-// file tool.
+// file tool, and what a record keeps of any other tool's (inputKeeper).
 func scanInput(decoder *json.Decoder, fields *hookFields) bool {
 	token, err := decoder.Token()
 	if err != nil {
@@ -108,20 +117,28 @@ func scanInput(decoder *json.Decoder, fields *hookFields) bool {
 		if !ok {
 			return false
 		}
-		switch key {
-		case "command":
-			fields.command, ok = nextString(decoder)
-		case "file_path", "notebook_path":
-			fields.path, ok = nextString(decoder)
-		default:
-			ok = skip(decoder)
+		value, err := decoder.Token()
+		if err != nil {
+			return false
 		}
-		if !ok {
+		if text, isText := value.(string); isText {
+			switch key {
+			case "command":
+				fields.command = text
+			case "file_path", "notebook_path":
+				fields.path = text
+			}
+		}
+		fields.input.add(key, value)
+		if _, nested := value.(json.Delim); nested && !skipRest(decoder, 1) {
 			return false
 		}
 	}
-	_, err = decoder.Token()
-	return err == nil
+	if _, err = decoder.Token(); err != nil {
+		return false
+	}
+	fields.input.whole = true
+	return true
 }
 
 func nextKey(decoder *json.Decoder) (string, bool) {

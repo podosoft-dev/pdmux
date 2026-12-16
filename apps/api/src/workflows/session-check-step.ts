@@ -1,7 +1,8 @@
-import { CHECK_REASONS, runVerdict, sessionCheckBranch, type CheckVerdict, type SessionCheckBranch, type SessionCheckRule } from "@pdmux/core";
+import { CHECK_REASONS, ruleReadsInput, runVerdict, sessionCheckBranch, type CheckVerdict, type SessionCheckBranch, type SessionCheckRule } from "@pdmux/core";
 import type { SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
+import type { AgentFloor } from "./agent-floor";
 
 /** Seconds a host has for a check when the node does not say: git's own limits fit inside. */
 export const CHECK_DEFAULT_TIMEOUT_SEC = 30;
@@ -35,6 +36,11 @@ export function checkRequest(
 /** The node's rules, as stored. */
 export function checkRules(config: Record<string, unknown>): SessionCheckRule[] {
   return Array.isArray(config.rules) ? (config.rules as SessionCheckRule[]) : [];
+}
+
+/** The agent a check's rules need: one that reads conditions on a call's input when a rule has any. */
+export function checkFloor(rules: readonly { input?: unknown }[]): AgentFloor {
+  return rules.some(ruleReadsInput) ? "checkInput" : "sessionCheck";
 }
 
 export type CheckOutcome =

@@ -29,6 +29,9 @@
     "calls": 500,
     "command": 2000,
     "hours": 24,
+    "inputFields": 16,
+    "inputValue": 500,
+    "inputs": 4,
     "pattern": 200,
     "rules": 16
   },

@@ -57,6 +57,9 @@ type ToolLine struct {
 	// ⚠ IT CAN HOLD SECRETS: it lives only in this user-only file, never in a
 	// log or a frame.
 	Command string `json:"cmd,omitempty"`
+	// Input is what is kept of any other tool's input; nil on a line of a hook
+	// that kept none (before agent 0.1.51), which is not an input without fields.
+	Input *ToolInput `json:"in,omitempty"`
 	// Path is the file a change tool (ChangeTools) wrote.
 	Path   string `json:"path,omitempty"`
 	Failed bool   `json:"fail,omitempty"`

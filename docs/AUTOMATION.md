@@ -471,7 +471,13 @@ hooks keep, and from git.
   older one, run `pdmux-agent hooks install` on the host.
 - **What it keeps.** Per call: the time, the tool's name, whether it succeeded, failed or has not
   ended, and for a shell command its command line cut to 2,000 characters, for an edit or a write
-  the file's path. Before the agent pastes a prompt or presses keys into the session, it writes a
+  the file's path. Since agent 0.1.51 also the input of every other tool, for the `input` conditions
+  of a check: its top-level fields that are text, a number or true or false, at most 16 fields of at
+  most 500 characters each and 2,000 characters in one call. A value is kept whole or not at all; a
+  longer one, a list or an object, and a field past those bounds are kept by name only, and so is
+  what a tool writes into a file (`content`, `new_string` and the like, under the names MCP servers
+  use for them too) and a field named as a credential (`password`, `token`, …). A condition on a
+  field kept by name only, or on a call recorded by an older agent, answers "cannot tell". Before the agent pastes a prompt or presses keys into the session, it writes a
   mark with the request's id, so "since the prompt of step X" is "later in the file than X's
   mark" and no clock is compared between the server and the host.
 - **Where, and for how long.** `<terminal key>.tools` in the hooks' folder
@@ -488,8 +494,11 @@ hooks keep, and from git.
   among them, so for a session already waiting when the agent is updated, the dashboard reads
   its screen until the CLI's next hook.
 - **What leaves the host.** Verdicts only: per rule, passed or not, a reason from a fixed list and
-  a count. Never a command line, a path or any output. The command lines can hold secrets, and
-  they stay in the account's own file.
+  a count. Never a command line, an input, a path or any output. The command lines and the inputs
+  (an address, a search, what a subagent was told) can hold secrets, and they stay in the account's
+  own file, as the CLI's own transcript does. Who may edit a workflow can learn about a value by
+  asking with one pattern after another, as with a command line; they can also prompt that session
+  and read its screen.
 - **Git rules** are measured by the agent in the session's working folder with read-only git
   under time limits, not taken from the record.
 - **The note of the folder, for what the run changed.** A `clean` rule with `scope: "run"` compares

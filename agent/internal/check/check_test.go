@@ -225,7 +225,7 @@ var allReasons = []string{
 	ReasonRan, ReasonNotRun, ReasonFailed, ReasonNotAfterChange, ReasonNotCalled, ReasonCalled,
 	ReasonBranchMatches, ReasonBranchDiffers, ReasonDetached, ReasonClean, ReasonDirty, ReasonAheadInRange, ReasonAheadOutOfRange, ReasonBaseUnknown,
 	ReasonRemoteBranchPresent, ReasonRemoteBranchAbsent, ReasonRemoteUnreachable, ReasonNotARepository, ReasonNoFolder, ReasonGitFailed,
-	ReasonNoHook, ReasonUnsupportedCLI, ReasonPromptNotRecorded, ReasonRecordUnreadable,
+	ReasonNoHook, ReasonUnsupportedCLI, ReasonPromptNotRecorded, ReasonRecordUnreadable, ReasonInputNotRecorded,
 	ReasonRuleInvalid, ReasonPatternInvalid, ReasonTimeLimit,
 	ReasonRunClean, ReasonRunUncommitted, ReasonRunUnpushed, ReasonRunNoUpstream, ReasonRunStartUnknown, ReasonRunStartPartial,
 }

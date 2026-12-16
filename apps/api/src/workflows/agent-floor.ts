@@ -26,6 +26,12 @@ export const AGENT_FLOOR = {
   /** `sessionCheck`, and the record of tool calls it reads. */
   sessionCheck: "0.1.49-0",
   /**
+   * A check rule's `input`: the first agent that records a tool's input and reads the conditions.
+   * ⚠ AN OLDER ONE DOES NOT REFUSE THEM. It drops the field and counts any call of the tool, so a
+   * rule with conditions would pass on the wrong call: it is never sent one (`checkFloor`).
+   */
+  checkInput: "0.1.51-0",
+  /**
    * A start's consents (`acceptFolderTrust`, `acceptBypassWarning`) and its judge-only field:
    * the first agent that looks at the folder before trusting it (the home folder and above,
    * what lies below). An older one would trust a parent of every work folder, or ignore the

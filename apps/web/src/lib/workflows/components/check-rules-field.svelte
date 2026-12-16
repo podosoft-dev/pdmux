@@ -6,7 +6,7 @@
    * under the rule they name. Changing a rule's kind or git test drops the fields the new
    * shape does not read (`ruleWith`), so nothing hidden is saved.
    */
-  import { CHECK_CLEAN_SCOPES, CHECK_GIT_TESTS, CHECK_RULE_KINDS, CHECK_SHELL_TOOL, type WorkflowIssue } from "@pdmux/core";
+  import { CHECK_CLEAN_SCOPES, CHECK_GIT_TESTS, CHECK_LIMITS, CHECK_RULE_KINDS, CHECK_SHELL_TOOL, type WorkflowIssue } from "@pdmux/core";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import XIcon from "@lucide/svelte/icons/x";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -15,7 +15,7 @@
   import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
-  import { checkRulesOf, issueText, newCheckRule, ruleIssues, ruleWith, strayRuleIssues } from "../node-form";
+  import { checkRulesOf, issueText, newCheckRule, ruleInputsOf, ruleIssues, ruleTakesInput, ruleWith, ruleWithInput, strayRuleIssues } from "../node-form";
 
   let {
     id,
@@ -43,6 +43,10 @@
 
   function set(index: number, name: string, next: unknown): void {
     onChange(rules.map((rule, at) => (at === index ? ruleWith(rule, name, next) : rule)));
+  }
+
+  function setRule(index: number, next: Record<string, unknown>): void {
+    onChange(rules.map((rule, at) => (at === index ? next : rule)));
   }
 
   function numberOf(raw: string): number | undefined {
@@ -74,6 +78,45 @@
       oninput={(event) => set(index, name, event.currentTarget.value)} data-testid={`workflow-check-rule-${name}`} />
     {@render said(problems(index, name))}
     {#if hint}<p class="text-muted-foreground text-xs">{hint}</p>{/if}
+  </div>
+{/snippet}
+
+{#snippet conditionBox(index: number, rule: Record<string, unknown>, at: number, name: "field" | "pattern", label: string)}
+  {@const boxId = `${id}-${index}-input-${at}-${name}`}
+  <div class="grid min-w-0 gap-1">
+    <Label for={boxId} class="text-xs font-normal">{label}</Label>
+    <Input class="tap-target font-mono text-xs" id={boxId} value={text(ruleInputsOf(rule)[at]?.[name])} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false}
+      oninput={(event) => setRule(index, ruleWithInput(rule, at, name, event.currentTarget.value))} data-testid={`workflow-check-rule-input-${name}`} />
+    {@render said(problems(index, `input[${at}].${name}`))}
+  </div>
+{/snippet}
+
+<!-- The conditions on a call's input, one row each: its two boxes sit side by side only where there is room. -->
+{#snippet inputConditions(index: number, rule: Record<string, unknown>)}
+  {@const conditions = ruleInputsOf(rule)}
+  <div class="grid gap-2" role="group" aria-labelledby={`${id}-${index}-input`} data-testid="workflow-check-rule-input">
+    <span id={`${id}-${index}-input`} class="text-xs">{words.input}</span>
+    {#each conditions as _, at (at)}
+      <div class="flex items-start gap-2" data-testid="workflow-check-rule-input-row">
+        <div class="grid min-w-0 flex-1 items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+          {@render conditionBox(index, rule, at, "field", words.inputField)}
+          {@render conditionBox(index, rule, at, "pattern", words.inputPattern)}
+        </div>
+        {#if editable}
+          <Button variant="ghost" size="icon-sm" class="mt-5 shrink-0 pointer-coarse:size-11" aria-label={fmt(words.inputRemove, { n: at + 1 })} onclick={() => set(index, "input", conditions.filter((_, other) => other !== at))} data-testid="workflow-check-rule-input-remove">
+            <XIcon class="size-4" aria-hidden="true" />
+          </Button>
+        {/if}
+      </div>
+      {@render said(problems(index, `input[${at}]`))}
+    {/each}
+    {@render said(problems(index, "input"))}
+    <p class="text-muted-foreground text-xs">{words.inputHint}</p>
+    {#if editable && conditions.length < CHECK_LIMITS.inputs}
+      <Button variant="outline" size="sm" class="tap-target w-fit" onclick={() => set(index, "input", [...conditions, {}])} data-testid="workflow-check-rule-input-add">
+        <PlusIcon class="size-4" aria-hidden="true" />{words.inputAdd}
+      </Button>
+    {/if}
   </div>
 {/snippet}
 
@@ -127,6 +170,8 @@
         {@render textBox(index, rule, "tool", words.tool, true, words.toolHint)}
         {#if text(rule.tool) === CHECK_SHELL_TOOL}
           {@render textBox(index, rule, "command", words.command, true, words.commandHint)}
+        {:else if ruleTakesInput(rule)}
+          {@render inputConditions(index, rule)}
         {/if}
         {#if kind === "ran"}
           {@render numberBox(index, rule, "atLeast", words.atLeast)}

@@ -70,6 +70,7 @@ var objectDefs = map[string]objectUnderTest{
 	"sessionCheck":            {func() any { return new(SessionCheck) }, func() any { v := NewSessionCheck(); return &v }},
 	"sessionCheckResult":      {func() any { return new(SessionCheckResult) }, func() any { v := NewSessionCheckResult(); return &v }},
 	"sessionCheckRule":        {func() any { return new(SessionCheckRule) }, func() any { v := NewSessionCheckRule(); return &v }},
+	"sessionCheckInput":       {func() any { return new(SessionCheckInput) }, func() any { v := NewSessionCheckInput(); return &v }},
 	"sessionCheckVerdict":     {func() any { return new(SessionCheckVerdict) }, func() any { v := NewSessionCheckVerdict(); return &v }},
 	"agentUpdate":             {func() any { return new(AgentUpdate) }, func() any { v := NewAgentUpdate(); return &v }},
 	"agentUpdateAbility":      {func() any { return new(AgentUpdateAbility) }, func() any { v := NewAgentUpdateAbility(); return &v }},

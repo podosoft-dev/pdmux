@@ -34,6 +34,9 @@ const (
 	SessionCheckLimitsCalls          = 500
 	SessionCheckLimitsCommand        = 2000
 	SessionCheckLimitsHours          = 24
+	SessionCheckLimitsInputFields    = 16
+	SessionCheckLimitsInputValue     = 500
+	SessionCheckLimitsInputs         = 4
 	SessionCheckLimitsPattern        = 200
 	SessionCheckLimitsRules          = 16
 	SessionNoticeCapsBodyMaxChars    = 400

@@ -199,6 +199,15 @@
   exit command, and leaves a person's text in the input box alone; a CLI at work is waited for, or
   its turn is stopped first with `interrupt`. An AI program's definition takes an exit command
   (`exitText`, in AI program settings); Claude Code and Codex have one built in.
+- A session check can ask what a tool was given, not only that it ran: a `ran` or `didNot` rule of a
+  tool other than `Bash` takes up to four `input` conditions (a field of the tool's input and a
+  pattern), such as a code review run at medium or above after the last file change. For it the
+  host's agent keeps the short fields of every tool's input (500 characters each) in the session's
+  record, readable only by its account and for a day, as it keeps command lines; what a tool writes
+  into a file and fields named as credentials are never kept, and only the verdict leaves the host.
+  When the host did not keep a value whole, or the call was recorded before the update, the check
+  takes `no-record` instead of passing. Needs agent 0.1.51 on the host; an older one is not asked and
+  the step says which version it needs.
 
 ## 0.23.0
 

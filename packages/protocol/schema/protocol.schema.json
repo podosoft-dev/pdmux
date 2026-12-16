@@ -4582,6 +4582,25 @@
       ],
       "type": "object"
     },
+    "sessionCheckInput": {
+      "additionalProperties": true,
+      "properties": {
+        "field": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_-]{0,63}$",
+          "type": "string"
+        },
+        "pattern": {
+          "maxLength": 200,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "field",
+        "pattern"
+      ],
+      "type": "object"
+    },
     "sessionCheckResult": {
       "additionalProperties": true,
       "properties": {
@@ -4644,6 +4663,14 @@
         "id": {
           "pattern": "^[a-z][a-z0-9_-]{0,31}$",
           "type": "string"
+        },
+        "input": {
+          "items": {
+            "$ref": "#/$defs/sessionCheckInput"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array"
         },
         "kind": {
           "enum": [

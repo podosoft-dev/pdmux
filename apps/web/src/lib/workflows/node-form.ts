@@ -275,10 +275,25 @@ export function ruleWith(rule: Record<string, unknown>, name: string, value: unk
     if ((value === "ran" || value === "didNot") && next.tool === undefined) next = { ...next, tool: CHECK_SHELL_TOOL };
     if (value === "git" && next.test === undefined) next = { ...next, test: "clean" };
   }
-  if (name === "tool" && value !== CHECK_SHELL_TOOL) next = withField(next, "command", undefined);
+  if (name === "tool") next = withField(next, value === CHECK_SHELL_TOOL ? "input" : "command", undefined);
   const allowed = checkRuleFields(next.kind, next.test);
   for (const key of Object.keys(next)) if (!allowed.includes(key)) delete next[key];
   return next;
+}
+
+/** A rule's conditions on the tool's input as the form edits them, in order. */
+export function ruleInputsOf(rule: Record<string, unknown>): Record<string, unknown>[] {
+  return Array.isArray(rule.input) ? rule.input.map((condition) => record(condition)) : [];
+}
+
+/** A rule with one part of condition `index` changed; an empty one is absent, so the save says it is required. */
+export function ruleWithInput(rule: Record<string, unknown>, index: number, name: "field" | "pattern", value: string): Record<string, unknown> {
+  return ruleWith(rule, "input", ruleInputsOf(rule).map((condition, at) => (at === index ? withField(condition, name, value) : condition)));
+}
+
+/** Whether a rule's form draws its input conditions: a call rule whose tool is named and is not the shell. */
+export function ruleTakesInput(rule: Record<string, unknown>): boolean {
+  return checkRuleFields(rule.kind, rule.test).includes("input") && rule.tool !== CHECK_SHELL_TOOL;
 }
 
 /** The problems the parser filed under rule `index` of a check, by the rule's field (`null` for the rule itself). */
@@ -294,12 +309,13 @@ export function ruleIssues(issues: readonly Pick<WorkflowIssue, "code" | "path">
 
 /**
  * The problems of rule `index` that sit on a field its form draws no box for: a field an import
- * brought that the rule's kind does not read, or a command on a tool other than the shell. The
- * form says them under the rule, or the save is refused with nothing on screen to say why.
+ * brought that the rule's kind does not read, a command on a tool other than the shell, or input
+ * conditions on the shell. The form says them under the rule, or the save is refused with nothing on screen to say why.
  */
 export function strayRuleIssues(issues: readonly Pick<WorkflowIssue, "code" | "path">[], index: number, rule: Record<string, unknown>): Array<{ field: string | null; code: string }> {
-  const boxes = checkRuleFields(rule.kind, rule.test).filter((field) => field !== "command" || rule.tool === CHECK_SHELL_TOOL);
-  return ruleIssues(issues, index).filter((issue) => issue.field !== null && !boxes.includes(issue.field));
+  const boxes = checkRuleFields(rule.kind, rule.test).filter((field) => (field === "command" ? rule.tool === CHECK_SHELL_TOOL : field !== "input" || ruleTakesInput(rule)));
+  // A condition's problem (`input[0].pattern`) is drawn with the conditions.
+  return ruleIssues(issues, index).filter((issue) => issue.field !== null && !boxes.includes(issue.field.replace(/\[.*$/, "")));
 }
 
 /** Whether an issue is about a check's rule list as a whole, not one of its rules. */

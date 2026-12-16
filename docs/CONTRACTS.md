@@ -855,6 +855,12 @@ agent  -> server  { type: 'sessionCheckResult', result: { commandId, code, messa
 - `rules[]` holds 1 to 16 rules (`sessionCheckRuleSchema`): `kind` `ran`, `didNot` or `git`,
   with the fields that kind reads. `command` and `pattern` are RE2 patterns of at most 200
   characters; `base` and `branch` match `CHECK_REF_PATTERN`, `remote` `CHECK_REMOTE_PATTERN`.
+- A `ran` or `didNot` rule of a tool other than `Bash` may carry `input`: 1 to 4 conditions
+  `{ field, pattern }` (`CHECK_INPUT_FIELD_PATTERN`, RE2) that a call's recorded input all meets.
+  A call that may match but whose value the record does not hold whole answers
+  `input-not-recorded`, which is in `SESSION_CHECK_NO_RECORD`. ⚠ An agent older than 0.1.51
+  **ignores the field** and counts any call of the tool, so a server never sends it such a rule and
+  fails the step with `AGENT_TOO_OLD`.
 - A `git` rule with `test: 'clean'` may carry `scope`: `folder` (the default, as before) or `run`.
   `startNote` is the `commandId` of the dispatch that took the run's note of the folder
   (`noteFolder`, C6-6); a `run` rule compares with it and answers `run-clean`, `run-uncommitted`,

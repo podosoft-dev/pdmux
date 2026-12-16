@@ -40,6 +40,8 @@ export const CHECK_LIMITS = {
 	rules: 16,
 	/** Characters in a regular expression. */
 	pattern: 200,
+	/** Conditions on a call's input in one rule (`input`). */
+	inputs: 4,
 	/** The most a `ran` rule may ask for (`atLeast`): the record keeps 500 calls. */
 	atLeast: 500,
 	/** The most commits `ahead` counts to. */
@@ -60,6 +62,14 @@ export const CHECK_REF_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/;
 export const CHECK_REMOTE_PATTERN = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
 /** A tool's name as the CLI reports it (`Bash`, `Edit`, `mcp__server__tool`). */
 export const CHECK_TOOL_PATTERN = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
+/** A top-level field of a tool's input (`skill`, `file_path`). */
+export const CHECK_INPUT_FIELD_PATTERN = /^[A-Za-z_][A-Za-z0-9_-]{0,63}$/;
+
+/** One condition on a call's input: the field's value, as text, matches the pattern. */
+export interface CheckInputCondition {
+	field: string;
+	pattern: string;
+}
 
 /** One rule, flat, as the node stores it and the protocol carries it. */
 export interface SessionCheckRule {
@@ -67,6 +77,8 @@ export interface SessionCheckRule {
 	kind: CheckRuleKind;
 	tool?: string;
 	command?: string;
+	/** For a tool other than the shell: every condition holds for a call to count. */
+	input?: CheckInputCondition[];
 	atLeast?: number;
 	afterLastChange?: boolean;
 	test?: CheckGitTest;
@@ -82,8 +94,8 @@ export interface SessionCheckRule {
 
 /** The fields each kind (and each git test) reads; any other field on the rule is refused. */
 export function checkRuleFields(kind: unknown, test?: unknown): readonly string[] {
-	if (kind === 'ran') return ['id', 'kind', 'tool', 'command', 'atLeast', 'afterLastChange'];
-	if (kind === 'didNot') return ['id', 'kind', 'tool', 'command'];
+	if (kind === 'ran') return ['id', 'kind', 'tool', 'command', 'input', 'atLeast', 'afterLastChange'];
+	if (kind === 'didNot') return ['id', 'kind', 'tool', 'command', 'input'];
 	if (kind !== 'git') return ['id', 'kind'];
 	switch (test) {
 		case 'branch':
@@ -294,6 +306,7 @@ export function checkRuleProblems(rule: Record<string, unknown>): CheckRuleProbl
 			} else {
 				pattern('command', false);
 			}
+			if (rule.input !== undefined) inputProblems(rule, add);
 			if (rule.kind === 'ran') {
 				if (rule.atLeast !== undefined && !whole(rule.atLeast, 1, CHECK_LIMITS.atLeast)) add('atLeast', 'FIELD_INVALID', `atLeast is a whole number from 1 to ${CHECK_LIMITS.atLeast}`);
 				if (rule.afterLastChange !== undefined && typeof rule.afterLastChange !== 'boolean') add('afterLastChange', 'FIELD_INVALID', 'afterLastChange is true or false');
@@ -339,6 +352,45 @@ export function checkRuleProblems(rule: Record<string, unknown>): CheckRuleProbl
 	return problems;
 }
 
+/**
+ * What is wrong with a rule's `input`: 1 to `CHECK_LIMITS.inputs` conditions `{ field, pattern }`,
+ * each field once, on a tool other than the shell (whose command line `command` matches).
+ */
+function inputProblems(rule: Record<string, unknown>, add: (field: string, code: string, message: string) => void): void {
+	if (rule.tool === CHECK_SHELL_TOOL) {
+		add('input', 'FIELD_INVALID', `${CHECK_SHELL_TOOL} calls have no input to match: use command, a regular expression for the command line`);
+		return;
+	}
+	const conditions = rule.input;
+	if (!Array.isArray(conditions) || conditions.length === 0 || conditions.length > CHECK_LIMITS.inputs) {
+		add('input', 'FIELD_INVALID', `input lists 1 to ${CHECK_LIMITS.inputs} conditions { field, pattern }`);
+		return;
+	}
+	const seen = new Set<string>();
+	conditions.forEach((entry: unknown, index) => {
+		const at = `input[${index}]`;
+		if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+			add(at, 'FIELD_INVALID', 'A condition is { field, pattern }');
+			return;
+		}
+		const condition = entry as Record<string, unknown>;
+		for (const key of Object.keys(condition)) {
+			if (key !== 'field' && key !== 'pattern') add(`${at}.${key}`, 'UNKNOWN_FIELD', `Unknown field ${key}`);
+		}
+		const { field, pattern } = condition;
+		if (field === undefined) add(`${at}.field`, 'FIELD_REQUIRED', "field is required: a field of the tool's input, such as skill");
+		else if (typeof field !== 'string' || !CHECK_INPUT_FIELD_PATTERN.test(field)) add(`${at}.field`, 'FIELD_INVALID', "field is the name of a field at the top of the tool's input, such as skill");
+		else if (seen.has(field)) add(`${at}.field`, 'FIELD_INVALID', `Field ${field} appears twice: one condition per field`);
+		else seen.add(field);
+		if (pattern === undefined) add(`${at}.pattern`, 'FIELD_REQUIRED', 'pattern is required: a regular expression the value matches');
+		else if (typeof pattern !== 'string') add(`${at}.pattern`, 'FIELD_INVALID', 'pattern is a regular expression');
+		else {
+			const problem = patternProblem(pattern);
+			if (problem) add(`${at}.pattern`, 'CHECK_PATTERN_INVALID', `pattern ${PATTERN_WORDS[problem]}`);
+		}
+	});
+}
+
 /** What git refuses in a ref name and the pattern lets through, as the agent checks too. */
 function refShaped(ref: string): boolean {
 	return !ref.includes('..') && !ref.endsWith('/') && !ref.endsWith('.lock') && !ref.includes('//');
@@ -347,6 +399,14 @@ function refShaped(ref: string): boolean {
 /** Whether a rule looks only at what the run changed, and so needs the run's note of the folder. */
 export function ruleLooksAtRun(rule: { kind?: unknown; test?: unknown; scope?: unknown }): boolean {
 	return rule.kind === 'git' && rule.test === 'clean' && rule.scope === 'run';
+}
+
+/**
+ * Whether a rule has conditions on a call's input. ⚠ An agent that predates them ignores the
+ * field and passes the rule on any call of the tool: the server asks it nothing.
+ */
+export function ruleReadsInput(rule: { input?: unknown }): boolean {
+	return Array.isArray(rule.input) && rule.input.length > 0;
 }
 
 /** Whether a rule reads the record of tool calls, and so needs the prompt it counts from. */
@@ -362,11 +422,11 @@ export type SessionCheckBranch = (typeof SESSION_CHECK_BRANCHES)[number];
 
 /**
  * The reasons that say the host could not answer (no hook installed, a CLI that has none,
- * the prompt not in the record, the record unreadable, no note of the folder from the run's
+ * the prompt not in the record, the record unreadable, a call whose input it did not keep, no note of the folder from the run's
  * start, a note that did not cover every changed file), rather than that the session did
  * something wrong. Mirrors the protocol's `SESSION_CHECK_NO_RECORD`.
  */
-export const CHECK_NO_RECORD_REASONS: readonly string[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'run-start-unknown', 'run-start-partial'];
+export const CHECK_NO_RECORD_REASONS: readonly string[] = ['no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'input-not-recorded', 'run-start-unknown', 'run-start-partial'];
 
 export interface CheckVerdict {
 	id: string;
@@ -444,7 +504,7 @@ const KNOWN_REASONS = new Set([
 	'not-called', 'called',
 	'branch-matches', 'branch-differs', 'detached', 'clean', 'dirty', 'ahead-in-range', 'ahead-out-of-range', 'base-unknown',
 	'remote-branch-present', 'remote-branch-absent', 'remote-unreachable', 'not-a-repository', 'no-folder', 'git-failed',
-	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable',
+	'no-hook', 'unsupported-cli', 'prompt-not-recorded', 'record-unreadable', 'input-not-recorded',
 	'rule-invalid', 'pattern-invalid', 'time-limit',
 	'run-clean', 'run-uncommitted', 'run-unpushed', 'run-no-upstream', 'run-start-unknown', 'run-start-partial',
 ]);

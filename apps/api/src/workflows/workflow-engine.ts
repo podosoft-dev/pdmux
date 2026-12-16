@@ -158,7 +158,7 @@ import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from ".
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
-import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
+import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextAttemptOutput } from "./judge-attempts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
@@ -3492,7 +3492,8 @@ export class WorkflowEngine {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
-    if (!agentAtLeast(view.agentVersion, "sessionCheck")) return fail(AGENT_TOO_OLD, agentTooOldMessage("sessionCheck"));
+    const floor = checkFloor(checkRules(node.config));
+    if (!agentAtLeast(view.agentVersion, floor)) return fail(AGENT_TOO_OLD, agentTooOldMessage(floor));
     let since: string | undefined;
     if (typeof node.config.since === "string") {
       since = (await this.sentBy(run, node.config.since)) ?? undefined;

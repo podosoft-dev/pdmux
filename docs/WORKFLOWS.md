@@ -1331,6 +1331,14 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     that succeeded or whose outcome is unknown. A shell command that changes a file is not seen
     as a change.
   - `didNot`: no call of `tool` (and `command` for `Bash`) since the prompt, however it ended.
+  - Both may carry `input` for a tool other than `Bash`: 1 to 4 conditions `{ "field", "pattern" }`,
+    and only a call that meets **all** of them counts. `field` is a field at the top of the tool's
+    input as the CLI names it (`skill` and `args` of `Skill`, `url` of `WebFetch`, the parameters of
+    an MCP tool), each once; `pattern` is a regular expression its value matches. A number or true
+    or false is compared as it is written (`5`, `true`), and a field the call did not have does not
+    match. When the host did not keep the whole value (below), the call is neither a match nor a
+    difference: the rule answers `input-not-recorded` and the check takes `no-record`. `Bash` has
+    `command` instead, and `input` on it is refused at save. Needs agent 0.1.51 on the host.
   - `git` with `test`: `branch` (the checked-out branch matches `pattern`), `clean` (no
     uncommitted changes, untracked files included), `ahead` (the commits on `HEAD` that `base` does
     not have are at least `min` and at most `max`; one of the two is required), or `remoteBranch`
@@ -1432,8 +1440,8 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
   linear in the text, so a pattern cannot burn time on the host.
 - **Branches.** `pass` when every rule passed; `no-record` when a rule could not be answered
   because there is no record (the hooks are not installed, a CLI pdmux does not record, the
-  prompt is not in the record, the record cannot be read, a run rule's note is missing or
-  partial); otherwise `fail`. A branch with no
+  prompt is not in the record, the record cannot be read, it does not hold the input a condition
+  reads, a run rule's note is missing or partial); otherwise `fail`. A branch with no
   edge fails the step (`CHECK_FAILED`, `CHECK_NO_RECORD`), so a check that did not pass is never
   carried on as if it had; a default branch for `session.check` applies by name as any other.
 - **Output.** Per rule: `id`, `passed`, `reason` (one of a fixed list: `ran`, `not-run`, `failed`,
@@ -1441,12 +1449,13 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
   `clean`, `dirty`, `ahead-in-range`, `ahead-out-of-range`, `base-unknown`,
   `remote-branch-present`, `remote-branch-absent`, `remote-unreachable`, `not-a-repository`,
   `no-folder`, `git-failed`, `no-hook`, `unsupported-cli`, `prompt-not-recorded`,
-  `record-unreadable`, `rule-invalid`, `pattern-invalid`, `time-limit`, `run-clean`,
+  `record-unreadable`, `input-not-recorded`, `rule-invalid`, `pattern-invalid`, `time-limit`, `run-clean`,
   `run-uncommitted`, `run-unpushed`, `run-no-upstream`, `run-start-unknown`, `run-start-partial`)
-  and a `count` where one applies. **Nothing else leaves the host**: no command line, path or output. The run page says
+  and a `count` where one applies. **Nothing else leaves the host**: no command line, input, path or output. The run page says
   one sentence per rule.
 - **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.49; run rules need a newer
-  build of it, see the older agent above), `CHECK_PROMPT_NOT_SENT`
+  build of it, see the older agent above; a rule with `input` needs 0.1.51, and an older agent is
+  not asked, because it would ignore the conditions and count any call of the tool), `CHECK_PROMPT_NOT_SENT`
   (the `since` step has not sent a prompt in this run), `SESSION_NOT_FOUND`, `CHECK_UNANSWERED`
   (no answer in time; the node's `retry` decides). A host that is offline or busy is asked again.
 - **Who may, and notices.** The same tier as the session steps (`operate`). It only reads, so it
@@ -1482,6 +1491,28 @@ To ask instead that the run's own work is committed and pushed, whatever else is
 replace the last rule with `{ "id": "mine", "kind": "git", "test": "clean", "scope": "run" }`. The
 session's `agent.prompt` (here `ask`, or an `agent.start` before it) takes the note; a session
 picked with a CLI already running in it, which the run only prompts, works the same way.
+
+To ask that the code was reviewed after the last edit, at medium or above, name the skill and what
+it was given:
+
+```json
+{
+  "id": "review",
+  "kind": "ran",
+  "tool": "Skill",
+  "input": [
+    { "field": "skill", "pattern": "^code-review$" },
+    { "field": "args", "pattern": "^(medium|high|xhigh|max)\\b" }
+  ],
+  "afterLastChange": true
+}
+```
+
+Ask for it in words ("run the code-review skill at medium"), so that the CLI calls the tool: a
+prompt that is itself `/code-review medium` is not a tool call and is not in the record. A review
+called without a level has no `args` and does not match. A `Skill` call that succeeded says the
+skill was loaded, not that the review found nothing; and fixing what it found is a change after
+it, so the rule then fails with `not-after-change` until the review runs again.
 
 ### 3.10 The issue queue: a run's subject, and what `issue.find` passes over
 

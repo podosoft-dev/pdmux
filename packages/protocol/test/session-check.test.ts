@@ -115,4 +115,18 @@ describe('session check frames', () => {
 		// The agent reads the limits from the generated constants, not from a copy.
 		expect((constants as Record<string, unknown>).SESSION_CHECK_LIMITS).toEqual(SESSION_CHECK_LIMITS);
 	});
+
+	it('[TC-PDPROTO-062] carries one to four conditions on a tool\'s input, and a frame without them is as before', () => {
+		const rule = { id: 'review', kind: 'ran', tool: 'Skill', input: [{ field: 'skill', pattern: '^code-review$' }] };
+		const frame = { commandId, backend: 'tmux', tmuxId: '$1', since, rules: [rule] };
+		expect(sessionCheckSchema.parse(frame).rules).toEqual([rule]);
+		const plain = { id: 'any', kind: 'ran', tool: 'Skill' };
+		expect(sessionCheckSchema.parse({ ...frame, rules: [plain] }).rules).toEqual([plain]);
+		const withInput = (input: unknown): boolean => sessionCheckSchema.safeParse({ ...frame, rules: [{ ...rule, input }] }).success;
+		expect(withInput([])).toBe(false);
+		expect(withInput(Array.from({ length: SESSION_CHECK_LIMITS.inputs + 1 }, (_, index) => ({ field: `f${index}`, pattern: 'x' })))).toBe(false);
+		expect(withInput([{ field: 'options.deep', pattern: 'x' }])).toBe(false);
+		expect(withInput([{ field: 'skill', pattern: 'x'.repeat(SESSION_CHECK_LIMITS.pattern + 1) }])).toBe(false);
+		expect(SESSION_CHECK_NO_RECORD).toContain('input-not-recorded');
+	});
 });
