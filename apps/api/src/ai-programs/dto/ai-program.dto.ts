@@ -28,4 +28,5 @@ export class AiProgramDto {
   @IsOptional() @IsString() @MaxLength(1024) waitingPattern?: string;
   @IsOptional() @IsString() @MaxLength(1024) promptPattern?: string;
   @IsOptional() @IsBoolean() paste?: boolean;
+  @Transform(trim) @IsOptional() @IsString() @MaxLength(256) exitText?: string;
 }

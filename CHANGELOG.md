@@ -193,6 +193,12 @@
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.
 - Added: `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list`: every run that has
   not ended, and every run whose clean-up still runs, in one question, with `total`, how many there are.
+- A workflow can end the coding CLI in a session: the new step `agent.stop` types the program's own
+  exit command and succeeds only when the host reports the session back at its shell. A session
+  already at its shell succeeds with nothing typed. It never answers a question, before or after the
+  exit command, and leaves a person's text in the input box alone; a CLI at work is waited for, or
+  its turn is stopped first with `interrupt`. An AI program's definition takes an exit command
+  (`exitText`, in AI program settings); Claude Code and Codex have one built in.
 
 ## 0.23.0
 

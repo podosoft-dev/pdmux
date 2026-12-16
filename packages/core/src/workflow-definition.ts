@@ -530,6 +530,13 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		},
 		branches: taskBranches,
 	},
+	// Ends the AI CLI with its own exit command (`exitTextOf`) and succeeds once the session is back at
+	// its shell. `interrupt` presses the CLI's stop key first when it is working, never when it is asking.
+	'agent.stop': {
+		trigger: false,
+		session: true,
+		fields: { session: { kind: 'sessionRef' }, interrupt: { kind: 'boolean' } },
+	},
 	'session.screen': { trigger: false, session: true, fields: { session: { kind: 'sessionRef' } } },
 	// Asks the session's host what the session did since a prompt (`since`, an agent.start,
 	// agent.prompt or agent.answer before it on the same session) and what its git folder looks

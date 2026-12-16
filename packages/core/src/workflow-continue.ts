@@ -74,7 +74,7 @@ export type ContinuePlan =
  * Node types that type into a session or start a program in one. Continuing from one of
  * these types again into a session the old run already used, so a person says so first.
  */
-export const CONTINUE_CONFIRM_TYPES: readonly string[] = ['agent.start', 'agent.prompt', 'agent.answer', 'agent.task'];
+export const CONTINUE_CONFIRM_TYPES: readonly string[] = ['agent.start', 'agent.prompt', 'agent.answer', 'agent.task', 'agent.stop'];
 
 /** Whether continuing from a node of `type` needs a person's explicit confirmation. */
 export function continueNeedsConfirm(type: string): boolean {

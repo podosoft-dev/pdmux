@@ -98,6 +98,16 @@ describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () =>
     expect(agentProfilesOf([])).toEqual([]);
   });
 
+  it("[TC-PDFLOW-984] stores a program's exit command, drops a blank one, refuses a bad one and sends it to no agent", async () => {
+    const { programs } = service();
+    const created = await programs.create(ORG, input({ exitText: ":quit now" }));
+    expect((await programs.specs(ORG))[0]?.exitText).toBe(":quit now");
+    expect(JSON.stringify(await programs.profiles(ORG))).not.toContain(":quit now");
+    await expect(programs.update(ORG, created.id, input({ exitText: "a\nb" }))).rejects.toMatchObject({ code: "AI_PROGRAM_INVALID" });
+    const cleared = await programs.update(ORG, created.id, input({ exitText: " " }));
+    expect(cleared.spec).not.toHaveProperty("exitText");
+  });
+
   it("[TC-PDFLOW-027] creates the table under the index the entity declares", async () => {
     const queries: string[] = [];
     const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;

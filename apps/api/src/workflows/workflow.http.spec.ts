@@ -427,7 +427,7 @@ describe("[TC-PDFLOW-195] an agent.task is saved, exported and imported with its
 });
 
 describe("[TC-PDFLOW-300] the server places a workflow built from the newer kinds, and no two cards touch", () => {
-  it("places a task, a session check, the claim steps, a repeat group, a timed approval, a hand-over and a clean-up", async () => {
+  it("places a task, a session check, the claim steps, a repeat group, a timed approval, a stop, a hand-over and a clean-up", async () => {
     const f = await fixture();
     const definition = {
       schema: WORKFLOW_SCHEMA,
@@ -443,6 +443,7 @@ describe("[TC-PDFLOW-300] the server places a workflow built from the newer kind
         { id: "check", type: "session.check", group: "work", config: { rules: [{ id: "clean", kind: "git", test: "clean" }] } },
         { id: "look", type: "claim.check", config: { repo: "acme/app", paths: ["src/**"] } },
         { id: "ship", type: "approval", config: { title: "Push?", options: [{ id: "push", label: "Push" }, { id: "hold", label: "Hold" }], timeLimitMinutes: 60 } },
+        { id: "end", type: "agent.stop", config: {} },
         { id: "drop", type: "claim.release", config: {} },
         { id: "person", type: "handoff", config: { message: "Over to you" } },
         { id: "clean", type: "cleanup.start", config: {} },
@@ -460,7 +461,9 @@ describe("[TC-PDFLOW-300] the server places a workflow built from the newer kind
         { id: "e8", from: "work", to: "person", when: "exhausted" },
         { id: "e9", from: "look", to: "ship", when: "clear" },
         { id: "e10", from: "look", to: "person", when: "overlap" },
-        { id: "e11", from: "ship", to: "drop", when: "push" },
+        { id: "e11", from: "ship", to: "end", when: "push" },
+        { id: "e13", from: "end", to: "drop", when: "success" },
+        { id: "e14", from: "end", to: "person", when: "failure" },
         { id: "e12", from: "ship", to: "person", when: "hold" },
         { id: "c1", from: "clean", to: "after", when: "success" },
         { id: "c2", from: "after", to: "said", when: "success" },

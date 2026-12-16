@@ -23,6 +23,7 @@
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
   import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
+  import { stopLines } from "../stop-view";
   import { outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { hookNoteView } from "../hook-note";
@@ -57,6 +58,7 @@
   const granted = $derived(grantedOf(step?.output ?? null));
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
   const claimed = $derived(step ? claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage) : []);
+  const stopped = $derived(step ? stopLines(step, copy.stopRun) : []);
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   /** A start that left the folder-trust question to a person says why, and what a person can do, in the reader's words. */
   const refused = $derived(startWaitingText(step?.output ?? null, copy.runView, true, step?.code ?? null));
@@ -145,6 +147,7 @@
         <!-- `wrap-anywhere`, not `break-words`: an issue key or a trusted folder is one long word, and only this lets the grid narrow below it. -->
         {#each accepted as sentence, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-accepted">{@render withFolder(sentence)}</p>{/each}
         {#each claimed as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-claim">{line}</p>{/each}
+        {#each stopped as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-stopped">{line}</p>{/each}
       </div>
       {#if step.message || step.code}
         <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->

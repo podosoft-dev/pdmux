@@ -503,7 +503,8 @@ as a new run, at the tier that starts runs and held to the same rule on a turned
 ([WORKFLOWS.md](WORKFLOWS.md) §5.2). The old run is not changed. Steps that finished and do not come
 after `nodeId` are carried over with their outputs and not run again, and the sessions they picked
 are taken again at once; `nodeId` and every step after it run again. A `nodeId` that types into a
-session or starts a program there (`agent.start`, `agent.prompt`, `agent.answer`) needs `confirm`:
+session or starts a program there (`agent.start`, `agent.prompt`, `agent.answer`, `agent.task`,
+`agent.stop`) needs `confirm`:
 without it the tool answers with a dry run naming the session, what is carried over and what runs
 again, and `retryWith`. Any other step continues at once. Its refusals are the REST route's.
 

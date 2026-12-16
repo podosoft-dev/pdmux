@@ -7,7 +7,7 @@
    * The form checks what the server checks (`aiProgramProblems`) and shows each problem
    * under its field; a definition with a problem is not sent.
    */
-  import { aiProgramProblems, argsOfTemplate, type AiProgramSpec } from "@pdmux/core";
+  import { aiProgramProblems, argsOfTemplate, exitTextOf, type AiProgramSpec } from "@pdmux/core";
   import BotIcon from "@lucide/svelte/icons/bot";
   import { untrack } from "svelte";
   import { toast } from "svelte-sonner";
@@ -48,7 +48,7 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.aiPrograms);
-  type Draft = Record<"id" | "label" | "command" | "modelArgs" | "effortArgs" | "efforts" | "models" | "acceptEditsArgs" | "planArgs" | "bypassArgs" | "planBypassArgs" | "autoArgs" | "processNames" | "listModels" | "readyPattern" | "busyPattern" | "waitingPattern" | "promptPattern", string> & { paste: boolean };
+  type Draft = Record<"id" | "label" | "command" | "modelArgs" | "effortArgs" | "efforts" | "models" | "acceptEditsArgs" | "planArgs" | "bypassArgs" | "planBypassArgs" | "autoArgs" | "processNames" | "listModels" | "readyPattern" | "busyPattern" | "waitingPattern" | "promptPattern" | "exitText", string> & { paste: boolean };
   let draft = $state<Draft>(fromSpec(untrack(() => initial)));
   let saving = $state(false);
   let failure = $state<string | null>(null);
@@ -85,6 +85,7 @@
       busyPattern: spec.busyPattern ?? "",
       waitingPattern: spec.waitingPattern ?? "",
       promptPattern: spec.promptPattern ?? "",
+      exitText: spec.exitText ?? "",
       paste: spec.paste,
     };
   }
@@ -114,9 +115,12 @@
     for (const field of ["readyPattern", "busyPattern", "waitingPattern", "promptPattern"] as const) {
       if (draft[field].trim() !== "") out[field] = draft[field];
     }
+    if (draft.exitText.trim() !== "") out.exitText = draft.exitText.trim();
     return out;
   });
   const problems = $derived(aiProgramProblems(spec));
+  /** What a built-in of this id is ended with when the field is left empty. */
+  const builtinExit = $derived(exitTextOf([], spec.id));
   const title = $derived.by(() => {
     if (rowId) return fmt(copy.dialog.titleEdit, { program: initial.label || initial.id });
     return builtin ? fmt(copy.customize, { program: initial.label || initial.id }) : copy.dialog.titleNew;
@@ -164,14 +168,15 @@
   const PATTERNS = ["readyPattern", "busyPattern", "waitingPattern", "promptPattern"] as const;
 </script>
 
-{#snippet field(key: keyof Draft & string, hint: string | null, mono: boolean, disabled = false)}
+{#snippet field(key: keyof Draft & string, hint: string | null, mono: boolean, disabled = false, note: string | null = null)}
   {@const problem = problemOf(key)}
+  {@const said = note ?? (hint ? (copy.dialog as Record<string, string>)[hint] : null)}
   <div class="grid content-start gap-1.5" data-testid={`ai-program-field-${key}`}>
     <Label for={`ai-program-${key}`}>{(copy.dialog as Record<string, string>)[key] ?? key}</Label>
     <Input id={`ai-program-${key}`} class={mono ? "font-mono text-sm" : ""} value={String(draft[key])} {disabled} aria-invalid={problem !== null}
       oninput={(event) => { (draft as Record<string, unknown>)[key] = event.currentTarget.value; }} />
     {#if problem}<p class="text-status-danger text-xs" data-testid="ai-program-problem">{problem}</p>{/if}
-    {#if hint}<p class="text-muted-foreground text-xs">{(copy.dialog as Record<string, string>)[hint]}</p>{/if}
+    {#if said}<p class="text-muted-foreground text-xs">{said}</p>{/if}
   </div>
 {/snippet}
 
@@ -223,6 +228,7 @@
         {@render field("label", null, false)}
       </div>
       {#each TEXT_FIELDS as entry (entry.key)}{@render field(entry.key, entry.hint, entry.mono)}{/each}
+      {@render field("exitText", null, true, false, builtinExit === null ? copy.dialog.exitTextHint : fmt(copy.dialog.exitTextBuiltin, { command: builtinExit }))}
       <fieldset class="grid gap-3 border-t pt-4">
         <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.dialog.detection}</legend>
         <p class="text-muted-foreground text-xs">{copy.dialog.detectionHint}{builtin ? ` ${copy.dialog.detectionBuiltin}` : ""}</p>

@@ -17,6 +17,7 @@ import HourglassIcon from "@lucide/svelte/icons/hourglass";
 import LogOutIcon from "@lucide/svelte/icons/log-out";
 import MessageSquareIcon from "@lucide/svelte/icons/message-square";
 import MonitorIcon from "@lucide/svelte/icons/monitor";
+import PowerIcon from "@lucide/svelte/icons/power";
 import PlayIcon from "@lucide/svelte/icons/play";
 import RepeatIcon from "@lucide/svelte/icons/repeat";
 import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
@@ -44,6 +45,7 @@ export const NODE_ICONS: Readonly<Record<string, NodeIcon>> = {
   "agent.wait": HourglassIcon,
   "agent.task": ListChecksIcon,
   "agent.judge": ScaleIcon,
+  "agent.stop": PowerIcon,
   "session.screen": MonitorIcon,
   "session.check": ListChecksIcon,
   "lease.release": LogOutIcon,

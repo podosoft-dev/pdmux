@@ -92,6 +92,9 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   accept, §5, with `folderTrust.declares`, which only names what a question declares) are kept the same way. A definition with its own screen patterns has neither, so
   both are left for a person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
+- **How a program is ended** is the definition's `exitText`: one line of 1 to 64 characters with no control character
+  (`AI_PROGRAM_EXIT_INVALID`), typed by a workflow's `agent.stop` ([WORKFLOWS.md](WORKFLOWS.md) §3.17). A definition that
+  replaces a built-in without one keeps the built-in's. It stays on the server: no agent is sent it.
 - **An empty model, effort or permission sends no flag.** The CLI then runs on its own default
   (its config, its account). A value the program has no flag for is refused when a workflow is
   saved (`PROGRAM_MODEL_UNSUPPORTED`, `PROGRAM_EFFORT_UNSUPPORTED`,

@@ -637,6 +637,8 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
       return text(config.text).replace(/\s+/g, " ");
     case "agent.answer":
       return [choicesText(config.choice) ? `#${choicesText(config.choice)}` : answerKeys(config).join(" "), text(config.text).replace(/\s+/g, " ")].filter(Boolean).join(" · ");
+    case "agent.stop":
+      return config.interrupt === true ? copy.stopRun.summaryInterrupt : copy.stopRun.summaryWait;
     case "host.exec":
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
     case "agent.judge":

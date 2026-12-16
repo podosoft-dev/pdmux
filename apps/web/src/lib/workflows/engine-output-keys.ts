@@ -14,7 +14,7 @@
 export type OutputKeyDecision = "engine" | "shown" | { engineOn: readonly string[] };
 
 /** The agent steps that work in a session the pick chose: there `sessionKey` only repeats the pick's. */
-const SESSION_STEPS = ["agent.start", "agent.prompt", "agent.answer", "agent.task", "agent.wait", "agent.interrupt", "session.screen", "session.keys"];
+const SESSION_STEPS = ["agent.start", "agent.prompt", "agent.answer", "agent.task", "agent.wait", "agent.stop", "agent.interrupt", "session.screen", "session.keys"];
 
 export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   // The engine's own.
@@ -23,6 +23,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   askUnseen: "engine",
   sawWork: "engine",
   phase: "engine",
+  after: "engine",
   doneAt: "engine",
   // What follows the first word of `value`, for a later step's template; a person reads `value`.
   detail: "engine",
@@ -40,11 +41,11 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   transcriptPath: "shown", permissionModeShown: "shown", autoModeOff: "shown", autoModeByDefault: "shown", account: "shown", granted: "shown",
   localized: "shown", grantsTo: "shown", timeLimit: "shown",
   // Results: listed as output, unless the page says them another way (`hiddenOutputKeys`, `saidKeys`, `shownOutputKey`).
-  actions: "shown", added: "shown", adopted: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
+  actions: "shown", added: "shown", adopted: "shown", alreadyStopped: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
   bytes: "shown", changed: "shown", choice: "shown", claimId: "shown", claims: "shown", code: "shown", command: "shown", comment: "shown",
   continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",
   decisions: "shown", durationMs: "shown", effort: "shown", ended: "shown", exitCode: "shown", failure: "shown", headers: "shown", held: "shown", heldCount: "shown",
-  hostId: "shown", hostLabel: "shown", humanAnswerAt: "shown", humanInputAt: "shown", humanInputBy: "shown", issue: "shown", json: "shown",
+  hostId: "shown", hostLabel: "shown", humanAnswerAt: "shown", humanInputAt: "shown", humanInputBy: "shown", interrupted: "shown", issue: "shown", json: "shown",
   kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
   options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown", previousAttempts: "shown",
   program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", sent: "shown", sessionName: "shown",

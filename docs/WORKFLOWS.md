@@ -209,6 +209,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
 | `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `conversationId` and `transcriptPath`, the conversation current when it settled (below); `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null; `humanInputBy`, what that was (`source`: `keys` or `prompt`, and for a prompt `tag` and `origin`; never its text), or null when nobody typed or the host's agent is older than 0.1.49. The run's step says it in a sentence |
 | `agent.task` | sends one prompt, waits for the turn as `agent.wait` does and, with `result`, reads the file the CLI wrote and follows the outcome it names; see 3.6 | `outcome`, `value`, `reason`, `path`, `nudges`, `sentAt`, `sessionKey`, `actions`; `text` with `keepText` |
+| `agent.stop` | ends the CLI in the session with its own exit command and waits until the session is back at its shell; see 3.17 | `program`, `alreadyStopped`, `interrupted`, `waitedMs` |
 | `session.screen` | reads the session's screen | `lines` |
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
@@ -1809,7 +1810,7 @@ A run only checked when **all** of these hold:
 - no person changed it (edit, retry, skip), and none of its own steps **failed**, even one that a branch handled;
 - none of its own steps acted. A step acts when it sends (`notify`, unless its key held it back), changes
   something (`issue.update`, `claim.set`, `claim.release`, an `http.request` that is not a GET, the agent and
-  session steps that pick, start, prompt, answer, wait for or read a session), asks a person (`approval`), or runs a command.
+  session steps that pick, start, prompt, answer, wait for, end or read a session), asks a person (`approval`), or runs a command.
   A `condition`, `delay`, `issue.find`, an `issue.get` that does not save, `claim.check`, an `agent.judge` that runs no `command` of its own, `session.check`, a GET request and `handoff` only look (`repeat` is a frame: its steps count on their own).
 - **A command node acts unless it says `readOnly: true`.** The engine cannot know what a command changed, so
   it never calls a command a check on its own. Mark the ones that only look. **An `agent.judge` that names its own
@@ -1937,6 +1938,51 @@ The `probe` step takes `stale` on exit 2, `missing` when the first line starts w
 empty first line, and `success` or `failure` otherwise (those two have no line here, so a run that gets them ends there).
 `page` is reached by three lines; whichever came first, it reads the same `outcome` and `values` (a `values.title` the taken
 outcome did not set would be an unknown reference, so each outcome that leads to `page` sets it).
+
+### 3.17 Ending the CLI: `agent.stop`
+
+Ends the AI CLI in a held session, so the shell can be used again (another `agent.start`, or a person). A prompt with `/exit`
+in it only says that the text went in. This step succeeds **only when the host reports the session back at its shell**.
+
+```json
+{ "id": "end", "type": "agent.stop", "config": { "session": "pick", "interrupt": false }, "timeoutMs": 60000 }
+```
+
+- **Config.** `session` as the other session steps have it. `interrupt` (default `false`): a CLI at work gets its stop key
+  once, then its exit command. Without it the step waits for the turn to end. `timeoutMs` covers the whole step; left out, 60 seconds.
+- **What it types.** The program's exit command: `exitText` of the organization's definition of that program
+  (Settings → AI programs), else the built-in's: `/exit` for Claude Code, `/quit` for Codex. opencode and Gemini CLI have none
+  built in, so give them one in a definition.
+- **Only into an idle CLI.** The agent looks at the session again right before it writes, and refuses otherwise. Then the step
+  looks again after the host's next report.
+- **A question is never answered**, with or without `interrupt`: neither one that is open when the step begins nor one the CLI
+  asks after its exit command (keep the work tree? stop the running job?). The step fails and a person decides.
+- **Already at the shell** is a success with `alreadyStopped: true` and nothing typed. A report from before the run's last
+  request to the session does not count: it may be from before the CLI started.
+- **Output.** `program` (its id, or null when none was seen), `alreadyStopped`, `interrupted` (the stop key was pressed),
+  `waitedMs` (from the step's start to the shell), `sentAt` (when the exit command went out, or null) and `sessionKey`.
+- **Branches.** `success` and `failure`. None of the failures below is tried again by the node's `retry`, and once the stop key
+  was pressed no failure is.
+
+| Code | What happened |
+|---|---|
+| `STOP_ASKING` | the CLI is asking something; nothing was typed |
+| `STOP_BUSY` | it was still working at the time limit; the exit command was not sent |
+| `STOP_DRAFT` | the input box holds text this step did not write; it was left there |
+| `STOP_NOT_AI` | another program is in front, not an AI CLI |
+| `STOP_NO_COMMAND` | nobody wrote how to end this program; nothing was typed or pressed |
+| `STOP_ASKED` | the CLI asks something after its exit command; nothing was answered |
+| `STOP_UNCONFIRMED` | the session was not seen back at its shell in time |
+
+The codes of a prompt apply as well (`LEASE_INTERVENED`, `AUTOMATION_DISABLED`, `SESSION_GONE`, `HOST_OFFLINE`). A paste or
+Enter nobody can confirm makes the run `needs-attention`, as for a prompt. `interrupt` needs an agent of release 0.1.47 or
+newer once there is a turn to stop (`AGENT_TOO_OLD`); everything else works with every agent that takes prompts.
+
+A server that restarts in between does not send the exit command twice. A cancelled run takes no further step, and what was
+already typed stays typed. The run still holds the session afterwards: `lease.release` gives it back. A clean-up cannot use
+the step, because the run has given its sessions back by then; to end the CLI after a failure too, lead the failure edge of
+the step before to an `agent.stop`. A trace goes on from it by `success` and sends nothing, and a dry run
+does end the CLI (§5.6).
 
 ## 4. Choosing a session
 
@@ -2120,6 +2166,7 @@ success edges; otherwise the run fails. A branch's edges include the defaults th
 | a definite answer: a non-zero exit, a refusal such as `NOT_READY`, a command past its time | only as many times as the node's `retry` says |
 | a template, validation or authority failure | never |
 | keys an `agent.answer` pressed that changed nothing (`KEYS_NO_EFFECT`), or that answered before its text could be typed (`KEYS_TEXT_UNWRITTEN`) | never, whatever the node's `retry` says: a second press could pick something else |
+| an `agent.stop` that did not see the shell (`STOP_*`), or that had pressed the stop key | never: a second exit command or key could reach something else |
 | **an outcome nobody can confirm** | **never — the step and the run become `needs-attention`** |
 
 The last row is the important one. A paste or Enter that was not confirmed, an agent that went
@@ -2244,7 +2291,7 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
     run ended (`LEASE_INTERVENED`). The old run's leases went back when it ended; the new run takes
     them again **when it is made**, and keeps them while it waits for room or a start approval.
   - the step types into a session or starts a program there (`agent.start`, `agent.prompt`,
-    `agent.answer`) and the request does not say `confirm: true` (`CONTINUE_CONFIRM_REQUIRED`, 400,
+    `agent.answer`, `agent.task`, `agent.stop`) and the request does not say `confirm: true` (`CONTINUE_CONFIRM_REQUIRED`, 400,
     with the session's name and host in `details.session`).
 - **The issue.** The new run is about the old run's issue (§3.10), whichever step set it, so a
   step that reads `{{ subject.key }}` or `{{ subject.url }}` resolves as in the old run, and a task's
@@ -2513,7 +2560,7 @@ webhook body that says `dryRun` is a body, not an option).
   the session or trusts a parent folder once on the host ([AUTOMATION.md](AUTOMATION.md) §5). The
   CLI itself runs for real, so in a folder already trusted on that host account its project's start
   hooks run in a dry run as in a run; only the start questions are never answered.
-- **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run, `host.exec`
+- **Everything else runs for real.** Sessions are taken and typed into, coding CLIs run and are ended (`agent.stop`), `host.exec`
   runs, reads are sent (`issue.find`, `issue.get`, `claim.check`, `GET` and `HEAD` requests, a Jira search even though it is a
   `POST`), and approvals ask a person and notify as usual. **A dry run protects the outside
   services pdmux writes to and the files pdmux itself would save to a host; it does not stop what

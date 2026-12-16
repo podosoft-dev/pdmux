@@ -49,6 +49,8 @@ export function specOf(input: AiProgramDto): AiProgramSpec {
     const value = pattern(input[field]);
     if (value !== undefined) spec[field] = value;
   }
+  // Blank is "the built-in's", as it is for a pattern.
+  if (pattern(input.exitText) !== undefined) spec.exitText = input.exitText;
   return spec;
 }
 

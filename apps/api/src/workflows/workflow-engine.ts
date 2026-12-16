@@ -24,6 +24,7 @@ import {
   dispatchTextProblem,
   emptySetting,
   type EmptySetting,
+  exitTextOf,
   fieldOf,
   findBranch,
   localizedOf,
@@ -161,6 +162,7 @@ import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextAttemptOutput } from "./judge-attempts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
+import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
@@ -481,6 +483,8 @@ export interface EngineDependencies {
   transfers?: SaveTransfers;
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
   claims?: RunClaims;
+  /** The command that ends a program of the scope (`agent.stop`), null when none is written; absent, only the built-ins' are known. */
+  exitTextOf?(organizationId: string, programId: string): Promise<string | null>;
   now?: () => number;
 }
 
@@ -2473,6 +2477,8 @@ export class WorkflowEngine {
         return this.answer(run, definition, node, step);
       case TASK_TYPE:
         return this.withQuestions(run, definition, node, step, TASK_TIMEOUT_MS, (gate, current) => this.task(run, definition, node, current, gate));
+      case "agent.stop":
+        return this.stopAgent(run, definition, node, step);
       case "session.screen":
         return this.sendToSession(run, definition, node, step, "screen", {});
       case "session.check":
@@ -3038,7 +3044,7 @@ export class WorkflowEngine {
    * step recorded before steps named their session counts for its host, as it did then.
    */
   private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<TurnSend | null> {
-    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer"]) } });
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.stop"]) } });
     let latest: TurnSend | null = null;
     for (const step of steps) {
       const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
@@ -3597,6 +3603,38 @@ export class WorkflowEngine {
     if (outcome.branch === "pass" || branchLeaves(definition, node, outcome.branch)) return done("succeeded", { branch: outcome.branch, output: outcome.output });
     const failure = checkFailure(outcome.branch, outcome.output);
     return fail(failure.code, failure.message, "never", outcome.output);
+  }
+
+  /** An `agent.stop`: the CLI's exit command, and the report that the session is back at its shell (`agent-stop.ts`). */
+  private async stopAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    const session = await this.held(run, definition, node);
+    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    const port: StopPort<WorkflowStep> = {
+      now: () => this.now(),
+      read: async () => {
+        // Read before the view: a beat stored in between pairs this time with an older view.
+        const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
+        const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+        const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+        return { online: view.online, agentVersion: view.agentVersion, receivedAt, listed: found !== undefined, activity: found?.activity };
+      },
+      lastSendDoneAt: async () => (await this.lastSend(run, definition, session))?.doneAt ?? null,
+      exitText: async (program) => (this.deps.exitTextOf ? this.deps.exitTextOf(run.organizationId, program) : exitTextOf([], program)),
+      save: async (current, output) => {
+        const moved = await this.repos.steps.update({ id: current.id, status: "running" }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));
+        return Boolean(moved.affected);
+      },
+      send: (current, action, request) => this.send(run, current, session, action, request),
+      awaitRequest: (current, action) => this.awaitDispatch(run, current, session, action),
+      seenAtEnd: async (current) => (await this.deps.dispatch.get(run.organizationId, current.dispatchId ?? "")).activity,
+      takeBack: async (current) => {
+        await this.deps.dispatch.withdraw(run.organizationId, current.dispatchId ?? "", "TIMEOUT", "The step's time limit passed before it was sent").catch((error: unknown) => {
+          // Never recorded (the process died before the submit): nothing waits.
+          if (!(error instanceof AppException)) throw error;
+        });
+      },
+    };
+    return stopAgent(port, { node, step, session, deadline: this.deadline(step, node, STOP_TIMEOUT_MS) }) as Promise<StepResult>;
   }
 
   /** An `agent.task` or `agent.wait` with `questions`: the judge answers what the CLI asks (`ask-desk.ts`). */

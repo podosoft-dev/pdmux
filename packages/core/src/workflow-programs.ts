@@ -43,10 +43,16 @@ export interface ProgramCaps {
  * levels each CLI lists (2026-12-09: Claude Code 2.1.340 `--effort`, Codex 0.175.0
  * `model_reasoning_effort`) and the model aliases it documents (`claude --help`:
  * "an alias for the latest model (e.g. 'sonnet' or 'opus')").
+ *
+ * `exitText` is what `agent.stop` types to end the CLI (2026-12-16: the command each lists
+ * itself, Claude Code 2.1.348 `/exit` and Codex 0.178.0 `/quit`).
+ *
+ * ⚠ A PROGRAM NOBODY CHECKED HAS NONE. A guess would go to a model as a prompt; without one the
+ * step types nothing and says where to write the command (`STOP_NO_COMMAND`).
  */
-export const BUILTIN_PROGRAM_HINTS: Readonly<Record<string, { label: string; efforts?: readonly string[]; models?: readonly string[] }>> = {
-	claude: { label: 'Claude Code', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], models: ['sonnet', 'opus', 'haiku'] },
-	codex: { label: 'Codex', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'] },
+export const BUILTIN_PROGRAM_HINTS: Readonly<Record<string, { label: string; efforts?: readonly string[]; models?: readonly string[]; exitText?: string }>> = {
+	claude: { label: 'Claude Code', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], models: ['sonnet', 'opus', 'haiku'], exitText: '/exit' },
+	codex: { label: 'Codex', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], exitText: '/quit' },
 	opencode: { label: 'opencode' },
 	gemini: { label: 'Gemini CLI' },
 };
@@ -112,13 +118,17 @@ export interface AiProgramSpec {
 	promptPattern?: string;
 	/** It takes a multi-line prompt as one bracketed paste. */
 	paste: boolean;
+	/** What `agent.stop` types to end it: one line. Absent: the built-in's, when the id is one (`exitTextOf`). */
+	exitText?: string;
 }
 
-export const AI_PROGRAM_LIMITS = { programs: 16, label: 64, command: 64, args: 4, permissionArgs: 8, arg: 256, efforts: 8, models: 32, model: 128, names: 8, name: 64, pattern: 512 } as const;
+export const AI_PROGRAM_LIMITS = { programs: 16, label: 64, command: 64, args: 4, permissionArgs: 8, arg: 256, efforts: 8, models: 32, model: 128, names: 8, name: 64, pattern: 512, exitText: 64 } as const;
 
 /** One executable word or path: no spaces, quotes or anything a shell reads. */
 export const AI_PROGRAM_COMMAND_PATTERN = /^[A-Za-z0-9._/+-]+$/;
 const ARG_PATTERN = /^\S+$/;
+/** One line a person could type: no control character, so no Enter, Escape or second line hides in it. */
+const EXIT_TEXT_PATTERN = /^[^\p{C}\p{Zl}\p{Zp}]+$/u;
 
 /** Splits a flag template a person typed (`--model {}`) into argv words. */
 export function argsOfTemplate(text: string): string[] {
@@ -166,7 +176,16 @@ export function aiProgramProblems(spec: AiProgramSpec): AiProgramProblem[] {
 		const pattern = spec[field];
 		if (pattern !== undefined && (pattern.length === 0 || pattern.length > AI_PROGRAM_LIMITS.pattern)) add(field, 'AI_PROGRAM_PATTERN_INVALID');
 	}
+	if (spec.exitText !== undefined && (spec.exitText.trim().length === 0 || [...spec.exitText].length > AI_PROGRAM_LIMITS.exitText || !EXIT_TEXT_PATTERN.test(spec.exitText))) add('exitText', 'AI_PROGRAM_EXIT_INVALID');
 	return problems;
+}
+
+/**
+ * What ends the program `id`: its definition's own command, else the built-in's of that id, else
+ * null (nobody wrote one). A definition that replaces a built-in without saying keeps the built-in's.
+ */
+export function exitTextOf(specs: readonly Pick<AiProgramSpec, 'id' | 'exitText'>[], id: string): string | null {
+	return specs.find((spec) => spec.id === id)?.exitText ?? (Object.hasOwn(BUILTIN_PROGRAM_HINTS, id) ? BUILTIN_PROGRAM_HINTS[id]?.exitText : undefined) ?? null;
 }
 
 /** The definition brings screen rules of its own, which replace a built-in's. */

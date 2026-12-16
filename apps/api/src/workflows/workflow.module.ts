@@ -1,5 +1,6 @@
 import { JOBS, RATE_LIMIT_ROUTES, type Unsubscribe } from "@podosoft/podokit-runtime";
 import { SqlWorkflowMembers } from "./approval-named";
+import { exitTextOf } from "@pdmux/core";
 import { Elysia } from "elysia";
 
 import { recordAudit } from "../common/audit-text";
@@ -70,6 +71,7 @@ export const workflowModule: PodokitModule = {
       files: pdmux.agentFiles,
       transfers: pdmux.fileTransfers,
       claims: pdmux.claims,
+      exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
     // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its

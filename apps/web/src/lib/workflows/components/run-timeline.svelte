@@ -17,6 +17,7 @@
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
   import FlagIcon from "@lucide/svelte/icons/flag";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
+  import PowerIcon from "@lucide/svelte/icons/power";
   import TimerOffIcon from "@lucide/svelte/icons/timer-off";
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -28,6 +29,7 @@
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
+  import { stopLines } from "../stop-view";
   import { formatFlowClock } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
@@ -148,6 +150,7 @@
         {@const heldBack = heldView !== null}
         {@const granted = grantedOf(step.output)}
         {@const timed = step.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null}
+        {@const stopped = stopLines(step, copy.stopRun)}
         {@const claimed = claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage, TIMELINE_OVERLAPS)}
         <li class="min-w-0">
           <Button
@@ -226,6 +229,11 @@
               <TimerOffIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{timed.timedOut}</span>
             </p>
           {/if}
+          {#each stopped as line, index (index)}
+            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-stopped" data-node-id={step.nodeId}>
+              <PowerIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>
+            </p>
+          {/each}
           {#each claimed as line, index (index)}
             <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-claim" data-node-id={step.nodeId}>
               <FlagIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>

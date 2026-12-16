@@ -57,6 +57,7 @@ function errorsIn(language: string): Record<string, string> {
 function thrownHere(): Set<string> {
   const codes = new Set<string>();
   for (const name of readdirSync(__dirname)) {
+    // A fixture's refusals stand in for another service's: no route here answers with them.
     if (!name.endsWith(".ts") || name.includes(".spec.") || name.includes(".fixture.")) continue;
     for (const match of readFileSync(join(__dirname, name), "utf8").matchAll(/AppException\(\s*"([A-Z][A-Z0-9_]+)"/g)) codes.add(match[1]!);
   }
@@ -117,7 +118,8 @@ const STEP_CODES: readonly string[] = [
   "SEND_MULTILINE_UNMARKED", "SEND_OUTPUT_CHANGED", "SEND_PASTE_IN_PROGRESS", "SEND_TIMEOUT", "SEND_TOO_LONG", "SESSION_AUTOMATION_OFF",
   "SESSION_BUSY", "SESSION_ENGINE_UPDATE_REQUIRED", "SESSION_GONE", "SESSION_INPUT_BUSY", "SESSION_INPUT_LIMIT", "SESSION_LEASED",
   "SESSION_NOT_FOUND", "SESSION_NOT_PICKED", "SKIPPED_BY_PERSON", "START_APPROVAL_EXPIRED", "START_FAILED", "START_REJECTED",
-  "START_TIMEOUT", "START_WAITING", "STEP_CONFLICT", "STEP_ERROR", "STEP_FAILED", "SUBMIT_UNCONFIRMED", "TAGS_NO_LEASE",
+  "START_TIMEOUT", "START_WAITING", "STEP_CONFLICT", "STEP_ERROR", "STEP_FAILED", "STOP_ASKED", "STOP_ASKING", "STOP_BUSY",
+  "STOP_DRAFT", "STOP_NOT_AI", "STOP_NO_COMMAND", "STOP_UNCONFIRMED", "SUBMIT_UNCONFIRMED", "TAGS_NO_LEASE",
   "TASK_PATTERN_INVALID", "TASK_RESULT_UNSUPPORTED", "TEMPLATE_MISSING", "TEMPLATE_SYNTAX", "TEXT_TOO_LONG", "TIER_INSUFFICIENT",
   "UNKNOWN_NODE_TYPE", "WAIT_TIMEOUT",
 ];

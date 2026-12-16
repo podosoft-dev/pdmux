@@ -9,6 +9,7 @@ import { factsOf } from "./approval-facts";
 import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
+import { STOP_SAID } from "./stop-view";
 import type { ApprovalAnswerView, ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
 /** Runs that have not finished: the status tab lists these. */
@@ -879,5 +880,6 @@ const NOTHING_SAID: ReadonlySet<string> = new Set();
 
 /** Output keys a step's sentences already say, which its detail does not list again as JSON. */
 export function saidKeys(nodeType: string): ReadonlySet<string> {
+  if (nodeType === "agent.stop") return STOP_SAID;
   return CLAIM_STEP_TYPES.has(nodeType) ? CLAIM_SAID : NOTHING_SAID;
 }

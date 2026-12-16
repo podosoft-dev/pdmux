@@ -2433,6 +2433,9 @@
       "handoff": {
         "message": "Message for whoever takes over"
       },
+      "agent.stop": {
+        "interrupt": "Stop its turn first if it is working"
+      },
       "agent.answer": {
         "text": "Text to type",
         "submit": "Press Enter after typing"
@@ -2533,6 +2536,10 @@
       "agent.wait": {
         "label": "Wait for the CLI",
         "description": "Waits until the coding CLI is idle, or asks something."
+      },
+      "agent.stop": {
+        "label": "End the CLI",
+        "description": "Ends the coding CLI with its own exit command and waits until the session is back at its shell."
       },
       "session.screen": {
         "label": "Read the screen",
@@ -3075,6 +3082,13 @@
         "STEP_CONFLICT": "Another part of the server changed this step at the same moment. Try the step again.",
         "STEP_ERROR": "The step stopped with an error the server did not expect. Try the step again.",
         "STEP_FAILED": "A step failed, and the run stopped with it. Open the step to read why.",
+        "STOP_ASKED": "The exit command was sent, and the AI program asks something before it ends. Nothing was answered. Answer it in the terminal.",
+        "STOP_ASKING": "The AI program is asking something, so nothing was typed and it is still running. Answer it in the terminal, then try the step again.",
+        "STOP_BUSY": "The AI program was still working when the time ran out, so it was not ended. Raise the step's time limit, or turn on stopping its turn first.",
+        "STOP_DRAFT": "There is text in the AI program's input box that this step did not write, so it was left alone and the program still runs. Send or clear the text, then try the step again.",
+        "STOP_NOT_AI": "Another program is in front in the session, not an AI program, so nothing was typed. Look at the session.",
+        "STOP_NO_COMMAND": "pdmux does not know how to end this AI program, so nothing was typed. Write its exit command in AI program settings, then try the step again.",
+        "STOP_UNCONFIRMED": "The session was not seen back at its shell in time, so this step does not say the program ended. Look at the session.",
         "SUBMIT_UNCONFIRMED": "Enter was pressed twice, but the text is still in the AI program's input box. Look at the session before you try again.",
         "TEMPLATE_SYNTAX": "A value of the step is not written correctly, so the step stopped. Check the double braces and the names in it.",
         "TEXT_TOO_LONG": "The text, once filled in, is too long to send. Shorten it or send less.",
@@ -3432,6 +3446,13 @@
       "optionGrantsUnnamed": "Choosing “{option}” grants {grants} to the session this run holds.",
       "granted": "Granted {grants} to the session {session} on {host}, until the run lets go of it."
     },
+    "stopRun": {
+      "ended": "Ended {program}; the session is back at its shell.",
+      "alreadyStopped": "The session was already at its shell, so nothing was typed.",
+      "interrupted": "It was working, so its turn was stopped first.",
+      "summaryWait": "Waits while it works",
+      "summaryInterrupt": "Stops its turn first"
+    },
     "claimRun": {
       "claimed": "Claimed {repo} for this session: {details}.",
       "claimedFound": "Updated the claim this session already had on {repo}: {details}. The run did not set it, so it stays when the run ends.",
@@ -3773,6 +3794,9 @@
       }
     },
     "typeFieldHints": {
+      "agent.stop": {
+        "interrupt": "On: presses the CLI's stop key once, then ends it. Off: waits for the turn to finish, up to the time limit (1 minute when none is set). When the CLI asks something, nothing is typed or pressed: the step fails, and a person answers."
+      },
       "agent.task": {
         "text": "Say what to do and where to write the result: name {{ task.resultPath }}, the file this try writes to, and the words for its first line. For example: when you are done, write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}.",
         "result": "Not set: the step only waits for the turn to end, as Wait for the CLI does. Set: it reads the file the CLI wrote, and each outcome is a branch.",
@@ -4113,6 +4137,9 @@
       "processNames": "Process names",
       "processNamesHint": "Separated by commas. Empty: the command's name.",
       "listModels": "Arguments that list its models",
+      "exitText": "Exit command",
+      "exitTextHint": "What a person types to end the program, such as /exit. A workflow's End the CLI step types it. Empty: that step cannot end this program.",
+      "exitTextBuiltin": "What a person types to end the program. Empty: the built-in's own, {command}.",
       "detection": "Screen detection",
       "detectionHint": "RE2 patterns for a line of its screen. The ready pattern is how a workflow knows the program has started.",
       "detectionBuiltin": "Empty: the built-in's own screen rules are kept.",
@@ -4135,6 +4162,7 @@
       "AI_PROGRAM_ARGS_NO_VALUE": "Put {} where the chosen value goes.",
       "AI_PROGRAM_VALUES_INVALID": "Each value is one word.",
       "AI_PROGRAM_PATTERN_INVALID": "A pattern is 1 to 512 characters.",
+      "AI_PROGRAM_EXIT_INVALID": "An exit command is one line of 1 to 64 characters.",
       "AI_PROGRAM_ID_TAKEN": "A program with this id is already defined.",
       "AI_PROGRAM_LIMIT": "At most 16 programs can be defined.",
       "other": "The program could not be saved."

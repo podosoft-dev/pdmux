@@ -961,6 +961,17 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(JSON.stringify(tools.find((tool) => tool.name === "workflow_update"))).toMatch(/claim\.check \(repo and paths, or neither for the session's own claims\)/);
   });
 
+  it("[TC-PDFLOW-963] tells the model to end a CLI with agent.stop, and when that step does not succeed", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const text = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(text).toMatch(/use an agent\.stop step, not a prompt that says \/exit: config session \(the pick's id\) and interrupt/);
+      expect(text).toMatch(/takes success only once the host reports the session back at its shell/);
+      expect(text).toMatch(/It never answers a question/);
+    }
+  });
+
   it("[TC-PDMCP-144] passes a document with claim steps through unchanged, both ways", async () => {
     const document = {
       schema: "pdmux.workflow/v1",
