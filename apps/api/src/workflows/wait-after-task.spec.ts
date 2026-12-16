@@ -39,7 +39,7 @@ describe("agent.wait after an agent.task in the same session", () => {
   const turn = { id: "turn", type: "agent.wait" };
   const edges: Array<[string, string, string?]> = [["gate", "turn", "go"], ["turn", "typed", "intervened"]];
 
-  it("[TC-PDFLOW-060] takes the intervened branch when a person typed since the task's prompt", async () => {
+  it("[TC-PDFLOW-060] [TC-PDAUTO-239] takes the intervened branch when a person typed since the task's prompt", async () => {
     const { h, runId, goOn } = await afterTask(turn, edges);
     h.clock.now += 5_000;
     await h.beat({ humanInputAt: h.seconds(), humanInputBy: { source: "keys" } });
@@ -48,7 +48,7 @@ describe("agent.wait after an agent.task in the same session", () => {
     expect((await h.steps(runId)).get("turn")).toMatchObject({ status: "succeeded", branch: "intervened" });
   });
 
-  it("[TC-PDFLOW-060] ends as idle when nobody did, or only before that prompt", async () => {
+  it("[TC-PDFLOW-060] [TC-PDAUTO-239] ends as idle when nobody did, or only before that prompt", async () => {
     const { h, runId, goOn } = await afterTask(turn, edges);
     const sent = Date.parse(String((await h.steps(runId)).get("task")?.output?.sentAt));
     await h.beat({ humanInputAt: Math.floor(sent / 1000) - 30, humanInputBy: { source: "keys" } });

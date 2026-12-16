@@ -161,6 +161,7 @@ import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
+import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
@@ -777,16 +778,6 @@ function agentTooOld(view: Pick<HostView, "agentVersion">, action: string, reque
 
 function tail(text: string): string {
   return text.length > OUTPUT_TAIL ? text.slice(-OUTPUT_TAIL) : text;
-}
-
-/** The later of two requests a turn answers to. */
-/** A request the turn answers to; `askId`, the question an answer was pressed for (`agent.answer`, the desk). */
-type TurnSend = { sentAt: number; doneAt: number; askId?: string | undefined };
-
-function laterSend(a: TurnSend | null, b: TurnSend | null): TurnSend | null {
-  if (!a) return b;
-  if (!b) return a;
-  return b.sentAt > a.sentAt ? b : a;
 }
 
 function tierAtLeast(tier: McpTier | null, needed: McpTier): boolean {
@@ -3211,7 +3202,7 @@ export class WorkflowEngine {
     const another = (): boolean => pressed !== undefined && activity?.ask?.id !== undefined && activity.ask.id !== pressed;
     const fresh = (): boolean => {
       if (!activity || !afterSend) return false;
-      if (sentAt === null || sawWork || another()) return true;
+      if (sentAt === null || last?.failed || sawWork || another()) return true;
       if (activity.since !== undefined) return sinceSent();
       return this.now() - sentAt > 5_000;
     };
@@ -3219,11 +3210,12 @@ export class WorkflowEngine {
     if (activity && fresh()) {
       // ⚠ AN ENDING FROM BEFORE THIS RUN LOOKED IS NOT THIS RUN'S. A CLI idle since an old
       // interrupted turn still reports `ended`; it counts only when the idle began at or after
-      // the run's last send to the session or, when the run sent nothing, this step's start.
+      // the run's last send to the session or, when the run sent nothing, this step's start; after a
+      // step that failed, in a later second than its end: that step has told of the ending it saw.
       // `since` is in whole seconds. Seen working in this step, the idle is new whatever the
       // agent's clock says. An old ending is dropped, and the wait reads as it always did.
       const reference = sentAt ?? (step.startedAt ?? this.date()).getTime();
-      const current = sawWork || (activity.since !== undefined && activity.since >= Math.floor(reference / 1000));
+      const current = sawWork || (activity.since !== undefined && (last?.failed ? activity.since > Math.floor(last.doneAt / 1000) : activity.since >= Math.floor(reference / 1000)));
       const seen = current ? activity : { ...activity, ended: undefined };
       // A person's answer through pdmux's own request (`personAnsweredSince`) counts as one typed in a terminal.
       const served = (await this.deps.dispatch.personAnsweredSince?.(run.organizationId, session.hostId, { backend: session.backend, sessionKey: session.sessionKey }, reference)) ?? null;
@@ -3341,26 +3333,33 @@ export class WorkflowEngine {
   }
 
   /**
-   * The last request this run typed into, answered or started in this session: when it
-   * was sent (`sentAt`) and when its step finished (`doneAt`), in milliseconds on the
-   * server's clock. A step finishes once the engine reads its dispatch closed, so `doneAt`
+   * The last request this run typed into, answered or started in this session (`stepSend`), also
+   * one whose step failed after it had been sent. A step finishes once the engine reads its dispatch closed, so `doneAt`
    * is never before the dispatch completed. Per session, not per host: a run that holds
    * two sessions on one host must not wait on one for a prompt it sent to the other. A
    * step recorded before steps named their session counts for its host, as it did then.
    */
   private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<TurnSend | null> {
-    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.stop", TASK_TYPE]) } });
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: In([...SENDS_FROM]), nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.stop", TASK_TYPE]) } });
     let latest: TurnSend | null = null;
     for (const step of steps) {
-      const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
-      if (!node || step.hostId !== session.hostId) continue;
-      const sessionKey = step.output?.sessionKey;
-      if (typeof sessionKey === "string" && sessionKey !== session.sessionKey) continue;
-      const at = typeof step.output?.sentAt === "string" ? Date.parse(step.output.sentAt) : Number.NaN;
-      const answered = step.nodeType === "agent.answer" && typeof step.output?.answeredAsk === "string" ? { askId: step.output.answeredAsk } : {};
-      if (Number.isFinite(at) && (latest === null || at > latest.sentAt)) latest = { sentAt: at, doneAt: Math.max(at, step.finishedAt?.getTime() ?? at), ...answered };
+      if (step.hostId !== session.hostId || !definition.nodes.some((candidate) => candidate.id === step.nodeId)) continue;
+      latest = laterSend(latest, stepSend(step, session.sessionKey, step.status === "succeeded" ? null : await this.mayHaveTyped(run, step)));
     }
     return latest;
+  }
+
+  /** The request a step that failed sent last, unless it certainly typed nothing. */
+  private async mayHaveTyped(run: WorkflowRun, step: WorkflowStep): Promise<SessionDispatch | null> {
+    if (!step.dispatchId) return null;
+    try {
+      const row = await this.deps.dispatch.get(run.organizationId, step.dispatchId);
+      return typedNothing(row) ? null : row;
+    } catch (error: unknown) {
+      // Never recorded, or removed with age.
+      if (error instanceof AppException) return null;
+      throw error;
+    }
   }
 
   /**
@@ -3648,12 +3647,12 @@ export class WorkflowEngine {
     extra: { stdin?: string; judge?: readonly string[]; line?: boolean; read?: (result: ExecResult) => unknown } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
+    const commandId = randomUUID();
     const slot = await this.deps.slots.claimOne(
       Array.from({ length: HOST_EXEC_CAPACITY }, (_, index) => `${family}#${index}`),
-      { organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
+      { id: commandId, organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
     );
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
-    const commandId = randomUUID();
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId, updatedAt: this.date() });
     if (!recorded.affected) {
       await this.deps.slots.release(step.id);
@@ -3705,7 +3704,9 @@ export class WorkflowEngine {
       const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, stepPatch({ output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...earlier }, updatedAt: this.date() }));
       if (verdict && !kept.affected) await this.addLateCost(stepId, commandId, verdict.costUsd);
     }
-    const released = await this.deps.slots.release(stepId);
+    // ⚠ THIS COMMAND'S PLACE, NOT THE STEP'S: when a person tried the step again, or a judge has asked its next question, the
+    // step holds the place of the command that runs now. Giving that back, the host would run one more than it has places for.
+    const released = await this.deps.slots.releaseClaim(commandId);
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
     // passed on a command line would land.
     this.deps.audit({
@@ -5110,8 +5111,9 @@ export class WorkflowEngine {
           stepPatch({ status: "queued", dispatchId: null, deadlineAt: null, wakeKind: null, wakeKey: null, output: result.output, updatedAt: this.date() }),
         );
         if (!moved.affected) return;
-        // Its place among the host's commands is back already, unless the server stopped between the answer and that.
-        await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
+        // That answer's place among the host's commands is back already, unless the server stopped between the answer and that.
+        // ⚠ THAT COMMAND'S, NOT THE STEP'S: another loop may have asked the next question since the line above.
+        if (step.dispatchId) await this.wakeSlotWaiters(await this.deps.slots.releaseClaim(step.dispatchId));
         await this.wake(step.id);
         break;
       }

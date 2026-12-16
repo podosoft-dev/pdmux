@@ -50,6 +50,8 @@ export function aiStartResource(hostId: string): string {
 }
 
 export interface SlotClaim {
+  /** The claim's own id, for a holder that may come to hold another one (`releaseClaim`); the database makes one otherwise. */
+  id?: string;
   resource: string;
   organizationId: string;
   hostId: string;
@@ -101,6 +103,7 @@ export class AutomationSlots {
       await this.dataSource.transaction(async (manager) => {
         for (const claim of claims) {
           await manager.insert(AutomationSlot, {
+            ...(claim.id ? { id: claim.id } : {}),
             resource: claim.resource,
             organizationId: claim.organizationId,
             hostId: claim.hostId,
@@ -142,6 +145,14 @@ export class AutomationSlots {
     const held = await this.slots.find({ where: { holderId } });
     if (held.length === 0) return [];
     await this.slots.delete({ holderId });
+    this.ended(held, "released");
+    return held.map((slot) => slot.resource);
+  }
+
+  /** Gives one claim back, and no other its holder has taken since. Returns its resource, or nothing when it was gone already. */
+  async releaseClaim(id: string): Promise<string[]> {
+    const held = await this.slots.find({ where: { id } });
+    if (held.length === 0 || !(await this.slots.delete({ id })).affected) return [];
     this.ended(held, "released");
     return held.map((slot) => slot.resource);
   }

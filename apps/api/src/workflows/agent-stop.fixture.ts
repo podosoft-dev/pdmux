@@ -53,6 +53,8 @@ export interface StopHarness {
   typed: string[];
   presses: number;
   submits: Array<{ id: string; action: string; request: Json }>;
+  /** What the agent says of a text it typed; `ok` unless a test says otherwise. */
+  answersSend: string;
   /** Runs once, the next time a step looks at the host: what somebody else does while that step works. */
   meanwhile: (() => Promise<void>) | null;
   flags: { automation: boolean };
@@ -221,6 +223,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     typed: [],
     presses: 0,
     submits: [],
+    answersSend: "ok",
     meanwhile: null,
     flags: { automation: true },
     async drain() {
@@ -269,7 +272,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
       if (cli.state !== "idle") return end("NOT_READY", `The session is ${cli.state}; a prompt goes only to an AI CLI that is idle`);
       made.typed.push(String(row.request?.text));
       if (cli.onExit === "ends-at-once") cli.state = "shell";
-      await end("ok");
+      await end(made.answersSend);
       if (cli.onExit === "ends") cli.state = "shell";
       if (cli.onExit === "asks") cli.state = "waiting";
     },

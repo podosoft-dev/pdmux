@@ -46,6 +46,8 @@ export interface EngineRun {
   engine: WorkflowEngine;
   service: WorkflowsService;
   clock: { now: number };
+  /** The places the engine takes, as it has them. */
+  slots: AutomationSlots;
   out: Outbound[];
   /** What a command answers, by its name; exit 0 and no output otherwise. */
   answers: Map<string, Partial<ExecResult>>;
@@ -56,7 +58,7 @@ export interface EngineRun {
   /** Runs every job that is due, and waits for what a step sent to be answered. */
   settle(): Promise<void>;
   /** Saves `raw` and starts it by hand. */
-  start(raw: Json, inputs?: Json, options?: { dryRun?: boolean }): Promise<WorkflowRun>;
+  start(raw: Json, inputs?: Json, options?: { dryRun?: boolean; dryRunFiles?: boolean }): Promise<WorkflowRun>;
   run(id: string): Promise<WorkflowRun>;
   runsOf(workflowId: string): Promise<WorkflowRun[]>;
   steps(runId: string): Promise<Map<string, WorkflowStep>>;
@@ -214,7 +216,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     }
   };
   const fixture: EngineRun = {
-    db, engine, service, clock, out, answers, held: false, lost,
+    db, engine, service, clock, slots, out, answers, held: false, lost,
     async settle() {
       // A command's or a request's answer is recorded off the job that sent it: wait while a step waits for one.
       for (let tries = 0; tries < 500; tries++) {

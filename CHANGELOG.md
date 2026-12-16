@@ -310,6 +310,13 @@
   sessions it held.
 - The audit page names the two actions it showed as codes: a person typing into a session a run held,
   and starting a run without waiting for its lock group.
+- Fixed: a step that failed after its prompt had gone out, or that a person passed over, was forgotten
+  by the steps after it in the same session. `agent.stop` could read the host's report from before that
+  prompt as the CLI's state and type the exit command into a CLI at work; an `agent.wait` could end on
+  it. Both now wait for the host's next report.
+- Fixed: the answer to a host command that came after its step had given it up, and after a person had
+  tried the step again, gave back the place of the command that ran then. One command more than a host
+  has places for could start.
 
 ## 0.23.0
 
