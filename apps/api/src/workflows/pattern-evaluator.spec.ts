@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,9 +22,34 @@ const evaluator = (options?: Parameters<typeof createPatternEvaluator>[0]): Patt
   made.push(created);
   return created;
 };
-// No spec may leave a worker behind.
+// No spec may leave a worker behind, and none may leave a fixture running when it fails or the fix under test is reverted.
+const kept = new Set<number>();
+const strays: number[] = [];
+/**
+ * Kills with SIGKILL every `--eval` child of this process that was not there when the file began, and returns their pids.
+ * A fixture that ignores SIGTERM and spins (TC-PDFLOW-504) would otherwise run on after the suite, with the parent gone.
+ */
+async function killStrays(): Promise<number[]> {
+  const found = (await childPids()).filter((pid) => !kept.has(pid));
+  for (const pid of found) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // Already gone.
+    }
+  }
+  return found;
+}
+beforeAll(async () => {
+  for (const pid of await childPids()) kept.add(pid);
+});
 afterEach(async () => {
   await Promise.all(made.splice(0).map((each) => each.close()));
+  // Whatever close left running is a leak of the product (or of a fixture): end it, and remember it for the end.
+  strays.push(...(await killStrays()));
+});
+afterAll(() => {
+  expect(strays, "a child was still running after its evaluator was closed").toEqual([]);
 });
 
 /**
@@ -466,10 +491,14 @@ describe("a match that is stopped is stopped", () => {
 
 describe("patterns no count of repeats catches", () => {
   // Reviewed on another branch: `?` and `|` are not counted, so only the deadline protects.
+  // Each shape costs far more than the 250 ms deadline on any machine. Measured with one bare `test()` in a fresh runtime:
+  // pairs with dot-stars took 4.1 s at 200 emoji and grow about n^3, so 600 is nearly 2 minutes; the alternation took 0.36 s at
+  // 23 repeats, the earlier size, which a quicker CI runner finished inside the deadline, and it grows about 2.2 times per
+  // repeat, so 32 is about 7 minutes. Both new sizes were still running after 20 s.
   const shapes: Array<[string, string, string]> = [
     ["optional runs", `${"(?:a?a?a?a?a?a?a?a?a?a?)?".repeat(3)}b`, "a".repeat(40)],
-    ["optional pairs, then dot-stars", `${"(?:\\s?\\S?\\s?\\S?)?".repeat(4)}.*.*x`, "😀".repeat(200)],
-    ["alternation only", `${"(?:a|aa)".repeat(23)}b`, "a".repeat(46)],
+    ["optional pairs, then dot-stars", `${"(?:\\s?\\S?\\s?\\S?)?".repeat(4)}.*.*x`, "😀".repeat(600)],
+    ["alternation only", `${"(?:a|aa)".repeat(32)}b`, "a".repeat(64)],
   ];
   it("[TC-PDFLOW-508] each ends at the deadline with the child gone", async () => {
     const patterns = evaluator({ workers: 1 });
@@ -926,9 +955,28 @@ describe("a child is stopped, whatever it does about signals, and a request that
     void warm;
     await Bun.sleep(300);
     const [pid] = await childPids();
-    const verdict = await patterns.test("w", "x", "", "x");
-    expect(verdict).toMatchObject({ ok: false, code: "PATTERN_TIMEOUT" });
-    expect(gone(pid as number)).toBe(true);
+    try {
+      const verdict = await patterns.test("w", "x", "", "x");
+      expect(verdict).toMatchObject({ ok: false, code: "PATTERN_TIMEOUT" });
+      expect(gone(pid as number)).toBe(true);
+    } finally {
+      // Also when an assertion fails or the product's kill is reverted: the fixture spins and ignores SIGTERM.
+      if (pid && !gone(pid)) process.kill(pid, "SIGKILL");
+    }
+  }, 20_000);
+
+  it("[TC-PDFLOW-720] a child left running after its evaluator is closed is killed and reported, so a reverted kill cannot leave a spinning fixture", async () => {
+    const stubborn = Bun.spawn([process.execPath, "--eval", 'process.on("SIGTERM", () => {}); for (;;) {}'], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    try {
+      await Bun.sleep(200);
+      expect(gone(stubborn.pid)).toBe(false);
+      const found = await killStrays();
+      expect(found).toContain(stubborn.pid);
+      await stubborn.exited;
+      expect(gone(stubborn.pid)).toBe(true);
+    } finally {
+      if (!gone(stubborn.pid)) process.kill(stubborn.pid, "SIGKILL");
+    }
   }, 20_000);
 
   it("[TC-PDFLOW-505] a request whose wait ran out is never run later", async () => {
