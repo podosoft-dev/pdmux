@@ -266,6 +266,22 @@ without replacing its buffer. A factory that changes rendering after connection 
 `onAppearanceChange(listener)`; the pane then refits and resizes its existing adapter connection.
 The desktop factory uses device preferences while ordinary web consumers keep the existing defaults.
 
+#### Text the terminal was not sent yet
+
+A keyboard that rewrites its last character without announcing it (Korean on an iPhone) leaves one
+character held in the surface, drawn at the cursor as `.pdmux-unsent`. Two optional methods of
+`TerminalSurface` keep it in order, and `TerminalPane` calls them:
+
+- `releaseInput()` sends the held character now. Whatever sends input to the session by another way than
+  the surface calls it first, so the character goes out ahead of it.
+- `setInputState(state)` says what becomes of input now. At `lost` (no connection) the held character
+  stays drawn and goes out first at the next `open`, once; what is typed meanwhile is handed to the
+  consumer, which refuses it. `returning` is for a consumer that takes input again before its socket is
+  back: the kept character waits, unless something else is sent, which it goes ahead of. `ended` (the
+  session is over) keeps, draws and sends nothing.
+
+A surface without them behaves as before. How it works: [`IME_INPUT.md`](IME_INPUT.md) §3.
+
 ### `TerminalPane` / `EmptyCell`
 
 The grid renders these for you. Only needed when using them directly:
@@ -312,9 +328,8 @@ Files are switches in the terminal screen's header, not tabs.
 | `onSubmit` | `(text: string, submit: boolean) => void` | a finished line. With `submit=true` the caller appends `\r` (`↦` passes false) |
 | `t` | `Translate` | placeholder and labels |
 
-A mobile IME cannot be trusted inside the terminal's hidden textarea — on a real device Korean arrived
-as `ㅎ ㅏ ㄴ`. Composition is received where the platform designed it to be (a normal `input`) and only
-the finished line is sent. ⚠ **The Enter that ends a composition belongs to the IME**, so
+For writing a whole line before any of it is sent. Composition happens in a normal `input` and only
+the finished line goes out. (Korean can also be typed into the terminal itself.) ⚠ **The Enter that ends a composition belongs to the IME**, so
 `isComposing`/`compositionend` are consulted and that Enter is not used as a submit (otherwise half a
 word disappears). The font must be 16 px (below that, iOS zooms the entire shell). Support and limits:
 [`IME_INPUT.md`](IME_INPUT.md).

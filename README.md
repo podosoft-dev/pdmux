@@ -324,7 +324,7 @@ same "clicking does nothing" bug three times while every DOM query insisted the 
 | [VERSIONING.md](docs/VERSIONING.md) | Two SemVer lines and why they move apart, `PROTOCOL_VERSION`, and the CI checks behind them |
 | [COMPONENTS.md](docs/COMPONENTS.md) | `@pdmux/ui` props and events, and where the style boundary sits |
 | [USAGE-COLLECTION.md](docs/USAGE-COLLECTION.md) | How token budgets are read without running the CLI, and how to find the format again when it moves |
-| [IME_INPUT.md](docs/IME_INPUT.md) | Composed input on mobile (Korean, Japanese, Chinese) and what is not supported |
+| [IME_INPUT.md](docs/IME_INPUT.md) | Composed input (Korean, Japanese, Chinese), also on a phone, and what was not measured |
 
 [AGENTS.md](AGENTS.md) holds the conventions for writing code here, for people and AI CLIs alike.
 

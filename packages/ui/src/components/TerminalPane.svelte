@@ -58,6 +58,7 @@
 	import TerminalHistory from './TerminalHistory.svelte';
 	import type { TerminalAdapter, TerminalConnection, TerminalSize } from '../adapters/terminal-adapter.js';
 	import { sizeOffer, sizeText } from '../pane-size.js';
+	import type { TerminalInputState } from '../adapters/terminal-field-input.js';
 	import type { FileLinkAnswer, FileLinkTarget } from '../adapters/terminal-file-links.js';
 	import {
 		type GestureInfo,
@@ -624,6 +625,9 @@
 		resolvedSessionId = null;
 		restoredNotice = false;
 		missingSession = false;
+		// How the last session of this pane ended says nothing about the one that opens here.
+		ended = false;
+		lostSinceEnd = false;
 		let disposed = false;
 		const cleanups: Array<() => void> = [];
 
@@ -712,6 +716,8 @@
 
 		return () => {
 			disposed = true;
+			// While this session's listener and socket are still here: the character being typed is its own.
+			surface?.releaseInput?.();
 			for (const cleanup of cleanups) cleanup();
 			connection?.close();
 			surface?.dispose();
@@ -831,6 +837,33 @@
 		return true;
 	}
 
+	/**
+	 * ⚠ `connectionLost` ENDS BEFORE THE SOCKET IS BACK when the server answers again and the host's
+	 * terminals have not attached yet. What is sent then is dropped, so a character kept through the
+	 * loss waits for the transport as well (`returning`). Typing does not: the transport is a whole
+	 * host's, and another pane that never attaches must not stop this one.
+	 */
+	const inputState = $derived.by((): TerminalInputState => {
+		if (ended || missingSession) return 'ended';
+		if (connectionLost) return 'lost';
+		return transport === 'open' ? 'open' : 'returning';
+	});
+	$effect(() => {
+		void surfaceTick;
+		const state = inputState;
+		untrack(() => surface?.setInputState?.(state));
+	});
+
+	/**
+	 * Everything this pane sends besides what is typed at the terminal goes through here, so the
+	 * character a phone's keyboard is still building always goes out first (`releaseInput`).
+	 */
+	function sendInput(data: string): void {
+		if (!data || refuseInput()) return;
+		surface?.releaseInput?.();
+		connection?.send(data);
+	}
+
 	/** Ctrl, latched by the helper row: a finger cannot hold one key while pressing another. */
 	let ctrlLatch = $state(false);
 
@@ -848,14 +881,13 @@
 	 * one write, with the carriage return the shell expects.
 	 */
 	function composerSubmit(text: string, submit: boolean): void {
-		if (!text || refuseInput()) return;
-		connection?.send(submit ? `${text}\r` : text);
+		if (text) sendInput(submit ? `${text}\r` : text);
 	}
 
 	function helperKey(id: HelperKeyId): void {
 		const press = pressHelperKey({ ctrl: ctrlLatch }, id);
 		ctrlLatch = press.state.ctrl;
-		if (press.data && !refuseInput()) connection?.send(press.data);
+		sendInput(press.data);
 		// Focus goes straight back to the terminal, or the keyboard closes under the user.
 		surface?.focus();
 	}

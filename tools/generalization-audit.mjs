@@ -249,6 +249,14 @@ const PATTERN_ALLOW = [
 	// its word list and the fixtures that prove it can fail are Korean data. Its comments
 	// stay English.
 	{ file: 'apps/web/test/korean-copy.test.ts', ids: ['korean'] },
+	// Korean typed on a phone: the recordings of a real iPhone, what plays them back, and the specs
+	// that say which characters reach the terminal. The Hangul is what the tests measure.
+	{ file: 'packages/core/test/field-input.test.ts', ids: ['korean'] },
+	{ file: 'packages/ui/test/fixtures/iphone-korean-typing.json', ids: ['korean'] },
+	{ file: 'packages/ui/test/fixtures/phone-keyboard.ts', ids: ['korean'] },
+	{ file: 'packages/ui/test/terminal-direct-hangul.test.ts', ids: ['korean'] },
+	{ file: 'packages/ui/test/geometry/direct-input.spec.ts', ids: ['korean'] },
+	{ file: 'tests/ui/pdmux-direct-hangul.mobile.spec.ts', ids: ['korean'] },
 	// An approval's facts have labels by language: these specs give a fact a Korean label and
 	// assert which label each reader is shown. The Korean is fixture data; comments stay English.
 	{ file: 'packages/core/test/approval-facts.test.ts', ids: ['korean'] },

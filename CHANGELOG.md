@@ -17,6 +17,11 @@
   is on screen (the single view, or a zoomed pane). A split of two, four or nine no longer keeps them
   on the focused pane, which an unfolded foldable phone showed; a line half written is still there
   when they come back.
+- Korean can be typed straight into a terminal on an iPhone, also in a split: the shell gets finished
+  characters instead of separate letters. The character still being written is underlined at the cursor
+  and goes out with the next key, a key of the key row, a paste, or on leaving the terminal. When the
+  connection is lost it stays there and goes out first once the terminal is back. Japanese, Chinese,
+  dictation and ten-key Korean keyboards were not measured (`docs/IME_INPUT.md`).
 
 ## 0.23.0
 

@@ -10,6 +10,7 @@
 // externalises — a runtime import here would need a dev-server restart to be seen.
 import type { HistoryColor, HistoryLine, HistorySpan } from '@pdmux/core';
 import type { TerminalPreferences } from '@pdmux/core';
+import { installFieldInput, type TerminalInputState } from './terminal-field-input.js';
 import { installFileLinks, type FileLinkOptions } from './terminal-file-links.js';
 
 /**
@@ -78,6 +79,18 @@ export interface TerminalSurface {
 	fitHeld?(rows: number): { cols: number; rows: number };
 	focus(): void;
 	onData(listener: (data: string, source?: 'wheel') => void): () => void;
+	/**
+	 * Send the character a phone's keyboard is still building (`terminal-field-input.ts`). A consumer
+	 * calls it before it sends anything of its own, and before it lets go of the session, so the
+	 * character goes out first and to the session it was typed into.
+	 */
+	releaseInput?(): void;
+	/**
+	 * Whether input can reach the session (`TerminalInputState`). The character being built when the
+	 * connection is `lost` stays drawn at the cursor and goes out first when input is `open` again.
+	 */
+	setInputState?(state: TerminalInputState): void;
+	/** Releases the character being built to the listeners still attached, then takes the terminal down. */
 	dispose(): void;
 	/**
 	 * Scroll by whole screens. Negative is back through the history.
@@ -390,6 +403,9 @@ export function selectionCopier(term: SelectionSource, copy: (text: string) => v
 	};
 }
 
+/** A mouse report, in either encoding xterm sends as text. */
+const MOUSE_REPORT = /^\u001b\[(?:<|M)/;
+
 function wheelLineDelta(event: WheelEvent, height: number, rows: number): number {
 	if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) return event.deltaY;
 	if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) return event.deltaY * Math.max(1, rows - 1);
@@ -400,7 +416,8 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	const [{ Terminal }, { FitAddon }, { Unicode11Addon }] = await Promise.all([
 		import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-unicode11'),
 	]);
-	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates } = await import('@pdmux/core');
+	const core = await import('@pdmux/core');
+	const { terminalKeyAction, TERMINAL_NEWLINE, findPathCandidates } = core;
 	let appearance: TerminalPreferences | undefined;
 	const term = new Terminal({
 		allowProposedApi: true,
@@ -508,6 +525,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		if (action === 'newline') {
 			event.preventDefault();
 			event.stopPropagation();
+			fieldInput.release();
 			term.input(TERMINAL_NEWLINE);
 			return false;
 		}
@@ -524,9 +542,12 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	 * THE CAUSE, read out of xterm's own source: its `input` handler sends whenever
 	 * `inputType === 'insertText'` and **does not look at `isComposing`**. On a desktop
 	 * IME the browser reports `insertCompositionText` while composing, so the bug never
-	 * fires there; iOS (and some Android keyboards) report `insertText` for every marked-text
-	 * change, so each jamo went straight to the PTY — and then `compositionend` sent the
-	 * finished syllable on top of them.
+	 * fires there; an engine that announces composition and still reports `insertText` for
+	 * every marked-text change sent each jamo straight to the PTY — and then `compositionend`
+	 * sent the finished syllable on top of them.
+	 *
+	 * ⚠ THIS GUARD DOES NOTHING ON AN IPHONE WITH A KOREAN KEYBOARD, which announces no
+	 * composition at all. That keyboard is `terminal-field-input.ts`'s business.
 	 *
 	 * The guard sits on the HOST element in the capture phase, which is what makes it work:
 	 * xterm's listener is on the textarea itself, and an ancestor's capture listener runs
@@ -572,6 +593,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		},
 		true,
 	);
+	const fieldInput = installFieldInput(term, host, core, () => composing);
 
 	// --- Touch: BE the wheel, because a phone does not have one ----------------
 	/**
@@ -1252,7 +1274,18 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 		return false;
 	});
 
-	const sub = term.onData((data) => emit(data));
+	const sub = term.onData((data) => {
+		if (fieldInput.repeats(data)) return;
+		// A wheel or a tap the program asked to hear about is input too, and keeps its place in line.
+		// The terminal's own answers (a cursor report) are not: they end nothing a person is typing.
+		if (wheelInput || MOUSE_REPORT.test(data)) {
+			const wheel = wheelInput;
+			wheelInput = false;
+			fieldInput.release();
+			wheelInput = wheel;
+		}
+		emit(data);
+	});
 	let removeFileLinks: (() => void) | null = null;
 
 	/**
@@ -1383,6 +1416,8 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 			emitters.add(listener);
 			return () => emitters.delete(listener);
 		},
+		releaseInput: () => fieldInput.release(),
+		setInputState: (state) => fieldInput.setInput(state),
 		scrollPages: (delta) => spinWheel(delta < 0 ? -1 : 1, pageNotches()),
 		/**
 		 * Whether a wheel would reach anything here — the three cases in `spinWheel`, in order.
@@ -1425,6 +1460,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 			return { lines, scrollback };
 		},
 		dispose: () => {
+			fieldInput.dispose();
 			// ⚠ A FLING OUTLIVES THE GESTURE, SO IT CAN OUTLIVE THE SURFACE. Retargeting a pane
 			// builds a new surface on the same element; a frame loop still running would be
 			// dispatching wheels at a terminal that is gone.

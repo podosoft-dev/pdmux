@@ -2910,6 +2910,19 @@ button.pdmux-card-pane:focus-visible {
 	touch-action: pan-x pinch-zoom;
 }
 
+/* The character a phone's keyboard is still building (`terminal-field-input.ts`): over the cursor's
+   cells, inside xterm's own screen, so it moves with the rows. Size, font and colours are set with
+   the position, from the terminal's own options. */
+.pdmux-unsent {
+	position: absolute;
+	z-index: 2;
+	overflow: hidden;
+	white-space: pre;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+	pointer-events: none;
+}
+
 /* A grid kept taller than its box while a phone's keyboard is open (`fitHeld`): the box shows the
    rows around the cursor and nothing may spill over the input row and the key row below it. */
 .pdmux-pane-surface[data-pdmux-held] {

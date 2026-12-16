@@ -32,6 +32,7 @@ export * from './git-diff-paths.js';
 export * from './listeners.js';
 export * from './commit-graph.js';
 export * from './terminal-keys.js';
+export * from './field-input.js';
 export * from './file-kind.js';
 export * from './path-candidates.js';
 export * from './file-icon.js';
