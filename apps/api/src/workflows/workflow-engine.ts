@@ -1475,7 +1475,8 @@ export class WorkflowEngine {
         if (!found) throw new AppException("SESSION_TAKEN", `The session ${name} is gone`, 409, { nodeId: pick.nodeId, reason: "SESSION_GONE" });
         // Whole seconds, as the agent reports them: a key pressed in the second the run ended counts as after it.
         const typed = found.activity?.humanInputAt;
-        if (typeof typed === "number" && (typed + 1) * 1000 > ended) {
+        // ⚠ A prompt or key pdmux sent itself is not a person's typing (`typedSinceEnd`, `noteHeartbeat`).
+        if (typeof typed === "number" && (typed + 1) * 1000 > ended && !(await this.deps.dispatch.isOwnPrompt?.(output.hostId, { backend, sessionKey: output.sessionKey }, typed, interventionBasis(found.activity?.humanInputBy)))) {
           throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} since the run ended`, 409, { nodeId: pick.nodeId });
         }
         let leaseId: string;
@@ -3228,7 +3229,9 @@ export class WorkflowEngine {
       const activity = view?.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity;
       const at = activity?.humanInputAt;
       // Whole seconds, as the agent reports them: a key pressed in the second the run ended counts as after it.
-      if (at === undefined || (at + 1) * 1000 <= run.finishedAt.getTime()) continue;
+      // ⚠ A run that ended BECAUSE a person typed has that typing before its end: it counts from the moment the run took the session.
+      const since = run.code === "LEASE_INTERVENED" ? (pick.finishedAt ?? pick.createdAt).getTime() : run.finishedAt.getTime();
+      if (at === undefined || (at + 1) * 1000 <= since) continue;
       const by = interventionBasis(activity?.humanInputBy);
       if (await this.deps.dispatch.isOwnPrompt?.(session.hostId, session, at, by)) continue;
       typed.push({ ...session, typedAt: new Date(at * 1000).toISOString(), typedBy: by });

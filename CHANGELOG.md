@@ -291,6 +291,13 @@
   next release.
 - `POST /desktop/sync` with an empty body, or with a body that is not a sync batch, now answers 400 with
   a sentence saying what is wrong with it, not a server error.
+- A run that ended because a person typed into its session is no longer tried again or skipped past
+  by an API key or MCP, even when nobody typed after it ended: the typing that stopped it counts. A
+  signed-in person is asked first, as for typing after the end.
+- Continuing a run no longer takes a prompt that pdmux sent itself for a person's typing in the
+  sessions it held.
+- The audit page names the two actions it showed as codes: a person typing into a session a run held,
+  and starting a run without waiting for its lock group.
 
 ## 0.23.0
 
