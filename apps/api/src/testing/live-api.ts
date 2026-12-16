@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { AGENT_KEY_HEADER, AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
 
 /**
  * A real API for a test: the server build in a process of its own, on SQLite, with real accounts,
@@ -27,7 +28,32 @@ export interface LiveApi {
   ask(who: Who, method: string, path: string, body?: unknown): Promise<Answer>;
   /** Signs a person in; the first call for an address makes the account. */
   signIn(email: string): Promise<{ id: string; who: Who }>;
+  /** Connects something that answers as a host's agent; `seen` is what reached it, terminals only. */
+  connectAgent(token: string): Promise<{ seen: string[]; close(): void }>;
+  /** `who` may hold any header of the upgrade, such as `origin`; none is added. */
+  openTerminal(who: Who, hostId: string): Promise<LiveTerminal>;
+  /** Makes the server ask now whether its open terminals' people may still use them. */
+  sweep(): void;
   stop(): Promise<void>;
+}
+
+export interface LiveTerminal {
+  /** False when the server refused the connection. */
+  opened: boolean;
+  /** The server's close, once there is one. */
+  closed: { code: number; reason: string } | null;
+  send(frame: Record<string, unknown>): void;
+  close(): void;
+}
+
+type HeaderSocket = new (url: string, options: { headers: Record<string, string> }) => WebSocket;
+const HeaderWebSocket = globalThis.WebSocket as unknown as HeaderSocket;
+
+/** Waits for something the server does on its own time. */
+export async function until(predicate: () => boolean, timeoutMs = 3_000): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (!predicate() && Date.now() < deadline) await Bun.sleep(10);
+  return predicate();
 }
 
 export const LIVE_ADMIN = "admin@example.com";
@@ -104,7 +130,40 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
       if (response.status !== 200) throw new Error(`sign-in ${email}: ${response.status} ${JSON.stringify(body)}`);
       return { id: String(asRecord(body.user).id), who: { cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") } };
     };
-    return { port: ready.port, routes: ready.routes, ask, signIn, stop };
+    const connectAgent: LiveApi["connectAgent"] = async (token) => {
+      const seen: string[] = [];
+      const socket = new HeaderWebSocket(`ws://127.0.0.1:${ready.port}${AGENT_WS_PATH}`, { headers: { [AGENT_KEY_HEADER]: token } });
+      let greeted = false;
+      socket.addEventListener("message", (event) => {
+        const frame = asRecord(String(event.data));
+        if (frame.type === "ping") socket.send(JSON.stringify({ type: "pong", ts: frame.ts }));
+        else greeted = true;
+        if (frame.type !== "terminal") return;
+        const inner = asRecord(frame.frame);
+        seen.push(`${String(inner.type)}${typeof inner.data === "string" ? ` ${inner.data}` : ""}`);
+      });
+      socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "hello", hello: {
+        protocolVersion: 1, agentVersion: "9.9.9", hostname: "live", os: "linux", arch: "amd64", capabilities: [],
+        terminal: { nativeSessions: true, screenProtocol: 1 },
+      } })));
+      if (!(await until(() => greeted))) throw new Error("The server did not greet the agent");
+      return { seen, close: () => socket.close() };
+    };
+    const openTerminal: LiveApi["openTerminal"] = async (who, hostId) => {
+      const socket = new HeaderWebSocket(`ws://127.0.0.1:${ready.port}${TERMINAL_WS_PATH}?hostId=${hostId}`, { headers: who });
+      const terminal: LiveTerminal = {
+        opened: false, closed: null,
+        send: (frame) => socket.send(JSON.stringify(frame)), close: () => socket.close(),
+      };
+      socket.addEventListener("close", (event) => { terminal.closed = { code: event.code, reason: event.reason }; });
+      terminal.opened = await new Promise<boolean>((resolve) => {
+        socket.addEventListener("open", () => resolve(true), { once: true });
+        socket.addEventListener("error", () => resolve(false), { once: true });
+      });
+      return terminal;
+    };
+    const sweep = (): void => { server?.kill("SIGUSR2"); };
+    return { port: ready.port, routes: ready.routes, ask, signIn, connectAgent, openTerminal, sweep, stop };
   } catch (error) {
     await stop();
     throw error;

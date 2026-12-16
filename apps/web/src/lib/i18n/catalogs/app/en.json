@@ -397,6 +397,7 @@
       "terminateWarning": "This ends the session and every program running in it. Closing a panel only disconnects its viewer.",
       "terminateFailed": "Could not terminate the session. Check the host connection and try again.",
       "connectionLost": "Lost connection to the server · reconnecting…",
+      "accessEnded": "You can no longer use this terminal. Sign in again or ask an administrator for access, then reload the page.",
       "agentUpdating": "Updating the pdmux agent to {version}…",
       "agentUpdatingAny": "Updating the pdmux agent…",
       "agentUpdatingSession": "The terminal reconnects by itself when the update finishes. Programs in this session keep running.",

@@ -287,6 +287,7 @@ describe("PdmuxGateway terminal backpressure", () => {
         scopeId: "personal:user-1",
       },
       bufferBytes: 1024,
+      credentials: new Headers(),
       clientAddress: null,
     };
 
@@ -332,6 +333,7 @@ describe("[TC-PDTERM-196] the address a terminal connection is opened from", () 
       hostLabel: "Host",
       principal: { userId: "user-1", userName: null, userEmail: null, scopeId: "org-1" },
       bufferBytes: 1024,
+      credentials: new Headers(),
       clientAddress: "203.0.113.7",
     });
     expect(openConnection.mock.calls[0]?.[0]).toMatchObject({ clientAddress: "203.0.113.7" });

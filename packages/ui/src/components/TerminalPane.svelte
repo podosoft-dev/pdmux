@@ -217,7 +217,7 @@
 		 * and gestures made in that window are dropped — "it does not work at first and then it
 		 * does", which is what the third round of this bug turned out to be.
 		 */
-		transport?: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
+		transport?: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'ended' | 'closed';
 		/**
 		 * The app says this pane is cut off from the server — the server itself is unreachable, or
 		 * this host's socket has been away for longer than a blip. The app decides because only it
@@ -776,8 +776,15 @@
 	 * a terminal that is ignoring you.
 	 */
 	let refusals = $state(0);
-	$effect(() => { if (!connectionLost) refusals = 0; });
-	const updating = $derived(agentUpdate !== null && !connectionLost);
+	/**
+	 * The transport is `ended`: the server ended this person's access and nothing is being retried.
+	 * Covered like a lost server, whatever the host is said to be (it may have left the person's list
+	 * with their access), and it says what to do instead of promising to reconnect.
+	 */
+	const accessEnded = $derived(transport === 'ended' && !connectionLost);
+	const cutOff = $derived(connectionLost || accessEnded);
+	$effect(() => { if (!cutOff) refusals = 0; });
+	const updating = $derived(agentUpdate !== null && !cutOff);
 
 	// The clock the activity's elapsed time is read against. It ticks only while there is an
 	// activity to time, and slowly: the title says minutes, never seconds.
@@ -812,7 +819,7 @@
 			: tr('pdmux.pane.agentUpdatingSession', 'The terminal reconnects by itself when the update finishes. Programs in this session keep running.'),
 	);
 	function refuseInput(): boolean {
-		if (!connectionLost) return false;
+		if (!cutOff) return false;
 		refusals += 1;
 		return true;
 	}
@@ -825,7 +832,7 @@
 	 */
 	const inputState = $derived.by((): TerminalInputState => {
 		if (ended || missingSession) return 'ended';
-		if (connectionLost) return 'lost';
+		if (cutOff) return 'lost';
 		return transport === 'open' ? 'open' : 'returning';
 	});
 	$effect(() => {
@@ -1137,10 +1144,10 @@
 
 <div
 	class="pdmux pdmux-pane"
-	class:pdmux-unreachable={!reachable && !connectionLost && !updating}
-	class:pdmux-veiled={!reachable && !connectionLost && !updating && Boolean(veil)}
+	class:pdmux-unreachable={!reachable && !cutOff && !updating}
+	class:pdmux-veiled={!reachable && !cutOff && !updating && Boolean(veil)}
 	class:pdmux-updating={updating}
-	class:pdmux-cut-off={connectionLost}
+	class:pdmux-cut-off={cutOff}
 	class:pdmux-dragging={dragging}
 	class:pdmux-focused={active}
 	class:pdmux-drop={dropTarget}
@@ -1421,10 +1428,10 @@
 			></button>
 		{/if}
 		<div class="pdmux-pane-surface" bind:this={surfaceHost} data-pdmux-surface></div>
-		{#if !reachable && veil && !connectionLost && !updating}
+		{#if !reachable && veil && !cutOff && !updating}
 			<div class="pdmux-pane-veil" data-pdmux-veil>{@render veil(actionContext)}</div>
 		{/if}
-		{#if connectionLost}
+		{#if cutOff}
 			<!--
 				Over everything else in the box, and it TAKES the pointer: a click or a drag on a pane
 				that cannot send is the same silent loss as a keystroke. Whether the host is reachable
@@ -1433,7 +1440,9 @@
 			<div class="pdmux-pane-lost" data-pdmux-lost role="status" aria-live="polite">
 				{#key refusals}
 					<p class="pdmux-pane-lost-text" data-pdmux-refused={refusals > 0 ? 'true' : 'false'}>
-						{tr('pdmux.pane.connectionLost', 'Lost connection to the server · reconnecting…')}
+						{accessEnded
+							? tr('pdmux.pane.accessEnded', 'You can no longer use this terminal. Sign in again or ask an administrator for access, then reload the page.')
+							: tr('pdmux.pane.connectionLost', 'Lost connection to the server · reconnecting…')}
 					</p>
 				{/key}
 			</div>
@@ -1455,7 +1464,7 @@
 		     saying the socket is retrying adds nothing but alarm (a machine put to sleep on purpose). -->
 		<!-- Nor on a pane whose session is gone: nothing is reconnecting, and the line would
 		     sit under the notice that says so for as long as the pane stays open. -->
-		{#if transport !== 'open' && reachable && !connectionLost && !missingSession && !updating}
+		{#if transport !== 'open' && reachable && !cutOff && !missingSession && !updating}
 			<!--
 				⚠ NOT AN ERROR, AND NOT THE UNREACHABLE OVERLAY. The host is fine; this browser's
 				socket is away, which lasts a moment and is worth exactly one line — a full-pane

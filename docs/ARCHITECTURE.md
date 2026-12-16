@@ -218,6 +218,15 @@ three problems disappear **structurally**.
   host is offline, once per outage rather than per retry, and says it is back when it attaches.
   An offline host does not count toward the shared transport status, so panes on healthy hosts
   do not show a reconnecting state.
+- **A terminal ends when its person may no longer use it.** The upgrade is where it is decided who may
+  open one; while it is open the API asks again (`apps/api/src/terminal/terminal-access.ts`). When
+  somebody is taken out of an organization, leaves it, or it is deleted, their terminals on its hosts
+  end at once; when they sign out, are banned, or revoke the key it was opened with, at the next check
+  (every 30 seconds). The question is about the terminal's own scope, so terminals in another
+  organization or on the person's own hosts stay. Only a definite no ends one: while the database is
+  away every terminal stays open and the next check asks again. The host sees what it sees when a tab
+  is closed, so the session goes on. The close code is 4403. The browser tries once more, with the
+  login it has now, and then stops: the pane says why, and coming back to the page tries once again.
 - A successful WebSocket upgrade alone does not confirm recovery. The client resets its backoff
   and reports reconnection after `ready` or output confirms the terminal. A handshake that never
   completes is closed after 15 seconds; retries stop when the pane is closed or its relay disposed.

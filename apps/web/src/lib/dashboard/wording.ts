@@ -61,6 +61,7 @@ export function relayMessages(t: Messages): RelayMessages {
   return {
     reconnecting: t.dash.terminal.reconnecting,
     hostOffline: t.dash.terminal.hostOffline,
+    accessEnded: t.pdmux.pane.accessEnded,
     restored: t.dash.terminal.restored,
     dropped: (bytes: number) => t.dash.terminal.dropped.replace("{count}", String(bytes)),
     failed: (message: string) => t.dash.terminal.failed.replace("{message}", message),

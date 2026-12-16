@@ -59,6 +59,7 @@ const SLOT = { id: 's1', hostId: 'h1', kind: 'attach' as const, session: 'main' 
 /** The app's Korean wording, read from its catalogue rather than copied into this file. */
 const KOREAN: Record<string, string> = {
 	'pdmux.pane.connectionLost': korean.pdmux.pane.connectionLost,
+	'pdmux.pane.accessEnded': korean.pdmux.pane.accessEnded,
 	'pdmux.sidebar.connectionLost': korean.pdmux.sidebar.connectionLost,
 	'pdmux.pane.shell': korean.pdmux.pane.shell,
 };
@@ -101,6 +102,32 @@ describe('[TC-PDUI-238] a pane cut off from the server is covered, not left look
 		const { view } = await mounted({ connectionLost: false });
 		expect(view.container.querySelector('[data-pdmux-lost]')).toBeNull();
 		expect(view.container.querySelector('[data-pdmux-pane]')?.classList.contains('pdmux-cut-off')).toBe(false);
+	});
+});
+
+describe('[TC-PDWEB-479] a pane whose person lost access says so', () => {
+	it('is covered with the reason, whether or not its host is still on the list, and promises no reconnecting', async () => {
+		for (const reachable of [true, false]) {
+			const { view } = await mounted({ transport: 'ended', reachable });
+			const cover = view.container.querySelector('[data-pdmux-lost]');
+			expect(cover?.textContent?.trim()).toBe(KOREAN['pdmux.pane.accessEnded']);
+			expect(cover?.getAttribute('role')).toBe('status');
+			expect(view.container.querySelector('[data-pdmux-transport]')).toBeNull();
+			expect(view.container.querySelector('[data-pdmux-pane]')?.classList.contains('pdmux-unreachable')).toBe(false);
+			view.unmount();
+		}
+	});
+
+	it('refuses what is typed into it visibly, and is an ordinary pane again once it is back', async () => {
+		const { view, typing, adapter } = await mounted({ transport: 'ended' });
+		typing.type('ls\r');
+		await tick();
+		expect(adapter.sent).toEqual([]);
+		expect(view.container.querySelector('[data-pdmux-refused]')?.getAttribute('data-pdmux-refused')).toBe('true');
+		await view.rerender({ transport: 'open' });
+		expect(view.container.querySelector('[data-pdmux-lost]')).toBeNull();
+		typing.type('ls\r');
+		expect(adapter.sent).toEqual(['ls\r']);
 	});
 });
 

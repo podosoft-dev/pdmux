@@ -46,6 +46,15 @@ Caddyfile and k3s Ingress already encode this order. Preserve `Upgrade`, `Connec
 `X-Forwarded-Proto` and `X-Forwarded-Host` when using another gateway, and send `X-Forwarded-For` as
 a single address (§1-3).
 
+**A terminal opens for pdmux's own pages only.** The API looks at the `Origin` a signed-in browser
+sends with `/terminal/ws` and refuses a page of another address (403). Its own are the address the
+request itself went to (the `Host` the gateway passes on, so a tunnel with a name of its own works
+without further settings) and every address in `CORS_ORIGIN`, patterns included: the same list a
+sign-in is checked against. A gateway that puts another name in `Host` needs its public address in
+`CORS_ORIGIN`. The log names each refused address once, as `Refused a terminal to a page at …`.
+Without `CORS_ORIGIN` nothing is refused and the log says that once. API keys, the desktop app and
+the iPhone app are not pages and are not asked.
+
 ### 1-1. ⚠ `vite dev` is not a serving path
 
 The table above is **the whole serving shape** — what reaches users is **a container holding the

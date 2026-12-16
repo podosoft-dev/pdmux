@@ -22,7 +22,8 @@ import { SESSION_NAME_PATTERN, TERMINAL_WS_PATH, parseTerminalServerFrame } from
 import type { TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from "@pdmux/ui";
 
 /** What the page shows about the relay itself. */
-export type RelayStatus = "idle" | "connecting" | "open" | "reconnecting" | "closed";
+/** `ended`: the person may no longer use the terminals, and nothing is retried. `closed`: the relay is gone with its page. */
+export type RelayStatus = "idle" | "connecting" | "open" | "reconnecting" | "ended" | "closed";
 
 /**
  * The subset of `WebSocket` this class uses.
@@ -45,6 +46,8 @@ export interface RelayMessages {
   reconnecting: string;
   /** Written once per outage when the relay says the pane's host has no connected agent. */
   hostOffline: string;
+  /** Written once when the person may no longer use this host's terminals and nothing is retried. */
+  accessEnded: string;
   restored: string;
   dropped: (bytes: number) => string;
   failed: (message: string) => string;
@@ -83,6 +86,7 @@ export interface TerminalRelayOptions {
 const DEFAULT_MESSAGES: RelayMessages = {
   reconnecting: "reconnecting to the relay",
   hostOffline: "the host is offline; retrying until its agent reconnects",
+  accessEnded: "you can no longer use this terminal. Sign in again or ask an administrator for access, then reload the page",
   restored: "reconnected",
   dropped: (bytes) => `${bytes} bytes dropped`,
   failed: (message) => message,
@@ -96,6 +100,16 @@ const PING_INTERVAL_MS = 10_000;
 const PING_MISSES = 2.5;
 /** The API relay's close code for a host without a connected agent (`terminal-relay.service.ts`). */
 const HOST_OFFLINE_CLOSE = 4001;
+/**
+ * The API's close code for a terminal whose person may no longer use it: signed out, taken out of the
+ * organization, or its organization gone (`apps/api/src/terminal/terminal-access.ts`).
+ *
+ * ⚠ ASKED ONCE MORE, THEN LEFT ALONE. Every other close is retried for as long as the pane is open,
+ * and a refused upgrade looks like any failed one to a browser, so a person who lost access had a page
+ * that asked again every eight seconds for good. The one question is for the person who still has
+ * access with the login this browser holds NOW (a new password signs the old login out).
+ */
+const ACCESS_ENDED_CLOSE = 4403;
 
 /** ANSI-dimmed, on its own lines, so a notice cannot be mistaken for program output. */
 function notice(text: string): string {
@@ -115,7 +129,7 @@ export function bannerStatus(statuses: Readonly<Record<string, RelayStatus>>, re
   for (const status of ["reconnecting", "connecting", "open"] as const) {
     if (counted.includes(status)) return status;
   }
-  return counted.includes("closed") ? "closed" : "idle";
+  return counted.includes("ended") ? "ended" : counted.includes("closed") ? "closed" : "idle";
 }
 
 /** Same-origin URL for the relay; the session cookie is what authenticates it. */
@@ -162,6 +176,8 @@ interface PaneEntry {
   attached: boolean;
   /** Told that its host is offline, and not attached since. */
   offline: boolean;
+  /** Told that the person's access ended, and not attached since. */
+  ended: boolean;
   closed: boolean;
 }
 
@@ -174,6 +190,11 @@ interface HostConnection {
   hadConnection: boolean;
   /** The relay's last close said the host has no agent; cleared once a pane attaches. */
   hostOffline: boolean;
+  /**
+   * `asked`: the server ended this person's access and one more connection is being tried.
+   * `ended`: that one was refused as well; only the person coming back to the page tries again.
+   */
+  access: "held" | "asked" | "ended";
   panes: Map<string, PaneEntry>;
   /** Last status reported through `onHostStatus`. */
   status: RelayStatus;
@@ -263,6 +284,7 @@ export class TerminalRelay implements TerminalAdapter {
       started: false,
       attached: false,
       offline: false,
+      ended: false,
       closed: false,
     };
     connection.panes.set(entry.termId, entry);
@@ -430,6 +452,7 @@ export class TerminalRelay implements TerminalAdapter {
       connectHandle: null,
       hadConnection: false,
       hostOffline: false,
+      access: "held",
       panes: new Map(),
       status: "idle",
       reachable: null,
@@ -485,6 +508,7 @@ export class TerminalRelay implements TerminalAdapter {
     let anyReconnecting = false;
     let anyOpen = false;
     let anyConnecting = false;
+    let anyEnded = false;
     for (const connection of this.connections.values()) {
       const status = this.connectionStatus(connection);
       if (status !== connection.status) {
@@ -494,10 +518,11 @@ export class TerminalRelay implements TerminalAdapter {
       if (status === "reconnecting") anyReconnecting = true;
       else if (status === "connecting") anyConnecting = true;
       else if (status === "open") anyOpen = true;
+      else if (status === "ended") anyEnded = true;
     }
     if (anyReconnecting) return this.setStatus("reconnecting");
     if (anyConnecting) return this.setStatus("connecting");
-    this.setStatus(anyOpen ? "open" : "idle");
+    this.setStatus(anyOpen ? "open" : anyEnded ? "ended" : "idle");
   }
 
   /** One host's state: the same rules as the whole screen, without the other hosts. */
@@ -507,6 +532,7 @@ export class TerminalRelay implements TerminalAdapter {
     // would mark every healthy pane on the screen as reconnecting — in the toolbar's total and
     // in the per-host banner alike, which is why the rule lives here and not in the total.
     if (connection.hostOffline) return "idle";
+    if (connection.access === "ended") return "ended";
     if (connection.retryHandle !== null || (connection.hadConnection && !connection.socket)) return "reconnecting";
     if (connection.socket?.readyState === OPEN && [...connection.panes.values()].every((pane) => pane.attached)) return "open";
     if (connection.attempts > 0) return "reconnecting";
@@ -527,6 +553,7 @@ export class TerminalRelay implements TerminalAdapter {
       if (connection.connectHandle !== null) this.cancel(connection.connectHandle);
       connection.connectHandle = null;
       connection.hadConnection = true;
+      connection.access = "held";
       this.watch(connection, socket);
       // Re-open every live pane. The default target is a multiplexer session, so
       // this reattaches to work that kept running while the socket was away.
@@ -547,16 +574,22 @@ export class TerminalRelay implements TerminalAdapter {
     // otherwise stay blank while it retries. Say so once per outage, not per retry.
     const hostOffline = code === HOST_OFFLINE_CLOSE;
     connection.hostOffline = hostOffline;
+    if (code === ACCESS_ENDED_CLOSE) { connection.access = "asked"; connection.attempts = 0; }
+    else if (connection.access === "asked") connection.access = "ended";
+    const ended = connection.access === "ended";
     for (const pane of connection.panes.values()) {
       if (hostOffline) {
         if (!pane.offline) this.emit(pane, notice(this.messages.hostOffline));
         pane.offline = true;
+      } else if (ended) {
+        if (!pane.ended) this.emit(pane, notice(this.messages.accessEnded));
+        pane.ended = true;
       } else if (pane.attached) this.emit(pane, notice(this.messages.reconnecting));
       pane.attached = false;
       // What the host said about the size was true of that socket; the next one says again.
       this.setSize(pane, undefined);
     }
-    if (connection.panes.size > 0) this.retry(connection);
+    if (connection.panes.size > 0 && !ended) this.retry(connection);
     this.refreshStatus();
   }
 
@@ -598,7 +631,7 @@ export class TerminalRelay implements TerminalAdapter {
       // Input typed while the relay is away is genuinely lost — the pane has already
       // said so in its scrollback, which is more honest than replaying keystrokes
       // into a shell that may have moved on.
-      this.ensureSocket(connection);
+      if (connection.access !== "ended") this.ensureSocket(connection);
       return;
     }
     try {
@@ -680,10 +713,11 @@ export class TerminalRelay implements TerminalAdapter {
   private attached(connection: HostConnection, pane: PaneEntry): void {
     // A successful upgrade is not a restored terminal: the agent may still be
     // offline. Reset backoff and announce recovery only after terminal frames arrive.
-    if ((pane.started || pane.offline) && !pane.attached) this.emit(pane, notice(this.messages.restored));
+    if ((pane.started || pane.offline || pane.ended) && !pane.attached) this.emit(pane, notice(this.messages.restored));
     pane.started = true;
     pane.attached = true;
     pane.offline = false;
+    pane.ended = false;
     connection.attempts = 0;
     connection.hostOffline = false;
     this.refreshStatus();

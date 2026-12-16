@@ -11,6 +11,15 @@ import { SERVER_VERSION } from "../version";
 import { isVerifyDial, VerifyDialBudget } from "../agents/agent-verify";
 import { desktopLinkRevoked as linkRevoked } from "../agents/agent-disconnect.service";
 import { hashAgentToken } from "../agents/agent-token.crypto";
+import type { MembershipChange, Memberships } from "../auth/memberships";
+import {
+  ACCESS_ENDED_CLOSE,
+  ACCESS_ENDED_REASON,
+  credentialsOf,
+  sessionBehind,
+  terminalAccess,
+  type TerminalAccess,
+} from "../terminal/terminal-access";
 import { authorizeTerminal, type TerminalPrincipal } from "../terminal/terminal-auth";
 import type { PdmuxServices } from "./pdmux.services";
 
@@ -39,6 +48,8 @@ export interface TerminalAcceptContext {
   hostLabel: string;
   principal: TerminalPrincipal;
   bufferBytes: number;
+  /** What the upgrade request said about who asks, to ask again while the terminal is open. */
+  credentials: Headers;
   /** The address the API resolved for the upgrade request; null when it has none. */
   clientAddress: string | null;
 }
@@ -46,6 +57,8 @@ export interface TerminalAcceptContext {
 interface TerminalConnection {
   connectionId: string;
   hostLabel: string;
+  principal: TerminalPrincipal;
+  credentials: Headers;
   alive: boolean;
   openedAt: number;
 }
@@ -65,8 +78,13 @@ export class PdmuxGateway {
   private readonly terminalBackpressure = new WeakSet<BunSocket>();
   private readonly verifyBudget = new VerifyDialBudget();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private rechecking = false;
 
-  constructor(private readonly services: PdmuxServices) {}
+  /** `memberships` is absent in the desktop app, which has no organizations. */
+  constructor(
+    private readonly services: PdmuxServices,
+    private readonly memberships?: Pick<Memberships, "organizationRoles">,
+  ) {}
 
   start(): void {
     this.pingTimer ??= setInterval(() => this.sweep(), PING_INTERVAL_MS);
@@ -206,6 +224,7 @@ export class PdmuxGateway {
       hostLabel: result.host.label,
       principal: result.principal,
       bufferBytes: terminalBufferBytes,
+      credentials: credentialsOf(request.headers),
       clientAddress: clientAddressOf(request.headers) ?? null,
     };
   }
@@ -231,6 +250,8 @@ export class PdmuxGateway {
     this.terminalConnections.set(socket, {
       connectionId,
       hostLabel: context.hostLabel,
+      principal: context.principal,
+      credentials: context.credentials,
       alive: true,
       openedAt: Date.now(),
     });
@@ -255,6 +276,57 @@ export class PdmuxGateway {
   terminalPong(socket: BunSocket): void {
     const connection = this.terminalConnections.get(socket);
     if (connection) connection.alive = true;
+  }
+
+  /**
+   * Ends the terminals of somebody who left an organization, or of everybody in one that is gone, as
+   * soon as it happened. Best effort by its nature (another replica's event can be lost), so
+   * `recheckTerminals` asks for every open terminal as well.
+   */
+  membershipChanged(change: Pick<MembershipChange, "kind" | "organizationId" | "userId">): void {
+    if (change.kind !== "member-removed" && change.kind !== "organization-deleted") return;
+    for (const [socket, { principal }] of [...this.terminalConnections]) {
+      if (principal.scopeId !== change.organizationId) continue;
+      if (change.kind === "member-removed" && principal.userId !== change.userId) continue;
+      this.endTerminal(socket);
+    }
+  }
+
+  /** Ends every terminal whose person signed out, was banned or lost the organization since it opened. */
+  async recheckTerminals(): Promise<void> {
+    if (this.rechecking) return;
+    this.rechecking = true;
+    try {
+      // A screen of panes on several hosts is several sockets of one login: asked once.
+      const answers = new Map<string, TerminalAccess>();
+      for (const [socket, { principal, credentials }] of [...this.terminalConnections]) {
+        const login = JSON.stringify([principal.userId, principal.scopeId, ...credentials]);
+        const access = answers.get(login) ?? await terminalAccess(
+          principal,
+          () => sessionBehind(this.services.auth, credentials),
+          async (userId, organizationId) => !this.memberships || (await this.memberships.organizationRoles(userId, organizationId)) !== null,
+        );
+        answers.set(login, access);
+        if (access === "ended") this.endTerminal(socket);
+      }
+      const unknown = [...answers.values()].filter((access) => access === "unknown").length;
+      if (unknown > 0) this.logger.warn(`Terminal access not checked for ${unknown} login(s): no answer. Their terminals stay open`);
+    } finally {
+      this.rechecking = false;
+    }
+  }
+
+  /**
+   * ⚠ THE SAME AS THE PERSON CLOSING THE TAB, as far as the host goes: the viewer leaves and the
+   * session goes on. It is the organization's work, not theirs.
+   */
+  private endTerminal(socket: BunSocket): void {
+    const connection = this.terminalConnections.get(socket);
+    if (!connection) return;
+    // Before the socket closes, so that nothing it still sends reaches the host.
+    this.services.terminalRelay.closeConnection(connection.connectionId, "access-ended");
+    this.terminalClose(socket, ACCESS_ENDED_CLOSE, ACCESS_ENDED_REASON);
+    socket.close(ACCESS_ENDED_CLOSE, ACCESS_ENDED_REASON);
   }
 
   terminalClose(socket: BunSocket, code: number, reason: string): void {
@@ -290,6 +362,7 @@ export class PdmuxGateway {
       connection.alive = false;
       try { socket.ping(); } catch { /* collected on the next pass */ }
     }
+    void this.recheckTerminals();
   }
 
   private ingestFailed(hostId: string, error: unknown): void {

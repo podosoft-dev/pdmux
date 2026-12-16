@@ -28,6 +28,16 @@
   that one. Somebody who is not an administrator cannot make one: they manage their own hosts signed
   in, or over MCP with an account token of the admin tier (`docs/MCP.md` §1). No key of any tier
   chooses who is in an organization's teams; a person signed in does.
+- An open terminal ends when its person may no longer use it. Taking somebody out of an organization,
+  or deleting the organization, ends their terminals on its hosts within seconds; signing out, being
+  banned, or revoking the API key a terminal was opened with ends it within half a minute. Their
+  terminals elsewhere stay open, the sessions on the host go on, and nothing ends while the database
+  is away. The pane says that access ended and stops reconnecting.
+- A terminal opens for pdmux's own pages only: a signed-in browser's request from a page of another
+  address is refused. Its own are the address the request went to and every address in `CORS_ORIGIN`.
+  If terminals stay on "reconnecting" after this update, the log names the refused address; add it
+  to `CORS_ORIGIN` (docs/OPERATIONS.md §1). Without `CORS_ORIGIN` nothing changes. API keys, the
+  desktop app and the iPhone app connect as before.
 - PodoKit 1.15.0: only an owner, admin or manager of an organization can add a person to it. When
   a person is removed from an organization or leaves it, or the organization is deleted, every one
   of their logins leaves it at once and shows their own hosts.

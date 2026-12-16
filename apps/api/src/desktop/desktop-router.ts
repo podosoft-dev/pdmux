@@ -5,6 +5,7 @@ import { getAuth } from "../auth/auth-provider";
 import { assertCanManageFleet, assertCanOperateFleet, resolveScopeId } from "../fleet/session-scope";
 import { requireFileAccess } from "../auth/key-surface";
 import { DesktopBridge, safeHeaders } from "./bridge";
+import { ACCESS_ENDED_CLOSE, ACCESS_ENDED_REASON, refusesAccess, terminalAccess } from "../terminal/terminal-access";
 import type { DesktopClient } from "./desktop-client";
 import type { DesktopLinks, DesktopLinkState } from "./desktop-links";
 import type { DesktopService } from "./desktop.service";
@@ -16,12 +17,15 @@ interface Peer { bridge: DesktopBridge; close: () => void }
 export interface TerminalSocket { send(data: string): unknown; close(code?: number, reason?: string): void }
 interface TerminalChannel { controller: ReadableStreamDefaultController<Uint8Array>; abort: AbortController; queued: number }
 
+async function isMember(userId: string, organizationId: string): Promise<boolean> {
+  const context = await getAuth().$context;
+  return (await context.adapter.findOne({ model: "member", where: [{ field: "organizationId", value: organizationId }, { field: "userId", value: userId }] })) !== null;
+}
+
 export async function requireCurrentScope(session: AuthSession): Promise<void> {
   const org = session.session.activeOrganizationId;
   if (typeof org !== "string" || !org) return;
-  const context = await getAuth().$context;
-  const member = await context.adapter.findOne({ model: "member", where: [{ field: "organizationId", value: org }, { field: "userId", value: session.user.id }] });
-  if (!member) throw new AppException("DESKTOP_SCOPE_REVOKED", "Workspace access was revoked", 403);
+  if (!(await isMember(session.user.id, org))) throw new AppException("DESKTOP_SCOPE_REVOKED", "Workspace access was revoked", 403);
 }
 
 export class DesktopRouter {
@@ -164,20 +168,34 @@ export class DesktopRouter {
     if (!binding && await this.service.hasForeignBinding(id)) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
     return null;
   }
-  openTerminal(socket: TerminalSocket, target: { session: AuthSession; binding: DesktopRecord; request: Request }): void {
+  openTerminal(socket: TerminalSocket, target: { session: AuthSession; binding: DesktopRecord; request: Request }, checkEveryMs = 5_000): void {
     let controller!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start(value) { controller = value; }, pull: () => { const channel = this.terminals.get(socket); if (channel) channel.queued = 0; } });
     const abort = new AbortController();
+    const scopeId = resolveScopeId(target.session);
+    const end = (code: number, reason: string): void => { this.closeTerminal(socket); socket.close(code, reason); };
+    const check = async (): Promise<void> => {
+      const now: { session: AuthSession | null } = { session: null };
+      const access = await terminalAccess({ userId: target.session.user.id, scopeId }, async () => {
+        now.session = await this.service.pdmux.auth.requireSession(new Request(target.request.url, { headers: target.request.headers }));
+        return now.session;
+      }, isMember);
+      if (access === "ended") return end(ACCESS_ENDED_CLOSE, ACCESS_ENDED_REASON);
+      // The database or the session lookup did not answer: the next check asks again.
+      if (access === "unknown" || !now.session) return;
+      // Still theirs, but not from here now: another workspace is open, or the host is off or gone.
+      // The browser keeps trying, as for any other close.
+      const usable = resolveScopeId(now.session) === scopeId && (await this.service.pdmux.hosts.get(scopeId, target.binding.hostId!).then(
+        (host) => host.enabled,
+        (error: unknown) => !refusesAccess(error),
+      ));
+      if (!usable) end(1008, "permission revoked");
+    };
     let checking = false;
     const timer = setInterval(() => {
       if (checking) return; checking = true;
-      void this.service.pdmux.auth.requireSession(new Request(target.request.url, { headers: target.request.headers })).then(async current => {
-        await requireCurrentScope(current);
-        if (current.user.id !== target.session.user.id || resolveScopeId(current) !== resolveScopeId(target.session)) throw new Error("Workspace changed");
-        const host = await this.service.pdmux.hosts.get(resolveScopeId(current), target.binding.hostId!);
-        if (!host.enabled) throw new Error("Host disabled");
-      }).catch(() => { this.closeTerminal(socket); socket.close(1008, "permission revoked"); }).finally(() => { checking = false; });
-    }, 5_000);
+      void check().finally(() => { checking = false; });
+    }, checkEveryMs);
     abort.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
     this.terminals.set(socket, { controller, abort, queued: 0 });
     void this.request(target.session, target.binding, { hostKey: target.binding.key, method: "WS", path: "/terminal/ws", headers: {} }, stream, abort.signal).then(async response => {

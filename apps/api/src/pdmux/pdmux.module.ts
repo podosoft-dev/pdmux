@@ -1,5 +1,6 @@
 import { AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
 import { Elysia } from "elysia";
+import { MEMBERSHIPS } from "../auth/memberships";
 import { ACCESS_POLICY, type PodokitModule } from "../core/services";
 import { automationHttpPlugin } from "../automation/automation.http";
 import { claimsHttpPlugin } from "../claims/claims.http";
@@ -13,8 +14,10 @@ export const pdmuxModule: PodokitModule = {
   name: "pdmux",
   configure: (env, services): void => {
     const pdmux = createPdmuxServices(services, env);
-    const gateway = new PdmuxGateway(pdmux);
-    services.register(PDMUX_GATEWAY, gateway, () => gateway.close());
+    const memberships = services.tryResolve(MEMBERSHIPS);
+    const gateway = new PdmuxGateway(pdmux, memberships);
+    const unsubscribe = memberships?.onChange((change) => gateway.membershipChanged(change));
+    services.register(PDMUX_GATEWAY, gateway, () => { unsubscribe?.(); gateway.close(); });
     services.onStart(() => gateway.start());
     const access = services.resolve(ACCESS_POLICY);
     access.register("*", "/mcp", "public");

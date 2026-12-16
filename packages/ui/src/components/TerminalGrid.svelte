@@ -92,12 +92,12 @@
 		/** Draw the gesture readout over every pane. See `TerminalPane`; off by default. */
 		diagnostics?: boolean;
 		/** What the transport is doing — every pane says so while it is not `open`. */
-		transport?: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
+		transport?: 'idle' | 'connecting' | 'open' | 'reconnecting' | 'ended' | 'closed';
 		/**
 		 * The transport for ONE host, when the adapter can tell hosts apart. A pane shows its
 		 * own host's state; `transport` remains the answer for adapters that cannot.
 		 */
-		transportFor?: (hostId: string) => 'idle' | 'connecting' | 'open' | 'reconnecting' | 'closed';
+		transportFor?: (hostId: string) => 'idle' | 'connecting' | 'open' | 'reconnecting' | 'ended' | 'closed';
 		/** Every pane is cut off from the server; see `TerminalPane`'s `connectionLost`. */
 		connectionLost?: boolean;
 		/**

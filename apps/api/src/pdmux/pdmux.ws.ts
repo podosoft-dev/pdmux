@@ -6,6 +6,8 @@ import { DESKTOP_LINK_REVOKED } from "../agents/agent-disconnect.service";
 import { AppException } from "../common/app-exception";
 import type { AppPlugin, ServiceKey } from "../core/services";
 import { GOING_AWAY } from "../core/shutdown";
+import { ProductLogger } from "../logging/product-logger";
+import { createTerminalOriginGuard, type TerminalOriginGuard } from "../terminal/terminal-origin";
 import {
   PdmuxGateway,
   type AgentAcceptContext,
@@ -58,7 +60,11 @@ interface ClosableSocket {
   close(code?: number, reason?: string): void;
 }
 
-export function createPdmuxWsPlugin(gateway: PdmuxGateway, desktop?: DesktopRouter): AppPlugin {
+export function createPdmuxWsPlugin(
+  gateway: PdmuxGateway,
+  desktop?: DesktopRouter,
+  requireOwnPage: TerminalOriginGuard = createTerminalOriginGuard({ log: new ProductLogger("TerminalOrigin") }),
+): AppPlugin {
   return ({ shutdown }) => {
     const agentContexts = new WeakMap<Request, AgentAcceptContext>();
     const routedTerminals = new WeakMap<Request, NonNullable<Awaited<ReturnType<DesktopRouter["terminalBinding"]>>>>();
@@ -106,6 +112,7 @@ export function createPdmuxWsPlugin(gateway: PdmuxGateway, desktop?: DesktopRout
       .ws(TERMINAL_WS_PATH, {
         beforeHandle: async ({ request }) => {
           try {
+            await requireOwnPage(request.headers);
             const context = await gateway.authorizeTerminal(request);
             const target = await desktop?.terminalBinding(request);
             if (target) routedTerminals.set(request, target);

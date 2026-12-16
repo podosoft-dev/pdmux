@@ -77,6 +77,9 @@
 		'pdmux.pane.connectionLost': korean.pdmux.pane.connectionLost,
 		'pdmux.sidebar.connectionLost': korean.pdmux.sidebar.connectionLost,
 	};
+	/** `?ended` is a screen whose person may no longer use its terminals; `?ended=ko` in the app's Korean. */
+	const ended = query.get('ended');
+	const endedWords: Record<string, string> = { 'pdmux.pane.accessEnded': korean.pdmux.pane.accessEnded };
 	/**
 	 * `?missing` makes every pane a native session the host no longer has (SESSION_NOT_FOUND),
 	 * with the reopen button and a socket that is not `open` — the reconnecting line must stay
@@ -98,6 +101,7 @@
 		return prefix ? activityWords[prefix]?.[key.slice(prefix.length)] ?? fallback : fallback;
 	};
 	const lostT = lost === 'ko' ? (key: string, fallback: string): string => lostWords[key] ?? fallback
+		: ended === 'ko' ? (key: string, fallback: string): string => endedWords[key] ?? fallback
 		: missing === 'ko' ? (key: string, fallback: string): string => missingWords[key] ?? fallback
 		: activityQuery === 'ko' ? activityT : undefined;
 	// --- ?screen=panehead ---------------------------------------------------------------------
@@ -713,7 +717,7 @@
 	</div>
 {:else if screen === 'panehead'}
 	<!--
-		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0&focus=<pane id>&run=1&runlabel=<chars>&runtags=<0-4>&intervened=1&reconnecting=1&lost=1`: the
+		`?screen=panehead&w=<pane width>&theme=pdmux|dracula|light&tags=<0-6>&name=<chars>&slab=0&focus=<pane id>&run=1&runlabel=<chars>&runtags=<0-4>&intervened=1&reconnecting=1&lost=1&ended=ko`: the
 		terminal grid as the desktop draws it (a slab, 2x2) with the longest head there is. Pane one is
 		focused and carries a display name of `name` characters and `tags` long tags; pane two is a
 		session waiting for a person; pane three is plain; pane four has a short name and two tags.
@@ -726,8 +730,9 @@
 			{adapter}
 			sweepMs={0}
 			slab={paneHeadSlab}
-			transport={query.get('reconnecting') === '1' ? 'reconnecting' : 'open'}
+			transport={ended !== null ? 'ended' : query.get('reconnecting') === '1' ? 'reconnecting' : 'open'}
 			connectionLost={query.get('lost') === '1'}
+			t={ended !== null ? lostT : undefined}
 			onFocus={(slotId) => (paneHeadLayout = focusSlot(paneHeadLayout, slotId))}
 			onZoom={(slotId) => (paneHeadLayout = toggleZoom(paneHeadLayout, slotId))}
 			paneActions={sizeQuery !== null ? appPill : undefined}
@@ -820,7 +825,7 @@
 				onReadHistory={historyAnswer}
 				onZoom={(slotId) => (layout = toggleZoom(layout, slotId))}
 				connectionLost={Boolean(lost)}
-				transport={missing !== null ? 'idle' : undefined}
+				transport={ended !== null ? 'ended' : missing !== null ? 'idle' : undefined}
 				t={lostT}
 			/>
 		</div>
