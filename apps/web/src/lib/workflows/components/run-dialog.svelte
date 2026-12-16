@@ -28,6 +28,7 @@
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
   import { startedText } from "../dry-run-view";
+  import { givenInputs } from "../empty-input";
 
   let {
     open = $bindable(false),
@@ -65,12 +66,7 @@
 
   async function start(): Promise<void> {
     if (busy) return;
-    const given: Record<string, unknown> = {};
-    for (const input of inputs) {
-      const value = values[input.key];
-      if (value !== "" && value !== undefined) given[input.key] = value;
-    }
-    const resolved = resolveInputs(inputs, given);
+    const resolved = resolveInputs(inputs, givenInputs(inputs, values));
     if (!resolved.ok) {
       problems = Object.fromEntries(resolved.issues.map((issue) => [issue.path.replace(/^inputs\./, ""), issue.code]));
       return;

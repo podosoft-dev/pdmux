@@ -66,7 +66,7 @@ const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSI
  * Not a step's or a run's code: a trace's note (`workflows.service.ts`), never written onto a run, that the read takes for one
  * (`code: "…"`). The trace panel says it (`workflows.trace.noteText`); the test asks that it does, in both languages.
  */
-const TRACE_NOTES: readonly string[] = ["TRIGGER_WITHHELD"];
+const TRACE_NOTES: readonly string[] = ["INPUTS_FROM_TRIGGER", "TRIGGER_WITHHELD"];
 
 /** The trace notes the catalogue says in words, in both languages. */
 function traceNotesSaid(): Set<string> {

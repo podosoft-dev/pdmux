@@ -541,12 +541,13 @@ describe("[TC-PDFLOW-495] a trace is bounded through the service and the MCP too
   });
 
   for (const kilobytes of [71, 190]) {
-    it(`holds the thread under 250 ms and the answer under its cap for an input of ${kilobytes} KiB named in every step`, async () => {
+    it(`holds the thread under 250 ms and the answer under its cap for a value of ${kilobytes} KiB named in every step`, async () => {
       const f = await fixture();
       const created = await f.admin.create(ORG, owner, wideDraft(1, "x"));
-      const draft = wideDraft(12, "{{ inputs.a }}".repeat(280));
+      // In the trigger: an input this long is refused, as a start refuses it.
+      const draft = wideDraft(12, "{{ trigger.a }}".repeat(260));
       const began = performance.now();
-      const trace = await f.service.trace(ORG, created.id, { definition: draft, inputs: { a: "\u{1F600}".repeat((kilobytes * 1024) / 4) } }, FULL_READER);
+      const trace = await f.service.trace(ORG, created.id, { definition: draft, trigger: { a: "\u{1F600}".repeat((kilobytes * 1024) / 4) } }, FULL_READER);
       expect(performance.now() - began).toBeLessThan(250);
       expect(trace.end.kind).toBe("too-large");
       expect(JSON.stringify(trace).length).toBeLessThan(1_300_000);

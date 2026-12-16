@@ -11,6 +11,7 @@
 import { compareCondition } from './workflow-runtime.js';
 import type { PatternAsk } from './workflow-match.js';
 import { execOutcomeBranches } from './workflow-exec.js';
+import { emptyInputMessage, emptyInputRule } from './workflow-empty-inputs.js';
 import { PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 import { edgeConditions, HANDOFF_TYPE, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
@@ -141,16 +142,18 @@ export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'>, co
 	const done = (): boolean => (options.first === true && problems.length > 0) || options.budget?.spent != null;
 	const text = (field: string, name: string, template: string, encode?: (value: string) => string): void => {
 		const missing = missingIsEmpty(node, name) ? 'empty' : 'error';
+		const empty = emptyInputRule(node.type, name, template);
 		if (options.first) {
-			const rendered = renderTemplate(template, ctx, { missing, ...(encode ? { encode } : {}) });
+			const rendered = renderTemplate(template, ctx, { missing, empty, ...(encode ? { encode } : {}) });
 			if (rendered.ok) fields.push({ field, value: rendered.value, emptyParts: rendered.emptyParts });
 			else problems.push({ field, expression: `{{ ${rendered.path} }}`, code: rendered.code, message: rendered.message });
 			return;
 		}
-		const rendered = renderTemplatePartial(template, ctx, { ...(encode ? { encode } : {}), ...(options.budget ? { budget: options.budget } : {}), ...(missing === 'empty' ? { empty: true } : {}) });
+		const rendered = renderTemplatePartial(template, ctx, { ...(encode ? { encode } : {}), ...(options.budget ? { budget: options.budget } : {}), ...(missing === 'empty' ? { missing } : {}), empty });
 		fields.push({ field, value: rendered.value });
 		if (rendered.syntax) problems.push({ field, expression: rendered.syntax.path === '' ? template.slice(0, 80) : `{{ ${rendered.syntax.path} }}`, code: 'TEMPLATE_SYNTAX', message: rendered.syntax.message });
 		for (const path of rendered.missing) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: `Nothing at ${path}` });
+		for (const path of rendered.empty) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: emptyInputMessage(path, empty) });
 	};
 	for (const [name, kind] of templateSettings(node)) {
 		if (done()) break;

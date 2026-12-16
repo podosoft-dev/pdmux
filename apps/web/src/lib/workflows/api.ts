@@ -66,7 +66,7 @@ export const workflowsApi = {
    * Where a definition goes with the outputs it is given. Reads only: nothing is sent or stored on the server.
    * `definition` is the editor's draft, saved or not; `fromRunId` takes its outputs from a past run.
    */
-  trace: async (id: string, request: { definition: WorkflowDefinition; fromRunId?: string; outputs?: TraceGiven[]; trigger?: Record<string, unknown>; inputs?: Record<string, unknown> }): Promise<TraceView> =>
+  trace: async (id: string, request: { definition: WorkflowDefinition; fromRunId?: string; outputs?: TraceGiven[]; trigger?: Record<string, unknown>; inputs?: Record<string, unknown>; evaluatePatterns?: boolean }): Promise<TraceView> =>
     (await api.post<{ trace: TraceView }>(`/workflows/${encodeURIComponent(id)}/trace`, request)).trace,
   /** The definition a run was started from: a run keeps its version while the workflow moves on. */
   version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>

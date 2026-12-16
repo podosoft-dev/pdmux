@@ -46,6 +46,7 @@ import {
 import { APPROVAL_APPROVERS_MAX, APPROVAL_FACT_TEMPLATE_MAX, APPROVAL_FACTS_MAX, APPROVER_ID_PATTERN } from './approval-facts.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
+import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { matchPatternProblem } from './workflow-match.js';
 import {
 	TASK_FIELD_PATTERN,
@@ -2559,7 +2560,10 @@ export function coerceInput(input: Pick<WorkflowInput, 'key' | 'type' | 'options
 
 export type InputsResult = { ok: true; values: Record<string, string | number | boolean> } | { ok: false; issues: WorkflowIssue[] };
 
-/** A run's inputs: each declared one coerced, defaults filled, unknown ones refused. */
+/**
+ * A run's inputs: each declared one coerced, defaults filled, unknown ones refused.
+ * ⚠ A DEFAULT OF "" IS A VALUE, in every start: an optional text input that has a default is never absent (`mayBeEmpty`).
+ */
 export function resolveInputs(declared: readonly WorkflowInput[], given: Record<string, unknown>): InputsResult {
 	const issues: WorkflowIssue[] = [];
 	const values: Record<string, string | number | boolean> = {};
@@ -2568,8 +2572,11 @@ export function resolveInputs(declared: readonly WorkflowInput[], given: Record<
 		if (!known.has(key)) issues.push({ path: `inputs.${key}`, code: 'UNKNOWN_FIELD', message: `Unknown input ${key}` });
 	}
 	for (const input of declared) {
-		const raw = Object.hasOwn(given, input.key) ? given[input.key] : input.default;
-		if (raw === undefined || raw === '') {
+		const own = Object.hasOwn(given, input.key) ? given[input.key] : undefined;
+		const blank = mayBeEmpty(input);
+		// "" given where it cannot be a value is "not given": an optional input then takes its default.
+		const raw = own === undefined || (own === '' && !blank && !input.required) ? input.default : own;
+		if (raw === undefined || (raw === '' && !blank)) {
 			if (input.required) issues.push({ path: `inputs.${input.key}`, code: 'FIELD_REQUIRED', message: `${input.key} is required` });
 			continue;
 		}
@@ -2578,4 +2585,13 @@ export function resolveInputs(declared: readonly WorkflowInput[], given: Record<
 		else issues.push({ path: `inputs.${input.key}`, code: 'FIELD_INVALID', message: coerced.message });
 	}
 	return issues.length > 0 ? { ok: false, issues } : { ok: true, values };
+}
+
+/**
+ * An ended run's inputs with the defaults it lacks, for a run that continues it: a run stored before a default of "" was
+ * kept has no such input, and would fail again on the step that reads it. What the run holds is never changed.
+ */
+export function withInputDefaults(declared: readonly WorkflowInput[], stored: Readonly<Record<string, string | number | boolean>>): Record<string, string | number | boolean> {
+	const lacking = declared.filter((input) => !Object.hasOwn(stored, input.key)).map((input) => resolveInputs([input], {}));
+	return Object.assign({}, ...lacking.map((one) => (one.ok ? one.values : {})), stored) as Record<string, string | number | boolean>;
 }

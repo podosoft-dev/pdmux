@@ -642,6 +642,8 @@ export interface WorkflowTraceInput {
   inputs?: Record<string, unknown>;
   trigger?: Record<string, unknown>;
   maxVisits?: number;
+  /** Work out the conditions that match a pattern too. */
+  evaluatePatterns?: boolean;
 }
 
 export interface PdmuxFleetGateway {

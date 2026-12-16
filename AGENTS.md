@@ -266,6 +266,9 @@ steps, `session.check`, `handoff`, `cleanup.start`, `issue.get`'s save); where t
   refuses an unknown field, a bad plain value and an edge on a branch the kind does not have (`EDGE_BAD_CONDITION`,
   `[TC-PDFLOW-001]`). A value the run fills from a template is held to the same rule when the run renders it: copy the
   claim steps (`[TC-PDFLOW-297]`).
+- **An empty input**: a template setting that becomes a command, a folder, a path or an address is listed in
+  `packages/core/src/workflow-empty-inputs.ts`, so an input left empty fails the step instead of cutting the value short. A
+  new template setting fails `[TC-PDFLOW-751]` until it is classed.
 - **Clean-up**: whether it may run in a clean-up graph is `CLEANUP_STEP_TYPES` (`[TC-PDFLOW-080]`). A kind that does
   must work after the run's own state has ended: `claim.check` compares by the run's pick (`[TC-PDCOORD-079]`).
 - **Repeat**: any kind but a trigger, `cleanup.start` and `repeat` may sit inside a repeat group (`REPEAT_BAD_STEP`,

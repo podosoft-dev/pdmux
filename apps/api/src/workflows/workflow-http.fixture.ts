@@ -112,6 +112,8 @@ export async function fixture(): Promise<Fixture> {
     editRun: async (_run: WorkflowRun, _revision: number, edit: { nodeId: string }) => ({ nodeId: edit.nodeId, fields: [] }),
     retryStep: async () => ({ outcome: "retried" }),
     skipStep: async () => undefined,
+    // As the real one answers a trace's pattern, with no deadline: no test here has a pattern that takes long.
+    tracePattern: async (_organizationId: string, _workflowId: string, pattern: string, subject: string) => ({ ok: true, value: new RegExp(pattern).test(subject) }),
     // As the real one stops a clean-up: only one that is running.
     stopCleanup: async (run: WorkflowRun) => {
       const moved = await repos.runs.update({ id: run.id, cleanupStatus: "running" }, { cleanupStatus: "cancelled" });

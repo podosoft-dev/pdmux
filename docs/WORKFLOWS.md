@@ -88,6 +88,27 @@ whether a laptop should act on hosts unattended is a decision of its own.
   `{{ nodes.<id>.output.y }}`, `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` (§5.5), and in a
   clean-up step `{{ end.status }}` and the rest of §5.3. No expressions, no functions, no code. A path that does not resolve
   is an error and the step does nothing.
+- **An input left empty** is one of two things, and the definition says which. An optional `string` or `text` input with a
+  `default` takes empty text as a value: `""` given is `""`, and with `"default": ""` one that is left out reads as `""` too,
+  so a condition on it answers instead of failing. Without a `default` it has no value, given as `""` or not at all, and a
+  step that reads it fails `TEMPLATE_MISSING`. A required input refuses `""`. A number, a yes/no or a choice given as `""`
+  takes its default. The same rule holds for a run started by hand, by a schedule, by a webhook or by an event, for a dry
+  run, for a trace and for a continued run.
+- **An empty input never cuts a command, a folder, a path or an address short.** The step fails `TEMPLATE_MISSING` and
+  nothing is sent when the empty input would leave:
+
+  | setting | refused |
+  | --- | --- |
+  | `host.exec` `args` | an argument it fills only a part of: `rm -rf work/{{ inputs.x }}` does not become `rm -rf work/`. An argument that is the input alone is passed as an empty argument |
+  | a line starting with `!` in `agent.prompt`, `agent.answer`, `agent.task` | the same, because a coding CLI takes it as a command |
+  | `cwd` of `host.exec`, `agent.start`, `agent.judge` | in whole or in part |
+  | `http.request` `path`, the `issue` of `issue.get` and `issue.update`, `issue.get` `save.folder`, the `repo` of a claim step | in whole or in part |
+  | the values an outcome sets (`outcomes[].set`) | in whole or in part, because a later step puts them in its own command |
+
+  Text for a person or a model (a prompt, a message, a comment, a condition, a request's body) takes the empty text.
+- A schedule, a webhook or an event has nobody to fill in a form, so a workflow they start is not saved while a required
+  input has no default or an empty one (`INPUT_DEFAULT_REQUIRED`). When the inputs refuse a tick or an event all the same,
+  no run is made and the server log has one warning with the workflow's id and the inputs' names.
 - **A host command is not a template.** `host.exec`'s `command` is fixed when the workflow is
   saved; only its arguments and working directory are filled in.
 - Saving a changed definition makes a new **version**. A run keeps the version it started with;
@@ -2493,11 +2514,18 @@ same afterwards (`[TC-PDFLOW-402]`).
   answer says so once, as its premise. **A trace never chooses between named branches.** Where the next step depends on
   a choice it was not given (an approval's option, a judge's verdict, a pattern, found or not found, a check's result, a
   task's reading, a wait's outcome, how a repeat ends, a condition whose values were not given) that path **stops**, the step is shown, and it is
-  named as the answer needed; the end is `cannot-tell` (`ANSWER_NEEDED`, or `PATTERN_NOT_RUN` for a pattern) when any
+  named as the answer needed; the end is `cannot-tell` (`ANSWER_NEEDED`, or a `PATTERN_…` code for a pattern) when any
   path stopped. Other paths go on. The per-kind rule is in the tests (`[TC-PDFLOW-538]`). A step's named branch is a
   choice when the step has a way for it, as a run asks (`branchLeaves`): its own edge, one a default gives, or, for a
   step inside a repeat group, the group's (§5.5). So a wait whose `interrupted` comes only from `defaults.any`, or from
   its group, stops the path there too, as a run could take it (`[TC-PDFLOW-637]`).
+- **The inputs are a run's.** `inputs`, even `{}`, is the whole of what the run would start with, by the rules of §2: one left
+  out takes its default or is absent, a step that reads an absent one fails (`fails: true`), and inputs a start would refuse
+  are refused with the same `400 WORKFLOW_INVALID` and the same reasons. With `fromRunId` alone they are that run's, less what
+  this version no longer has, with its defaults; a required one the run did not have is not given. With both, the given ones
+  go over the run's. With neither, a workflow that a schedule, a webhook or an event starts is followed with what that start
+  has (the defaults and nothing else; an `INPUTS_FROM_TRIGGER` note says so), and for one started by hand every input with no
+  default is not given, because a person would fill it in.
 - **A value not given is "not given" through every operator.** A reference to a trigger, an input or an assumed step's
   output that the trace was not given is never turned into a text that happens to compare: `exists` and its opposite,
   `eq`, `ne`, `contains`, `gt` and `lt` all treat it as not given, so the condition **cannot be told**, names its step
@@ -2522,8 +2550,8 @@ same afterwards (`[TC-PDFLOW-402]`).
   cannot use leaves a `GIVEN_NOT_USED` note (`[TC-PDFLOW-582]`).
 - **Not given is not failed.** A template that names a value the trace was not given (an output it assumed, a trigger
   it was not handed) is listed in `unfilled` with `fails: false`, shown as written, and the walk goes on: a real run may
-  have the value. A step fails in a trace only where that is certain: it reads a key that a worked-out step does not have
-  (`fails: true`). Only a certain failure takes the failure edge and starts the clean-up (`[TC-PDFLOW-539]`,
+  have the value. A step fails in a trace only where that is certain: it reads a key that a worked-out step does not have,
+  or an input that is absent for certain (`fails: true`). Only a certain failure takes the failure edge and starts the clean-up (`[TC-PDFLOW-539]`,
   `[TC-PDFLOW-540]`). The end message is built by the function the engine uses (`stepFailureMessage`), so `{{ end.message }}`
   reads the same in both. A trace that ends `succeeded` after assuming a step is worded "if every step ends the ordinary
   way", never a bare success.
@@ -2533,7 +2561,15 @@ same afterwards (`[TC-PDFLOW-402]`).
   field, expression and whether it fails for certain. `undecided`: the steps waiting for an answer. `end`: `succeeded`, `failed`, `handed-over`, `cannot-tell`, or `visit-cap`, `time-cap`, `too-large` or `unfollowable`
   with the node. When the main path ends in failure the clean-up (§5.3) is traced as a run would start it, with
   `{{ end.* }}` filled in.
-- **A pattern is never run.** A `condition` with `matches` is not worked out: a pattern can take a server thread for seconds, and a trace is open to everyone who may read the workflow. It takes the branch given or the past run's. With neither, **it picks nothing**: the walk stops on that path with `end.kind` `cannot-tell` (`PATTERN_NOT_RUN`) and the screen asks for that step's answer; a guessed `false` would have shown a path the run might not take. Where the branch is given or taken from the run, a note says the pattern was not run (`PATTERN_NOT_RUN`). `@pdmux/core` builds no regular expression: `compareCondition` asks its caller for the answer to `matches`, the engine answers it in its bounded pattern evaluator, off the server's thread, and a caller that supplies none gets `NO_PATTERN_ENGINE` (`[TC-PDFLOW-407]`).
+- **A pattern is run only when asked.** A `condition` with `matches` is not worked out by default: a pattern can take the
+  server seconds, and a trace is open to everyone who may read the workflow. It takes the branch given or the past run's.
+  With neither, **it picks nothing**: the path stops there and the step is named (`cannot-tell`, `PATTERN_NOT_RUN`). With
+  `evaluatePatterns: true` (the panel's switch) the same bounded evaluator a run uses answers (§3.13), the step is
+  `computed`, and a branch given for it is not used (`GIVEN_NOT_USED`). At most 20 patterns and 3 seconds in all; after one
+  that takes too long nothing more is run. One without an answer is `PATTERN_TIMEOUT` or `PATTERN_BUSY` in `undecided` and
+  takes neither branch, and the rest stay `PATTERN_NOT_RUN`. A trace has a pattern budget of its own, so it cannot use up
+  what the workflow's runs have. A read-only API or MCP key may not ask for it (`403 TIER_INSUFFICIENT`); a person signed in
+  who may read the workflow may. The patterns of a command's or a task's outcomes are not run: give that step's output.
 - **Secrets are never read.** A connection's headers and the targets a notice goes to are shown as a named placeholder.
 - **Bounds.** At most 300 visits, 2 seconds of walking, and for what the caller hands over, one walk with no recursion
   that runs **first**, before anything stringifies or recurses over it: 256 KiB, 50,000 values and 32 levels of depth (`413`,
@@ -2677,7 +2713,7 @@ not asked.
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
-| `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
+| `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |

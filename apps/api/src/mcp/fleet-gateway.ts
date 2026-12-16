@@ -928,7 +928,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return this.workflows.service.definition(this.scope, workflowId, version);
   }
 
-  /** Reads only: the service's trace touches no engine, writes nothing and audits nothing, as the route's. */
+  /** Reads only: the service's trace touches no engine but, asked to, its pattern evaluator, writes nothing and audits nothing, as the route's. */
   async workflowTrace(workflowId: string, input: WorkflowTraceInput): Promise<unknown> {
     // ⚠ FIRST: the walk over what the caller gave and the key's own budget, before the service does anything with either.
     assertTraceCaller(input);

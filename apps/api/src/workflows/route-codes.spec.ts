@@ -38,10 +38,10 @@ const ROUTES: Record<string, readonly string[]> = {
   ],
 };
 
-/** Thrown in this folder, answered only by other routes (save, edit, pause, webhook, clean-up, claims). */
+/** Thrown in this folder, answered only by other routes (save, edit, pause, trace, webhook, clean-up, claims). */
 const OTHER_ROUTES: readonly string[] = [
   "APPROVER_NOT_MEMBER", "CLAIM_NO_LEASE", "CLEANUP_NOT_RUNNING", "FLEET_ADMIN_REQUIRED", "RUN_FINISHED", "RUN_NOT_PAUSED", "RUN_NOT_RUNNING",
-  "STEP_STARTED", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
+  "STEP_STARTED", "TIER_INSUFFICIENT", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
   "WORKFLOW_VERSION_NOT_FOUND",
 ];
 
@@ -53,7 +53,7 @@ function errorsIn(language: string): Record<string, string> {
 function thrownHere(): Set<string> {
   const codes = new Set<string>();
   for (const name of readdirSync(__dirname)) {
-    if (!name.endsWith(".ts") || name.includes(".spec.")) continue;
+    if (!name.endsWith(".ts") || name.includes(".spec.") || name.includes(".fixture.")) continue;
     for (const match of readFileSync(join(__dirname, name), "utf8").matchAll(/AppException\(\s*"([A-Z][A-Z0-9_]+)"/g)) codes.add(match[1]!);
   }
   return codes;

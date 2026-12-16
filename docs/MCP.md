@@ -509,6 +509,12 @@ to list the runs about one issue; `workflow_list` carries `outcomes`, how each w
 over `period` days (1, 7 by default, or 30) and their median duration, `medianDurationMs`, waiting for a person included ([WORKFLOWS.md](WORKFLOWS.md) §3.10);
 `workflow_run_get` carries `judgeCostUsd`, the sum of its judge steps' reported cost, which a read-tier key does not get (null).
 
+`workflow_trace` takes `inputs` as a run does: given, even `{}`, they are the whole of what the run would start with, and inputs
+a start would refuse are refused here the same way (`WORKFLOW_INVALID`), so a missing input shows up before the run.
+`evaluatePatterns: true` also works out the conditions that match a pattern, at most 20 patterns and 3 seconds in all; it costs
+the server time, so a read-tier key gets `403 TIER_INSUFFICIENT` for it and everything else a trace does stays open to that key
+([WORKFLOWS.md](WORKFLOWS.md) §5.7).
+
 `workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1).
 
 A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry

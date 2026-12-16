@@ -1393,7 +1393,7 @@ describe("[TC-PDFLOW-532] a start whose folder has a part that filled in empty d
     expect(filled.dispatch.submits[0]?.request).not.toHaveProperty("folderTrustHeld");
   });
 
-  it("[TC-PDFLOW-532] an input left empty is not in the run, so a folder naming it starts nothing", async () => {
+  it("[TC-PDFLOW-532] an input left empty starts nothing in a folder that names it", async () => {
     const h = await current();
     const { runId } = await started(h, flow("~/work/{{ inputs.issue }}"), { issue: "" });
     expect(h.dispatch.submits).toEqual([]);

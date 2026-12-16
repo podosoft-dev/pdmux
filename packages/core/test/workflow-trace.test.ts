@@ -938,7 +938,7 @@ describe('[TC-PDFLOW-543] the English sentence of a pattern note promises no fal
 		if (!parsedFlow.ok) throw new Error(JSON.stringify(parsedFlow.issues));
 		const result = traceWorkflow({ definition: parsedFlow.definition, given: [{ nodeId: 'look', branch: 'true' }] });
 		const note = result.notes.find((item) => item.code === 'PATTERN_NOT_RUN');
-		expect(note?.message).toContain('does not run patterns');
+		expect(note?.message).toContain('did not work out');
 		expect(note?.message).not.toContain('else false');
 	});
 });

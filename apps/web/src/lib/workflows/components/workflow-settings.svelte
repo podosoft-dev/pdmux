@@ -25,6 +25,7 @@
   import BypassSetting from "./bypass-setting.svelte";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
+  import { clearedDefault, offersEmptyDefault, withEmptyDefault, withRequired } from "../empty-input";
   import { ANY_SCOPE, defaultBranches, defaultBranchLabel, defaultRows, defaultScopes, defaultTargets, newDefaultRow, withDefaultRows, type DefaultRow } from "../defaults";
   import { issueText, nodeTitle, tagsOf, typeLabel, type ScopedHost } from "../node-form";
   import type { WebhookCredentials, WorkflowDetail } from "../types";
@@ -80,12 +81,13 @@
     set({ inputs: [...draft.inputs, { key: `input${n}`, label: `Input ${n}`, type: "string" }] });
   }
 
+  /** Inputs whose default was empty text before something was typed over it: clearing the field gives that back. */
+  const wasEmptyText = new Set<string>();
+
   function setDefault(index: number, raw: string): void {
     patchInput(index, (input) => {
-      if (raw === "") {
-        delete input.default;
-        return input;
-      }
+      if (input.default === "" && raw !== "") wasEmptyText.add(input.key);
+      if (raw === "") return clearedDefault(input, wasEmptyText.has(input.key));
       if (input.type === "number") input.default = Number.isFinite(Number(raw)) ? Number(raw) : raw;
       else if (input.type === "boolean") input.default = raw === "true";
       else input.default = raw;
@@ -234,9 +236,15 @@
             {:else}
               <Input id={`input-default-${index}`} value={input.default === undefined ? "" : String(input.default)} disabled={!editable} oninput={(event) => setDefault(index, event.currentTarget.value)} />
             {/if}
+            {#if offersEmptyDefault(input)}
+              <Label class="flex min-h-8 w-fit items-center gap-2 font-normal">
+                <Switch class="tap-area" checked={input.default === ""} disabled={!editable} onCheckedChange={(checked) => { wasEmptyText.delete(input.key); patchInput(index, (current) => withEmptyDefault(current, checked)); }} data-testid="workflow-input-empty" />
+                {copy.settings.inputEmptyDefault}
+              </Label>
+            {/if}
           </div>
           <Label class="flex h-8 items-center gap-2 font-normal">
-            <Switch class="tap-area" checked={input.required === true} disabled={!editable} onCheckedChange={(checked) => patchInput(index, (current) => { if (checked) current.required = true; else delete current.required; return current; })} />
+            <Switch class="tap-area" checked={input.required === true} disabled={!editable} onCheckedChange={(checked) => patchInput(index, (current) => withRequired(current, checked))} />
             {copy.settings.inputRequired}
           </Label>
           {#if editable}

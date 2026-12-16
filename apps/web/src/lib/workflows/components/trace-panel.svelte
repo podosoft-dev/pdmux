@@ -18,6 +18,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -25,7 +26,7 @@
   import { workflowError } from "../wording";
   import type { TraceView, WorkflowRunView } from "../types";
   import { formatFlowDateTime } from "../time";
-  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, unfilledFirst, traceRequestFrom, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
+  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, unfilledFirst, traceRequestFrom, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
   import StepStatus from "./step-status.svelte";
 
   let {
@@ -56,13 +57,14 @@
   let rows = $state<GivenRow[]>([]);
   let triggerText = $state("");
   let inputsText = $state("");
+  let patterns = $state(false);
   let nextKey = 0;
   let busy = $state(false);
   let failure = $state<string | null>(null);
   let result = $state<TraceView | null>(null);
   let open = $state(new Set<string>());
 
-  const requestParsed = $derived(traceRequestFrom({ definition, runId, rows, triggerText, inputsText }));
+  const requestParsed = $derived(traceRequestFrom({ definition, runId, rows, triggerText, inputsText, patterns }));
   const badWhy = $derived(requestParsed.ok ? null : requestParsed.why);
   const nameOf = (id: string | null): string => nodeNameOf(definition, id, copy);
   /** The steps a person can give an output for: every step of the draft except a clean-up's entry, which has none to give. */
@@ -93,7 +95,7 @@
       open = new Set();
       onResult(result);
     } catch (error) {
-      failure = workflowError(error, copy) || words.failed;
+      failure = refusedInputs(error, copy) ?? (workflowError(error, copy) || words.failed);
       result = null;
       onResult(null);
     } finally {
@@ -218,6 +220,13 @@
       <Label for="workflow-trace-inputs-json" class="text-xs font-normal">{words.inputsLabel}</Label>
       <Textarea id="workflow-trace-inputs-json" class="min-h-16 font-mono text-xs" rows={2} spellcheck={false} autocapitalize="none" autocomplete="off" placeholder={'{"target": "web"}'} value={inputsText} oninput={(event) => (inputsText = event.currentTarget.value)} aria-invalid={badWhy === "inputs"} data-testid="workflow-trace-inputs-json" />
       <p class={["text-xs", badWhy === "inputs" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-inputs-note">{badWhy === "inputs" ? words.inputsBad : words.inputsHint}</p>
+    </div>
+    <div class="grid gap-1" data-testid="workflow-trace-patterns">
+      <Label class="flex min-h-8 w-fit items-center gap-2 text-xs font-normal">
+        <Switch class="tap-area" checked={patterns} onCheckedChange={(checked) => (patterns = checked)} data-testid="workflow-trace-patterns-switch" />
+        {words.patternsLabel}
+      </Label>
+      <p class="text-muted-foreground text-xs">{words.patternsHint}</p>
     </div>
     {#if badWhy === "size"}<p class="text-status-danger text-xs" role="alert" data-testid="workflow-trace-size-bad">{words.sizeBad}</p>{/if}
 

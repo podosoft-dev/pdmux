@@ -6,6 +6,7 @@
  * Pure, so the rules are unit-tested without a browser. ⚠ A trace sends nothing, and nothing here
  * sends anything: the one request is `workflowsApi.trace`, which only reads.
  */
+import { ApiError } from "@podosoft/podokit-api-client";
 import { cutText, DISPATCH_TEXT_MAX, inspectCaller, textLength, type TraceGiven, type TraceNote, type TraceInput, type TraceResult, type TraceUnfilled, type TraceVisit, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
@@ -69,6 +70,8 @@ export interface TraceRequestParts {
   rows: readonly GivenRow[];
   triggerText: string;
   inputsText: string;
+  /** The switch: work out the conditions that match a pattern too. */
+  patterns?: boolean;
 }
 
 export interface TraceRequestBody {
@@ -77,6 +80,7 @@ export interface TraceRequestBody {
   outputs?: TraceGiven[];
   trigger?: Record<string, unknown>;
   inputs?: Record<string, unknown>;
+  evaluatePatterns?: true;
 }
 
 /**
@@ -96,6 +100,7 @@ export function traceRequestFrom(parts: TraceRequestParts): { ok: true; request:
     outputs: given.given,
     ...(trigger.value === undefined ? {} : { trigger: trigger.value }),
     ...(inputs.value === undefined ? {} : { inputs: inputs.value }),
+    ...(parts.patterns ? { evaluatePatterns: true as const } : {}),
   };
   if (!inspectCaller(request).ok) return { ok: false, why: "size" };
   return { ok: true, request };
@@ -171,8 +176,34 @@ export function endSentence(result: Pick<TraceResult, "end" | "visits">, copy: C
     case "time-cap": return words["time-cap"];
     case "unfollowable": return fmt(words.unfollowable, { node });
     case "too-large": return fmt(words["too-large"], { node });
-    case "cannot-tell": return fmt(end.code === "PATTERN_NOT_RUN" ? words["cannot-tell-pattern"] : words["cannot-tell"], { node });
+    case "cannot-tell": return fmt(words[STOPPED_BY[end.code ?? ""] ?? "cannot-tell"], { node });
   }
+}
+
+/** The sentence for a path that stopped, by the code it stopped with; any other is a choice the trace was not given. */
+const STOPPED_BY: Readonly<Record<string, "cannot-tell-pattern" | "cannot-tell-timeout" | "cannot-tell-busy">> = {
+  PATTERN_NOT_RUN: "cannot-tell-pattern",
+  PATTERN_TIMEOUT: "cannot-tell-timeout",
+  PATTERN_BUSY: "cannot-tell-busy",
+};
+
+/**
+ * The inputs the server would not start a run with, each with its reason; null when the refusal is about something else.
+ * The trace is held to what a start is, so the reasons are the run dialog's.
+ */
+export function refusedInputs(cause: unknown, copy: Copy): string | null {
+  if (!(cause instanceof ApiError) || cause.code !== "WORKFLOW_INVALID") return null;
+  const details: unknown = cause.details;
+  if (typeof details !== "object" || details === null || !("issues" in details) || !Array.isArray(details.issues)) return null;
+  const words = copy.issues as Record<string, string>;
+  const reasons: string[] = [];
+  for (const issue of details.issues as unknown[]) {
+    if (typeof issue !== "object" || issue === null || !("path" in issue) || typeof issue.path !== "string" || !issue.path.startsWith("inputs.")) return null;
+    const code = "code" in issue && typeof issue.code === "string" ? issue.code : "";
+    const why = code === "UNKNOWN_FIELD" ? copy.trace.inputUnknown : (words[code] ?? copy.issues.other);
+    reasons.push(`${issue.path.slice("inputs.".length)}: ${why}`);
+  }
+  return reasons.length > 0 ? fmt(copy.trace.inputsRefused, { reasons: reasons.slice(0, 8).join(" ") }) : null;
 }
 
 /** Whether the answer rests on a step that was assumed to end the ordinary way: the panel says so once, as the premise. */
@@ -184,8 +215,10 @@ export function hasPremise(result: Pick<TraceResult, "visits">): boolean {
  * Why a template could not be filled, in the reader's language. ⚠ From the code, never from the server's `message`: that is
  * one English sentence for a tool with no catalogue, and it would show in a Korean screen.
  */
-export function unfilledSentence(item: Pick<TraceUnfilled, "code">, copy: Copy): string {
+export function unfilledSentence(item: Pick<TraceUnfilled, "code"> & Partial<Pick<TraceUnfilled, "fails" | "expression">>, copy: Copy): string {
   const words = copy.trace.unfilledWhy as Record<string, string>;
+  // Known to be missing or empty, which a person settles in the inputs and not in an earlier step.
+  if (item.fails && item.code === "TEMPLATE_MISSING" && item.expression?.startsWith("{{ inputs.")) return copy.trace.unfilledWhy.INPUT_MISSING;
   return words[item.code] ?? words.TEMPLATE_MISSING ?? "";
 }
 

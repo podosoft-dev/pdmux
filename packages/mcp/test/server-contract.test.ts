@@ -1026,6 +1026,22 @@ describe("[TC-PDMCP-154] workflow_trace is a read tool that says it sends nothin
   });
 });
 
+describe("[TC-PDMCP-174] workflow_trace takes inputs as a run does, and works patterns out when asked", () => {
+  it("says how inputs are read and what evaluatePatterns costs, and passes both on", async () => {
+    const { client, gateway } = await connectFleet("read");
+    const tool = (await client.listTools()).tools.find((candidate) => candidate.name === "workflow_trace");
+    expect(tool?.description).toContain("evaluatePatterns: true");
+    expect(tool?.description).toContain("TIER_INSUFFICIENT");
+    const schema = JSON.stringify(tool?.inputSchema);
+    expect(schema).toContain("evaluatePatterns");
+    expect(schema).toContain("as a run takes them");
+    expect(schema).toContain("INPUTS_FROM_TRIGGER");
+    await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", inputs: {}, evaluatePatterns: true } });
+    const sent = gateway.calls.filter((call) => call.startsWith("workflowTrace:w1:")).map((call): unknown => JSON.parse(call.slice("workflowTrace:w1:".length)));
+    expect(sent).toEqual([{ inputs: {}, evaluatePatterns: true }]);
+  });
+});
+
 describe("[TC-PDMCP-157] workflow_trace tells its caller what it will not take or pick", () => {
   it("says the webhook payload is not taken, that a pattern is never picked for, and that its request and text are bounded", async () => {
     const { client } = await connectFleet("read");

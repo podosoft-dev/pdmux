@@ -2726,6 +2726,7 @@
       "inputType": "Type",
       "inputRequired": "Required",
       "inputDefault": "Default",
+      "inputEmptyDefault": "Read as empty text when left blank",
       "inputOptions": "Options",
       "inputTypes": {
         "string": "Short text",
@@ -3050,7 +3051,7 @@
         "PATTERN_BUSY": "The server was busy evaluating patterns, so this step did not check anything. It is not an answer that the pattern did not match. Try the step again. A step that runs a command runs the command again.",
         "EXEC_OUTCOME_PATTERN": "A pattern of this command's outcomes cannot be used, so the step stopped before sending the command. Open the step and write a simpler pattern.",
         "TASK_PATTERN_INVALID": "A pattern of this task's outcomes cannot be used, so the step stopped. Open the step and write a simpler pattern.",
-        "TEMPLATE_MISSING": "A value of the step names something that has no value, so the step stopped. Check the names it uses.",
+        "TEMPLATE_MISSING": "A value the step uses is missing or empty, so the step stopped. Check the names it uses and the run's inputs.",
         "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again."
       },
       "noReason": "No reason was given.",
@@ -3204,6 +3205,7 @@
       "continuedFromGone": "Continued from an earlier run that is no longer kept, at {step}",
       "continuedBy": "Continued in the run of {time}",
       "continuedByMore": "and {count} more",
+      "emptyInput": "empty",
       "judgeCost": "AI decision cost {cost}",
       "carried": "Carried",
       "carriedMark": "Carried over from the run this one continues; not run again",
@@ -3501,7 +3503,9 @@
         "unfollowable": "The trace cannot go on at {node}.",
         "too-large": "The trace stopped at {node}: what it fills in came to more than a trace holds. The steps before it are shown.",
         "cannot-tell": "The trace stops at {node}. It chooses which way to go and was not given its answer. Give this step's answer to go on.",
-        "cannot-tell-pattern": "The trace stops at {node}. It compares with a pattern and a trace does not run patterns. Give this step's answer to go on."
+        "cannot-tell-pattern": "The trace stops at {node}. It compares with a pattern that this trace did not work out. Give this step's answer, or have the trace work out patterns.",
+        "cannot-tell-timeout": "The trace stops at {node}. Its pattern took too long to work out. Make the pattern simpler, or give this step's answer.",
+        "cannot-tell-busy": "The trace stops at {node}. The server was too busy to work out its pattern. Trace again, or give this step's answer."
       },
       "cleanupRan": "The clean-up is traced after the failure.",
       "notes": "Notes",
@@ -3512,6 +3516,7 @@
       "stepLabel": "Step {index}: {name}",
       "failsHere": "Would fail: {why}",
       "unfilledWhy": {
+        "INPUT_MISSING": "This input has no value, or is empty, when the run starts. Give it a value or a default.",
         "TEMPLATE_MISSING": "There is nothing at that place yet. No earlier step gives it, or the name is wrong.",
         "TEMPLATE_SYNTAX": "This template cannot be read.",
         "TEXT_TOO_LONG": "The text is too long."
@@ -3530,7 +3535,8 @@
         "UNKNOWN_NODE": "{node} is not in this workflow, so the output given for it is not used.",
         "NOT_REACHED": "The trace never came to {node} with the output given for it.",
         "GIVEN_NOT_USED": "{node} is worked out from what the trace has, so the output given for it is not used.",
-        "PATTERN_NOT_RUN": "{node} compares with a pattern. A trace does not run patterns, so it takes the answer you gave or the past run's.",
+        "PATTERN_NOT_RUN": "{node} compares with a pattern that this trace did not work out, so it takes the answer you gave or the past run's.",
+        "INPUTS_FROM_TRIGGER": "No inputs were given, so the trace uses what this workflow's own trigger starts it with: the defaults, and nothing for the rest.",
         "TRIGGER_WITHHELD": "{node} reads the payload the past run was started with. The run page does not show it, so a trace does not take it. Give it under \"Trigger content\" below to fill it in."
       },
       "placeholderText": {
@@ -3541,8 +3547,12 @@
       "triggerHint": "What a webhook or an event starts the run with. A past run's is not taken, so give it here if a step reads it.",
       "triggerBad": "The trigger content is not a JSON object.",
       "inputsLabel": "Inputs (JSON object, optional)",
-      "inputsHint": "The inputs the run starts with. Left empty, their defaults are used.",
+      "inputsHint": "The inputs the run starts with. If you write any, they are all there is: one you leave out has no value unless it has a default.",
       "inputsBad": "The inputs are not a JSON object.",
+      "inputsRefused": "A run would not start with these inputs. {reasons}",
+      "inputUnknown": "This workflow has no such input.",
+      "patternsLabel": "Work out pattern conditions too",
+      "patternsHint": "Up to 20 patterns, 3 seconds in all. One that takes too long is left undecided.",
       "sizeBad": "What you gave is too large. A trace takes 256 KB, 50,000 values and 32 levels of depth.",
       "outputsAdd": "Give an output",
       "outputsRemove": "Remove this output",

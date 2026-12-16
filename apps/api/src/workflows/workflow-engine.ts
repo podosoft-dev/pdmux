@@ -22,6 +22,8 @@ import {
   compareCondition,
   type ConditionOperator,
   dispatchTextProblem,
+  emptyInputRule,
+  type EmptyInputRule,
   fieldOf,
   findBranch,
   localizedOf,
@@ -60,6 +62,7 @@ import {
   taskResultPath,
   taskTemplateValues,
   triggerOf,
+  withInputDefaults,
   workflowFrontier,
   type ApprovalReminders,
   type ContinuePlan,
@@ -69,6 +72,7 @@ import {
   type TaskReading,
   type TemplateContext,
   type WorkflowDefinition,
+  type WorkflowIssue,
   type WorkflowNode,
   WORKFLOW_EVENT_SEVERITIES,
   WORKFLOW_TRIGGER_EVENTS,
@@ -1264,7 +1268,7 @@ export class WorkflowEngine {
       deliveryId: null,
       status: "queued",
       revision: 0,
-      inputs: from.inputs,
+      inputs: withInputDefaults(definition.inputs, from.inputs),
       // The old run's own copy of the definition, when a person changed it, else its version's.
       definition: from.definition,
       triggerData: from.triggerData,
@@ -1364,7 +1368,7 @@ export class WorkflowEngine {
     const steps = await this.repos.steps.find({ where: { runId: from.id } });
     // The new run inherits the old run's subject (`continueRun`): a step reading it resolves as it will when it runs.
     const subject = from.subjectKey ? { key: from.subjectKey, url: from.subjectUrl ?? null } : null;
-    const plan = planRunContinue(definition, { steps, inputs: from.inputs, trigger: from.triggerData, subject }, nodeId);
+    const plan = planRunContinue(definition, { steps, inputs: withInputDefaults(definition.inputs, from.inputs), trigger: from.triggerData, subject }, nodeId);
     if (!plan.ok) throw continueRefusal(plan);
     const output = plan.sessionNode ? (steps.find((step) => step.nodeId === plan.sessionNode)?.output ?? null) : null;
     const session = output && typeof output.sessionKey === "string"
@@ -1496,7 +1500,7 @@ export class WorkflowEngine {
     const version = await this.repos.versions.findOneOrFail({ where: { workflowId, version: workflow.currentVersion } });
     const { definition } = await this.definitionOf(version.id);
     const inputs = resolveInputs(definition.inputs, {});
-    if (!inputs.ok) return;
+    if (!inputs.ok) return this.startRefused(workflowId, "schedule", inputs.issues);
     // One run per minute of the schedule, however many times the queue fires it.
     const minute = new Date(Math.floor(this.now() / 60_000) * 60_000).toISOString();
     // ⚠ A tick that finds the workflow at its limit is skipped, not queued: a queued run per
@@ -1509,6 +1513,11 @@ export class WorkflowEngine {
       }
     }
     await this.createRun({ workflow, trigger: "schedule", inputs: inputs.values, triggerData: { firedAt: minute }, deliveryId: `schedule:${minute}`, startedBy: null });
+  }
+
+  /** A start nobody is waiting for that the inputs refuse: one line in the log, with the inputs' names and never their values. */
+  private startRefused(workflowId: string, trigger: string, issues: readonly WorkflowIssue[]): void {
+    this.logger.warn(`Start refused by its inputs workflow=${workflowId} trigger=${trigger} inputs=${issues.map((issue) => issue.path.replace(/^inputs\./, "")).join(",")}`);
   }
 
   /**
@@ -1564,7 +1573,7 @@ export class WorkflowEngine {
       return;
     }
     const inputs = resolveInputs(definition.inputs, {});
-    if (!inputs.ok) return;
+    if (!inputs.ok) return this.startRefused(workflow.id, "event", inputs.issues);
     await this.createRun({
       workflow,
       trigger: "event",
@@ -2407,11 +2416,11 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }, empty?: EmptyInputRule): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
     const context = await this.context(run);
     // A step under way is not in the context; a command's outcome values read the result it just got.
     if (own) context.nodes[own.nodeId] = { output: own.output };
-    const rendered = renderTemplate(text, { ...context, ...extra }, { missing, ...(encode ? { encode } : {}) });
+    const rendered = renderTemplate(text, { ...context, ...extra }, { missing, ...(encode ? { encode } : {}), ...(empty ? { empty } : {}) });
     if (rendered.ok) return rendered;
     return { ok: false, result: fail(rendered.code, rendered.message) };
   }
@@ -2536,7 +2545,7 @@ export class WorkflowEngine {
     // ⚠ A FOLDER WITH AN EMPTY PART NAMES ITS PARENT. `~/work/{{ nodes.name.output.stdout }}`
     // after a command that printed nothing is `~/work/`, and trusting that trusts every folder
     // below it, for good: the start still happens, and leaves the question to a person. A blank
-    // value counts as empty. (An input left empty is not in the run, so naming it fails here as
+    // value counts as empty. (An empty input never gets here: `emptyInputRule` fails the step as
     // TEMPLATE_MISSING and nothing starts.)
     const emptyPart = (folder?.emptyParts ?? 0) > 0;
     const request: DispatchRequest = {
@@ -2956,7 +2965,8 @@ export class WorkflowEngine {
           if (!filled.ok) return filled.result;
           words = withAdded(fieldOf(filled.rendered, "text") ?? "", promptAdded(definition, node));
         } else {
-          const rendered = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", extra);
+          const nudge = typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
+          const rendered = await this.render(run, nudge, "error", extra, undefined, undefined, emptyInputRule(node.type, "nudge", nudge));
           if (!rendered.ok) return rendered.result;
           words = rendered.value;
         }
@@ -3021,7 +3031,8 @@ export class WorkflowEngine {
         stepPatch({ dispatchId: null, output: taskOutput(state, path, session), updatedAt: this.date() }),
       );
       if (!moved.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
-      const words = await this.render(run, typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT, "error", taskTemplateValues(path));
+      const nudge = typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
+      const words = await this.render(run, nudge, "error", taskTemplateValues(path), undefined, undefined, emptyInputRule(node.type, "nudge", nudge));
       if (!words.ok) return words.result;
       return waiting(await this.send(run, { ...step, dispatchId: null }, session, "send", { text: words.value, submit: true }));
     }
@@ -3086,6 +3097,15 @@ export class WorkflowEngine {
     return ask.kind === "condition"
       ? this.deps.patterns.matches(key, ask.text, ask.pattern, run.organizationId)
       : this.deps.patterns.test(key, ask.pattern, TASK_PATTERN_FLAGS, ask.text, run.organizationId);
+  }
+
+  /**
+   * One pattern of a `matches` condition for a trace, by the evaluator a run uses.
+   * ⚠ UNDER THE TRACE'S OWN KEYS, for the workflow and for the organization: whoever may read a workflow may trace it, and
+   * must not be able to spend what its runs have, or make a run find its pattern refused.
+   */
+  tracePattern(organizationId: string, workflowId: string, pattern: string, subject: string): Promise<PatternVerdict> {
+    return this.deps.patterns.test(`trace:${workflowId}`, pattern, "", subject, `trace:${organizationId}`);
   }
 
   /**
@@ -3283,7 +3303,7 @@ export class WorkflowEngine {
     if (!matched) return asIs();
     const values: Record<string, string> = {};
     for (const [name, template] of Object.entries(matched.set ?? {})) {
-      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: base.output ?? {} });
+      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: base.output ?? {} }, emptyInputRule(node.type, "outcomes", template));
       if (!rendered.ok) {
         // The command has run: asking again would run it again.
         const failed = rendered.result;
@@ -3826,7 +3846,7 @@ export class WorkflowEngine {
     if (typeof block.folder === "string") {
       // A filled-in value is ONE path part: a separator inside it (a title such as `Library/LaunchAgents`, or a backslash form)
       // becomes `_` before the folder is split, so depth and parent folders come from the template's own text only.
-      const rendered = await this.render(run, block.folder, "error", {}, (value) => value.replace(/[\\/]/g, "_"));
+      const rendered = await this.render(run, block.folder, "error", {}, (value) => value.replace(/[\\/]/g, "_"), undefined, emptyInputRule(node.type, "save", block.folder));
       if (!rendered.ok) return { result: rendered.result };
       const clean = checkedFolder(rendered.value);
       if ("problem" in clean) return { result: fail("SAVE_FOLDER_INVALID", `The folder is not a path a host can take. ${clean.problem}`) };

@@ -135,6 +135,11 @@ export class WorkflowTraceDto {
   @IsObject()
   inputs?: Record<string, unknown>;
 
+  /** Work out the conditions that match a pattern too. */
+  @IsOptional()
+  @IsBoolean()
+  evaluatePatterns?: boolean;
+
   /** The trigger's payload; with a past run, the run's is the base. */
   @IsOptional()
   @IsObject()

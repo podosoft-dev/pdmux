@@ -3,11 +3,13 @@ import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-name
 import { In, MoreThan, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
+import { tracedInputs } from "./trace-inputs";
+import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
@@ -57,10 +59,12 @@ export interface TraceInput {
   inputs?: Record<string, unknown>;
   trigger?: Record<string, unknown>;
   maxVisits?: number;
+  /** Work out `matches` conditions too (`traceWithPatterns`); left out, no pattern is run. */
+  evaluatePatterns?: boolean;
 }
 
 /** A trace and what it was of: the saved version (null for a draft) and the past run its outputs came from. */
-export interface TraceView extends TraceResult {
+export interface TraceView extends Omit<TraceResult, "patternsWanted"> {
   workflow: { id: string; name: string; version: number | null };
   from: { runId: string; workflowId: string; version: number; status: string; createdAt: string } | null;
 }
@@ -388,7 +392,7 @@ const DEFINITION_WALK: StorableWalk = { depth: WORKFLOW_JSON_DEPTH + 8, count: N
 export class WorkflowsService {
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -592,9 +596,10 @@ export class WorkflowsService {
 
   /**
    * Where a definition goes with the outputs it is given, and what each step would send. Reads the
-   * workflow (and the past run, when one is named), writes nothing and reaches nothing: the engine is
-   * not touched, no host, tracker, notifier or connection is asked, and nothing is audited, because
-   * a trace's text is a prompt's or a command's and the trace stores none of it.
+   * workflow (and the past run, when one is named), writes nothing and reaches nothing: no host,
+   * tracker, notifier or connection is asked, and nothing is audited, because a trace's text is a
+   * prompt's or a command's and the trace stores none of it. The engine is asked for one thing, and
+   * only when the caller wants patterns worked out: its bounded evaluator, on a trace's own budget.
    *
    * ⚠ ACCESS IS READING. Whoever may read the workflow (any member of its organization) may trace it,
    * and may name a run of the same organization, as they may read it. A run of another organization
@@ -602,6 +607,8 @@ export class WorkflowsService {
    */
   async trace(organizationId: string, id: string, input: TraceInput, reader: RunReader): Promise<TraceView> {
     assertTraceCaller(input);
+    // ⚠ A READ KEY RUNS NO PATTERN: it costs the server a process's time, which a key made only to read does not get.
+    if (input.evaluatePatterns && reader.readKey) throw new AppException("TIER_INSUFFICIENT", "A read-only key cannot have a trace work out patterns: leave evaluatePatterns out, or use a key that may operate", 403);
     const workflow = await this.find(organizationId, id);
     if (input.version !== undefined && input.definition !== undefined) {
       throw new AppException("VALIDATION_ERROR", "Name a saved version or give a draft, not both", 400);
@@ -620,7 +627,7 @@ export class WorkflowsService {
     if (refused) throw new AppException("VALIDATION_ERROR", refused, 400);
     let past: TracePastStep[] = [];
     let from: TraceView["from"] = null;
-    let runInputs: Record<string, unknown> = {};
+    let runInputs: Record<string, unknown> | null = null;
     let subject: { key: string; url: string | null } | null = null;
     let triggerWithheld = false;
     if (input.fromRunId !== undefined) {
@@ -630,21 +637,33 @@ export class WorkflowsService {
       // ⚠ AS THE RUN PAGE GIVES IT TO THIS READER: a read key gets no step output and no input, below `operate` no transcript path.
       const read = readFor(reader, await this.readRun(run));
       past = read.steps.map((step) => ({ nodeId: step.nodeId, pass: step.pass, status: step.status, branch: step.branch, output: step.output ?? null, cleanup: step.cleanup, code: step.code, message: step.message }));
-      runInputs = read.inputs;
+      // A read key is not given the run's inputs, so its trace does not know them: the same as no run.
+      runInputs = reader.readKey ? null : read.inputs;
       subject = read.subject;
       triggerWithheld = run.triggerData !== null && run.triggerData !== undefined;
       from = { runId: run.id, workflowId: run.workflowId, version: run.version, status: run.status, createdAt: run.createdAt.toISOString() };
     }
-    const result = traceWorkflow({
+    const resolved = tracedInputs(definition, input.inputs, runInputs, from !== null);
+    if (!resolved.ok) throw invalid(resolved.issues);
+    const { traced } = resolved;
+    const request: TraceRequest = {
       definition,
-      inputs: { ...runInputs, ...(input.inputs ?? {}) },
+      inputs: traced.inputs,
+      inputsNotGiven: traced.notGiven,
       // ⚠ UNCHANGED: a trigger the caller did not give is NOT GIVEN to the trace, not an empty one (a key of `{}` would be absent).
       ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
       subject,
       past,
       given: input.given ?? [],
       ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
-    });
+    };
+    const { patternsWanted: _wanted, ...result } = input.evaluatePatterns
+      ? await traceWithPatterns(request, (pattern, subject) => this.engine.tracePattern(organizationId, workflow.id, pattern, subject))
+      : traceWorkflow(request);
+    const trigger = triggerOf(definition);
+    if (traced.fromTrigger && trigger) {
+      result.notes.push({ kind: "inputs", code: "INPUTS_FROM_TRIGGER", nodeId: trigger.id, pass: null, message: `No inputs were given, so the trace uses what ${trigger.type} starts the workflow with: the defaults, and nothing for the rest` });
+    }
     // The payload of the run is not given (see `runRead`); say so when a template wanted it.
     const wanted = result.unfilled.find((item) => item.expression.startsWith("{{ trigger"));
     if (triggerWithheld && input.trigger === undefined && wanted) {
@@ -1000,7 +1019,7 @@ export class WorkflowsService {
     }
     if (trigger && trigger.type !== "trigger.manual") {
       const issues = definition.inputs
-        .filter((input) => input.required && input.default === undefined)
+        .filter((input) => input.required && (input.default === undefined || input.default === ""))
         .map((input) => ({ path: `inputs`, code: "INPUT_DEFAULT_REQUIRED", message: `${input.key} needs a default: nobody fills in a form for a ${trigger.type}` }));
       if (issues.length > 0) throw invalid(issues);
     }

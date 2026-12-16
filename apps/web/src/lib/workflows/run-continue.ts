@@ -6,7 +6,7 @@
  * screen is not given the trigger's data (a webhook's body), so references into it are left
  * to the API, which answers a refusal the toast then says.
  */
-import { cleanupNodeIds, isTriggerType, planRunContinue, type ContinuePlan, type WorkflowDefinition } from "@pdmux/core";
+import { cleanupNodeIds, isTriggerType, planRunContinue, type ContinuePlan, type WorkflowDefinition, withInputDefaults } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { RunSession } from "./run-model";
@@ -29,7 +29,7 @@ export function continueOffer(run: Pick<WorkflowRunDetail, "status" | "steps" | 
   if (!definition || !nodeId || !ENDED.has(run.status) || run.cleanup?.status === "running") return null;
   const node = definition.nodes.find((candidate) => candidate.id === nodeId);
   if (!node || isTriggerType(node.type) || cleanupNodeIds(definition).has(node.id)) return null;
-  return planRunContinue(definition, { steps: run.steps, inputs: run.inputs, trigger: null, subject: run.subject ?? null }, nodeId, { checkTrigger: false });
+  return planRunContinue(definition, { steps: run.steps, inputs: withInputDefaults(definition.inputs, run.inputs), trigger: null, subject: run.subject ?? null }, nodeId, { checkTrigger: false });
 }
 
 /** A few step names, then how many more: a sentence, not a list inside the dialog. */

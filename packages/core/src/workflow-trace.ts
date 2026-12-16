@@ -33,8 +33,9 @@ import {
 } from './workflow-definition.js';
 import { answerKeys, edgeConditions } from './workflow-definition.js';
 import { findOnlyLooks } from './issue-find.js';
+import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { execOutcomes } from './workflow-exec.js';
-import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type FieldProblem } from './workflow-inputs.js';
+import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type ConditionOutcome, type FieldProblem } from './workflow-inputs.js';
 import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { cutText, taskFormat, taskResultPath, taskTemplateValues, textLength } from './workflow-task.js';
 import { jsonBytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
@@ -89,8 +90,18 @@ export interface TraceRequest {
 	definition: WorkflowDefinition;
 	/** The issue the run is about (`{{ subject.key }}`): a past run's. A trace also takes one from an `issue.find` that finds an issue. */
 	subject?: { key: string; url: string | null } | null;
-	/** The workflow's inputs; one left out reads its default. */
+	/** The workflow's inputs; one left out reads its default, unless `inputsNotGiven` says what is missing. */
 	inputs?: Record<string, unknown>;
+	/**
+	 * The declared inputs the trace was not given. With it, `inputs` is what a run would hold, defaults and all: one in
+	 * neither is absent, and a step that reads it fails as the run's would. Left out, every missing one is not given.
+	 */
+	inputsNotGiven?: readonly string[];
+	/**
+	 * Answers to the patterns of `matches` conditions, by `tracePatternKey`. With it (also empty) such a condition is worked
+	 * out where its answer is here, and the ones it lacks come back as `patternsWanted`. Left out, no pattern is asked for.
+	 */
+	patternAnswers?: ReadonlyMap<string, PatternAnswer>;
 	/** The trigger's payload (`{{ trigger.body.x }}`). */
 	trigger?: Record<string, unknown>;
 	past?: readonly TracePastStep[];
@@ -101,6 +112,17 @@ export interface TraceRequest {
 	timeMs?: number;
 	clock?: () => number;
 }
+
+/** What the caller's pattern evaluator said: matched or not, or why there is no answer. */
+export type PatternAnswer = boolean | 'PATTERN_TIMEOUT' | 'PATTERN_BUSY' | 'BAD_PATTERN';
+
+/** The key of one pattern on one text in `TraceRequest.patternAnswers`. */
+export function tracePatternKey(pattern: string, subject: string): string {
+	return JSON.stringify([pattern, subject]);
+}
+
+/** Why a step's way on is not known. */
+export type TraceUndecidedCode = 'ANSWER_NEEDED' | 'PATTERN_NOT_RUN' | 'PATTERN_TIMEOUT' | 'PATTERN_BUSY';
 
 /** One setting of a node as a step would send it. */
 export interface TraceInput {
@@ -162,10 +184,10 @@ export interface TraceEnd {
 	message: string;
 }
 
-export type TraceNoteKind = 'unknown-node' | 'not-reached' | 'computed' | 'withheld';
+export type TraceNoteKind = 'unknown-node' | 'not-reached' | 'computed' | 'withheld' | 'inputs';
 
 /** Why a given output did not change the trace. A screen words it from the code; `message` is an English sentence for a tool. */
-export type TraceNoteCode = 'UNKNOWN_NODE' | 'NOT_REACHED' | 'GIVEN_NOT_USED' | 'PATTERN_NOT_RUN' | 'TRIGGER_WITHHELD';
+export type TraceNoteCode = 'UNKNOWN_NODE' | 'NOT_REACHED' | 'GIVEN_NOT_USED' | 'PATTERN_NOT_RUN' | 'TRIGGER_WITHHELD' | 'INPUTS_FROM_TRIGGER';
 
 /**
  * A thing the caller gave that did not change the trace, and why.
@@ -195,7 +217,9 @@ export interface TraceResult {
 	notes: TraceNote[];
 	limits: { visits: number; timeMs: number };
 	/** Steps whose answer the trace needs to go on: a choice it was not given. Each stopped its path; the first is `end` when nothing else ended it. */
-	undecided: Array<{ nodeId: string; pass: number; code: 'ANSWER_NEEDED' | 'PATTERN_NOT_RUN' }>;
+	undecided: Array<{ nodeId: string; pass: number; code: TraceUndecidedCode }>;
+	/** The patterns the walk came to with no answer in `patternAnswers`, for the caller to work out; never part of an answer to a reader. */
+	patternsWanted: Array<{ nodeId: string; pass: number; pattern: string; subject: string }>;
 }
 
 /**
@@ -204,6 +228,16 @@ export interface TraceResult {
  */
 export function stepFailureMessage(nodeId: string, message: string | null | undefined): string {
 	return cutText(`${nodeId}: ${message ?? 'failed'}`, 512);
+}
+
+/** Why the trace stops at a step whose way on it does not know, as one English sentence for a caller with no catalogue. */
+function undecidedMessage(nodeId: string, code: TraceUndecidedCode): string {
+	switch (code) {
+		case 'PATTERN_NOT_RUN': return `${nodeId} matches a pattern this trace did not work out: give this node's answer to go on`;
+		case 'PATTERN_TIMEOUT': return `${nodeId} matches a pattern that took too long to work out: give this node's answer to go on`;
+		case 'PATTERN_BUSY': return `${nodeId} matches a pattern the server was too busy to work out: trace again, or give this node's answer`;
+		case 'ANSWER_NEEDED': return `${nodeId} chooses between branches and the trace was not given its answer: give it to go on`;
+	}
 }
 
 /** The branch name of a step the trace cannot take: no edge is called this, so none is followed. */
@@ -233,6 +267,7 @@ function isComputed(node: WorkflowNode): boolean {
 	// ⚠ A `matches` condition is NOT worked out: a pattern an author wrote can take a server thread for seconds on a
 	// text a person gave (measured: `(a+)+$` on 40 characters), and a trace is open to everyone who may read the
 	// workflow. It takes a given or past-run branch, else the trace cannot tell and asks for it (`PATTERN_NOT_RUN`); it never picks one.
+	// A caller that has a bounded evaluator gives the answers instead (`TraceRequest.patternAnswers`).
 	if (node.type === 'condition' && node.config.op === 'matches') return false;
 	return isTriggerType(node.type) || node.type === CLEANUP_ENTRY_TYPE || node.type === 'condition' || node.type === 'delay' || node.type === HANDOFF_TYPE || node.type === REPEAT_TYPE;
 }
@@ -288,11 +323,11 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const cap = Math.max(1, Math.min(request.maxVisits ?? TRACE_LIMITS.visits, TRACE_LIMITS.visits));
 	const timeMs = Math.max(1, Math.min(request.timeMs ?? TRACE_LIMITS.timeMs, TRACE_LIMITS.timeMs));
 	const byId = new Map(definition.nodes.map((node) => [node.id, node] as const));
-	const inputs: Record<string, unknown> = {};
-	for (const input of definition.inputs) {
+	const inputs: Record<string, unknown> = request.inputsNotGiven ? { ...request.inputs } : {};
+	for (const input of request.inputsNotGiven ? [] : definition.inputs) {
 		const given = request.inputs && Object.hasOwn(request.inputs, input.key) ? request.inputs[input.key] : input.default;
-		// A value given as empty is a value; a default that is empty is none.
-		if (given !== undefined && (given !== '' || (request.inputs && Object.hasOwn(request.inputs, input.key)))) inputs[input.key] = given;
+		// A value given as empty is a value, and so is an optional text's default (`mayBeEmpty`), as in a run.
+		if (given !== undefined && (given !== '' || mayBeEmpty(input) || (request.inputs && Object.hasOwn(request.inputs, input.key)))) inputs[input.key] = given;
 	}
 	// The steps whose output the trace actually has (computed, given or taken from a past run). An assumed step's is not: every
 	// key of it is "not given", and the engine's loose rule for a step inside a repeat does not apply to it.
@@ -306,7 +341,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		switch (path[0]) {
 			// The trigger the caller gave is the whole of it: a key it lacks is absent, as in a run with that trigger.
 			case 'trigger': return request.trigger === undefined;
-			case 'inputs': return path[1] === undefined || !Object.hasOwn(inputs, path[1]);
+			case 'inputs': return path[1] === undefined || (!Object.hasOwn(inputs, path[1]) && (request.inputsNotGiven?.includes(path[1]) ?? true));
 			case 'nodes': return path[1] === undefined || !known.has(path[1]) || (path[2] === 'output' && (unknownKeys.get(path[1])?.(path[3] ?? '') ?? false));
 			case 'repeat': return false;
 			default: return true;
@@ -341,6 +376,26 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	let answerBytes = 0;
 	let unfilledMore = 0;
 	const undecided: TraceResult['undecided'] = [];
+	const patternsWanted: TraceResult['patternsWanted'] = [];
+
+	/** A `matches` condition by the caller's answers: how it ends, or why that is not known. */
+	const matchOutcome = (node: WorkflowNode, pass: number, answers: ReadonlyMap<string, PatternAnswer>): ConditionOutcome | TraceUndecidedCode => {
+		let unanswered: PatternAnswer | 'PATTERN_NOT_RUN' | null = null;
+		const outcome = evaluateCondition(node, base, {
+			first: false,
+			budget,
+			ask: (pattern, _flags, subject) => {
+				const answer = answers.get(tracePatternKey(pattern, subject));
+				if (answer === undefined) patternsWanted.push({ nodeId: node.id, pass, pattern, subject });
+				if (typeof answer === 'boolean') return answer;
+				unanswered = answer ?? 'PATTERN_NOT_RUN';
+				return false;
+			},
+		});
+		const why = unanswered as Exclude<PatternAnswer, boolean> | 'PATTERN_NOT_RUN' | null;
+		if (why === 'BAD_PATTERN') return { ok: false, code: 'BAD_PATTERN', message: 'The pattern is not a regular expression', problems: [] };
+		return why ?? outcome;
+	};
 
 	/**
 	 * Whether the next step depends on a choice: the node has a way (`branchLeaves`: its own edge, its group's, or a
@@ -355,6 +410,9 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	 */
 	const certainMiss = (expression: string): boolean => {
 		const path = expression.replace(/^\{\{\s*|\s*\}\}$/g, '').split('.');
+		// An input the trace has is named here only where it is "" and the setting refuses that (`emptyInputRule`), and one that is
+		// absent for certain has no value in a run either: the run fails too.
+		if (path[0] === 'inputs') return path[1] !== undefined && !(base.notGiven?.(path) ?? true);
 		if (path[0] !== 'nodes' || path[2] !== 'output' || path[1] === undefined) return false;
 		const target = byId.get(path[1]);
 		return target !== undefined && isComputed(target) && base.nodes[path[1]] !== undefined && !(unknownKeys.get(path[1])?.(path[3] ?? '') ?? false);
@@ -439,9 +497,13 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		let output: Record<string, unknown> = {};
 		let code: string | null = null;
 		let message: string | null = null;
-		if (isComputed(node)) {
+		const isMatch = node.type === 'condition' && node.config.op === 'matches';
+		const matched = isMatch && request.patternAnswers ? matchOutcome(node, pass, request.patternAnswers) : null;
+		// With a pattern nobody worked out it is the pattern that is missing, otherwise an answer (a value it compares, a choice).
+		const undecidedCode: TraceUndecidedCode = typeof matched === 'string' ? matched : isMatch && matched === null ? 'PATTERN_NOT_RUN' : 'ANSWER_NEEDED';
+		if (isComputed(node) || (matched !== null && typeof matched !== 'string')) {
 			if (node.type === 'condition') {
-				const answer = evaluateCondition(node, context, { first: false, budget });
+				const answer = matched !== null && typeof matched !== 'string' ? matched : evaluateCondition(node, context, { first: false, budget });
 				if (budget.spent) return tooLarge(node);
 				if (answer.ok) {
 					branch = answer.branch;
@@ -519,7 +581,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 				branch = ordinaryBranch(node, definition);
 			}
 			if (node.type === 'condition' && branch !== UNDECIDED) {
-				notes.push({ kind: 'computed', code: 'PATTERN_NOT_RUN', nodeId: node.id, pass: null, message: `${node.id} matches a pattern: a trace does not run patterns, so it takes the branch given or the past run's` });
+				notes.push({ kind: 'computed', code: 'PATTERN_NOT_RUN', nodeId: node.id, pass: null, message: `${node.id} matches a pattern this trace did not work out, so it takes the branch given or the past run's` });
 			}
 		}
 		if (problems.length === 0 && tooLong) {
@@ -574,7 +636,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		if (branch === UNDECIDED) {
 			// The step is shown, nothing after it is followed, and it is not settled: the walk goes on down the other paths.
 			visit.branch = null;
-			undecided.push({ nodeId: node.id, pass, code: node.type === 'condition' && node.config.op === 'matches' ? 'PATTERN_NOT_RUN' : 'ANSWER_NEEDED' });
+			undecided.push({ nodeId: node.id, pass, code: undecidedCode });
 			return { phase: 'active', branch: null };
 		}
 		const state: StepState = { phase: status, branch };
@@ -691,7 +753,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		if (frontier.ready.length === 0) {
 			const waiting = undecided[0];
 			if (waiting) {
-				stop = { kind: 'cannot-tell', nodeId: waiting.nodeId, code: waiting.code, message: waiting.code === 'PATTERN_NOT_RUN' ? `${waiting.nodeId} matches a pattern and a trace does not run patterns: give this node's answer to go on` : `${waiting.nodeId} chooses between branches and the trace was not given its answer: give it to go on` };
+				stop = { kind: 'cannot-tell', nodeId: waiting.nodeId, code: waiting.code, message: undecidedMessage(waiting.nodeId, waiting.code) };
 				break;
 			}
 			const last = visits[visits.length - 1];
@@ -765,5 +827,6 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		notes,
 		limits: { visits: cap, timeMs },
 		undecided,
+		patternsWanted,
 	};
 }

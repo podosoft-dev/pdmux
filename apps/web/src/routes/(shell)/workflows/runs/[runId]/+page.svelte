@@ -73,6 +73,7 @@
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
   import { takenDefaults } from "#lib/workflows/defaults.js";
   import { indexIssues } from "#lib/workflows/graph.js";
+  import { shownInputs } from "#lib/workflows/empty-input.js";
   import { judgeCostText } from "#lib/workflows/outcome-period.js";
   import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
@@ -235,6 +236,7 @@
   const focusContinueRefusal = $derived(continueRefusalText(focusContinue, titleOf, copy));
   const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy, cleanupStatus) : null);
   // Where this run came from, and the runs that continue it.
+  const inputs = $derived(shownInputs(run.inputs ?? {}));
   const judgeCost = $derived(judgeCostText(run.judgeCostUsd, i18n.locale));
   const continuedFromText = $derived.by(() => {
     const from = run.continuedFrom;
@@ -502,6 +504,14 @@
         <p class="text-muted-foreground min-w-0 shrink-0 truncate text-sm" data-testid="workflow-run-continued-by">
           <a class="hover:text-foreground underline-offset-4 hover:underline" href={`/workflows/runs/${encodeURIComponent(newest.id)}`}>{fmt(copy.runView.continuedBy, { time: formatFlowDateTime(newest.createdAt, i18n.locale) })}</a>
           {#if continuedBy.length > 1}<span>{" "}{fmt(copy.runView.continuedByMore, { count: continuedBy.length - 1 })}</span>{/if}
+        </p>
+      {/if}
+      {#if inputs.shown.length > 0}
+        <!-- What the run was started with, on one quiet line. Empty text is said in words: a blank looks like something missing. -->
+        <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-inputs">
+          {copy.settings.inputs}:
+          {#each inputs.shown as input, index (input.key)}{index > 0 ? ", " : ""}<span data-input={input.key}><span class="font-mono text-xs">{input.key}</span> {#if input.value === null}<i class="not-italic" data-empty>({copy.runView.emptyInput})</i>{:else}<span class="text-foreground">{input.value}</span>{/if}</span>{/each}
+          {#if inputs.more > 0}<span>{fmt(copy.runView.continuedByMore, { count: inputs.more })}</span>{/if}
         </p>
       {/if}
       {#if judgeCost}

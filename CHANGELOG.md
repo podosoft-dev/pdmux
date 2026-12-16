@@ -129,6 +129,23 @@
   workflow whose work it is can still take it. With `recentMinutes` it asks whether anything became
   something to do lately (made, opened again, given the label, or a changed status on Jira), for a
   flow that starts when nothing is new.
+- An optional text input of a workflow whose default is empty (`"default": ""`) reads as empty text when it is left out, so a
+  condition on it answers instead of failing the run; the editor has a switch for it under the default, the run dialog sends
+  a cleared field that has a default as empty text, and the run page shows what a run was started with. **What changes for a
+  saved workflow**: one that already had an empty default, or is given `""` for an optional text that has a default, used to
+  see no value or the default there and now sees empty text. An empty input that would cut a command's argument, a folder, a
+  path or an address short still fails the step with nothing sent (docs/WORKFLOWS.md §2), and so does one with no default. A
+  required input given `""` is refused as before; a number, a yes/no or a choice given `""` takes its default. A schedule, a
+  webhook or an event workflow with a required input whose default is empty is no longer saved, and a tick or an event the
+  inputs refuse leaves one warning in the server log. A run that failed on such an input can be continued.
+- A trace says beforehand where a run would fail on an input. `inputs`, even `{}`, is now the whole of what the run would
+  start with: a step that reads a missing one fails in the trace as it would in the run (it used to be "cannot tell", or a
+  false branch for `""`), and inputs a start refuses are refused with the same `400 WORKFLOW_INVALID`. **This changes calls
+  that give some of the inputs, or one the workflow does not declare.** A workflow started by a schedule, a webhook or an
+  event is followed with that start's inputs when none are given, and a note says so.
+- A trace can work out conditions that match a pattern: `evaluatePatterns: true` on
+  `POST /workflows/:workflowId/trace` and `workflow_trace`, and a switch in the trace panel. At most 20 patterns and 3
+  seconds, under a budget of its own that runs do not share; off by default, and refused for a read-only key.
 
 ## 0.23.0
 

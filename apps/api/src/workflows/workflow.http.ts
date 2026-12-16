@@ -390,6 +390,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         ...(input.inputs !== undefined ? { inputs: input.inputs } : {}),
         ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
         ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
+        ...(input.evaluatePatterns !== undefined ? { evaluatePatterns: input.evaluatePatterns } : {}),
         given: traceGivenOf(input.outputs),
       }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) };
     })
