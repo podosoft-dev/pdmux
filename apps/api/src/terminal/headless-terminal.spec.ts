@@ -94,6 +94,7 @@ describe("HeadlessTerminal", () => {
     const agent = new ScriptedAgent(answer);
     agent.relay = relay;
     registry.register(HOST, agent, "token-1");
+    registry.noteWelcomed(HOST, agent);
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
     return { agent, terminal: new HeadlessTerminal({ relay, hosts, bufferBytes: async () => 1 << 20, timeoutMs }) };
   }

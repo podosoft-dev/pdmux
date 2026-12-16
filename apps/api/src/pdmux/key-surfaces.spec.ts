@@ -67,6 +67,7 @@ function terminalStack(): Stack {
   relay.attach();
   const agent = new FakeAgent();
   registry.register(HOST, agent, "token-1");
+  registry.noteWelcomed(HOST, agent);
   const audits: AuditEntry[] = [];
   const restoreAudit = setAuditRecorder({
     record: async (entry) => { audits.push(entry); },

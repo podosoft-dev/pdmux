@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- An open native terminal comes back by itself after its host's agent, or the server, restarts, as an update of
+  either does. It could stay on "reconnecting" with `NATIVE_SESSIONS_UNSUPPORTED`, its session still running,
+  until the page was loaded again: the server opened it a moment before the agent could take it. The server now
+  waits for that moment, for every agent version, and the page asks again a few times before it believes that
+  answer. A host that really has no native sessions says so as before.
 - Changing or inserting a step in a running workflow no longer fails for a step inside a repeat group. A changed step
   stays in its group, a step put before or after a step inside a group joins that group (also before
   the first and after the last), and a step put around the group itself stays outside. `group` in an

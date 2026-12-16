@@ -98,11 +98,12 @@ describe("PdmuxGateway authorization", () => {
     expect(isVerifyDial(new URLSearchParams("mode=verifying"))).toBe(false);
 
     const register = mock(() => undefined);
+    const noteWelcomed = mock(() => undefined);
     const markUsed = mock(async () => undefined);
     const ackAllRepos = mock(async () => 0);
     const gateway = new PdmuxGateway(services({
       agentTokens: { markUsed } as unknown as PdmuxServices["agentTokens"],
-      agentRegistry: { register } as unknown as PdmuxServices["agentRegistry"],
+      agentRegistry: { register, noteWelcomed } as unknown as PdmuxServices["agentRegistry"],
       agentConfig: { build: mock(async () => ({ heartbeatIntervalSec: 15 })) } as unknown as PdmuxServices["agentConfig"],
       agentAck: { ackAllRepos } as unknown as PdmuxServices["agentAck"],
     }));
@@ -117,6 +118,7 @@ describe("PdmuxGateway authorization", () => {
     });
 
     expect(register).not.toHaveBeenCalled();
+    expect(noteWelcomed).not.toHaveBeenCalled();
     expect(ackAllRepos).not.toHaveBeenCalled();
     expect(markUsed).toHaveBeenCalledWith("token-1");
     expect(ws.close).toHaveBeenCalledWith(1000, "verify complete");
@@ -134,6 +136,7 @@ describe("PdmuxGateway authorization", () => {
   it("binds an accepted agent socket to its host and sends the welcome frame", async () => {
     const host = { id: "host-1", organizationId: "org-1", enabled: true };
     const register = mock(() => undefined);
+    const noteWelcomed = mock(() => undefined);
     const markUsed = mock(async () => undefined);
     const ackAllRepos = mock(async () => 0);
     const gateway = new PdmuxGateway(services({
@@ -146,7 +149,7 @@ describe("PdmuxGateway authorization", () => {
       } as unknown as PdmuxServices["agentTokens"],
       agentAuthFailures: { record: mock(async () => undefined) } as unknown as PdmuxServices["agentAuthFailures"],
       hosts: { getById: mock(async () => host), admitAgent: async () => undefined, isRevokedDesktopLink: async () => false } as unknown as PdmuxServices["hosts"],
-      agentRegistry: { register } as unknown as PdmuxServices["agentRegistry"],
+      agentRegistry: { register, noteWelcomed } as unknown as PdmuxServices["agentRegistry"],
       agentConfig: { build: mock(async () => ({ heartbeatIntervalSec: 15 })) } as unknown as PdmuxServices["agentConfig"],
       agentAck: { ackAllRepos } as unknown as PdmuxServices["agentAck"],
     }));
@@ -157,6 +160,7 @@ describe("PdmuxGateway authorization", () => {
     await gateway.openAgent(ws, accepted);
 
     expect(register).toHaveBeenCalledWith("host-1", ws, "token-1");
+    expect(noteWelcomed).toHaveBeenCalledWith("host-1", ws);
     expect(markUsed).toHaveBeenCalledWith("token-1");
     expect(ackAllRepos).toHaveBeenCalledWith("host-1");
     expect(JSON.parse(String(ws.send.mock.calls[0]?.[0]))).toMatchObject({
@@ -232,7 +236,7 @@ describe("[TC-PDHOST-033] PdmuxGateway while pdmux's database is unavailable", (
       const handle = mock(async (): Promise<never> => { throw failures.shift(); });
       const gateway = new PdmuxGateway(services({
         agentTokens: { markUsed: mock(async () => undefined) } as unknown as PdmuxServices["agentTokens"],
-        agentRegistry: { register: mock(() => undefined) } as unknown as PdmuxServices["agentRegistry"],
+        agentRegistry: { register: mock(() => undefined), noteWelcomed: mock(() => undefined) } as unknown as PdmuxServices["agentRegistry"],
         agentConfig: { build: mock(async () => ({ heartbeatIntervalSec: 15 })) } as unknown as PdmuxServices["agentConfig"],
         agentAck: { ackAllRepos: mock(async () => 0) } as unknown as PdmuxServices["agentAck"],
         agentIngest: { handle } as unknown as PdmuxServices["agentIngest"],
@@ -255,7 +259,7 @@ describe("[TC-PDHOST-033] PdmuxGateway while pdmux's database is unavailable", (
   it("closes an agent socket it could not open instead of leaving it without a welcome", async () => {
     const gateway = new PdmuxGateway(services({
       agentTokens: { markUsed: mock(async (): Promise<never> => { throw databaseUnavailable(); }) } as unknown as PdmuxServices["agentTokens"],
-      agentRegistry: { register: mock(() => undefined) } as unknown as PdmuxServices["agentRegistry"],
+      agentRegistry: { register: mock(() => undefined), noteWelcomed: mock(() => undefined) } as unknown as PdmuxServices["agentRegistry"],
     }));
     const ws = socket();
 

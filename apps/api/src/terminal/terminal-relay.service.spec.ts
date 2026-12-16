@@ -65,6 +65,7 @@ describe("TerminalRelayService", () => {
     relay.attach();
     agent = new FakeAgent();
     registry.register(HOST, agent, "token-1");
+    registry.noteWelcomed(HOST, agent);
     audits = [];
     restoreAudit = setAuditRecorder({
       record: async (entry) => { audits.push(entry); },
@@ -98,6 +99,7 @@ describe("TerminalRelayService", () => {
     registry.unregister(HOST, agent);
     const replacement = new FakeAgent();
     registry.register(HOST, replacement, "token-1");
+    registry.noteWelcomed(HOST, replacement);
     expect(replacement.terminalFrames()).toHaveLength(0);
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
     expect(replacement.terminalFrames()).toEqual([{ type: "open", termId: `${id}:native`, target: { kind: "session", backend: "native", intent: "attach", session: "same", sessionId, cols: 80, rows: 24 } }]);
@@ -111,6 +113,7 @@ describe("TerminalRelayService", () => {
     registry.unregister(HOST, agent);
     const replacement = new FakeAgent();
     registry.register(HOST, replacement, "token-1");
+    registry.noteWelcomed(HOST, replacement);
     expect(replacement.terminalFrames()).toEqual([{ type: "open", termId: `${id}:legacy`, target: { kind: "session", backend: "tmux", tmuxId: "$9", session: "main", cols: 120, rows: 40 } }]);
   });
 
@@ -126,6 +129,7 @@ describe("TerminalRelayService", () => {
     registry.unregister(HOST, agent);
     const replacement = new FakeAgent();
     registry.register(HOST, replacement, "token-1");
+    registry.noteWelcomed(HOST, replacement);
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
     const [reopen] = replacement.terminalFrames() as Array<{ target: Record<string, unknown> }>;
     expect(reopen?.target).toEqual({ kind: "session", backend: "native", session: "claude-1", sessionId, intent: "attach", cols: 80, rows: 24 });
@@ -318,6 +322,7 @@ describe("TerminalRelayService", () => {
 
     const returned = new FakeAgent();
     registry.register(HOST, returned, "token-1");
+    registry.noteWelcomed(HOST, returned);
 
     // The SAME open frame, so the namespaced id and the target are the ones the pane had: a
     // session target reattaches the multiplexer and the work comes back with it.
@@ -343,6 +348,7 @@ describe("TerminalRelayService", () => {
     // exactly why the pane has to be opened again rather than ended.
     const replacement = new FakeAgent();
     registry.register(HOST, replacement, "token-1");
+    registry.noteWelcomed(HOST, replacement);
 
     expect(replacement.terminalFrames().filter((frame) => frame.type === "open")).toHaveLength(1);
     expect(relay.paneCount(id)).toBe(1);
@@ -421,7 +427,9 @@ describe("TerminalRelayService", () => {
     relay.handleClientFrame(id, { type: "close", termId: "t1" });
     // The agent restarts: the held pane is reopened and audited again.
     registry.unregister(HOST, agent);
-    registry.register(HOST, new FakeAgent(), "token-1");
+    const back = new FakeAgent();
+    registry.register(HOST, back, "token-1");
+    registry.noteWelcomed(HOST, back);
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
     // The host ends a pane, then the socket drops with one still open.
     relay.handleAgentFrame(HOST, { type: "exit", termId: `${id}:t2`, code: 0 });

@@ -269,6 +269,11 @@ Native sessions negotiate `hello.terminal.{nativeSessions,screenProtocol}` and
 `ready` its stable `sessionId` UUID. `ensure` is reserved for idempotent local bootstrap.
 An absent backend preserves the tmux adapter. Names alone never switch engines.
 
+An agent answers a native `open` with the error `NATIVE_SESSIONS_UNSUPPORTED` until it has read the `welcome`,
+the same words as one that has no native sessions. The server therefore opens no terminal of any kind on a
+connection before its `welcome`, and no native one before the `hello`; a pane waits for both. A client that
+holds a `sessionId` of that host asks again a few times before it takes the answer for the last word.
+
 Native viewers receive `screen` frames containing rendered ANSI rows, sequence,
 viewport dimensions, canonical dimensions, offsets and cursor-follow state. They send
 `viewport` frames to pan, follow or move through history. Host-scoped `session-control`

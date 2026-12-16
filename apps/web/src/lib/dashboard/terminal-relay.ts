@@ -110,6 +110,10 @@ const HOST_OFFLINE_CLOSE = 4001;
  * access with the login this browser holds NOW (a new password signs the old login out).
  */
 const ACCESS_ENDED_CLOSE = 4403;
+/** What a host answers when it has no native sessions, and what an agent answers before its server has welcomed it. */
+const NATIVE_UNSUPPORTED = "NATIVE_SESSIONS_UNSUPPORTED";
+/** How often a pane with a native session of its own asks again after that answer before it is taken as the last word. */
+const NATIVE_ASKS = 5;
 
 /** ANSI-dimmed, on its own lines, so a notice cannot be mistaken for program output. */
 function notice(text: string): string {
@@ -178,6 +182,10 @@ interface PaneEntry {
   offline: boolean;
   /** Told that the person's access ended, and not attached since. */
   ended: boolean;
+  /** How often in a row the host said it has no native sessions, while this pane holds one of its. */
+  refused: number;
+  /** Waiting to ask again after such an answer. The server has forgotten the pane, so nothing is sent for it meanwhile. */
+  askHandle: unknown;
   closed: boolean;
 }
 
@@ -285,6 +293,8 @@ export class TerminalRelay implements TerminalAdapter {
       attached: false,
       offline: false,
       ended: false,
+      refused: 0,
+      askHandle: null,
       closed: false,
     };
     connection.panes.set(entry.termId, entry);
@@ -301,15 +311,15 @@ export class TerminalRelay implements TerminalAdapter {
         entry.tmuxId = id;
         entry.backend = "tmux";
       },
-      scrollHistory: (delta: number): void => { this.send(connection, { type: "viewport", termId: entry.termId, x: 0, y: 0, follow: false, history: delta }); },
-      viewport: (x: number, y: number, follow = false): void => { this.send(connection, { type: "viewport", termId: entry.termId, x, y, follow }); },
+      scrollHistory: (delta: number): void => { this.sendFor(connection, entry, { type: "viewport", x: 0, y: 0, follow: false, history: delta }); },
+      viewport: (x: number, y: number, follow = false): void => { this.sendFor(connection, entry, { type: "viewport", x, y, follow }); },
       onViewport: (listener: (viewport: NativeViewport) => void): (() => void) => { entry.viewListeners.add(listener); if (entry.viewport) listener(entry.viewport); return () => entry.viewListeners.delete(listener); },
       onSession: (listener: (id: string) => void): (() => void) => { entry.sessionListeners.add(listener); if (entry.sessionId) listener(entry.sessionId); return () => entry.sessionListeners.delete(listener); },
       onRestored: (listener: (restored: { reason: "reboot" }) => void): (() => void) => { entry.restoredListeners.add(listener); if (entry.restored) listener(entry.restored); return () => entry.restoredListeners.delete(listener); },
       onMissing: (listener: () => void): (() => void) => { entry.missingListeners.add(listener); if (entry.missing) listener(); return () => entry.missingListeners.delete(listener); },
       send: (data: string, source?: "wheel"): void => {
         if (entry.closed) return;
-        this.send(connection, { type: "input", termId: entry.termId, data, ...(source ? { source } : {}) });
+        this.sendFor(connection, entry, { type: "input", data, ...(source ? { source } : {}) });
       },
       // This viewer's box. It sizes the session only when this viewer owns the size (the host
       // decides: typing makes a viewer the owner). An unchanged box sends nothing.
@@ -322,12 +332,12 @@ export class TerminalRelay implements TerminalAdapter {
         if (entry.closed || (cols === entry.cols && rows === entry.rows)) return;
         entry.cols = cols;
         entry.rows = rows;
-        this.send(connection, { type: "resize", termId: entry.termId, cols, rows });
+        this.sendFor(connection, entry, { type: "resize", cols, rows });
       },
       // "Fit to this screen": the current box, sent even when it has not changed.
       take: (): void => {
         if (entry.closed) return;
-        this.send(connection, { type: "resize", termId: entry.termId, cols: entry.cols, rows: entry.rows, take: true });
+        this.sendFor(connection, entry, { type: "resize", cols: entry.cols, rows: entry.rows, take: true });
       },
       onSize: (listener: (size: TerminalSize | null) => void): (() => void) => {
         entry.sizeListeners.add(listener);
@@ -350,7 +360,8 @@ export class TerminalRelay implements TerminalAdapter {
       close: (): void => {
         if (entry.closed) return;
         entry.closed = true;
-        this.send(connection, { type: "close", termId: entry.termId });
+        this.sendFor(connection, entry, { type: "close" });
+        this.stopAsking(entry);
         connection.panes.delete(entry.termId);
         this.refreshStatus();
         // The socket stays: opening another terminal on this host is the most likely
@@ -429,7 +440,7 @@ export class TerminalRelay implements TerminalAdapter {
     for (const connection of this.connections.values()) {
       if (connection.retryHandle !== null) this.cancel(connection.retryHandle);
       connection.retryHandle = null;
-      for (const pane of connection.panes.values()) pane.closed = true;
+      for (const pane of connection.panes.values()) { pane.closed = true; this.stopAsking(pane); }
       connection.panes.clear();
       this.closeSocket(connection);
       if (connection.status !== "closed") {
@@ -534,6 +545,7 @@ export class TerminalRelay implements TerminalAdapter {
     if (connection.hostOffline) return "idle";
     if (connection.access === "ended") return "ended";
     if (connection.retryHandle !== null || (connection.hadConnection && !connection.socket)) return "reconnecting";
+    if ([...connection.panes.values()].some((pane) => pane.refused > 0)) return "reconnecting";
     if (connection.socket?.readyState === OPEN && [...connection.panes.values()].every((pane) => pane.attached)) return "open";
     if (connection.attempts > 0) return "reconnecting";
     return connection.socket ? "connecting" : "idle";
@@ -586,6 +598,8 @@ export class TerminalRelay implements TerminalAdapter {
         pane.ended = true;
       } else if (pane.attached) this.emit(pane, notice(this.messages.reconnecting));
       pane.attached = false;
+      // The next socket opens every pane.
+      this.stopAsking(pane);
       // What the host said about the size was true of that socket; the next one says again.
       this.setSize(pane, undefined);
     }
@@ -595,15 +609,46 @@ export class TerminalRelay implements TerminalAdapter {
 
   private retry(connection: HostConnection): void {
     if (this.disposed || connection.retryHandle !== null) return;
-    // Jitter matters with many tabs open: without it every dashboard in the office
-    // retries in the same millisecond after a server restart.
-    const base = Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** connection.attempts);
-    const delay = Math.round(base * (0.7 + this.random() * 0.6));
+    const delay = this.backoff(connection.attempts);
     connection.attempts += 1;
     connection.retryHandle = this.schedule(() => {
       connection.retryHandle = null;
       this.ensureSocket(connection);
     }, delay);
+  }
+
+  private backoff(attempts: number): number {
+    // Jitter matters with many tabs open: without it every dashboard in the office
+    // retries in the same millisecond after a server restart.
+    const base = Math.min(this.retryMaxMs, this.retryBaseMs * 2 ** attempts);
+    return Math.round(base * (0.7 + this.random() * 0.6));
+  }
+
+  /**
+   * Asks again for a native session the host says it knows nothing of. Returns false when that answer is the last word.
+   *
+   * ⚠ A HOST THAT GAVE THIS PANE A SESSION HAS NATIVE SESSIONS. Its agent gives the same answer for a moment after it
+   * has restarted, and a pane that took it as final stayed dead until the page was loaded again, with its session
+   * running. A pane without a session of its own has no such evidence, and an agent that was replaced by one without
+   * native sessions answers the same each time: both are told why.
+   */
+  private askAgain(connection: HostConnection, pane: PaneEntry): boolean {
+    if (pane.backend !== "native" || !pane.sessionId || pane.refused >= NATIVE_ASKS) return false;
+    if (pane.attached) this.emit(pane, notice(this.messages.reconnecting));
+    pane.attached = false;
+    this.setSize(pane, undefined);
+    pane.askHandle = this.schedule(() => {
+      pane.askHandle = null;
+      this.sendOpen(connection, pane);
+    }, this.backoff(pane.refused));
+    pane.refused += 1;
+    this.refreshStatus();
+    return true;
+  }
+
+  private stopAsking(pane: PaneEntry): void {
+    if (pane.askHandle !== null) this.cancel(pane.askHandle);
+    pane.askHandle = null;
   }
 
   private sendOpen(connection: HostConnection, pane: PaneEntry): void {
@@ -623,6 +668,11 @@ export class TerminalRelay implements TerminalAdapter {
         rows: pane.rows,
       },
     });
+  }
+
+  /** A frame for an open pane. ⚠ Not for one that waits to ask again: the server ends a pane it does not know. */
+  private sendFor(connection: HostConnection, pane: PaneEntry, frame: Record<string, unknown>): void {
+    if (pane.askHandle === null) this.send(connection, { ...frame, termId: pane.termId });
   }
 
   private send(connection: HostConnection, frame: Record<string, unknown>): void {
@@ -657,7 +707,8 @@ export class TerminalRelay implements TerminalAdapter {
     if (!parsed.ok) return;
     const frame = parsed.data;
     const pane = connection.panes.get(frame.termId);
-    if (!pane) return;
+    // Until it is asked for again, only answers to what was sent before the refusal come: "unknown terminal" to a key.
+    if (!pane || pane.askHandle !== null) return;
 
     switch (frame.type) {
       case "ready":
@@ -694,6 +745,7 @@ export class TerminalRelay implements TerminalAdapter {
         this.release(connection, pane, frame.code);
         break;
       case "error":
+        if (frame.message === NATIVE_UNSUPPORTED && this.askAgain(connection, pane)) break;
         // A saved session the host no longer has (and could not reopen — no restart, or
         // an agent too old to restore) is the one refusal a person can act on: say what
         // to do instead of the bare code.
@@ -718,6 +770,7 @@ export class TerminalRelay implements TerminalAdapter {
     pane.attached = true;
     pane.offline = false;
     pane.ended = false;
+    pane.refused = 0;
     connection.attempts = 0;
     connection.hostOffline = false;
     this.refreshStatus();
@@ -741,6 +794,7 @@ export class TerminalRelay implements TerminalAdapter {
 
   private release(connection: HostConnection, pane: PaneEntry, code: number | null): void {
     pane.closed = true;
+    this.stopAsking(pane);
     connection.panes.delete(pane.termId);
     for (const listener of pane.exit) listener(code);
     pane.data.clear();

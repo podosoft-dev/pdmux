@@ -367,6 +367,16 @@ its existing tmux/shell paths. Native targets are refused explicitly when the ag
 does not support them; they never fall back to a same-name tmux session. An existing
 local engine with an incompatible IPC protocol is reported rather than killed.
 
+An open pane comes back after its agent, the server or both restart, for every agent version that has native
+sessions. To check that with real agents (Linux with a local Docker engine), build each version and name the
+binaries; the page's relay, the server's sockets and the agents are real, and each agent runs in a disposable container:
+
+```bash
+reconnect=$(mktemp -d)
+(cd agent && CGO_ENABLED=0 go build -trimpath -buildvcs=false -o "$reconnect/agent" ./cmd/pdmux-agent)
+(cd apps/api && PDMUX_RECONNECT_AGENTS="$reconnect/agent" bun test integration/terminal-reconnect-runtime.spec.ts)
+```
+
 The engine's `tail` and `send` operations, which report a session's activity and let the agent
 put automated input into it ([`AUTOMATION.md`](AUTOMATION.md)), are additive. A session in an
 engine that predates them refuses automated input with `SESSION_ENGINE_UPDATE_REQUIRED` and is

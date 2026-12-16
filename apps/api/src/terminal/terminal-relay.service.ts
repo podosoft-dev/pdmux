@@ -39,8 +39,10 @@ interface Pane {
    * session — the work was never gone, only the socket to it.
    */
   open: Extract<TerminalClientFrame, { type: "open" }>;
-  /** Set while the agent is away: the pane is alive on the host, unreachable from here. */
+  /** Set while no agent can be asked to open it: it is away, or not welcomed yet. */
   waiting: boolean;
+  /** An agent was asked to open it at least once. */
+  opened: boolean;
 }
 
 interface Connection {
@@ -235,7 +237,7 @@ export class TerminalRelayService {
    *
    * So the panes WAIT. Input is refused while they do (there is nothing to type into), the host
    * reads as unreachable on screen because the fleet says so, and `handleHostConnect` re-opens
-   * them the moment an agent attaches. If none does within the grace period, close the transport
+   * them the moment an agent has been welcomed. If none does within the grace period, close the transport
    * so clients retry. Sending error/exit here permanently removes their saved pane targets.
    */
   private handleHostDisconnect(hostId: string): void {
@@ -252,7 +254,7 @@ export class TerminalRelayService {
   }
 
   /**
-   * An agent attached: re-open whatever was waiting, on the terms it was opened with.
+   * An agent can be asked to open terminals: open whatever was waiting, on the terms it was opened with.
    *
    * The namespaced id is derived from the browser connection, so the SAME `open` frame addresses
    * the same pane again — a `session` target reattaches the multiplexer and the scrollback comes
@@ -263,29 +265,45 @@ export class TerminalRelayService {
     for (const connection of this.connections.values()) {
       if (connection.hostId !== hostId) continue;
       const waiting = [...connection.panes.values()].filter((pane) => pane.waiting);
-      if (waiting.length === 0) continue;
-      this.clearGrace(connection);
+      let reopened = 0;
       for (const pane of waiting) {
-		if (pane.open.target.backend === "native") {
-			if (!this.registry.hasHello(hostId)) continue;
-			const ability = this.registry.terminalAbility(hostId);
-			if (!ability.nativeSessions || ability.screenProtocol !== 1) {
-				this.send(connection, { type: "error", termId: pane.clientTermId, message: "NATIVE_SESSIONS_UNSUPPORTED" });
-				this.closePane(connection, pane, "agent"); continue;
-			}
-		}
-        if (!this.registry.sendToHost(connection.hostId, { type: "terminal", frame: pane.open })) {
-          // It went away again between the event and this line; the grace timer owns it.
-          connection.graceHandle = setTimeout(() => this.giveUp(connection.id), this.graceMs);
-          return;
+        const answer = this.openable(hostId, pane.open.target);
+        if (answer === "later") continue;
+        if (answer === "never") {
+          this.send(connection, { type: "error", termId: pane.clientTermId, message: "NATIVE_SESSIONS_UNSUPPORTED" });
+          this.closePane(connection, pane, "agent");
+          continue;
         }
-        pane.waiting = false;
-        void this.audit(connection, pane, "terminal.open", "agent-reattached");
+        // It went away again between the event and this line; the grace timer owns it.
+        if (!this.registry.sendToHost(hostId, { type: "terminal", frame: pane.open })) break;
+        this.noteOpened(connection, pane);
+        reopened += 1;
       }
+      if (![...connection.panes.values()].some((pane) => pane.waiting)) this.clearGrace(connection);
+      if (reopened === 0) continue;
       this.logger.log(
-        `Agent back, reopened panes connection=${connection.id} host=${connection.hostLabel} panes=${waiting.length}`,
+        `Agent ready, opened waiting panes connection=${connection.id} host=${connection.hostLabel} panes=${reopened}`,
       );
     }
+  }
+
+  /**
+   * Whether this host's agent can be asked to open `target`: `later` until it was welcomed and, for a
+   * native session, has said what it can do; `never` when what it said rules native sessions out.
+   */
+  private openable(hostId: string, target: Pane["open"]["target"]): "now" | "later" | "never" {
+    if (!this.registry.isWelcomed(hostId)) return "later";
+    if (target.backend !== "native") return "now";
+    if (!this.registry.hasHello(hostId)) return "later";
+    const ability = this.registry.terminalAbility(hostId);
+    return ability.nativeSessions && ability.screenProtocol === 1 ? "now" : "never";
+  }
+
+  /** The agent was asked. Remote command execution, so it is recorded before any byte is typed. */
+  private noteOpened(connection: Connection, pane: Pane): void {
+    void this.audit(connection, pane, "terminal.open", pane.opened ? "agent-reattached" : "opened");
+    pane.waiting = false;
+    pane.opened = true;
   }
 
   /** The brief hold expired; hand recovery back to the client's reconnect loop. */
@@ -303,18 +321,19 @@ export class TerminalRelayService {
   }
 
   private openPane(connection: Connection, frame: Extract<TerminalClientFrame, { type: "open" }>): void {
-	if (frame.target.backend === "native") {
-		if (!this.registry.hasHello(connection.hostId)) { this.retryConnection(connection); return; }
-		const ability = this.registry.terminalAbility(connection.hostId);
-		if (!ability.nativeSessions || ability.screenProtocol !== 1) { this.send(connection, { type: "error", termId: frame.termId, message: "NATIVE_SESSIONS_UNSUPPORTED" }); return; }
-	}
     if (connection.panes.has(frame.termId)) {
       this.send(connection, { type: "error", termId: frame.termId, message: "terminal already open" });
       return;
     }
+    const answer = this.openable(connection.hostId, frame.target);
+    if (answer === "never") {
+      this.send(connection, { type: "error", termId: frame.termId, message: "NATIVE_SESSIONS_UNSUPPORTED" });
+      return;
+    }
     const agentTermId = `${connection.id}:${frame.termId}`;
-    const forwarded: TerminalClientFrame = { ...frame, termId: agentTermId };
-    if (!this.registry.sendToHost(connection.hostId, { type: "terminal", frame: forwarded })) {
+    const forwarded: Extract<TerminalClientFrame, { type: "open" }> = { ...frame, termId: agentTermId };
+    const wait = answer === "later" && this.registry.isConnected(connection.hostId);
+    if (!wait && !this.registry.sendToHost(connection.hostId, { type: "terminal", frame: forwarded })) {
       // The API can be ready before its agents after a deployment. An error frame
       // would release the browser's pane before its reconnect handler can reopen it.
       this.retryConnection(connection);
@@ -327,12 +346,14 @@ export class TerminalRelayService {
       session: frame.target.session ?? null,
       droppedBytes: 0,
       openedAt: Date.now(),
-      open: forwarded as Extract<TerminalClientFrame, { type: "open" }>,
-      waiting: false,
+      open: forwarded,
+      waiting: true,
+      opened: false,
     };
     connection.panes.set(frame.termId, pane);
-    // Remote command execution — recorded before any byte is typed.
-    void this.audit(connection, pane, "terminal.open", "opened");
+    // An agent that has just connected: `handleHostConnect` opens it as soon as it can be asked.
+    if (wait) connection.graceHandle ??= setTimeout(() => this.giveUp(connection.id), this.graceMs);
+    else this.noteOpened(connection, pane);
   }
 
   private closePane(connection: Connection, pane: Pane, by: "client" | "agent"): void {
@@ -383,6 +404,8 @@ export class TerminalRelayService {
   }
 
   private async audit(connection: Connection, pane: Pane, action: string, outcome: string): Promise<void> {
+    // One that only ever waited was never open, so it does not close either.
+    if (action === "terminal.close" && !pane.opened) return;
     await recordAudit({
       action,
       actorId: connection.principal.userId,

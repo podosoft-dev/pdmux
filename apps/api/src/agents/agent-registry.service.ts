@@ -16,7 +16,7 @@ export type TerminalFrameHandler = (hostId: string, frame: TerminalServerFrame) 
 /** `replaced` distinguishes "the agent process is gone" from "it reconnected". Both
  *  invalidate live PTY ids, so both must reach the terminal relay. */
 export type HostDisconnectHandler = (hostId: string, reason: "closed" | "replaced") => void;
-/** Called when an agent attaches, including the reattach after a restart. */
+/** Called when an agent can be asked to open terminals, including the reattach after a restart. */
 export type HostConnectHandler = (hostId: string) => void;
 
 // The close codes this server sends an agent moved to `@pdmux/protocol`: the agent
@@ -35,6 +35,8 @@ export type HostConnectHandler = (hostId: string) => void;
 interface AgentConnection {
   socket: AgentSocket;
   tokenId: string;
+  /** The `welcome` went out on this socket. */
+  welcomed: boolean;
 }
 
 /**
@@ -49,7 +51,7 @@ export class AgentRegistryService {
   private readonly logger = new ProductLogger(AgentRegistryService.name);
   private readonly connections = new Map<string, AgentConnection>();
 	private readonly terminalAbilities = new Map<string, AgentTerminalAbility>();
-	setTerminalAbility(hostId: string, ability: AgentTerminalAbility): void { this.terminalAbilities.set(hostId, ability); this.emitConnect(hostId); }
+	setTerminalAbility(hostId: string, ability: AgentTerminalAbility): void { this.terminalAbilities.set(hostId, ability); if (this.isWelcomed(hostId)) this.emitConnect(hostId); }
 	hasHello(hostId: string): boolean { return this.terminalAbilities.has(hostId); }
 	terminalAbility(hostId: string): AgentTerminalAbility { return this.isConnected(hostId) ? this.terminalAbilities.get(hostId) ?? { nativeSessions: false, screenProtocol: 0 } : { nativeSessions: false, screenProtocol: 0 }; }
   private readonly terminalHandlers = new Set<TerminalFrameHandler>();
@@ -76,10 +78,26 @@ export class AgentRegistryService {
       // panes are dead even though the host is "connected" again.
       this.emitDisconnect(hostId, "replaced");
     }
-    this.connections.set(hostId, { socket, tokenId });
-    // AFTER the map is updated and after any replacement disconnect: a subscriber that reopens
-    // something must find the new socket, not the one being evicted.
+    this.connections.set(hostId, { socket, tokenId, welcomed: false });
+  }
+
+  /**
+   * The `welcome` went out on this socket: whatever waits for this host may go to it now.
+   *
+   * ⚠ NOT AT `register`, AND NOT AT THE HELLO ALONE. An agent refuses native sessions until it has
+   * read the welcome, and both of those come before it: the welcome waits for the host's
+   * configuration, read from the database. A terminal reopened too early was refused and ended,
+   * with its session still running. An older socket's late welcome says nothing about the newer one.
+   */
+  noteWelcomed(hostId: string, socket: AgentSocket): void {
+    const connection = this.connections.get(hostId);
+    if (connection?.socket !== socket || connection.welcomed) return;
+    connection.welcomed = true;
     this.emitConnect(hostId);
+  }
+
+  isWelcomed(hostId: string): boolean {
+    return this.connections.get(hostId)?.welcomed ?? false;
   }
 
   /** Ignores a stale unregister so a slow close cannot evict the newer socket. */
@@ -153,7 +171,8 @@ export class AgentRegistryService {
   }
 
   /**
-   * Fired when a host's agent attaches — including the reattach after a restart.
+   * Fired when a host's agent has been welcomed, and when its hello is read after that — including
+   * the reattach after a restart. What it can do is known at the second at the latest.
    *
    * ⚠ THE DISCONNECT SIDE WAS NOT ENOUGH, AND THE GAP WAS VISIBLE. A subscriber told that an
    * agent went away could only tear down what depended on it; nothing ever said the agent was

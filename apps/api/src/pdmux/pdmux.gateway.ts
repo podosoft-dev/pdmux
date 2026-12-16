@@ -166,6 +166,7 @@ export class PdmuxGateway {
         socket.close(1000, "verify complete");
         return;
       }
+      this.services.agentRegistry.noteWelcomed(hostId, socket);
       await this.services.agentAck.ackAllRepos(hostId);
     } catch (error) {
       this.logger.error(`Open agent session failed host=${hostId}: ${String(error)}`);
