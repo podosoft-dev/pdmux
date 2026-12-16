@@ -9,6 +9,7 @@
  * node can work on).
  */
 import { isOutcomeListIssue } from "./exec-outcomes";
+import { asksSeveral, choicesForOneAnswer } from "./judge-votes";
 import {
   AI_PROGRAM_IDS,
   ancestorsOf,
@@ -56,7 +57,7 @@ import { issueField } from "./graph";
 import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
-export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
+export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "judgeUndecided" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
 
 export interface FieldSpec {
   name: string;
@@ -84,6 +85,8 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "tags" && type !== "session.tag") return "tags";
   // Keys are short names that hold no comma, typed in order: `down, down, enter`.
   if (name === "keys" && type === "agent.answer") return "keys";
+  // One of the node's own choices, chosen and never typed.
+  if (name === "undecided" && type === "agent.judge") return "judgeUndecided";
   // The step a check counts from is one of the steps before it, chosen, never typed.
   if (name === "since" && type === "session.check") return "since";
   switch (field.kind) {
@@ -150,6 +153,7 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
     if (name === "field") return format !== "json";
     return format === null && (TASK_RESULT_FIELDS as readonly string[]).includes(name);
   }
+  if (type === "agent.judge" && name === "undecided") return !asksSeveral(config);
   // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
   if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
   if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
@@ -195,6 +199,7 @@ export function nodeFields(type: string, config: Record<string, unknown> = {}): 
 export function configWith(type: string, config: Record<string, unknown>, name: string, value: unknown): Record<string, unknown> {
   let next = withField(config, name, value);
   for (const other of Object.keys(next)) if (other !== name && inapplicable(type, other, next)) next = withField(next, other, undefined);
+  if (type === "agent.judge" && name === "votes" && !asksSeveral(next)) next = withField(next, "choices", choicesForOneAnswer(next.choices));
   return next;
 }
 

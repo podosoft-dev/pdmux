@@ -79,8 +79,10 @@
     <output class="sr-only" data-testid="value">{JSON.stringify(pauseOn ?? null)}</output>
   </main>
 {:else if query.get("part") === "node-run" && editor}
-  <main class="bg-background text-foreground flex h-dvh min-w-0 items-end justify-end" data-testid="part">
+  <!-- As in the editor: beside the graph the panel has the whole height and scrolls inside itself, on a phone it lies at the bottom. -->
+  <main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", innerWidth < 600 ? "items-end" : "items-stretch"]} data-testid="part">
     <NodePanel {editor} nodeId="judge" hosts={[{ id: hostId, label: "build-agent-07.example.test", tags: [] }]} editable placement={innerWidth < 600 ? "bottom" : "side"} workflow={{ id: "w1", onChanged: (listener) => { const heard = setInterval(listener, 300); return () => clearInterval(heard); } }} onDeleteNode={nothing} onCancel={nothing} onApply={nothing} />
+    <output class="sr-only start-0 top-0" data-testid="value">{JSON.stringify(editor.draft.nodes.find((node) => node.id === "judge")?.config)}</output>
   </main>
 {:else}
   <main class="bg-background text-foreground grid min-w-0 gap-6 p-4" data-testid="part">

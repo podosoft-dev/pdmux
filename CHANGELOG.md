@@ -225,6 +225,12 @@
   there. No other step runs. Only a person signed in who may start the workflow can, one at a time
   and ten a minute; no API key and no MCP tool does. Route: `POST /workflows/:workflowId/node-runs`.
   Adds a column to `workflow_runs`.
+- Added: an AI decision (`agent.judge`) can ask more than once and go by what the answers agree on, for
+  a question that gets a different answer from one day to the next. `votes` (up to 5) asks one after
+  another and takes the most frequent answer; a choice with `unanimous` is taken only when every
+  answer is that one; `undecided` names the choice for when nothing is decided. It stops when the rest
+  cannot change the outcome. The step shows every answer with its reason, and its cost and time are
+  the sums: three answers cost three times as much. A decision without `votes` is asked once, as before.
 - Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
   the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.

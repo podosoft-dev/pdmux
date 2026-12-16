@@ -2217,6 +2217,7 @@
       "defaultJudgeYes": "Yes",
       "defaultJudgeNo": "No",
       "choiceDescription": "When to pick this answer",
+      "choiceUnanimous": "Only when every answer is this one",
       "addChoice": "Add answer",
       "removeChoice": "Remove answer {label}",
       "skipOn": "Pass over issues already taken or tried",
@@ -2368,6 +2369,8 @@
       "comment": "Comment",
       "prompt": "What to ask",
       "choices": "Answers it may choose",
+      "votes": "Times to ask",
+      "undecided": "When nothing is decided",
       "repo": "Repository",
       "branch": "Branch",
       "paths": "Paths",
@@ -2618,7 +2621,7 @@
       },
       "agent.judge": {
         "label": "Ask an AI to decide",
-        "description": "Runs the Claude Code CLI once on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
+        "description": "Runs the Claude Code CLI on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
       },
       "claim.set": {
         "label": "Claim work",
@@ -2701,6 +2704,8 @@
       "TIME_LIMIT_WITH_TIMEOUT": "Set the time limit here or the step timeout below, not both.",
       "REMIND_INCOMPLETE": "Say when the first reminder goes out, and how many minutes apart they are when there is more than one.",
       "REMIND_AFTER_LIMIT": "The first reminder would go out after the approval stops waiting.",
+      "JUDGE_UNDECIDED_REQUIRED": "Choose the answer to take when the answers decide nothing.",
+      "JUDGE_UNDECIDED_INVALID": "Choose an answer that is in the list and does not need every answer.",
       "TIMEOUT_OPTION_ID": "With a time limit, “timeout” is the branch the approval takes when time runs out. Give this answer another ID.",
       "CLAIM_REPO_INVALID": "Not a repository a claim can name: owner/name or host/owner/name, without a password or token.",
       "CLAIM_PATH_INVALID": "Not a path pattern a claim can hold: relative, no . or .. segments, ** only as a whole segment.",
@@ -3182,6 +3187,9 @@
         "said": "What the CLI reported",
         "unused": "Answer not used",
         "unusedHint": "Kept so that it can be looked up. The run did not follow it.",
+        "votes": "{count} of {asked} answers: {choice}",
+        "undecided": "{asked} answers decided nothing, so the step took {choice}.",
+        "soFar": "Answers so far: {count}",
         "earlier": "Earlier attempts: {count}",
         "yes": "yes",
         "no": "no",
@@ -3861,6 +3869,10 @@
       }
     },
     "typeFieldHints": {
+      "agent.judge": {
+        "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it. Every answer costs what one does.",
+        "undecided": "Taken when two answers are level, or when the most frequent one needs every answer and did not get it."
+      },
       "agent.stop": {
         "interrupt": "On: presses the CLI's stop key once, then ends it. Off: waits for the turn to finish, up to the time limit (1 minute when none is set). When the CLI asks something, nothing is typed or pressed: the step fails, and a person answers."
       },
@@ -3909,6 +3921,7 @@
       "hiddenValue": "Not shown here. Left empty, the value that run received is used.",
       "emptyValue": "No value yet",
       "real": "This asks the AI for real and costs money. No other step runs.",
+      "realVotes": "It asks up to {count} times, and each time costs.",
       "submit": "Run",
       "cancel": "Cancel",
       "link": "Open the run",

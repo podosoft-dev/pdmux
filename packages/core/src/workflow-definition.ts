@@ -11,6 +11,7 @@
  * edge condition changes what the workflow does.
  */
 import { WAIT_BACKGROUND } from './background-work.js';
+import { JUDGE_VOTES_MAX } from './judge-votes.js';
 import { QUESTIONS_RULES_MAX, questionsProblems } from './workflow-questions.js';
 import {
 	ISSUE_ASSIGNEE_PATTERN,
@@ -186,7 +187,7 @@ export type WorkflowFieldKind =
 	| 'strings'
 	| 'templates'
 	| 'options'
-	/** `agent.judge`: 2 to `maxLength` answers `{ id, description, label?, labels? }`; each id is a branch of the node. */
+	/** `agent.judge`: 2 to `maxLength` answers `{ id, description, label?, labels?, unanimous? }`; each id is a branch of the node. */
 	| 'judgeChoices'
 	| 'sessionRef'
 	/** Any JSON value whose strings are templates; `maxLength` bounds its serialized size. */
@@ -588,6 +589,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			hostId: { kind: 'string', pattern: UUID_PATTERN },
 			prompt: { kind: 'template', required: true, maxLength: JUDGE_PROMPT_MAX },
 			choices: { kind: 'judgeChoices', required: true, maxLength: JUDGE_CHOICES_MAX },
+			// How many times it asks, and the choice taken when the answers decide nothing (`judge-votes.ts`).
+			votes: { kind: 'number', min: 1, max: JUDGE_VOTES_MAX },
+			undecided: { kind: 'string', maxLength: 32 },
 			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
 			command: { kind: 'string', maxLength: 256, pattern: /^[^{}\0]+$/ },
 			cwd: { kind: 'template', maxLength: 1024 },
@@ -1315,7 +1319,10 @@ function parseField(
 				}
 				// `label` and `labels` are what a person reads on the branch, shaped as an approval
 				// option's; the id stays the branch's name and the word the model answers with.
-				unknownKeys(choice, ['id', 'description', 'label', 'labels'], choicePath, issues, at);
+				unknownKeys(choice, ['id', 'description', 'label', 'labels', 'unanimous'], choicePath, issues, at);
+				if (choice.unanimous !== undefined && choice.unanimous !== true) {
+					issues.add(`${choicePath}.unanimous`, 'FIELD_INVALID', 'unanimous is true, or left out', at);
+				}
 				if (typeof choice.id !== 'string' || !WORKFLOW_PROGRAM_PATTERN.test(choice.id) || (BASE_CONDITIONS as readonly string[]).includes(choice.id)) {
 					issues.add(`${choicePath}.id`, 'FIELD_INVALID', 'A choice id is lowercase letters, digits and -, starts with a letter, and is not success or failure', at);
 				} else if (seen.has(choice.id)) {
@@ -1664,6 +1671,31 @@ export function nextApprovalReminder(reminders: ApprovalReminders, startedAt: nu
 	if (reminders.everyMs === null) return null;
 	const scheduled = startedAt + reminders.firstMs + sent * reminders.everyMs;
 	return lastAt === null ? scheduled : Math.max(scheduled, lastAt + reminders.everyMs);
+}
+
+/**
+ * What is wrong with a judge's settings about its answers together. Answers that can split need somewhere to go, and that
+ * choice cannot itself ask for every answer; for one answer those settings mean nothing, so a forgotten `votes` is said.
+ */
+function judgeVoteIssues(config: Record<string, unknown>, path: string, at: { nodeId: string }, issues: Issues): void {
+	const choices = Array.isArray(config.choices) ? config.choices.filter(isRecord) : [];
+	if (config.votes === undefined || config.votes === 1) {
+		if (config.undecided !== undefined) issues.add(`${path}.undecided`, 'FIELD_INVALID', 'undecided is for a judge that asks more than once (votes)', at);
+		choices.forEach((choice, index) => {
+			if (choice.unanimous === true) issues.add(`${path}.choices[${index}].unanimous`, 'FIELD_INVALID', 'unanimous is for a judge that asks more than once (votes)', at);
+		});
+		return;
+	}
+	// Outside 1 to 5 the field itself is refused, and nothing more can be said.
+	if (!wholeNumber(config.votes, 2, JUDGE_VOTES_MAX)) return;
+	if (config.undecided === undefined) {
+		issues.add(`${path}.undecided`, 'JUDGE_UNDECIDED_REQUIRED', 'A judge that asks more than once names the choice taken when the answers decide nothing (undecided)', at);
+		return;
+	}
+	const chosen = choices.find((choice) => choice.id === config.undecided);
+	if (!chosen || chosen.unanimous === true) {
+		issues.add(`${path}.undecided`, 'JUDGE_UNDECIDED_INVALID', 'undecided names one of the choices, and not one that needs every answer (unanimous)', at);
+	}
 }
 
 /**
@@ -2141,6 +2173,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
+		if (node.type === 'agent.judge') judgeVoteIssues(node.config, path, at, issues);
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
 		if (node.type === 'notify') notifyHoldIssues(node.config, path, at, issues);
 		if (node.type === 'session.check') {

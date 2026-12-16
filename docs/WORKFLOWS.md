@@ -216,7 +216,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `lease.release` | gives the session back | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `outcomes` makes the command choose a branch by its own result (§3.16). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected` |
-| `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
+| `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`; the output is `title` and the sent `message`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
@@ -713,7 +713,8 @@ project and repository are placeholders to change.
 A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every attempt at them (one that failed cost money too), and of what the AI's answers to the CLI's questions cost in its `agent.task` and `agent.wait` steps (3.6.1), every pass and every attempt counted, and `null` when neither reported one (the run page then draws no line). An AI whose answer comes after its step stopped waiting for it (a timeout, a question a person answered meanwhile, a cancel, a person who tried the step again) is counted when it arrives, for a judge on the attempt it belongs to; its answer is not used. So are a judge's attempts past the ten its step lists. Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
 
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
-acceptable. It runs the Claude Code CLI once, headless, on a host and reads its structured answer.
+acceptable. It runs the Claude Code CLI, headless, on a host and reads its structured answer: once,
+or as many times as `votes` says.
 
 - **Config.** `hostId` or `session` as `host.exec` has them, and `cwd`. `prompt` (1 to 16000
   characters, templates as in `agent.prompt`). `choices`: 2 to 8 of `{ id, description }`; an `id`
@@ -724,11 +725,39 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   the run's graph show them, in the reader's language, instead of the `id`; the model never sees
   them. A new judge in the editor starts with its two answers labelled in the editor's language. `model` is passed through as `--model`. `command` is `claude` unless the host keeps
   it elsewhere. `timeoutSec` is 10 to 600, default 120.
+- **Asking more than once.** A question on the edge can get one answer today and another tomorrow.
+  First say in the choices' descriptions where one ends and the next begins. If it still wavers,
+  `votes` (1 to 5; absent is 1) asks that many times and takes the choice given most often. A choice
+  with `unanimous: true` is taken only when every answer is that one. `undecided` is the `id` of the
+  choice taken when the answers decide nothing: the most frequent are level, or the most frequent is
+  `unanimous` and did not get every answer. With `votes` of 2 or more it is required
+  (`JUDGE_UNDECIDED_REQUIRED`) and names a choice in the list that is not `unanimous`
+  (`JUDGE_UNDECIDED_INVALID`); with one answer, `undecided` and `unanimous` are refused
+  (`FIELD_INVALID`). To go on only when three answers all say ready:
+
+  ```json
+  { "votes": 3, "undecided": "hold", "choices": [
+    { "id": "ready", "description": "The issue names the files and how to check them", "unanimous": true },
+    { "id": "hold", "description": "Anything else" } ] }
+  ```
+
+  The step asks for one answer after another, never two at once, and stops when the rest cannot
+  change the outcome: here one `hold` is enough. `timeoutSec` is for each answer, so the step may take
+  `votes` times as long. A paused run or a paused fleet asks for no further answer until it goes on,
+  and a server that starts again goes on from the answers it has. An answer that fails fails the
+  step; it is not left out of the count, and a retry asks for all of them again.
+  ⚠ **Agreement is not a safeguard.** It steadies an answer that wavers. Text that misleads the
+  model, such as an issue somebody else wrote, misleads it every time. **Every answer costs what one
+  does.**
 - **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
   options. The step follows the edge named by the chosen `id`.
 - **Output.** `choice`, `reason` (at most 600 characters), `costUsd` (the CLI's `total_cost_usd`, or
-  null) and `durationMs`. The prompt and the CLI's raw output are not stored on the step, except what
-  a failure keeps, below.
+  null) and `durationMs`. With `votes` of 2 or more also `votes`, every answer in order as
+  `{ choice, reason }`, for a person on the run page: no template and no condition reads it, only the
+  `choice` and `reason` it came to. `costUsd` and `durationMs` are then the sums, and `reason` is that
+  of the first answer that named the choice, **empty when the answers decided nothing**: a comment or
+  a notice that gives the reason needs words of its own for that branch. The prompt and the CLI's
+  raw output are not stored on the step, except what a failure keeps, below.
 - **Where the prompt goes.** On the command's standard input only: never in an argument, a log or
   the audit trail. The input is the rendered prompt, a blank line and a fixed instruction listing
   the choices; the whole of it must fit the exec's input limit.
@@ -742,14 +771,15 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   `numTurns` and `hadStructuredOutput`, each null when the CLI did not give it, and `truncated` when
   the host cut its output. `costUsd` and `durationMs` are there as on a success. When the CLI had
   answered with one of the choices and then ended in an error, `failure.answer` has that `choice` and
-  its `reason`. **Such an answer is shown and never used**: the run takes the failure's way, as
+  its `reason`. A step that failed after some of its `votes` keeps those, and what all of them cost.
+  **Such an answer is shown and never used**: the run takes the failure's way, as
   Claude Code's own documentation says to, since an answer beside an error may have been withdrawn. It
   is text a model wrote, so nothing but the step holds it: no template and no condition reads
   `failure.answer` (the path names nothing), and it is in no audit row, log or automatic
   notification. The step's sentence says only that there is one.
 - **Attempts before.** A retry, the node's own `retry` or a person's, keeps what was there before:
   `output.previousAttempts` has the ten newest, oldest first, each with `at`, `code`, `message`,
-  `costUsd`, `durationMs` and `failure`. The run page shows both on the step. They go with the run
+  `costUsd`, `durationMs`, `failure` and the `votes` it had. The run page shows both on the step. They go with the run
   (§6), and a read-tier key gets neither: no step output, and not the sentence of a `JUDGE_FAILED`
   or `JUDGE_NO_ANSWER`, on the step or on the run, which may be the CLI's own words.
 - **Needs.** Agent 0.1.47 or newer, and the Claude Code CLI installed and signed in on the host

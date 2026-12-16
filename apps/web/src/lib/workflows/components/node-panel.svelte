@@ -75,6 +75,7 @@
     type ScopedHost,
     type TranslationPart,
   } from "../node-form";
+  import { asksSeveral, undecidedAfterRename } from "../judge-votes";
   import { catalogOf, modelChoices } from "../programs";
   import CheckRulesField from "./check-rules-field.svelte";
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
@@ -346,7 +347,7 @@
   }
 
   /** A judge's answer as the form edits it; its labels in other languages ride along untouched. */
-  type ChoiceRow = { id: string; description: string; label?: string; labels?: unknown };
+  type ChoiceRow = { id: string; description: string; label?: string; labels?: unknown; unanimous?: true };
   function judgeChoicesOf(value: unknown): ChoiceRow[] {
     if (!Array.isArray(value)) return [];
     return value.map((choice) => {
@@ -356,18 +357,32 @@
         description: text(record.description),
         ...(typeof record.label === "string" ? { label: record.label } : {}),
         ...(record.labels !== undefined ? { labels: record.labels } : {}),
+        ...(record.unanimous === true ? { unanimous: true as const } : {}),
       };
     });
   }
 
   function setChoice(index: number, part: "id" | "description" | "label", value: string): void {
     if (!node) return;
-    setField("choices", judgeChoicesOf(node.config.choices).map((row, at) => {
+    const before = judgeChoicesOf(node.config.choices);
+    const undecided = part === "id" ? undecidedAfterRename(node.config.undecided, before.map((row) => row.id), index, value) : node.config.undecided;
+    setField("choices", before.map((row, at) => {
       if (at !== index) return row;
       const next = { ...row, [part]: value };
       // A cleared label is no label, so the branch reads as its id instead of saving "".
       if (part === "label" && value.length === 0) delete next.label;
       return next;
+    }));
+    if (undecided !== node.config.undecided) setField("undecided", undecided);
+  }
+
+  /** Whether an answer is taken only when every answer is that one. Off is left out, so a judge never set so reads as before. */
+  function setUnanimous(index: number, on: boolean): void {
+    if (!node) return;
+    setField("choices", judgeChoicesOf(node.config.choices).map((row, at) => {
+      if (at !== index) return row;
+      const { unanimous: _unanimous, ...rest } = row;
+      return on ? { ...rest, unanimous: true as const } : rest;
     }));
   }
 
@@ -630,6 +645,18 @@
         <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
       {/if}
     </div>
+  {:else if spec.widget === "judgeUndecided"}
+    {@const rows = judgeChoicesOf(current.config.choices)}
+    {@const chosen = rows.find((row) => row.id === text(value))}
+    {@const shown = chosen?.label || text(value) || copy.sheet.unset}
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} class="tap-target w-full min-w-0" title={shown} data-testid="workflow-field-select"><SelectName text={shown} /></Select.Trigger>
+      <Select.Content>
+        <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
+        <!-- One that needs every answer cannot be where a split goes. Two rows may hold the same id while it is typed. -->
+        {#each rows.filter((row) => row.id && !row.unanimous) as row, index (index)}<Select.Item value={row.id}><SelectName text={row.label || row.id} wrap /></Select.Item>{/each}
+      </Select.Content>
+    </Select.Root>
   {:else if spec.widget === "judgeChoices"}
     {@const rows = judgeChoicesOf(value)}
     <div class="grid gap-3">
@@ -645,6 +672,12 @@
             {/if}
           </div>
           <Textarea rows={2} aria-label={copy.sheet.choiceDescription} placeholder={copy.sheet.choiceDescription} value={row.description} disabled={!editable} oninput={(event) => setChoice(index, "description", event.currentTarget.value)} />
+          {#if asksSeveral(current.config)}
+            <div class="flex items-center gap-2">
+              <Switch id={`${id}-unanimous-${index}`} class="tap-area" checked={row.unanimous === true} disabled={!editable} onCheckedChange={(on) => setUnanimous(index, on)} data-testid="workflow-choice-unanimous" />
+              <Label for={`${id}-unanimous-${index}`} class="text-xs font-normal">{copy.sheet.choiceUnanimous}</Label>
+            </div>
+          {/if}
         </div>
       {/each}
       {#if editable}

@@ -18,6 +18,7 @@
   import { workflowsApi } from "../api";
   import { nodeTitle, type ScopedHost } from "../node-form";
   import { filesGone, nodeRunNeedsHost, nodeRunProblem, nodeRunRequest, nodeRunRows, type NodeRunRow, type OpenWorkflow } from "../node-run-view";
+  import { asksSeveral } from "../judge-votes";
   import { judgeCostText } from "../outcome-period";
   import { formatElapsed, isRunActive, stepElapsedMs } from "../run-model";
   import { formatFlowDateTime } from "../time";
@@ -222,7 +223,7 @@
         </div>
       {/each}
     </div>
-    <p class="text-xs break-words" data-testid="workflow-node-run-real">{words.real}</p>
+    <p class="text-xs break-words" data-testid="workflow-node-run-real">{words.real}{#if asksSeveral(node.config)}{" "}{fmt(words.realVotes, { count: Number(node.config.votes) })}{/if}</p>
     <div class="flex min-w-0 flex-wrap items-center gap-2">
       <Button variant="outline" size="sm" class="tap-target" disabled={busy || running || (needsHost && hostId === "")} onclick={() => void ask()} data-testid="workflow-node-run-submit">{words.submit}</Button>
       {#if running}
@@ -240,11 +241,11 @@
         </div>
         {#if choice !== null}
           <p class="text-sm font-medium wrap-anywhere" data-testid="workflow-node-run-choice">{choice}</p>
-          <!-- A model wrote it, after reading what may be an issue's text: text, never markup. -->
-          {#if typeof step?.output?.reason === "string" && step.output.reason}<p class="whitespace-pre-wrap wrap-anywhere select-text" dir="auto" data-testid="workflow-node-run-reason">{step.output.reason}</p>{/if}
+          <!-- A model wrote it, after reading what may be an issue's text: text, never markup. Of several answers each has its reason below. -->
+          {#if typeof step?.output?.reason === "string" && step.output.reason && !Array.isArray(step.output.votes)}<p class="whitespace-pre-wrap wrap-anywhere select-text" dir="auto" data-testid="workflow-node-run-reason">{step.output.reason}</p>{/if}
         {/if}
         {#if failed}<p class="text-status-danger wrap-anywhere" data-testid="workflow-node-run-failed">{failed.text}{#if failed.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failed.detail}</span>{/if}</p>{/if}
-        {#if step}<JudgeAttempts {step} />{/if}
+        {#if step}<JudgeAttempts {step} config={node.config} />{/if}
       </div>
     {/if}
   {/if}

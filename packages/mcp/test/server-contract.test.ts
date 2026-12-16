@@ -1054,6 +1054,21 @@ describe("[TC-PDMCP-154] workflow_trace is a read tool that says it sends nothin
   });
 });
 
+describe("[TC-PDFLOW-905] a judge that asks more than once, in the tools' words", () => {
+  it("[TC-PDFLOW-905] says what votes needs beside it, what it costs and what it is not", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const text = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(text, name).toMatch(/votes \(2-5\) asks that many times/);
+      expect(text, name).toMatch(/undecided \(the id of a choice, required\)/);
+      expect(text, name).toMatch(/unanimous: true on a choice that needs every answer/);
+      expect(text, name).toMatch(/Every answer costs what one does, and their agreement is no safeguard/);
+    }
+    expect(tools.find((tool) => tool.name === "workflow_run_get")?.description).toMatch(/each answer in output\.votes: what it came to is output\.choice/);
+  });
+});
+
 describe("[TC-PDMCP-176] no tool runs one node by itself", () => {
   it("[TC-PDMCP-176] offers none in any tier, and names the door in no text", async () => {
     for (const tier of ["read", "operate", "admin"] as const) {

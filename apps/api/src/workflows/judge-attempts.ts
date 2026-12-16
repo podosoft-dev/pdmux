@@ -53,8 +53,10 @@ export function nextAttemptOutput(output: Output | null | undefined, end: Attemp
     costUsd,
     durationMs: typeof output?.durationMs === "number" ? output.durationMs : null,
     // Its answer may still come, after the step stopped waiting for it: what it cost is found by this (`withLateCost`).
-    ...(end.commandId && costUsd === null && !isOutput(output?.result) ? { commandId: end.commandId } : {}),
+    ...(end.commandId && (costUsd === null || Array.isArray(output?.votes)) && !isOutput(output?.result) ? { commandId: end.commandId } : {}),
     ...(output?.failure !== undefined ? { failure: output.failure } : {}),
+    // The answers it had got, of a judge that asks several times: they were paid for, and nothing was decided by them.
+    ...(Array.isArray(output?.votes) ? { votes: output.votes } : {}),
   };
   const kept = keptAttempts(output);
   const attempts = [...(kept.previousAttempts ?? []), attempt];
@@ -62,10 +64,12 @@ export function nextAttemptOutput(output: Output | null | undefined, end: Attemp
   return { previousAttempts: attempts.slice(-JUDGE_ATTEMPTS_KEPT), ...(earlier !== null ? { earlierCostUsd: earlier } : {}) };
 }
 
-/** A judge step's own cost: on its output once it was read, with the answer itself until then, and for good when nobody reads it any more. */
+/**
+ * A judge step's own cost: on its output once it was read, with the answer itself until then, and for good when nobody reads it
+ * any more. Both at once are a judge that asks several times: the answers it has counted, and the one it has not.
+ */
 function ownCost(output: Output | null | undefined): number | null {
-  const answered = isOutput(output?.verdict) ? output.verdict.costUsd : null;
-  return typeof output?.costUsd === "number" ? output.costUsd : typeof answered === "number" ? answered : null;
+  return sum([output?.costUsd, isOutput(output?.verdict) ? output.verdict.costUsd : null]);
 }
 
 /**
@@ -81,7 +85,7 @@ export function withLateCost(output: Output | null | undefined, commandId: strin
     previousAttempts: earlier.map((attempt) => {
       if (!isOutput(attempt) || attempt.commandId !== commandId) return attempt;
       const { commandId: _answered, ...rest } = attempt;
-      return { ...rest, costUsd };
+      return { ...rest, costUsd: sum([rest.costUsd, costUsd]) };
     }),
   };
 }

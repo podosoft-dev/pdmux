@@ -1,4 +1,5 @@
 import { failureWords } from "./error-words";
+import { judgeVotes, type JudgeVotesCopy, type JudgeVotesView } from "./judge-votes";
 import { judgeCostText } from "./outcome-period";
 
 /**
@@ -9,7 +10,7 @@ import { judgeCostText } from "./outcome-period";
 const FACTS = ["exitCode", "isError", "subtype", "terminalReason", "stopReason", "apiErrorStatus", "numTurns", "hadStructuredOutput"] as const;
 type FactKey = (typeof FACTS)[number];
 
-export interface JudgeCopy {
+export interface JudgeCopy extends JudgeVotesCopy {
   answered: string;
   refused: string;
   truncated: string;
@@ -40,6 +41,8 @@ export interface JudgeAttemptView {
   words: string;
   cost: string | null;
   failure: JudgeFailureView | null;
+  /** The answers it had got before it failed, of a judge that asks several times. */
+  votes: JudgeVotesView | null;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -69,7 +72,7 @@ export function judgeFailure(value: unknown, code: unknown, message: unknown, co
 }
 
 /** The attempts before the one the step shows, oldest first, as the engine keeps them. */
-export function earlierAttempts(output: Record<string, unknown> | null, copy: JudgeCopy, codes: Readonly<Record<string, string>>, noReason: string, locale: string): JudgeAttemptView[] {
+export function earlierAttempts(output: Record<string, unknown> | null, copy: JudgeCopy, codes: Readonly<Record<string, string>>, noReason: string, locale: string, nameOf?: (id: string) => string): JudgeAttemptView[] {
   if (!Array.isArray(output?.previousAttempts)) return [];
   return output.previousAttempts.flatMap((value: unknown): JudgeAttemptView[] => {
     const attempt = record(value);
@@ -80,6 +83,7 @@ export function earlierAttempts(output: Record<string, unknown> | null, copy: Ju
       words: failureWords({ message: text(attempt.message), code }, noReason, {}, codes).text,
       cost: typeof attempt.costUsd === "number" ? judgeCostText(attempt.costUsd, locale) : null,
       failure: judgeFailure(attempt.failure, code, attempt.message, copy),
+      votes: judgeVotes(attempt, copy, nameOf),
     }];
   });
 }

@@ -45,6 +45,7 @@ export * from './workflow-template.js';
 export * from './workflow-empty-inputs.js';
 export * from './workflow-person-text.js';
 export * from './workflow-step-output.js';
+export * from './judge-votes.js';
 export * from './workflow-inputs.js';
 export * from './workflow-trace.js';
 export * from './workflow-node-run.js';

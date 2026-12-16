@@ -41,6 +41,8 @@ export interface EngineHarness {
   clock: { now: number };
   /** The queue as a server that stopped leaves it: whatever was to run next is gone, and the sweep has to find it. */
   loseQueue(): void;
+  /** Every job queued for later, in order. None of them runs here: the sweep finds what they were for. */
+  delayed: Array<{ name: string; delayMs: number }>;
   /** Every dispatch asked for, in order. */
   submits: Array<{ id: string; action: string; request: Json }>;
   /** Every command sent to the host, as the engine handed it over. */
@@ -82,6 +84,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
   const rows = new Map<string, SessionDispatch>();
   const leases = new Set<string>();
   const submits: EngineHarness["submits"] = [];
+  const delayed: Array<{ name: string; delayMs: number }> = [];
   const execs: ExecInput[] = [];
   const execAnswers: Array<(result: ExecResult) => void> = [];
   const checks: SessionCheckRequest[] = [];
@@ -156,6 +159,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
           keys.add(opts.deduplicationKey);
         }
         if (!opts?.delayMs) jobs.push({ name, payload });
+        else delayed.push({ name, delayMs: opts.delayMs });
       },
       schedule: async () => undefined,
       unschedule: async () => undefined,
@@ -192,7 +196,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
   };
 
   return {
-    service, engine, clock, submits, execs, checks, audits, drain,
+    service, engine, clock, delayed, submits, execs, checks, audits, drain,
     loseQueue: () => { jobs.length = 0; },
     async finish(index, status) {
       const row = rows.get(submits[index]?.id ?? "");

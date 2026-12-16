@@ -261,6 +261,37 @@ describe("the AI's answers to the CLI's questions, in every step that has them",
   });
 });
 
+describe("a judge that asks several times", () => {
+  it("[TC-PDAUTO-238] its answer that came late counts beside the ones it had, whether a person tried it again or not", async () => {
+    const choices = [{ id: "ready", description: "Go on" }, { id: "hold", description: "Stop" }];
+    const says = (total_cost_usd: number) => ({ commandId: "c", exitCode: 0, stdout: JSON.stringify({ ...realJudgeResult, total_cost_usd, result: "{}", structured_output: { choice: "ready", reason: "Yes" } }), stderr: "", truncated: false, timedOut: false, code: null, message: "" }) as unknown as ExecResult;
+    for (const again of [false, true]) {
+      const answer: Array<(result: ExecResult) => void> = [];
+      const f = await engineRun({ exec: { run: () => new Promise<ExecResult>((done) => answer.push(done)) } });
+      f.held = true;
+      const run = await f.start(flow([{ id: "judge", type: "agent.judge", config: { hostId: HOST, prompt: "Is it ready?", votes: 3, undecided: "hold", choices } }], [["start", "judge"]]));
+      answer[0]!(says(0.04));
+      await until(async () => { await f.settle(); return answer.length === 2; });
+      f.clock.now += 60 * 60_000;
+      await f.engine.sweep();
+      await f.settle();
+      expect(await stepOf(f, run, "judge")).toMatchObject({ status: "needs-attention", code: "EXEC_UNCONFIRMED", output: { votes: [{ choice: "ready" }] } });
+      expect(await cost(f, run)).toBe(0.04);
+      if (again) {
+        const now = await f.run(run.id);
+        await f.engine.retryStep(now, await stepOf(f, now, "judge"), now.revision, person);
+        await f.settle();
+        expect(answer).toHaveLength(3);
+      }
+      answer[1]!(says(0.03));
+      await until(async () => (await cost(f, run)) !== 0.04);
+      expect(await cost(f, run)).toBe(0.07);
+      // On the attempt it belongs to, with the answers that one had.
+      if (again) expect((await stepOf(f, run, "judge")).output?.previousAttempts).toMatchObject([{ code: "EXEC_UNCONFIRMED", votes: [{ choice: "ready" }], costUsd: 0.07 }]);
+    }
+  });
+});
+
 describe("a judge that was tried more often than its step keeps", () => {
   it("[TC-PDAUTO-238] counts every attempt, the ones no longer listed too", async () => {
     let output: Json = {};

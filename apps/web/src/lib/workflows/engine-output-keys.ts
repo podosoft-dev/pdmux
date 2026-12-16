@@ -57,7 +57,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionName: "shown",
   since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unconnected: "shown", url: "shown",
-  value: "shown", values: "shown", verdicts: "shown", waitedMs: "shown", wouldSend: "shown",
+  value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
 };
 
 /** Whether a key of a step's output is the engine's own, never listed as output. A key nobody decided is shown. */

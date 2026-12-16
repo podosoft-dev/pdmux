@@ -171,6 +171,7 @@ import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
+import { countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
@@ -545,6 +546,12 @@ type StepResult =
   }
   | { kind: "blocked"; wakeKey: string; hostId: string }
   | { kind: "attention"; code: string; message: string; output?: Record<string, unknown>; audits?: AuditEntry[] };
+
+/** A judge that asks several times has one more answer: its step starts again for the next one, and is the same attempt. */
+interface NextVote {
+  kind: "again";
+  output: Record<string, unknown>;
+}
 
 /** The session a `session.pick` step holds, as its output records it. */
 interface HeldSession {
@@ -2564,7 +2571,7 @@ export class WorkflowEngine {
       return;
     }
     if (step.startedAt === null) await this.noteHooks(run, definition, node, claimed);
-    let result: StepResult;
+    let result: StepResult | NextVote;
     try {
       if (!tierAtLeast(tier, requiredTier(node))) {
         result = fail("TIER_INSUFFICIENT", "The workflow's owner may not do this on this fleet");
@@ -2636,7 +2643,7 @@ export class WorkflowEngine {
     return { ...step, status: "running", startedAt };
   }
 
-  private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
+  private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult | NextVote> {
     if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
     // `agent.judge` runs a command and `session.check` asks the host a question; neither sends
@@ -3691,10 +3698,11 @@ export class WorkflowEngine {
       const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { ...(current?.output ?? {}), deskResult: { commandId, verdict } }, updatedAt: this.date() });
       if (!kept.affected && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict.costUsd);
     } else {
-      // A judge's earlier attempts stay on its step: this answer is written beside them.
-      const earlier = judge ? keptAttempts((await this.repos.steps.findOne({ where: { id: stepId } }))?.output) : {};
+      // A judge's earlier attempts, and the answers it has when it asks several times, stay on its step: this answer is written beside them.
+      const held = judge ? (await this.repos.steps.findOne({ where: { id: stepId } }))?.output : null;
+      const earlier = { ...keptVotes(held), ...keptAttempts(held) };
       const verdict = judge ? readVerdict(result, judge) : null;
-      const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...earlier }, updatedAt: this.date() });
+      const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, stepPatch({ output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...earlier }, updatedAt: this.date() }));
       if (verdict && !kept.affected) await this.addLateCost(stepId, commandId, verdict.costUsd);
     }
     const released = await this.deps.slots.release(stepId);
@@ -4028,12 +4036,16 @@ export class WorkflowEngine {
   }
 
   /**
-   * `agent.judge`: runs the Claude Code CLI once on a host and branches on its structured
-   * answer. The prompt travels on standard input and nowhere else: not in an argument, not in
-   * a log, not in the audit, not on the step.
+   * `agent.judge`: runs the Claude Code CLI once on a host (with `votes` again for each further
+   * answer, `judge-votes.ts`) and branches on its structured answer. The prompt travels on
+   * standard input and nowhere else: not in an argument, not in a log, not in the audit, not on
+   * the step.
    */
-  private async judge(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitJudge(step, node);
+  private async judge(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult | NextVote> {
+    if (step.dispatchId) {
+      const counted = countVote(step.output, this.awaitJudge(step, node), node.config);
+      return "end" in counted ? counted.end : { kind: "again", output: counted.again };
+    }
     const target = await this.execTarget(run, definition, node);
     if ("result" in target) return target.result;
     const { hostId } = target;
@@ -5020,9 +5032,9 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- applying a result
 
-  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, outcome: StepResult): Promise<void> {
+  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, outcome: StepResult | NextVote): Promise<void> {
     // Nobody is asked during a clean-up: what would stop a run for a person fails the step.
-    const result: StepResult = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
+    const result: StepResult | NextVote = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
     switch (result.kind) {
       case "done": {
@@ -5088,6 +5100,19 @@ export class WorkflowEngine {
           { status: "queued", wakeKind: "slot", wakeKey: result.wakeKey, hostId: result.hostId, updatedAt: this.date() },
         );
         if (moved.affected) await this.rewakeIfMissed(step);
+        break;
+      }
+      case "again": {
+        // ⚠ QUEUED, NOT ASKED FROM HERE: a pause, a switch turned off, a cancel or authority taken away since stops the next
+        // answer as it stops a step. The answers so far are on the row before that, so a restart does not ask for them again.
+        const moved = await this.repos.steps.update(
+          { id: step.id, status: "running" },
+          stepPatch({ status: "queued", dispatchId: null, deadlineAt: null, wakeKind: null, wakeKey: null, output: result.output, updatedAt: this.date() }),
+        );
+        if (!moved.affected) return;
+        // Its place among the host's commands is back already, unless the server stopped between the answer and that.
+        await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
+        await this.wake(step.id);
         break;
       }
       case "attention": {

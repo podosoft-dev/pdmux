@@ -9,14 +9,22 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import { earlierAttempts, judgeFailure, type JudgeFailureView } from "../judge-attempts";
+  import { choiceNames, judgeVotes } from "../judge-votes";
   import type { WorkflowStepView } from "../types";
+  import JudgeVotes from "./judge-votes.svelte";
 
-  let { step }: { step: Pick<WorkflowStepView, "output" | "code" | "message"> } = $props();
+  let { step, config = null }: {
+    step: Pick<WorkflowStepView, "output" | "code" | "message">;
+    /** The judge's settings where they are at hand: its choices are then called what their author called them. */
+    config?: Readonly<Record<string, unknown>> | null;
+  } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.runView);
   const failure = $derived(judgeFailure(step.output?.failure, step.code, step.message, copy.judge));
-  const earlier = $derived(earlierAttempts(step.output, copy.judge, copy.codes, copy.noReason, i18n.locale));
+  const nameOf = $derived(choiceNames(config, i18n.locale));
+  const votes = $derived(judgeVotes(step.output, copy.judge, nameOf));
+  const earlier = $derived(earlierAttempts(step.output, copy.judge, copy.codes, copy.noReason, i18n.locale, nameOf));
 </script>
 
 {#snippet why(view: JudgeFailureView)}
@@ -46,6 +54,7 @@
   {/if}
 {/snippet}
 
+{#if votes}<JudgeVotes view={votes} />{/if}
 {#if failure}
   <div class="grid min-w-0 gap-1 text-xs" data-testid="workflow-judge-failure">
     <p class="text-muted-foreground font-medium uppercase">{copy.judge.title}</p>
@@ -65,6 +74,7 @@
           </p>
           <p class="break-words">{attempt.words}</p>
           {#if attempt.failure}{@render why(attempt.failure)}{/if}
+          {#if attempt.votes}<JudgeVotes view={attempt.votes} />{/if}
         </li>
       {/each}
     </ol>
