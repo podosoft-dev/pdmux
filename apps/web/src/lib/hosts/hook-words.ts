@@ -55,6 +55,7 @@ export function hookSentence(note: HookNote, t: Messages): string {
   const words = t.dash.hooks.note[id];
   return fmt(words, {
     date: note.at ? formatDateTime(new Date(note.at * 1000)) : "",
+    program: aiProgramName(note.program),
     version: note.version ?? "",
     minimum: note.minimum ?? "",
   });

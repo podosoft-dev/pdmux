@@ -55,7 +55,7 @@ type HookReporter struct {
 	beforeSwap func(string)
 
 	mu sync.Mutex
-	// reasons is why Install did not write, per program.
+	// reasons is why Install did not write, per program; nil until it ran.
 	reasons map[string]string
 	started bool
 }
@@ -199,6 +199,12 @@ func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) 
 			program.SeenAt = &seen
 		}
 		reason := reasons[file.provider]
+		if reasons == nil && file.provider != "codex" && autoHooks && r.Executable != "" && r.Home != "" {
+			reason = reasonPending // before the first Install
+		}
+		if reason == reasonPending && reading.state == HookInstalled {
+			reason = "" // nothing is left to do
+		}
 		if reason == reasonNeedsTrust && reading.state == HookInstalled && program.SeenAt != nil {
 			reason = "" // a hook ran, so a person trusted it
 		}

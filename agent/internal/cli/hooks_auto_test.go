@@ -169,12 +169,27 @@ func TestHooksAutoInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-410] a report made before the first pass says that it is to come, and no longer once it ran", func(t *testing.T) {
+		h := newAutoHost(t)
+		agent, programs := h.agent(), programsAt(map[string]string{"claude": "2.1.348", "opencode": "1.18.28", "codex": "0.150.0"})
+		early := agent.Look(t.Context(), programs)
+		h.wantReason(programOf(t, early, "claude"), reasonPending)
+		h.wantReason(programOf(t, early, "opencode"), reasonPending)
+		// Codex's hooks are a person's to install: nothing is to come there.
+		h.wantReason(programOf(t, early, "codex"), "")
+		h.wantReason(h.run(agent, programs, false, "claude"), "")
+		h.wantReason(programOf(t, agent.Look(t.Context(), programs), "opencode"), reasonOldCLI)
+		// Started again with the hooks in place: there is nothing left to wait for.
+		h.wantReason(programOf(t, h.agent().Look(t.Context(), programs), "claude"), "")
+	})
+
 	t.Run("[TC-PDAGENT-410] it waits for Claude Code, and the events follow its version", func(t *testing.T) {
 		h := newAutoHost(t)
 		before := treeOf(t, h.home)
 		h.run(h.agent(), nil, false, "claude")
 		h.run(h.agent(), programsAt(nil), false, "claude")
-		h.wantReason(h.run(h.agent(), claudeAt(""), false, "claude"), "")
+		// Nothing is wrong: the report says that it will happen, not that it was refused.
+		h.wantReason(h.run(h.agent(), claudeAt(""), false, "claude"), reasonPending)
 		h.wantReason(h.run(h.agent(), claudeAt("2.1.156"), false, "claude"), reasonOldCLI)
 		h.wantNothing(before)
 		for _, step := range []struct {
@@ -631,7 +646,7 @@ func TestHooksAutoInstall(t *testing.T) {
 		h = newAutoHost(t)
 		before = treeOf(t, h.home)
 		h.wantReason(h.run(h.agent(), programsAt(map[string]string{"opencode": "1.18.28"}), false, "opencode"), reasonOldCLI)
-		h.run(h.agent(), programsAt(map[string]string{"opencode": ""}), false, "opencode")
+		h.wantReason(h.run(h.agent(), programsAt(map[string]string{"opencode": ""}), false, "opencode"), reasonPending)
 		h.wantNothing(before)
 	})
 

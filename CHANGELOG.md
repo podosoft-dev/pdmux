@@ -69,6 +69,8 @@
   updated, on existing ones. For Claude Code it adds one folder of its own,
   `~/.claude/skills/pdmux-agent`; your `settings.json` is not changed. Codex and Claude's status line
   stay a command you run (`pdmux-agent hooks install`). Details: `docs/AUTOMATION.md` §2.2.
+  The host page says so while it is still to come (`pending`), and where the CLI is too old it names the
+  version needed and that CLI's own command (`claude update`, `opencode upgrade`).
   - **More leaves such a host.** One that had no hooks now sends pdmux when a turn ended and why, what
     the CLI asks (a question can hold anything you work on), the model and effort, and the conversation's
     id and the path of its transcript. The text of your prompts is not sent.
@@ -84,7 +86,9 @@
 - `pdmux-agent uninstall` takes an agent off a host: its hooks, its config and its service files. It
   prints the commands that stop the service.
 - Installing an agent again on a host that has one, with a new enrollment code or token, keeps what
-  `agent.json` says besides the server and the token. Until now `"dispatch": false`,
+  `agent.json` says besides the server and the token. When such an install is refused or fails after it
+  stopped the agent that was there, the script puts that agent back and starts it, or names the command
+  that does. Until now `"dispatch": false`,
   `"tempFiles": false` and every other setting were dropped, which turned automated input and the
   viewer's temporary files back on without a word. **If you installed a host again and had turned
   something off there, look at its `agent.json`.** An `agent.json` that is not valid JSON now stops

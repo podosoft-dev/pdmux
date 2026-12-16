@@ -1,15 +1,17 @@
 /**
  * The public installer: `GET /install.sh` and the renderer behind it.
  *
- * Everything here is offline. Nothing downloads, nothing installs, and no shell
- * command from the script is ever executed — the script is checked as a DOCUMENT
- * (`sh -n`, `shellcheck -s sh`, and assertions about what it may and may not
- * contain), because the interesting failures are all things that would be baked
- * into a file somebody else pipes into `sh`.
+ * Everything here is offline and nothing is installed. The script is checked as a
+ * DOCUMENT (`sh -n`, `shellcheck -s sh`, and assertions about what it may and may
+ * not contain), because the interesting failures are all things that would be baked
+ * into a file somebody else pipes into `sh`. What it does when an install fails is
+ * the one thing that is run: in a folder of its own, with stubs for the download and
+ * the service manager (`reinstall`).
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -171,6 +173,75 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     });
     expect(refused.status).toBe(2);
     expect(refused.stderr).toContain('"hooks": false');
+  });
+
+  /**
+   * The whole script against a home of its own: every program it would reach for that does something outside that
+   * folder (the download, the service manager) is a stub that comes first on PATH, and the agents are small scripts.
+   */
+  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean } = {}) {
+    const home = mkdtempSync(join(tmpdir(), "pdmux-reinstall-"));
+    const bin = join(home, "stubs");
+    const log = join(home, "log");
+    mkdirSync(bin);
+    const stub = (path: string, body: string) => writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    const fresh = join(home, "fresh");
+    stub(fresh, `case "$1" in --version) exit ${over.newRuns === false ? 1 : 0} ;; install) echo "new install" >> "${log}"; exit ${enroll} ;; doctor) exit 0 ;; esac`);
+    const target = join(home, ".local/bin/pdmux-agent");
+    mkdirSync(join(home, ".local/bin"), { recursive: true });
+    stub(target, "echo old");
+    mkdirSync(join(home, ".config/pdmux"), { recursive: true });
+    writeFileSync(join(home, ".config/pdmux/agent.json"), "{}");
+    stub(join(bin, "uname"), `[ "$1" = -s ] && echo ${manager === "systemd" ? "Linux" : "Darwin"} || echo x86_64`);
+    stub(join(bin, "curl"), `while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "${fresh}" "$2"; shift; done`);
+    const answers = `case " $* " in ${over.startFails ? `*" start "*|*" bootstrap "*) exit 1 ;;` : ""} ${over.registerFails ? `*" enable "*|*" kickstart "*) exit 1 ;;` : ""} esac; exit 0`;
+    stub(join(bin, manager === "systemd" ? "systemctl" : "launchctl"), `echo "$*" >> "${log}"; ${answers}`);
+    const sha256 = createHash("sha256").update(readFileSync(fresh)).digest("hex");
+    const path = `/agent/${VERSION}/pdmux-agent-test`;
+    const text = script({ artifacts: [{ os: "linux", arch: "amd64", path, sha256 }, { os: "darwin", arch: "amd64", path, sha256 }] });
+    const ran = spawnSync("sh", [toFile(text), "--user", ...(over.code === false ? [] : ["--code", "pdmxe_TEST"]), ...(over.noService ? ["--no-service"] : [])], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: home } });
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/gui\/\d+/, "gui").replace(home, "~"));
+    return { status: ran.status, said: ran.stderr, calls, binary: readFileSync(target, "utf8").includes("echo old") ? "old" : "new" };
+  }
+
+  it("[TC-PDAGENT-477] starts the agent that ran before when the install is refused, and says so", () => {
+    for (const [enroll, status] of [[3, 5], [4, 5], [5, 5], [2, 2], [1, 1], [9, 5]] as const) {
+      const run = reinstall("systemd", enroll);
+      expect([run.status, run.binary], run.said).toEqual([status, "old"]);
+      expect(run.calls).toEqual(["--user is-active --quiet pdmux-agent.service", "--user stop pdmux-agent.service", "new install", "--user start pdmux-agent.service"]);
+      expect(run.said).toContain("pdmux-agent.service, which ran before, was started again");
+    }
+    const mac = reinstall("launchd", 3);
+    expect([mac.status, mac.binary, mac.calls.at(-1)], mac.said).toEqual([5, "old", "bootstrap gui ~/Library/LaunchAgents/dev.pdmux.agent.plist"]);
+    expect(mac.said).toContain("dev.pdmux.agent, which ran before, was started again");
+  });
+
+  it("[TC-PDAGENT-477] does so after any other failure too, and says how to start it when that fails", () => {
+    const broken = reinstall("systemd", 0, { newRuns: false });
+    expect([broken.status, broken.binary, broken.calls.at(-1)], broken.said).toEqual([1, "old", "--user start pdmux-agent.service"]);
+    // Enrolled: the configuration is the new one's, so the new binary is what is started.
+    const unregistered = reinstall("systemd", 0, { registerFails: true });
+    expect([unregistered.status, unregistered.binary, unregistered.calls.at(-1)], unregistered.said).toEqual([6, "new", "--user start pdmux-agent.service"]);
+    const stuck = reinstall("systemd", 3, { startFails: true });
+    expect(stuck.status).toBe(5);
+    expect(stuck.said).toContain("could not be started again; start it with: systemctl --user start pdmux-agent.service");
+    expect(stuck.said).not.toContain("was started again");
+  });
+
+  it("[TC-PDAGENT-477] with --no-service an install that works starts nothing: whoever asked for it does", () => {
+    const run = reinstall("systemd", 0, { noService: true });
+    expect([run.status, run.binary], run.said).toEqual([0, "new"]);
+    expect(run.calls.filter((call) => /start|enable/.test(call))).toEqual([]);
+    expect(run.said).toBe("");
+  });
+
+  it("[TC-PDAGENT-477] an install that works starts the new one once and says nothing of the old", () => {
+    for (const code of [true, false]) {
+      const run = reinstall("systemd", 0, { code });
+      expect([run.status, run.binary], run.said).toEqual([0, "new"]);
+      expect(run.calls.slice(-2)).toEqual(["--user daemon-reload", "--user enable --now pdmux-agent.service"]);
+      expect(run.said).toBe("");
+    }
   });
 
   it("[TC-PDWEB-005] uses no bash-only syntax", () => {

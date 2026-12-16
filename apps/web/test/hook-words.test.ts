@@ -139,10 +139,21 @@ describe("[TC-PDWEB-463] the card says what hooks are, and per state one sentenc
     for (const messages of [t, tKo]) {
       for (const [id, text] of Object.entries(messages.dash.hooks.note)) {
         expect(text, id).not.toBe("");
-        expect(text.replace(/\{(date|version|minimum)\}/g, ""), id).not.toMatch(/[{}]/);
+        expect(text.replace(/\{(program|date|version|minimum)\}/g, ""), id).not.toMatch(/[{}]/);
       }
     }
     expect(Object.keys(ko.dash.hooks.note).sort()).toEqual(Object.keys(en.dash.hooks.note).sort());
+  });
+
+  it("[TC-PDWEB-463] a CLI that is too old is named with the version it needs and its own command, in both languages", () => {
+    const old = [{ id: "claude", state: "absent", reason: "old-cli", version: "2.1.90" }, { id: "opencode", state: "absent", reason: "old-cli", version: "1.17.2" }];
+    for (const messages of [t, tKo]) {
+      const rows = hookRows({ agentVersion: "0.1.51", hookState: newState(old), aiPrograms: null }, messages);
+      expect(rows?.map((row) => row.command)).toEqual(["claude update", "opencode upgrade"]);
+      for (const [index, words] of [["Claude", "2.1.157", "2.1.90"], ["opencode", "1.18.29", "1.17.2"]].entries()) {
+        for (const word of words) expect(rows?.[index]?.sentence).toContain(word);
+      }
+    }
   });
 
   it("[TC-PDWEB-463] shows the agent's install with its date and the way to remove it", () => {

@@ -13,6 +13,12 @@ export const HOOK_AUTO_AGENT_VERSION = '0.1.51';
 /** The oldest Claude Code the agent installs hooks for by itself (a skills folder with hooks in it). */
 export const HOOK_AUTO_CLAUDE_VERSION = '2.1.157';
 
+/** For `old-cli`, per program: the first version the agent installs hooks for, and the program's own command that updates it. */
+const TOO_OLD: Readonly<Record<string, { minimum: string; command: string }>> = {
+	claude: { minimum: HOOK_AUTO_CLAUDE_VERSION, command: 'claude update' },
+	opencode: { minimum: '1.18.29', command: 'opencode upgrade' },
+};
+
 /**
  * What a path must look like before it becomes part of a command a person pastes into a shell:
  * absolute, and nothing a shell reads as more than a name. The contract bounds the length only.
@@ -192,6 +198,8 @@ export type HookNoteId =
 
 export interface HookNote {
 	id: HookNoteId;
+	/** Whose hooks they are, for a sentence that names the program. */
+	program: string;
 	/** The one command a person can copy and run on the host; null where there is nothing to run. */
 	command: string | null;
 	/** Whether somebody has something to do, which is when a list shows a chip. Off for a choice made on purpose. */
@@ -239,6 +247,7 @@ export function hookStateHasNewFields(hookState: unknown): boolean {
 function note(id: HookNoteId, reading: HookReading, extra: Partial<HookNote> = {}): HookNote {
 	return {
 		id,
+		program: reading.id,
 		command: null,
 		needsPerson: false,
 		noSignal: false,
@@ -273,18 +282,21 @@ export function hookNote(reading: HookReading, context: HookNoteContext = {}): H
 		if (CHOSEN.has(reason)) return note(reason as HookNoteId, reading);
 		if (WITH_INSTALL.has(reason)) return note(reason as HookNoteId, reading, { needsPerson: true, command: hookCommandLine(bin, 'install') });
 		if (WAITING.has(reason)) return note(reason as HookNoteId, reading, { needsPerson: true });
-		if (reason === 'old-cli') return note('old-cli', reading, { needsPerson: true, command: 'claude update', minimum: HOOK_AUTO_CLAUDE_VERSION });
+		if (reason === 'old-cli' && Object.hasOwn(TOO_OLD, reading.id)) return note('old-cli', reading, { needsPerson: true, ...TOO_OLD[reading.id] });
 		if (reason === 'needs-trust' && codex) {
 			return note('codex-needs-trust', reading, { needsPerson: true, command: hookCommandLine(bin, 'install', 'codex') });
 		}
-		// Anything else, `pending` aside, is the general sentence: the agent did not install, and the way to learn why is to run it.
-		if (reason !== 'pending') return note('other', reading, { needsPerson: true, command: hookCommandLine(bin, 'install') });
+		// The agent does it by itself: it has not got to it yet, or the program has not run here.
+		if (reason === 'pending') return note('pending', reading);
+		// Anything else is the general sentence: the agent did not install, and the way to learn why is to run it.
+		return note('other', reading, { needsPerson: true, command: hookCommandLine(bin, 'install') });
 	}
 	if (codex) {
 		if (behind) return note('codex-needs-trust', reading, { needsPerson: true, command: hookCommandLine(bin, 'install', 'codex') });
 		return reading.seenAt ? note('by-person', reading) : note('codex-no-signal', reading, { needsPerson: true });
 	}
-	if (behind) return note('pending', reading);
+	// ⚠ NO REASON IS NOT A PROMISE: an agent that installs none by itself (Windows) gives none, and nobody has to act.
+	if (behind) return note('other', reading, { command: hookCommandLine(bin, 'install') });
 	const noSignal = !reading.seenAt && reading.by !== null && reading.by !== 'person';
 	if (reading.by === 'agent') return note('by-agent', reading, { command: hookCommandLine(bin, 'uninstall'), noSignal });
 	if (reading.by === 'both') return note('both', reading, { command: hookCommandLine(bin, 'uninstall'), noSignal });

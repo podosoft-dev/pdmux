@@ -21,6 +21,9 @@ import (
 // Why the agent did not install or repair a program's hooks, as the report says it
 // (HookProgram.Reason, docs/AUTOMATION.md). Codes only: never a path or a text.
 const (
+	// reasonPending: nothing stands in the way, and the agent does it by itself. It has not
+	// looked yet, or the program has not run for this account or not said its version.
+	reasonPending       = "pending"
 	reasonOffHost       = "off-host"
 	reasonOffAccount    = "off-account"
 	reasonOffOrg        = "off-org"
@@ -216,7 +219,10 @@ func (r *HookReporter) keepAt(provider, root, version, off string) string {
 		}
 		return plan.reason
 	case errors.Is(err, errLedgerBusy):
-		return plan.reason // the next look does it
+		if plan.reason == "" {
+			return reasonPending // the next look does it
+		}
+		return plan.reason
 	case errors.Is(err, errLedgerLink):
 		return reasonSymlink
 	case errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.EROFS):
@@ -313,7 +319,7 @@ func (r *HookReporter) planClaude(root, version string, place ledgerPlace) hookP
 	if _, err := os.Lstat(root); err != nil || version == "" {
 		// Claude Code has not run for this account, or did not say which version it is:
 		// its folder is not ours to make, and its events cannot be chosen. Later, then.
-		return stay("")
+		return stay(reasonPending)
 	}
 	if place.Removed {
 		return stay(reasonRemoved)
@@ -690,7 +696,7 @@ func readOpencode(path string, place ledgerPlace) opencodeFile {
 func (r *HookReporter) planOpencode(root, version string, place ledgerPlace) hookPlan {
 	stay := func(reason string) hookPlan { return hookPlan{reason: reason, place: place} }
 	if _, err := os.Lstat(root); err != nil || version == "" {
-		return stay("")
+		return stay(reasonPending)
 	}
 	if place.Removed {
 		return stay(reasonRemoved)

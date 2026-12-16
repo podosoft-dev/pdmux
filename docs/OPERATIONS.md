@@ -238,6 +238,10 @@ Two things make that one line possible, and both are properties to protect.
   version being published and **the sha256 of every artifact** into the body. So it can be read
   before being piped, and there is no way to turn checksums off — verification you can turn off gets
   turned off eventually, in somebody's Ansible role.
+- **Run over an agent that is already there, it stops that agent first. If the install is then refused
+  or fails** (a spent code, a disabled host, a binary that does not run), the script puts the previous
+  binary back, starts the service again and says so; when it cannot start it, it names the command
+  that does.
 
 **An enrollment code (`pdmxe_…`) and a host token (`pdmux_…`) are different things.** The code is
 **single-use, 15 minutes, one per host**, and that one line gets pasted into chat, lands in shell

@@ -349,11 +349,19 @@ fi
 # Download and verify
 # ---------------------------------------------------------------------------
 tmp_file=''
+# 1 from the moment this script stopped a running agent until it started one again.
+stopped=0
+enrolled=0
+backup=''
 cleanup() {
   # Only ever holds the not-yet-verified download; it is cleared the moment that
   # file becomes the installed binary, so this can never remove a working agent.
   if [ -n "$tmp_file" ]; then
     rm -f "$tmp_file"
+  fi
+  if [ "$stopped" -eq 1 ]; then
+    stopped=0
+    service_restore
   fi
   return 0
 }
@@ -455,6 +463,8 @@ service_stop() {
           # writing into a busy file, so an agent we failed to stop keeps running
           # the old inode and is picked up by the restart at the end.
           warn "could not stop $UNIT_NAME; continuing (the replacement is atomic)"
+        else
+          stopped=1
         fi
       fi
       ;;
@@ -463,19 +473,53 @@ service_stop() {
         step "Stopping $LAUNCHD_LABEL"
         if ! launchctl bootout "$launchd_domain/$LAUNCHD_LABEL" >/dev/null 2>&1; then
           warn "could not bootout $LAUNCHD_LABEL; continuing (the replacement is atomic)"
+        else
+          stopped=1
         fi
       fi
       ;;
   esac
 }
 
-backup=''
+# The agent that ran here is running again after a failure. Without this a refused
+# code, the everyday failure, took a host that worked offline until somebody came
+# to it. Until the new enrollment holds, that is the previous binary; after it the
+# configuration is the new one's, and the new binary reads it.
+service_restore() {
+  if [ "$enrolled" -eq 0 ] && [ -n "$backup" ] && [ -f "$backup" ]; then
+    if mv -f "$backup" "$target"; then
+      warn "put the previous $BINARY_NAME back"
+    else
+      warn "could not put $backup back as $target"
+    fi
+  fi
+  started=0
+  case "$service_manager" in
+    systemd)
+      service_name="$UNIT_NAME"
+      start_command="systemctl$([ "$user_install" -eq 0 ] || printf ' --user') start $UNIT_NAME"
+      if systemctl_run start "$UNIT_NAME"; then started=1; fi
+      ;;
+    launchd)
+      service_name="$LAUNCHD_LABEL"
+      start_command="launchctl bootstrap $launchd_domain $plist_path"
+      if launchctl bootstrap "$launchd_domain" "$plist_path" >/dev/null 2>&1; then started=1; fi
+      ;;
+  esac
+  if [ "$started" -eq 1 ]; then
+    warn "the installation did not finish; $service_name, which ran before, was started again"
+  else
+    warn "the installation did not finish and $service_name, which ran before, could not be started again; start it with: $start_command"
+  fi
+}
+
 if [ -e "$target" ]; then
   service_stop
   backup="$target.bak"
   # A copy, not a move: if anything below fails, the file the service starts is
   # still there and still works.
   if ! cp -p "$target" "$backup"; then
+    backup=''
     die "$EX_WRITE" "cannot back up $target to $backup"
   fi
   step "Kept the previous binary as $backup"
@@ -490,6 +534,7 @@ tmp_file=''
 if ! "$target" --version >/dev/null 2>&1; then
   if [ -n "$backup" ]; then
     mv -f "$backup" "$target" || true
+    backup=''
     warn "restored the previous binary"
   else
     rm -f "$target" || true
@@ -521,6 +566,7 @@ if [ -n "$code" ]; then
     5) die "$EX_ENROLL" "the server is rate limiting enrollment; wait a few minutes and re-run (retrying sooner only extends the block)" ;;
     *) die "$EX_ENROLL" "'$BINARY_NAME install' failed with status $install_status (see above)" ;;
   esac
+  enrolled=1
 else
   step "Keeping the existing configuration at $config_path"
 fi
@@ -538,6 +584,7 @@ if [ "$with_service" -eq 1 ]; then
       if ! systemctl_run enable --now "$UNIT_NAME"; then
         die "$EX_SERVICE" "systemctl enable --now $UNIT_NAME failed"
       fi
+      stopped=0
       ;;
     launchd)
       step "Registering $LAUNCHD_LABEL"
@@ -549,9 +596,12 @@ if [ "$with_service" -eq 1 ]; then
       if ! launchctl kickstart -k "$launchd_domain/$LAUNCHD_LABEL" >/dev/null 2>&1; then
         die "$EX_SERVICE" "launchctl kickstart $launchd_domain/$LAUNCHD_LABEL failed"
       fi
+      stopped=0
       ;;
   esac
 else
+  # Asked for: whoever supervises the agent here starts it.
+  stopped=0
   note "Skipped service registration (--no-service)"
 fi
 

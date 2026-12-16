@@ -387,7 +387,8 @@ In doubt nothing is written, and the host's report carries the reason (`reason`)
 | `managed` | an administrator's Claude Code settings keep hooks or this kind of plugin out |
 | `unsafe` | another account could change the folder or the agent's file, which every session would then run |
 | `taken` | something else has the folder's or the plugin's name |
-| `old-cli` | the CLI is older than the version in the table above |
+| `old-cli` | the CLI is older than the version in the table above; the screens name that version and the CLI's own command that updates it |
+| `pending` | nothing stands in the way: the agent has not looked yet, or the CLI has not run for this account or not said its version |
 | `needs-trust` | Codex: a person has to trust the hooks |
 | `failed` | it could not be written, or the account's own record of the hooks cannot be read |
 
