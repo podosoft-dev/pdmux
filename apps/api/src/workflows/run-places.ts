@@ -2,6 +2,7 @@ import type { EntityManager, Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
 import { AppException } from "../common/app-exception";
+import { mayStart } from "./workflow-pause";
 import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 /**
@@ -71,6 +72,9 @@ export async function changeOne(
   const builder = manager.createQueryBuilder().update(runs.target).set(patch)
     .where('"id" = :id AND "status" = :from AND "revision" = :revision', { id: run.id, from: from.status, revision: from.revision });
   if (from.lockWaiting) builder.andWhere('"lockWaiting"');
+  // ⚠ IN THE STATEMENT, like the count: a workflow that switches itself off does it in the write that ends its run,
+  // and that is the write that frees the place this run takes. A run that opens again is a person's own choice.
+  if (from.status === "queued") builder.andWhere(mayStart("workflow_runs"));
   if (limits.maxRuns !== null) {
     builder.andWhere(
       `(SELECT COUNT(*) FROM "workflow_runs" "other" WHERE "other"."workflowId" = :workflow AND "other"."id" <> :id AND ${hasPlace("other")}) < :maxRuns`,

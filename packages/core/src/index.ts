@@ -52,6 +52,7 @@ export * from './workflow-questions.js';
 export * from './workflow-exec.js';
 export * from './session-check.js';
 export * from './workflow-concurrency.js';
+export * from './workflow-pause-on.js';
 export * from './workflow-definition.js';
 export * from './approval-facts.js';
 export * from './workflow-layout.js';

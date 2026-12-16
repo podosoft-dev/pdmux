@@ -29,6 +29,7 @@ const en = {
       handedOver: { title: "{workflow}: handed over to a person", message: "A run of {workflow} handed its work over to a person. Its page says what to do next." },
       groupWaiting: { title: "{workflow}: still waiting", message: "A run of {workflow} has waited {waited} for the lock group {group}. Its page shows which run is ahead." },
       code: "Code: {code}.",
+      paused: "The workflow was paused: no new run starts until a person turns it on. Its page says why.",
     },
     step: {
       failed: { title: "{workflow}: step {step} failed", message: "The step {step} ({type}) of {workflow} failed." },
@@ -120,6 +121,7 @@ const ko: NoticeCopy = {
       handedOver: { title: "{workflow}: 사람에게 넘김", message: "{workflow} 워크플로의 실행이 일을 사람에게 넘겼습니다. 다음에 할 일은 실행 화면에 있습니다." },
       groupWaiting: { title: "{workflow}: 계속 기다리는 중", message: "{workflow} 워크플로의 실행이 잠금 그룹 {group} 차례를 {waited} 동안 기다리고 있습니다. 앞에 있는 실행은 실행 화면에 있습니다." },
       code: "코드: {code}.",
+      paused: "워크플로를 멈췄습니다. 사람이 다시 켤 때까지 새 실행을 시작하지 않습니다. 이유는 워크플로 화면에 있습니다.",
     },
     step: {
       failed: { title: "{workflow}: {step} 단계 실패", message: "{workflow} 워크플로의 {step} 단계({type})가 실패했습니다." },

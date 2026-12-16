@@ -137,4 +137,23 @@ describe.skipIf(server === null)("two workflow starters on PostgreSQL", () => {
       expect(await counted(runs), `round ${round}, after the first ended`).toBe(1);
     }
   });
+
+  it("[TC-PDFLOW-940] a run that waits never starts beside the end that pauses its workflow", async () => {
+    for (let round = 0; round < ROUNDS; round++) {
+      const owner = person();
+      const { id } = await a.service.create(ORG, owner, running("Deploy", `ship-${round}`, { pauseOn: ["failed", "cancelled"], concurrency: { maxRuns: 1 } }));
+      const first = (await a.service.runManual(ORG, id, owner, {})).id;
+      await a.drain();
+      const waiting = [await queued(id, owner), await queued(id, owner)];
+      // Two starts in the other process while this one ends the run and switches the workflow off.
+      await Promise.all([a.service.cancelRun(ORG, first, owner), ...waiting.map((runId) => b.engine.start({ runId }))]);
+      await a.drain();
+      await b.drain();
+      expect(await counted(waiting), `round ${round}`).toBe(0);
+      expect(await a.service.get(ORG, id), `round ${round}`).toMatchObject({ enabled: false, paused: { runId: first }, heldRuns: 2 });
+      await b.service.setEnabled(ORG, id, owner, true);
+      await b.drain();
+      expect(await counted(waiting), `round ${round}, switched on`).toBe(1);
+    }
+  });
 });

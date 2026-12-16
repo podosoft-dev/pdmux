@@ -117,8 +117,9 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     });
   }
 
-  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): Promise<void> {
-    return this.sendRun(run, status, code);
+  /** ⚠ `paused` SAYS THAT THE WORKFLOW WAS PAUSED, NEVER WHY: the reason can quote a host, and stays on the page. */
+  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, paused = false): Promise<void> {
+    return this.sendRun(run, status, code, paused);
   }
 
   stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void {
@@ -316,14 +317,15 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     return { step, run: step.run, option: parsed.option };
   }
 
-  private async sendRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): Promise<void> {
+  private async sendRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, paused: boolean): Promise<void> {
     const event = runEventOf(status);
     if (!event) return;
     await this.withName(run, (name) => this.notices.emit({
       event,
       ...noticeText(({ workflow }) => {
         const words = workflow.run[RUN_COPY[event]];
-        return { title: fill(words.title, { workflow: name }), message: withCode(fill(words.message, { workflow: name }), code, workflow.run.code) };
+        const message = withCode(fill(words.message, { workflow: name }), code, workflow.run.code);
+        return { title: fill(words.title, { workflow: name }), message: paused ? `${message} ${workflow.run.paused}` : message };
       }),
       path: `/workflows/runs/${run.id}`,
       link: "run",

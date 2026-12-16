@@ -412,6 +412,8 @@ describe("concurrency.group", () => {
     const deploy = await go(h, await made(h, holding("Deploy", ALONE)));
     const id = await made(h, holding("Issue", SHARED));
     await h.service.setEnabled(ORG, id, OWNER, false);
+    // By hand after it was turned off: one from before would not start (`workflow-pause.spec.ts`).
+    h.clock.now += 1_000;
     const run = (await h.service.runManual(ORG, id, OWNER, {}, { allowDisabled: true })).id;
     await h.drain();
     expect(await h.run(run)).toMatchObject({ status: "queued", lockWaiting: true });

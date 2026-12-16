@@ -53,6 +53,18 @@ export class Workflow {
   @Column({ type: "text", nullable: true })
   webhookSecret!: string | null;
 
+  /** When it was switched off; null while it is on (`workflow-pause.ts`). A run that waited then does not start. */
+  @Column({ type: "timestamptz", nullable: true })
+  pausedAt!: Date | null;
+
+  /** Why it switched itself off: text a run carried, for a person to read and for nothing else. */
+  @Column({ type: "varchar", length: 500, nullable: true })
+  pauseReason!: string | null;
+
+  /** The run whose end switched it off; null when a person did. The run may have been swept since. */
+  @Column({ type: "uuid", nullable: true })
+  pausedByRunId!: string | null;
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
 

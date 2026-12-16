@@ -183,6 +183,14 @@
   (`noticeMinutes`, four hours). The run's page names the runs ahead, and its owner or a fleet
   administrator can start it without waiting. Routes: `GET /workflows/groups`,
   `POST /workflows/runs/:runId/start-now`. Adds columns to `workflow_runs`.
+- Added: a workflow can pause itself. `pauseOn` in its definition lists ends of a run (`failed`,
+  `cancelled`, `handed-over`, `succeeded`); after one of them the workflow turns itself off in the same
+  write, and no run starts until a person turns it on again. The list and the workflow's page say why
+  and link the run, the run's notice says that the workflow was paused, and the audit log has
+  `workflow.pause`. The API and the MCP tools answer `paused` and `heldRuns`. Adds columns to `workflows`.
+- Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
+  the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
+  ended, whatever the switch said. A run started by hand while the workflow is off starts as before.
 - Added: `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list`: every run that has
   not ended, and every run whose clean-up still runs, in one question, with `total`, how many there are.
 

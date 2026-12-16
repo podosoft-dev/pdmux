@@ -48,6 +48,7 @@
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
+  import WorkflowPaused from "#lib/workflows/components/workflow-paused.svelte";
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
@@ -272,7 +273,7 @@
   async function setEnabled(enabled: boolean): Promise<void> {
     try {
       const next = await workflowsApi.setEnabled(detail.id, enabled);
-      detail = { ...detail, enabled: next.enabled };
+      detail = { ...detail, enabled: next.enabled, paused: next.paused, heldRuns: next.heldRuns };
       toast.success(fmt(enabled ? copy.turnedOn : copy.turnedOff, { name: detail.name }), toastPlace);
     } catch (cause) {
       toast.error(workflowError(cause, copy), toastPlace);
@@ -332,7 +333,7 @@
     </Button>
     <h1 class="h-11 min-w-0 flex-1 truncate text-base leading-[2.75rem] font-semibold min-[900px]:h-auto min-[900px]:flex-initial min-[900px]:leading-normal" title={editor.draft.name || detail.name} data-testid="workflow-editor-title">{editor.draft.name || detail.name}</h1>
     <span class="sr-only" data-testid="workflow-version">{fmt(copy.editor.version, { version: detail.currentVersion })}</span>
-    <StatusChip kind={detail.enabled ? "success" : "idle"} class="hidden min-[900px]:inline-flex"><span data-testid="workflow-enabled-chip">{detail.enabled ? copy.editor.stateOn : copy.editor.stateOff}</span></StatusChip>
+    <StatusChip kind={detail.enabled ? "success" : detail.paused ? "warning" : "idle"} class="hidden min-[900px]:inline-flex"><span data-testid="workflow-enabled-chip">{detail.enabled ? copy.editor.stateOn : detail.paused ? copy.selfPause.title : copy.editor.stateOff}</span></StatusChip>
     <div class="order-last flex h-[35px] w-full items-stretch border-t px-3 min-[900px]:order-none min-[900px]:ml-3 min-[900px]:h-12 min-[900px]:w-auto min-[900px]:border-0 min-[900px]:px-0">
       <Tabs.List class="h-full gap-5 rounded-none bg-transparent p-0">
         {@render tabTrigger("editor", PenLineIcon, copy.editor.tabs.editor, false)}
@@ -381,6 +382,8 @@
       </DropdownMenu.Root>
     </div>
   </header>
+
+  <WorkflowPaused workflow={detail} place="page" onEnable={editable ? () => setEnabled(true) : undefined} />
 
   <!-- A phone has no room for the notices in the header's first row; they sit over the canvas instead. -->
   <Tabs.Content value="editor" class="relative flex min-h-0 flex-1 flex-col min-[900px]:flex-row">

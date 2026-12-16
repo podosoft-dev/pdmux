@@ -13,7 +13,7 @@ import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate } 
 import { approvalKeyNotAllowed, approvalSkipNeedsPerson, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
-import { approvalForReadKey, isReadKey, runForReadKey, runsForReader } from "./run-redaction";
+import { approvalForReadKey, isReadKey, runForReadKey, runsForReader, workflowForReadKey } from "./run-redaction";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
@@ -142,7 +142,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .onBeforeHandle(refuseUnstorableInput)
     .get("/workflows", async ({ request, query }) => {
       const session = await sessionFor(pdmux, request);
-      return { workflows: await service.list(resolveScopeId(session), query.period) };
+      const workflows = await service.list(resolveScopeId(session), query.period);
+      return { workflows: isReadKey(session) ? workflows.map(workflowForReadKey) : workflows };
     })
     .post("/workflows", async ({ request, body, set }) => {
       const session = await sessionFor(pdmux, request);
@@ -346,7 +347,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     }, { parse: "none" })
     .get("/workflows/:workflowId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      return { workflow: await service.get(resolveScopeId(session), params.workflowId) };
+      const workflow = await service.get(resolveScopeId(session), params.workflowId);
+      return { workflow: isReadKey(session) ? workflowForReadKey(workflow) : workflow };
     })
     .put("/workflows/:workflowId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);

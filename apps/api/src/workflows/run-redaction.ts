@@ -1,4 +1,5 @@
 import type { KeyBackedSession } from "../auth/key-surface";
+import type { PausedView } from "./workflow-pause";
 import type { ApprovalView, StepView } from "./workflows.service";
 
 /**
@@ -41,6 +42,11 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
     // What the steps reported is withheld, and so is the sum of it.
     ...("judgeCostUsd" in run ? { judgeCostUsd: null } : {}),
   };
+}
+
+/** A workflow for a read-tier key: that it paused itself, when and by which run; not why, which a host may have written. */
+export function workflowForReadKey<T extends { paused: PausedView | null }>(workflow: T): T {
+  return workflow.paused ? { ...workflow, paused: { ...workflow.paused, reason: null } } : workflow;
 }
 
 function stepForReadKey(step: StepView): StepView {

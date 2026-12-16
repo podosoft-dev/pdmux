@@ -5,6 +5,7 @@ import { GROUP_NOTICE_MINUTES, GROUP_WAIT_MINUTES, workflowGroup, type WorkflowD
 
 import { AppException } from "../common/app-exception";
 import { changeOne, hasPlace, noPlace, noPlaceRefusal, oneStartAtATime, type StartLimits } from "./run-places";
+import { heldBack, OUT_OF_LINE } from "./workflow-pause";
 import type { WorkflowRun } from "./workflow.entity";
 
 /**
@@ -67,15 +68,16 @@ type Queued = Pick<WorkflowRun, "id" | "organizationId" | "workflowId" | "lockWa
 
 /**
  * How a queued run's try to start ended. `limit`: its workflow has no place free, and it is not in line. `in-line`:
- * it waits for its group. `busy`: the group is taken and it may not wait. `moved-on`: the run is not where it was.
+ * it waits for its group. `busy`: the group is taken and it may not wait. `off`: its workflow is switched off and holds
+ * it, out of the line. `moved-on`: the run is not where it was.
  */
-export type StartAttempt = "started" | "limit" | "in-line" | "busy" | "moved-on";
+export type StartAttempt = "started" | "limit" | "in-line" | "busy" | "off" | "moved-on";
 
 /**
  * Starts a queued run in its group, or puts it in the group's line: one turn under the organization's start lock.
  *
  * The run is in line before it is tried, so that it has a place to be judged by; a run that is then held back by its
- * workflow's own limit leaves again. ⚠ THE CALLER WAKES THE GROUP AFTER `limit` AND `busy`: on SQLite another start
+ * workflow leaves again. ⚠ THE CALLER WAKES THE GROUP AFTER `limit`, `busy` AND `off`: on SQLite another start
  * can have run between the statements and have seen this run ahead of it.
  */
 export async function startInGroup(
@@ -87,6 +89,7 @@ export async function startInGroup(
     const lined = await own.update(here, { lockWaiting: true, lockWaitSince: run.lockWaitSince ?? now });
     if (!lined.affected) return "moved-on";
     if (await changeOne(manager, runs, run, here, { ...limits, group: groupFree(run.organizationId, group, "in-line") }, { ...patch, lockWaiting: false, lockTakenAt: now })) return "started";
+    if (await heldBack(own, run.id)) return (await own.update(here, OUT_OF_LINE)).affected ? "off" : "moved-on";
     const full = await noPlace(own, run, limits);
     if (!full && group.waitMinutes > 0) return "in-line";
     const left = await own.update(here, { lockWaiting: false });

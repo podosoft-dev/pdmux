@@ -24,6 +24,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import BypassSetting from "./bypass-setting.svelte";
   import ConcurrencySettings from "./concurrency-settings.svelte";
+  import PauseSettings from "./pause-settings.svelte";
   import { workflowsApi } from "../api";
   import type { WorkflowEditor } from "../editor-state.svelte";
   import { clearedDefault, offersEmptyDefault, withEmptyDefault, withRequired } from "../empty-input";
@@ -369,6 +370,7 @@
       <p class="text-muted-foreground text-xs">{copy.settings.onCancelHelp}</p>
       {@render problemList(problemsAt("onCancel"))}
     </div>
+    <PauseSettings value={draft.pauseOn} {editable} problems={problemsAt("pauseOn")} onChange={(pauseOn) => (pauseOn ? set({ pauseOn }) : set({}, ["pauseOn"]))} />
     <div class="flex items-center justify-between gap-4 rounded-md border p-3">
       <div class="grid gap-0.5">
         <Label for="workflow-layout-auto">{copy.settings.layoutAuto}</Label>

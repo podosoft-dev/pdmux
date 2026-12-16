@@ -65,7 +65,7 @@ import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
 import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
-import { approvalForReadKey, runForReadKey, runsForReader } from "../workflows/run-redaction";
+import { approvalForReadKey, runForReadKey, runsForReader, workflowForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import { assertTraceCaller, MCP_TRACE_METER, traceGivenOf } from "../workflows/trace-input";
@@ -915,13 +915,14 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowsList(period?: number): Promise<unknown> {
-    return { workflows: await this.workflows.service.list(this.scope, period) };
+    const workflows = await this.workflows.service.list(this.scope, period);
+    return { workflows: this.tier === "read" ? workflows.map(workflowForReadKey) : workflows };
   }
 
   async workflowGet(workflowId: string): Promise<unknown> {
     const { service } = this.workflows;
     const workflow = await service.get(this.scope, workflowId);
-    return { workflow, versions: await service.versions(this.scope, workflowId) };
+    return { workflow: this.tier === "read" ? workflowForReadKey(workflow) : workflow, versions: await service.versions(this.scope, workflowId) };
   }
 
   async workflowExport(workflowId: string, version?: number): Promise<unknown> {

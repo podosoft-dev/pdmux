@@ -27,6 +27,10 @@ export interface WorkflowSummary {
   lastCheckedAt?: string | null;
   /** The lock group its current version names, and how many of its runs wait for it now; absent on an older API. */
   concurrencyGroup?: { name: string; mode: WorkflowGroupMode; waiting: number } | null;
+  /** The run that switched the workflow off, when, and why in the run's own words; absent on an older API. */
+  paused?: { at: string; runId: string; reason: string | null } | null;
+  /** While it is off: how many of its runs wait for it to be switched on; absent on an older API. */
+  heldRuns?: number;
   updatedAt: string;
 }
 

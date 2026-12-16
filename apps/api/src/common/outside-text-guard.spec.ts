@@ -94,7 +94,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "SessionDispatch.folderTrustWhy",
     "UserMcpKey.tier", "DesktopRecord.kind", "DesktopRecord.origin",
     "Workflow.triggerType", "WorkflowRun.ownerTier", "WorkflowRun.trigger",
-    "WorkflowRun.status", "WorkflowRun.cleanupStatus", "WorkflowStep.nodeType",
+    "WorkflowRun.status", "WorkflowRun.cleanupStatus", "WorkflowRun.lockMode", "WorkflowStep.nodeType",
     "WorkflowStep.status", "WorkflowStep.wakeKind", "RepoRef.kind",
     "WorkClaim.backend", "WorkClaim.stage", "IntegrationConnection.provider",
     "ServiceExposure.provider", "ServiceExposure.mode", "ServiceExposure.originScheme",
@@ -125,6 +125,11 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "WorkflowStep.code", "WorkflowStep.message",
     // A notify step's key: rendered, then cut by @pdmux/core's cutText before it is claimed, which drops a NUL and makes half of a character U+FFFD.
     "WorkflowNotifyMemory.key",
+    // Why a workflow paused itself: a run's message or a hand-over's, cut by the same function in `pauseReason`, TC-PDFLOW-946.
+    "Workflow.pauseReason",
+  ],
+  "a lock group's name, which the definition's parser holds to lowercase letters, digits and hyphens": [
+    "WorkflowRun.lockGroup",
   ],
   "an agent's answer, cleaned when a dispatch settles": [
     "SessionDispatch.code", "SessionDispatch.message",

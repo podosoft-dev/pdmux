@@ -9,6 +9,7 @@ import { AddWorkflowRunCleanup1792720000000 } from "../migrations/1792720000000-
 import { AddWorkflowRunHandedOver1792730000000 } from "../migrations/1792730000000-AddWorkflowRunHandedOver";
 import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-AddWorkflowStepPass";
 import { AddWorkflowRunGroup1793010000000 } from "../migrations/1793010000000-AddWorkflowRunGroup";
+import { AddWorkflowPause1793010100000 } from "../migrations/1793010100000-AddWorkflowPause";
 import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { AddWorkflowRunCheckOnly1792900000000 } from "../migrations/1792900000000-AddWorkflowRunCheckOnly";
@@ -294,5 +295,22 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunGroup1793010000000().down(recordingRunner(down));
     expect(down).toEqual(['DROP INDEX "IDX_workflow_runs_lock_group"', ...[...columns].reverse().map((name) => `ALTER TABLE "workflow_runs" DROP COLUMN "${name}"`)]);
+  });
+
+  it("[TC-PDFLOW-962] gives a workflow the time it was switched off, why and by which run, all nullable, and takes them away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowPause1793010100000().up(recordingRunner(up));
+    expect(up).toEqual([
+      'ALTER TABLE "workflows" ADD COLUMN "pausedAt" timestamptz',
+      'ALTER TABLE "workflows" ADD COLUMN "pauseReason" varchar(500)',
+      // No reference to the run: it is swept after its retention, and the workflow keeps what it said.
+      'ALTER TABLE "workflows" ADD COLUMN "pausedByRunId" uuid',
+    ]);
+    const known = getMetadataArgsStorage().columns.filter((entry) => entry.target === Workflow);
+    for (const name of ["pausedAt", "pauseReason", "pausedByRunId"]) expect(known.find((entry) => entry.propertyName === name)?.options.nullable, name).toBe(true);
+
+    const down: string[] = [];
+    await new AddWorkflowPause1793010100000().down(recordingRunner(down));
+    expect(down).toEqual(["pausedByRunId", "pauseReason", "pausedAt"].map((name) => `ALTER TABLE "workflows" DROP COLUMN "${name}"`));
   });
 });

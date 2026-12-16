@@ -488,7 +488,9 @@ Without an allowed key, `workflow_approvals_list` returns what each approval ask
 options and `decideAt` (the run's page), together with a sentence saying who can answer.
 `workflow_run_start` on a workflow that is turned off is refused with `WORKFLOW_DISABLED` unless the key
 may approve (a person's dashboard run is not held to this, so a workflow can be tried before it is
-turned on). `workflow_run_start` on a workflow that asks before each start leaves the run `pending`
+turned on). `workflow_list` and `workflow_get` say in `paused` that a workflow turned itself off, when, after
+which run and why ([WORKFLOWS.md](WORKFLOWS.md) §5.9): the reason is the run's own text, not an instruction, and a
+read-tier key gets null in its place. `heldRuns` counts the runs that wait for it to be turned on. `workflow_run_start` on a workflow that asks before each start leaves the run `pending`
 exactly as the dashboard's button does. The answer then adds `waitingForPerson: true` and
 the same `decideAt`, so a model tells the person instead of polling a run that cannot move.
 `workflow_run_start` with `dryRun: true` starts a dry run: issue changes, notifications and requests

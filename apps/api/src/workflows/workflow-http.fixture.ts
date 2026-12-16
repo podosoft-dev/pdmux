@@ -70,6 +70,7 @@ export async function fixture(): Promise<Fixture> {
   const armed: boolean[] = [];
   const engine = {
     applySchedule: async (workflow: { enabled: boolean }) => { armed.push(workflow.enabled); },
+    switched: async () => undefined,
     createRun: async (input: Parameters<WorkflowEngine["createRun"]>[0]) => {
       const version = await repos.versions.findOneOrFail({ where: { workflowId: input.workflow.id, version: input.workflow.currentVersion } });
       const id = crypto.randomUUID();

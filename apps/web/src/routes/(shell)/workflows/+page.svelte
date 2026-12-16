@@ -51,6 +51,7 @@
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import TemplateGallery from "#lib/workflows/components/template-gallery.svelte";
   import WorkflowStatusBoard from "#lib/workflows/components/workflow-status-board.svelte";
+  import WorkflowPaused from "#lib/workflows/components/workflow-paused.svelte";
   import { typeLabel } from "#lib/workflows/node-form.js";
   import { nodeIcon } from "#lib/workflows/node-icons.js";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -282,6 +283,7 @@
                   {#if workflow.lastCheckedAt}
                     <span class="text-muted-foreground block truncate text-xs md:hidden" data-testid="workflow-row-last-checked-narrow">{fmt(copy.listColumn.lastChecked, { time: formatFlowDateTime(workflow.lastCheckedAt, i18n.locale) })}</span>
                   {/if}
+                  <WorkflowPaused {workflow} place="row" />
                   {#if workflow.concurrencyGroup && workflow.concurrencyGroup.waiting > 0}
                     <span class="text-muted-foreground block text-xs font-normal break-words whitespace-normal" data-testid="workflow-row-group-waiting">{fmt(copy.groupWait.listWaiting, { group: workflow.concurrencyGroup.name, count: workflow.concurrencyGroup.waiting })}</span>
                   {/if}

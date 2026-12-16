@@ -25,6 +25,7 @@
   import { workflowsApi } from "../api";
   import { workflowError } from "../wording";
   import type { TraceView, WorkflowRunView } from "../types";
+  import { pauseAtEnd } from "../self-pause";
   import { formatFlowDateTime } from "../time";
   import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, unfilledFirst, traceRequestFrom, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
   import StepStatus from "./step-status.svelte";
@@ -62,6 +63,7 @@
   let busy = $state(false);
   let failure = $state<string | null>(null);
   let result = $state<TraceView | null>(null);
+  const pauses = $derived(result ? pauseAtEnd(definition, result.end.kind, copy) : null);
   let open = $state(new Set<string>());
 
   const requestParsed = $derived(traceRequestFrom({ definition, runId, rows, triggerText, inputsText, patterns }));
@@ -267,6 +269,7 @@
           <span class="text-muted-foreground text-xs">{fmt(words.visitsCount, { count: result.visits.length })}</span>
         </div>
         <p class="text-xs" data-testid="workflow-trace-end" data-kind={result.end.kind}>{endSentence(result, copy, nameOf)}</p>
+        {#if pauses}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-trace-pauses">{pauses}</p>{/if}
         {#if hasPremise(result)}<p class="text-muted-foreground text-xs" data-testid="workflow-trace-premise">{words.premise}</p>{/if}
         {#if result.end.kind === "too-large"}<p class="text-muted-foreground text-xs">{words.tooLargeHint}</p>{/if}
         {#if result.end.kind === "failed" && result.cleanup === "ran"}<p class="text-muted-foreground text-xs">{words.cleanupRan}</p>{/if}

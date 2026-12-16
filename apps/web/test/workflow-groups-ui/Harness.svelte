@@ -1,10 +1,12 @@
 <script lang="ts">
-  /** The lock group's parts of the run page, a status board card and the workflow's settings, with nothing behind them. */
-  import type { WorkflowConcurrency } from "@pdmux/core";
+  /** The lock group's parts of the run page, a status board card and the workflow's settings, and what says that a workflow paused itself, with nothing behind them. */
+  import type { WorkflowConcurrency, WorkflowPauseEnd } from "@pdmux/core";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
+  import PauseSettings from "../../src/lib/workflows/components/pause-settings.svelte";
   import RunGroupWait from "../../src/lib/workflows/components/run-group-wait.svelte";
+  import WorkflowPaused from "../../src/lib/workflows/components/workflow-paused.svelte";
   import { getI18n } from "../../src/lib/i18n/index.js";
-  import type { WorkflowRunView } from "../../src/lib/workflows/types";
+  import type { WorkflowRunView, WorkflowSummary } from "../../src/lib/workflows/types";
   const query = new URLSearchParams(location.search);
   const copy = getI18n().t.workflows;
   const now = Date.parse("2026-12-16T03:21:07Z");
@@ -14,6 +16,10 @@
     group: { name: "release-of-the-customer-portal-production-cluster", mode: "shared", state: "waiting", since: "2026-12-16T00:00:00Z", expiresAt: "2026-12-17T00:00:00Z",
       blockedBy: [blocker(1, "Deploy the customer portal to production after the nightly build has passed on every host", "needs-attention"), blocker(2, "Migrate", "queued"), blocker(3, "Deploy", "queued"), blocker(4, "Clean", "queued")] },
   } as unknown as WorkflowRunView;
+  /** A reason as long as one is kept, with what must not be drawn as it is. */
+  const reason = `Ship it: the release\u202e is half out\nexit code 1: ${"could not reach build-agent-07.example.test over port 8443, ".repeat(9)}`.slice(0, 499) + "🚢";
+  const off = (extra: Partial<WorkflowSummary>) => ({ id: "w1", name: "Deploy", enabled: false, paused: { at: "2026-12-16T01:02:03Z", runId: "0f4c2a1e-9b7d-4c3a-8e21-5d6f7a8b9c01", reason }, heldRuns: 12, ...extra }) as unknown as WorkflowSummary;
+  let pauseOn = $state<WorkflowPauseEnd[] | undefined>(["failed"]);
   let started = $state(0);
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
 </script>
@@ -21,6 +27,22 @@
   <main class="bg-background text-foreground grid max-w-2xl min-w-0 gap-4 p-4" data-testid="part">
     <ConcurrencySettings {value} workflowId="me" editable problemsAt={(path) => (query.has("wrong") && path === "concurrency.group" ? [copy.issues.FIELD_INVALID] : [])} onChange={(next) => (value = next)} />
     <output class="sr-only" data-testid="value">{JSON.stringify(value ?? null)}</output>
+  </main>
+{:else if query.get("part") === "paused"}
+  <main class="bg-background text-foreground grid min-w-0" data-testid="part">
+    <div class="grid min-w-0" data-testid="paused-page"><WorkflowPaused workflow={off({})} place="page" onEnable={async () => { started += 1; }} /></div>
+    <div class="grid min-w-0" data-testid="held-page"><WorkflowPaused workflow={off({ paused: null })} place="page" /></div>
+    <div class="m-4 grid w-64 min-w-0 gap-4">
+      <div class="min-w-0 border p-2 font-medium" data-testid="paused-row">Deploy<WorkflowPaused workflow={off({})} place="row" /></div>
+      <div class="min-w-0 border p-2 font-medium" data-testid="quiet-row">Deploy<WorkflowPaused workflow={off({ paused: { at: "2026-12-16T01:02:03Z", runId: "r", reason: null }, heldRuns: 0 })} place="row" /></div>
+      <div class="min-w-0 border p-2 font-medium" data-testid="on-row">Deploy<WorkflowPaused workflow={off({ enabled: true, paused: null, heldRuns: 0 })} place="row" /></div>
+    </div>
+    <output class="sr-only" data-testid="started">{started}</output>
+  </main>
+{:else if query.get("part") === "pause-settings"}
+  <main class="bg-background text-foreground grid max-w-2xl min-w-0 gap-4 p-4" data-testid="part">
+    <PauseSettings value={pauseOn} editable problems={[]} onChange={(next) => (pauseOn = next)} />
+    <output class="sr-only" data-testid="value">{JSON.stringify(pauseOn ?? null)}</output>
   </main>
 {:else}
   <main class="bg-background text-foreground grid min-w-0 gap-6 p-4" data-testid="part">

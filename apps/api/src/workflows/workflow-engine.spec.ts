@@ -1931,6 +1931,8 @@ describe("[TC-PDFLOW-054] a turned-off workflow can be run by hand and by nothin
     expect(await codeOf(h.service.runManual(ORG, workflow.id, OWNER, {}, { allowDisabled: false }))).toBe("WORKFLOW_DISABLED");
     expect(await runs()).toBe(0);
 
+    // Later than the switch, as a person is: a run of the same instant counts as one that waited (`workflow-pause.ts`).
+    h.clock.now += 1_000;
     const run = await h.service.runManual(ORG, workflow.id, OWNER, {}, { allowDisabled: true });
     await h.drain();
     expect((await h.run(run.id)).status).toBe("running");

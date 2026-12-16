@@ -71,6 +71,8 @@ describe("[TC-PDFLOW-877] only the issues made since the workflow was switched o
     h.clock.now += MIN;
     await h.service.setEnabled(ORG, id, OWNER, false);
     expect(await enabledAt(h, id)).toBe(on);
+    // Later than the switch, as a person is: a run of the same instant counts as one that waited (`workflow-pause.ts`).
+    h.clock.now += 1_000;
     expect((await found(h, id)).key).toBe("acme/app#2");
   });
 

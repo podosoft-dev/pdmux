@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
-import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Not, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
 import { cliWords } from "./cli-words";
 import { promptAdded, withAdded } from "./prompt-added";
@@ -153,6 +153,7 @@ import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
+import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
@@ -361,7 +362,8 @@ export interface WorkflowNotifier {
  */
 export interface WorkflowEvents {
   /** May return the work it does in the background, so a caller that needs the notice out before something else can wait for it. */
-  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): void | Promise<void>;
+  /** `paused`: the run's end switched its workflow off (`pauseOn`). */
+  run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, paused?: boolean): void | Promise<void>;
   stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void;
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void;
   /** An approval still unanswered when its reminder came due: the same notice again, saying so. */
@@ -1476,7 +1478,7 @@ export class WorkflowEngine {
       const tried = await startInGroup(this.repos.runs, run, limits, group, patch, this.date());
       if (tried === "busy") await this.finishRun(run, "cancelled", "GROUP_BUSY", `The lock group ${group.name} was taken, and this workflow does not wait for it`);
       // It stood in line for a moment: whoever saw it there looks again.
-      if (tried === "limit") await this.wakeGroup(run.organizationId, group.name);
+      if (tried === "limit" || tried === "off") await this.wakeGroup(run.organizationId, group.name);
       if (tried === "in-line" && !run.lockWaiting) this.changed(run.organizationId);
       if (tried !== "started") return;
     } else if (!(await takePlace(this.repos.runs, run, { status: "queued", revision: run.revision }, limits, patch))) return;
@@ -1565,6 +1567,7 @@ export class WorkflowEngine {
   private async sweepGroups(): Promise<void> {
     // With workflows turned off nothing can start, so nobody is at fault for waiting.
     if (!(await this.deps.flags.workflows())) return;
+    await leaveHeldLines(this.repos.runs);
     for (const { organizationId, name } of await groupsInLine(this.repos.runs)) {
       for (const run of await this.repos.runs.find({ where: { organizationId, lockGroup: name, status: "queued", lockWaiting: true }, order: { lockWaitSince: "ASC" }, take: 200 })) {
         const definition = await this.runDefinition(run).then((read) => read.definition, () => null);
@@ -4811,10 +4814,11 @@ export class WorkflowEngine {
    */
   private async finishRun(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, message: string | null, revision?: number, nodeId?: string): Promise<boolean> {
     const entry = await this.cleanupAfter(run, status);
+    const pause = await this.pauseAfter(run, status, message, nodeId);
     // ⚠ THE CLEAN-UP IS MARKED IN THE SAME WRITE AS THE END. A worker that dies between the
     // two would otherwise leave an ended run whose clean-up nobody starts; the sweeper finds
     // a `running` clean-up with nothing in flight and moves it on (`advanceCleanup`).
-    const moved = await this.repos.runs.update(
+    const end = (runs: Repository<WorkflowRun>): Promise<UpdateResult> => runs.update(
       { id: run.id, status: In(OPEN_RUN as WorkflowRunStatus[]), ...(revision !== undefined ? { revision } : {}) },
       {
         status,
@@ -4827,7 +4831,16 @@ export class WorkflowEngine {
         ...(entry ? { cleanupStatus: "running" as const, cleanupDeadlineAt: this.date(cleanupLimitMs(entry)) } : {}),
       },
     );
+    // ⚠ A WORKFLOW THAT PAUSES ITSELF IS OFF IN THE SAME TRANSACTION. Between the two writes the next run could start:
+    // the place is free, and the workflow still on.
+    const [moved, off] = pause
+      ? await this.repos.runs.manager.transaction(async (manager): Promise<[UpdateResult, string[] | null]> => {
+        const ended = await end(manager.getRepository(this.repos.runs.target));
+        return [ended, ended.affected ? await switchOff(manager, run.workflowId, { runId: run.id, reason: pause.reason }, this.date()) : null];
+      })
+      : [await end(this.repos.runs), null];
     if (!moved.affected) return false;
+    if (off) await this.pausedItself(run, status, code);
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     for (const step of steps) {
       if (ACTIVE_STEP.includes(step.status)) await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
@@ -4847,16 +4860,46 @@ export class WorkflowEngine {
     });
     // A run that only looked was never announced, so its success is not news either.
     const acted = status !== "succeeded" || (await this.acted(run, steps));
-    if (acted) this.event((events) => events.run(run, status, code));
-    else await this.classQuiet(run, steps);
+    // One that switched the workflow off is, whatever it did.
+    if (acted || off) this.event((events) => events.run(run, status, code, off !== null));
+    if (!acted) await this.classQuiet(run, steps);
     this.changed(run.organizationId);
     await this.refreshWatch();
     // ⚠ ANNOUNCED FIRST, CLEANED UP AFTER. The end's notice goes out as for any run; the
     // clean-up neither delays it nor sends one of its own.
     if (entry) await this.startCleanup(run, entry, cleanupEntryOutput({ status, code, message: message ?? null, nodeId: nodeId ?? null }));
     await this.wakeQueuedRuns(run);
+    for (const name of off ?? []) await this.wakeGroup(run.organizationId, name);
     if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
     return true;
+  }
+
+  /** Why this end switches the run's workflow off, when its own version's `pauseOn` names it; null when it does not. */
+  private async pauseAfter(run: WorkflowRun, status: WorkflowRunStatus, message: string | null, nodeId?: string): Promise<{ reason: string | null } | null> {
+    const definition = await this.runDefinition(run).then((read) => read.definition, () => null);
+    if (!definition?.pauseOn) return null;
+    // Read again, as `cleanupAfter` does: the caller's row may be from before the run started.
+    const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { id: true, startedAt: true, dryRun: true } });
+    if (!current || !pausesAfter(current, definition, status)) return null;
+    const handed = status === "handed-over" && nodeId !== undefined ? await this.repos.steps.findOne({ where: { runId: run.id, nodeId, status: "succeeded" } }) : null;
+    return { reason: pauseReason(definition, { status, message, nodeId, handedOver: handed?.output?.message }) };
+  }
+
+  /** After a run's end switched its workflow off: its schedule is taken down, and the audit log says which run did it. */
+  private async pausedItself(run: WorkflowRun, status: WorkflowRunStatus, code: string | null): Promise<void> {
+    // A schedule left behind does nothing: `fireSchedule` reads whether the workflow is on.
+    await this.applySchedule({ id: run.workflowId, enabled: false, triggerType: "" }, null).catch((error: unknown) => {
+      this.logger.warn(`Take down a paused workflow's schedule failed workflow=${run.workflowId}: ${String(error)}`);
+    });
+    // ⚠ NEVER THE REASON: it can quote a host.
+    this.deps.audit({ action: "workflow.pause", actorId: run.ownerId, actorName: run.ownerName, targetType: "workflow", targetId: run.workflowId, metadata: { runId: run.id, status, code } });
+  }
+
+  /** After a person switched a workflow on or off: its runs that may start now are woken, and the lines that moved. */
+  async switched(workflow: Pick<Workflow, "id" | "organizationId">, groups: readonly string[]): Promise<void> {
+    for (const run of await wakeable(this.repos.runs).andWhere("run.workflowId = :workflowId", { workflowId: workflow.id }).take(200).getMany()) await this.wakeRun(run);
+    for (const name of groups) await this.wakeGroup(workflow.organizationId, name);
+    this.changed(workflow.organizationId);
   }
 
   // ---------------------------------------------------------------- clean-up
@@ -4986,10 +5029,11 @@ export class WorkflowEngine {
    * line: it waits for the group, and `wakeGroup` wakes it.
    *
    * ⚠ ONE PER WORKFLOW, NOT THE OLDEST OF ALL: that one may wait behind a paused run of its own workflow, and
-   * waking it alone left the run that could start to the minute's sweep.
+   * waking it alone left the run that could start to the minute's sweep. None a workflow that is off holds: enough of
+   * those would fill the read, here and in the sweep, and nothing else would be woken.
    */
   private async wakeQueuedRuns(run: Pick<WorkflowRun, "ownerId" | "workflowId">): Promise<void> {
-    const waiting = await this.repos.runs.find({ where: [{ ownerId: run.ownerId, status: "queued", lockWaiting: false }, { workflowId: run.workflowId, status: "queued", lockWaiting: false }], order: { createdAt: "ASC" }, take: 200 });
+    const waiting = await wakeable(this.repos.runs).andWhere("(run.ownerId = :ownerId OR run.workflowId = :workflowId)", { ownerId: run.ownerId, workflowId: run.workflowId }).take(200).getMany();
     const woken = new Set<string>();
     for (const next of waiting) {
       if (woken.has(next.workflowId)) continue;
@@ -5206,7 +5250,7 @@ export class WorkflowEngine {
       if (moved.affected) await this.wake(step.id);
     }
     await this.sweepGroups();
-    for (const run of await this.repos.runs.find({ where: { status: "queued", lockWaiting: false, updatedAt: LessThan(stale) }, order: { createdAt: "ASC" }, take: 100 })) {
+    for (const run of await wakeable(this.repos.runs).andWhere("run.updatedAt < :stale", { stale }).take(100).getMany()) {
       await this.wakeRun(run);
     }
     // A running run with nothing in flight lost its advance: move it on.

@@ -81,6 +81,7 @@
   import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
+  import { pauseAtEnd } from "#lib/workflows/self-pause.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
   import { subjectHref } from "#lib/workflows/queue-text.js";
@@ -497,6 +498,10 @@
       {/if}
       {#if run.status === "paused"}
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
+      {/if}
+      {#if run.dryRun}
+        {@const pauses = pauseAtEnd(definition, run.status, copy, true)}
+        {#if pauses}<p class="text-muted-foreground shrink-0 text-sm break-words" data-testid="workflow-run-dry-pauses">{pauses}</p>{/if}
       {/if}
       <RunGroupWait {run} {now} {busy} onStart={mayCancel ? () => change(() => workflowsApi.startNow(run.id, run.revision), copy.groupWait.started) : undefined} />
       {#if continuedFromText && run.continuedFrom}

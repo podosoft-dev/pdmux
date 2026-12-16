@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 
-import { holding, ORG, OWNER } from "./engine-run.fixture";
+import { holding, ORG, OWNER } from "./run-places.fixture";
 import { cleanFixtures, fixture, mcpOf, withKey, type Fixture } from "./workflow-http.fixture";
 import { WorkflowRun, type WorkflowCleanupStatus, type WorkflowRunStatus } from "./workflow.entity";
 

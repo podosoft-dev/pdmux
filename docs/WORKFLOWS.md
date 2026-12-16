@@ -79,6 +79,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - **How many runs go together** is `concurrency`: `maxRuns` (1 to 100) counts this workflow's own
   runs, and `group` with `mode` names a lock group it shares with other workflows (§5.8). Either may
   stand alone.
+- **`pauseOn`** lists the ends of a run after which the workflow turns itself off until a person has
+  looked (§5.9): one to four of `failed`, `cancelled`, `handed-over` and `succeeded`, each once.
 - **Repeat groups** (§5.5) run some steps again: a `repeat` node is the frame, and each step in it
   says `"group": "<its id>"`. No edge crosses the frame; an edge from a step inside to the frame
   is that step's "again".
@@ -2342,6 +2344,8 @@ and the run ends **`handed-over`**: neither a success nor a failure.
   failed step.
 - **Limits.** It has ended: its place under the owner's limit and the workflow's `maxRuns` is
   free at once, and it is kept and deleted as any ended run.
+- **Pausing the workflow.** With `handed-over` in `pauseOn` (§5.9) the hand-over's message is also the
+  reason the workflow's page gives, so each path can say its own.
 - **On screen.** Lists, Home and the run's page say "Handed over to a person" in the attention
   colour, and the run's page shows the message, the steps that led there and the session to open.
   The MCP run tools say `handed-over`.
@@ -2526,7 +2530,7 @@ webhook body that says `dryRun` is a body, not an option).
   last run (§3.10), and the runs about an issue leave it out unless asked for.
   It stays in the workflow's own runs list, marked as dry.
   The concurrency limits (§6) still count an open dry run, because its sessions and hosts are used for real; for the
-  same reason it waits for its lock group and holds it (§5.8).
+  same reason it waits for its lock group and holds it (§5.8). However it ends, it does not pause its workflow (§5.9).
 - **Seen and recorded.** The runs list and the run page show the quiet word *Dry run* beside the
   status; the timeline says *Not sent (dry run)* on each held-back step (*Not saved to the host
   (dry run)* on a save), and the step panel shows what it would have sent or saved as fields. Starting a dry run is audited with `dryRun: true`; each held-back
@@ -2725,6 +2729,45 @@ in use and says which other workflows have the one you chose). A workflow is in 
 same group and waits for it to end waits until its step times out: the run it started stands in line
 behind its own. pdmux cannot see that.
 
+### 5.9 A workflow that pauses itself, and one that is turned off
+
+A failed deployment should not run again before a person has looked. `pauseOn` says after which ends
+the workflow turns itself off:
+
+```json
+"concurrency": { "group": "release", "mode": "exclusive" },
+"pauseOn": ["failed", "cancelled", "handed-over"]
+```
+
+This deployment runs alone (§5.8), and anything but a success stops the next one until a person has looked.
+
+- **When.** The write that ends the run turns the workflow off, so no run starts between the two, and
+  none while the failed run cleans up. The run's own version decides. A dry run pauses nothing, and
+  neither does a run that never started (refused at its start approval, cancelled or out of time while
+  it waited). A run that fails while the workflow is off already changes nothing: the first reason stays.
+- **Why, in the run's words.** After a hand-over the reason is the `handoff` step's message (§5.4), so a
+  path that should say something of its own ends in one. After any other end it is the run's message,
+  with the failed step's name; a success has none. It is cut to 500 characters. ⚠ It is text from
+  outside, as a step's message is: screens show it as plain text, with hidden and text-turning
+  characters as their codes, and it goes into no template, prompt, notice or audit entry.
+- **Runs that were waiting do not start.** This holds for every workflow that is turned off, by a
+  person too: a run that was `queued` then stays `queued`, leaves its lock group's line (§5.8) so that
+  it holds nobody up and does not run out of time, and goes on when the workflow is turned on. It can
+  be cancelled meanwhile. Runs that had started go on as before.
+- **A run started by hand while it is off does start**, and so does *Run from here*: that is how
+  somebody tries what they fixed. Trying the failed run's step again works too. Neither turns the
+  workflow on, however it ends.
+- **Only a person turns it on**: its owner or a fleet administrator, or a key with the
+  `workflow:approve` scope (§8). No step, setting or template does. Turning it on forgets the reason and
+  wakes the runs that waited.
+- **Who is told.** The notice of the run's end says that the workflow was paused, also after a success
+  that only checked (§3.15), which is otherwise not announced. It does not say why. The audit log has
+  `workflow.pause`.
+
+⚠ **Where people you do not know can make a run fail, `"failed"` lets them stop the workflow**: an
+issue queue over a public tracker is the example. Leave `pauseOn` out there, or end only the paths you
+choose in a `handoff` and name `handed-over`.
+
 ## 6. Safety
 
 - A task or a wait with `questions` (§3.6.1) lets an AI answer the CLI's permissions. It can allow
@@ -2844,13 +2887,15 @@ not asked.
 screens re-read the routes above. No run detail travels on the stream. A run's `group` (null without a lock group)
 is `{ name, mode, state, since, expiresAt, blockedBy }`: `state` is `waiting`, `held`, `released` or `none` (not in line
 and never held), and `blockedBy` names up to ten runs ahead of a waiting one. A workflow's `concurrencyGroup` is
-`{ name, mode, waiting }`. A run's `ownerId` is in its
+`{ name, mode, waiting }`; its `paused` is `{ at, runId, reason }` when one of its own runs turned it off (§5.9), else null
+(a read-tier key gets `reason: null`), and `heldRuns` is how many runs wait for it to be turned on. A run's `ownerId` is in its
 view so a screen can hide a cancel the API would refuse, and its `revision` so a change names the
 run the person saw.
 
 ## 9. What is recorded
 
-Audited: creating, importing, saving, enabling, deleting a workflow; rotating its webhook (not the
+Audited: creating, importing, saving, enabling, deleting a workflow; a run that paused its workflow
+(`workflow.pause`: the run, how it ended and its code, never the reason); rotating its webhook (not the
 token or secret); a run requested, started, paused for attention and ended
 (`workflow.run.<status>`); each decision; each webhook delivery (its length); each command
 (`workflow.exec`: the command name, the number of arguments, the exit code and output lengths);
@@ -2918,7 +2963,7 @@ answers held in the API process.
 
 | Screen | What it shows |
 |---|---|
-| `/workflows` — list | every workflow, its trigger, switch, last run (and when it last checked, §3.15) and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
+| `/workflows` — list | every workflow, its trigger, switch (and, for one that paused itself, why and by which run, §5.9), last run (and when it last checked, §3.15) and the day's counts; the template gallery and import (one page header; the runs in progress are its `?tab=status` view) |
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
 | `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A repeat group (§5.5) is a frame with its steps inside, and "again" is a return mark on the step it leaves from, not a line. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | `/workflows/:id` — Trace | the *Trace* button opens a panel beside the graph (420 px on a wide screen, under it on a phone): a note that nothing was sent, a past run to take outputs from (or none), outputs given by hand (pick a step by its name, then how it ends and, if wanted, an output as JSON), what is unfilled, then the path, one item per step with its source, branch and text; the canvas marks the visited cards (§5.7) |

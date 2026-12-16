@@ -17,6 +17,7 @@ import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
 import { RunGroupViews, rowGroup, type LockGroupView, type RunGroupView } from "./run-group-views";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
+import { heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
 import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
@@ -89,6 +90,10 @@ export interface WorkflowSummary {
   lastCheckedAt: string | null;
   /** The lock group its current version names, and how many of its runs stand in that group's line now; null without one. */
   concurrencyGroup: { name: string; mode: "exclusive" | "shared"; waiting: number } | null;
+  /** The run that switched the workflow off, when and why; null while it is on and when a person switched it off. */
+  paused: PausedView | null;
+  /** While it is off: how many of its runs wait for it to be switched on. */
+  heldRuns: number;
   updatedAt: string;
 }
 
@@ -407,7 +412,7 @@ export class WorkflowsService {
 
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "switched">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -491,7 +496,14 @@ export class WorkflowsService {
     this.assertMay(workflow, actor);
     const { definition } = await this.current(workflow);
     await this.schedule({ ...workflow, enabled }, definition);
-    await this.repos.workflows.update({ id }, { enabled, enabledAt: enabledAtAfter(workflow, enabled, this.now()), updatedAt: new Date(this.now()) });
+    const at = new Date(this.now());
+    let groups: string[] = [];
+    // ⚠ A WORKFLOW THAT PAUSED ITSELF (`workflow.pausedByRunId` is set, read before this clears it) GOES ON WHERE IT WAS
+    // when it is switched on; only one a person switched off starts anew. Whatever keeps the time it was switched on
+    // asks that here.
+    if (enabled) await switchOn(this.repos.workflows, id, at, enabledAtAfter(workflow, true, at.getTime()));
+    else groups = (await this.repos.workflows.manager.transaction((manager) => switchOff(manager, id, null, at))) ?? [];
+    await this.engine.switched(workflow, groups);
     return this.get(organizationId, id);
   }
 
@@ -1162,6 +1174,7 @@ export class WorkflowsService {
     const outcomes = await workflowOutcomes(this.repos.runs, rows.map((row) => row.id), days, this.now());
     const checked = await this.lastChecked(rows.map((row) => row.id));
     const groups = await this.groups.ofWorkflows(rows);
+    const held = await heldRuns(this.repos.runs, rows);
     return rows.map((row) => {
       const last = latest.get(row.id);
       return {
@@ -1178,6 +1191,8 @@ export class WorkflowsService {
         outcomes: outcomes.get(row.id) ?? emptyOutcomes(days),
         lastCheckedAt: checked.get(row.id) ?? null,
         concurrencyGroup: groups.get(row.id) ?? null,
+        paused: pausedOf(row),
+        heldRuns: held.get(row.id) ?? 0,
         updatedAt: row.updatedAt.toISOString(),
       };
     });

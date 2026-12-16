@@ -66,6 +66,7 @@ import {
 	taskPatternIssue,
 } from './workflow-task.js';
 import { CONCURRENCY_KEYS, parseConcurrency, type WorkflowConcurrency } from './workflow-concurrency.js';
+import { parsePauseOn, type WorkflowPauseEnd } from './workflow-pause-on.js';
 
 export const WORKFLOW_SCHEMA = 'pdmux.workflow/v1';
 
@@ -121,6 +122,8 @@ export interface WorkflowDefinition {
 	 * they are (the default), or `interrupt` the turn each is on. Never closes a CLI.
 	 */
 	onCancel?: WorkflowOnCancel;
+	/** The ends of a run after which the workflow switches itself off until a person switches it on (`pausesOn`). */
+	pauseOn?: WorkflowPauseEnd[];
 	/** Where steps go on a branch they draw no edge for (`effectiveEdges`). */
 	defaults?: WorkflowDefaults;
 	/**
@@ -2447,7 +2450,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}
 	// read without the pattern guard; the step that would run a pattern the guard refuses fails with a sentence.
 	issues.stored = options.stored === true;
 	if (!isRecord(value)) return { ok: false, issues: [{ path: '', code: 'FIELD_INVALID', message: 'A workflow is an object' }] };
-	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'defaults', 'layout'], '', issues);
+	unknownKeys(value, ['schema', 'name', 'description', 'inputs', 'nodes', 'edges', 'concurrency', 'hostScope', 'allowBypass', 'requireStartApproval', 'onCancel', 'pauseOn', 'defaults', 'layout'], '', issues);
 	if (value.schema !== WORKFLOW_SCHEMA) issues.add('schema', 'SCHEMA_UNSUPPORTED', `schema must be ${WORKFLOW_SCHEMA}`);
 	const name = typeof value.name === 'string' ? value.name.trim() : '';
 	if (name.length === 0 || name.length > WORKFLOW_LIMITS.name) issues.add('name', 'FIELD_INVALID', `name is 1 to ${WORKFLOW_LIMITS.name} characters`);
@@ -2491,6 +2494,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}
 	}
 	const onCancel = (WORKFLOW_ON_CANCEL as readonly unknown[]).includes(value.onCancel) ? (value.onCancel as WorkflowOnCancel) : undefined;
 	if (value.onCancel !== undefined && !onCancel) issues.add('onCancel', 'FIELD_INVALID', `onCancel is one of ${WORKFLOW_ON_CANCEL.join(', ')}`);
+	const pauseOn = value.pauseOn === undefined ? undefined : parsePauseOn(value.pauseOn, (path, code, message) => issues.add(path, code, message));
 	const defaults = parseDefaults(value.defaults, issues);
 	if (value.layout !== undefined && value.layout !== WORKFLOW_LAYOUT_AUTO) issues.add('layout', 'FIELD_INVALID', `layout is "${WORKFLOW_LAYOUT_AUTO}", or left out`);
 	const auto = value.layout === WORKFLOW_LAYOUT_AUTO;
@@ -2512,6 +2516,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}
 		...(typeof value.allowBypass === 'boolean' ? { allowBypass: value.allowBypass } : {}),
 		...(typeof value.requireStartApproval === 'boolean' ? { requireStartApproval: value.requireStartApproval } : {}),
 		...(onCancel ? { onCancel } : {}),
+		...(pauseOn ? { pauseOn } : {}),
 		...(defaults ? { defaults } : {}),
 		...(auto ? { layout: WORKFLOW_LAYOUT_AUTO } : {}),
 	};
