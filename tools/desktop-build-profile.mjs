@@ -20,4 +20,4 @@ export function desktopApiProfile(root) {
   };
 }
 
-export const desktopRouteExcluded = path => /^(?:\(admin\)|\(auth\)|\(app\)|oauth2|setup-2fa|desktop\/connect)(?:\/|$)/.test(path) || /^\(shell\)\/account(?:\/|$)/.test(path);
+export const desktopRouteExcluded = path => /^(?:\(admin\)|\(auth\)|\(app\)|oauth2|setup-2fa|teams|desktop\/connect)(?:\/|$)/.test(path) || /^\(shell\)\/account(?:\/|$)/.test(path);

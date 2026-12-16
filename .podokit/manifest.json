@@ -1,6 +1,6 @@
 {
   "schemaVersion": 4,
-  "podokitVersion": "1.13.2",
+  "podokitVersion": "1.15.0",
   "template": "fullstack",
   "toolchain": {
     "runtime": "bun",
@@ -210,7 +210,10 @@
     "apps/web/src/routes/(auth)/signup/+page.server.ts",
     "apps/web/src/routes/account/+page.server.ts",
     "apps/web/src/routes/setup-2fa/+page.server.ts",
-    ".claude/skills/podokit-configure-auth/**"
+    ".claude/skills/podokit-configure-auth/**",
+    "apps/web/src/routes/teams/+layout.server.ts",
+    "apps/web/src/routes/teams/+page.server.ts",
+    "apps/web/src/routes/teams/[id]/+page.server.ts"
   ],
   "providers": {
     "database": "postgres",

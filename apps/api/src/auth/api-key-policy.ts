@@ -30,8 +30,20 @@ export interface ApiKeyIdentity {
   tier: ApiKeyTier;
   /** Application-defined scopes; see `API_KEY_SCOPES` in core/services.ts. */
   scopes: string[];
-  /** The organization the key acts in, or null for the user's personal scope. */
+  /** The only organization the key acts in, or null for a key made outside one. */
   organizationId: string | null;
+}
+
+/**
+ * Whether a request may act in an organization as far as its key goes. A key
+ * made in an organization works only there; a key made outside one, and a
+ * person's own session, are judged by the user's role alone.
+ */
+export function apiKeyAllowsOrganization(
+  identity: Pick<ApiKeyIdentity, "organizationId"> | null | undefined,
+  organizationId: string | null,
+): boolean {
+  return !identity?.organizationId || identity.organizationId === organizationId;
 }
 
 /** What `permissions` holds on a stored key. Only the server writes it. */
@@ -163,7 +175,8 @@ export function userUnavailable(user: ApiKeyUser, now: Date): boolean {
  * `/get-access-token` returns a linked provider's token, and `/list-sessions`
  * returns session tokens, so a read key could become a full session. A key's
  * organization is fixed when it is made, so it cannot switch organization or
- * team. Paths are relative to `/api/auth`. Listing and reading keys stays open.
+ * team. Paths are relative to `/api/auth`. Listing and reading keys stays open
+ * here; `OTHER_ORGANIZATION_PATHS` closes both to a key made in an organization.
  */
 const DENIED_PREFIXES = [
   "/api-key/",
@@ -234,7 +247,7 @@ const REFUSAL_MESSAGES: Record<ApiKeyForbiddenReason, string> = {
   "read-only": "This API key can only read.",
   "admin-tier": "Administrator routes need an admin API key.",
   "account-management": "API keys cannot manage keys, passwords, email, two-factor, passkeys, or sessions, or read session tokens.",
-  organization: "You are no longer a member of this API key's organization.",
+  organization: "This API key works only in the organization it was made in, while its user is a member.",
   scope: "This API key does not have the scope this request needs.",
   "account-unavailable": "The account of this API key is banned or waiting for approval.",
   "issue-through-account": "Create API keys with POST /account/api-keys, which sets their access.",
@@ -258,12 +271,96 @@ function invalidError(): APIError {
   return new APIError("UNAUTHORIZED", { code: API_KEY_INVALID, message: "The API key is invalid, expired, or turned off." });
 }
 
+/** What a Better Auth organization request names, other than an organization id. */
+export interface OrganizationReference {
+  model: "organization" | "team" | "invitation" | "member";
+  field: "slug" | "id";
+  value: string;
+}
+
+const ORGANIZATION_PATH = "/organization/";
+/**
+ * Endpoints that reach past the key's organization by their nature: creating
+ * one, the user's invitations to join, and the user's keys in every
+ * organization, which `GET /account/api-keys` lists for this one.
+ */
+const OTHER_ORGANIZATION_PATHS = new Set([
+  "/organization/create",
+  "/organization/list-user-invitations",
+  "/api-key/list",
+  "/api-key/get",
+]);
+/** Request fields that hold an organization id. */
+const ORGANIZATION_ID_FIELDS = ["organizationId", "parentOrganizationId"];
+/** Request fields that hold the id of something in an organization. */
+const REFERENCE_FIELDS: ReadonlyArray<[field: string, model: "team" | "invitation" | "member"]> = [
+  ["teamId", "team"],
+  ["invitationId", "invitation"],
+  ["memberId", "member"],
+  ["memberIdOrEmail", "member"],
+];
+/** Endpoints that answer for every organization of the user, and the field that names it in each row. */
+const ORGANIZATION_LISTS = new Map([
+  ["/organization/list", "id"],
+  ["/organization/list-user-teams", "organizationId"],
+]);
+
+/** The values of a request field as text, the way Better Auth may coerce them. */
+function fieldValues(source: unknown, field: string): string[] {
+  if (!isRecord(source)) return [];
+  const value = source[field];
+  return (Array.isArray(value) ? value : [value])
+    .filter((entry) => entry !== undefined && entry !== null && entry !== "")
+    .map(String);
+}
+
+/**
+ * Whether a request to `/api/auth/organization/*` stays inside the key's
+ * organization. A request that names none acts in the active organization, which
+ * is the key's. One that names an unknown team, invitation, or member is refused
+ * as well, so the answer does not tell whether it exists.
+ */
+export async function staysInOrganization(
+  store: Pick<ApiKeyStore, "organizationIdOf">,
+  identity: ApiKeyIdentity,
+  request: { path: string; body?: unknown; query?: unknown },
+): Promise<boolean> {
+  if (!identity.organizationId) return true;
+  if (OTHER_ORGANIZATION_PATHS.has(request.path)) return false;
+  if (!request.path.startsWith(ORGANIZATION_PATH)) return true;
+  const sources = [request.body, request.query];
+  // `/organization/update-team` takes the organization inside `data`.
+  if (isRecord(request.body)) sources.push(request.body.data);
+  const values = (field: string): Set<string> => new Set(sources.flatMap((source) => fieldValues(source, field)));
+  for (const field of ORGANIZATION_ID_FIELDS) {
+    for (const id of values(field)) if (id !== identity.organizationId) return false;
+  }
+  const references = [...values("organizationSlug")].map(
+    (value): OrganizationReference => ({ model: "organization", field: "slug", value }),
+  );
+  // `/organization/get-invitation` names its invitation `id`.
+  const fields = request.path === "/organization/get-invitation" ? [...REFERENCE_FIELDS, ["id", "invitation"] as const] : REFERENCE_FIELDS;
+  for (const [field, model] of fields) {
+    for (const value of values(field)) {
+      // Better Auth looks an email up inside the organization already.
+      if (field !== "memberIdOrEmail" || !value.includes("@")) references.push({ model, field: "id", value });
+    }
+  }
+  // Each distinct reference costs one lookup, and the first foreign one ends it.
+  for (const reference of references) {
+    if ((await store.organizationIdOf(reference)) !== identity.organizationId) return false;
+  }
+  return true;
+}
+
 /** Reads keys, users, and memberships. `contextApiKeyStore` backs it with Better Auth's adapter. */
 export interface ApiKeyStore {
   keysEnabled(): Promise<boolean>;
   findKey(hashedKey: string): Promise<ApiKeyRecord | null>;
   findUser(id: string): Promise<ApiKeyUser | null>;
   isMember(organizationId: string, userId: string): Promise<boolean>;
+  /** The organization a slug, team, invitation, or membership belongs to, or null when there is none. */
+  organizationIdOf(reference: OrganizationReference): Promise<string | null>;
   /** Records when the key was last used. */
   touch(keyId: string, at: Date): Promise<void>;
 }
@@ -334,6 +431,10 @@ export function contextApiKeyStore(
           { field: "userId", value: userId },
         ],
       })) !== null,
+    organizationIdOf: async ({ model, field, value }) => {
+      const row = await context.adapter.findOne<{ id: string; organizationId?: string }>({ model, where: [{ field, value }] });
+      return (model === "organization" ? row?.id : row?.organizationId) ?? null;
+    },
     touch: async (keyId, at) => {
       await context.adapter.update({ model: API_KEY_TABLE_NAME, where: [{ field: "id", value: keyId }], update: { lastRequest: at } });
     },
@@ -369,6 +470,13 @@ export function apiKeyOfSession(session: unknown): { id: string; name: string | 
   return typeof id === "string" ? { id, name: typeof name === "string" ? name : null } : null;
 }
 
+/** The organization the API key of a Better Auth session is limited to, or null. */
+function organizationOfKeySession(session: unknown): string | null {
+  if (!apiKeyOfSession(session) || !isRecord(session) || !isRecord(session.session)) return null;
+  const { activeOrganizationId } = session.session;
+  return typeof activeOrganizationId === "string" ? activeOrganizationId : null;
+}
+
 function sessionExpiry(context: object): Date {
   const options = (context as { options?: { session?: { expiresIn?: number } } }).options;
   return new Date(Date.now() + (options?.session?.expiresIn ?? 604_800) * 1000);
@@ -377,7 +485,7 @@ function sessionExpiry(context: object): Date {
 /**
  * Runs ahead of the apiKey plugin on /api/auth/*. For a request carrying a
  * personal key it validates the key and the account, applies the key's
- * boundary, and answers `/get-session` itself with the key's session, including
+ * boundary and its organization, and answers `/get-session` itself with the key's session, including
  * its organization. Better Auth's own key endpoints that set access
  * (`/api-key/create`, `/api-key/update`) refuse HTTP callers: keys are issued
  * by `POST /account/api-keys`, which only the server can give a tier.
@@ -398,6 +506,10 @@ export function apiKeyGatePlugin(settings: { keysEnabled: () => Promise<boolean>
             if (!resolution.ok) throw resolution.status === 401 ? invalidError() : forbiddenError(resolution.reason);
             const refusal = apiKeyRefusal(resolution.identity, { method, authPath: ctx.path });
             if (refusal) throw forbiddenError(refusal);
+            const { path = "", body, query } = ctx as { path?: string; body?: unknown; query?: unknown };
+            if (!(await staysInOrganization(store, resolution.identity, { path, body, query }))) {
+              throw forbiddenError("organization");
+            }
             gateIdentities.set(ctx.context, resolution.identity);
             if (ctx.path === "/get-session") {
               return { session: apiKeySessionRecord(resolution.identity, sessionExpiry(ctx.context)), user: resolution.user };
@@ -423,7 +535,8 @@ export function apiKeyGatePlugin(settings: { keysEnabled: () => Promise<boolean>
  * Runs after the apiKey plugin has turned the key into a session: gives that
  * session the key's organization as `activeOrganizationId` (null for a key made
  * outside one) and the key's id, name, tier, and scopes as `apiKey`, so
- * organization endpoints and the audit log see them.
+ * organization endpoints and the audit log see them. Lists of the user's
+ * organizations and teams then answer only for the key's organization.
  */
 export function apiKeySessionPlugin(): BetterAuthPlugin {
   return {
@@ -438,6 +551,18 @@ export function apiKeySessionPlugin(): BetterAuthPlugin {
             if (!identity || !session?.session || session.session.userId !== identity.userId) return;
             const expiresAt = session.session.expiresAt instanceof Date ? session.session.expiresAt : sessionExpiry(ctx.context);
             session.session = { ...session.session, ...apiKeySessionRecord(identity, expiresAt) };
+          }),
+        },
+      ],
+      after: [
+        {
+          matcher: (ctx) => ORGANIZATION_LISTS.has(ctx.path ?? "") && organizationOfKeySession(ctx.context.session) !== null,
+          handler: createAuthMiddleware(async (ctx) => {
+            const organizationId = organizationOfKeySession(ctx.context.session);
+            const field = ORGANIZATION_LISTS.get(ctx.path ?? "");
+            const rows = ctx.context.returned;
+            if (!field || !Array.isArray(rows)) return undefined;
+            return ctx.json(rows.filter((row) => isRecord(row) && row[field] === organizationId));
           }),
         },
       ],

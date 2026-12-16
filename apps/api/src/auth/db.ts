@@ -60,20 +60,21 @@ export function configureAuthQueryDatabase(sql: SQL | undefined): SQL | undefine
   return previous;
 }
 
-function queries(): SQL {
+/** The database the auth runtime reads its settings from. Throws before it is configured. */
+export function authQueryDatabase(): SQL {
   if (!queryDatabase) throw new Error("Authentication query database is not configured");
   return queryDatabase;
 }
 
 export async function readAppSettings(): Promise<Array<{ key: string; value: string }>> {
-  const sql = queries();
+  const sql = authQueryDatabase();
   return sql<Array<{ key: string; value: string }>>`
     SELECT "key", "value" FROM "app_setting"
   `;
 }
 
 export async function readAuthConfig(): Promise<AuthConfigRow[]> {
-  const sql = queries();
+  const sql = authQueryDatabase();
   const rows = await sql<Array<Omit<AuthConfigRow, "enabled"> & { enabled: boolean | number }>>`
     SELECT "key", "enabled", "config", "secret", "updatedAt" FROM "auth_config"
   `;
@@ -90,7 +91,7 @@ type VersionRow = {
 /** One cheap statement that changes whenever either settings table changes. The
  *  count catches deletes; the text cast keeps PostgreSQL's microsecond precision. */
 export async function readConfigVersions(): Promise<ConfigVersions> {
-  const sql = queries();
+  const sql = authQueryDatabase();
   const [row] = await sql<VersionRow[]>`
     SELECT
       (SELECT count(*) FROM "auth_config") AS "authConfigCount",

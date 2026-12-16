@@ -10,6 +10,7 @@ import {
 } from "@podosoft/podokit-contracts";
 import type { ApiKeyScopeRegistry, ElysiaPlugin } from "../core/services";
 import {
+  apiKeyAllowsOrganization,
   apiKeyForbidden,
   apiKeyPermissions,
   organizationOf,
@@ -209,7 +210,9 @@ export function apiKeyRoutes({ auth, enabled, scopes, keys = betterAuthApiKeys()
     .get("/account/api-keys", async ({ request }): Promise<ApiKeyView[]> => {
       await assertEnabled();
       const session = await auth.requireSession(request);
-      return (await keys.list(session.user.id)).map(apiKeyView);
+      const listed = (await keys.list(session.user.id)).map(apiKeyView);
+      // A key made in an organization sees only the keys of that organization.
+      return listed.filter(({ organizationId }) => apiKeyAllowsOrganization(session.apiKey, organizationId));
     }, {
       detail: { tags: ["account"], summary: "List your API keys", description: "The keys themselves are never returned." },
     })

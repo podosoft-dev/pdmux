@@ -156,6 +156,85 @@ test.describe("personal API keys", () => {
     await Promise.all([client.dispose(), owner.dispose()]);
   });
 
+  test("a key made in an organization reaches no other organization of its user", async ({ playwright, disposableUsers }) => {
+    const admin = await signedIn(playwright, ADMIN.email, ADMIN.password);
+    const caps = await (await admin.get("/api/account/capabilities")).json();
+    await admin.dispose();
+    test.skip(!caps?.organization, "organizations not enabled");
+    const stamp = Date.now();
+    const email = `key-orgs-${stamp}@example.com`;
+    await disposableUsers.create({ email, password: PASSWORD });
+    const guestId = await disposableUsers.create({ email: `key-guest-${stamp}@example.com`, password: PASSWORD });
+    const owner = await signedIn(playwright, email, PASSWORD);
+    const anywhere = await createKey(owner, { name: "anywhere", tier: "write" });
+    const organizations: string[] = [];
+
+    try {
+      for (const name of ["own", "other"]) {
+        const org = await owner.post("/api/auth/organization/create", { data: { name: `${name} ${stamp}`, slug: `${name}-${stamp}` } });
+        expect(org.ok(), await org.text()).toBeTruthy();
+        organizations.push((await org.json()).id as string);
+      }
+      const [own, other] = organizations as [string, string];
+      expect((await owner.post("/api/auth/organization/set-active", { data: { organizationId: own } })).ok()).toBeTruthy();
+      const created = await createKey(owner, { name: "in-own", tier: "write" });
+      expect(created.organizationId).toBe(own);
+      const client = await keyClient(playwright, created.key);
+      const refused = { status: 403, code: "API_KEY_FORBIDDEN", reason: "organization" };
+
+      expect(await refusal(await client.post("/api/account/org-member", { data: { organizationId: other, userId: guestId, role: "member" } }))).toEqual(refused);
+      expect(await refusal(await client.post("/api/auth/organization/update", { data: { organizationId: other, data: { name: "Taken" } } }))).toMatchObject(refused);
+      expect(await refusal(await client.get(`/api/auth/organization/get-full-organization?organizationSlug=other-${stamp}`))).toMatchObject(refused);
+      expect(await refusal(await client.get("/api/auth/organization/get-full-organization?organizationId=missing"))).toMatchObject(refused);
+      const listed = async (ctx: APIRequestContext): Promise<string[]> =>
+        ((await (await ctx.get("/api/auth/organization/list")).json()) as Array<{ id: string }>).map(({ id }) => id).sort();
+      expect(await listed(client)).toEqual([own]);
+      expect(await listed(owner)).toEqual([...organizations].sort());
+
+      const invited = await owner.post("/api/auth/organization/invite-member", {
+        data: { email: `key-invited-${stamp}@example.com`, role: "member", organizationId: other },
+      });
+      expect(invited.ok(), await invited.text()).toBeTruthy();
+      const invitationId = (await invited.json()).id as string;
+      expect(await refusal(await client.get(`/api/auth/organization/get-invitation?id=${invitationId}`))).toMatchObject(refused);
+      expect(await refusal(await client.post("/api/auth/organization/cancel-invitation", { data: { invitationId } }))).toMatchObject(refused);
+      expect(await refusal(await client.get(`/api/auth/api-key/list?organizationId=${other}`))).toMatchObject(refused);
+      const keyNames = async (ctx: APIRequestContext): Promise<string[]> =>
+        ((await (await ctx.get("/api/account/api-keys")).json()) as Array<{ name: string }>).map(({ name }) => name).sort();
+      expect(await keyNames(client)).toEqual(["in-own"]);
+      expect(await keyNames(owner)).toEqual(["anywhere", "in-own"]);
+
+      // In its own organization the key does what its user may do.
+      expect((await client.post("/api/account/org-member", { data: { organizationId: own, userId: guestId, role: "member" } })).status()).toBe(201);
+      expect((await client.get("/api/auth/organization/get-full-organization")).status()).toBe(200);
+
+      if (caps.teams) {
+        const teamIds: string[] = [];
+        for (const organizationId of [own, other]) {
+          const team = await owner.post("/api/auth/organization/create-team", { data: { name: `Team ${stamp}`, organizationId } });
+          expect(team.ok(), await team.text()).toBeTruthy();
+          teamIds.push((await team.json()).id as string);
+        }
+        const teams = (await (await client.get("/api/account/teams")).json()) as Array<{ organizationId: string }>;
+        expect([...new Set(teams.map(({ organizationId }) => organizationId))]).toEqual([own]);
+        const [ownTeam, otherTeam] = teamIds as [string, string];
+        expect(await refusal(await client.get(`/api/account/team-members?organizationId=${other}&teamId=${otherTeam}`))).toEqual(refused);
+        expect(await refusal(await client.post("/api/account/team-member", { data: { teamId: otherTeam, userId: guestId } }))).toEqual(refused);
+        expect((await client.post("/api/account/team-member", { data: { teamId: ownTeam, userId: guestId } })).status()).toBe(201);
+      }
+
+      // A key made before any organization was active is judged by its user's role everywhere.
+      const unbound = await keyClient(playwright, anywhere.key);
+      expect(anywhere.organizationId).toBeNull();
+      expect(await listed(unbound)).toEqual([...organizations].sort());
+      expect((await unbound.get(`/api/auth/organization/get-full-organization?organizationId=${other}`)).status()).toBe(200);
+      await Promise.all([client.dispose(), unbound.dispose()]);
+    } finally {
+      for (const organizationId of organizations) await owner.post("/api/auth/organization/delete", { data: { organizationId } });
+      await owner.dispose();
+    }
+  });
+
   test("a key made in an organization acts in it, and stops when the membership ends", async ({ playwright, disposableUsers }) => {
     const admin = await signedIn(playwright, ADMIN.email, ADMIN.password);
     const caps = await (await admin.get("/api/account/capabilities")).json();

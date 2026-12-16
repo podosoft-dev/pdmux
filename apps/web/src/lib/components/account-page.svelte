@@ -18,6 +18,7 @@
   import CircleMinusIcon from "@lucide/svelte/icons/circle-minus";
   import CircleDotIcon from "@lucide/svelte/icons/circle-dot";
   import CalendarIcon from "@lucide/svelte/icons/calendar";
+  import Building2Icon from "@lucide/svelte/icons/building-2";
   import GlobeIcon from "@lucide/svelte/icons/globe";
   import TypeIcon from "@lucide/svelte/icons/type";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -584,14 +585,24 @@
     const scope = apiKeyScopes.find((entry) => entry.id === id);
     return scope ? messageAt(i18n.t, scope.labelKey, id) : id;
   };
-  const apiKeysColumns: DataTableColumn<ApiKey>[] = [
+  // A key made while an organization is active works only there, so the form and
+  // the list both say which one.
+  let keyOrganizations = $state<{ id: string; name: string }[]>([]);
+  let activeOrganizationId = $state<string | null>(null);
+  const newKeyOrganization = $derived(keyOrganizations.find(({ id }) => id === activeOrganizationId)?.name ?? null);
+  const keyOrganizationLabel = (id: string | null): string =>
+    id === null ? i18n.t.apiKeys.anyOrganization : (keyOrganizations.find((entry) => entry.id === id)?.name ?? i18n.t.apiKeys.formerOrganization);
+  const apiKeysColumns = $derived<DataTableColumn<ApiKey>[]>([
     { key: "name", label: i18n.t.apiKeys.name, icon: TypeIcon, sortable: true, value: (k) => k.name ?? "" },
     { key: "keyColumn", label: i18n.t.apiKeys.keyColumn, icon: KeyRoundIcon },
     { key: "tier", label: i18n.t.apiKeys.tier, icon: ShieldIcon, sortable: true, value: (k) => k.tier ?? "" },
     { key: "scopes", label: i18n.t.apiKeys.scopes, icon: ShieldCheckIcon },
+    ...(caps.organization
+      ? [{ key: "organization", label: i18n.t.apiKeys.organization, icon: Building2Icon, sortable: true, value: (k: ApiKey) => keyOrganizationLabel(k.organizationId) }]
+      : []),
     { key: "createdAt", label: i18n.t.apiKeys.created, icon: CalendarIcon, sortable: true, value: (k) => new Date(k.createdAt).getTime() },
     { key: "actions", label: "", class: "w-10" },
-  ];
+  ]);
   let newKeyName = $state("");
   let newKeyTier = $state<ApiKeyTier>("read");
   let newKeyScopes = $state<string[]>([]);
@@ -603,6 +614,11 @@
   async function loadApiKeys(): Promise<void> {
     if (!caps.apiKey) return;
     try {
+      if (caps.organization) {
+        const [organizations, session] = await Promise.all([api.auth.organization.list(), api.auth.getSession()]);
+        keyOrganizations = (organizations.data ?? []).map(({ id, name }) => ({ id, name }));
+        activeOrganizationId = session.data?.session.activeOrganizationId ?? null;
+      }
       [apiKeys, apiKeyScopes] = await Promise.all([listApiKeys(api), listApiKeyScopes(api)]);
     } catch (error) {
       toast.error(error instanceof ApiError ? error.message : i18n.t.apiKeys.loadFailed);
@@ -1028,6 +1044,11 @@
                 </div>
               </div>
               <p class="text-muted-foreground text-sm">{i18n.t.apiKeys.tierHints[newKeyTier]}</p>
+              {#if newKeyOrganization !== null}
+                <p class="text-muted-foreground text-sm" data-testid="api-key-organization">
+                  {fmt(i18n.t.apiKeys.organizationHint, { organization: newKeyOrganization })}
+                </p>
+              {/if}
               {#if keyScopes.length > 0}
                 <fieldset class="flex flex-col gap-2" data-testid="api-key-scopes">
                   <legend class="mb-2 text-sm font-medium">{i18n.t.apiKeys.scopes}</legend>
@@ -1070,6 +1091,9 @@
                     </div>
                   {/if}
                 </Table.Cell>
+                {#if caps.organization}
+                  <Table.Cell class="text-muted-foreground">{keyOrganizationLabel(k.organizationId)}</Table.Cell>
+                {/if}
                 <Table.Cell class="text-muted-foreground">{formatDateTime(k.createdAt)}</Table.Cell>
                 <Table.Cell>
                   <Button variant="ghost" size="sm" disabled={keyBusy} onclick={() => deleteApiKey(k.id)}>{i18n.t.apiKeys.revoke}</Button>

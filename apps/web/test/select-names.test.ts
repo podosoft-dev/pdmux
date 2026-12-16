@@ -59,7 +59,6 @@ const FIXED_VOCABULARY: Record<string, number> = {
  * `FIXED_VOCABULARY` with what is left.
  */
 const PODOKIT_OWNS: Record<string, number> = {
-  "lib/components/organization-teams-dialog.svelte": 1, // a member's name and address
   "lib/components/settings/notify-rules.svelte": 2, // a notification target's name; severities
   "lib/components/table-toolbar.svelte": 2, // a filter's value, such as a host's name; the searchable fields
 };

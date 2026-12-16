@@ -7,8 +7,18 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
+  import type { PageData } from "./$types";
 
+  let { data }: { data: PageData } = $props();
   const i18n = getI18n();
+  // Only administrators can open the organizations page.
+  const next = $derived(
+    data.user?.role === "admin"
+      ? { href: "/admin/organizations", label: i18n.t.acceptInvitation.goToOrgs }
+      : data.capabilities.teams
+        ? { href: "/teams", label: i18n.t.acceptInvitation.goToTeams }
+        : { href: "/", label: i18n.t.nav.home },
+  );
   let status = $state<"pending" | "ok" | "error">("pending");
 
   async function accept(): Promise<void> {
@@ -32,7 +42,7 @@
       </Card.Description>
     </Card.Header>
     <Card.Content>
-      <Button onclick={() => goto("/admin/organizations")}>{i18n.t.acceptInvitation.goToOrgs}</Button>
+      <Button onclick={() => goto(next.href)}>{next.label}</Button>
     </Card.Content>
   </Card.Root>
 </div>

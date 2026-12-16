@@ -4,6 +4,7 @@ const NON_INDEXABLE_PATH_PREFIXES = [
   "/api",
   "/admin",
   "/account",
+  "/teams",
   "/login",
   "/signup",
   "/forgot-password",

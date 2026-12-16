@@ -1,10 +1,12 @@
 import type { BetterAuthOptions, BetterAuthPlugin } from "better-auth";
-import { createAuthMiddleware, isAPIError } from "better-auth/api";
+import { createAuthMiddleware } from "better-auth/api";
 import { parseSetCookieHeader } from "better-auth/cookies";
 import { clientAddressOf } from "../core/client-address";
 import { apiKeyOfSession } from "../auth/api-key-policy";
-import { recordAudit, type AuditEntry } from "./audit-events";
+import { recordAudit } from "./audit-events";
 import { auditEnabled } from "./audit-enabled";
+import { failed, who, type AuditUser } from "./audit-request";
+import { organizationAuditHooks } from "./organization-audit";
 
 // The method that auth.login and auth.signup record for Better Auth's sign-in
 // endpoints. A sign-in through any other endpoint, such as one of a plugin the
@@ -44,6 +46,7 @@ export const NOT_SIGN_INS: ReadonlySet<string> = new Set([
 ]);
 
 // Other auth and admin endpoints, with the action each records once it succeeds.
+// Organization and team endpoints are in organization-audit.ts.
 // A new account records auth.signup from the plugin's database hook instead, so
 // every endpoint that creates one is covered.
 const ACTIONS: Readonly<Record<string, string>> = {
@@ -77,12 +80,6 @@ const ACTIONS: Readonly<Record<string, string>> = {
   "/admin/impersonate-user": "user.impersonate",
   "/admin/stop-impersonating": "user.stop_impersonate",
 };
-
-interface AuditUser {
-  id: string;
-  name?: string | null;
-  email?: string | null;
-}
 
 interface SessionRecord {
   session: { token: string; impersonatedBy?: string | null };
@@ -144,21 +141,6 @@ interface SignInContext {
   getSignedCookie: (name: string, secret: string) => Promise<string | null | false>;
 }
 
-// After hooks run for failed requests too, with the APIError the endpoint threw
-// in ctx.context.returned. Redirects are APIErrors as well: a 3xx status, and an
-// `error` query parameter on the location when the redirect reports a failure.
-function failed(returned: unknown): boolean {
-  if (!isAPIError(returned)) return false;
-  if (returned.statusCode >= 400) return true;
-  const location = new Headers(returned.headers).get("location");
-  if (!location) return false;
-  try {
-    return new URL(location, "http://localhost").searchParams.has("error");
-  } catch {
-    return false;
-  }
-}
-
 // A sign-in ends with a session the request did not come with, on any endpoint
 // but those in NOT_SIGN_INS.
 // - Its response sets the session cookie to the new session. An endpoint that
@@ -195,12 +177,6 @@ export interface AuditPluginOptions {
 
 type DatabaseHooks = NonNullable<BetterAuthOptions["databaseHooks"]>;
 type HookContext = Parameters<NonNullable<NonNullable<NonNullable<DatabaseHooks["user"]>["create"]>["after"]>>[1];
-
-const who = (user: AuditUser | null | undefined): Pick<AuditEntry, "actorId" | "actorName" | "actorEmail"> => ({
-  actorId: user?.id ?? null,
-  actorName: user?.name ?? null,
-  actorEmail: user?.email ?? null,
-});
 
 // Records auth and admin actions through the application audit pipeline. Pushed
 // after every other plugin, because after hooks run in plugin order and earlier
@@ -261,11 +237,14 @@ export function auditPlugin(options: AuditPluginOptions = {}): BetterAuthPlugin 
     },
   };
 
+  const organizations = organizationAuditHooks(enabled);
+
   return {
     id: "podokit-audit",
     init: () => ({ options: { databaseHooks } }),
     hooks: {
       before: [
+        ...organizations.before,
         {
           // The endpoint consumes the link's token, so find its user first.
           matcher: (context) => context.path === "/reset-password",
@@ -283,6 +262,7 @@ export function auditPlugin(options: AuditPluginOptions = {}): BetterAuthPlugin 
         },
       ],
       after: [
+        ...organizations.after,
         {
           matcher: (context) => Boolean(context.path),
           handler: createAuthMiddleware(async (ctx) => {

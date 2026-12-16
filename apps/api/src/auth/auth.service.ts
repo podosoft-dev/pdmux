@@ -2,6 +2,7 @@ import { AppException } from "@podosoft/podokit-contracts";
 import type { AccessPolicy, ApiKeyScopeRegistry, RequestIdentity, ResolvedSessions } from "../core/services";
 import type { SettingsService } from "../settings/settings.service";
 import {
+  apiKeyAllowsOrganization,
   apiKeyForbidden,
   apiKeyInvalid,
   apiKeyRefusal,
@@ -173,6 +174,17 @@ export class AuthService {
     return session;
   }
 
+  /**
+   * A session whose request may act in an organization. An API key made in one
+   * works only there, and is refused for any other, or for null. Whether the
+   * user is a member, and with which role, is still for the caller to check.
+   */
+  async requireOrganization(request: Request, organizationId: string | null): Promise<AuthSession> {
+    const session = await this.requireSession(request);
+    if (!apiKeyAllowsOrganization(session.apiKey, organizationId)) throw apiKeyForbidden("organization");
+    return session;
+  }
+
   /** The personal API key the request authenticated with, or null. */
   async apiKey(request: Request): Promise<ApiKeyIdentity | null> {
     return (await this.session(request))?.apiKey ?? null;
@@ -217,8 +229,15 @@ export class AuthService {
   }
 }
 
-/** Answers identity questions for other modules from the one session lookup memoized per request. */
-export function createRequestIdentity(auth: AuthService): RequestIdentity {
+/** Whether a user is currently a member of an organization. */
+export type OrganizationMembershipCheck = (userId: string, organizationId: string) => Promise<boolean>;
+
+/**
+ * Answers identity questions for other modules from the one session lookup
+ * memoized per request. A session's active organization counts only while the
+ * user is still a member, whatever the session row says.
+ */
+export function createRequestIdentity(auth: AuthService, isMember: OrganizationMembershipCheck): RequestIdentity {
   return {
     userId: async (request) => (await auth.session(request))?.user.id,
     // An API key below the admin tier never counts as an administrator.
@@ -234,7 +253,9 @@ export function createRequestIdentity(auth: AuthService): RequestIdentity {
     },
     activeOrganizationId: async (request) => {
       const session = await auth.session(request);
-      return session ? activeOrganizationOf(session) : undefined;
+      const organizationId = session ? activeOrganizationOf(session) : undefined;
+      if (!session || organizationId === undefined) return undefined;
+      return (await isMember(session.user.id, organizationId)) ? organizationId : undefined;
     },
   };
 }

@@ -21,7 +21,7 @@ type Auth = Pick<AuthService, "requireSession" | "requireInteractiveSession">;
 
 // Callers describe themselves with test headers: x-test-user names the user,
 // x-test-role their role, x-test-org the session's active organization, and
-// x-test-api-key marks a request authenticated by an API key.
+// x-test-api-key marks a request authenticated by an API key of that organization.
 const auth: Auth = {
   requireSession: async (request) => sessionOf(request),
   requireInteractiveSession: async (request) => {
@@ -38,6 +38,9 @@ function sessionOf(request: Request): AuthSession {
   return {
     user: { id: user, role: request.headers.get("x-test-role") ?? "user" },
     session: { id: `session-${user}`, activeOrganizationId: request.headers.get("x-test-org") },
+    ...(request.headers.has("x-test-api-key")
+      ? { apiKey: { keyId: "key", name: null, userId: user, tier: "read", scopes: [], organizationId: request.headers.get("x-test-org") } }
+      : {}),
   };
 }
 
@@ -154,6 +157,18 @@ describe("personal API key routes", () => {
     const { send, keys } = start();
     expect((await send("POST", "/account/api-keys", user, { name: "personal", tier: "read" })).status).toBe(201);
     expect(keys.created[0]?.metadata).toEqual({ organizationId: null });
+  });
+
+  test("a key made in an organization lists only the keys of that organization", async () => {
+    const { send } = start();
+    for (const [name, headers] of [["one", { "x-test-org": "org-1" }], ["two", { "x-test-org": "org-2" }], ["none", {}]] as const) {
+      expect((await send("POST", "/account/api-keys", { ...user, ...headers }, { name, tier: "read" })).status).toBe(201);
+    }
+    const names = async (headers: Record<string, string>): Promise<unknown[]> =>
+      ((await (await send("GET", "/account/api-keys", { ...user, ...headers })).json()) as Array<{ name: string }>).map(({ name }) => name).sort();
+    expect(await names({ "x-test-api-key": "1", "x-test-org": "org-1" })).toEqual(["one"]);
+    expect(await names({ "x-test-api-key": "1" })).toEqual(["none", "one", "two"]);
+    expect(await names({ "x-test-org": "org-1" })).toEqual(["none", "one", "two"]);
   });
 
   test("a key cannot create or revoke a key", async () => {

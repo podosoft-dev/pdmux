@@ -9,8 +9,10 @@ actor / action / target model. Every entry flows through one pipeline
 Nothing is recorded automatically except the built-in **auth/admin actions**
 (login, user create/update/delete, ban, role change, session revoke, ...),
 which the Better Auth plugin in `audit-hook.ts` maps to semantic action codes like
-`user.create` and `auth.login`. Everything else is **opt-in** — you decide what
-matters.
+`user.create` and `auth.login`, and **organization and team changes**, which
+`organization-audit.ts` records as `organization.*` and `team.*` with the
+organization and team in `metadata`. Everything else is **opt-in** — you decide
+what matters.
 
 The plugin records an action only when the request succeeded, so a wrong
 password or a forbidden admin call leaves no entry. The exception is a new

@@ -1,4 +1,7 @@
 {
+  "apiKeys": {
+    "anyOrganization": "없음 (내 호스트)"
+  },
   "auth": {
     "otherMethods": "또는"
   },

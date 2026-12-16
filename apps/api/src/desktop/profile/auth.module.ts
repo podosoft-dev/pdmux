@@ -23,7 +23,8 @@ export const authModule: PodokitModule = {
     services.register(SETTINGS, settings);
     services.register(AUTH, auth, () => auth.close());
     services.onStart(primeAuth);
-    services.override(REQUEST_IDENTITY, createRequestIdentity(auth));
+    // The desktop build has no organization plugin, so nobody is a member of one.
+    services.override(REQUEST_IDENTITY, createRequestIdentity(auth, async () => false));
     policy.register("*", "/api/auth/*", "public");
     policy.register("GET", "/account/capabilities", "public");
     services.resolve(REQUEST_GUARDS).register(({ request }) => requireDesktopSession(auth, policy, request));

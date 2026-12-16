@@ -8,12 +8,16 @@
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import LogOutIcon from "@lucide/svelte/icons/log-out";
   import UserIcon from "@lucide/svelte/icons/user";
+  import UsersIcon from "@lucide/svelte/icons/users";
+  import type { Capabilities } from "@podosoft/podokit-api-client";
+  import { page } from "$app/state";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
   import type { SessionUser } from "../../app.d.ts";
 
   let { user }: { user: SessionUser } = $props();
   const i18n = getI18n();
+  const teams = $derived((page.data.capabilities as Capabilities | undefined)?.teams ?? false);
   // Outside a Sidebar.Provider, such as in an application's own shell, the
   // sidebar menu parts have no state to read, so the same identity block and
   // actions come from the shell-independent AccountMenu instead.
@@ -43,6 +47,9 @@
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end" side="top" class="w-56">
           <DropdownMenu.Item onSelect={() => goto("/account")}><PopupIcon icon={UserIcon} /> {i18n.t.nav.account}</DropdownMenu.Item>
+          {#if teams}
+            <DropdownMenu.Item onSelect={() => goto("/teams")}><PopupIcon icon={UsersIcon} /> {i18n.t.nav.teams}</DropdownMenu.Item>
+          {/if}
           <DropdownMenu.Separator />
           <DropdownMenu.Item onSelect={signOut}><PopupIcon icon={LogOutIcon} /> {i18n.t.nav.signOut}</DropdownMenu.Item>
         </DropdownMenu.Content>

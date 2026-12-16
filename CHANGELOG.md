@@ -15,6 +15,15 @@
   while held. The two scroll buttons and the Backspace key are gone from the row (dragging a finger
   on the terminal scrolls as before), and pressing a key no longer opens the phone's keyboard when
   it was closed.
+- PodoKit 1.15.0: only an owner, admin or manager of an organization can add a person to it. When
+  a person is removed from an organization or leaves it, or the organization is deleted, every one
+  of their logins leaves it at once and shows their own hosts.
+  The audit log records changes to organizations, invitations, members and teams. The API keys table
+  has an Organization column; a key made outside an organization works on your own hosts only, and
+  the table says so. After accepting an invitation a person who is not an administrator is taken to
+  a page they can open. `/teams` exists while the Teams setting is on. **Upgrading:** one migration
+  keeps a single row for a person listed twice in an organization (the highest role), and another
+  clears the open organization of a login whose person is not a member of it.
 - PodoKit 1.13.2: several writes into a new local storage folder at once no longer fail, and Better
   Auth moves to 1.7.30 (web, desktop and the Electron plugin together).
 - The session check counts the run's own commits (`own`) from the reflog of its own worktree only,
@@ -46,8 +55,8 @@
 - A long name no longer runs under the arrow of a select. The host and repository selects of the git
   panel, and every other select that shows a name someone typed (hosts, repositories, connections,
   VM providers, workflow steps and sessions), end the name in an ellipsis, carry the whole name as a
-  tooltip and show it in full, wrapped, in the open list. The selects of three shared screens follow
-  with PodoKit: a notification rule's target, a team's new member and the filters above a table. The git panel's
+  tooltip and show it in full, wrapped, in the open list. The selects of two shared screens follow
+  with PodoKit: a notification rule's target and the filters above a table. The git panel's
   host select also takes a share of the room the header has left, up to 10rem.
 - The file preview, in the files panel and in the viewer a terminal link opens, has a "Copy all"
   button beside the download button. It copies the whole file as its text, without line numbers and

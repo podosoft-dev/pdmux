@@ -8,6 +8,7 @@ describe("search indexing", () => {
   it("keeps PodoKit's private paths out of search results", () => {
     expect(shouldPreventSearchIndexing("/admin/users")).toBe(true);
     expect(shouldPreventSearchIndexing("/account")).toBe(true);
+    expect(shouldPreventSearchIndexing("/teams/team-1")).toBe(true);
     expect(shouldPreventSearchIndexing("/api/site/settings")).toBe(true);
   });
 

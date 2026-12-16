@@ -159,7 +159,18 @@ test("organization teams: create, rename, add and remove a member, delete", { ta
     await expect(page.getByText("Member added").first()).toBeVisible();
     const memberRow = dialog.getByRole("row", { name: new RegExp(USER.email.replace(/[.+]/g, "\\$&")) });
     await expect(memberRow).toBeVisible();
-    await memberRow.getByRole("button", { name: "Remove" }).click();
+
+    // An organization manager chooses the team's managers here too.
+    const actions = memberRow.getByRole("button", { name: /^Actions for / });
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Make team manager" }).click();
+    await expect(memberRow).toContainText("Team manager");
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Dismiss as team manager" }).click();
+    await expect(memberRow).not.toContainText("Team manager");
+
+    await actions.click();
+    await page.getByRole("menuitem", { name: "Remove" }).click();
     await expect(page.getByText("Member removed").first()).toBeVisible();
     await expect(dialog.getByText("No members in this team.")).toBeVisible();
 

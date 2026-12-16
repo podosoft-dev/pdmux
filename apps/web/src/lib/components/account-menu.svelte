@@ -10,6 +10,8 @@
   import LayoutDashboardIcon from "@lucide/svelte/icons/layout-dashboard";
   import LogOutIcon from "@lucide/svelte/icons/log-out";
   import UserIcon from "@lucide/svelte/icons/user";
+  import UsersIcon from "@lucide/svelte/icons/users";
+  import type { Capabilities } from "@podosoft/podokit-api-client";
   import ChevronsUpDownIcon from "@lucide/svelte/icons/chevrons-up-down";
   import { api } from "#lib/api.js";
   import { getI18n } from "#lib/i18n/index.js";
@@ -37,6 +39,21 @@
   const i18n = getI18n();
   const loginHref = $derived(withAuthRedirect("/login", currentPath(page.url)));
 
+  // A protected layout already loaded the capabilities. Elsewhere, such as on the
+  // public landing page, opening the menu asks for them once.
+  const known = $derived(page.data.capabilities as Capabilities | undefined);
+  let asked = $state<Capabilities>();
+  const teams = $derived((known ?? asked)?.teams ?? false);
+
+  async function onOpenChange(open: boolean): Promise<void> {
+    if (!open || known || asked) return;
+    try {
+      asked = await api.get<Capabilities>("/account/capabilities");
+    } catch {
+      // The menu then leaves the entry out; the next time it opens it asks again.
+    }
+  }
+
   async function signOut(): Promise<void> {
     const returnTo = currentPath(page.url);
     await api.auth.signOut();
@@ -45,7 +62,7 @@
 </script>
 
 {#if user}
-  <DropdownMenu.Root>
+  <DropdownMenu.Root {onOpenChange}>
     <DropdownMenu.Trigger
       data-testid="account-menu"
       class={cn(
@@ -73,6 +90,9 @@
       </DropdownMenu.Label>
       <DropdownMenu.Separator />
       <DropdownMenu.Item onSelect={() => goto("/account")}><PopupIcon icon={UserIcon} /> {i18n.t.nav.account}</DropdownMenu.Item>
+      {#if teams}
+        <DropdownMenu.Item onSelect={() => goto("/teams")}><PopupIcon icon={UsersIcon} /> {i18n.t.nav.teams}</DropdownMenu.Item>
+      {/if}
       {#if user.role === "admin"}
         <DropdownMenu.Item onSelect={() => goto("/admin")}><PopupIcon icon={LayoutDashboardIcon} /> {i18n.t.common.appName}</DropdownMenu.Item>
       {/if}

@@ -6,6 +6,7 @@ import type { SettingsService } from "../settings/settings.service";
 import {
   AuthService,
   createRequestIdentity,
+  type OrganizationMembershipCheck,
   rolesOf,
   type ApiKeyResolver,
   type AuthSession,
@@ -23,8 +24,8 @@ function session(
   return { user: { id: "user-1", ...overrides }, session: sessionFields };
 }
 
-function identityFor(resolver: SessionResolver): RequestIdentity {
-  return createRequestIdentity(new AuthService(settings(false), new AccessPolicy(), { resolveSession: resolver }));
+function identityFor(resolver: SessionResolver, isMember: OrganizationMembershipCheck = async () => true): RequestIdentity {
+  return createRequestIdentity(new AuthService(settings(false), new AccessPolicy(), { resolveSession: resolver }), isMember);
 }
 
 describe("AuthService", () => {
@@ -158,6 +159,16 @@ describe("createRequestIdentity", () => {
     expect(await missing.activeOrganizationId(request())).toBeUndefined();
   });
 
+  test("ignores an active organization the user is no longer a member of", async () => {
+    const isMember = mock(async (_userId: string, organizationId: string) => organizationId === "org-2");
+    const left = identityFor(async () => session({}, { activeOrganizationId: "org-1" }), isMember);
+    expect(await left.activeOrganizationId(request())).toBeUndefined();
+    expect(isMember).toHaveBeenCalledWith("user-1", "org-1");
+
+    const member = identityFor(async () => session({}, { activeOrganizationId: "org-2" }), isMember);
+    expect(await member.activeOrganizationId(request())).toBe("org-2");
+  });
+
   test("resolves the session once per request across all questions", async () => {
     const resolver = mock(async (_headers: Headers): Promise<AuthSession | null> =>
       session({ role: "admin" }, { activeOrganizationId: "org-1" }));
@@ -240,11 +251,23 @@ describe("AuthService with a personal API key", () => {
     }
   });
 
+  test("requireOrganization keeps a key in the organization it was made in", async () => {
+    const refused = { code: "API_KEY_FORBIDDEN", statusCode: 403, details: { reason: "organization" } };
+    const bound = withKey(valid({ organizationId: "org-1" })).service;
+    await expect(bound.requireOrganization(keyRequest(), "org-1")).resolves.toMatchObject({ user: { id: "user-1" } });
+    await expect(bound.requireOrganization(keyRequest(), "org-2")).rejects.toMatchObject(refused);
+    await expect(bound.requireOrganization(keyRequest(), null)).rejects.toMatchObject(refused);
+    const unbound = withKey(valid({ organizationId: null })).service;
+    await expect(unbound.requireOrganization(keyRequest(), "org-2")).resolves.toBeDefined();
+    await expect(withKey({ ok: false, status: 401 }).service.requireOrganization(keyRequest(), "org-1"))
+      .rejects.toMatchObject({ code: "API_KEY_INVALID" });
+  });
+
   test("requireAdmin refuses a write key even for an administrator", async () => {
     const { service } = withKey(valid({ tier: "write" }, { role: "admin" }));
     await expect(service.requireAdmin(keyRequest()))
       .rejects.toMatchObject({ code: "API_KEY_FORBIDDEN", statusCode: 403, details: { reason: "admin-tier" } });
-    const identity = createRequestIdentity(service);
+    const identity = createRequestIdentity(service, async () => true);
     expect(await identity.isAdmin(keyRequest())).toBe(false);
     expect(await identity.roles(keyRequest())).toEqual([]);
   });
@@ -252,11 +275,11 @@ describe("AuthService with a personal API key", () => {
   test("an admin key works only while its user is an administrator", async () => {
     const admin = withKey(valid({ tier: "admin" }, { role: "admin" }));
     await expect(admin.service.requireAdmin(keyRequest())).resolves.toMatchObject({ apiKey: { tier: "admin" } });
-    expect(await createRequestIdentity(admin.service).isAdmin(keyRequest())).toBe(true);
+    expect(await createRequestIdentity(admin.service, async () => true).isAdmin(keyRequest())).toBe(true);
 
     const demoted = withKey(valid({ tier: "admin" }, { role: "user" }));
     await expect(demoted.service.requireAdmin(keyRequest())).rejects.toMatchObject({ code: "ADMIN_REQUIRED", statusCode: 403 });
-    expect(await createRequestIdentity(demoted.service).isAdmin(keyRequest())).toBe(false);
+    expect(await createRequestIdentity(demoted.service, async () => true).isAdmin(keyRequest())).toBe(false);
   });
 
   test("a key never passes requireInteractiveSession; a signed-in person does", async () => {

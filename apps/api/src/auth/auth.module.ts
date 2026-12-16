@@ -1,6 +1,6 @@
 import type { Capabilities } from "@podosoft/podokit-contracts";
 import { Elysia, t } from "elysia";
-import { EVENTS } from "@podosoft/podokit-runtime";
+import { AUDIT_RECORDER, EVENTS } from "@podosoft/podokit-runtime";
 import {
   ACCESS_POLICY,
   API_KEY_SCOPES,
@@ -30,7 +30,17 @@ import { apiKeyRoutes } from "./api-keys";
 import { configureAuthQueryDatabase } from "./db";
 import { configEvents, publishConfigChanged } from "./config-events";
 import { setMailConfigStore } from "../mail/mailer";
-import { assertTeamsEnabled, listTeamMembersFor } from "./org-teams";
+import { membershipAudit } from "./membership-audit";
+import {
+  addMemberOnce,
+  assertOrganizationsEnabled,
+  authorizeMemberAddition,
+  readMemberNames,
+  readOrganizationRoles,
+} from "./org-members";
+import { createMemberships, MEMBERSHIPS, membershipChanges } from "./memberships";
+import { assertTeamsEnabled, betterAuthTeamStore, TeamService } from "./org-teams";
+import { teamRoutes } from "./team-routes";
 import { LOCALE_MAX_LENGTH, normalizeUserLocale, userLocale } from "./account-locale";
 
 export const AUTH = Symbol("auth") as ServiceKey<AuthService>;
@@ -71,6 +81,7 @@ const accountPlugin: AppPlugin = ({ services }) => {
   const settings = services.resolve(SETTINGS);
   const authConfig = services.resolve(AUTH_CONFIG);
   const database = services.resolve(DATABASE);
+  const audit = membershipAudit(() => services.tryResolve(AUDIT_RECORDER));
 
   return new Elysia({ name: "podokit.auth" })
     .use(authHandlerRoutes(authRuntime.handler))
@@ -78,6 +89,16 @@ const accountPlugin: AppPlugin = ({ services }) => {
       auth: authService,
       enabled: async () => (await settings.flags()).apiKey,
       scopes: services.resolve(API_KEY_SCOPES),
+    }))
+    .use(teamRoutes({
+      auth: authService,
+      assertEnabled: async () => assertTeamsEnabled(await settings.flags()),
+      teams: new TeamService({
+        sql: database.sql,
+        store: () => betterAuthTeamStore(getAuth()),
+        changed: membershipChanges.publish,
+      }),
+      audit,
     }))
     .get("/account/me", async ({ request }) => {
       const session = await authService.requireSession(request);
@@ -166,14 +187,25 @@ const accountPlugin: AppPlugin = ({ services }) => {
       detail: { tags: ["account"], summary: "Update authentication configuration" },
     })
     .post("/account/org-member", async ({ request, body, set }) => {
-      await authService.requireSession(request);
+      assertOrganizationsEnabled(await settings.flags());
+      const session = await authService.requireOrganization(request, body.organizationId);
+      const role = await authorizeMemberAddition(database.sql, session.user.id, body.organizationId, body.role);
       const api = getAuth().api as unknown as {
         addMember: (options: {
           body: { organizationId: string; userId: string; role: string };
           headers: Headers;
         }) => Promise<unknown>;
       };
-      const result = await api.addMember({ body, headers: request.headers });
+      const { organizationId, userId } = body;
+      const result = await addMemberOnce(database.sql, userId, organizationId, () =>
+        api.addMember({ body: { ...body, role }, headers: request.headers }));
+      const { email, organization } = await readMemberNames(database.sql, userId, organizationId);
+      await audit(request, session, {
+        action: "organization.member_add",
+        userId,
+        email,
+        details: { organizationId, organization, role },
+      });
       set.status = 201;
       return result;
     }, {
@@ -182,18 +214,12 @@ const accountPlugin: AppPlugin = ({ services }) => {
         userId: t.String({ minLength: 1 }),
         role: t.String({ minLength: 1 }),
       }),
-      detail: { tags: ["account"], summary: "Add an organization member" },
-    })
-    .get("/account/team-members", async ({ request, query }) => {
-      assertTeamsEnabled(await settings.flags());
-      const session = await authService.requireSession(request);
-      return listTeamMembersFor(database.sql, session.user.id, query.organizationId, query.teamId);
-    }, {
-      query: t.Object({
-        organizationId: t.String({ minLength: 1 }),
-        teamId: t.String({ minLength: 1 }),
-      }),
-      detail: { tags: ["account"], summary: "List the members of an organization team" },
+      detail: {
+        tags: ["account"],
+        summary: "Add an organization member",
+        description: "Needs a role in the organization that may add members (owner, admin, or manager). " +
+          "Only an owner can add another owner.",
+      },
     });
 };
 
@@ -212,22 +238,29 @@ export const authModule: PodokitModule = {
     services.register(SETTINGS, settings);
     services.register(AUTH_CONFIG, new AuthConfigService(database.sql, database.provider));
     services.register(AUTH, authService, () => authService.close());
+    services.register(MEMBERSHIPS, createMemberships(database.sql, membershipChanges));
     services.onStart(async () => {
       await primeAuth();
       // Optional: with an events provider, other replicas' settings writes apply
-      // at once instead of at the next version probe.
+      // at once instead of at the next version probe, and MEMBERSHIPS listeners
+      // hear about changes made on other replicas.
       const events = services.tryResolve(EVENTS);
       if (!events) return;
-      try {
-        await configEvents.listen(events, () => authConfigStore.invalidate());
-      } catch (error) {
-        services.resolve(LOGGER).warn(
-          { reason: error instanceof Error ? error.message : String(error) },
-          "Settings change events are unavailable; replicas converge on the settings TTL",
-        );
-      }
+      const unavailable = (message: string) => (error: unknown): void => services.resolve(LOGGER).warn(
+        { reason: error instanceof Error ? error.message : String(error) },
+        message,
+      );
+      await Promise.all([
+        configEvents.listen(events, () => authConfigStore.invalidate())
+          .catch(unavailable("Settings change events are unavailable; replicas converge on the settings TTL")),
+        membershipChanges.listen(events)
+          .catch(unavailable("Membership change events are unavailable; listeners hear only this replica's changes")),
+      ]);
     });
-    services.override(REQUEST_IDENTITY, createRequestIdentity(authService));
+    services.override(REQUEST_IDENTITY, createRequestIdentity(
+      authService,
+      async (userId, organizationId) => (await readOrganizationRoles(database.sql, userId, organizationId)) !== null,
+    ));
     accessPolicy.register("*", "/api/auth", "public");
     accessPolicy.register("*", "/api/auth/*", "public");
     accessPolicy.register("GET", "/account/capabilities", "public");

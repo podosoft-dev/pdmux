@@ -126,6 +126,20 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
         VALUES ('podokit', 'podokit', 'podokit@example.com', true, now(), now())`);
       await source.query(`INSERT INTO account (id, "userId", "accountId", "providerId", issuer, password, "createdAt", "updatedAt")
         VALUES ('podokit', 'podokit', 'podokit', 'credential', 'local:credential', 'preserved-fixture-hash', now(), now())`);
+      // One person twice in an organization, and a login that still has an organization open
+      // its person is not in. A member's own login, and one in another organization, stay as they are.
+      await source.query(`INSERT INTO "user" (id, name, email, "emailVerified", "createdAt", "updatedAt")
+        VALUES ('podokit-left', 'podokit', 'left@example.com', true, now(), now())`);
+      await source.query(`INSERT INTO organization (id, name, slug, "createdAt")
+        VALUES ('podokit-org', 'podokit', 'podokit-org', now()), ('podokit-other', 'podokit', 'podokit-other', now())`);
+      await source.query(`INSERT INTO member (id, "organizationId", "userId", role, "createdAt") VALUES
+        ('podokit-first', 'podokit-org', 'podokit', 'member', now() - interval '2 days'),
+        ('podokit-owner', 'podokit-org', 'podokit', 'owner', now() - interval '1 day'),
+        ('podokit-elsewhere', 'podokit-other', 'podokit-left', 'member', now())`);
+      await source.query(`INSERT INTO session (id, token, "userId", "expiresAt", "createdAt", "updatedAt", "activeOrganizationId") VALUES
+        ('podokit-in', 'podokit-in', 'podokit', now() + interval '1 day', now(), now(), 'podokit-org'),
+        ('podokit-out', 'podokit-out', 'podokit-left', now() + interval '1 day', now(), now(), 'podokit-org'),
+        ('podokit-moved', 'podokit-moved', 'podokit-left', now() + interval '1 day', now(), now(), 'podokit-other')`);
 
       // Two accounts with one (providerId, accountId) cannot both keep their identity
       // once the issuer is gone, so the migration must stop before changing anything.
@@ -155,6 +169,13 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
       expect(await source.query(`SELECT value FROM app_setting WHERE key = 'teams'`)).toEqual([{ value: "false" }]);
       expect(await accountIdentity()).toEqual(relaxedIdentity);
       expect(await count("SELECT count(*) FROM migrations")).toBe(built);
+      expect(await source.query(`SELECT id, role FROM member ORDER BY id`))
+        .toEqual([{ id: "podokit-elsewhere", role: "member" }, { id: "podokit-owner", role: "owner" }]);
+      expect(await source.query(`SELECT id, "activeOrganizationId" AS open FROM session ORDER BY id`)).toEqual([
+        { id: "podokit-in", open: "podokit-org" }, { id: "podokit-moved", open: "podokit-other" }, { id: "podokit-out", open: null },
+      ]);
+      await expect(source.query(`INSERT INTO member (id, "organizationId", "userId", role, "createdAt")
+        VALUES ('podokit-again', 'podokit-org', 'podokit', 'member', now())`)).rejects.toThrow("UQ_member_organization_user");
       await initializeApplicationDataSource(runtime);
       await assertMigrationsApplied(runtime);
       const host = await runtime.getRepository(Host).findOneByOrFail({ id: "00000000-0000-4000-8000-000000000001" });

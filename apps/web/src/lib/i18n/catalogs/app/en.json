@@ -1,4 +1,7 @@
 {
+  "apiKeys": {
+    "anyOrganization": "None (your own hosts)"
+  },
   "auth": {
     "otherMethods": "or"
   },

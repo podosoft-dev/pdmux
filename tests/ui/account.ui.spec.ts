@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "../helpers/disposable-users";
 import { ready } from "../helpers/hydration";
 import { objectStorageProblem } from "../helpers/object-storage";
 import { ADMIN, userState } from "../helpers/accounts";
@@ -155,6 +155,48 @@ test("account can create and revoke an API key when enabled", async ({ page }) =
   await expect(row.getByText("Read and write")).toBeVisible();
   await row.getByRole("button", { name: "Revoke" }).click();
   await expect(page.getByText("Key revoked")).toBeVisible();
+});
+
+test("account shows which organization an API key is limited to", async ({ browser, baseURL, disposableUsers }) => {
+  const email = `key-ui-${Date.now()}@example.com`;
+  const password = "Podokit3e-Str0ng!pw";
+  await disposableUsers.create({ email, password });
+  const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const headers = { origin: baseURL ?? "" };
+  const signedIn = await context.request.post("/api/auth/sign-in/email", { data: { email, password }, headers });
+  expect(signedIn.ok(), await signedIn.text()).toBeTruthy();
+  const page = await context.newPage();
+  const caps = await (await context.request.get("/api/account/capabilities")).json();
+  test.skip(!caps?.apiKey || !caps?.organization, "api keys or organizations not enabled");
+  const createKey = async (name: string): Promise<void> => {
+    await page.getByLabel("Name", { exact: true }).fill(name);
+    await page.getByRole("button", { name: "Create key" }).click();
+    await page.getByRole("button", { name: "Done" }).click();
+  };
+  const openKeys = async (): Promise<void> => {
+    await ready(page, "/account");
+    await page.getByRole("button", { name: "API keys" }).click();
+  };
+
+  // No active organization: no limit, and nothing is said about one.
+  await openKeys();
+  await createKey("anywhere");
+  await expect(page.getByRole("row", { name: /anywhere/ }).getByRole("cell", { name: "Any", exact: true })).toBeVisible();
+  await expect(page.getByTestId("api-key-organization")).toHaveCount(0);
+
+  const name = `Keys ${Date.now()}`;
+  const created = await context.request.post("/api/auth/organization/create", { data: { name, slug: `keys-ui-${Date.now()}` }, headers });
+  expect(created.ok(), await created.text()).toBeTruthy();
+  const organizationId = (await created.json()).id as string;
+  try {
+    await openKeys();
+    await expect(page.getByTestId("api-key-organization")).toHaveText(`This key will work only in ${name}.`);
+    await createKey("confined");
+    await expect(page.getByRole("row", { name: /confined/ }).getByRole("cell", { name, exact: true })).toBeVisible();
+  } finally {
+    await context.request.post("/api/auth/organization/delete", { data: { organizationId }, headers });
+    await context.close();
+  }
 });
 
 test("account can register and remove a passkey when enabled", async ({ page }) => {

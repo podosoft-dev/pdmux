@@ -149,7 +149,7 @@
     "AGENTS.md": {
       "tier": "owned",
       "outHash": "sha256:34cadcb533dd0e0b2e9c9c0509c2504b574b077b5104313e7f6c78e9232973ec",
-      "templateHash": "sha256:0e8b6ee281aaeee6d5c107967e73936ce42786d61bdd41b7aa80cac484c67e78"
+      "templateHash": "sha256:42ffad9b3fa2d1a1d1a8a909cccad4f94f74920f51643c52134f5794aa85f457"
     },
     "CLAUDE.md": {
       "tier": "owned",
@@ -163,7 +163,7 @@
     },
     "README.md": {
       "tier": "owned",
-      "outHash": "sha256:c030fa96fef50f1c96a136332d099f8777d5b2082fbf98e24e879a4f027232c0",
+      "outHash": "sha256:673877416af899bea0fd0c3e39213d82b87803742cb079f353393310ce7948a6",
       "templateHash": "sha256:e2e958ab4c65b70c587e893d6e4328e888e9fa6ea585b587074dbd1ad353c128"
     },
     "apps/api/Dockerfile": {
@@ -296,7 +296,7 @@
     },
     "apps/api/src/audit/README.md": {
       "tier": "managed",
-      "outHash": "sha256:eaf8583f775a4e077aa46728d48dd0aef13b7d22801ae7fe66e99eaa6b3c3882"
+      "outHash": "sha256:da5118d8d1d6fd392a6f5a0ab73af9c5fc20d4ffdc95de66eafe69a55a74b536"
     },
     "apps/api/src/audit/audit-enabled.ts": {
       "tier": "managed",
@@ -308,11 +308,15 @@
     },
     "apps/api/src/audit/audit-hook.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:a8ba77eee3c2985b37c3bff04146c958072be210e46341ab307ae8577a3b27c6"
+      "outHash": "sha256:0793f8f6ac0ee6b7feac027b9075fd6e40acea0b437047f9fd57c027f4acd838"
     },
     "apps/api/src/audit/audit-hook.ts": {
       "tier": "managed",
-      "outHash": "sha256:ddfbfcd062ef7ae7475e55a536c0a6e20353c0dc9c115cf2ce4e6c453c20eb10"
+      "outHash": "sha256:d1fcc4f134c7386c5ff4ceb58fbde023f73fd9c536116dcca8a13aa823a959fd"
+    },
+    "apps/api/src/audit/audit-request.ts": {
+      "tier": "managed",
+      "outHash": "sha256:5083fe6111c0f9453a967cc6c7c417e3ff3b6c83dada63716d0f3450feb51cac"
     },
     "apps/api/src/audit/audit.migration.spec.ts": {
       "tier": "managed",
@@ -337,6 +341,14 @@
     "apps/api/src/audit/audit.service.ts": {
       "tier": "managed",
       "outHash": "sha256:8606d8ac3d8eb5f2143d1127459f702b1fbc33d859475bece93ed46ca4a73203"
+    },
+    "apps/api/src/audit/organization-audit.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:83a8aa0a5d4eb2593bf8ed4e0280428f66e6d573bf7e2dc5b94874b6eeaec3d2"
+    },
+    "apps/api/src/audit/organization-audit.ts": {
+      "tier": "managed",
+      "outHash": "sha256:bfa946f0a7c3a509eb26bd77888769024d6ced9cc4c537b2e7226f82b92b2baf"
     },
     "apps/api/src/auth-config/auth-config.rows.spec.ts": {
       "tier": "managed",
@@ -392,19 +404,19 @@
     },
     "apps/api/src/auth/api-key-policy.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:13fa9c231a226f7e2acb7c6107d0a35ea54c014105b3b4eed774d6f4cdf4cd2b"
+      "outHash": "sha256:46575c00655543009463e2f58bc8841e54dc715e2fa9e7e32734158e34be68d0"
     },
     "apps/api/src/auth/api-key-policy.ts": {
       "tier": "managed",
-      "outHash": "sha256:a9ddf13505ddf89de84e6e53e273555f6ecd1f74e1bd41823fff2be6b0b35ac9"
+      "outHash": "sha256:f131fe567cff06edeb13f68125e5a4af6310da5c036c036d6128df34d23bc99a"
     },
     "apps/api/src/auth/api-keys.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:befa2983d653efa955fad050ceb8fc2045487e13fc1c667497d8788589a15607"
+      "outHash": "sha256:6fe725e37be4341cfc17e7d66b2815910e01fadd4eac9050859cba309315fdd1"
     },
     "apps/api/src/auth/api-keys.ts": {
       "tier": "managed",
-      "outHash": "sha256:ca86b30ea536db0283a8867d2c54725afb837311141ac10ff29b22c3032f980b"
+      "outHash": "sha256:c68e9c80f2c7d47a0100dd3f9d0a8df5528a607142e01bb25b9b5e1bba416b83"
     },
     "apps/api/src/auth/auth-app-name.spec.ts": {
       "tier": "managed",
@@ -444,7 +456,7 @@
     },
     "apps/api/src/auth/auth.module.ts": {
       "tier": "managed",
-      "outHash": "sha256:035e954369b0b6e3e1d6d3b976a190be9fb744229188cb175fde451b9450e643"
+      "outHash": "sha256:fb3152446b353303da190c33bb97db2280e57d656ba0ff229804f9fdd016286d"
     },
     "apps/api/src/auth/auth.openapi.spec.ts": {
       "tier": "managed",
@@ -460,15 +472,15 @@
     },
     "apps/api/src/auth/auth.service.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:0d66866d2f6592a5f157a2d1aa99df5fc4960747da61f3d9a1ea73762ea54ac7"
+      "outHash": "sha256:3a72c3884100e54c99bfb83f1eaed48326750c11a13e04eecb175f49d18dc0cf"
     },
     "apps/api/src/auth/auth.service.ts": {
       "tier": "managed",
-      "outHash": "sha256:e176cd00dda3cee950ff7f6bf244204b37a4082b0e8526abd12282ea5d0ae65a"
+      "outHash": "sha256:af0be9ffe1362021f58050213c06fd69e79bd63bf434ff3998cd30e835d15aca"
     },
     "apps/api/src/auth/auth.ts": {
       "tier": "assembled",
-      "outHash": "sha256:314b25e7065a5fe53404544fd3ff2a4a3fb0a5694767ddc62d37a22ab08a6759"
+      "outHash": "sha256:c8c998225098675c11bedbf0a88371a3231e2de521d65dce25ee406c53deaa5b"
     },
     "apps/api/src/auth/config-events.spec.ts": {
       "tier": "managed",
@@ -492,7 +504,7 @@
     },
     "apps/api/src/auth/db.ts": {
       "tier": "managed",
-      "outHash": "sha256:ced40214a90860113e48a92bfba6862cd47354e17d2a7a05cd8a909a2b01406b"
+      "outHash": "sha256:1ca905d2b1366db0fa8a08ae98ec66ba62539be0637bb5859c66cc42bd83eb53"
     },
     "apps/api/src/auth/empty-lists.spec.ts": {
       "tier": "managed",
@@ -510,6 +522,10 @@
       "tier": "managed",
       "outHash": "sha256:0febe492042125c21e87ec43d74ba773cf4efbdabf9c3bac6391729dc2a4503e"
     },
+    "apps/api/src/auth/invitations.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:dc3633ad9be190cd7b25bb26383cb04b904c9010198800ad91f17380878fbb23"
+    },
     "apps/api/src/auth/maintenance-command.ts": {
       "tier": "managed",
       "outHash": "sha256:8e4a90dd33bfc7d9785203766b7d319354ce34b3054c120ffd8e7276e8390f9e"
@@ -518,17 +534,53 @@
       "tier": "managed",
       "outHash": "sha256:a7402cfcec596bd36618605e47773e0c095dc84b8ba47567a20a40320ed5b551"
     },
+    "apps/api/src/auth/membership-audit.ts": {
+      "tier": "managed",
+      "outHash": "sha256:2e7f01ba474cff86c4be05ab4e78c4dbaf10b15fabae99a450d1100c503d3831"
+    },
+    "apps/api/src/auth/membership-cleanup.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:8db8817c025f92b001ba7e82ed4c3b53a7e556fec6f4d635ef2eb2f2d81351a6"
+    },
+    "apps/api/src/auth/membership-cleanup.ts": {
+      "tier": "managed",
+      "outHash": "sha256:aca636e1f288370d395e80035b26731cdd5aa2acf9762c9047de34f9506b07fb"
+    },
+    "apps/api/src/auth/memberships.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:15b1be60a1be4ffad4d7ee891e64dad0d8a9f7f7a2d1c70808d40f3941fe6292"
+    },
+    "apps/api/src/auth/memberships.ts": {
+      "tier": "managed",
+      "outHash": "sha256:e9eeec9c48bce1127e7d0e4138fe18bb22d9fac23fc665061c1574a8bf320f67"
+    },
+    "apps/api/src/auth/org-members.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:394eaa0218b0e401a2fc628f228b40dba5893aa73b9e8e25860efabd6ecf0bdf"
+    },
+    "apps/api/src/auth/org-members.ts": {
+      "tier": "managed",
+      "outHash": "sha256:58e8716c53c559ce42cdf2ff0697b0c1ac219a5d18393b81887544aaf50d378a"
+    },
     "apps/api/src/auth/org-permissions.ts": {
       "tier": "managed",
       "outHash": "sha256:a4b9726952ab3be13a4a53836ee23f260d8526b8cc3f28327efeead7fd62c890"
     },
     "apps/api/src/auth/org-teams.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:aa9ed774cc4734b2da569383c9546da6253203f5950f85eb58135ea001df5e92"
+      "outHash": "sha256:aa2a77dfe7a81ba8b0a4509d259a60ff52e22f0c72329cab62e26fd93f8497d4"
     },
     "apps/api/src/auth/org-teams.ts": {
       "tier": "managed",
-      "outHash": "sha256:83389c193692eaeb9cf7ffa24db9688a39df283e21fafbb2720af2bd9709aa67"
+      "outHash": "sha256:d2012801bc303fd00c63bebb82daf7c96fa798e6d3e094b1857648509a4eec0e"
+    },
+    "apps/api/src/auth/organization-hooks.ts": {
+      "tier": "managed",
+      "outHash": "sha256:9d532e0fd68aead4789e808a313c9763108ab48ea667c289ecbe4740dd6cdad8"
+    },
+    "apps/api/src/auth/organization-test-auth.ts": {
+      "tier": "managed",
+      "outHash": "sha256:b0108e2370f7c3ba500eb7761d1daa7e4d801cad3d55776e32458ddf9348c520"
     },
     "apps/api/src/auth/permissions.ts": {
       "tier": "managed",
@@ -557,6 +609,10 @@
     "apps/api/src/auth/schema-recheck.ts": {
       "tier": "managed",
       "outHash": "sha256:d618e170c16a831e93754133e5ec57ab85dda926ea197958f16b2fff2cb37fd9"
+    },
+    "apps/api/src/auth/team-routes.ts": {
+      "tier": "managed",
+      "outHash": "sha256:1e399912357e386bd5b42bde8d4604fc82f3ec1e29c9d3c211d54c54290a688f"
     },
     "apps/api/src/auth/user-delete-handlers.spec.ts": {
       "tier": "managed",
@@ -638,7 +694,7 @@
     },
     "apps/api/src/core/api-contract.ts": {
       "tier": "managed",
-      "outHash": "sha256:6b1c9ca38a1112d8345d935e06d5eea6dad6a1c4b89af537e63cac12a0c0bdd1"
+      "outHash": "sha256:b780ba39ccaed9bfd3747ccc3487e37c0db2c11e956cdc80055816e8948ac1a5"
     },
     "apps/api/src/core/client-address.spec.ts": {
       "tier": "managed",
@@ -908,6 +964,18 @@
     "apps/api/src/migrations/1792400000000-NotifyActionLocales.ts": {
       "tier": "managed",
       "outHash": "sha256:503355f51c50bb9ff441129eece944389d23f00350953fa5c027280af8a41b30"
+    },
+    "apps/api/src/migrations/1797400000000-ClearStaleActiveOrganizations.ts": {
+      "tier": "managed",
+      "outHash": "sha256:b929a79c30d47f24f36cd2c07d146679a613b1ef09790ae327aefa38e0170716"
+    },
+    "apps/api/src/migrations/1797400100000-CreateTeamManager.ts": {
+      "tier": "managed",
+      "outHash": "sha256:90ca13048a2770ab46b513158c15ca7b8331e95073429141b8bb160b0b214b8f"
+    },
+    "apps/api/src/migrations/1797400200000-UniqueOrganizationMembers.ts": {
+      "tier": "managed",
+      "outHash": "sha256:03f985ff26d0a5467790fb5b149abf1d7f1fa02c33cabda946e1127dbb822abc"
     },
     "apps/api/src/notify/notifier-config.spec.ts": {
       "tier": "managed",
@@ -1252,7 +1320,7 @@
     },
     "apps/web/src/lib/admin/audit-actions.ts": {
       "tier": "managed",
-      "outHash": "sha256:a769477d6e2c76936d9eee6b40ef51ee0ce6f59bd53692c902f7b104b604eada"
+      "outHash": "sha256:c5a7d5d55ed47a2749af3e3bdb823788b91c7c96d80c6dfc2f394bc21afec464"
     },
     "apps/web/src/lib/admin/nav-titles.test.ts": {
       "tier": "managed",
@@ -1336,11 +1404,11 @@
     },
     "apps/web/src/lib/components/account-menu.svelte": {
       "tier": "managed",
-      "outHash": "sha256:1d34a3bc65784743abf86012c215c942bcc7d1bf5a46b38d901842b7b6bd3ddc"
+      "outHash": "sha256:7d26a83c99e3b0336ddb625753915959a661faeb944d562b60ce656570acae4a"
     },
     "apps/web/src/lib/components/account-page.svelte": {
       "tier": "managed",
-      "outHash": "sha256:20e7d67fe6830c44e5c7e372c1262b43f99ceca1fcf0fa8f5c8fd8bf01e04eb9"
+      "outHash": "sha256:1bce8dbe7ee312b6901410bac3c89ad0b6f55eec333a8e77fcf8c8228732c3f3"
     },
     "apps/web/src/lib/components/admin-sidebar.svelte": {
       "tier": "managed",
@@ -1372,7 +1440,7 @@
     },
     "apps/web/src/lib/components/organization-teams-dialog.svelte": {
       "tier": "managed",
-      "outHash": "sha256:da9e7fcc6f9fca9754cc10e9d9817a2875ec884203c3a9f669337cc6d18b37ef"
+      "outHash": "sha256:a89b95d1185a4ced467f19a402b78ed5ddf15cee042fb89ff904fba8f29a46c0"
     },
     "apps/web/src/lib/components/page-header.svelte": {
       "tier": "managed",
@@ -1420,7 +1488,7 @@
     },
     "apps/web/src/lib/components/sidebar-user-menu.svelte": {
       "tier": "managed",
-      "outHash": "sha256:13546c42f072f20f20ca9aa89f58412b5fa0a2b88c2075323159a73e02cfd93e"
+      "outHash": "sha256:fd76bde637b9b2b6664475f88ab71efff8b610557fdd49f3273370c804aed754"
     },
     "apps/web/src/lib/components/sidebar-user-menu.test.ts": {
       "tier": "managed",
@@ -1453,6 +1521,18 @@
     "apps/web/src/lib/components/table-toolbar.test.ts": {
       "tier": "managed",
       "outHash": "sha256:085ccd40ff4f94aff59460968b43dffbde6f02c10564c693b8989358afd15f33"
+    },
+    "apps/web/src/lib/components/team-members.svelte": {
+      "tier": "managed",
+      "outHash": "sha256:fa8b5d6ef2b4a20d4f902188950163cc2d339c9fd20c5a3e0371c348d849a636"
+    },
+    "apps/web/src/lib/components/team-page.svelte": {
+      "tier": "managed",
+      "outHash": "sha256:029de077158164d1b90eb8f7bf06a94085236f78686fe065d5c8602c3693df9b"
+    },
+    "apps/web/src/lib/components/teams-page.svelte": {
+      "tier": "managed",
+      "outHash": "sha256:6356740f17f5d435ea9bbab382b4848626a10c97116473731a257312f6c75e18"
     },
     "apps/web/src/lib/components/test-fixtures/admin-sidebar-in-provider.svelte": {
       "tier": "managed",
@@ -2371,20 +2451,20 @@
     },
     "apps/web/src/lib/i18n/catalogs/admin-dashboard/en.json": {
       "tier": "managed",
-      "outHash": "sha256:25a014b3e633a16248bffa2175b063941854fd942f8847d9caa226a53ac02e31"
+      "outHash": "sha256:e4897bcf5f5f39dc2a6118ecbcf6a56cc3d2dbd9595c43837abe1158771f2799"
     },
     "apps/web/src/lib/i18n/catalogs/admin-dashboard/ko.json": {
       "tier": "managed",
-      "outHash": "sha256:baf3344134c536bbc48dd0a5c7c311a8ef3c4206ca011b20e3526ef9c2be7fb2"
+      "outHash": "sha256:140c724a057dd707ba12fed84690b2ba0518af14f929eb2337c30574713930ca"
     },
     "apps/web/src/lib/i18n/catalogs/app/en.json": {
       "tier": "owned",
-      "outHash": "sha256:1ef579daf86760c9906a67f0eb92f4c991fa15d7349f8e4733c3638b114b14ca",
+      "outHash": "sha256:6d85916a130bf72f3c441618872d461840ea5a7ecbfc2f9b9f740e73628b992d",
       "templateHash": "sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
     },
     "apps/web/src/lib/i18n/catalogs/app/ko.json": {
       "tier": "owned",
-      "outHash": "sha256:9a5a8896bc974ecde24df74602ca8809f83f91cfe955e8f58f0f4cd15f42c7ff",
+      "outHash": "sha256:24b6397db25ff2515bcdca077046f4ef0a6eca073386595340b82d8fd1cf2705",
       "templateHash": "sha256:ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356"
     },
     "apps/web/src/lib/i18n/format-date-time.test.ts": {
@@ -2514,11 +2594,15 @@
     },
     "apps/web/src/lib/server/search-indexing.test.ts": {
       "tier": "managed",
-      "outHash": "sha256:633a6b5f52b678775b644b6598f074e61b5500b7396589a3525e0d32e2cf8dd5"
+      "outHash": "sha256:71a61f1cac1a4c61a6a7ad7a3a3b3aa549a10578ccadc5e5fd28bc4a47111063"
     },
     "apps/web/src/lib/server/search-indexing.ts": {
       "tier": "managed",
-      "outHash": "sha256:be1ca0ef0db0282720cf2a85f39a7ee71e07bbb5a338294beee4d0086bbb4382"
+      "outHash": "sha256:0619a3fdd30cd1aa5308e09b866580f1394700f1f404cab6fe67f78dd91a87cf"
+    },
+    "apps/web/src/lib/server/teams.ts": {
+      "tier": "managed",
+      "outHash": "sha256:1995dd8ce4dab55ff8a0363484bf6656bcb2cc0a1ab2f6cd421f4b7073c9b3c0"
     },
     "apps/web/src/lib/site.svelte.ts": {
       "tier": "managed",
@@ -2535,6 +2619,14 @@
     "apps/web/src/lib/site/themes.ts": {
       "tier": "managed",
       "outHash": "sha256:20806f92b4bbfaca4c8d300ad6805079d9a05d7c4524d0785c8259b3ee58b885"
+    },
+    "apps/web/src/lib/teams.test.ts": {
+      "tier": "managed",
+      "outHash": "sha256:728887ccf3ecc5436e3255e12ca8f4e009746d43830a7cced502be67c178cafb"
+    },
+    "apps/web/src/lib/teams.ts": {
+      "tier": "managed",
+      "outHash": "sha256:bd6ff61e7367e9b1deb1b45b2c88347ba244e46584bcc1cd208a1433bf7e553a"
     },
     "apps/web/src/lib/utils.ts": {
       "tier": "managed",
@@ -2628,7 +2720,7 @@
     "apps/web/src/routes/(app)/accept-invitation/[id]/+page.svelte": {
       "tier": "owned",
       "outHash": "sha256:f44316bac8badf670f778e6517495ba5dde08cb12158acc5e4b4b28e5e3b3fe6",
-      "templateHash": "sha256:f44316bac8badf670f778e6517495ba5dde08cb12158acc5e4b4b28e5e3b3fe6"
+      "templateHash": "sha256:d74b5eca45d77661c22fd574062a46d3a9143c11b7033e9da2ca4848fc8de586"
     },
     "apps/web/src/routes/(app)/notify/a/[token]/+page.svelte": {
       "tier": "owned",
@@ -2859,6 +2951,33 @@
       "outHash": "sha256:5e540d2313332e4c8d28acb880620e44e5d48849b1dab4865d02c7831c9d3e16",
       "templateHash": "sha256:c3b3258789e0d7e698634fec40ca3d7a0b960c06f0f820fe2fedae1176f5c3f0"
     },
+    "apps/web/src/routes/teams/+layout.server.ts": {
+      "tier": "managed",
+      "outHash": "sha256:3c718badc7b8231e1a57746fc1c61ed26b0d50dd210d7d378cce6335478d946b"
+    },
+    "apps/web/src/routes/teams/+layout.svelte": {
+      "tier": "owned",
+      "outHash": "sha256:4789dad2ec0216a9ba25150486c5fa28f8ef9b788f72ae72fc70fc1ebbaed2fe",
+      "templateHash": "sha256:4789dad2ec0216a9ba25150486c5fa28f8ef9b788f72ae72fc70fc1ebbaed2fe"
+    },
+    "apps/web/src/routes/teams/+page.server.ts": {
+      "tier": "managed",
+      "outHash": "sha256:e9e7fcf10cd9697fbf71fe5f3dadc13fc4d40f06bc0499ea570041cef7efa630"
+    },
+    "apps/web/src/routes/teams/+page.svelte": {
+      "tier": "owned",
+      "outHash": "sha256:3fa4f52440192b4e12d3b4d26d795e6c7d528c3452d097ac43cbb987bc8df063",
+      "templateHash": "sha256:3fa4f52440192b4e12d3b4d26d795e6c7d528c3452d097ac43cbb987bc8df063"
+    },
+    "apps/web/src/routes/teams/[id]/+page.server.ts": {
+      "tier": "managed",
+      "outHash": "sha256:51f6e077531ba4ad056f8e3ae2c90ce32b5d2e7ca1c3a1f87e4b68ddb80aeb2d"
+    },
+    "apps/web/src/routes/teams/[id]/+page.svelte": {
+      "tier": "owned",
+      "outHash": "sha256:6ba7b6f114523c60a0f37da6a98f1d9bdb59bfa592172c2488aaa54ddbf56a50",
+      "templateHash": "sha256:6ba7b6f114523c60a0f37da6a98f1d9bdb59bfa592172c2488aaa54ddbf56a50"
+    },
     "apps/web/src/routes/terminal/+page.server.ts": {
       "tier": "owned",
       "outHash": "sha256:0656b98ce64e7e71863bedcafe578bb8e1f6c78bc34c7edae8fa95529f24a0a5"
@@ -2890,7 +3009,7 @@
     },
     "apps/web/vite.extensions.ts": {
       "tier": "owned",
-      "outHash": "sha256:f71a5b524d8b9bc66f04e091007d1b66f8893cbe08e762686133c750da5fe504",
+      "outHash": "sha256:6a96a5fcad86c86d6afea2b51f817528091b57520ebde1fbfc6ab43b202e4b64",
       "templateHash": "sha256:88d912cdd83dd9090f22d7bbb1225e5e976fbd20ccba887f9ae6672bce5a82c2"
     },
     "bunfig.toml": {
@@ -2999,7 +3118,7 @@
     },
     "tests/api/api-keys.api.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:8ade0e6146cfe66bb8535bad8a26850cab898992caac6275911783a89c40be0f"
+      "outHash": "sha256:b589125c19d76b6c90d648eba1998efbdd46c38eefca55626b4d2c975dd821ba"
     },
     "tests/api/audit.api.spec.ts": {
       "tier": "managed",
@@ -3045,6 +3164,10 @@
       "tier": "managed",
       "outHash": "sha256:808608d036d3b46d57702dd0f7fb3da89e7f3dfbb63bebbaeb8a0ff9e0c73013"
     },
+    "tests/api/org-members.api.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:8d59c5f6224b31c989aa5e5461f46c5083e9089497d669fa0b2c061f59deb3db"
+    },
     "tests/api/profile-image.api.spec.ts": {
       "tier": "managed",
       "outHash": "sha256:92b7cd9c4c0e7bacd03764defdd42c1b2277aaadfae6b15ddfaadc8151ffabf5"
@@ -3068,6 +3191,10 @@
     "tests/api/storage.api.spec.ts": {
       "tier": "managed",
       "outHash": "sha256:8adab12ec051ca384e30df17707769e1bbe46d257b78589f643d08e5d9721be8"
+    },
+    "tests/api/team-managers.api.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:5cc7a5508ccf4a9470068f92ee5f4d96db0b8ffb2c291ff40bfa01d7dd0ce1fb"
     },
     "tests/api/teams.api.spec.ts": {
       "tier": "managed",
@@ -3181,7 +3308,7 @@
     },
     "tests/ui/account.ui.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:9064fb99f5f350b9b2a82aa7529662f2520cb9d6b798aba44ce118adc1583b63"
+      "outHash": "sha256:b930a7e597297fa492f3a71dc8af85fb802436ce55145e0122d49f8b26ac4ad5"
     },
     "tests/ui/admin-nav-titles.ui.spec.ts": {
       "tier": "managed",
@@ -3259,6 +3386,10 @@
       "tier": "managed",
       "outHash": "sha256:09d25543729a3c7e8dc3648c4f62475b203f74b7e6a05e1b4385056cb3e3c047"
     },
+    "tests/ui/my-teams.ui.spec.ts": {
+      "tier": "managed",
+      "outHash": "sha256:8b73cf2f8830be750ae96dc30e9b0620f0dfd3aa77f5d6680f29418d026ebe72"
+    },
     "tests/ui/notifier.ui.spec.ts": {
       "tier": "managed",
       "outHash": "sha256:8fce6a5513cedf55703485427a9d46ea84a0e7202e2fcb83c3a6ccb545e471f1"
@@ -3317,7 +3448,7 @@
     },
     "tests/ui/teams.ui.spec.ts": {
       "tier": "managed",
-      "outHash": "sha256:2ceedf7c04f32a38e80068110b76ddea3f20c1fd38c09634c6cd2572d532cda4"
+      "outHash": "sha256:a90b7ba7551e6cfa31da2a86ec508a1de31b59c01edcd16d61190b0e283705a4"
     },
     "tests/ui/theme-mode.ui.spec.ts": {
       "tier": "managed",

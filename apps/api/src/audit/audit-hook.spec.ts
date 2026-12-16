@@ -34,6 +34,7 @@ const PODOKIT_PLUGINS = new Set([
   "podokit-api-key-session",
   "passkey",
   "organization",
+  "podokit-organization-leave",
   "bearer",
   "jwt",
   "oauth-provider",

@@ -10,7 +10,9 @@ import { assertUserCreationAllowed, createFeatureGate, featureGatePlugin, readFe
 import { personalApiKeyPlugins } from "./api-key-policy";
 import { AUTH_CONFIG_DEFAULTS, featureFlags, isSignupOpen } from "./auth-config-store";
 import { orgAc, orgRoles } from "./org-permissions";
-import { authDatabase } from "./db";
+import { authDatabase, authQueryDatabase } from "./db";
+import { membershipChanges } from "./memberships";
+import { organizationMembership } from "./organization-hooks";
 import { type AuthConfig, envAuthConfig, sessionIdleOptions, SUPPORTED_PROVIDER_IDS } from "@podosoft/podokit-auth";
 import { passkey } from "@better-auth/passkey";
 import { oauthProvider } from "@better-auth/oauth-provider";
@@ -107,6 +109,7 @@ export function buildAuth(config: AuthConfig) {
   // The feature gate reads the process-wide settings snapshot, so a rebuild does
   // not start a new cache.
   const gateSettings: FeatureGateSettings = { flags: featureFlags, signupOpen: isSignupOpen };
+  const membership = organizationMembership({ database: authQueryDatabase, changed: membershipChanges.publish });
   const plugins: BetterAuthPlugin[] = [
     // First, so a disabled feature answers 404 before another plugin's onRequest
     // (such as the OIDC provider's discovery metadata) can answer.
@@ -168,6 +171,9 @@ export function buildAuth(config: AuthConfig) {
       // admin `teams` setting gates the endpoints (feature-gate.ts). Organizations
       // start without a team, and the last team can be removed.
       teams: { enabled: true, defaultTeam: { enabled: false }, allowRemovingAllTeams: true },
+      // Sessions of people who leave lose the organization or team, and MEMBERSHIPS
+      // listeners hear about every change (organization-hooks.ts).
+      organizationHooks: membership.organizationHooks,
       sendInvitationEmail: async (data: { email: string; id: string; organization: { name: string }; inviter: { user: { name: string; email: string } } }) => {
         const url = `${webOrigins[0]}/accept-invitation/${data.id}`;
         await sendMail({
@@ -183,6 +189,7 @@ export function buildAuth(config: AuthConfig) {
         });
       },
     }),
+    membership.plugin,
     // Accept the session token via `Authorization: Bearer <token>` (returned in the
     // `set-auth-token` response header on sign-in) instead of a cookie — for API and
     // mobile clients. Infrastructure plugin (always on), like jwt(); no UI toggle.
