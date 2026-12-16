@@ -31,6 +31,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
   import { toast } from "svelte-sonner";
+  import CirclePauseIcon from "@lucide/svelte/icons/circle-pause";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
@@ -81,7 +82,7 @@
   import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail } from "#lib/workflows/types.js";
   import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
-  import { pauseAtEnd } from "#lib/workflows/self-pause.js";
+  import { heldRunNote, pauseAtEnd } from "#lib/workflows/self-pause.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
   import { subjectHref } from "#lib/workflows/queue-text.js";
@@ -128,6 +129,7 @@
     return current[0]?.nodeId ?? null;
   });
   let run = $state<WorkflowRunDetail>(untrack(() => data.run));
+  const heldNote = $derived(heldRunNote(run, copy));
   $effect(() => {
     const loaded = data.run;
     untrack(() => {
@@ -502,6 +504,12 @@
       {#if run.dryRun}
         {@const pauses = pauseAtEnd(definition, run.status, copy, true)}
         {#if pauses}<p class="text-muted-foreground shrink-0 text-sm break-words" data-testid="workflow-run-dry-pauses">{pauses}</p>{/if}
+      {/if}
+      {#if heldNote}
+        <section class="bg-card flex min-w-0 shrink-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border p-3" data-testid="workflow-run-held">
+          <p class="flex min-w-0 flex-1 basis-56 items-start gap-1.5 text-sm"><CirclePauseIcon class="text-status-warning mt-0.5 size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 break-words">{heldNote.text}</span></p>
+          <Button href={heldNote.href} variant="outline" size="sm" class="pointer-coarse:h-11" data-testid="workflow-run-held-open">{copy.selfPause.openWorkflow}</Button>
+        </section>
       {/if}
       <RunGroupWait {run} {now} {busy} onStart={mayCancel ? () => change(() => workflowsApi.startNow(run.id, run.revision), copy.groupWait.started) : undefined} />
       {#if continuedFromText && run.continuedFrom}

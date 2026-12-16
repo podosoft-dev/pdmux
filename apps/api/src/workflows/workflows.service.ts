@@ -17,7 +17,7 @@ import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
 import { RunGroupViews, rowGroup, type LockGroupView, type RunGroupView } from "./run-group-views";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
-import { heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
+import { heldBack, heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
 import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
@@ -210,6 +210,8 @@ export interface RunDetail extends RunView {
    * step reported one. Steps carried over from the run this one continues are not in it: that run's own page has them.
    */
   judgeCostUsd: number | null;
+  /** True while it waits only because its workflow is switched off: it goes on when a person switches that on. */
+  held: boolean;
   /** The runs that continue this one, newest first: this run is not changed by them. */
   continuedBy: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }
@@ -751,6 +753,7 @@ export class WorkflowsService {
       definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
       changes: run.changes ?? [],
       judgeCostUsd: judgeCost(read.steps),
+      held: run.status === "queued" && (await heldBack(this.repos.runs, run.id)),
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
     };
   }
@@ -1133,6 +1136,9 @@ export class WorkflowsService {
     if (input.action === "delete") return { action: "delete", nodeId: input.nodeId };
     const raw = input.node;
     const unknown = raw ? Object.keys(raw).filter((key) => !EDIT_NODE_KEYS.has(key)) : [];
+    if (unknown.includes("group")) {
+      throw new AppException("VALIDATION_ERROR", "A step's repeat group cannot be changed by an edit: a step stays in its group, and a step put next to another joins that step's group. Leave \"group\" out", 400);
+    }
     if (!raw || typeof raw.config !== "object" || raw.config === null || Array.isArray(raw.config) || unknown.length > 0) {
       throw new AppException("VALIDATION_ERROR", `A step is { type, name, config, timeoutMs, retry, onError }: put the settings under "config" (an update replaces the step's whole config), not at the top level${unknown.length > 0 ? `; unknown: ${unknown.slice(0, 8).join(", ")}` : ""}`, 400);
     }

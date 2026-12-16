@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changing or inserting a step in a running workflow no longer fails for a step inside a repeat group. A changed step
+  stays in its group, a step put before or after a step inside a group joins that group (also before
+  the first and after the last), and a step put around the group itself stays outside. `group` in an
+  edit is refused with a sentence saying the group cannot be changed.
 - The key row under a terminal on a phone now shows what a coding CLI's questions need on its first
   page: esc, Shift+Tab, the four arrows and Enter, without turning a page or opening the phone's
   keyboard. The other two pages hold tab and the Ctrl chords, and home, end, page up and down and
@@ -40,8 +44,9 @@
   overlapped in one session could also leave it taking every later prompt of a person for pdmux's own.
 - A long name no longer runs under the arrow of a select. The host and repository selects of the git
   panel, and every other select that shows a name someone typed (hosts, repositories, connections,
-  VM providers, notification targets, workflow steps and sessions), end the name in an ellipsis,
-  carry the whole name as a tooltip and show it in full, wrapped, in the open list. The git panel's
+  VM providers, workflow steps and sessions), end the name in an ellipsis, carry the whole name as a
+  tooltip and show it in full, wrapped, in the open list. The selects of three shared screens follow
+  with PodoKit: a notification rule's target, a team's new member and the filters above a table. The git panel's
   host select also takes a share of the room the header has left, up to 10rem.
 - The file preview, in the files panel and in the viewer a terminal link opens, has a "Copy all"
   button beside the download button. It copies the whole file as its text, without line numbers and
@@ -193,6 +198,8 @@
 - Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
   the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.
+  The page of a run that waits for this says so and leads to the switch, and an open workflow page
+  shows a pause as it happens. `GET /workflows/runs/:runId` answers `held`.
 - Added: `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list`: every run that has
   not ended, and every run whose clean-up still runs, in one question, with `total`, how many there are.
 - A workflow can end the coding CLI in a session: the new step `agent.stop` types the program's own

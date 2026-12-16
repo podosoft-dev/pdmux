@@ -190,6 +190,8 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   changes: WorkflowRunChange[];
   /** What its AI decision steps reported they cost, in US dollars, every pass; null when none did, absent on an older API. */
   judgeCostUsd?: number | null;
+  /** True while it waits only because its workflow is switched off; absent on an older API. */
+  held?: boolean;
   /** The runs that continue this one, newest first. */
   continuedBy?: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }

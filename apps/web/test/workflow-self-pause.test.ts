@@ -1,8 +1,9 @@
 import type { WorkflowDefinition } from "@pdmux/core";
 import { describe, expect, it } from "vitest";
+import type { WorkflowDetail } from "../src/lib/workflows/types";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import { pauseAtEnd, pauseNote, withPauseEnd } from "../src/lib/workflows/self-pause";
+import { followSwitch, heldRunNote, pauseAtEnd, pauseNote, withPauseEnd, withSwitch } from "../src/lib/workflows/self-pause";
 
 const AT = "2026-12-16T01:02:03.000Z";
 const off = (reason: string | null, heldRuns = 0) => ({ enabled: false, paused: { at: AT, runId: "run 1", reason }, heldRuns });
@@ -18,6 +19,50 @@ describe("a workflow that paused itself", () => {
     expect(pauseNote({ enabled: false, paused: null, heldRuns: 0 }, english.workflows)).toBeNull();
     expect(pauseNote({ enabled: false }, english.workflows)).toBeNull();
     expect(pauseNote({ ...off("x", 2), enabled: true }, english.workflows)).toBeNull();
+  });
+
+  it("[TC-PDWEB-475] a run that waits because its workflow is off says so and leads to the switch, in both languages", () => {
+    const run = { status: "queued", held: true, workflowId: "flow 1" } as const;
+    expect(heldRunNote(run, english.workflows)).toEqual({ text: "This run waits because its workflow is turned off. It starts when the workflow is turned on again.", href: "/workflows/flow%201" });
+    expect(heldRunNote(run, korean.workflows)?.text).toBe(korean.workflows.selfPause.runHeld);
+    // One that waits for its turn, an older API's, and one that started say nothing of it.
+    expect(heldRunNote({ ...run, held: false }, english.workflows)).toBeNull();
+    expect(heldRunNote({ status: "queued", workflowId: "flow 1" }, english.workflows)).toBeNull();
+    expect(heldRunNote({ ...run, status: "running" }, english.workflows)).toBeNull();
+  });
+
+  it("[TC-PDWEB-438] an open page follows the switch and keeps what is being edited", async () => {
+    const detail = { id: "a", name: "Mine", currentVersion: 3, enabled: true, enabledAt: AT, paused: null, heldRuns: 0 } as unknown as WorkflowDetail;
+    const paused = { at: AT, runId: "r", reason: "x" };
+    expect(withSwitch(detail, { ...detail, name: "Theirs", currentVersion: 4, enabled: false, enabledAt: null, paused, heldRuns: 2 })).toEqual({ ...detail, enabled: false, enabledAt: null, paused, heldRuns: 2 });
+
+    const shown: string[] = [];
+    const out: Array<(value: string) => void> = [];
+    let id = "a";
+    const read = (asked: string) => new Promise<WorkflowDetail>((done) => out.push((reason) => done({ ...detail, id: asked, enabled: false, paused: { ...paused, reason } })));
+    const follow = followSwitch({ id: () => id, read, show: (now) => shown.push(`${now.id} ${now.paused?.reason}`) });
+    const answer = async (reason: string) => { out.shift()!(reason); await new Promise((next) => setTimeout(next)); };
+    // Two changes during one read are one more read after it.
+    void follow.changed(); void follow.changed(); void follow.changed();
+    expect(out).toHaveLength(1);
+    await answer("first");
+    expect(out).toHaveLength(1);
+    await answer("second");
+    expect([out.length, shown]).toEqual([0, ["a first", "a second"]]);
+    // This page's own switch is newer than a read that was out when it was pressed.
+    void follow.changed(); follow.pressed(); await answer("old");
+    // So is another workflow's page.
+    void follow.changed(); id = "b"; await answer("elsewhere");
+    expect(shown).toHaveLength(2);
+  });
+
+  it("a read that fails is followed by the next one", async () => {
+    let tries = 0;
+    const shown: boolean[] = [];
+    const follow = followSwitch({ id: () => "a", read: () => (++tries === 1 ? Promise.reject(new Error("offline")) : Promise.resolve({ id: "a", enabled: false } as WorkflowDetail)), show: (now) => shown.push(now.enabled) });
+    await follow.changed();
+    await follow.changed();
+    expect(shown).toEqual([false]);
   });
 
   it("[TC-PDFLOW-947] shows what hides or turns the text as its code, and markup as it was written", () => {

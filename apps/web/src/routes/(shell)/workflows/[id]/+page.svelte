@@ -14,7 +14,7 @@
    */
   import { beforeNavigate, goto, invalidate } from "$app/navigation";
   import { page } from "$app/state";
-  import { untrack } from "svelte";
+  import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { CLEANUP_ENTRY_TYPE, crowdedCards, HANDOFF_TYPE, SHELL_STACK_MAX_WIDTH, WORKFLOW_LAYOUT_AUTO } from "@pdmux/core";
   import { toast } from "svelte-sonner";
@@ -48,6 +48,7 @@
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import RunDialog from "#lib/workflows/components/run-dialog.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
+  import { followSwitch, withSwitch } from "#lib/workflows/self-pause.js";
   import WorkflowPaused from "#lib/workflows/components/workflow-paused.svelte";
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
@@ -58,6 +59,7 @@
   import TracePanel from "#lib/workflows/components/trace-panel.svelte";
   import { traceMarks } from "#lib/workflows/trace-view.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -270,10 +272,16 @@
     }
   }
 
+  // The page stays open while runs go on: one of them can pause the workflow, and others can switch it.
+  const shell = useShellState();
+  const switching = followSwitch({ id: () => detail.id, read: workflowsApi.get, show: (read) => (detail = withSwitch(detail, read)) });
+  onMount(() => shell.feed.onWorkflowsChanged(() => void switching.changed()));
+
   async function setEnabled(enabled: boolean): Promise<void> {
     try {
       const next = await workflowsApi.setEnabled(detail.id, enabled);
-      detail = { ...detail, enabled: next.enabled, paused: next.paused, heldRuns: next.heldRuns };
+      switching.pressed();
+      detail = withSwitch(detail, next);
       toast.success(fmt(enabled ? copy.turnedOn : copy.turnedOff, { name: detail.name }), toastPlace);
     } catch (cause) {
       toast.error(workflowError(cause, copy), toastPlace);

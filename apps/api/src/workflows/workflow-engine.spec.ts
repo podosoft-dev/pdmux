@@ -2014,6 +2014,45 @@ async function unpause(h: Harness): Promise<void> {
 
 const echo = (args: string[]): Json => ({ config: { hostId: HOST, command: "echo", args } });
 
+describe("[TC-PDAUTO-201] a run edit keeps a step in its repeat group", () => {
+  /** gate, then a group of two commands whose second asks for another pass. */
+  const grouping = (): Json =>
+    definition(
+      [
+        { id: "gate", type: "approval", config: { title: "Go?", options: [{ id: "go", label: "Go" }] } },
+        { id: "review", type: "repeat", config: { max: 2 } },
+        { id: "cmd", type: "host.exec", group: "review", config: { hostId: HOST, command: "echo", args: ["one"] } },
+        { id: "nudge", type: "host.exec", group: "review", config: { hostId: HOST, command: "echo", args: ["nudge"] } },
+      ],
+      [["start", "gate"], ["gate", "review"], ["cmd", "nudge"], ["nudge", "review"]],
+    );
+  const groupsOf = (definitionOfRun: { nodes: Array<{ id: string; group?: string }> } | null | undefined): Array<string | undefined> => (definitionOfRun?.nodes ?? []).map((node) => node.group);
+
+  it("updates and inserts next to a step in a group, and the run goes on with the changed step inside it", async () => {
+    const h = await harness();
+    const { runId } = await started(h, grouping());
+    let revision = (await h.run(runId)).revision;
+    const updated = await h.service.editRun(ORG, runId, OWNER, { revision, action: "update", nodeId: "nudge", node: { name: "Nudge", config: { hostId: HOST, command: "echo", args: ["nudged"] }, retry: { attempts: 2, delayMs: 1_000 } } });
+    revision = updated.run.revision;
+    expect(updated.run.definition?.nodes.find((node) => node.id === "nudge")).toMatchObject({ group: "review", retry: { attempts: 2, delayMs: 1_000 } });
+    const inserted = await h.service.editRun(ORG, runId, OWNER, { revision, action: "insert", nodeId: "nudge", position: "after", node: { type: "host.exec", ...echo(["after"]) } });
+    expect(inserted.run.definition?.nodes.find((node) => node.id === inserted.nodeId)?.group).toBe("review");
+    expect(groupsOf(inserted.run.definition).filter((group) => group === "review")).toHaveLength(3);
+    await decideGate(h, runId);
+    await h.answer(0, { exitCode: 0 });
+    expect(h.execs.map((exec) => exec.args)).toEqual([["one"], ["nudged"]]);
+  });
+
+  it("refuses a group in the body with a sentence that says the group cannot change", async () => {
+    const h = await harness();
+    const { runId } = await started(h, grouping());
+    const error = await errorOf(h.service.editRun(ORG, runId, OWNER, { revision: (await h.run(runId)).revision, action: "update", nodeId: "nudge", node: { config: echo(["x"]).config, group: "review" } }));
+    expect(error.code).toBe("VALIDATION_ERROR");
+    expect(error.message).toContain("cannot be changed");
+    expect(error.message).not.toContain("unknown:");
+  });
+});
+
 describe("[TC-PDFLOW-072] a run edit that puts settings at the top level is told where they go", () => {
   it("names `config` in the refusal for a flat body and for a missing config", async () => {
     const h = await harness();

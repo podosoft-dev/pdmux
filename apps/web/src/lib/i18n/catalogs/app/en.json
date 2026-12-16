@@ -2911,6 +2911,8 @@
       "noReason": "The run that paused it left no message.",
       "openRun": "Open the run that paused it",
       "held": "{count} runs are waiting. They go on when the workflow is turned on.",
+      "runHeld": "This run waits because its workflow is turned off. It starts when the workflow is turned on again.",
+      "openWorkflow": "Open the workflow",
       "enable": "Turn on again",
       "atEnd": "A run that ends this way pauses the workflow.",
       "dryEnd": "A real run that ends this way pauses the workflow. A dry run does not."

@@ -1065,3 +1065,26 @@ describe("[TC-PDMCP-172] MCP and the REST API ask one rule for a key's approval 
     }
   });
 });
+
+describe("[TC-PDAUTO-206] a run edit over REST cannot name a repeat group", () => {
+  it("answers 400 VALIDATION_ERROR for a group in the body", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, { id: "owner", name: "Owner", canManage: true }, {
+      schema: WORKFLOW_SCHEMA,
+      name: "Grouped",
+      inputs: [],
+      nodes: [
+        { id: "start", type: "trigger.manual", config: {}, position: at },
+        { id: "loop", type: "repeat", config: { max: 2 }, position: at },
+        { id: "nudge", type: "delay", group: "loop", config: { ms: 1_000 }, position: at },
+      ],
+      edges: [{ id: "e1", from: "start", to: "loop", when: "success" }, { id: "e2", from: "nudge", to: "loop", when: "success" }],
+    });
+    expect((await f.handle(`/workflows/${workflow.id}/runs`, "{}")).status).toBe(202);
+    const [run] = await f.db.getRepository(WorkflowRun).find();
+    const response = await f.handle(`/workflows/runs/${run?.id}/edits`, JSON.stringify({ revision: 0, action: "update", nodeId: "nudge", node: { config: { ms: 2_000 }, group: "loop" } }));
+    expect(response.status).toBe(400);
+    // The fixture's error envelope carries the code only; the sentence is read in the engine spec.
+    expect(((await response.json()) as { error: { code: string } }).error.code).toBe("VALIDATION_ERROR");
+  });
+});

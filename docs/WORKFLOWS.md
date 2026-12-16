@@ -2935,7 +2935,9 @@ This deployment runs alone (§5.8), and anything but a success stops the next on
 - **Runs that were waiting do not start.** This holds for every workflow that is turned off, by a
   person too: a run that was `queued` then stays `queued`, leaves its lock group's line (§5.8) so that
   it holds nobody up and does not run out of time, and goes on when the workflow is turned on. It can
-  be cancelled meanwhile. Runs that had started go on as before.
+  be cancelled meanwhile. Runs that had started go on as before. The run's own page says that it waits
+  for this and leads to the workflow's page, where the switch is; `GET /workflows/runs/:runId` answers
+  `held: true`. An open workflow page follows the switch, whoever or whatever turned it.
 - **A run started by hand while it is off does start**, and so does *Run from here*: that is how
   somebody tries what they fixed. Trying the failed run's step again works too. Neither turns the
   workflow on, however it ends.
@@ -3054,7 +3056,7 @@ not asked.
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
-| `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1) |
+| `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
 | `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403) |
 | `GET /workflows/groups` | the organization's lock groups (§5.8): `{ groups: [{ name, holders, waiting, workflows }] }`, the runs by id, workflow, status and mode |

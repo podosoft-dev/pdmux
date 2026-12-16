@@ -118,21 +118,49 @@ function descendants(definition: Pick<WorkflowDefinition, 'edges'>, nodeId: stri
 	return seen;
 }
 
+/** A step inside a repeat group asking for another pass: an edge from the group's step to the group's own node. */
+function isAgain(definition: Pick<WorkflowDefinition, 'nodes'>, edge: WorkflowEdge): boolean {
+	const from = definition.nodes.find((node) => node.id === edge.from);
+	return from?.group !== undefined && from.group === edge.to;
+}
+
 function shifted(nodes: readonly WorkflowNode[], ids: ReadonlySet<string>): WorkflowNode[] {
 	return nodes.map((node) => (ids.has(node.id) ? { ...node, position: { x: node.position.x, y: node.position.y + RUN_EDIT_SHIFT } } : node));
 }
 
-function nodeFrom(id: string, type: string, position: WorkflowNode['position'], given: RunEditNode): WorkflowNode {
+/**
+ * The fields of a step an edit may set. Everything else a step has (its group, and any field a later
+ * version adds) is carried over from the step it replaces, or, for a new step, from the step next
+ * to it; `RUN_EDIT_KEPT` names the ones that are not a person's to change.
+ */
+export const RUN_EDIT_CHANGEABLE = ['name', 'config', 'timeoutMs', 'retry', 'onError'] as const;
+/** What an edit never changes: a step's id, type and place, and the repeat group it runs in. */
+export const RUN_EDIT_KEPT = ['id', 'type', 'position', 'group'] as const;
+
+/**
+ * A step made from `base` with the settings a person gave: what the edit may change is taken from
+ * `given` (what it leaves out is gone), everything else stays as `base` has it.
+ */
+function nodeFrom(base: WorkflowNode, given: RunEditNode): WorkflowNode {
+	const kept: Record<string, unknown> = { ...base };
+	for (const key of RUN_EDIT_CHANGEABLE) delete kept[key];
 	return {
-		id,
-		type,
+		...(kept as unknown as WorkflowNode),
 		...(given.name !== undefined && given.name.trim().length > 0 ? { name: given.name } : {}),
 		config: given.config,
-		position,
 		...(given.timeoutMs !== undefined ? { timeoutMs: given.timeoutMs } : {}),
 		...(given.retry !== undefined ? { retry: given.retry } : {}),
 		...(given.onError !== undefined ? { onError: given.onError } : {}),
 	};
+}
+
+/**
+ * A new step put next to `neighbour`: its own id, type and place, and the repeat group the
+ * neighbour is in (none when the neighbour is a group's own node, or outside every group).
+ */
+function newNode(id: string, type: string, position: WorkflowNode['position'], neighbour: WorkflowNode, given: RunEditNode): WorkflowNode {
+	const blank: WorkflowNode = { id, type, config: {}, position, ...(neighbour.group !== undefined ? { group: neighbour.group } : {}) };
+	return nodeFrom(blank, given);
 }
 
 /**
@@ -166,7 +194,7 @@ export function applyRunEdit(definition: WorkflowDefinition, edit: RunEdit, star
 			if (edit.node.type !== undefined && edit.node.type !== target.type) {
 				return { ok: false, code: 'NODE_TYPE_CHANGED', message: 'A step keeps its type; delete it and insert another instead' };
 			}
-			const node = nodeFrom(target.id, target.type, target.position, edit.node);
+			const node = nodeFrom(target, edit.node);
 			fields = changedFields(target, node);
 			next = { ...definition, nodes: definition.nodes.map((candidate) => (candidate.id === target.id ? node : candidate)) };
 			break;
@@ -194,22 +222,23 @@ export function applyRunEdit(definition: WorkflowDefinition, edit: RunEdit, star
 			nodeId = uniqueId(stemOf(edit.node.type), new Set(definition.nodes.map((node) => node.id)));
 			const newEdge = nextEdgeId(definition.edges);
 			if (edit.position === 'before') {
-				const node = nodeFrom(nodeId, edit.node.type, target.position, edit.node);
+				const node = newNode(nodeId, edit.node.type, target.position, target, edit.node);
 				next = {
 					...definition,
 					nodes: [...shifted(definition.nodes, descendants(definition, target.id, true)), node],
-					edges: [...definition.edges.map((edge) => (edge.to === target.id ? { ...edge, to: nodeId } : edge)), { id: newEdge(), from: nodeId, to: target.id, when: 'success' }],
+					// ⚠ A group's "again" edges (from a step inside it to the group's own node) are not a way in from outside: they stay.
+					edges: [...definition.edges.map((edge) => (edge.to === target.id && !isAgain(definition, edge) ? { ...edge, to: nodeId } : edge)), { id: newEdge(), from: nodeId, to: target.id, when: 'success' }],
 				};
 			} else {
 				const position = { x: target.position.x, y: target.position.y + RUN_EDIT_SHIFT };
-				const node = nodeFrom(nodeId, edit.node.type, position, edit.node);
+				const node = newNode(nodeId, edit.node.type, position, target, edit.node);
 				next = {
 					...definition,
 					nodes: [...shifted(definition.nodes, descendants(definition, target.id, false)), node],
 					edges: [...definition.edges.map((edge) => (edge.from === target.id ? { ...edge, from: nodeId } : edge)), { id: newEdge(), from: target.id, to: nodeId, when: 'success' }],
 				};
 			}
-			fields = changedFields(nodeFrom(nodeId, edit.node.type, target.position, { config: {} }), nodeFrom(nodeId, edit.node.type, target.position, edit.node));
+			fields = changedFields(newNode(nodeId, edit.node.type, target.position, target, { config: {} }), newNode(nodeId, edit.node.type, target.position, target, edit.node));
 			break;
 		}
 	}

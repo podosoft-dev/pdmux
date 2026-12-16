@@ -5,7 +5,7 @@ import { pausesOn, WORKFLOW_PAUSE_ENDS, type WorkflowDefinition, type WorkflowPa
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { shownWhole } from "./run-model";
-import type { WorkflowSummary } from "./types";
+import type { WorkflowDetail, WorkflowRunDetail, WorkflowSummary } from "./types";
 
 type Copy = Messages["workflows"];
 
@@ -32,6 +32,48 @@ export function pauseNote(workflow: Pick<WorkflowSummary, "enabled" | "paused" |
       ? { at: paused.at, reason: paused.reason ? paused.reason.split(/\r\n|\n/).map(shownWhole).join("\n") : copy.selfPause.noReason, runHref: `/workflows/runs/${encodeURIComponent(paused.runId)}` }
       : null,
     held,
+  };
+}
+
+/** Where a run that waits only because its workflow is switched off says so, and the page that has the switch; null for any other run. */
+export function heldRunNote(run: Pick<WorkflowRunDetail, "status" | "held" | "workflowId">, copy: Copy): { text: string; href: string } | null {
+  return run.held && run.status === "queued" ? { text: copy.selfPause.runHeld, href: `/workflows/${encodeURIComponent(run.workflowId)}` } : null;
+}
+
+type Switched = Pick<WorkflowDetail, "id" | "enabled" | "enabledAt" | "paused" | "heldRuns">;
+
+/** `detail` with the switch as `read` has it: an open editor keeps its draft, its name and its version. */
+export function withSwitch(detail: WorkflowDetail, read: Switched): WorkflowDetail {
+  return { ...detail, enabled: read.enabled, enabledAt: read.enabledAt, paused: read.paused, heldRuns: read.heldRuns };
+}
+
+/**
+ * Keeps an open workflow page at what its switch says: a run can pause the workflow, and somebody else can switch it.
+ * One read at a time, and a change during a read is read after it. An answer is dropped when the page went to another
+ * workflow, or when this page's own switch was pressed, while it was out.
+ */
+export function followSwitch(page: { id: () => string; read: (id: string) => Promise<Switched>; show: (read: Switched) => void }): { changed: () => Promise<void>; pressed: () => void } {
+  let reading = false;
+  let again = false;
+  let presses = 0;
+  return {
+    pressed: () => void (presses += 1),
+    async changed() {
+      again = true;
+      if (reading) return;
+      reading = true;
+      try {
+        while (again) {
+          again = false;
+          const id = page.id();
+          const before = presses;
+          const read = await page.read(id).catch(() => null);
+          if (read && id === page.id() && before === presses) page.show(read);
+        }
+      } finally {
+        reading = false;
+      }
+    },
   };
 }
 

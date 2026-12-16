@@ -11,7 +11,6 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import SelectName from "#lib/components/select-name.svelte";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
@@ -198,12 +197,12 @@
         <div class="flex flex-1 flex-col gap-1">
           <Label for="team-member-pick">{i18n.t.organizations.pickMember}</Label>
           <Select.Root type="single" bind:value={pickUserId}>
-            <Select.Trigger id="team-member-pick" class="min-w-0 w-full" title={pickLabel(pickUserId)}><SelectName text={pickLabel(pickUserId)} /></Select.Trigger>
-            <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
+            <Select.Trigger id="team-member-pick" class="w-full">{pickLabel(pickUserId)}</Select.Trigger>
+            <Select.Content>
               {#each candidates as m (m.userId)}
                 <Select.Item value={m.userId} label={m.user.name || m.user.email}>
                   <PopupIcon icon={UserRound} />
-                  <SelectName text={`${m.user.name || m.user.email} · ${m.user.email}`} wrap />
+                  {m.user.name || m.user.email} <span class="text-muted-foreground">· {m.user.email}</span>
                 </Select.Item>
               {/each}
             </Select.Content>

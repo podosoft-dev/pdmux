@@ -106,6 +106,8 @@ describe("a workflow that pauses itself", () => {
     expect(await status(h, first, ...waiting)).toEqual(["failed", "queued", "queued"]);
     expect(h.execs).toEqual([]);
     expect(await h.service.get(ORG, id)).toMatchObject({ enabled: false, paused: { runId: first }, heldRuns: 2 });
+    // [TC-PDWEB-475] Each says so itself; the run that ended does not.
+    expect((await Promise.all([first, ...waiting].map((run) => h.service.getRun(ORG, run)))).map((run) => run.held)).toEqual([false, true, true]);
 
     const on = await h.service.setEnabled(ORG, id, OWNER, true);
     expect(on).toMatchObject({ enabled: true, paused: null, heldRuns: 0 });
@@ -474,6 +476,8 @@ describe("a workflow a person switched off", () => {
     const first = await go(h, id);
     const held = await go(h, id);
     expect(await status(h, first, held)).toEqual(["running", "queued"]);
+    // [TC-PDWEB-475] It waits for another run, not for a person to switch the workflow on.
+    expect((await h.service.getRun(ORG, held)).held).toBe(false);
     h.clock.now += 1_000;
     await h.service.setEnabled(ORG, id, OWNER, false);
     await h.choose(first, "ok");

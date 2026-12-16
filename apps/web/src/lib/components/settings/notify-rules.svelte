@@ -23,7 +23,6 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -219,10 +218,10 @@
       <div class="flex flex-col gap-1.5">
         <Label for="notify-rule-target">{t.ruleTarget}</Label>
         <Select.Root type="single" bind:value={targetId}>
-          <Select.Trigger id="notify-rule-target" class="min-w-0 w-full" title={targetName(targetId)}><SelectName text={targetName(targetId)} /></Select.Trigger>
-          <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
+          <Select.Trigger id="notify-rule-target" class="w-full">{targetName(targetId)}</Select.Trigger>
+          <Select.Content>
             {#each targets as target (target.id)}
-              <Select.Item value={target.id} label={target.name}><SelectName text={target.name} wrap /></Select.Item>
+              <Select.Item value={target.id} label={target.name}>{target.name}</Select.Item>
             {/each}
           </Select.Content>
         </Select.Root>

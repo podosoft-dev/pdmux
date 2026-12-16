@@ -34,9 +34,7 @@ const FIXED_VOCABULARY: Record<string, number> = {
   "lib/components/account-language.svelte": 1, // language names
   "lib/components/account-page.svelte": 1, // key tiers
   "lib/components/settings/notify-deliveries.svelte": 1, // delivery states
-  "lib/components/settings/notify-rules.svelte": 1, // severities
   "lib/components/settings/notify-targets.svelte": 2, // channel kinds, languages
-  "lib/components/table-toolbar.svelte": 1, // the searchable fields' names, chosen by the page author
   "lib/dashboard/components/host-agent-access.svelte": 2, // days, scope
   "lib/hosts/host-detail.svelte": 4, // exposure mode, scheme, probe, days
   "lib/settings/general-settings.svelte": 2, // language, theme
@@ -53,6 +51,19 @@ const FIXED_VOCABULARY: Record<string, number> = {
   "routes/(admin)/admin/users/+page.svelte": 2, // roles
 };
 
+/**
+ * Files PodoKit owns (`managed` in `.podokit/files.lock`). An edit here would be lost with the next
+ * update, so the change that puts a name into `SelectName` goes to PodoKit's template and arrives
+ * with its update. Until then each of these shows names in a bare trigger: one more than its
+ * product words. When the update lands the counts drop, this test says so, and the file moves to
+ * `FIXED_VOCABULARY` with what is left.
+ */
+const PODOKIT_OWNS: Record<string, number> = {
+  "lib/components/organization-teams-dialog.svelte": 1, // a member's name and address
+  "lib/components/settings/notify-rules.svelte": 2, // a notification target's name; severities
+  "lib/components/table-toolbar.svelte": 2, // a filter's value, such as a host's name; the searchable fields
+};
+
 describe("selects that show a typed name [TC-PDWEB-460]", () => {
   const files = [...svelteFiles(SRC)].map((path) => ({ rel: relative(SRC, path), source: readFileSync(path, "utf8") }));
 
@@ -62,7 +73,13 @@ describe("selects that show a typed name [TC-PDWEB-460]", () => {
       const bare = unprotected(source).length;
       if (bare > 0) counts[rel] = bare;
     }
-    expect(counts).toEqual(FIXED_VOCABULARY);
+    expect(counts).toEqual({ ...FIXED_VOCABULARY, ...PODOKIT_OWNS });
+  });
+
+  test("a file is left to PodoKit only while PodoKit manages it", () => {
+    const lock = readFileSync(join(SRC, "../../../.podokit/files.lock"), "utf8");
+    const managed = (JSON.parse(lock) as { files: Record<string, { tier?: string }> }).files;
+    for (const rel of Object.keys(PODOKIT_OWNS)) expect(managed[`apps/web/src/${rel}`]?.tier, rel).toBe("managed");
   });
 
   test("the selects of hosts, repositories, connections, targets, workflows and sessions use SelectName", () => {
@@ -71,8 +88,6 @@ describe("selects that show a typed name [TC-PDWEB-460]", () => {
       "lib/dashboard/components/files-dock.svelte",
       "lib/vm/vm-create-form.svelte",
       "lib/vm/vm-host-card.svelte",
-      "lib/components/settings/notify-rules.svelte",
-      "lib/components/organization-teams-dialog.svelte",
       "lib/settings/panels/connection.svelte",
       "lib/dashboard/components/cloudflare-integration-card.svelte",
       "lib/workflows/components/node-panel.svelte",
