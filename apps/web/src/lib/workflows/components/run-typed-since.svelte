@@ -1,8 +1,8 @@
 <script lang="ts">
   /**
-   * What a person typed into the sessions of a failed run after it ended, in the dialog that tries a step again or skips
-   * it: going on takes those sessions, so the one who asks reads which, what the typing was and when, first. What was
-   * typed is not here: the server never gets it.
+   * What a person typed into the sessions of an ended run, in the dialog that tries a step again, skips it or continues
+   * the run: going on takes those sessions, so the one who asks reads which, what the typing was and when, first. What
+   * was typed is not here: the server never gets it.
    */
   import { humanInputSentence } from "#lib/human-input.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";

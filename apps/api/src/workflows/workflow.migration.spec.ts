@@ -12,6 +12,7 @@ import { AddWorkflowRunGroup1793010000000 } from "../migrations/1793010000000-Ad
 import { AddWorkflowPause1793010100000 } from "../migrations/1793010100000-AddWorkflowPause";
 import { AddWorkflowRunDryRunFiles1793020000000 } from "../migrations/1793020000000-AddWorkflowRunDryRunFiles";
 import { AddWorkflowRunOnlyNode1793020100000 } from "../migrations/1793020100000-AddWorkflowRunOnlyNode";
+import { AddWorkflowRunLineSince1793030000000 } from "../migrations/1793030000000-AddWorkflowRunLineSince";
 import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { AddWorkflowRunCheckOnly1792900000000 } from "../migrations/1792900000000-AddWorkflowRunCheckOnly";
@@ -298,6 +299,18 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunGroup1793010000000().down(recordingRunner(down));
     expect(down).toEqual(['DROP INDEX "IDX_workflow_runs_lock_group"', ...[...columns].reverse().map((name) => `ALTER TABLE "workflow_runs" DROP COLUMN "${name}"`)]);
+  });
+
+  it("[TC-PDAUTO-243] gives a run the time it last got in its group's line, null for every run there is, and takes it away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunLineSince1793030000000().up(recordingRunner(up));
+    expect(up).toEqual(['ALTER TABLE "workflow_runs" ADD COLUMN "lockLineSince" timestamptz']);
+    const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === "lockLineSince");
+    expect(column?.options).toMatchObject({ type: "timestamptz", nullable: true });
+
+    const down: string[] = [];
+    await new AddWorkflowRunLineSince1793030000000().down(recordingRunner(down));
+    expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "lockLineSince"']);
   });
 
   it("[TC-PDFLOW-962] gives a workflow the time it was switched off, why and by which run, all nullable, and takes them away again", async () => {

@@ -3970,7 +3970,7 @@ describe("[TC-PDFLOW-077] a continue takes the old run's sessions again, or make
     return "none";
   };
 
-  it("refuses a session that is gone, held by someone else, or typed into since the run ended", async () => {
+  it("refuses a session that is gone, held by someone else, or typed into", async () => {
     const h = await harness();
     const { runId: oldId } = await failedAtTests(h);
     const runs = (): Promise<number> => h.db.getRepository(WorkflowRun).count();
@@ -3987,11 +3987,11 @@ describe("[TC-PDFLOW-077] a continue takes the old run's sessions again, or make
     // A key pressed in the second the run ended counts as after it.
     const ended = Math.floor((await h.run(oldId)).finishedAt!.getTime() / 1000);
     session.activity = { state: "shell", source: "process", humanInputAt: ended };
-    expect(await refused(h, oldId)).toEqual({ code: "LEASE_INTERVENED", details: { nodeId: "pick" } });
+    expect(await refused(h, oldId)).toMatchObject({ code: "LEASE_INTERVENED", details: { nodeId: "pick", typed: [{ nodeId: "pick" }] } });
     expect(await runs()).toBe(1);
     expect(h.dispatch.leases.size).toBe(0);
 
-    // Typing before the run ended is what the run already saw.
+    // Typing from before the run took the session is not typing into the run.
     session.activity = { state: "shell", source: "process", humanInputAt: ended - 5 };
     expect(await refused(h, oldId)).toBe("none");
     expect(await runs()).toBe(2);

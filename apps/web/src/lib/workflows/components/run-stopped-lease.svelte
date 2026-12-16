@@ -34,7 +34,7 @@
       onRun(await workflowsApi.letGoOn(run.id, lease.leaseId, lease.intervenedAt));
       toast.success(fmt(words.done, { session: nameOf(lease) }));
     } catch (cause) {
-      // The shared sentence of this code is a continue's ("since the run ended"); here the run is still going.
+      // The shared sentence of this code is that of an ended run; here the run is still going, and what is new is that they typed again.
       toast.error(errorCode(cause) === "LEASE_INTERVENED" ? words.again : workflowError(cause, copy));
       await onStale();
     } finally {

@@ -132,14 +132,14 @@ describe("a failed run whose session a person typed into after it ended", () => 
     expect((await h.run(runId)).changes).toEqual([expect.not.objectContaining({ typed: expect.anything() })]);
   });
 
-  it("[TC-PDAUTO-188] is tried again as before when the typing is older than its end, or is a prompt pdmux sent itself", async () => {
+  it("[TC-PDAUTO-188] is tried again as before when the typing is older than its hold on the session, or is a prompt pdmux sent itself", async () => {
     const run = await failedRun();
     const { h, runId, stepId, revision } = run;
     const ended = Math.floor((await h.run(runId)).finishedAt!.getTime() / 1000);
     h.clock.now += 60_000;
     await h.beat({ state: "idle", humanInputAt: ended - 1, humanInputBy: { source: "keys" } as never });
     expect(await sinceEnd(run)).toEqual([]);
-    // The second the run ended counts as after it, so the same second typed by a person is asked about …
+    // The run took the session and ended in one second here, and that second counts as its own: typed in it by a person, it is asked about …
     await h.beat({ humanInputAt: ended, humanInputBy: { source: "keys" } as never });
     expect(await sinceEnd(run)).toHaveLength(1);
     // … and the prompt pdmux sent in it is not: an older agent reports that one as a person's.

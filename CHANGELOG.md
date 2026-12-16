@@ -235,7 +235,7 @@
 - Added: lock groups, for workflows that may not run beside each other. `concurrency.group` names the
   group and `mode` says how a workflow's runs use it: `exclusive` alone, `shared` beside other shared
   runs. A run holds the group until it and its clean-up have ended; the others wait in the order they
-  came (`waitMinutes`, a day by default), and somebody is told once when a run waits long
+  came (`waitMinutes`, a day by default, counted while the run stands in the line), and somebody is told once when a run waits long
   (`noticeMinutes`, four hours). The run's page names the runs ahead, and its owner or a fleet
   administrator can start it without waiting. Routes: `GET /workflows/groups`,
   `POST /workflows/runs/:runId/start-now`. Adds columns to `workflow_runs`.
@@ -245,10 +245,13 @@
   API key and no MCP key can do it. The terminal pane of such a session now points to the run's page: letting
   go of the hold does not help a run. Route: `POST /workflows/runs/:runId/leases/:leaseId/acknowledge`. A
   run's detail has `stopped`.
-- Fixed: trying a step of a failed run again, or skipping it, no longer types into a session a person has used
-  since the run ended. With an API key or over MCP it is refused (409 `LEASE_INTERVENED`) and nothing is sent.
-  On the run's page the dialog names the session and when the person typed, and a person who typed again
-  meanwhile is asked about again. A run's detail has `typedSinceEnd`; the two routes take `typed`.
+- Fixed: continuing a run, trying a step of it again and skipping one no longer type into a session a person has
+  used since the run took it, during the run or after it ended, however the run ended. All three ask the same
+  question now. With an API key or over MCP each is refused (409 `LEASE_INTERVENED`) and nothing is sent. On the
+  run's page the dialog names the session and when the person typed, and a person who typed again meanwhile is
+  asked about again. Typing a person already let the run go on after does not count, and neither does what pdmux
+  sent itself. A run's detail has `typedSinceEnd` for every run that has ended; the three routes take `typed`,
+  which is read from a person signed in only.
 - Added: a workflow can pause itself. `pauseOn` in its definition lists ends of a run (`failed`,
   `cancelled`, `handed-over`, `succeeded`); after one of them the workflow turns itself off in the same
   write, and no run starts until a person turns it on again. The list and the workflow's page say why

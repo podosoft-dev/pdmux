@@ -112,7 +112,7 @@ export class WorkflowRunRevisionDto {
   revision!: number;
 }
 
-/** Typing after the run's end that the person read: `typedSinceEnd[]`'s `nodeId` and `typedAt`. */
+/** Typing into a session the ended run held that the person read: `typedSinceEnd[]`'s `nodeId` and `typedAt`. */
 export class WorkflowSeenTypingDto {
   @IsString()
   @Matches(/^[A-Za-z0-9_-]{1,64}$/)
@@ -124,7 +124,7 @@ export class WorkflowSeenTypingDto {
   seen!: string;
 }
 
-/** Trying a step of a stopped run again, or skipping it: `typed` is what the person read of the typing since it ended. */
+/** Trying a step of a stopped run again, or skipping it: `typed` is what the person read of the typing into its sessions. */
 export class WorkflowRunReopenDto extends WorkflowRunRevisionDto {
   @IsOptional()
   @IsArray()
@@ -145,6 +145,7 @@ export class WorkflowLeaseAcknowledgeDto {
 /**
  * Continuing an ended run from a step: the node to start from, and `confirm` when that step
  * types into a session or starts a program there (refused with CONTINUE_CONFIRM_REQUIRED without it).
+ * `typed` is what the person read of the typing into its sessions, as for a retry.
  */
 export class WorkflowRunContinueDto {
   @IsString()
@@ -155,6 +156,13 @@ export class WorkflowRunContinueDto {
   @IsOptional()
   @IsBoolean()
   confirm?: boolean;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => WorkflowSeenTypingDto)
+  typed?: WorkflowSeenTypingDto[];
 }
 
 /**

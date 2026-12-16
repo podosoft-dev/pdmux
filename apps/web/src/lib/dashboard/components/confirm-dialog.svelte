@@ -20,6 +20,9 @@
    * session to the dashboard changes a layout every screen of the account shows — is
    * `"default"`, because a red button there reads as a warning the action does not carry.
    *
+   * `roomy` gives `details` up to half the window instead of a short list's height: for an answer that rests on
+   * reading all of it, where the part below a short scroll area's edge would be answered unread.
+   *
    * `failure` is why the action was refused, said above the buttons while the dialog stays open.
    * A toast there sits over the confirm button on a tablet's sheet: the person who pressed it
    * would read the answer on top of the thing they pressed.
@@ -39,6 +42,7 @@
     tone = "destructive",
     testId = "confirm-dialog",
     details,
+    roomy = false,
     failure,
     onConfirm,
   }: {
@@ -53,6 +57,8 @@
     testId?: string;
     /** What is about to go, when it is more than the title can name. */
     details?: Snippet;
+    /** The details are read before the answer, and get more height. */
+    roomy?: boolean;
     /** Why the last confirm was refused; the caller clears it when the dialog closes. */
     failure?: Snippet;
     onConfirm: () => void | boolean | Promise<void | boolean>;
@@ -85,7 +91,7 @@
   {#if details}
     <!-- Bounded and scrollable: the caller decides how many rows this is, and a
          dialog that grows past the viewport puts its own confirm button off screen. -->
-    <div class="max-h-52 overflow-y-auto text-sm" data-testid={`${testId}-details`}>{@render details()}</div>
+    <div class={["overflow-y-auto text-sm", roomy ? "max-h-[min(26rem,50dvh)]" : "max-h-52"]} data-testid={`${testId}-details`}>{@render details()}</div>
   {/if}
   {#if label}
     <Input bind:value={typed} placeholder={label} data-testid={`${testId}-input`} aria-label={label} />

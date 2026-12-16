@@ -2,7 +2,7 @@ import { In, type Repository } from "typeorm";
 
 import { workflowGroup, type WorkflowDefinition, type WorkflowGroup, type WorkflowGroupMode } from "@pdmux/core";
 
-import { blockersOf, groupOfRun, groupUseOf } from "./run-groups";
+import { blockersOf, groupOfRun, groupUseOf, waitingSince } from "./run-groups";
 import { hasPlaceNow } from "./run-places";
 import type { Workflow, WorkflowRun, WorkflowRunStatus, WorkflowVersion } from "./workflow.entity";
 
@@ -55,7 +55,7 @@ export interface LockGroupView {
 export function rowGroup(run: WorkflowRun): RunGroupView | null {
   const use = groupUseOf(run);
   if (!use) return null;
-  if (run.status === "queued" && run.lockWaiting) return { ...use, state: "waiting", since: (run.lockWaitSince ?? run.createdAt).toISOString(), expiresAt: null, blockedBy: [] };
+  if (run.status === "queued" && run.lockWaiting) return { ...use, state: "waiting", since: waitingSince(run).toISOString(), expiresAt: null, blockedBy: [] };
   if (!run.lockTakenAt) return { ...use, state: "none", since: null, expiresAt: null, blockedBy: [] };
   return { ...use, state: hasPlaceNow(run) ? "held" : "released", since: run.lockTakenAt.toISOString(), expiresAt: null, blockedBy: [] };
 }
@@ -94,8 +94,7 @@ export class RunGroupViews {
       if (!view || !ahead) continue;
       const saved = groups.get(run.versionId);
       const group = groupOfRun(run, saved ? { concurrency: { group: saved.name, mode: saved.mode, waitMinutes: saved.waitMinutes, noticeMinutes: saved.noticeMinutes } } : null);
-      const since = (run.lockWaitSince ?? run.createdAt).getTime();
-      views.set(run.id, { ...view, expiresAt: group ? new Date(since + group.waitMinutes * 60_000).toISOString() : null, blockedBy: ahead.map((blocker) => blockerView(blocker, names)) });
+      views.set(run.id, { ...view, expiresAt: group ? new Date(waitingSince(run).getTime() + group.waitMinutes * 60_000).toISOString() : null, blockedBy: ahead.map((blocker) => blockerView(blocker, names)) });
     }
     return views;
   }
@@ -140,7 +139,9 @@ export class RunGroupViews {
       const group = named.get(row.id);
       if (group) of(group.name).workflows.push({ id: row.id, name: row.name, mode: group.mode });
     }
-    open.sort((a, b) => (a.view.since ?? "").localeCompare(b.view.since ?? "") || a.run.id.localeCompare(b.run.id));
+    // The line by its places, which is not how long each has waited (`waitingSince`).
+    const place = ({ run, view }: (typeof open)[number]): string => (view.state === "waiting" ? run.lockWaitSince?.toISOString() : view.since) ?? "";
+    open.sort((a, b) => place(a).localeCompare(place(b)) || a.run.id.localeCompare(b.run.id));
     for (const { run, view } of open) of(view.name)[view.state === "held" ? "holders" : "waiting"].push({ ...blockerView(run, names), since: view.since });
     return [...groups.values()].sort((a, b) => a.name.localeCompare(b.name));
   }

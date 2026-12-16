@@ -1536,7 +1536,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         "templates that read it, and a session it picked is taken again now. nodeId and every step after it run again. " +
         "Refused, making nothing: a step before nodeId did not finish (CONTINUE_NOT_READY), another branch the old run did not finish would run " +
         "(CONTINUE_BRANCH_OPEN), nodeId reads something nothing carried supplies (CONTINUE_REFERENCE_UNRESOLVED), or a carried session is gone or " +
-        "held by someone else (SESSION_TAKEN) or a person typed into it since the run ended (LEASE_INTERVENED). " +
+        "held by someone else (SESSION_TAKEN) or a person typed into it, while the run held it or since (LEASE_INTERVENED: only a person can go on, on the run's page; tell them). " +
         "A nodeId that types into a session or starts a program there needs confirm — without it you get the session it would type into and the " +
         "arguments to confirm with. A run whose clean-up is still running is refused (CLEANUP_RUNNING); one whose clean-up ran is continued without it. Accepted is not finished: poll workflow_run_get.",
       inputSchema: {
@@ -1585,7 +1585,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_step_retry",
     {
-      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice. A failed run gave its place up: while the workflow is at its concurrency.maxRuns it is refused (RUN_LIMIT_REACHED, naming the open runs), and while another run holds its lock group or waits for it (GROUP_BUSY); try again once one has ended. Once the run's clean-up ran it is refused (CLEANUP_RAN), and a handed-over run is refused (RUN_HANDED_OVER): continue the run with workflow_run_continue instead. A person who typed into a session of a failed run after it ended may be working there: it is refused (LEASE_INTERVENED) and nothing is sent; only a person can go on, on the run's page: tell them.",
+      description: "Try a step that stopped the run again: one that needs attention, or the failure that ended it. A CLI start that already typed its command is checked on screen first rather than typed twice. A failed run gave its place up: while the workflow is at its concurrency.maxRuns it is refused (RUN_LIMIT_REACHED, naming the open runs), and while another run holds its lock group or waits for it (GROUP_BUSY); try again once one has ended. Once the run's clean-up ran it is refused (CLEANUP_RAN), and a handed-over run is refused (RUN_HANDED_OVER): continue the run with workflow_run_continue instead. A person who typed into a session of a failed run, while it ran or after it ended, may be working there: it is refused (LEASE_INTERVENED) and nothing is sent; only a person can go on, on the run's page: tell them.",
       inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
     },
     ({ runId, stepId, revision }) => call(() => gateway.workflowStepRetry(runId, stepId, revision)),
@@ -1593,7 +1593,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_step_skip",
     {
-      description: "Pass over a step that stopped the run; the run goes on past it. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it. A handed-over run is refused (RUN_HANDED_OVER): a person has it now. A failed run is refused (LEASE_INTERVENED) when a person typed into one of its sessions after it ended, as for workflow_step_retry.",
+      description: "Pass over a step that stopped the run; the run goes on past it. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it. A handed-over run is refused (RUN_HANDED_OVER): a person has it now. A failed run is refused (LEASE_INTERVENED) when a person typed into one of its sessions, as for workflow_step_retry.",
       inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
     },
     ({ runId, stepId, revision }) => call(() => gateway.workflowStepSkip(runId, stepId, revision)),

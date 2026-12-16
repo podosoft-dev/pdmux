@@ -37,7 +37,7 @@ export async function heldBack(runs: Repository<WorkflowRun>, runId: string): Pr
 }
 
 /** What a held run gives up of its lock group's line: its place, and the time its wait is counted from. */
-export const OUT_OF_LINE = { lockWaiting: false, lockWaitSince: null, lockNoticeAt: null } as const;
+export const OUT_OF_LINE = { lockWaiting: false, lockWaitSince: null, lockLineSince: null, lockNoticeAt: null } as const;
 
 /**
  * Takes every run its workflow holds out of its lock group's line, for the minute's sweep. `switchOff` does it at once;

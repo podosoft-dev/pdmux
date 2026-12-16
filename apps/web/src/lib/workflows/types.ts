@@ -188,7 +188,7 @@ export interface WorkflowRunChange {
   interrupts?: Array<{ hostId: string; sessionKey: string; outcome: string }>;
 }
 
-/** A session a failed run held in which a person typed after it ended: trying the run again takes the session, so the dialog says it first. */
+/** A session an ended run held in which a person typed after the run took it: going on from the run takes the session again, so the dialog says it first. */
 export interface WorkflowTypedSinceEnd {
   /** The step that picked the session. */
   nodeId: string;
@@ -229,7 +229,7 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   held?: boolean;
   /** The held sessions a person typed into; empty for a read-only key, absent on an older API. */
   stopped?: WorkflowStoppedLease[];
-  /** The sessions of a failed run a person typed into after it ended; empty for a read-only key, absent on an older API. */
+  /** The sessions of an ended run a person typed into; empty for a read-only key, absent on an older API. */
   typedSinceEnd?: WorkflowTypedSinceEnd[];
   /** The runs that continue this one, newest first. */
   continuedBy?: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;

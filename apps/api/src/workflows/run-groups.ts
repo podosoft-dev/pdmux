@@ -18,7 +18,8 @@ import type { WorkflowRun } from "./workflow.entity";
  *
  * ⚠ THE LINE IS WHAT KEEPS AN EXCLUSIVE RUN FROM WAITING FOR EVER. A run that could start but for its group stands
  * in line (`lockWaiting`), in the order it first did (`lockWaitSince`). A shared run goes behind an exclusive one
- * that is already waiting. A run held back by anything else is not in line: it would hold up runs that can start.
+ * that is already waiting. A run held back by anything else is not in line: it would hold up runs that can start. It
+ * keeps its place for when it comes back, and its wait is then counted from that moment (`lockLineSince`).
  */
 
 /** A line longer than this is woken a part at a time. */
@@ -64,6 +65,11 @@ export function groupFree(organizationId: string, use: GroupUse | null, place: P
   };
 }
 
+/** Since when a run in line has waited for its group. One that got in line before this was written down has only its place to go by. */
+export function waitingSince(run: Pick<WorkflowRun, "lockLineSince" | "lockWaitSince" | "createdAt">): Date {
+  return run.lockLineSince ?? run.lockWaitSince ?? run.createdAt;
+}
+
 type Queued = Pick<WorkflowRun, "id" | "organizationId" | "workflowId" | "lockWaiting" | "lockWaitSince"> & { revision: number };
 
 /**
@@ -86,8 +92,8 @@ export async function startInGroup(
   return oneStartAtATime(runs, run.organizationId, async (manager) => {
     const own = manager.getRepository(runs.target);
     const here = { id: run.id, status: "queued" as const, revision: run.revision };
-    const lined = await own.update(here, { lockWaiting: true, lockWaitSince: run.lockWaitSince ?? now });
-    if (!lined.affected) return "moved-on";
+    const entered = await own.update({ ...here, lockWaiting: false }, { lockWaiting: true, lockWaitSince: run.lockWaitSince ?? now, lockLineSince: now });
+    if (!entered.affected && !(await own.existsBy({ ...here, lockWaiting: true }))) return "moved-on";
     if (await changeOne(manager, runs, run, here, { ...limits, group: groupFree(run.organizationId, group, "in-line") }, { ...patch, lockWaiting: false, lockTakenAt: now })) return "started";
     if (await heldBack(own, run.id)) return (await own.update(here, OUT_OF_LINE)).affected ? "off" : "moved-on";
     const full = await noPlace(own, run, limits);

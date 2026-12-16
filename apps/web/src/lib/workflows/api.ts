@@ -52,10 +52,10 @@ export const workflowsApi = {
     })).run,
   /**
    * A new run that continues an ended one from `nodeId`; the old run is not changed. `confirm`
-   * says the person agreed to a step that types into a session.
+   * says the person agreed to a step that types into a session; `typed` as for `retryStep`.
    */
-  continueRun: async (runId: string, nodeId: string, confirm: boolean): Promise<WorkflowRunView> =>
-    (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/continue`, { nodeId, ...(confirm ? { confirm } : {}) })).run,
+  continueRun: async (runId: string, nodeId: string, confirm: boolean, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<WorkflowRunView> =>
+    (await api.post<{ run: WorkflowRunView }>(`${runPath(runId)}/continue`, { nodeId, ...(confirm ? { confirm } : {}), ...seenTyping(typed) })).run,
   /** Stops the clean-up running after the run ended; the run's own end stays as it was. */
   stopCleanup: async (runId: string): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/cleanup/stop`, {})).run,
   /** A change to a step still ahead; the answer is the run as it is after it. */
@@ -69,7 +69,7 @@ export const workflowsApi = {
   startNow: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/start-now`, { revision })).run,
   /** The lock groups of the organization: who holds each, who waits, and which workflows name it. */
   lockGroups: async (): Promise<LockGroupView[]> => (await api.get<{ groups: LockGroupView[] }>("/workflows/groups")).groups,
-  /** `typed` is what the person read of the typing since the run ended; the API refuses when more came since. */
+  /** `typed` is what the person read of the typing into the run's sessions; the API refuses when more came since. */
   retryStep: async (runId: string, stepId: string, revision: number, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }> =>
     api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision, ...seenTyping(typed) }),
   skipStep: async (runId: string, stepId: string, revision: number, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<WorkflowRunDetail> =>

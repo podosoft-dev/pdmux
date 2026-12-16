@@ -2,7 +2,7 @@ import { ApiError } from "@podosoft/podokit-api-client";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import { continueFailureWords } from "../src/lib/workflows/continue-failure";
+import { continueFailureWords, typedInRefusal } from "../src/lib/workflows/continue-failure";
 
 const RUN = "0f4c2a1e-9b7d-4c3a-8e21-5d6f7a8b9c0d";
 
@@ -37,5 +37,15 @@ describe("[TC-PDWEB-378] a continue refused because another run holds the issue"
 
   it("any other refusal keeps the shared words", () => {
     expect(continueFailureWords(new ApiError("CONTINUE_NOT_READY", "x", 409), english.workflows)).toEqual({ text: english.workflows.errors.CONTINUE_NOT_READY, runId: null });
+  });
+});
+
+describe("[TC-PDAUTO-241] a continue refused because a person typed", () => {
+  it("reads the sessions and times the refusal names, and nothing from another refusal or a broken one", () => {
+    const typed = { nodeId: "pick", typedAt: "2026-12-16T00:04:05.000Z", sessionKey: "$1" };
+    expect(typedInRefusal(new ApiError("LEASE_INTERVENED", "x", 409, { nodeId: "pick", typed: [typed, null, { nodeId: 3 }] }))).toEqual([typed]);
+    for (const cause of [new ApiError("LEASE_INTERVENED", "x", 409), new ApiError("LEASE_INTERVENED", "x", 409, { typed: "all" }), new ApiError("SESSION_TAKEN", "x", 409, { typed: [typed] }), new Error("offline")]) {
+      expect(typedInRefusal(cause)).toEqual([]);
+    }
   });
 });

@@ -136,7 +136,7 @@ export interface WorkflowRunChange {
   aheadRunIds?: string[];
   /** `acknowledge`: the typing the person saw, up to which the run may go on (`acknowledgedUpTo`); `nodeId` is the pick. */
   seen?: string;
-  /** A retry, a skip or a continued start of a failed run: the typing after its end the person had read, by the pick of each session. */
+  /** A retry, a skip or a continued start of a failed run: the typing into its sessions the person had read, by the pick of each session. */
   typed?: Array<{ nodeId: string; seen: string }>;
   /** A cancel that interrupted the AI CLIs: what each session the run held answered. */
   interrupts?: WorkflowRunInterrupt[];
@@ -350,6 +350,10 @@ export class WorkflowRun {
   /** When it first stood in line; kept when it leaves and comes back, so its place in the line is the same. */
   @Column({ type: "timestamptz", nullable: true })
   lockWaitSince!: Date | null;
+
+  /** When it last got in the line. How long it has waited for the group is counted from this: time out of the line is not. */
+  @Column({ type: "timestamptz", nullable: true })
+  lockLineSince!: Date | null;
 
   /** When it took the group. It holds the group from then until it, and its clean-up, has ended (`run-places.ts`). */
   @Column({ type: "timestamptz", nullable: true })

@@ -570,8 +570,8 @@ with `cleanup: true`. No tool stops a clean-up; it ends at its time limit, or a 
 the run's page. Once one ran, `workflow_step_retry` is refused with `CLEANUP_RAN` and the run is
 continued instead.
 
-When a person typed into a session of a failed run after it ended, `workflow_step_retry` and `workflow_step_skip`
-are refused with `LEASE_INTERVENED` and nothing is sent; `workflow_run_get` lists those sessions in
+When a person typed into a session of an ended run, while it ran or after, `workflow_step_retry`, `workflow_step_skip`
+and `workflow_run_continue` are refused with `LEASE_INTERVENED` and nothing is sent; `workflow_run_get` lists those sessions in
 `typedSinceEnd`. A person goes on from the run's page ([WORKFLOWS.md](WORKFLOWS.md) §5.1).
 
 A task's or a wait's `decisions` (WORKFLOWS.md §3.6.1: what the CLI asked during the turn, the answer, the

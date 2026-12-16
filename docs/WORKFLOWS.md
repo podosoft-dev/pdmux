@@ -2456,20 +2456,23 @@ instead of changing a run that is no longer the one the person saw.
   nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the
   answer is 409 `GROUP_BUSY`. The leases it held are then taken again (`SESSION_TAKEN` when the session went to
   someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
-  branches. **A session a person typed into after the run ended is not taken silently**: the run's detail
+  branches. **A session a person typed into is not taken silently**, whether they typed while the run held it
+  or after the run ended, and whatever the run ended of: the run's detail
   lists those sessions in `typedSinceEnd` (what the typing was and when, never its text), and the answer is
   409 `LEASE_INTERVENED` with the same list in `details.typed`, and nothing is sent. Only a person signed in
   goes on, by naming the typing they read (`typed`: `nodeId` and, as `seen`, its `typedAt`); typed again
-  since, they are refused and asked again. An API key or MCP is refused whatever it names. The run's record
+  since, they are refused and asked again. An API key or MCP is refused whatever it names. Not counted: typing
+  from before the run took the session, typing a person already let the run go on after (§4), typing a wait took
+  its `intervened` branch for, and the prompts pdmux sent itself. The run's record
   keeps what was named, and a wait does not take `intervened` for it. Typing the host has not reported
-  yet is not seen, as for a continue (§5.2).
+  yet is not seen. A continue (§5.2) asks the same question.
   **An `agent.start` that ended `needs-attention` looks at the session first**, never
   typing the CLI twice: the requested CLI in front and idle → the step succeeds as carried on by a
   person (`continue`) and the run goes on; the CLI still asking something → `AGENT_STILL_WAITING`;
   a plain shell → started again; anything else → `SESSION_NOT_READY`.
 - **Skipping** marks the step `skipped` (`SKIPPED_BY_PERSON`) and the run goes on along its success
   edges, as after a step with nothing to say. A step that reads its output may fail. A failed run opens again
-  as for trying again, with the same question about typing after its end.
+  as for trying again, with the same question about a person's typing.
 - **Recorded** on the run as `changes`: who, when, which action, which step, the new step's id and
   the names of the settings changed — never their values. The newest 200 are kept.
 
@@ -2528,8 +2531,10 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   - the step reads something neither the inputs, the trigger data nor a carried output has, or
     works on a session no carried pick chose (`CONTINUE_REFERENCE_UNRESOLVED`, `details.path`);
   - a session a carried `session.pick` held is gone, held by someone else, or its account is busy
-    (`SESSION_TAKEN`, `details.nodeId`, `details.reason`), or a person typed into it since the old
-    run ended (`LEASE_INTERVENED`). The old run's leases went back when it ended; the new run takes
+    (`SESSION_TAKEN`, `details.nodeId`, `details.reason`), or a person typed into it
+    (`LEASE_INTERVENED`, `details.typed`): the question of a retry (§5.1), so a person signed in goes on by
+    naming what they read in `typed`, which the new run's record keeps, and a key is always refused. The old
+    run's leases went back when it ended; the new run takes
     them again **when it is made**, and keeps them while it waits for room or a start approval.
   - the step types into a session or starts a program there (`agent.start`, `agent.prompt`,
     `agent.answer`, `agent.task`, `agent.stop`) and the request does not say `confirm: true` (`CONTINUE_CONFIRM_REQUIRED`, 400,
@@ -3017,8 +3022,8 @@ in use and says which other workflows have the one you chose). A workflow is in 
 - **The line.** A run that finds the group taken stays `queued` and waits in the order it came. A
   shared run that comes while an exclusive one waits goes behind it, so a stream of shared runs does
   not keep an exclusive one waiting for ever. A run held back by `maxRuns` or by its owner's limit is
-  not in the line and holds nobody up; when it has room again it takes the place it had. A run that
-  waits for its start approval is not in the line yet.
+  not in the line and holds nobody up; when it has room again it takes the place it had, and its wait is
+  counted from then. A run that waits for its start approval is not in the line yet.
 - **It is not a host's.** The group holds wherever its runs work: a deployment on one host waits for an
   issue run on another, which a lock file on one of them cannot do. Nor does it reserve a host: a
   person, another tool and a workflow without the group go on as they did.
@@ -3026,7 +3031,7 @@ in use and says which other workflows have the one you chose). A workflow is in 
   turned off. A schedule's tick makes one run that waits, and no second one while it does. Trying a
   failed run's step again is refused (409 `GROUP_BUSY`, naming the runs) while another run holds the
   group or waits for it; *Run from here* makes a new run, which lines up.
-- **Waiting ends.** Past `waitMinutes` the run ends `cancelled` with `GROUP_WAIT_EXPIRED`; it never
+- **Waiting ends.** Past `waitMinutes` in the line without a break the run ends `cancelled` with `GROUP_WAIT_EXPIRED`; it never
   started, so no clean-up runs. With `waitMinutes: 0` a start that finds the group taken ends with
   `GROUP_BUSY`, and a schedule's tick makes no run. Past `noticeMinutes` one notice goes out as
   `workflow.run.needs-attention`, with words of its own; the run's status does not change, and no
@@ -3222,12 +3227,12 @@ audit row with `refused`. A person signed in is not asked.
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
-| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision, typed? }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. `typed` is what a person read of the typing since a failed run ended (`[{ nodeId, seen }]`, §5.1); without it such a run answers 409 `LEASE_INTERVENED`, and a key always gets that. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403) |
+| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision, typed? }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. `typed` is what a person read of the typing into a failed run's sessions (`[{ nodeId, seen }]`, §5.1); without it such a run answers 409 `LEASE_INTERVENED`, and a key always gets that. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403) |
 | `GET /workflows/groups` | the organization's lock groups (§5.8): `{ groups: [{ name, holders, waiting, workflows }] }`, the runs by id, workflow, status and mode |
 | `POST /workflows/runs/:runId/start-now` `{ revision }` | start a run that waits for its lock group without waiting (`{ run, ahead }`); the workflow's owner or a fleet administrator, signed in (§5.8) |
 | `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` `{ seen }` | let an open run type again into a session a person typed into (§4; 200, `{ run }`): the workflow's owner or a fleet administrator, signed in. `leaseId` and `seen` are `leaseId` and `intervenedAt` of an entry of the run's `stopped`. `LEASE_NOT_FOUND` (409) when this run does not hold it; `LEASE_INTERVENED` (409) when a person typed again after `seen`. With nothing to let go on it answers the run and records nothing |
 | `POST /workflows/runs/:runId/cleanup/stop` | stop the run's clean-up while it runs (200, `{ run }`); the run's own end is unchanged (§5.3) |
-| `POST /workflows/runs/:runId/continue` `{ nodeId, confirm? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
+| `POST /workflows/runs/:runId/continue` `{ nodeId, confirm?, typed? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). `typed` as for a retry. Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what. A personal API key decides only when a server administrator gave it the `workflow:approve` scope and is still one, as over MCP (`APPROVAL_KEY_NOT_ALLOWED`, 403), and never on a run it started ([MCP.md](MCP.md) §11) |
 | `POST /workflows/hooks/:token` | the webhook (§7) |
 | `GET /http-connections` · `POST` · `PUT /http-connections/:id` · `DELETE …/:id` | connections (§3.3): any member lists them (names, address, header names); a fleet administrator changes them |
@@ -3337,7 +3342,7 @@ answers held in the API process.
   the run has not started offers *Edit* (the editor's own settings sheet, applying to this run
   only), *Insert before*, *Insert after* (a manual approval with one answer, *Done*) and *Delete*,
   asked first. The step that stopped the run offers *Try again* and *Skip*, both asked first; the question
-  names each session a person typed into since the run ended, and when. What
+  names each session of the run a person typed into, and when (§5.1), as *Continue from this step* does. What
   a person changed is marked on its node and in the timeline, by name, with an icon and a word as
   well as the colour. A refusal because the run moved on reads it again.
 - **Continuing an ended run happens on its screen too** (§5.2). The step card offers *Continue from

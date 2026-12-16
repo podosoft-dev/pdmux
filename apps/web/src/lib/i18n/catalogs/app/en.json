@@ -1887,7 +1887,7 @@
       "CONTINUE_BRANCH_OPEN": "Another step that did not finish would run too. Continue from a step before it.",
       "CONTINUE_REFERENCE_UNRESOLVED": "This step reads a value that run does not have.",
       "CONTINUE_CONFIRM_REQUIRED": "This step types into a session. Confirm it to continue.",
-      "LEASE_INTERVENED": "A person typed into the session since the run ended. Look at the terminal first.",
+      "LEASE_INTERVENED": "A person typed into a session of this run. Look at the terminal first.",
       "LEASE_NOT_FOUND": "This run does not hold that session any more.",
       "CLEANUP_RAN": "This run's clean-up already ran, so the step is not tried again here. Continue the run from the step instead.",
       "CLEANUP_RUNNING": "This run's clean-up is still running. Wait for it to end, or stop it.",
@@ -3300,7 +3300,7 @@
       "skipTitle": "Skip this step?",
       "skipWarning": "The run goes on as if “{node}” had finished with nothing to say. Steps that read its output may fail.",
       "typedSinceEnd": {
-        "title": "A person typed into {session} on {host} after the run ended.",
+        "title": "A person typed into {session} on {host}.",
         "hint": "Look at the terminal first. If you go on, the run may type into this session again.",
         "again": "A person typed into the session again in the meantime, so nothing was started. Look at what stands now, then press again."
       },

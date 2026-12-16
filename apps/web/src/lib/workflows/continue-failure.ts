@@ -8,6 +8,7 @@ import { ApiError } from "@podosoft/podokit-api-client";
 import { cutText } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import type { WorkflowTypedSinceEnd } from "./types";
 import { workflowError } from "./wording";
 
 type Copy = Messages["workflows"];
@@ -40,4 +41,14 @@ export function continueFailureWords(cause: unknown, copy: Copy, titleOf: (nodeI
   const subject = subjectText(record.subject);
   const runId = typeof record.runId === "string" && RUN_ID.test(record.runId) ? record.runId : null;
   return { text: subject ? fmt(copy.runView.continueHeld, { subject }) : copy.errors.CONTINUE_SUBJECT_HELD, runId };
+}
+
+/**
+ * The typing a continue was refused for, as the refusal names it. ⚠ NOT READ FROM THE RUN: a continue may take a session
+ * the run had let go of itself, which the run's own list leaves out. Empty for any other refusal.
+ */
+export function typedInRefusal(cause: unknown): WorkflowTypedSinceEnd[] {
+  if (!(cause instanceof ApiError) || cause.code !== "LEASE_INTERVENED") return [];
+  const typed = (cause.details as { typed?: unknown } | null | undefined)?.typed;
+  return Array.isArray(typed) ? typed.filter((one: Partial<WorkflowTypedSinceEnd> | null): one is WorkflowTypedSinceEnd => typeof one?.nodeId === "string" && typeof one.typedAt === "string") : [];
 }

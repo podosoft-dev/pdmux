@@ -228,8 +228,8 @@ export interface RunDetail extends RunView {
    */
   stopped: StoppedLease[];
   /**
-   * The sessions this failed run held in which a person typed after it ended. Trying a step again or skipping it takes
-   * them again, so only a signed-in person who names this typing may (`SeenTyping`). Empty for a read-tier key.
+   * The sessions this ended run held in which a person typed after the run took them. Trying a step again, skipping it or
+   * continuing the run takes them again, so only a signed-in person who names this typing may (`SeenTyping`). Empty for a read-tier key.
    */
   typedSinceEnd: TypedSinceEnd[];
   /** The runs that continue this one, newest first: this run is not changed by them. */
@@ -822,8 +822,13 @@ export class WorkflowsService {
    * here and through nothing else, so whatever a reader is not given of a run (today the trigger's payload; a narrower
    * reader later) is not given to the reader's trace either, with no second change. A test holds the single call site.
    */
-  private async readRun(run: WorkflowRun): Promise<ReturnType<typeof runRead>> {
-    return runRead(run, await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } }));
+  private async readRun(run: WorkflowRun, steps?: WorkflowStep[]): Promise<ReturnType<typeof runRead>> {
+    return runRead(run, steps ?? (await this.stepsOf(run)));
+  }
+
+  /** The steps of a run as they are stored, oldest first. */
+  private stepsOf(run: WorkflowRun): Promise<WorkflowStep[]> {
+    return this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } });
   }
 
   /** A run as `reader` reads it; with a reader, its waiting approvals say whether they may answer them (`ApprovalAnswerView`). */
@@ -839,7 +844,8 @@ export class WorkflowsService {
     });
     const earlier = run.continuedFromRunId ? await this.repos.runs.findOne({ where: { id: run.continuedFromRunId, organizationId }, select: { id: true, createdAt: true } }) : null;
     const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []), await this.groups.ofRuns([run]));
-    const read = await this.readRun(run);
+    const steps = await this.stepsOf(run);
+    const read = await this.readRun(run, steps);
     return {
       ...view,
       continuedFrom: view.continuedFrom ? { ...view.continuedFrom, createdAt: earlier?.createdAt.toISOString() ?? null } : null,
@@ -850,7 +856,7 @@ export class WorkflowsService {
       judgeCostUsd: judgeCost(read.steps),
       held: run.status === "queued" && (await heldBack(this.repos.runs, run.id)),
       stopped: await this.engine.stoppedLeases(run),
-      typedSinceEnd: await this.engine.typedSinceEnd(run),
+      typedSinceEnd: await this.engine.typedSinceEnd(run, steps),
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
     };
   }
@@ -864,7 +870,7 @@ export class WorkflowsService {
     organizationId: string,
     runId: string,
     actor: WorkflowActor,
-    input: { nodeId: string; confirm?: boolean },
+    input: { nodeId: string; confirm?: boolean; typed?: readonly SeenTyping[] },
     options: { allowDisabled?: boolean } = {},
   ): Promise<RunView> {
     const { from, workflow } = await this.continuable(organizationId, runId, actor, options);
@@ -875,6 +881,7 @@ export class WorkflowsService {
       confirm: input.confirm === true,
       startedBy: { id: actor.id, name: actor.name },
       startedViaKeyId: actor.viaKey?.id ?? null,
+      seen: readBy(actor, input.typed ?? []),
     });
     return runView(run, new Map([[workflow.id, workflow.name]]));
   }

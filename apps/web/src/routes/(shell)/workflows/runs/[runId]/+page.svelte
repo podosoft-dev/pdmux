@@ -83,7 +83,7 @@
   import { judgeCostText } from "#lib/workflows/outcome-period.js";
   import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
-  import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
+  import { continueFailureWords, typedInRefusal, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail, WorkflowTypedSinceEnd } from "#lib/workflows/types.js";
   import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
   import { heldRunNote, pauseAtEnd } from "#lib/workflows/self-pause.js";
@@ -167,7 +167,7 @@
   let skipOpen = $state(false);
   let retryOpen = $state(false);
   /**
-   * What a person typed into the run's sessions since it ended, as the open retry or skip dialog says it. ⚠ The request
+   * What a person typed into the run's sessions, as the open retry, skip or continue dialog says it. ⚠ The request
    * names this, not what a later read brought: the person answers for what they read.
    */
   let typedSince = $state.raw<WorkflowTypedSinceEnd[]>([]);
@@ -367,6 +367,21 @@
     open();
   }
 
+  /** The typing that matters to a continue from the step in focus: a session picked again is chosen anew. */
+  const typedCarried = (): WorkflowTypedSinceEnd[] => (run.typedSinceEnd ?? []).filter((one) => focusContinueOk?.carried.includes(one.nodeId));
+
+  /** Opens the continue dialog on the run as it stands now, for the same reason (`askAgain`). */
+  async function askContinue(): Promise<void> {
+    if (busy) return;
+    pin();
+    busy = true;
+    await reload();
+    busy = false;
+    if (!focusContinueOk) return;
+    typedSince = typedCarried();
+    continueOpen = true;
+  }
+
   function openEditor(): void {
     if (!definition || !focusNode) return;
     pin();
@@ -421,14 +436,16 @@
     if (!nodeId || !plan) return false;
     continueFailure = null;
     try {
-      const next = await workflowsApi.continueRun(run.id, nodeId, plan.confirm);
+      const next = await workflowsApi.continueRun(run.id, nodeId, plan.confirm, typedSince);
       toast.success(copy.runView.continueDone);
       await goto(`/workflows/runs/${encodeURIComponent(next.id)}`);
       return true;
     } catch (cause) {
       // In the dialog, above its buttons: a toast lands on the confirm button of a tablet's sheet.
-      continueFailure = continueFailureWords(cause, copy, titleOf);
       await reload();
+      const typed = typedInRefusal(cause);
+      if (typed.length > 0) typedSince = [...typedSince.filter((one) => !typed.some((newer) => newer.nodeId === one.nodeId)), ...typed];
+      continueFailure = typed.length > 0 ? { text: copy.runView.typedSinceEnd.again, runId: null } : continueFailureWords(cause, copy, titleOf);
       return false;
     }
   }
@@ -661,7 +678,7 @@
               {/if}
               {#if focusContinueOk}
                 <!-- Quiet: an outline button among the step's own. The new run is the page that follows. -->
-                <Button size="sm" variant="outline" class="tap-target" disabled={busy} onclick={() => { pin(); continueOpen = true; }} data-testid="workflow-step-continue">
+                <Button size="sm" variant="outline" class="tap-target" disabled={busy} onclick={askContinue} data-testid="workflow-step-continue">
                   <StepForwardIcon class="size-4" aria-hidden="true" />{copy.runView.continue}
                 </Button>
               {/if}
@@ -775,6 +792,7 @@
   confirmLabel={copy.runView.skip}
   testId="workflow-step-skip-confirm"
   details={typedSince.length > 0 ? typedDetails : undefined}
+  roomy
   failure={typedAgain ? typedFailure : undefined}
   onConfirm={() => {
     const step = focusRecoverable;
@@ -790,6 +808,7 @@
   tone="default"
   testId="workflow-step-continue-confirm"
   details={continueWords ? continueDetails : undefined}
+  roomy={typedSince.length > 0}
   failure={continueFailure ? continueFailureLine : undefined}
   onConfirm={continueRun}
 />
@@ -804,6 +823,7 @@
 {#snippet typedFailure()}{copy.runView.typedSinceEnd.again}{/snippet}
 
 {#snippet continueDetails()}
+  {#if typedSince.length > 0}<div class="mb-3">{@render typedDetails()}</div>{/if}
   {#if continueWords}
     <div class="grid min-w-0 gap-1 text-sm" data-testid="workflow-step-continue-summary">
       {#if continueWords.session}<p class="font-medium break-words" data-testid="workflow-step-continue-session">{continueWords.session}</p>{/if}
@@ -830,6 +850,7 @@
   confirmLabel={copy.runView.retry}
   testId="workflow-step-retry-confirm"
   details={typedSince.length > 0 ? typedDetails : undefined}
+  roomy
   failure={typedAgain ? typedFailure : undefined}
   onConfirm={retry}
 />

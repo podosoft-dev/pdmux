@@ -159,10 +159,10 @@ import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporar
 import { removedWithRun, removeSavedOf, removesSaved, SavedFilesLook } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
-import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
+import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine, waitingSince } from "./run-groups";
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
-import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
+import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
@@ -1325,9 +1325,9 @@ export class WorkflowEngine {
    * in one transaction, so a refusal leaves no run behind and no session held.
    *
    * ⚠ THE OLD RUN'S SESSIONS ARE TAKEN AGAIN NOW, NOT WHEN IT STARTS. Its leases went back
-   * when it ended. A session that is gone, held by someone else, or typed into by a person
-   * since the run ended refuses the continue (`SESSION_TAKEN`, `LEASE_INTERVENED`): the
-   * steps after would type into a session that is no longer as the run left it.
+   * when it ended. A session that is gone or held by someone else refuses the continue
+   * (`SESSION_TAKEN`), and so does one a person typed into (`LEASE_INTERVENED`, `expectRead`,
+   * the question a retry and a skip ask): the steps after would type over that person.
    *
    * It is otherwise an ordinary run: it waits for room behind its owner's and its
    * workflow's limits, waits for a start approval when the workflow asks for one, and is
@@ -1341,9 +1341,11 @@ export class WorkflowEngine {
     confirm: boolean;
     startedBy: { id: string; name: string };
     startedViaKeyId?: string | null;
+    /** The typing into the old run's sessions that the person read (`expectRead`). */
+    seen?: readonly SeenTyping[];
   }): Promise<WorkflowRun> {
     const { from, workflow } = input;
-    const { definition, preview, kept } = await this.continuePlan(from, input.nodeId);
+    const { definition, preview, kept, steps } = await this.continuePlan(from, input.nodeId);
     if (preview.confirm && !input.confirm) {
       throw new AppException("CONTINUE_CONFIRM_REQUIRED", `${input.nodeId} types into a session or starts a program there; continue again with confirm: true`, 400, {
         nodeId: input.nodeId,
@@ -1352,6 +1354,7 @@ export class WorkflowEngine {
       });
     }
     const id = randomUUID();
+    const read = await this.expectRead(from, steps, input.seen ?? [], kept);
     const leases = await this.leaseCarried(from, kept, id);
     const row: Partial<WorkflowRun> = {
       id,
@@ -1383,6 +1386,8 @@ export class WorkflowEngine {
       // The same issue: a continued run is another try at it, and its find does not skip it (`QueueMemory`).
       subjectKey: from.subjectKey,
       subjectUrl: from.subjectUrl,
+      // What the person let this run type after: its waits do not take `intervened` for it, as after a retry.
+      ...(read.length > 0 ? { changes: read.map((one) => ({ at: this.date().toISOString(), byId: input.startedBy.id, byName: cutText(input.startedBy.name, 255), revision: 0, action: "acknowledge" as const, ...one })) } : {}),
       ...lockOf(definition),
       createdAt: this.date(),
       startedAt: null,
@@ -1493,12 +1498,11 @@ export class WorkflowEngine {
 
   /**
    * Takes again the sessions the carried steps held when the old run ended, refusing as a
-   * whole: a session gone, held by somebody else, or typed into by a person since the run
-   * ended. An account slot the pick held goes with its session again.
+   * whole: a session gone or held by somebody else. Typing in one was asked about before
+   * (`expectRead`). An account slot the pick held goes with its session again.
    */
   private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[], runId: string): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
     const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
-    const ended = (from.finishedAt ?? from.updatedAt).getTime();
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
     try {
       for (const pick of steps) {
@@ -1510,12 +1514,6 @@ export class WorkflowEngine {
         const view = await this.deps.hosts.getView(from.organizationId, output.hostId).catch(() => null);
         const found = view?.sessions.find((candidate) => sessionKeyOf(candidate, backend) === output.sessionKey);
         if (!found) throw new AppException("SESSION_TAKEN", `The session ${name} is gone`, 409, { nodeId: pick.nodeId, reason: "SESSION_GONE" });
-        // Whole seconds, as the agent reports them: a key pressed in the second the run ended counts as after it.
-        const typed = found.activity?.humanInputAt;
-        // ⚠ A prompt or key pdmux sent itself is not a person's typing (`typedSinceEnd`, `noteHeartbeat`).
-        if (typeof typed === "number" && (typed + 1) * 1000 > ended && !(await this.deps.dispatch.isOwnPrompt?.(output.hostId, { backend, sessionKey: output.sessionKey }, typed, interventionBasis(found.activity?.humanInputBy)))) {
-          throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} since the run ended`, 409, { nodeId: pick.nodeId });
-        }
         let leaseId: string;
         let expiresAt: string;
         try {
@@ -1573,7 +1571,7 @@ export class WorkflowEngine {
     const group = groupOfRun(run, definition);
     if (group) {
       const tried = await startInGroup(this.repos.runs, run, limits, group, patch, this.date());
-      if (tried === "busy") await this.finishRun(run, "cancelled", "GROUP_BUSY", `The lock group ${group.name} was taken, and this workflow does not wait for it`);
+      if (tried === "busy") await this.finishRun(run, "cancelled", "GROUP_BUSY", `The lock group ${group.name} was taken, and this workflow does not wait for it`, run.revision);
       // It stood in line for a moment: whoever saw it there looks again.
       if (tried === "limit" || tried === "off") await this.wakeGroup(run.organizationId, group.name);
       if (tried === "in-line" && !run.lockWaiting) this.changed(run.organizationId);
@@ -1607,7 +1605,7 @@ export class WorkflowEngine {
         ...(run.continuedFromRunId ? { continuedFromRunId: run.continuedFromRunId, continuedFromNodeId: run.continuedFromNodeId } : {}),
         ...(run.dryRun ? { dryRun: true } : {}),
         ...(run.onlyNodeId ? { onlyNodeId: run.onlyNodeId } : {}),
-        ...(run.lockGroup ? { lockGroup: run.lockGroup, lockMode: run.lockMode, lockWaitedSeconds: run.lockWaitSince ? Math.max(0, Math.round((this.now() - run.lockWaitSince.getTime()) / 1000)) : 0 } : {}),
+        ...(run.lockGroup ? { lockGroup: run.lockGroup, lockMode: run.lockMode, lockWaitedSeconds: run.lockWaiting ? Math.max(0, Math.round((this.now() - waitingSince(run).getTime()) / 1000)) : 0 } : {}),
       },
     });
     this.changed(run.organizationId);
@@ -1660,8 +1658,8 @@ export class WorkflowEngine {
   }
 
   /**
-   * The waits of the runs in line: one that waited as long as its workflow lets it ends (`GROUP_WAIT_EXPIRED`; it never
-   * started, so nothing is cleaned up), and one that waits long is told of once. Then each group's front is woken,
+   * The waits of the runs in line, counted from when each got in it: one that waited as long as its workflow lets it ends
+   * (`GROUP_WAIT_EXPIRED`; it never started, so nothing is cleaned up), and one that waits long is told of once. Then each group's front is woken,
    * which is also how a wake that was lost is made up.
    */
   private async sweepGroups(): Promise<void> {
@@ -1672,7 +1670,7 @@ export class WorkflowEngine {
       for (const run of await this.repos.runs.find({ where: { organizationId, lockGroup: name, status: "queued", lockWaiting: true }, order: { lockWaitSince: "ASC" }, take: 200 })) {
         const definition = await this.runDefinition(run).then((read) => read.definition, () => null);
         const group = groupOfRun(run, definition);
-        const waited = this.now() - (run.lockWaitSince ?? run.createdAt).getTime();
+        const waited = this.now() - waitingSince(run).getTime();
         if (!group) continue;
         if (waited >= group.waitMinutes * 60_000) {
           await this.finishRun(run, "cancelled", "GROUP_WAIT_EXPIRED", `It waited ${group.waitMinutes} minutes for the lock group ${name}, as long as this workflow lets it`, run.revision);
@@ -2269,7 +2267,7 @@ export class WorkflowEngine {
    * session first: the CLI ready there means a person finished what it asked, and the step
    * is done (`continue`); still asking is refused; only a plain shell starts it again.
    *
-   * `seen` is the typing after the run's end that the person read (`expectRead`).
+   * `seen` is the typing into the run's sessions that the person read (`expectRead`).
    */
   async retryStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor, seen: readonly SeenTyping[] = []): Promise<{ run: WorkflowRun; outcome: "retried" | "continued" }> {
     // A group runs again through the step inside it that failed; skipping the group goes past it.
@@ -3278,15 +3276,20 @@ export class WorkflowEngine {
   }
 
   /**
-   * The sessions a failed run held in which a person typed after it ended, as their hosts report them now. Trying the run
-   * again takes those sessions anew, and a hold is stopped only by typing after it was taken: nothing else would tell.
-   * What a host has not reported yet is not here, as for a continue.
+   * The sessions an ended run held with a person's typing in them that nobody has let pass, as their hosts report them now.
+   * Going on from the run (a retry, a skip, a continue) takes those sessions anew, and a hold is stopped only by typing
+   * after it was taken: nothing else would tell. What a host has not reported yet is not here.
+   *
+   * ⚠ COUNTED FROM WHEN THE RUN TOOK THE SESSION, NOT FROM ITS END. The run would have typed nothing more there, whatever it
+   * ended of; its lease and the mark on it went with the end. Left out, as the lease leaves them out: what a person let
+   * the run go on after (`acknowledgedUpTo`), what a wait took its `intervened` branch for, and pdmux's own prompts.
+   * `taken`: the steps whose sessions are taken, when not all of the run's are.
    */
-  async typedSinceEnd(run: WorkflowRun, known?: readonly WorkflowStep[]): Promise<TypedSinceEnd[]> {
-    if (run.status !== "failed" || !run.finishedAt) return [];
+  async typedSinceEnd(run: WorkflowRun, known?: readonly WorkflowStep[], taken?: readonly WorkflowStep[]): Promise<TypedSinceEnd[]> {
+    if (!FINAL_RUN.includes(run.status)) return [];
     const steps = known ?? (await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } }));
     const typed: TypedSinceEnd[] = [];
-    for (const pick of heldPicks(steps)) {
+    for (const pick of heldPicks(taken ?? steps)) {
       const session = pickedSession(pick);
       const view = await this.deps.hosts.getView(run.organizationId, session.hostId).catch((error: unknown) => {
         // A host that is gone holds no session to take. ⚠ Any other failure is not "nobody typed".
@@ -3295,10 +3298,9 @@ export class WorkflowEngine {
       });
       const activity = view?.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity;
       const at = activity?.humanInputAt;
-      // Whole seconds, as the agent reports them: a key pressed in the second the run ended counts as after it.
-      // ⚠ A run that ended BECAUSE a person typed has that typing before its end: it counts from the moment the run took the session.
-      const since = run.code === "LEASE_INTERVENED" ? (pick.finishedAt ?? pick.createdAt).getTime() : run.finishedAt.getTime();
-      if (at === undefined || (at + 1) * 1000 <= since) continue;
+      // Whole seconds, as the agent reports them: a key pressed in the second the session was taken counts as after it.
+      if (at === undefined || (at + 1) * 1000 <= takenAt(run, pick)) continue;
+      if (at * 1000 <= (acknowledgedUpTo(run.changes, pick.nodeId) ?? 0) || at * 1000 <= (await this.branchedUpTo(run, steps, pick.nodeId))) continue;
       const by = interventionBasis(activity?.humanInputBy);
       if (await this.deps.dispatch.isOwnPrompt?.(session.hostId, session, at, by)) continue;
       typed.push({ ...session, typedAt: new Date(at * 1000).toISOString(), typedBy: by });
@@ -3306,16 +3308,26 @@ export class WorkflowEngine {
     return typed;
   }
 
+  /** The latest typing, in milliseconds, into the session of the pick `pickId` that a wait of the run took its `intervened` branch for: the run goes on typing there after it. */
+  private async branchedUpTo(run: WorkflowRun, steps: readonly WorkflowStep[], pickId: string): Promise<number> {
+    const waits = steps.filter((step) => step.branch === "intervened" && typeof step.output?.humanInputAt === "string");
+    if (waits.length === 0) return 0;
+    const { definition } = await this.runDefinition(run);
+    const ofPick = waits.filter((wait) => definition.nodes.some((node) => node.id === wait.nodeId && sessionNodeOf(definition, node) === pickId));
+    return Math.max(0, ...ofPick.map((wait) => Date.parse(String(wait.output?.humanInputAt)) || 0));
+  }
+
   /**
-   * Refuses to take a failed run's sessions again while one holds typing from after its end that nobody named (`seen`).
-   * Returns what was named, for the run's record. A key names nothing (`WorkflowsService`), so it is always refused.
+   * Refuses to take an ended run's sessions again while one holds typing that nobody named (`seen`): the one question a
+   * retry, a skip and a continue ask. A continue takes only the sessions of the steps it carries (`taken`). Returns what
+   * was named, for the run's record. A key names nothing (`WorkflowsService`), so it is always refused.
    */
-  private async expectRead(run: WorkflowRun, steps: readonly WorkflowStep[], seen: readonly SeenTyping[]): Promise<SeenTyping[]> {
-    const typed = await this.typedSinceEnd(run, steps);
+  private async expectRead(run: WorkflowRun, steps: readonly WorkflowStep[], seen: readonly SeenTyping[], taken?: readonly WorkflowStep[]): Promise<SeenTyping[]> {
+    const typed = await this.typedSinceEnd(run, steps, taken);
     const unseen = unseenTyping(typed, seen);
     if (unseen[0]) {
       const name = unseen[0].sessionName ?? unseen[0].sessionKey;
-      throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} since the run ended; look at it, then try again on the run's page`, 409, { revision: run.revision, nodeId: unseen[0].nodeId, typed: unseen });
+      throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} after the run took it; look at it, then go on from the run's page`, 409, { revision: run.revision, nodeId: unseen[0].nodeId, typed: unseen });
     }
     return typed.map((one) => ({ nodeId: one.nodeId, seen: one.typedAt }));
   }

@@ -1,6 +1,6 @@
 import type { InterventionBasis } from "../automation/intervention";
 import type { LeaseView } from "../automation/session-dispatch.service";
-import type { WorkflowRunChange, WorkflowStep } from "./workflow.entity";
+import type { WorkflowRun, WorkflowRunChange, WorkflowStep } from "./workflow.entity";
 
 /** A session a run's `session.pick` took. */
 export interface PickedSession {
@@ -23,13 +23,13 @@ export interface StoppedLease extends PickedSession {
   intervenedBy: InterventionBasis | null;
 }
 
-/** A session a failed run held in which a person typed after it ended, as its host reports it; never the text. */
+/** A session an ended run held in which a person typed after the run took it, as its host reports it; never the text. */
 export interface TypedSinceEnd extends PickedSession {
   typedAt: string;
   typedBy: InterventionBasis | null;
 }
 
-/** The typing after the end that a person read before they tried a step of the run again: `TypedSinceEnd.typedAt` of the pick `nodeId`. */
+/** The typing that a person read before they went on from the run: `TypedSinceEnd.typedAt` of the pick `nodeId`. */
 export interface SeenTyping {
   nodeId: string;
   seen: string;
@@ -50,6 +50,11 @@ export function pickedSession(pick: HeldPick): PickedSession {
   return {
     nodeId: pick.nodeId, hostId, hostLabel: textOf(hostLabel), backend: backend === "native" ? "native" : "tmux", sessionKey, sessionName: textOf(sessionName),
   };
+}
+
+/** When the run took the session of `pick`, in milliseconds. A step carried over kept its old times: that session was taken when the new run was made. */
+export function takenAt(run: Pick<WorkflowRun, "createdAt">, pick: Pick<WorkflowStep, "carriedFromRunId" | "createdAt" | "finishedAt">): number {
+  return (pick.carriedFromRunId ? run.createdAt : (pick.finishedAt ?? pick.createdAt)).getTime();
 }
 
 const textOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -102,7 +107,7 @@ export function stoppedLeases(steps: readonly WorkflowStep[], leases: readonly L
  */
 export function acknowledgedUpTo(changes: readonly WorkflowRunChange[] | null | undefined, nodeId: string): number | null {
   const times = (changes ?? [])
-    // An `acknowledge` names one session; a retry or a skip of a failed run the ones typed into after it ended.
+    // An `acknowledge` names one session; a retry or a skip of a failed run the ones a person typed into.
     .flatMap((change) => [...(change.action === "acknowledge" && change.nodeId && change.seen ? [{ nodeId: change.nodeId, seen: change.seen }] : []), ...(change.typed ?? [])])
     .flatMap((read) => (read.nodeId === nodeId && Number.isFinite(Date.parse(read.seen)) ? [Date.parse(read.seen)] : []));
   return times.length > 0 ? Math.max(...times) : null;

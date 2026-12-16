@@ -1759,8 +1759,8 @@ describe("[TC-PDAUTO-187] the tools that try a failed run again say when a perso
   it("[TC-PDAUTO-187] name the refusal, that nothing is sent, and that only a person goes on", async () => {
     const tools = (await (await connectFleet("operate")).client.listTools()).tools;
     const said = (name: string): string => tools.find((tool) => tool.name === name)?.description ?? "";
-    expect(said("workflow_step_retry")).toMatch(/after it ended may be working there: it is refused \(LEASE_INTERVENED\) and nothing is sent; only a person can go on, on the run's page/);
-    expect(said("workflow_step_skip")).toMatch(/LEASE_INTERVENED.*typed into one of its sessions after it ended/);
+    expect(said("workflow_step_retry")).toMatch(/while it ran or after it ended, may be working there: it is refused \(LEASE_INTERVENED\) and nothing is sent; only a person can go on, on the run's page/);
+    expect(said("workflow_step_skip")).toMatch(/LEASE_INTERVENED.*typed into one of its sessions, as for workflow_step_retry/);
     // Neither takes a word that stands in for the person's.
     for (const name of ["workflow_step_retry", "workflow_step_skip"]) expect(Object.keys((tools.find((tool) => tool.name === name)?.inputSchema as { properties: object }).properties)).toEqual(["runId", "stepId", "revision"]);
   });
