@@ -127,8 +127,11 @@ func TestWritableForAI(t *testing.T) {
 				t.Fatalf("%s: %v", path, err)
 			}
 		}
+		for _, path := range []string{filepath.Join(root, "other.txt"), "../other.txt", "up/x.txt"} {
+			codeIs(t, writableForAI(work, path), "ANSWER_OUTSIDE")
+		}
 		for _, path := range []string{
-			filepath.Join(root, "other.txt"), "../other.txt", "dangling", "up/x.txt", "gitlink/config", ".git/hooks/pre-commit",
+			"dangling", "gitlink/config", ".git/hooks/pre-commit",
 			".github/workflows/ci.yml", "deep/.claude/settings.json", ".env", ".env.local", "src/.ENV", ".npmrc", ".bashrc", ".zshrc",
 			"x/.ssh/authorized_keys", ".mcp.json", work, ".",
 		} {
@@ -158,6 +161,71 @@ func TestWritableForAI(t *testing.T) {
 			t.Fatalf("writes %q", refused.writes)
 		}
 	})
+}
+
+// A write outside the CLI's folder has a code of its own, which the server answers with a refusal;
+// every other reason stays ANSWER_PATH, a person's.
+func TestAnswerOutside(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	home := resultHome(t)
+	work := filepath.Join(home, "work")
+	outside := filepath.Join(home, "elsewhere")
+	mustDo(t, os.MkdirAll(filepath.Join(work, "src"), 0o755))
+	mustDo(t, os.MkdirAll(outside, 0o755))
+	mustDo(t, os.Symlink(outside, filepath.Join(work, "away")))
+	mustDo(t, os.Symlink(filepath.Join(outside, "gone"), filepath.Join(work, "dangling")))
+	saved := answerFolder
+	answerFolder = func(context.Context, int) string { return work }
+	defer func() { answerFolder = saved }()
+
+	t.Run("[TC-PDAGENT-388] an absolute path, `..` and a link inside the folder that lead out: ANSWER_OUTSIDE", func(t *testing.T) {
+		for _, path := range []string{
+			filepath.Join(outside, "a.txt"), "../elsewhere/a.txt", filepath.Join(work, "src", "..", "..", "elsewhere", "a.txt"),
+			"away/a.txt", "away/new/b.txt", filepath.Join(home, ".bashrc"), work + "-2/a.txt", filepath.Join(home, "elsewhere", "naïve 🙂.txt"),
+		} {
+			codeIs(t, writableForAI(work, path), "ANSWER_OUTSIDE")
+		}
+	})
+
+	t.Run("[TC-PDAGENT-388] a dot name, a link that leads nowhere, the folder itself, the home folder: still ANSWER_PATH", func(t *testing.T) {
+		for _, path := range []string{".env", "src/.git/config", "dangling", ".", work} {
+			codeIs(t, writableForAI(work, path), "ANSWER_PATH")
+		}
+		// The CLI working in the home folder: inside it or outside it, a person's.
+		for _, path := range []string{"notes.txt", filepath.Join(filepath.Dir(home), "a.txt")} {
+			codeIs(t, writableForAI(home, path), "ANSWER_PATH")
+		}
+	})
+
+	path := filepath.Join(outside, "a.txt")
+	for _, dialog := range []struct{ tool, title string }{{"Write", "Create file"}, {"Edit", "Edit file"}} {
+		look := func() dispatchLook { return resultDialog(t, dialog.tool, dialog.title, "../elsewhere/a.txt", path) }
+
+		t.Run("[TC-PDAGENT-388] "+dialog.tool+" outside, allowed: nothing is pressed, ANSWER_OUTSIDE; the refusal after it is pressed", func(t *testing.T) {
+			session := &scripted{looks: []dispatchLook{look(), at("busy", "claude")}}
+			_, err := quick().run(ctx, session, answerOf("allow", nil))
+			codeIs(t, err, "ANSWER_OUTSIDE")
+			if len(session.writes) != 0 {
+				t.Fatalf("pressed %q", session.writes)
+			}
+			refused := &scripted{looks: []dispatchLook{look(), at("idle", "claude"), at("idle", "claude"), at("busy", "claude")}}
+			_, _ = quick().run(ctx, refused, answerOf("refuse", func(c *protocol.AgentDispatch) { c.Text = "write inside the folder" }))
+			if len(refused.writes) == 0 || refused.writes[0] != "key:escape" {
+				t.Fatalf("writes %q", refused.writes)
+			}
+		})
+
+		t.Run("[TC-PDAGENT-388] "+dialog.tool+" outside with a result file named: the result file's rules, ANSWER_PATH", func(t *testing.T) {
+			named := "~/" + resultRel
+			session := &scripted{looks: []dispatchLook{look(), at("busy", "claude")}}
+			_, err := quick().run(ctx, session, answerOf("allow", func(c *protocol.AgentDispatch) { c.Answer.ResultFile = &named }))
+			codeIs(t, err, "ANSWER_PATH")
+			if len(session.writes) != 0 {
+				t.Fatalf("pressed %q", session.writes)
+			}
+		})
+	}
 }
 
 func TestAnswerGuards(t *testing.T) {

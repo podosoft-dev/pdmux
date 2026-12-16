@@ -336,9 +336,12 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 	if answer.Act == "allow" && fileTools[deref(ask.Tool)] != nil {
 		// The judge saw the path and never the content.
 		if err := writableForAI(folder, ask.Text); err != nil {
-			// pdmux's own result file, written with Write (never Edit): ownResultFile.
-			if deref(answer.ResultFile) == "" || deref(ask.Tool) != "Write" {
+			if deref(answer.ResultFile) == "" {
 				return seen, err
+			}
+			// pdmux's own result file, written with Write (never Edit): ownResultFile.
+			if deref(ask.Tool) != "Write" {
+				return seen, refuse("ANSWER_PATH", "The AI may allow the result file pdmux named for this step only to the Write tool; a person answers")
 			}
 			if err := ownResultFile(*answer.ResultFile, ask.Text); err != nil {
 				return seen, err

@@ -156,9 +156,9 @@ func TestOwnResultFilePress(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDAGENT-382] without the server naming it, the rules of every path: a person's", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-382] without the server naming it, the rules of every path: outside the folder, not pressed", func(t *testing.T) {
 		writes, err := press(resultDialog(t, "Write", "Create file", shown, path), nil)
-		codeIs(t, err, "ANSWER_PATH")
+		codeIs(t, err, "ANSWER_OUTSIDE")
 		if len(writes) != 0 {
 			t.Fatalf("pressed %q", writes)
 		}

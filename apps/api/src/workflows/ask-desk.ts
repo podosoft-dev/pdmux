@@ -3,7 +3,7 @@ import { QUESTIONS_REPEAT_LIMIT, readQuestions, type QuestionsConfig } from "@pd
 import { muxAskSchema, type ExecResult, type MuxActivity, type MuxAsk } from "@pdmux/protocol";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 import { personAnswerOutput } from "./person-answer";
-import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OWN_FILE_REASON, PARTIAL_REASON, PARTIAL_REFUSALS, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict } from "./ask-decide";
+import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OUTSIDE_REASON, outsideWords, OWN_FILE_REASON, OWN_REFUSALS, ownRefusal, PARTIAL_REASON, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict, type OwnRefusal } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
 
@@ -35,7 +35,7 @@ interface DeskState {
   ask: MuxAsk | null;
   judgeUntil: number | null;
   press: AskPress | null;
-  verdict: { reason: string; costUsd: number | null; durationMs: number | null; by?: "pdmux" } | null;
+  verdict: { reason: string; costUsd: number | null; durationMs: number | null; by?: "pdmux"; refused?: OwnRefusal } | null;
   /** Judge calls in this step (`max`), failed ones too. */
   judged: number;
   /** How often each question or plan came, and how often each permission was refused, by `askKey`. */
@@ -56,8 +56,9 @@ interface DeskState {
   since: DeskSince | null;
   /** When the turn first showed a question with no report from the CLI's hooks (ms); null while there is none (`unreported`). */
   noAskSince?: number | null;
-  /** pdmux's own refusals of a command its dialog showed only in part (`PARTIAL_REFUSALS`). */
+  /** pdmux's own refusals in this step, of a command its dialog showed only in part and of a write outside the folder (`OWN_REFUSALS` each). */
   partial?: number;
+  outside?: number;
   /** The occurrence whose answer the agent refused once (`moved`): it is taken up again once, then it is a person's. */
   moved?: string | null;
 }
@@ -465,7 +466,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (filled && !filled.ok) return this.hold(ask, "rules", `${HELD_REASON.rules}: ${filled.missing}`, undefined, undefined, filled.missing);
     const rules = filled?.ok ? filled.text : null;
     const resultFile = this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null;
-    const stdin = decideStdin({ purpose, rules, ask, history: this.desk.decisions, nonce, resultFile });
+    const stdin = decideStdin({ purpose, rules, ask, history: this.desk.decisions, nonce, resultFile, refusedOutside: (this.desk.outside ?? 0) > 0 });
     if (stdin === null) return this.hold(ask, "judge-failed", "The question and the task were too long to send to the judge");
     const timeoutMs = Math.max(1_000, (this.desk.judgeUntil ?? this.port.now()) - this.port.now());
     const exec = judgeExec(ask, this.questions.model, timeoutMs);
@@ -523,9 +524,9 @@ class Desk<Run, Step extends DeskStep, Session> {
     }
     // The Escape of a refusal went in and its words could not follow: refused all the same, with a note.
     const wordless = delivered.kind === "done" && delivered.status === "failed" && delivered.code === REFUSED_NO_WORDS && press?.answer.act === "refuse";
-    if (delivered.kind === "done" && delivered.status === "failed" && delivered.code === "ANSWER_PARTIAL" && ask && press?.answer.act !== "refuse") {
-      return this.partial(ask, cost);
-    }
+    // ⚠ ONLY AFTER AN ALLOW: a refusal the agent would not press is a person's, never sent again.
+    const refusal = delivered.kind === "done" && delivered.status === "failed" && press?.answer.act === "allow" ? ownRefusal(delivered.code) : null;
+    if (refusal && ask) return this.refuse(refusal, ask, cost);
     if (delivered.kind === "done" && delivered.status === "failed" && /^(ANSWER_|PERSON_TYPING)/.test(delivered.code ?? "")) {
       // The agent did not recognise what it saw, or a person is at the keys: theirs from here.
       return this.hold(ask, "not-pressed", `${HELD_REASON["not-pressed"]}: ${delivered.message ?? delivered.code ?? ""}`, cost);
@@ -533,7 +534,8 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (delivered.kind !== "done" || (delivered.status !== "succeeded" && !wordless) || !ask || !press) return this.finish(delivered);
     const reason = this.desk.verdict?.reason ?? "";
     const by = this.desk.verdict?.by ?? "ai";
-    const entry = this.decision(askKind(ask), askLine(ask), by, press.answerText, wordless ? `${reason} (${NO_WORDS_NOTE})`.trim() : reason, cost);
+    const refusedWhy = this.desk.verdict?.refused;
+    const entry = { ...this.decision(askKind(ask), askLine(ask), by, press.answerText, wordless ? `${reason} (${NO_WORDS_NOTE})`.trim() : reason, cost), ...(refusedWhy ? { refused: refusedWhy } : {}) };
     const next: Partial<DeskState> = { decisions: withDecision(this.desk.decisions, entry), press: null, ask: null };
     if (ask.kind === "permission") {
       const refused = press.answer.act === "refuse";
@@ -573,17 +575,22 @@ class Desk<Run, Step extends DeskStep, Session> {
   }
 
   /**
-   * The dialog shows only the end of the command (the agent's `ANSWER_PARTIAL`): nothing the AI allows
-   * is pressed on it. pdmux refuses it with its own words (`PARTIAL_WORDS`), no judge, by `pdmux`;
-   * the agent presses a refusal only on the dialog it checked. After `PARTIAL_REFUSALS` in this step
-   * the question is a person's, saying why.
+   * The agent did not press what the AI allowed, for a reason pdmux can tell the CLI itself: the dialog shows only
+   * the end of the command (`ANSWER_PARTIAL`), or the file is outside the working folder (`ANSWER_OUTSIDE`). pdmux
+   * refuses it with its own words, no judge, by `pdmux`, and the turn goes on. ⚠ A REFUSAL IS ALL IT SENDS: the
+   * agent's check stands, and nothing here allows what it kept back. After `OWN_REFUSALS` of that kind in this step
+   * the question is a person's, saying why. The count is saved before the refusal leaves.
    */
-  private async partial(ask: MuxAsk, cost: { costUsd: number | null; durationMs: number | null }): Promise<DeskResult> {
-    const count = this.desk.partial ?? 0;
-    if (count >= PARTIAL_REFUSALS) return this.hold(ask, "partial", HELD_REASON.partial, cost);
-    const press = askPress({ kind: "refuse", words: PARTIAL_WORDS }, ask, "manual");
-    const verdict = { reason: PARTIAL_REASON, costUsd: null, durationMs: null, by: "pdmux" as const };
-    if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null, partial: count + 1 }))) return this.conflict();
+  private async refuse(why: OwnRefusal, ask: MuxAsk, cost: { costUsd: number | null; durationMs: number | null }): Promise<DeskResult> {
+    const count = (this.desk[why] ?? 0) + 1;
+    if (count > OWN_REFUSALS) return this.hold(ask, why, HELD_REASON[why], cost);
+    const own =
+      why === "partial"
+        ? { words: PARTIAL_WORDS, reason: PARTIAL_REASON, counted: { partial: count } }
+        : { words: outsideWords(this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null), reason: OUTSIDE_REASON, counted: { outside: count } };
+    const press = askPress({ kind: "refuse", words: own.words }, ask, "manual");
+    const verdict = { reason: own.reason, costUsd: null, durationMs: null, by: "pdmux" as const, refused: why };
+    if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null, ...own.counted }))) return this.conflict();
     return this.press(ask, press);
   }
 
@@ -623,6 +630,7 @@ export const HELD_REASON: Record<AskHeld, string> = {
   "agent-too-old": "The host's agent is too old to name each question it holds; update it from the dashboard",
   moved: "A person answered in the terminal, or the CLI went on, before the AI's answer went in, so nothing was pressed",
   partial: "The CLI's dialog showed only a part of the command again after pdmux refused such commands twice in this step, so a person answers",
+  outside: "The AI allowed a write outside the session's working folder again after pdmux refused such writes twice in this step, so a person answers",
   "not-pressed": "The agent did not press the answer",
   "auto-mode": "In auto mode a permission the CLI still asks for is a person's; the AI may not allow it",
   "dry-run": "A dry run: the AI would answer this, and no judge was run",

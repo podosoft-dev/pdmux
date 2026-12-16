@@ -562,6 +562,10 @@ func realPath(path string) (string, bool) {
 // .vscode, .config …) is a person's, so is every write when the folder is the
 // home or a system folder, and a file with more than one hard link (its other
 // name may be anywhere).
+//
+// ⚠ ITS OWN CODE FOR A FILE OUTSIDE THE FOLDER (ANSWER_OUTSIDE), AND FOR NOTHING
+// ELSE. The server answers that one with a refusal that names the folder, and the
+// turn goes on; every other reason is ANSWER_PATH, a person's. Neither is pressed.
 func writableForAI(folder, path string) error {
 	no := func(what string) error {
 		return refuse("ANSWER_PATH", "The AI may allow a write only inside the session's working folder, and not %s; a person answers", what)
@@ -584,8 +588,11 @@ func writableForAI(folder, path string) error {
 		return no("through a link that leads nowhere")
 	}
 	rel, err := filepath.Rel(root, target)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return no("to a file outside it")
+	if err != nil || rel == "." {
+		return no("where the path names no file in it")
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return refuse("ANSWER_OUTSIDE", "The AI may allow a write only inside the session's working folder, and not to a file outside it; nothing is pressed")
 	}
 	for _, part := range strings.Split(rel, string(filepath.Separator)) {
 		if strings.IndexFunc(part, unicode.IsControl) >= 0 {

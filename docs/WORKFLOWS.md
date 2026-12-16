@@ -870,6 +870,24 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   with no counter on the screen. Anything else goes to a person, as before. At most two such
   refusals per step and pass; the third goes to a person (`partial`). A dialog that shows the
   beginning of a command was never seen, and goes to a person.
+- **A write outside the working folder.** When the AI allows a Write or an Edit of a file that, after
+  following links and `..`, is outside the CLI's working folder, the agent presses nothing and
+  answers `ANSWER_OUTSIDE`. pdmux then refuses it with its own words and no judge (`by` is `pdmux`,
+  no cost), and the turn goes on: "pdmux allows a write only inside this session's working folder, and
+  this file is outside it. Write it inside the working folder instead, and do not write outside it
+  with a command either." In a step with a result file the words also name that file, as the one file
+  outside the folder that may be written, with the Write tool. The next judge of the step reads the
+  refused path and these words with the questions already answered, as data: the agent does not see
+  where a command writes, so a command that writes there instead is the judge's to refuse. From the
+  first such refusal on, the judge is also told so as an instruction: refuse every command that would
+  write, copy, move, link or delete outside the folder, except on the result file and a place the
+  author's rules name. At most two such refusals per step and pass, whatever the paths; the third
+  goes to a person (`outside`, or `repeated` when it is the same file again), and so does a refusal
+  the agent does not press. Nothing here allows such a write. A write kept back for
+  any other reason (`ANSWER_PATH`: a name that begins with a dot, a link that leads nowhere, a CLI
+  that works in the home folder, a path that is not the result file pdmux named) goes to a person, and
+  so does every one from an agent that does not know `ANSWER_OUTSIDE`. In auto mode the AI allows
+  nothing, so such a write is a person's.
 - **What a hostile repository, issue or command output can still reach.** In the default mode, with
   AI answers on, it can reach anything the host's user can do, because the judge sees only a
   command's text: an allowed `npm test`, `make` or `./script.sh` runs whatever the repository holds,
@@ -983,10 +1001,10 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
   the credentials of an address become `***`), `answer` (what was pressed, in words),
-  `reason`, `by` (`ai`, `pdmux` for its own result file or its refusal of a command shown in part, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `why` (the code of `held` below, when pdmux wrote the reason; the run page words it in its reader's language, and `reason` keeps the English; absent when the reason is the AI's own), `detail` (what those words leave out: the value the rules name, the judge program's message), `costUsd`, `durationMs`. `costUsd` on
+  `reason`, `by` (`ai`, `pdmux` for its own result file or its own refusal, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `refused` (on a refusal by `pdmux`: `partial`, a command shown in part, or `outside`, a write outside the working folder; a run of before has none, and its refusals were `partial`), `why` (the code of `held` below, when pdmux wrote the reason; the run page words it in its reader's language, and `reason` keeps the English; absent when the reason is the AI's own), `detail` (what those words leave out: the value the rules name, the judge program's message), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost; `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
-  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`, `partial`; the
+  `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`, `partial`, `outside`; the
   run page says each in a sentence). `no-hooks` is given only when the host reports the CLI's hooks
   absent; otherwise a question the screen shows before its hook report, the step's first as any
   later one, waits up to 10 s for it, is taken up when it comes, and else goes to a person as

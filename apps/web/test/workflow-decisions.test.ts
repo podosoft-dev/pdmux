@@ -6,7 +6,10 @@ import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
 import { decisionHeldText, decisionReasonText, shownOutputKey, taskDecisions } from "../src/lib/workflows/task-view";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
-vi.mock("$app/state", () => ({ page: { data: { locale: "en", messages: english } } }));
+/** The page's language and its words; a test that draws another language puts the English back. */
+const shown = vi.hoisted(() => ({ data: {} as Record<string, unknown> }));
+shown.data = { locale: "en", messages: english };
+vi.mock("$app/state", () => ({ page: shown }));
 
 const LONG = `Which database should the migration use? ${"x".repeat(250)} 😀`;
 const DECISIONS = [
@@ -45,7 +48,7 @@ describe("[TC-PDWEB-368] a run lists what a task answered under its step", () =>
     for (const reason of reasons) expect(decisionHeldText({ held: reason }, english.workflows), reason).toBeTruthy();
     expect(decisionHeldText({ held: "something-new" }, english.workflows)).toBeNull();
     expect(decisionHeldText(null, english.workflows)).toBeNull();
-    // pdmux's own answers: it allows only its result file and refuses only a command shown in part.
+    // pdmux's own answers: it allows only its result file; a refusal of before does not say why, and was a command shown in part.
     const refused = { by: "pdmux" as const, question: "Bash: set -e", answer: "refuse: pdmux can check a command only when its question shows all of it.", reason: "x" };
     for (const copy of [english.workflows, korean.workflows]) {
       expect(decisionReasonText(refused, copy)).toBe(copy.runView.task.partialRefused);
@@ -115,5 +118,28 @@ describe("[TC-PDWEB-411] the reason a question went to a person reads in the pag
     const [ai] = taskDecisions("agent.task", { decisions: [{ ...notPressed, why: undefined, reason: "It deletes data" }] });
     expect(decisionReasonText(ai, copy as never)).toBe("It deletes data");
     expect(decisionReasonText(taskDecisions("agent.task", { decisions: [DECISIONS[1]] })[0], copy as never)).toBe("A deletion needs a person.");
+  });
+});
+
+describe("[TC-PDWEB-415] the run page says why pdmux refused what the AI allowed: a write outside the folder, or a command shown in part", () => {
+  const row = { at: "2026-12-16T01:02:00.000Z", kind: "permission", question: "Write: /tmp/elsewhere/a.txt", answer: "refuse: pdmux allows a write only inside this session's working folder", reason: "pdmux refused it", by: "pdmux", costUsd: null, durationMs: null };
+  const reasons = (body: string) => [...body.matchAll(/data-testid="workflow-timeline-decision-reason">([^<]*)</g)].map((match) => match[1]);
+
+  it("each refusal has its own sentence under the step, in the page's language, and neither is the other's", () => {
+    const data = shown.data;
+    try {
+      for (const [locale, messages] of [["en", english], ["ko", korean]] as const) {
+        shown.data = { locale, messages };
+        const words = messages.workflows.runView.task;
+        const body = draw("agent.task", { decisions: [{ ...row, refused: "outside" }, { ...row, question: "Bash: set -e", refused: "partial" }], held: "outside" });
+        expect(reasons(body), locale).toEqual([words.outsideRefused, words.partialRefused]);
+        expect(words.outsideRefused, locale).not.toBe(words.partialRefused);
+        expect(body, locale).toContain(words.held.outside);
+      }
+    } finally {
+      shown.data = data;
+    }
+    expect(english.workflows.runView.task.outsideRefused).toContain("outside the working folder");
+    expect(korean.workflows.runView.task.outsideRefused).not.toBe(english.workflows.runView.task.outsideRefused);
   });
 });

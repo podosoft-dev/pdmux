@@ -8,6 +8,11 @@
   so a commit made in another worktree or the main checkout while the run works no longer lets an
   issue queue close an issue the run did not commit for; a commit made only in a worktree the run
   created goes to a person.
+- When the AI allows a write outside the session's working folder, the run no longer waits for a
+  person: the write is still not made, pdmux refuses it in its own words (write inside the folder; the
+  step's result file is the one exception, named with its path) and the turn goes on. At most twice
+  per step, then it is a person's. Needs an agent that reports such a write as `ANSWER_OUTSIDE`; with
+  an older one a person answers, as before.
 
 ## 0.23.0
 

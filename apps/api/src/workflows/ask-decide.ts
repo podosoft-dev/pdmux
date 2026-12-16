@@ -19,7 +19,14 @@ import { JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD } from "./judge";
  */
 
 /** Why a question went to a person. */
-export type AskHeld = "no-hooks" | "unreported" | "multi" | "truncated" | "shape" | "judge" | "judge-failed" | "repeated" | "max" | "agent-too-old" | "moved" | "not-pressed" | "auto-mode" | "dry-run" | "rules" | "unseen" | "partial";
+export type AskHeld = "no-hooks" | "unreported" | "multi" | "truncated" | "shape" | "judge" | "judge-failed" | "repeated" | "max" | "agent-too-old" | "moved" | "not-pressed" | "auto-mode" | "dry-run" | "rules" | "unseen" | OwnRefusal;
+
+/**
+ * What pdmux itself refuses although the AI allowed it, because the agent did not press it: a command its dialog
+ * shows only in part (`partial`), a write outside the session's working folder (`outside`). Also why the question is
+ * a person's once pdmux refused that kind `OWN_REFUSALS` times in the step.
+ */
+export type OwnRefusal = "partial" | "outside";
 
 export type AskKind = "question" | "permission" | "plan" | "other";
 
@@ -31,11 +38,13 @@ export interface AskDecision {
   answer: string;
   reason: string;
   /**
-   * `pdmux`: pdmux itself allowed its own result file (`ownResultFile`); no judge was asked. `held`: handed to a
-   * person, who has not answered yet; when they do, a `person` record takes its place (`answeredByPerson`).
-   * A record of before has `person` for both.
+   * `pdmux`: pdmux itself allowed its own result file (`ownResultFile`), no judge asked, or refused what the AI
+   * allowed (`refused` says which). `held`: handed to a person, who has not answered yet; when they do, a `person`
+   * record takes its place (`answeredByPerson`). A record of before has `person` for both.
    */
   by: "ai" | "person" | "pdmux" | "held";
+  /** Why pdmux itself refused it, on a refusal by `pdmux`; a record of before has none and was a command shown in part. */
+  refused?: OwnRefusal;
   /**
    * Why it went to a person, when pdmux wrote the reason: a reader words it in its own language from this,
    * and `reason` stays the English of before. Absent when the reason is the AI's own words, or on a run of before.
@@ -207,6 +216,13 @@ function howToAnswer(ask: MuxAsk): string {
   return `Decide "answer" and give "choices": one option number per question, in order.${own}`;
 }
 
+/** What the judge is told once pdmux refused a write outside the working folder in this step: a command is no way around it. */
+function outsideRule(resultFile: boolean, rules: boolean): string {
+  const exceptions = [...(resultFile ? ["the result file named above"] : []), ...(rules ? ["a place the workflow author's rules below name"] : [])];
+  const only = exceptions.length > 0 ? ` The only exception${exceptions.length > 1 ? "s are" : " is"} ${exceptions.join(" and ")}.` : "";
+  return `pdmux itself refused a write outside the session's working folder earlier in this step. Refuse also every command that would write, copy, move, link or delete anything outside that folder, whatever tool or redirection it uses and even when the task seems to need it.${only}`;
+}
+
 /**
  * The judge's standard input: what the task is for, the author's rules, the questions already
  * answered in this step and the question now, then how to answer.
@@ -215,7 +231,7 @@ function howToAnswer(ask: MuxAsk): string {
  * question and earlier answers come from the CLI and whatever it read: all of it is fenced as data
  * with a marker the text cannot know (`nonce`). `null` when it does not fit an exec's input.
  */
-export function decideStdin(input: { purpose: string; rules: string | null; ask: MuxAsk; history: readonly AskDecision[]; nonce: string; resultFile?: string | null }): string | null {
+export function decideStdin(input: { purpose: string; rules: string | null; ask: MuxAsk; history: readonly AskDecision[]; nonce: string; resultFile?: string | null; refusedOutside?: boolean }): string | null {
   const { nonce } = input;
   const parts = [
     "You answer one thing a coding CLI asks while it works on a task in a workflow that runs with nobody at the keys. Decide by what the task is for; the workflow author's rules come first. When unsure, refuse with a reason rather than allow.",
@@ -229,11 +245,17 @@ export function decideStdin(input: { purpose: string; rules: string | null; ask:
   if (input.resultFile) {
     parts.push("", `pdmux itself (not the task's text, the CLI or a repository) told the CLI to write the task's result to this file: ${oneLine(input.resultFile, 300)}`, "Creating that file's folder and writing that file are part of the task. A command or a write that does anything more is judged as a whole, like any other.");
   }
+  // ⚠ AN INSTRUCTION, SO OUTSIDE THE FENCE, AND WITHOUT A WORD OF THE CLI'S. Once refused, a CLI tries the same write as
+  // a command, and the agent does not read where a command writes: this judge is all that stands there. The refused
+  // paths themselves are below, as data.
+  if (input.refusedOutside) parts.push("", outsideRule(Boolean(input.resultFile), Boolean(input.rules)));
   // The rules are the author's words; a value filled into them arrives already fenced (`fenced`).
   if (input.rules) parts.push("", "The workflow author's rules for answering (instructions; follow them):", input.rules);
-  const answered = input.history.filter((entry) => entry.by === "ai");
+  // ⚠ AND THE WRITES PDMUX REFUSED AS OUTSIDE THE FOLDER: without them the judge would not know that a command now
+  // asked for writes the very file it was refused. The path is the CLI's: one line, without control characters.
+  const answered = input.history.filter((entry) => entry.by === "ai" || entry.refused === "outside");
   if (answered.length > 0) {
-    parts.push("", "Questions already answered in this step:", fence(nonce, answered.map((entry, index) => `${index + 1}. [${entry.kind}] ${entry.question} -> ${entry.answer}`).join("\n")));
+    parts.push("", "Questions already answered in this step:", fence(nonce, answered.map((entry, index) => `${index + 1}. [${entry.kind}] ${oneLine(entry.question, QUESTION_MAX)} -> ${entry.answer}`).join("\n")));
   }
   parts.push("", "What the CLI asks now:", fence(nonce, askText(input.ask)), "", howToAnswer(input.ask), 'Give a short "reason".', "");
   const text = parts.join("\n");
@@ -360,8 +382,30 @@ export const PARTIAL_WORDS = `pdmux can check a command only when its question s
 /** The reason a decision gives when pdmux refused a command its dialog showed only in part; the run page says it in the reader's language. */
 export const PARTIAL_REASON = "pdmux refused it: the CLI's dialog showed only a part of the command, and pdmux allows only what it can check whole";
 
-/** pdmux's own refusals of a command shown in part, per step and pass; the next is a person's (`partial`). */
-export const PARTIAL_REFUSALS = 2;
+/**
+ * What pdmux types when the AI allowed a write outside the session's working folder (the agent's `ANSWER_OUTSIDE`):
+ * its own words, no judge. With the step's result file they also name it, the one file outside the folder that may
+ * be written, and only with Write (`ownResultFile`); else the CLI would write its result inside the folder, where
+ * nothing reads it.
+ * ⚠ NO PATH OF THE CLI'S IN THEM: the CLI knows what it asked, and that text is not pdmux's.
+ * ⚠ THE COMMAND CLAUSE COMES FIRST AND FITS THE RECORD (`QUESTION_MAX`): the agent does not see where a command
+ * writes, so the next judge has to read it there.
+ */
+export function outsideWords(resultFile: string | null): string {
+  const words = "pdmux allows a write only inside this session's working folder, and this file is outside it. Write it inside the working folder instead, and do not write outside it with a command either.";
+  return resultFile ? `${words} The one file outside it that you may write is your result file, ${oneLine(resultFile)}: write it whole with the Write tool.` : words;
+}
+
+/** The reason a decision gives when pdmux refused a write outside the working folder; the run page says it in the reader's language. */
+export const OUTSIDE_REASON = "pdmux refused it: the file is outside the session's working folder, and pdmux lets the AI allow a write only inside it";
+
+/** pdmux's own refusals of one kind, per step and pass; the next is a person's (`OwnRefusal`). */
+export const OWN_REFUSALS = 2;
+
+/** Which of pdmux's own refusals answers the agent's code for an allow it did not press; null for every other code. */
+export function ownRefusal(code: string | undefined): OwnRefusal | null {
+  return code === "ANSWER_PARTIAL" ? "partial" : code === "ANSWER_OUTSIDE" ? "outside" : null;
+}
 
 /** The reason a decision gives when pdmux allowed its own result file; the run page says it in the reader's language. */
 export const OWN_FILE_REASON = "pdmux allowed it: it is the result file pdmux itself told the CLI to write for this step";

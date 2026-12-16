@@ -52,10 +52,12 @@ export interface DecisionView {
   /** `permission`, `plan` or `question`, as the engine recorded it; missing on a run before it did. */
   kind?: string;
   /**
-   * `pdmux`: pdmux itself allowed the result file it told the CLI to write, or refused a command shown in part; no judge was asked.
+   * `pdmux`: pdmux itself allowed the result file it told the CLI to write, or refused what the AI allowed (`refused`).
    * `held`: handed to a person who has not answered (yet); a run of before recorded that as `person`.
    */
   by: "ai" | "person" | "pdmux" | "held";
+  /** Why pdmux refused it: `partial`, a command shown in part (also a record without it), or `outside`, a write outside the working folder. */
+  refused?: string;
   /** Why it went to a person, as a code, when pdmux wrote the reason; `reason` is then its English. */
   why?: string;
   /** The value the rules name, or the judge program's own message, beside the words of `why`. */
@@ -77,9 +79,9 @@ export function taskDecisions(nodeType: string, output: Record<string, unknown> 
   if (!Array.isArray(decisions)) return [];
   return decisions.flatMap((entry): DecisionView[] => {
     if (typeof entry !== "object" || entry === null) return [];
-    const { by, question, answer, reason, kind, why, detail } = entry as Record<string, unknown>;
+    const { by, question, answer, reason, kind, why, detail, refused } = entry as Record<string, unknown>;
     if ((by !== "ai" && by !== "person" && by !== "pdmux" && by !== "held") || typeof question !== "string") return [];
-    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "", ...(typeof kind === "string" ? { kind } : {}), ...(typeof why === "string" ? { why } : {}), ...(typeof detail === "string" && detail ? { detail } : {}) }];
+    return [{ by, question, answer: typeof answer === "string" ? answer : "", reason: typeof reason === "string" ? reason : "", ...(typeof kind === "string" ? { kind } : {}), ...(typeof why === "string" ? { why } : {}), ...(typeof detail === "string" && detail ? { detail } : {}), ...(typeof refused === "string" ? { refused } : {}) }];
   });
 }
 
@@ -96,8 +98,9 @@ export function decisionReasonText(decision: DecisionView, copy: Copy): string {
   const held = decision.why ? (copy.runView.task.held as Record<string, string>)[decision.why] : undefined;
   if (held) return decision.detail ? `${held} (${decision.detail})` : held;
   if (decision.by !== "pdmux") return decision.reason;
-  // pdmux allows only its own result file and refuses only a command its dialog showed in part.
-  return decision.answer.startsWith("refuse") ? copy.runView.task.partialRefused : copy.runView.task.ownFile;
+  // pdmux allows only its own result file; a refusal of before says no `refused`, and was a command shown in part.
+  if (!decision.answer.startsWith("refuse")) return copy.runView.task.ownFile;
+  return decision.refused === "outside" ? copy.runView.task.outsideRefused : copy.runView.task.partialRefused;
 }
 
 /** Why the last question went to a person, in a sentence; nothing for a step that held none back, or for a reason this screen does not know. */
