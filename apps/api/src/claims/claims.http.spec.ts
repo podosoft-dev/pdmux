@@ -7,7 +7,7 @@ import type { ApiKeyVerifier } from "../api-key/api-key-verifier";
 import { configureServices } from "../app.extensions";
 import { AppException } from "../common/app-exception";
 import { APP_DOCUMENTED_ROUTES } from "../core/api-contract.extensions";
-import { RESOLVED_SESSIONS, ResolvedSessions, ServiceRegistry, type AppContext } from "../core/services";
+import { REQUEST_GUARDS, RESOLVED_SESSIONS, RequestGuardRegistry, ResolvedSessions, ServiceRegistry, type AppContext } from "../core/services";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { RateLimitIdentity, SessionUsers } from "../rate-limit/rate-limit.identity";
 import { CacheRateLimitStorage, RateLimiter } from "../rate-limit/rate-limit.module";
@@ -163,6 +163,7 @@ describe("[TC-PDCOORD-023] claims have a request budget of their own", () => {
   it("[TC-PDCOORD-023] puts every claim route, whatever its method, on the claims budget and nothing else", () => {
     const services = new ServiceRegistry();
     services.register(RESOLVED_SESSIONS, new ResolvedSessions());
+    services.register(REQUEST_GUARDS, new RequestGuardRegistry());
     const built = new RateLimiter(
       { keyPrefix: "pdmux:test:rate-limit", ttlSeconds: 60, limit: 300, authTtlSeconds: 60, authLimit: 20, runtimeLimit: 1000, storageTimeoutMs: 1000, unavailableRetryAfterSeconds: 1 },
       new RateLimitIdentity({ isValid: () => false } as unknown as ApiKeyVerifier, services, secret, new SessionUsers()),

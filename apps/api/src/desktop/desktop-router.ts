@@ -2,7 +2,7 @@ import type { BridgeRequest } from "@pdmux/desktop-protocol";
 import { AppException } from "../common/app-exception";
 import type { AuthSession } from "../auth/auth.service";
 import { getAuth } from "../auth/auth-provider";
-import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
+import { assertCanManageFleet, assertCanOperateFleet, resolveScopeId } from "../fleet/session-scope";
 import { requireFileAccess } from "../auth/key-surface";
 import { DesktopBridge, safeHeaders } from "./bridge";
 import type { DesktopClient } from "./desktop-client";
@@ -56,7 +56,9 @@ export class DesktopRouter {
       // The desktop app ships this computer's agent and its link; the server never asks it to update.
       if (/\/agent\/update$/.test(url.pathname)) throw new AppException("AGENT_UPDATE_DESKTOP_MANAGED", "The desktop app updates this computer's agent", 409);
       const write = metadataWrite(request.method, url.pathname);
-      if (write && request.method !== "GET") assertCanManageFleet(session);
+      // The same two judgements as the routes of a host without a desktop: its details, and the rest.
+      if (write && request.method === "PATCH" && url.pathname === `/hosts/${hostId}`) assertCanOperateFleet(session);
+      else if (write) assertCanManageFleet(session);
       // With its own agent connected, the row is a host like any other for everything but its
       // settings, which stay the desktop's: terminals, sessions, metrics, Git and files go the usual way.
       if (!write && this.direct(binding)) {

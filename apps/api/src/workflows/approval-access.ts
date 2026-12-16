@@ -1,4 +1,4 @@
-import { isAdmin, isPersonalScope, type ScopedSession } from "../fleet/session-scope";
+import { canManageFleet, type ScopedSession } from "../fleet/session-scope";
 
 /** Who is reading, as far as answering an approval goes. */
 export interface ApprovalReader {
@@ -9,7 +9,7 @@ export interface ApprovalReader {
 
 /** The reader as the workflow routes see them (`actorOf`). */
 export function approvalReaderOf(session: ScopedSession & { user: { id: string } }): ApprovalReader {
-  return { id: session.user.id, canManage: isAdmin(session) || isPersonalScope(session) };
+  return { id: session.user.id, canManage: canManageFleet(session) };
 }
 
 /**

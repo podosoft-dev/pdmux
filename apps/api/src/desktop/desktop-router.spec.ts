@@ -91,6 +91,35 @@ describe("[TC-PDDESKTOP-015] metadata writes lock only what they change", () => 
   });
 });
 
+describe("a host a desktop app linked, asked for with a key", () => {
+  it("[TC-PDAUTO-212][TC-PDAUTO-215] keeps to the two judgements of any other host", async () => {
+    const asked = (tier: "read" | "write" | "admin" | null): DesktopRouter => {
+      const who = { ...session("owner", ""), ...(tier ? { apiKey: { keyId: "key", tier } } : {}) } as AuthSession;
+      const pdmux = { auth: { requireSession: async () => who }, hosts: { get: async () => ({ id: HOST }) } } as unknown as PdmuxServices;
+      const record = { kind: "host", hostId: HOST, origin: "offline-desktop", value: { label: "Offline desktop" }, connectionKey: "" };
+      return new DesktopRouter(new DesktopService(pdmux, { find: async () => [record] } as unknown as Repository<DesktopRecord>), null);
+    };
+    // What is let through is asked of the desktop, which is offline here.
+    const offline = "DESKTOP_OFFLINE";
+    const answer = async (tier: "read" | "write" | "admin" | null, method: string, path: string): Promise<string> => {
+      const router = asked(tier), request = write(method, path, "owner", "");
+      try { return String((await router.forward(request))?.status); }
+      catch (error) { return (error as { code?: string }).code ?? String(error); }
+      finally { router.release(request); }
+    };
+    const table = [];
+    for (const tier of ["read", "write", "admin", null] as const) {
+      table.push([tier, await answer(tier, "PATCH", `/hosts/${HOST}`), await answer(tier, "PUT", `/hosts/${HOST}/enabled`)]);
+    }
+    expect(table).toEqual([
+      ["read", "API_KEY_FORBIDDEN", "API_KEY_FORBIDDEN"],
+      ["write", offline, "API_KEY_FORBIDDEN"],
+      ["admin", offline, offline],
+      [null, offline, offline],
+    ]);
+  });
+});
+
 describe("[TC-PDDESKTOP-013] relayed host requests", () => {
   it("[TC-PDDESKTOP-013] carries an upload chunk's offset and digest to the original backend", async () => {
     const pdmux = { auth: { requireSession: async () => session("owner", "") }, hosts: { get: async () => ({ id: HOST }) }, agentRegistry: { isConnected: () => false } } as unknown as PdmuxServices;

@@ -19,6 +19,9 @@ import type { AppPlugin } from "../core/services";
 import { UpdateFleetSettingsDto } from "../fleet/dto/update-fleet-settings.dto";
 import {
   assertCanManageFleet,
+  assertCanOperateFleet,
+  assertMayReadFleetSetup,
+  canManageFleet,
   isPersonalScope,
   mcpCeilingFor,
   resolveScopeId,
@@ -305,9 +308,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/fleet/scope", async ({ request }) => {
       const session = await sessionFor(services, request);
-      let canManage = true;
-      try { assertCanManageFleet(session); } catch { canManage = false; }
-      return { personal: isPersonalScope(session), canManage };
+      return { personal: isPersonalScope(session), canManage: canManageFleet(session) };
     })
     // The personal notice feed (docs/NOTIFICATIONS.md). No cursor: no items and the cursor of
     // now, so a client starts from now and never replays what it was not open for.
@@ -436,7 +437,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts", async ({ request, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertCanOperateFleet(session);
       const input = dto(CreateHostDto, body);
       set.status = 201;
       return audit(services, request, session, "host.create", () =>
@@ -453,7 +454,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .patch("/hosts/:hostId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertCanOperateFleet(session);
       return audit(services, request, session, "host.update", () =>
         services.hosts.update(resolveScopeId(session), params.hostId, dto(UpdateHostDto, body)),
       (result) => ({ type: "host", id: result.id, label: result.label }));
@@ -694,7 +695,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts/:hostId/enrollments", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertCanOperateFleet(session);
       const input = dto(CreateAgentEnrollmentDto, body);
       set.status = 201;
       return audit(services, request, session, "agent.enrollment.create", () =>
@@ -712,7 +713,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/enrollments/current", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertMayReadFleetSetup(session);
       return services.agentEnrollments.current(resolveScopeId(session), params.hostId);
     })
     .delete("/hosts/:hostId/enrollments/:id", async ({ request, params }) => {
@@ -724,12 +725,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/tokens", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertMayReadFleetSetup(session);
       return services.agentTokens.list(resolveScopeId(session), params.hostId);
     })
     .post("/hosts/:hostId/tokens", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertCanOperateFleet(session);
       const input = dto(CreateAgentTokenDto, body);
       set.status = 201;
       return audit(services, request, session, "agent.token.create", () =>
@@ -752,7 +753,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts/:hostId/agent/update", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertCanOperateFleet(session);
       const input = dto(UpdateAgentDto, body);
       return audit(services, request, session, "agent.update", () =>
         services.agentUpdates.updateHost(resolveScopeId(session), params.hostId, {
@@ -942,7 +943,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/mcp-keys", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      assertMayReadFleetSetup(session);
       return services.hostMcpKeys.list(resolveScopeId(session), params.hostId);
     })
     .post("/hosts/:hostId/mcp-keys", async ({ request, params, body, set }) => {

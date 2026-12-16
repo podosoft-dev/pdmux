@@ -15,6 +15,19 @@
   while held. The two scroll buttons and the Backspace key are gone from the row (dragging a finger
   on the terminal scrolls as before), and pressing a key no longer opens the phone's keyboard when
   it was closed.
+- **A script that administers with a write API key needs an admin key now.** Over the REST API a key
+  acts with its own tier, as it always did over MCP: a write key is refused (403
+  `API_KEY_FORBIDDEN`, reason `admin-tier`) where a member who is not an administrator is. That is
+  deleting, moving, ordering or switching off a host, its services, exposures, Git folders and MCP
+  keys, revoking its tokens, updating every agent at once, the fleet's settings, AI programs, HTTP
+  connections, Cloudflare, VM providers and machines, and releasing somebody's claim by force. It
+  cannot start a CLI that asks before nothing, or save a workflow that does. Other people's
+  workflows, runs and approvals are out of its reach. Making and editing a host, its install code
+  and token, and updating its agent work as before, and so does everything a member may do. To keep
+  such a script working, a server administrator makes an admin key on the account page and gives it
+  that one. Somebody who is not an administrator cannot make one: they manage their own hosts signed
+  in, or over MCP with an account token of the admin tier (`docs/MCP.md` §1). No key of any tier
+  chooses who is in an organization's teams; a person signed in does.
 - PodoKit 1.15.0: only an owner, admin or manager of an organization can add a person to it. When
   a person is removed from an organization or leaves it, or the organization is deleted, every one
   of their logins leaves it at once and shows their own hosts.

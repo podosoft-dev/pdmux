@@ -79,9 +79,42 @@ export function isPersonalScope(session: ScopedSession): boolean {
  * what keeps one person's machines out of everyone else's list.
  */
 export function assertCanManageFleet(session: ScopedSession): void {
-  if (isAdmin(session)) return;
-  if (isPersonalScope(session)) return;
+  assertMayReadFleetSetup(session);
+  if (!canManageFleet(session)) throw keyTierRefused("Changing the fleet needs an admin API key.");
+}
+
+/**
+ * `assertCanManageFleet` as a question.
+ *
+ * ⚠ A KEY ACTS WITH ITS OWN TIER, NOT WITH EVERYTHING ITS PERSON MAY DO. The key page calls the
+ * write tier "what you can do, except administration", and MCP has always read it so
+ * (`fleet-gateway.ts`). It holds in a personal scope too: the key is not the person there either.
+ */
+export function canManageFleet(session: ScopedSession): boolean {
+  return (isAdmin(session) || isPersonalScope(session)) && (!session.apiKey || session.apiKey.tier === "admin");
+}
+
+/**
+ * The five changes of a host that MCP gives the operate tier (`host_create`, `host_update`,
+ * `host_install_command`, `host_agent_update`): connecting a machine and keeping it up to date.
+ * The person must be allowed to manage the fleet, and a key needs the write tier or admin.
+ */
+export function assertCanOperateFleet(session: ScopedSession): void {
+  assertMayReadFleetSetup(session);
+  if (session.apiKey?.tier === "read") throw keyTierRefused("Connecting or updating a host needs a write API key.");
+}
+
+/**
+ * Reads of the fleet's setup (token names, code states, a VM provider's catalogue): the person's
+ * right alone. They hold no secret, so a key of any tier reads what its person may read.
+ */
+export function assertMayReadFleetSetup(session: ScopedSession): void {
+  if (isAdmin(session) || isPersonalScope(session)) return;
   throw new AppException("FLEET_ADMIN_REQUIRED", "Fleet administrator access is required", 403);
+}
+
+function keyTierRefused(message: string): AppException {
+  return new AppException("API_KEY_FORBIDDEN", message, 403, { reason: "admin-tier" });
 }
 
 /**

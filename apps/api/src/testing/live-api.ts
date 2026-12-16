@@ -1,0 +1,134 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/**
+ * A real API for a test: the server build in a process of its own, on SQLite, with real accounts,
+ * organizations and keys, asked over HTTP. Who may do what is decided by several layers (the request
+ * guard, the session, the route, the service), and only all of them together give the answer a person
+ * or a key gets.
+ */
+
+/** The credentials of one caller, as request headers. */
+export type Who = Record<string, string>;
+
+export interface Answer {
+  status: number;
+  /** The error's code, and its reason when it has one: `API_KEY_FORBIDDEN(admin-tier)`. */
+  code: string | null;
+  body: Record<string, unknown>;
+}
+
+export interface LiveApi {
+  port: number;
+  /** Every route the server has, as Elysia lists it. */
+  routes: Array<{ method: string; path: string }>;
+  /** `body` is sent as JSON, or as it is when it is a form. */
+  ask(who: Who, method: string, path: string, body?: unknown): Promise<Answer>;
+  /** Signs a person in; the first call for an address makes the account. */
+  signIn(email: string): Promise<{ id: string; who: Who }>;
+  stop(): Promise<void>;
+}
+
+export const LIVE_ADMIN = "admin@example.com";
+/** The one address the server lists as its own page. */
+export const LIVE_PAGE = "http://127.0.0.1:5001";
+const PASSWORD = "Live-api-test-passw0rd!";
+/** A request that streams or waits for a host counts as let through. */
+const WAIT_MS = 1_500;
+/** The sign-in library's routes do neither; hashing passwords only takes its time on a busy machine. */
+const AUTH_WAIT_MS = 10_000;
+const API = join(__dirname, "../..");
+
+export async function startLiveApi(more: Record<string, string> = {}): Promise<LiveApi> {
+  const dir = await mkdtemp(join(tmpdir(), "pdmux-live-api-"));
+  const env: Record<string, string> = {
+    PATH: process.env.PATH ?? "", HOME: dir, NODE_ENV: "development", HOST: "127.0.0.1", PORT: "0",
+    DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(dir, "live.sqlite")}`, CACHE_PROVIDER: "memory",
+    OBJECT_STORAGE_PROVIDER: "local", LOCAL_STORAGE_PATH: join(dir, "files"), EVENTS_PROVIDER: "memory", JOBS_PROVIDER: "local",
+    BETTER_AUTH_SECRET: "live-api-test-secret-of-at-least-thirty-two-characters", BETTER_AUTH_URL: "http://127.0.0.1:5002",
+    CORS_ORIGIN: LIVE_PAGE, ADMIN_EMAILS: LIVE_ADMIN, LOG_LEVEL: "error", PODOKIT_DEV_MIGRATE: "false",
+    RATE_LIMIT_MAX: "1000000", RATE_LIMIT_AUTH_MAX: "1000000", RATE_LIMIT_RUNTIME_MAX: "1000000",
+    ...more,
+  };
+  const step = async (args: string[], extra: Record<string, string> = {}): Promise<void> => {
+    const child = Bun.spawn([process.execPath, ...args], { cwd: API, env: { ...env, ...extra }, stdout: "pipe", stderr: "pipe" });
+    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    if (code !== 0) throw new Error(`${args.join(" ")} ended with ${code}\n${out}\n${err}`);
+  };
+  let server: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined;
+  const stop = async (): Promise<void> => {
+    server?.kill("SIGKILL");
+    await server?.exited;
+    await rm(dir, { recursive: true, force: true });
+  };
+  try {
+    await step(["src/desktop-migrate.ts"]);
+    await step(["scripts/bootstrap-admin.mjs"], { ADMIN_BOOTSTRAP_EMAIL: LIVE_ADMIN, ADMIN_BOOTSTRAP_PASSWORD: PASSWORD });
+    server = Bun.spawn([process.execPath, "src/testing/live-api.main.ts"], { cwd: API, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const errors = new Response(server.stderr).text();
+    const ready = await readyLine(server.stdout);
+    if (!ready) throw new Error(`The API did not start: ${await errors}`);
+    const origin = `http://127.0.0.1:${ready.port}`;
+
+    const request = async (who: Who, method: string, path: string, body?: unknown): Promise<Response> =>
+      fetch(`${origin}${path}`, {
+        method, redirect: "manual", signal: AbortSignal.timeout(path.startsWith("/api/auth/") ? AUTH_WAIT_MS : WAIT_MS),
+        headers: { origin: env.CORS_ORIGIN ?? "", ...(body === undefined || body instanceof FormData ? {} : { "content-type": "application/json" }), ...who },
+        ...(body === undefined ? {} : { body: body instanceof FormData ? body : JSON.stringify(body) }),
+      });
+    const ask: LiveApi["ask"] = async (who, method, path, body) => {
+      try {
+        const response = await request(who, method, path, body);
+        const stream = response.headers.get("content-type")?.includes("event-stream") === true;
+        if (stream) { void response.body?.cancel(); return { status: response.status, code: null, body: {} }; }
+        const parsed = asRecord(await response.text());
+        const error = asRecord(parsed.error ?? parsed);
+        const reason = asRecord(error.details).reason;
+        const code = response.status >= 400 && typeof error.code === "string" ? `${error.code}${typeof reason === "string" ? `(${reason})` : ""}` : null;
+        return { status: response.status, code, body: parsed };
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "TimeoutError") return { status: 0, code: "WAITS", body: {} };
+        throw error;
+      }
+    };
+    const known = new Set([LIVE_ADMIN]);
+    const signIn: LiveApi["signIn"] = async (email) => {
+      if (!known.has(email)) {
+        const made = await ask({}, "POST", "/api/auth/sign-up/email", { email, password: PASSWORD, name: email.split("@")[0] });
+        if (made.status !== 200) throw new Error(`sign-up ${email}: ${made.status} ${JSON.stringify(made.body)}`);
+        known.add(email);
+      }
+      const response = await request({}, "POST", "/api/auth/sign-in/email", { email, password: PASSWORD });
+      const body = asRecord(await response.text());
+      if (response.status !== 200) throw new Error(`sign-in ${email}: ${response.status} ${JSON.stringify(body)}`);
+      return { id: String(asRecord(body.user).id), who: { cookie: response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ") } };
+    };
+    return { port: ready.port, routes: ready.routes, ask, signIn, stop };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  let parsed = value;
+  if (typeof value === "string") { try { parsed = JSON.parse(value); } catch { return {}; } }
+  return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+}
+
+/** The server's one line of JSON. What it prints afterwards is read and dropped, so its pipe never closes or fills. */
+async function readyLine(stdout: ReadableStream<Uint8Array>): Promise<Pick<LiveApi, "port" | "routes"> | null> {
+  const reader = stdout.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return null;
+    text += decoder.decode(value, { stream: true });
+    const line = text.split("\n").slice(0, -1).find((entry) => entry.startsWith('{"port":'));
+    if (!line) continue;
+    void (async () => { while (!(await reader.read()).done); })().catch(() => undefined);
+    return JSON.parse(line) as Pick<LiveApi, "port" | "routes">;
+  }
+}

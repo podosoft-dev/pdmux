@@ -1,7 +1,7 @@
 import { Elysia } from "elysia";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
-import { assertCanManageFleet, assertCanOperateHostPower, resolveScopeId } from "../fleet/session-scope";
+import { assertCanManageFleet, assertCanOperateHostPower, assertMayReadFleetSetup, resolveScopeId } from "../fleet/session-scope";
 import { dto } from "../common/dto";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
@@ -126,7 +126,7 @@ export const vmHttpPlugin: AppPlugin = (context) => {
     })
     .get("/vm/providers/:providerId/catalog", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      assertCanManageFleet(session);
+      assertMayReadFleetSetup(session);
       return vm.providers.discover(resolveScopeId(session), params.providerId);
     })
     .put("/hosts/:hostId/vm", async ({ request, params, body }) => {

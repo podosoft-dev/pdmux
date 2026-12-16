@@ -1,10 +1,11 @@
 import { desktopModule } from "./desktop/desktop.module";
 import { initializeDesktopRuntime } from "./desktop/local-auth";
 import { SETTINGS } from "./auth/auth.module";
+import { registerPersonOnlyRoutes } from "./auth/person-only-routes";
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
 import { FILE_RESOLVE_BUDGET } from "./agents/file-resolve-budget";
 import { CLAIMS_BUDGET } from "./claims/claims.contract";
-import { API_KEY_SCOPES, type PodokitModule, type ServiceRegistry } from "./core/services";
+import { API_KEY_SCOPES, REQUEST_GUARDS, type PodokitModule, type ServiceRegistry } from "./core/services";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
 import { pdmuxModule } from "./pdmux/pdmux.module";
@@ -26,6 +27,7 @@ export function configureServices(services: ServiceRegistry): void {
   budgets?.register(CLAIMS_BUDGET);
   const keyScopes = services.tryResolve(API_KEY_SCOPES);
   if (keyScopes) registerPdmuxKeyScopes(keyScopes);
+  registerPersonOnlyRoutes(services.resolve(REQUEST_GUARDS));
 }
 
 export const extensionModules: PodokitModule[] = [pdmuxModule, desktopModule, vmModule, workflowModule];

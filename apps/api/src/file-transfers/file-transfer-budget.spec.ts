@@ -4,7 +4,7 @@ import { MemoryCacheStore, RATE_LIMIT_ROUTES, type RateLimitRoute } from "@podos
 import { Elysia } from "elysia";
 import type { ApiKeyVerifier } from "../api-key/api-key-verifier";
 import { configureServices } from "../app.extensions";
-import { RESOLVED_SESSIONS, ResolvedSessions, ServiceRegistry, type AppContext } from "../core/services";
+import { REQUEST_GUARDS, RESOLVED_SESSIONS, RequestGuardRegistry, ResolvedSessions, ServiceRegistry, type AppContext } from "../core/services";
 import { pdmuxHttpPlugin } from "../pdmux/pdmux.http";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { RateLimitIdentity, SessionUsers } from "../rate-limit/rate-limit.identity";
@@ -27,6 +27,7 @@ const config = {
 function limiter(before: RateLimitRoute[] = []): { limiter: RateLimiter; bearer: (token: string) => string } {
   const services = new ServiceRegistry();
   services.register(RESOLVED_SESSIONS, new ResolvedSessions());
+  services.register(REQUEST_GUARDS, new RequestGuardRegistry());
   const users = new SessionUsers();
   services.resolve(RESOLVED_SESSIONS).listen(({ token, userId, expiresAt }) => users.remember(token, userId, expiresAt));
   const built = new RateLimiter(

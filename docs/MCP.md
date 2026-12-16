@@ -58,15 +58,37 @@ approve.
 
 ### What a personal API key may do outside this endpoint
 
-On the REST API a key's tier is checked by method: a **read** key may only read, a write or
-admin key may change things. Three surfaces are not governed by the method, so each has its
-own rule:
+On the REST API a key's tier is checked by method first: a **read** key may only read, a write or
+admin key may change things. **Administration needs an admin key**, as it does here
+(`canManageFleet` in `apps/api/src/fleet/session-scope.ts`). What a member of an organization is
+refused because they are not an administrator, a **write** key is refused too, also when an
+administrator made it and also for the person's own hosts outside an organization: 403
+`API_KEY_FORBIDDEN` with the reason `admin-tier`.
+
+| With a write key | |
+|---|---|
+| still works | making a host and editing its details (`POST /hosts`, `PATCH /hosts/:id`), its install code and host token (`POST /hosts/:id/enrollments`, `/tokens`), updating its agent (`POST /hosts/:id/agent/update`), and everything a member may do: sessions, terminals, files, claims, notes, workflows without the two settings below |
+| needs an admin key | deleting, moving, ordering or switching a host off; its services, exposures, Git folders and MCP keys; rotating or revoking its tokens and codes; updating every agent at once; the fleet's settings, AI programs, HTTP connections and Cloudflare; VM providers, making and deleting machines, and a forced power change; releasing somebody else's claim by force |
+| needs an admin key | starting a CLI that asks before nothing (`bypass`, `planBypass`), and saving, importing or editing a workflow that does (`allowBypass`) or one a webhook starts without approval |
+| its own person's only | changing or ending workflows and runs, and, with `workflow:approve`, the approvals it lists and answers. An admin key reaches everybody's |
+
+A script that does one of these with a write key has to be given an admin key (**Account ▸ API
+keys**, tier Admin). Only a server administrator can make one, and it works as admin only while
+they are one. Somebody who is not an administrator manages their own hosts signed in, or through
+the MCP tools with an account token of the admin tier (§4). `apps/api/src/fleet/key-tier.live.spec.ts`
+asks every route of the running server as a member and as a write key, and fails for a route nobody
+has decided on.
+
+These surfaces are not governed by the method, so each has its own rule:
 
 - **Terminals** (`/terminal/ws`): a **read** key cannot open one. A terminal can type, so it
   is not a read. **Write** and **admin** keys can, as the person could. The key's id is
   recorded in the terminal's audit rows, never its text.
 - **The desktop bridge** (`/desktop/bridge/ws`): **no key**, whatever its tier. The bridge
   is for a desktop app signed in as a person.
+- **Who is in a team** (`GET /account/team-candidates`, `POST` and `DELETE /account/team-member`,
+  `PUT /account/team-manager`): **no key**, whatever its tier, as for the rest of an organization's
+  people. `apps/api/src/auth/person-only-routes.ts` holds the refusal.
 - **Host files** (`GET /hosts/:hostId/files`, `/files/content`, `/files/download`,
   `/files/resolve`, from the home or the temporary root), **file transfers** (every route
   under `/hosts/:hostId/file-transfers`: list, entries, create, download, cancel) and
