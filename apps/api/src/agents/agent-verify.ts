@@ -44,7 +44,7 @@ export function isVerifyDial(query: URLSearchParams): boolean {
 }
 
 /** A verify dial costs a token resolution plus a config build (two queries). */
-export const VERIFY_DIALS_PER_WINDOW = 6;
+export const VERIFY_DIALS_PER_WINDOW = 30;
 export const VERIFY_WINDOW_MS = 10 * 60_000;
 
 /**
@@ -58,8 +58,11 @@ export const VERIFY_WINDOW_MS = 10 * 60_000;
  * self-limiting, because the agent holds it open and its own reconnect backs
  * off. A verify dial is one shot and hangs up, so a host looping on a failing
  * update would make the server resolve a token and build a config as fast as it
- * can spawn processes. Six per ten minutes is far above the real ceiling — the
- * agent's updater allows three attempts per thirty minutes — and far below the
+ * can spawn processes. ⚠ The route asks twice for each dial (Elysia runs a
+ * WebSocket's `beforeHandle` twice, measured), so thirty are fifteen dials in ten
+ * minutes. That leaves room for the agent's updater, which allows three attempts per
+ * thirty minutes, and for a person who runs `doctor` again and again while looking for
+ * a fault: it dials this way too, and the two share the window. It is far below the
  * rate at which a loop would matter.
  *
  * Keyed by host, like every `HostBudget`.

@@ -353,6 +353,7 @@ tmp_file=''
 # 1 from the moment this script stopped a running agent until it started one again.
 stopped=0
 enrolled=0
+running=0
 backup=''
 cleanup() {
   # Only ever holds the not-yet-verified download; it is cleared the moment that
@@ -590,6 +591,7 @@ if [ "$with_service" -eq 1 ]; then
         die "$EX_SERVICE" "systemctl enable --now $UNIT_NAME failed"
       fi
       stopped=0
+      running=1
       ;;
     launchd)
       step "Registering $LAUNCHD_LABEL"
@@ -602,6 +604,7 @@ if [ "$with_service" -eq 1 ]; then
         die "$EX_SERVICE" "launchctl kickstart $launchd_domain/$LAUNCHD_LABEL failed"
       fi
       stopped=0
+      running=1
       ;;
   esac
 else
@@ -613,6 +616,7 @@ else
     if ! service_start; then
       die "$EX_SERVICE" "$BINARY_NAME is installed, and $service_name, which ran before, could not be started again; start it with: $start_command"
     fi
+    running=1
     step "Started $service_name again"
   fi
 fi
@@ -620,12 +624,31 @@ fi
 # ---------------------------------------------------------------------------
 # Prove it works. `doctor` checks configuration, tooling, PTY and a real
 # handshake with the server — an install that reports success without this has
-# only proved that files were written.
+# only proved that files were written. Its handshake leaves the connection of the
+# agent that was just started alone.
 # ---------------------------------------------------------------------------
 step "Checking the installation"
 if ! "$target" doctor; then
-  die "$EX_DOCTOR" "$BINARY_NAME is installed and the service was started, but 'doctor' reported a problem (above)"
+  if [ "$running" -eq 1 ]; then
+    die "$EX_DOCTOR" "$BINARY_NAME is installed and the service was started, but 'doctor' reported a problem (above)"
+  fi
+  die "$EX_DOCTOR" "$BINARY_NAME is installed, but 'doctor' reported a problem (above)"
 fi
 
-step "pdmux-agent $PDMUX_AGENT_VERSION is installed and connected."
-note "This host should now appear on $PDMUX_ORIGIN"
+if [ "$running" -eq 1 ]; then
+  step "pdmux-agent $PDMUX_AGENT_VERSION is installed and connected."
+  note "This host should now appear on $PDMUX_ORIGIN"
+else
+  # Nothing was started, so the host is offline until somebody starts it.
+  step "pdmux-agent $PDMUX_AGENT_VERSION is installed and not running yet."
+  user_flag=''
+  [ "$user_install" -eq 0 ] || user_flag=' --user'
+  if [ "$service_manager" = 'systemd' ] && [ -f "$unit_path" ]; then
+    note "Start it with: systemctl$user_flag daemon-reload && systemctl$user_flag enable --now $UNIT_NAME"
+  elif [ "$service_manager" = 'launchd' ] && [ -f "$plist_path" ]; then
+    note "Start it with: launchctl bootstrap $launchd_domain $plist_path"
+  else
+    note "Start it under what supervises services here: $target run --config $config_path"
+  fi
+  note "This host appears on $PDMUX_ORIGIN when it runs"
+fi

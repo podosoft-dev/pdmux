@@ -65,7 +65,9 @@ type InstallOptions struct {
 	Run func(ctx context.Context, file string, args []string, options sys.Options) sys.Result
 	// Lookup replaces the fallback lookup used when the shell did not answer.
 	Lookup func(name string) string
-	Now    func() time.Time
+	// StateDir is where a look keeps its files while it runs; "" is this agent's.
+	StateDir string
+	Now      func() time.Time
 }
 
 // FindInstalled looks for every profile's CLI and asks each one found for its
@@ -126,22 +128,38 @@ func FindInstalled(ctx context.Context, profiles []Profile, options InstallOptio
 		if binary == "" {
 			continue
 		}
-		program := protocol.NewAiProgram()
-		program.ID = profile.ID
-		result := run(ctx, binary, []string{"--version"}, sys.Options{TimeoutMs: int(VersionTimeout / time.Millisecond), Env: childEnv, MaxOutput: 4096})
-		if version := ParseVersion(result); version != "" {
-			program.Version = &version
-		}
-		if len(profile.ListModels) > 0 {
-			listed := run(ctx, binary, profile.ListModels, sys.Options{TimeoutMs: int(ModelsTimeout / time.Millisecond), Env: childEnv, MaxOutput: 64 * 1024})
-			if listed.Code == 0 && !listed.TimedOut {
-				models := parseModels(listed.Stdout)
-				program.Models = &models
-			}
-		}
-		out.Programs = append(out.Programs, program)
+		out.Programs = append(out.Programs, askProgram(ctx, run, binary, profile, childEnv, options.StateDir, now()))
 	}
 	return out
+}
+
+// askProgram asks a CLI for its version and, where the profile says how, its models. opencode is
+// asked with settings folders of its own (installed_opencode.go). What cannot be asked without a
+// change to the person's is left out: a start takes any model then, and is offered none.
+func askProgram(ctx context.Context, run func(context.Context, string, []string, sys.Options) sys.Result, binary string, profile Profile, env []string, stateDir string, now time.Time) protocol.AiProgram {
+	program := protocol.NewAiProgram()
+	program.ID = profile.ID
+	settings := true
+	if profile.ID == "opencode" {
+		lookEnv, done, read := openCodeEnv(env, stateDir, now)
+		if lookEnv == nil {
+			return program
+		}
+		defer done()
+		env, settings = lookEnv, read
+	}
+	result := run(ctx, binary, []string{"--version"}, sys.Options{TimeoutMs: int(VersionTimeout / time.Millisecond), Env: env, MaxOutput: 4096})
+	if version := ParseVersion(result); version != "" {
+		program.Version = &version
+	}
+	if len(profile.ListModels) > 0 && settings {
+		listed := run(ctx, binary, profile.ListModels, sys.Options{TimeoutMs: int(ModelsTimeout / time.Millisecond), Env: env, MaxOutput: 64 * 1024})
+		if listed.Code == 0 && !listed.TimedOut {
+			models := parseModels(listed.Stdout)
+			program.Models = &models
+		}
+	}
+	return program
 }
 
 // ParseVersion is the version a `--version` printed, or "" when it printed none

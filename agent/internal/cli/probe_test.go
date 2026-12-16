@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,6 +152,66 @@ func TestProbe(t *testing.T) {
 				t.Fatalf("the probe sent %s", frame)
 			}
 		case <-time.After(time.Second):
+		}
+	})
+}
+
+// oneAgentServer answers as the real one does: of two connections of one host it keeps the newer
+// and closes the other with 4000, and one that asks for `mode=verify` it welcomes and leaves out
+// of that (apps/api, agent-verify.ts).
+type oneAgentServer struct {
+	lock  sync.Mutex
+	agent *websocket.Conn
+}
+
+func (s *oneAgentServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+	if err != nil {
+		return
+	}
+	verify := r.URL.Query().Get("mode") == "verify"
+	if !verify {
+		s.lock.Lock()
+		before := s.agent
+		s.agent = conn
+		s.lock.Unlock()
+		if before != nil {
+			_ = before.Close(4000, "replaced by a newer connection")
+		}
+	}
+	raw, _ := protocol.EncodeDownstream(&protocol.WelcomeFrame{HostID: testHostID, Config: protocol.NewAgentConfig()})
+	_ = conn.Write(r.Context(), websocket.MessageText, raw)
+	if verify {
+		_ = conn.Close(1000, "verify complete")
+		return
+	}
+	_, _, _ = conn.Read(context.Background())
+}
+
+func TestDoctorBesideTheAgent(t *testing.T) {
+	t.Run("[TC-PDAGENT-491] doctor passes beside the agent that was just started, and does not cut it off", func(t *testing.T) {
+		fake := &oneAgentServer{}
+		server := httptest.NewServer(fake)
+		defer server.Close()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		agent, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+protocol.AgentWSPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer agent.CloseNow()
+		if _, _, err := agent.Read(ctx); err != nil {
+			t.Fatalf("the agent was not welcomed: %v", err)
+		}
+		h := newHarness(t)
+		h.deps.Probe = nil // the real one
+		if code := h.run("doctor", "--server", server.URL, "--token", probeToken); code != 0 || !strings.Contains(h.stdout.String(), "PASS  connectivity     welcomed as host "+testHostID) {
+			t.Fatalf("exit %d:\n%s", code, h.stdout.String())
+		}
+		still, stop := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer stop()
+		if _, _, err := agent.Read(still); websocket.CloseStatus(err) != -1 {
+			t.Fatalf("the agent's connection was closed: %v", err)
 		}
 	})
 }

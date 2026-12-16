@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { compareVersionStrings, parseSemver } from "@pdmux/protocol/semver";
 import { isPublicPath } from "../src/lib/server/guards";
@@ -179,14 +179,19 @@ describe("[TC-PDWEB-005] rendered install script", () => {
    * The whole script against a home of its own: every program it would reach for that does something outside that
    * folder (the download, the service manager) is a stub that comes first on PATH, and the agents are small scripts.
    */
-  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean; idle?: boolean } = {}) {
+  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean; idle?: boolean; unit?: boolean; doctor?: number } = {}) {
     const home = mkdtempSync(join(tmpdir(), "pdmux-reinstall-"));
     const bin = join(home, "stubs");
     const log = join(home, "log");
     mkdirSync(bin);
     const stub = (path: string, body: string) => writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
     const fresh = join(home, "fresh");
-    stub(fresh, `case "$1" in --version) exit ${over.newRuns === false ? 1 : 0} ;; install) echo "new install" >> "${log}"; exit ${enroll} ;; doctor) exit 0 ;; esac`);
+    stub(fresh, `case "$1" in --version) exit ${over.newRuns === false ? 1 : 0} ;; install) echo "new install" >> "${log}"; exit ${enroll} ;; doctor) exit ${over.doctor ?? 0} ;; esac`);
+    if (over.unit) {
+      const unit = join(home, manager === "systemd" ? ".config/systemd/user/pdmux-agent.service" : "Library/LaunchAgents/dev.pdmux.agent.plist");
+      mkdirSync(dirname(unit), { recursive: true });
+      writeFileSync(unit, "");
+    }
     const target = join(home, ".local/bin/pdmux-agent");
     mkdirSync(join(home, ".local/bin"), { recursive: true });
     stub(target, "echo old");
@@ -201,7 +206,8 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     const text = script({ artifacts: [{ os: "linux", arch: "amd64", path, sha256 }, { os: "darwin", arch: "amd64", path, sha256 }] });
     const ran = spawnSync("sh", [toFile(text), "--user", ...(over.code === false ? [] : ["--code", "pdmxe_TEST"]), ...(over.noService ? ["--no-service"] : [])], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: home } });
     const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/gui\/\d+/, "gui").replace(home, "~"));
-    return { status: ran.status, said: ran.stderr, calls, binary: readFileSync(target, "utf8").includes("echo old") ? "old" : "new" };
+    const told = ran.stdout.replaceAll(home, "~").replace(/gui\/\d+/, "gui");
+    return { status: ran.status, said: ran.stderr, told, calls, binary: readFileSync(target, "utf8").includes("echo old") ? "old" : "new" };
   }
 
   it("[TC-PDAGENT-477] starts the agent that ran before when the install is refused, and says so", () => {
@@ -263,6 +269,37 @@ describe("[TC-PDWEB-005] rendered install script", () => {
       expect(run.calls.slice(-2)).toEqual(["--user daemon-reload", "--user enable --now pdmux-agent.service"]);
       expect(run.said).toBe("");
     }
+  });
+
+  it("[TC-PDAGENT-492] with --no-service, where nothing runs, it says how to start the agent and not that it is connected", () => {
+    const start = {
+      systemd: "Start it with: systemctl --user daemon-reload && systemctl --user enable --now pdmux-agent.service",
+      launchd: "Start it with: launchctl bootstrap gui ~/Library/LaunchAgents/dev.pdmux.agent.plist",
+    };
+    for (const manager of ["systemd", "launchd"] as const) {
+      const registered = reinstall(manager, 0, { noService: true, idle: true, unit: true });
+      expect([registered.status, registered.said]).toEqual([0, ""]);
+      expect(registered.told).toContain(start[manager]);
+      const bare = reinstall(manager, 0, { noService: true, idle: true });
+      expect(bare.told).toContain("Start it under what supervises services here: ~/.local/bin/pdmux-agent run --config ~/.config/pdmux/agent.json");
+      for (const run of [registered, bare]) {
+        expect(run.told).toContain("is installed and not running yet.");
+        expect(run.told).not.toContain("connected");
+      }
+      const failed = reinstall(manager, 0, { noService: true, idle: true, doctor: 1 });
+      expect([failed.status, failed.said]).toEqual([7, "install.sh: pdmux-agent is installed, but 'doctor' reported a problem (above)\n"]);
+    }
+  });
+
+  it("[TC-PDAGENT-491][TC-PDAGENT-492] it ends with 0 and says connected where it started the agent, or started it again", () => {
+    for (const over of [{}, { noService: true }]) {
+      const run = reinstall("systemd", 0, over);
+      expect([run.status, run.said]).toEqual([0, ""]);
+      expect(run.told).toContain("is installed and connected.");
+      expect(run.told).not.toContain("Start it");
+    }
+    const failed = reinstall("systemd", 0, { doctor: 1 });
+    expect([failed.status, failed.said]).toEqual([7, "install.sh: pdmux-agent is installed and the service was started, but 'doctor' reported a problem (above)\n"]);
   });
 
   it("[TC-PDWEB-005] uses no bash-only syntax", () => {

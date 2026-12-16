@@ -266,7 +266,10 @@ HTTPS response body → the process → **a 0600 configuration file**.
 
 After installing, the script runs `pdmux-agent doctor` to confirm **an actual handshake**, and exits
 7 on failure. An installation that writes files and declares success proves nothing except that
-files were written.
+files were written. That handshake is a verification dial (`CONTRACTS.md` C6-1), so it does not take
+the place of the agent the script has just started, and `doctor` can be run beside a working agent at
+any time. With `--no-service`, where no agent ran before, the script ends by saying that the agent is
+not running yet and how to start it.
 
 ### 2-1-1. When a host was created under the wrong account
 

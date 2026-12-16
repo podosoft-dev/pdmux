@@ -145,6 +145,10 @@ Carries resources, sessions, agent usage and service probes in one frame.
   in the first `hello` after a start; it happens at start and then hourly, and a heartbeat
   carries it **only when it is news** (a look this connection has not been given). A reader
   keeps the last one it got — absence in a heartbeat is "nothing new", not "uninstalled".
+  opencode writes into its settings folders even when it is only asked for its models, so the
+  agent asks it with copies of the settings files, in a folder of its own state directory that
+  is readable by its account only and is deleted after the look. `models` is absent when the
+  person's settings cannot be copied that way (`OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`).
   It is a field and not a frame of its own because an unknown frame type fails the
   discriminated union on an older server, while an unknown field is stripped.
 - `hookState` (optional, in `heartbeat` only) says whether each coding CLI the agent supports
@@ -385,7 +389,8 @@ still has to be one that server actually holds, which on a container deployment 
   `(service.<reason>). <why>. <unit> needs [OOMPolicy=continue and ]KillMode=process.` Automatic updates do not count it as a
   failure of the version ([`OPERATIONS.md`](OPERATIONS.md) §2-3).
 
-**The verification dial**: a candidate binary connects to `/agent/ws?mode=verify`. Authentication
+**The verification dial**: a candidate binary, and `pdmux-agent doctor`, connect to
+`/agent/ws?mode=verify` (at most 15 times in ten minutes for a host). Authentication
 is exactly identical (same token, same disabled-host rule) and it receives the same `welcome`, but
 it **leaves nothing in the registry, the host row or the ack ledger.** Connecting normally would
 make the gateway's "one socket per host" rule close the existing connection with code 4000 and

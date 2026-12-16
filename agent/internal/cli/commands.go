@@ -18,6 +18,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/state"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
+	"github.com/podosoft-dev/pdmux/agent/internal/update"
 )
 
 // Exit codes are a contract — install scripts and the remote-update flow branch
@@ -512,6 +513,13 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		HooksOff:     resolved.HooksOff,
 		Which:        deps.Which,
 		Connect: func(url, token string) ProbeResult {
+			// ⚠ BESIDE THE RUNNING AGENT, NOT INSTEAD OF IT. Both have the host's one token,
+			// and of two agents the server keeps the newer: a plain connection here cut the
+			// agent off and closed its terminals, or was itself closed by an agent that had
+			// just been started. The server answers this one without counting it as the host.
+			if beside, err := update.VerifyURL(url); err == nil {
+				url = beside
+			}
 			return deps.Probe(ctx, url, token)
 		},
 		Service: func() (Check, bool) {

@@ -140,7 +140,16 @@
   viewer's temporary files back on without a word. **If you installed a host again and had turned
   something off there, look at its `agent.json`.** An `agent.json` that is not valid JSON now stops
   the install before the code is used. With `--no-service` a service that ran before the script goes on
-  with the new agent; it was left stopped.
+  with the new agent; it was left stopped. Where nothing ran, the script says that the agent is not
+  running yet and how to start it, not that it is connected.
+- The install script no longer ends with exit code 7 although the host is connected. Its check and the
+  agent it had just started took each other's place at the server. `pdmux-agent doctor` now checks the
+  connection beside the running agent, so running it no longer cuts that agent's terminals off.
+- Looking at which coding CLIs a host has no longer changes opencode's settings. `opencode models` adds a
+  line to a settings file, writes a `.gitignore` and has npm fetch a package; the agent now asks it with
+  copies of the settings files in its own folder, which it deletes afterwards. Your providers and models
+  are listed as before. Where `OPENCODE_CONFIG` or `OPENCODE_CONFIG_DIR` is set for the agent, the
+  models are not listed, and a start takes any model name.
 - A program that runs out of memory in a terminal no longer takes the agent, and with it every
   terminal of the host, down. New services are installed with `OOMPolicy=continue`.
   - **The agent changes its own systemd service on existing hosts.** On its first start after the

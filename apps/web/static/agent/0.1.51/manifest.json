@@ -1,41 +1,41 @@
 {
   "version": "0.1.51",
-  "builtAt": "2026-12-16T18:18:45.647Z",
+  "builtAt": "2026-12-17T02:37:44.960Z",
   "artifacts": [
     {
       "os": "linux",
       "arch": "amd64",
       "path": "/agent/0.1.51/pdmux-agent-linux-amd64",
-      "sha256": "28dc82d5ca78195d6fb676686a49f47a5e75e8ee3e8758d5fcf3995b13051cd4",
-      "bytes": 11251874
+      "sha256": "0c26b92ee010352c77a6687e56ad56e0ba13bf7aad3f8ce699eed2af8f7fcd48",
+      "bytes": 11301026
     },
     {
       "os": "linux",
       "arch": "arm64",
       "path": "/agent/0.1.51/pdmux-agent-linux-arm64",
-      "sha256": "c80a272c59b51140133fda96e13845396de2d26c37916fdfb730d17e5f11fe3a",
+      "sha256": "907f4959768b48e2f6d8645a1796275f8feb9e0d2460e6e58f3049b66ebfa889",
       "bytes": 10354850
     },
     {
       "os": "darwin",
       "arch": "amd64",
       "path": "/agent/0.1.51/pdmux-agent-darwin-amd64",
-      "sha256": "85c7076b39b63e27be613d580433bd716ff6f021508c48da11590e8f47926ff8",
-      "bytes": 11490464
+      "sha256": "227a9283719536b79edd706c9d1aae617e0b891703518e122d02699521f04641",
+      "bytes": 11540336
     },
     {
       "os": "darwin",
       "arch": "arm64",
       "path": "/agent/0.1.51/pdmux-agent-darwin-arm64",
-      "sha256": "fe9d51af35948042f71c921368fb99292510ab19992348dadd852dcdefd7cf78",
-      "bytes": 10622162
+      "sha256": "66fbd5d975d790076ea429a165aff23a0d342cebefd22b673ce8ae1bd9f60c51",
+      "bytes": 10655906
     },
     {
       "os": "windows",
       "arch": "amd64",
       "path": "/agent/0.1.51/pdmux-agent-windows-amd64",
-      "sha256": "7209cdebe14776fd3fa108b863b643bf2f1c4e0759a7de1def9974ce93310723",
-      "bytes": 11581440
+      "sha256": "023245274799b82c3f227f6b6d1337126bd9f4e939bc01de00d24386837daab8",
+      "bytes": 11634176
     }
   ]
 }

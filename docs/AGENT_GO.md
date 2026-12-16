@@ -350,8 +350,8 @@ not become "a daemon that dials nowhere and does not say why".
 |---|---|
 | `run` | connect and keep reporting (foreground — a service manager supervises it) |
 | `install` | write a 0600 config and a service unit, print the activation command. With `--code`, **exchange** it first |
-| `doctor` | check configuration, tools, PTY and **a real handshake** |
-| `verify` | dial, exit 0 if `welcome` arrives. **Gate 1 of remote update** |
+| `doctor` | check configuration, tools, PTY and **a real handshake**, beside the running agent and without taking its place |
+| `verify` | dial, exit 0 if `welcome` arrives. **Gate 1 of remote update**, where it also has the service keep its sessions (below) |
 | `claim` | set, check or release the calling session's work claim through the running agent (below) |
 | `lease can` | exit 0 only if the lease a workflow run holds on the calling session carries a grant (below) |
 
