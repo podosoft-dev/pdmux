@@ -439,6 +439,8 @@ export interface FleetSettingsView {
    * automatically — the screen reads the absence as the shipped default, ON.
    */
   agentAutoUpdate?: boolean;
+  /** Whether agents may install AI CLI hooks themselves. Optional like the switch above; absent reads as the shipped ON. */
+  agentHooks?: boolean;
   automationPaused?: boolean;
 }
 

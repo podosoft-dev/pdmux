@@ -156,6 +156,14 @@ describe("[TC-PDWEB-020] a save carries what changed, and nothing else", () => {
     expect(reviewDraft(older, { ...draftFrom(older), agentAutoUpdate: "false" }).patch).toEqual({ agentAutoUpdate: false });
   });
 
+  it("[TC-PDWEB-467] reads a missing agentHooks as the shipped ON, and sends turning it off", () => {
+    const older: FleetSettingsView = { ...settings() };
+    delete older.agentHooks;
+    expect(draftFrom(older).agentHooks).toBe("true");
+    expect(reviewDraft(older, draftFrom(older)).patch).toEqual({});
+    expect(reviewDraft(older, { ...draftFrom(older), agentHooks: "false" }).patch).toEqual({ agentHooks: false });
+  });
+
   it("reads a missing staleHostRetentionDays as OFF rather than as absent", () => {
     // An API older than the field answers without it. `0` is the only safe reading:
     // anything else would make the screen claim a sweep is configured.

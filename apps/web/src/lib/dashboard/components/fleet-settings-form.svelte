@@ -271,7 +271,7 @@
         </Tabs.Trigger>
       {/each}
     </Tabs.List>
-    <Tabs.Content value="collection" class="flex flex-none flex-col gap-4">{@render groups(TAB_GROUPS.collection)}{@render updatesCard()}</Tabs.Content>
+    <Tabs.Content value="collection" class="flex flex-none flex-col gap-4">{@render groups(TAB_GROUPS.collection)}{@render updatesCard()}{@render hooksCard()}</Tabs.Content>
     <Tabs.Content value="limits" class="flex flex-none flex-col gap-4">{@render groups(TAB_GROUPS.limits)}</Tabs.Content>
     <Tabs.Content value="access" class="flex flex-none flex-col gap-4">{@render accessCard()}</Tabs.Content>
     <Tabs.Content value="automation" class="flex flex-none flex-col gap-4">{@render automationCard()}</Tabs.Content>
@@ -359,6 +359,29 @@
           <span class="font-medium">{i18n.t.dash.fleet.field.agentAutoUpdate.label}</span>
         </span>
       </label><InfoHint label={i18n.t.dash.fleet.field.agentAutoUpdate.label} text={i18n.t.dash.fleet.field.agentAutoUpdate.hint} /></div>
+    </Card.Content>
+  </Card.Root>
+{/snippet}
+
+{#snippet hooksCard()}
+  <Card.Root class="shrink-0" data-testid="fleet-group-hooks">
+    <Card.Header>
+      <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.hooks.title}<InfoHint label={i18n.t.dash.fleet.group.hooks.title} text={i18n.t.dash.fleet.group.hooks.blurb} /></Card.Title>
+    </Card.Header>
+    <Card.Content class="grid gap-3">
+      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
+        <input
+          type="checkbox"
+          class="border-input mt-0.5 size-4 rounded"
+          checked={draft.agentHooks === "true"}
+          disabled={blocked}
+          data-testid="fleet-agent-hooks"
+          onchange={(event) => (draft.agentHooks = String(event.currentTarget.checked))}
+        />
+        <span>
+          <span class="font-medium">{i18n.t.dash.fleet.field.agentHooks.label}</span>
+        </span>
+      </label><InfoHint label={i18n.t.dash.fleet.field.agentHooks.label} text={i18n.t.dash.fleet.field.agentHooks.hint} /></div>
     </Card.Content>
   </Card.Root>
 {/snippet}

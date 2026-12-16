@@ -51,6 +51,8 @@ type DoctorInput struct {
 	Connect func(url, token string) ProbeResult
 	// NativeCheck is read-only: an idle engine is available on first attachment.
 	NativeCheck func() Check
+	// HooksOff is the config file's `"hooks": false`.
+	HooksOff bool
 	// DispatchOff is the config file's `"dispatch": false`.
 	DispatchOff bool
 	// TempFilesOff is the config file's `"tempFiles": false`.
@@ -95,6 +97,9 @@ func RunDoctor(in DoctorInput) []Check {
 		checks = append(checks, in.NativeCheck())
 	}
 	// Informational either way: off is a choice, not a fault.
+	checks = append(checks, Check{Name: "AI CLI hooks", OK: true, Detail: pick(in.HooksOff,
+		`not installed by the agent — the config file's "hooks" is false`,
+		`installed by the agent for Claude Code and opencode; "hooks": false in the config file turns it off, and so does `+"`pdmux-agent hooks uninstall`")})
 	checks = append(checks, Check{Name: "automated input", OK: true, Detail: pick(in.DispatchOff,
 		`off — the config file's "dispatch" is false; the server cannot type into sessions here`,
 		`allowed into sessions a person opted in; "dispatch": false in the config file turns it off`)})

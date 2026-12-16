@@ -30,11 +30,13 @@ test.describe("[TC-PDWEB-169] the host screen's Hooks block", () => {
     await expect(rows.nth(0)).toContainText("2.1.346");
     await expect(rows.nth(1)).toContainText("Not installed");
     await expect(rows.nth(2)).toContainText("Installed");
-    await expect(card.getByTestId("host-hooks-command")).toHaveText("pdmux-agent hooks install");
+    // One command per program that has one: the edited Claude files, and Codex with its provider.
+    await expect(card.getByTestId("host-hooks-command").first()).toHaveText("/opt/pdmux/bin/pdmux-agent hooks install");
+    await expect(card.getByTestId("host-hooks-intro")).toBeVisible();
 
     // The copy control is a mouse-sized button here and carries the command to the clipboard.
-    await card.getByTestId("host-hooks-copy").click();
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("pdmux-agent hooks install");
+    await card.getByTestId("host-hooks-copy").first().click();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("/opt/pdmux/bin/pdmux-agent hooks install");
 
     // Nothing is cut or pushed off the card, and the long host name does not break the page.
     await expectViewportBound(page);
@@ -130,7 +132,7 @@ test.describe("[TC-PDWEB-172] the home host card chip", () => {
     await expect(page.getByTestId("home-host-hooks")).toContainText("Hooks: Not installed");
   });
 
-  test("[TC-PDWEB-172] on a phone the chip sits on the row's second line and the host name keeps its room", async ({ page }) => {
+  test("[TC-PDWEB-172] on a phone the chip sits after the row's link, whole, and leads to the hooks card", async ({ page }) => {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await fleet(page, [behind, installed]);
@@ -141,9 +143,12 @@ test.describe("[TC-PDWEB-172] the home host card chip", () => {
       const name = rows.filter({ has: chip }).locator("span.truncate").first();
       const plain = rows.filter({ hasNot: chip }).locator("span.truncate").first();
       const [nameBox, chipBox, plainBox] = [await name.boundingBox(), await chip.boundingBox(), await plain.boundingBox()];
-      // Below the name, not beside it, and the name is as wide as a host's with no chip.
-      expect(chipBox!.y).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height - 1);
-      expect(nameBox!.width).toBeGreaterThanOrEqual(plainBox!.width - 1);
+      // A link inside the row's link is not allowed, so the chip is beside the row's link: it is whole, inside the screen,
+      // and the name still has room to show something.
+      expect(chipBox!.width).toBeGreaterThan(0);
+      expect(chipBox!.x + chipBox!.width).toBeLessThanOrEqual(width + 0.5);
+      expect(nameBox!.width).toBeGreaterThan(plainBox!.width * 0.4);
+      await expect(chip).toHaveAttribute("href", /#host-hooks$/);
       await expectViewportBound(page);
     }
   });

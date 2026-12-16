@@ -1,4 +1,5 @@
-import { HOOK_INSTALL_COMMAND, aiProgramName, hookEventWords, type StepHookNote } from "@pdmux/core";
+import { aiProgramName, hookEventWords, type StepHookNote } from "@pdmux/core";
+import { hooksCardHref } from "#lib/hosts/hook-words.js";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 
@@ -7,7 +8,7 @@ type HookNoteCopy = Messages["workflows"]["runView"]["hookNote"];
 export interface HookNoteView {
   /** One sentence: the state, what the missing hooks report, and what the step falls back on. */
   text: string;
-  command: string;
+  /** The host screen's hooks card: the agent installs hooks itself, and the card says where they stand and what to run. */
   hostHref: string;
 }
 
@@ -28,5 +29,5 @@ export function hookNoteView(note: (StepHookNote & { hostId: string }) | null | 
   const words = note.state === "partial" ? hookEventWords(note.missing) : [];
   if (words.length > 0) parts.push(fmt(copy.missing, { events: words.map((word) => copy.events[word]).join(", ") }));
   for (const fallback of note.fallbacks) parts.push(fmt(copy.fallbacks[fallback.code], { program, seconds: fallback.seconds ?? 0 }));
-  return { text: parts.join(" "), command: HOOK_INSTALL_COMMAND, hostHref: `/hosts/${encodeURIComponent(note.hostId)}` };
+  return { text: parts.join(" "), hostHref: hooksCardHref(note.hostId) };
 }

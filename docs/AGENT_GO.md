@@ -400,21 +400,46 @@ but which only a Mac can prove.
 the installer may not have, and **a half-finished install that has already declared success**
 is worse than printing two lines to paste.
 
-### Hook state is read, never written
+### The hooks the agent installs, and the hook state it reports
 
-`pdmux-agent hooks install|status|uninstall` is the one place hooks are written, and a person runs
-it on the host. The daemon only reads: `cli.HookReporter` (`internal/cli/hook_report.go`) calls the
-same reader `hooks status` prints from (`readHooks`), and `internal/agent/hooks.go` runs it at
-start, when its stamp (the three settings files' modification times and sizes) changes, and every
-15 minutes. The result rides in the heartbeat's `hookState` once per change and once per
-connection (`CONTRACTS.md`), and a beat that was not written leaves it owed to the next. The CLI
-versions, which decide how many events Claude Code should have, come from the agent's own hourly
-look at the installed programs; the report runs no `--version` and no login shell, and a program
-whose events depend on its version is `unknown` until that look has one. Settings files are opened
-without blocking, accepted only as regular files (symlinks are followed, as `hooks status` does),
-and read up to 1 MiB; anything else is `unknown`. The server drops a program whose id or version
-holds anything but letters, digits, dot, plus, hyphen or underscore. Tests give the reporter a
+What is written, when, and every reason not to is in [`AUTOMATION.md`](AUTOMATION.md) §2.2. The code is
+`internal/cli`:
+
+| File | What it does |
+|---|---|
+| `hooks_auto.go` | `HookReporter.Install`: what to do at each place. `plan` only reads and decides; it runs without a lock, and again with the account's lock before `apply` writes |
+| `hooks_folder.go` | Claude Code's folder: its content, writing it whole, changing it file by file, taking it out |
+| `hooks_ledger.go` | `~/.config/pdmux/hooks.json`: the account's switch, and what was written where |
+| `hooks_place_unix.go` | the lock, and whether a folder may be written and who else can change it |
+| `hooks_hand.go`, `hooks.go` | `hooks install`, `uninstall` and `status`, which a person runs |
+| `hook_report.go` | `HookReporter.Look`: the state in the heartbeat |
+| `settings_edit.go`, `json_text.go` | changing a person's settings file, only for the commands a person runs |
+| `hook_told.go` | the one line in Claude Code after the agent installed the hooks |
+
+Rules for changing it:
+
+- **No file of the person's is opened for writing** by `Install`. Its tests compare the whole home
+  directory, modification times included, before and after.
+- **A reason, not an error.** Every case that writes nothing returns a code the report carries.
+- **Change the text of the hooks and raise `hookContent` together**: an agent leaves content with a
+  higher number than its own alone.
+- **A new folder appears in one rename.** An update replaces file by file, because taking the folder
+  away for a moment stops the hooks of open sessions; the marker `.pdmux.json` allows the old and the new
+  sums meanwhile, so an agent killed there finds its own files at the next start.
+- **The server can only refuse** (`config.hooks.auto: false`, the organization setting **Install hooks
+  automatically**), and `Install` waits for its first config.
+
+`internal/agent/hooks.go` runs `Install` and then `Look` at start, when the stamp (the files above, by
+modification time and size) changes, and every 15 minutes. The result rides in the heartbeat's
+`hookState` once per change and once per connection (`CONTRACTS.md`), and a beat that was not written
+leaves it owed to the next. The CLI versions, which decide how many events Claude Code should have, come
+from the agent's own hourly look at the installed programs; the report runs no `--version` and no login
+shell, and a program whose events depend on its version is `unknown` until that look has one. Settings
+files are opened without blocking, accepted only as regular files (symlinks are followed, as
+`hooks status` does), and read up to 1 MiB; anything else is `unknown`. The server drops a program
+whose id or version holds anything but letters, digits, dot, plus, hyphen or underscore. Tests give the reporter a
 temporary home, never the real one.
+
 ### The local endpoint
 
 `run` listens on `agent.sock` in its state directory (`PDMUX_STATE_DIR`, or the directory

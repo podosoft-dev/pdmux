@@ -437,6 +437,22 @@ export const hookProgramSchema = z.object({
 	missing: z.array(z.string().min(1).max(64)).max(64).optional(),
 	/** What `--version` printed, reduced to the version; null when no CLI answered. */
 	version: z.string().min(1).max(64).nullable().default(null),
+	/**
+	 * Who put the hooks there: `agent` (the agent's own folder), `person` (a hand-run
+	 * `hooks install` or an edited settings file) or `both`. Open strings, like `state`;
+	 * left out by an agent that does not install hooks itself.
+	 */
+	by: z.string().min(1).max(16).optional(),
+	/** When the agent wrote its hooks; left out when it did not. */
+	at: epochSeconds.optional(),
+	/**
+	 * Why the agent did not install or repair them: a code such as `off-host`, `removed` or
+	 * `read-only` (docs/AUTOMATION.md). A reader shows a general sentence for one it does not
+	 * know. Never a path or text from the user's files.
+	 */
+	reason: z.string().min(1).max(24).optional(),
+	/** When a hook of this CLI last ran; left out when none has. */
+	seenAt: epochSeconds.optional(),
 });
 export type HookProgram = z.infer<typeof hookProgramSchema>;
 
@@ -452,6 +468,13 @@ export const hookStateSchema = z.object({
 	/** When the agent looked. */
 	checkedAt: epochSeconds,
 	programs: z.array(hookProgramSchema).max(8).default([]),
+	/**
+	 * The agent's own file, for the one command a person is shown (`<bin> hooks install`).
+	 * ⚠ A person pastes it into a shell. The agent sends it only when it is an absolute path of
+	 * plain characters, and a reader checks that again before it shows it; a path that fails
+	 * costs the command, never the heartbeat.
+	 */
+	bin: z.string().min(1).max(256).optional(),
 });
 export type HookState = z.infer<typeof hookStateSchema>;
 
@@ -2107,6 +2130,12 @@ export const agentConfigSchema = z.object({
 	 * here rather than something this schema would refuse.
 	 */
 	aiProfiles: z.array(aiProfileSchema).max(16).default([]),
+	/**
+	 * `auto: false` stops the agent from installing AI CLI hooks by itself and has it take its
+	 * own ones out. ⚠ ONLY EVER A REFUSAL: `true`, like leaving it out, does not turn anything on
+	 * that the host or the account has turned off.
+	 */
+	hooks: z.object({ auto: z.boolean() }).optional(),
 });
 export type AgentConfig = z.infer<typeof agentConfigSchema>;
 

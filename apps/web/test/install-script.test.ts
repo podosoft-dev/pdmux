@@ -9,7 +9,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -147,6 +147,30 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     expect(text).toContain("    linux-amd64)");
     expect(text).not.toContain("    linux-arm64)");
     expect(text).toMatch(/\*\)\n\s+return 1\n/);
+  });
+
+  it("[TC-PDAGENT-412] --no-hooks reaches the installer, and is refused where it would be dropped", () => {
+    const text = script();
+    // The enrolment block, with the binary replaced by one that prints its arguments.
+    const start = text.indexOf("  install_status=0");
+    const block = text.slice(start, text.indexOf('case "$install_status"', start));
+    expect(block).toContain("--no-hooks");
+    const run = (hooks: number, user: number): string =>
+      spawnSync("sh", ["-euc", `target=echo server=s code=c with_hooks=${hooks} user_install=${user}\n${block}`], { encoding: "utf8" }).stdout.trim();
+    expect(run(1, 0)).toBe("install --server s --code c");
+    expect(run(1, 1)).toBe("install --server s --user --code c");
+    expect(run(0, 0)).toBe("install --server s --no-hooks --code c");
+    expect(run(0, 1)).toBe("install --server s --user --no-hooks --code c");
+
+    const home = mkdtempSync(join(tmpdir(), "pdmux-install-home-"));
+    mkdirSync(join(home, ".config", "pdmux"), { recursive: true });
+    writeFileSync(join(home, ".config", "pdmux", "agent.json"), "{}\n");
+    const refused = spawnSync("sh", [toFile(text), "--user", "--no-service", "--no-hooks"], {
+      encoding: "utf8",
+      env: { ...process.env, HOME: home, PDMUX_CODE: "" },
+    });
+    expect(refused.status).toBe(2);
+    expect(refused.stderr).toContain('"hooks": false');
   });
 
   it("[TC-PDWEB-005] uses no bash-only syntax", () => {

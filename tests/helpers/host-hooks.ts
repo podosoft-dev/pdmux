@@ -6,15 +6,17 @@ export const NAME = "hooks-build-runner-eu-central-1-ephemeral-gpu-0042-internal
 
 export const BEHIND = {
   checkedAt: Math.floor(Date.now() / 1000),
+  // The agent's own file, as the agent reports it (0.1.51 and later): the card's command starts with it.
+  bin: "/opt/pdmux/bin/pdmux-agent",
   programs: [
-    { id: "claude", state: "partial", found: 8, expected: 10, version: "2.1.346" },
+    { id: "claude", state: "partial", found: 8, expected: 10, version: "2.1.346", reason: "edited" },
     { id: "codex", state: "absent", found: 0, expected: 8, version: "0.175.0" },
     { id: "opencode", state: "installed", version: "1.19.6" },
   ],
 };
 export const OK = { checkedAt: BEHIND.checkedAt, programs: [{ id: "claude", state: "installed", found: 10, expected: 10, version: "2.1.346" }] };
 
-export const behind = mockHost(NAME, { hookState: BEHIND, aiPrograms: null });
+export const behind = mockHost(NAME, { agentVersion: "0.1.51", hookState: BEHIND, aiPrograms: null });
 export const installed = mockHost("hooks-ok", { hookState: OK, aiPrograms: null });
 export const unknown = mockHost("hooks-unknown", { hookState: null });
 export const never = mockHost("hooks-never", { lastSeenAt: null, online: false, connected: false, agentVersion: null, agentVersionState: "unknown", hookState: BEHIND });

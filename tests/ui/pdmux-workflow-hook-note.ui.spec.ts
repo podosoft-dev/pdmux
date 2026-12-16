@@ -141,8 +141,8 @@ test("[TC-PDWEB-355] a step on a host with hooks behind shows one quiet line wit
     await notedRun(page, runId);
     const note = await openWait(page, runId, true);
     expectPlainKorean(await note.locator("p").first().innerText());
-    await expect(page.getByTestId("workflow-step-hook-command")).toHaveText("pdmux-agent hooks install");
-    await expect(page.getByTestId("workflow-step-hook-host")).toHaveAttribute("href", `/hosts/${HOST}`);
+    await expect(page.getByTestId("workflow-step-hook-command")).toHaveCount(0);
+    await expect(page.getByTestId("workflow-step-hook-host")).toHaveAttribute("href", `/hosts/${HOST}#host-hooks`);
     await expectQuiet(note, 1440);
     await shoot(page, note, "hook-note-1440-ko-light.png");
     await page.emulateMedia({ colorScheme: "dark" });

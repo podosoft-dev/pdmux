@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { hookCommand, hookRows, hookStateWord, hostHookChip } from "../src/lib/hosts/hook-words.js";
+import { hookRows, hookStateWord, hostHookChip } from "../src/lib/hosts/hook-words.js";
 import en from "../src/lib/i18n/catalogs/app/en.json";
 import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import type { Messages } from "../src/lib/i18n/messages.js";
@@ -27,9 +27,9 @@ function sourceFiles(dir: string): string[] {
 const t = en as unknown as Messages;
 const tKo = ko as unknown as Messages;
 
-const connected = { enabled: true, online: true, lastSeenAt: "2026-12-12T11:59:00Z" };
-const state = (programs: unknown[]) => ({ checkedAt: 1, programs }) as never;
-const claude = { id: "claude", state: "partial", found: 8, expected: 10, version: "2.1.346" };
+const connected = { id: "h1", enabled: true, online: true, lastSeenAt: "2026-12-12T11:59:00Z" };
+const state = (programs: unknown[]) => ({ checkedAt: 1, bin: "/opt/pdmux/bin/pdmux-agent", programs }) as never;
+const claude = { id: "claude", state: "partial", found: 8, expected: 10, version: "2.1.346", reason: "edited" };
 
 describe("[TC-PDWEB-167] one function chooses the word for a hook state", () => {
   it("[TC-PDWEB-167] says the four states in plain words, in English and in Korean", () => {
@@ -45,12 +45,10 @@ describe("[TC-PDWEB-167] one function chooses the word for a hook state", () => 
       ["Claude", "Incomplete", "8 of 10 events", "2.1.346", true],
       ["Codex", "Installed", "8 of 8 events", "0.175.0", false],
     ]);
-    expect(hookCommand(rows)).toBe("pdmux-agent hooks install");
-    expect(hookCommand(hookRows({ hookState: state([{ id: "codex", state: "installed", version: "0.175.0" }]), aiPrograms: null }, t))).toBeNull();
+    expect(rows?.map((row) => row.command)).toEqual(["/opt/pdmux/bin/pdmux-agent hooks install", null]);
     // No CLI on the host: its absent hooks are a fact, not a task.
     const none = hookRows({ hookState: state([{ id: "codex", state: "absent", found: 0, expected: 8 }]), aiPrograms: { checkedAt: 1, programs: [] } }, t);
-    expect(none?.[0]).toMatchObject({ word: "Not installed", noCli: true, behind: false });
-    expect(hookCommand(none)).toBeNull();
+    expect(none?.[0]).toMatchObject({ word: "Not installed", noCli: true, behind: false, sentence: "", command: null, needsPerson: false });
   });
 
   it("[TC-PDWEB-167] reads an agent that never said as unknown, not as absent", () => {
@@ -80,10 +78,12 @@ describe("[TC-PDWEB-167] one function chooses the word for a hook state", () => 
 });
 
 describe("[TC-PDWEB-172] the home row's chip keeps out of the host name's room on a phone", () => {
-  it("[TC-PDWEB-172] draws the chip after the link only off a phone, and in the second line on a phone", () => {
+  it("[TC-PDWEB-172] draws the chip after the row link, on a phone as well", () => {
     const source = readFileSync(new URL("../src/lib/dashboard/overview/home-hosts.svelte", import.meta.url), "utf8");
-    expect(source).toContain("{#if hooks && !phone}");
-    expect(source).toMatch(/\{#if phone && \(failed \|\| issue \|\| hooks\)\}[\s\S]*HostHooksChip[\s\S]*<\/span>\s*\{\/if\}\s*<\/span>/);
+    // The chip is a link now, and a link inside the row's link is not allowed: on a phone too it sits after the row's link.
+    expect(source).toContain("{#if hooks}");
+    expect(source).not.toMatch(/\{#if phone && \([^)]*hooks[^)]*\)\}/);
+    expect(source.indexOf("<HostHooksChip")).toBeGreaterThan(source.indexOf("</a>"));
   });
 });
 
@@ -91,7 +91,7 @@ describe("[TC-PDWEB-168] the chip is for a connected host that is behind, and no
   it("[TC-PDWEB-168] names partial or absent hooks for a CLI that is on a connected host", () => {
     const chip = hostHookChip({ ...connected, hookState: state([claude]), aiPrograms: null }, t);
     expect(chip?.word).toBe("Hooks: Incomplete");
-    expect(chip?.sentence).toBe("Claude: Incomplete (8 of 10 events). Run pdmux-agent hooks install on this host.");
+    expect(chip?.sentence).toBe("Claude: Incomplete (8 of 10 events). Open the host to see what to do.");
     const absent = hostHookChip({ ...connected, hookState: state([{ id: "codex", state: "absent", found: 0, expected: 8, version: "0.175.0" }]), aiPrograms: null }, t);
     expect(absent?.word).toBe("Hooks: Not installed");
     expect(hostHookChip({ ...connected, hookState: state([claude]), aiPrograms: null }, tKo)?.word).toBe(`${ko.dash.hooks.chip.split(":")[0]}: ${ko.dash.hooks.state.partial}`);
@@ -118,5 +118,116 @@ describe("[TC-PDWEB-168] the chip is for a connected host that is behind, and no
     expect(hostHookChip({ ...connected, lastSeenAt: null, online: false, hookState: behind, aiPrograms: null }, t)).toBeNull();
     expect(hostHookChip({ ...connected, enabled: false, hookState: behind, aiPrograms: null }, t)).toBeNull();
     expect(hostHookChip({ ...connected, online: false, hookState: behind, aiPrograms: null }, t)).toBeNull();
+  });
+});
+
+const OLD_AGENT = { id: "h1", ...connected, agentVersion: "0.1.50" };
+const BIN = "/opt/pdmux/bin/pdmux-agent";
+const newState = (programs: unknown[], bin: unknown = BIN) => ({ checkedAt: 1, bin, programs }) as never;
+
+describe("[TC-PDWEB-463] the card says what hooks are, and per state one sentence and at most one command", () => {
+  it("[TC-PDWEB-463] says what hooks are in both languages, in the first lines", () => {
+    expect(t.dash.hooks.intro).toBe("Hooks are signals a coding CLI sends to the pdmux agent when its turn ends or it waits for an answer. Without them the agent guesses from the screen, which can be late or wrong.");
+    expect(tKo.dash.hooks.intro).toBe(ko.dash.hooks.intro);
+    expect(ko.dash.hooks.intro).not.toBe(en.dash.hooks.intro);
+    const source = readFileSync(new URL("../src/lib/dashboard/components/host-hooks-card.svelte", import.meta.url), "utf8");
+    // The intro comes before the rows, and is not behind a condition on the report.
+    expect(source.indexOf("host-hooks-intro")).toBeLessThan(source.indexOf("host-hook\""));
+  });
+
+  it("[TC-PDWEB-463] has a sentence in each language for every state the core can choose, none of them with a leftover brace", () => {
+    for (const messages of [t, tKo]) {
+      for (const [id, text] of Object.entries(messages.dash.hooks.note)) {
+        expect(text, id).not.toBe("");
+        expect(text.replace(/\{(date|version|minimum)\}/g, ""), id).not.toMatch(/[{}]/);
+      }
+    }
+    expect(Object.keys(ko.dash.hooks.note).sort()).toEqual(Object.keys(en.dash.hooks.note).sort());
+  });
+
+  it("[TC-PDWEB-463] shows the agent's install with its date and the way to remove it", () => {
+    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "claude", state: "installed", by: "agent", at: 1_785_000_000, version: "2.1.346" }]), aiPrograms: null }, t);
+    expect(rows?.[0]?.sentence).toContain("The agent installed them on ");
+    expect(rows?.[0]?.command).toBe(`${BIN} hooks uninstall`);
+    expect(rows?.[0]?.noSignal).toContain("/reload-plugins");
+  });
+
+  it("[TC-PDWEB-463] a reason this version does not know is the general sentence, and is never printed", () => {
+    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "claude", state: "absent", reason: "from-the-future", version: "2.1.346" }]), aiPrograms: null }, t);
+    expect(rows?.[0]?.sentence).toBe(t.dash.hooks.note.other);
+    expect(JSON.stringify(rows)).not.toContain("from-the-future");
+  });
+
+  it("[TC-PDWEB-463] an agent older than 0.1.51 is told that updating installs them", () => {
+    const rows = hookRows({ agentVersion: "0.1.50", hookState: state([{ id: "claude", state: "absent", version: "2.1.346" }].map((p) => ({ ...p }))), aiPrograms: null }, t);
+    expect(rows?.[0]).toMatchObject({ command: null, sentence: "Update the agent to 0.1.51 or newer and it installs them by itself." });
+    expect(hookRows({ agentVersion: "0.1.50", hookState: { checkedAt: 1, programs: [{ id: "claude", state: "absent", version: "2.1.346" }] } as never, aiPrograms: null }, tKo)?.[0]?.sentence).toBe(ko.dash.hooks.note["old-agent"].replace("{minimum}", "0.1.51"));
+  });
+
+  it("[TC-PDWEB-463] shows no host path in a command when the agent's path is not plain", () => {
+    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "claude", state: "absent", reason: "edited", version: "1" }], "/tmp/a b;rm -rf /"), aiPrograms: null }, t);
+    expect(rows?.[0]?.command).toBe("pdmux-agent hooks install");
+  });
+});
+
+describe("[TC-PDWEB-464] the command is the full path of the file the service runs, and a tap copies it", () => {
+  it("[TC-PDWEB-464] writes the path the agent reported, long ones included", () => {
+    const long = `/home/${"deploy-user-with-a-long-name/".repeat(5)}.local/bin/pdmux-agent`;
+    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "claude", state: "absent", reason: "removed", version: "2.1.346" }], long), aiPrograms: null }, t);
+    expect(rows?.[0]?.command).toBe(`${long} hooks install`);
+  });
+
+  it("[TC-PDWEB-464] copies through writeClipboard, with a control a thumb can hit", () => {
+    const source = readFileSync(new URL("../src/lib/dashboard/components/host-hooks-card.svelte", import.meta.url), "utf8");
+    expect(source).toContain("writeClipboard(command)");
+    expect(source).toContain("pointer-coarse:size-11");
+    expect(source).toContain("wrap-anywhere");
+  });
+});
+
+describe("[TC-PDWEB-465] Codex needs a person: the command and the item to choose", () => {
+  it("[TC-PDWEB-465] gives the provider command and the item to pick, in both languages", () => {
+    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "codex", state: "absent", reason: "needs-trust", version: "0.178.0" }]), aiPrograms: null }, t);
+    expect(rows?.[0]?.command).toBe(`${BIN} hooks install --provider codex`);
+    expect(rows?.[0]?.sentence).toContain("2. Trust all and continue");
+    expect(hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "codex", state: "absent", version: "0.178.0" }]), aiPrograms: null }, tKo)?.[0]?.sentence).toContain("2. Trust all and continue");
+  });
+
+  it("[TC-PDWEB-465] says no signal has come when the file is there and no hook ran", () => {
+    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "codex", state: "installed", by: "person", version: "0.178.0" }]), aiPrograms: null }, t);
+    expect(rows?.[0]?.sentence).toContain("no signal yet");
+  });
+});
+
+describe("[TC-PDWEB-466] the chip is for a person's task, and leads to the card", () => {
+  const chipFor = (program: Record<string, unknown>, host = { ...connected, agentVersion: "0.1.51" }) =>
+    hostHookChip({ ...host, hookState: newState([{ id: "claude", version: "2.1.346", ...program }]), aiPrograms: null }, t);
+
+  it("[TC-PDWEB-466] links to the hooks card of that host", () => {
+    expect(chipFor({ state: "absent", reason: "edited" })?.href).toBe("/hosts/h1#host-hooks");
+    expect(hostHookChip({ ...OLD_AGENT, hookState: state([{ id: "claude", state: "absent", version: "2.1.346" }]), aiPrograms: null }, t)?.href).toBe("/hosts/h1#host-hooks");
+  });
+
+  it("[TC-PDWEB-466] is not shown where hooks were turned off or removed on purpose, or are being installed", () => {
+    for (const reason of ["off-host", "off-account", "off-org", "removed", "disabled", "hooks-disabled"]) expect(chipFor({ state: "absent", reason }), reason).toBeNull();
+    expect(chipFor({ state: "absent" })).toBeNull();
+    expect(chipFor({ state: "installed", by: "agent" })).toBeNull();
+  });
+
+  it("[TC-PDWEB-466] is shown where a person has something to do", () => {
+    for (const reason of ["edited", "symlink", "read-only", "unparseable", "managed", "unsafe", "taken", "old-cli", "failed", "unheard-of"]) expect(chipFor({ state: "absent", reason }), reason).not.toBeNull();
+  });
+
+  it("[TC-PDWEB-466] asks for a look, not for an install, where the hooks are there and silent", () => {
+    const chip = hostHookChip({ ...connected, agentVersion: "0.1.51", hookState: newState([{ id: "codex", state: "installed", by: "person", version: "0.178.0" }]), aiPrograms: null }, t);
+    expect(chip?.word).toBe("Hooks: check");
+  });
+
+  it("[TC-PDWEB-466] the chip is a link, and the card is its target", () => {
+    const chip = readFileSync(new URL("../src/lib/dashboard/components/host-hooks-chip.svelte", import.meta.url), "utf8");
+    const card = readFileSync(new URL("../src/lib/dashboard/components/host-hooks-card.svelte", import.meta.url), "utf8");
+    expect(chip).toContain("href={chip.href}");
+    expect(card).toContain("id={HOOKS_CARD_ID}");
+    expect(card).toContain("scrollIntoView");
   });
 });

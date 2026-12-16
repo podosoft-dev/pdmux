@@ -93,5 +93,7 @@ export function buildAgentConfig(
     terminalBufferBytes: settings.terminalBufferBytes,
     cloudflared,
     aiProfiles,
+    // Only ever a refusal: nothing is sent while the organization allows it.
+    ...(settings.agentHooks ? {} : { hooks: { auto: false } }),
   });
 }

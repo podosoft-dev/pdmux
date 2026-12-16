@@ -724,6 +724,43 @@ func readRecordFile(file string) (HookRecord, bool) {
 	return record, true
 }
 
+// seenPrefix names the empty file per program whose modification time is when a hook of
+// it last ran.
+const seenPrefix = "seen-"
+
+// seenEvery is how often MarkSeen writes at most: a hook runs many times a turn.
+const seenEvery = time.Minute
+
+// MarkSeen records that a hook of adapter ran. It never fails the hook.
+func (s *HookStore) MarkSeen(adapter string, now time.Time) {
+	if !validKey(adapter) || s.ensure() != nil {
+		return
+	}
+	path := filepath.Join(s.Dir, seenPrefix+adapter)
+	info, err := os.Lstat(path)
+	if err == nil && (!info.Mode().IsRegular() || now.Sub(info.ModTime()) < seenEvery && now.After(info.ModTime())) {
+		return
+	}
+	if err != nil {
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return
+		}
+		_ = file.Close()
+	}
+	_ = os.Chtimes(path, now, now)
+}
+
+// SeenAt is when a hook of adapter last ran here (Unix seconds, to the minute), 0 when
+// none has.
+func (s *HookStore) SeenAt(adapter string) int64 {
+	info, err := os.Lstat(filepath.Join(s.Dir, seenPrefix+adapter))
+	if err != nil || !info.Mode().IsRegular() {
+		return 0
+	}
+	return info.ModTime().Unix()
+}
+
 // Prune removes records nobody has written for a day: terminals that are gone.
 func (s *HookStore) Prune(now time.Time) {
 	if s.private() != nil {
@@ -734,6 +771,9 @@ func (s *HookStore) Prune(now time.Time) {
 		return
 	}
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), seenPrefix) {
+			continue // not a terminal's: that a hook ran once stays true
+		}
 		info, err := entry.Info()
 		if err != nil || now.Sub(info.ModTime()) <= 24*time.Hour {
 			continue

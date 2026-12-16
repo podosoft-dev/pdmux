@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HOOK_INSTALL_COMMAND, hookKind, hookReadings, hooksBehind, worstHookReading } from '../src/index.js';
+import { hookInstallCommand, hookKind, hookReadings, hooksBehind, worstHookReading } from '../src/index.js';
 
 const reported = {
 	checkedAt: 1,
@@ -33,8 +33,8 @@ describe('[TC-PDHOST-053] the hook state a host reported, read in one place', ()
 			null,
 		);
 		expect(read).toEqual([
-			{ id: 'claude', kind: 'partial', found: 8, expected: 10, version: '2.1.346', cliFound: true, missing: null },
-			{ id: 'codex', kind: 'absent', found: null, expected: null, version: null, cliFound: false, missing: null },
+			{ id: 'claude', kind: 'partial', found: 8, expected: 10, version: '2.1.346', cliFound: true, missing: null, by: null, at: null, reason: null, seenAt: null },
+			{ id: 'codex', kind: 'absent', found: null, expected: null, version: null, cliFound: false, missing: null, by: null, at: null, reason: null, seenAt: null },
 		]);
 	});
 
@@ -55,6 +55,7 @@ describe('[TC-PDHOST-053] the hook state a host reported, read in one place', ()
 	});
 
 	it('[TC-PDHOST-053] gives the command a person runs on the host', () => {
-		expect(HOOK_INSTALL_COMMAND).toBe('pdmux-agent hooks install');
+		expect(hookInstallCommand()).toBe('pdmux-agent hooks install');
+		expect(hookInstallCommand('/opt/pdmux/bin/pdmux-agent')).toBe('/opt/pdmux/bin/pdmux-agent hooks install');
 	});
 });

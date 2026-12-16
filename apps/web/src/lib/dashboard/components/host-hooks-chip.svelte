@@ -1,9 +1,10 @@
 <script lang="ts">
   /**
-   * The one quiet chip a table row or a home row shows for a connected host whose hooks are
-   * partial or absent (`hostHookChip` decides, and says nothing for any other host). It is
-   * not a control: the row already leads to the host screen, which has the command and its
-   * copy button, so there is no second tap target to size. The sentence is the chip's
+   * The one quiet chip a table row or a home row shows for a connected host where a person has
+   * something to do about its hooks (`hostHookChip` decides, and says nothing for any other host).
+   * It is a link to the hooks card on the host screen, which has the sentence and the command:
+   * that is where "not installed" leads, so the way to the answer is one tap. It is placed beside
+   * a row's own link, never inside it (a link inside a link is not allowed). The sentence is its
    * accessible name and its tooltip text.
    */
   import StatusChip from "#lib/components/status-chip.svelte";
@@ -12,7 +13,14 @@
   let { chip, testId }: { chip: HookChip; testId?: string } = $props();
 </script>
 
-<span class="inline-flex shrink-0" title={chip.sentence} data-testid={testId} data-pdmux-hook-chip>
+<a
+  href={chip.href}
+  class="focus-visible:ring-ring/50 inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 pointer-coarse:min-h-11 pointer-coarse:items-center"
+  title={chip.sentence}
+  aria-label={`${chip.word}. ${chip.sentence}`}
+  onclick={(event) => event.stopPropagation()}
+  data-testid={testId}
+  data-pdmux-hook-chip
+>
   <StatusChip kind="warning"><span class="whitespace-nowrap">{chip.word}</span></StatusChip>
-  <span class="sr-only">{chip.sentence}</span>
-</span>
+</a>

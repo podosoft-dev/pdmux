@@ -201,8 +201,11 @@ type Options struct {
 	// Hooks reports nothing, which is what a spec wants: a reading runs the real
 	// host's CLIs. HooksPoll and HooksInterval default to DefaultHooksPoll and
 	// DefaultHooksInterval.
-	Hooks         func(context.Context, *protocol.AiPrograms) protocol.HookState
-	HooksStamp    func() string
+	Hooks      func(context.Context, *protocol.AiPrograms) protocol.HookState
+	HooksStamp func() string
+	// InstallHooks puts the agent's own hooks in place or takes them out
+	// (cli.HookReporter.Install); refused is the server's "no". nil installs none.
+	InstallHooks  func(ctx context.Context, programs *protocol.AiPrograms, refused bool)
 	HooksPoll     time.Duration
 	HooksInterval time.Duration
 	// LoginPath reads the PATH of the service account's login shell, once, when Run
@@ -294,6 +297,8 @@ type Agent struct {
 	programs         programs
 	findPrograms     func(context.Context) protocol.AiPrograms
 	programsInterval time.Duration
+	installHooks     func(context.Context, *protocol.AiPrograms, bool)
+	hooksAllowed     atomic.Int32
 	// hooks is the last reading of the hook state; see hooks.go.
 	hooks         hookReport
 	findHooks     func(context.Context, *protocol.AiPrograms) protocol.HookState
@@ -410,6 +415,7 @@ func New(options Options) *Agent {
 		programsInterval: options.ProgramsInterval,
 		findHooks:        options.Hooks,
 		hooksStamp:       options.HooksStamp,
+		installHooks:     options.InstallHooks,
 		hooksPoll:        options.HooksPoll,
 		hooksInterval:    options.HooksInterval,
 		config:           config,
@@ -926,6 +932,13 @@ func (a *Agent) applyConfig(config protocol.AgentConfig) {
 		a.diagnostics.Reset()
 	}
 	a.applyProfiles(config.AIProfiles)
+	// ⚠ ONLY EVER A REFUSAL: saying yes, or nothing, turns on nothing the host or the
+	// account has off.
+	if config.Hooks != nil && !config.Hooks.Auto {
+		a.hooksAllowed.Store(hooksRefused)
+	} else {
+		a.hooksAllowed.Store(hooksAllowed)
+	}
 	if retuneHeartbeat {
 		retune(a.heartbeatReset, time.Duration(config.HeartbeatSec)*time.Second)
 	}

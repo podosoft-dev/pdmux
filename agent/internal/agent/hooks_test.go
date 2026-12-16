@@ -2,6 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -224,6 +226,95 @@ func TestHookStateReport(t *testing.T) {
 		waitUntil(t, "a heartbeat", func() bool { _, total, _ := hookBeats(h); return total >= 1 })
 		if carrying, _, _ := hookBeats(h); carrying != 0 {
 			t.Fatal("a heartbeat carried hook state with no reader")
+		}
+	})
+
+	t.Run("[TC-PDAGENT-408] hooks are put in after the server's first config, within one poll, and before the reading that reports them", func(t *testing.T) {
+		if DefaultHooksPoll > time.Minute/2 {
+			t.Fatalf("one poll is %v: a new host would wait longer than a minute", DefaultHooksPoll)
+		}
+		var installs, stamps, early atomic.Int32
+		h := start(t, func(options *Options) {
+			options.InstallHooks = func(context.Context, *protocol.AiPrograms, bool) { installs.Add(1) }
+			options.Hooks = func(context.Context, *protocol.AiPrograms) protocol.HookState {
+				if installs.Load() == 0 {
+					early.Add(1)
+				}
+				return hookLook(1, "absent")
+			}
+			options.HooksStamp = func() string { stamps.Add(1); return "" }
+			options.HooksPoll = 5 * time.Millisecond
+			options.HooksInterval = time.Hour
+		})
+		waitUntil(t, "several polls with no config", func() bool { return stamps.Load() >= 5 })
+		if installs.Load() != 0 {
+			t.Fatal("installed before the server could say no")
+		}
+		before := early.Load()
+		h.welcome(nil)
+		waitUntil(t, "the install", func() bool { return installs.Load() == 1 })
+		waitUntil(t, "several polls after it", func() bool { return stamps.Load() >= 20 })
+		if installs.Load() != 1 || early.Load() != before {
+			t.Fatalf("%d installs with nothing new, %d readings before one", installs.Load(), early.Load()-before)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-414] the server's config can only refuse: yes and nothing are the same, and a refusal arrives while connected", func(t *testing.T) {
+		var refused atomic.Value
+		refused.Store("")
+		h := start(t, func(options *Options) {
+			options.InstallHooks = func(_ context.Context, _ *protocol.AiPrograms, no bool) {
+				refused.Store(refused.Load().(string) + map[bool]string{true: "n", false: "y"}[no])
+			}
+			options.Hooks = func(context.Context, *protocol.AiPrograms) protocol.HookState { return hookLook(1, "absent") }
+			options.HooksPoll = 5 * time.Millisecond
+			options.HooksInterval = time.Hour
+		})
+		h.welcome(nil)
+		waitUntil(t, "the first", func() bool { return refused.Load() == "y" })
+		h.agent.mu.Lock()
+		said := h.agent.config
+		h.agent.mu.Unlock()
+		said.Hooks = &protocol.AgentHooksConfig{Auto: false}
+		h.agent.applyConfig(said)
+		waitUntil(t, "the refusal", func() bool { return refused.Load() == "yn" })
+		said.Hooks = &protocol.AgentHooksConfig{Auto: true}
+		h.agent.applyConfig(said)
+		waitUntil(t, "the refusal taken back", func() bool { return refused.Load() == "yny" })
+	})
+
+	t.Run("[TC-PDPROTO-063] a config without `hooks` and one with keys nobody knows yet are both accepted; what does not fit the contract is left out of a heartbeat", func(t *testing.T) {
+		config := protocol.NewAgentConfig()
+		raw, err := json.Marshal(config)
+		if err != nil || strings.Contains(string(raw), `"hooks"`) {
+			t.Fatalf("%v %s", err, raw)
+		}
+		for text, want := range map[string]bool{
+			string(raw): false,
+			strings.Replace(string(raw), "{", `{"hooks":{"auto":false,"later":1},"later":{"a":1},`, 1): true,
+		} {
+			frame, err := protocol.DecodeDownstream([]byte(`{"type":"config","config":` + text + `}`))
+			if err != nil {
+				t.Fatalf("refused: %v\n%s", err, text)
+			}
+			got := frame.(*protocol.ConfigFrame).Config
+			if (got.Hooks != nil) != want || want && got.Hooks.Auto {
+				t.Fatalf("%+v", got.Hooks)
+			}
+		}
+		for _, bad := range []string{"/opt/a b/agent", "/opt/$(x)", "agent", "", "/" + strings.Repeat("a", 256)} {
+			found := hookLook(1, "installed")
+			long, none, zero := strings.Repeat("r", 25), "", int64(0)
+			found.Bin, found.Programs[0].Reason, found.Programs[0].By, found.Programs[0].SeenAt = &bad, &long, &none, &zero
+			got := clampHookState(found)
+			if got.Bin != nil || got.Programs[0].Reason != nil || got.Programs[0].By != nil || got.Programs[0].SeenAt != nil {
+				t.Fatalf("%q: %+v", bad, got)
+			}
+			beat := protocol.NewHeartbeat()
+			beat.HookState = &got
+			if _, err := protocol.EncodeUpstream(&protocol.HeartbeatFrame{Heartbeat: beat}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
 }

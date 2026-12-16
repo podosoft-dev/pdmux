@@ -55,6 +55,40 @@
   over as a promise inside the tap; where it still refuses, the whole file is kept ready and one more
   tap copies it. It has no button for a picture, a PDF, sound, video, a binary file or a file that
   could not be read, and it works on a plain-http address too.
+- `pdmux-agent hooks install` and `uninstall` leave every other byte of your settings file as it was,
+  indentation and characters such as `&&` included. They keep a copy of the file from before the
+  command (`settings.json.pdmux-backup`), start over when another program changed the file meanwhile,
+  and no longer change a read-only file or a file a link outside the CLI's folder points to: they say
+  why and fail. If your `settings.json` is such a link, make the change in the linked file yourself.
+- The agent installs the Claude Code and opencode hooks by itself, on new hosts and, when it is
+  updated, on existing ones. For Claude Code it adds one folder of its own,
+  `~/.claude/skills/pdmux-agent`; your `settings.json` is not changed. Codex and Claude's status line
+  stay a command you run (`pdmux-agent hooks install`). Details: `docs/AUTOMATION.md` §2.2.
+  - **More leaves such a host.** One that had no hooks now sends pdmux when a turn ended and why, what
+    the CLI asks (a question can hold anything you work on), the model and effort, and the conversation's
+    id and the path of its transcript. The text of your prompts is not sent.
+  - **To keep a host without them**, run this as the agent's account before you update:
+    `mkdir -p ~/.config/pdmux && echo '{"mode":"off"}' > ~/.config/pdmux/hooks.json`. Later,
+    `pdmux-agent hooks uninstall` takes them out for good. `install.sh --no-hooks` installs a host
+    without them.
+  - **A host where somebody once ran `hooks uninstall` gets them once more**: earlier agents kept no
+    record of it. Run it again, or write the line above first, and it stays that way.
+  - Claude Code sessions that are already open need a restart, or `/reload-plugins` in them. The first
+    session you open afterwards says once what was added and how to undo it.
+  - Hooks you delete or change are not put back or overwritten.
+- `pdmux-agent uninstall` takes an agent off a host: its hooks, its config and its service files. It
+  prints the commands that stop the service.
+- `pdmux-agent hooks status` and the host page count hooks that call another pdmux-agent of the host,
+  as long as that file is there.
+- Hooks: the host page says in its first lines what hooks are, then for each coding CLI one
+  sentence about its state and at most one command to copy, with the full path of the agent's
+  file. The chip in the host lists links to that card and shows only where a person has something
+  to do (not where hooks were turned off or removed on purpose). An agent older than 0.1.51 is told
+  to update, since the agent now installs hooks itself; the card's old claim that the agent only
+  reads the settings is gone. New organization setting **Install hooks automatically** (on by
+  default, fleet administrators only, audited): off tells every agent not to install and to take
+  its own hooks out. The workflow step note no longer prints a command; it links to the card.
+  The MCP `host_detail` hooks report adds `by`, `reason`, `seenAt` and `needsPerson` per program.
 
 ## 0.23.0
 

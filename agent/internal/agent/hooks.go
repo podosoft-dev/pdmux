@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"reflect"
+	"regexp"
 	"strconv"
 	"sync"
 	"time"
@@ -19,6 +20,13 @@ const (
 	// file having changed: a CLI updated in place changes which events it knows,
 	// and that moves no settings file.
 	DefaultHooksInterval = 15 * time.Minute
+)
+
+// What the server's config said about hooks the agent installs by itself.
+const (
+	hooksUnsaid int32 = iota // no config yet
+	hooksAllowed
+	hooksRefused
 )
 
 // hookReport holds the last reading of the hook state and what this connection
@@ -47,7 +55,13 @@ const (
 	maxHookState    = 16
 	maxHookVersion  = 64
 	maxHookEvents   = 64
+	maxHookBy       = 16
+	maxHookReason   = 24
+	maxHookBin      = 256
 )
+
+// hookBin is the form a path must have to be shown as a command to paste.
+var hookBin = regexp.MustCompile(`^/[A-Za-z0-9._/+@-]+$`)
 
 // clampHookState keeps a reading inside the contract. A state word longer than
 // the contract allows is said as unknown, a program with no usable id is left
@@ -71,9 +85,25 @@ func clampHookState(found protocol.HookState) protocol.HookState {
 				program.Found, program.Expected = nil, nil
 			}
 		}
+		for _, text := range []struct {
+			value **string
+			most  int
+		}{{&program.By, maxHookBy}, {&program.Reason, maxHookReason}} {
+			if *text.value != nil && (**text.value == "" || len(**text.value) > text.most) {
+				*text.value = nil
+			}
+		}
+		for _, at := range []**int64{&program.At, &program.SeenAt} {
+			if *at != nil && **at <= 0 {
+				*at = nil
+			}
+		}
 		programs = append(programs, program)
 	}
 	found.Programs = programs
+	if found.Bin != nil && (len(*found.Bin) > maxHookBin || !hookBin.MatchString(*found.Bin)) {
+		found.Bin = nil
+	}
 	return found
 }
 
@@ -83,7 +113,7 @@ func (h *hookReport) store(found protocol.HookState) bool {
 	found = clampHookState(found)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	changed := h.current == nil || !reflect.DeepEqual(h.current.Programs, found.Programs)
+	changed := h.current == nil || !reflect.DeepEqual(h.current.Programs, found.Programs) || !reflect.DeepEqual(h.current.Bin, found.Bin)
 	if changed {
 		h.generation++
 	}
@@ -135,7 +165,9 @@ func (h *hookReport) forHeartbeat() *protocol.HookState {
 }
 
 // lookHooks reads at once, then again when stamp changes (checked every poll)
-// and every interval, until ctx ends. It never writes a hook.
+// and every interval, until ctx ends. Before each reading the agent's own hooks are put
+// in, brought up to date or taken out (Options.InstallHooks), once the server's first
+// config has said whether this organization allows it.
 func (a *Agent) lookHooks(ctx context.Context, look func(context.Context, *protocol.AiPrograms) protocol.HookState, stamp func() string, poll, interval time.Duration) {
 	if look == nil {
 		return
@@ -152,13 +184,20 @@ func (a *Agent) lookHooks(ctx context.Context, look func(context.Context, *proto
 		// A look of the installed CLIs that finished since the last reading is
 		// a change too: the versions the events are counted for come from it.
 		programs, lookedAt := a.programs.snapshot()
-		now := strconv.FormatUint(lookedAt, 10) + "|"
+		allowed := hooksUnsaid
+		if a.installHooks != nil {
+			allowed = a.hooksAllowed.Load()
+		}
+		now := strconv.FormatUint(lookedAt, 10) + "|" + strconv.Itoa(int(allowed)) + "|"
 		if stamp != nil {
 			now += stamp()
 		}
 		if lastAt.IsZero() || now != last || time.Since(lastAt) >= interval {
 			// The stamp is taken first: a file that changes during the look
 			// changes the next stamp and is read again.
+			if allowed != hooksUnsaid {
+				a.installHooks(ctx, programs, allowed == hooksRefused)
+			}
 			found := look(ctx, programs)
 			if ctx.Err() != nil {
 				return

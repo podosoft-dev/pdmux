@@ -206,8 +206,10 @@ func PlatformFor(goos string) (Platform, bool) {
 // InstallInput is everything a plan is computed from. Nothing here is read from
 // the process, so a spec describes a whole host by filling in a struct.
 type InstallInput struct {
-	Server string
-	Token  string
+	// HooksOff writes `"hooks": false`: the agent installs no AI CLI hooks by itself.
+	HooksOff bool
+	Server   string
+	Token    string
 	// User installs a per-user unit under Home instead of a system one.
 	User bool
 	// Instance names a SECOND (third, …) agent on one machine. Empty is the
@@ -382,7 +384,11 @@ func RenderConfig(in InstallInput) string {
 		Server   string `json:"server"`
 		Token    string `json:"token"`
 		Hostname string `json:"hostname,omitempty"`
+		Hooks    *bool  `json:"hooks,omitempty"`
 	}{Server: in.Server, Token: in.Token, Hostname: in.Hostname}
+	if in.HooksOff {
+		document.Hooks = new(bool)
+	}
 	// Two-space indent and a trailing newline, byte-identical to what the Node
 	// installer wrote: hosts will be running both agents for a while, and a config
 	// file that reformats itself on every install is a diff nobody can read.

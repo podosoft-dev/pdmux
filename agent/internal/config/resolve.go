@@ -63,6 +63,9 @@ type FileConfig struct {
 	// TempFiles false stops the file viewer opening the agent user's own files under
 	// the system temporary folder. Absent allows it.
 	TempFiles *bool `json:"tempFiles,omitempty"`
+	// Hooks false keeps the agent from installing AI CLI hooks by itself, whatever
+	// the server says. Absent allows it.
+	Hooks *bool `json:"hooks,omitempty"`
 	// SessionRoot is the native session engine root to use instead of the
 	// per-config default. Absolute only.
 	SessionRoot string `json:"sessionRoot,omitempty"`
@@ -124,6 +127,9 @@ type Resolved struct {
 	// TempFilesOff is the file's `"tempFiles": false`: the viewer does not open
 	// files under the temporary folder, and such a path answers as it did before.
 	TempFilesOff bool
+	// HooksOff is the file's `"hooks": false`: the agent installs no AI CLI hooks by
+	// itself. Read when the agent starts, like the two above.
+	HooksOff bool
 	// SessionRoot is the file's `sessionRoot`, empty when it named none or an
 	// unusable one (a warning says which).
 	SessionRoot string
@@ -252,6 +258,15 @@ func parseFile(text string) (FileConfig, error) {
 		config.TempFiles = &off
 		config.warning = joinWarning(config.warning, `"tempFiles" must be true or false; files under the temporary folder stay unreadable`)
 	}
+	// The same reading again: a value that is not a boolean was most likely meant as "no", and
+	// what it decides is written into the person's home directory.
+	if value, ok := record["hooks"].(bool); ok {
+		config.Hooks = &value
+	} else if _, present := record["hooks"]; present {
+		off := false
+		config.Hooks = &off
+		config.warning = joinWarning(config.warning, `"hooks" must be true or false; the agent installs no AI CLI hooks by itself`)
+	}
 	return config, nil
 }
 
@@ -340,6 +355,7 @@ func Resolve(in Input) Resolved {
 		// recorded in the host's own file, where `doctor` shows it.
 		DispatchOff:  file.Dispatch != nil && !*file.Dispatch,
 		TempFilesOff: file.TempFiles != nil && !*file.TempFiles,
+		HooksOff:     file.Hooks != nil && !*file.Hooks,
 		SessionRoot:  file.SessionRoot,
 		Role:         file.Role,
 		Sources: Sources{

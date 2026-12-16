@@ -135,7 +135,7 @@ function registerHostTools(
     "host_detail",
     {
       description:
-        "Read this host: label, addresses, whether its agent is connected, the agent version, OS/arch and capabilities, and `hooks`: whether its coding CLIs have the hooks workflows rely on (`reported: false` means the agent never said, not that they are missing; `fixCommand` is what a person runs ON the host). Read-only. Start here.",
+        "Read this host: label, addresses, whether its agent is connected, the agent version, OS/arch and capabilities, and `hooks`: whether its coding CLIs have the hooks workflows rely on (`reported: false` means the agent never said, not that they are missing; `fixCommand` is what a person runs ON the host; the agent installs hooks by itself unless turned off). Read-only. Start here.",
       inputSchema: {},
     },
     () => call(() => gateway.detail()),
@@ -360,7 +360,7 @@ function registerFleetTools(
     "host_detail",
     {
       description:
-        "Read one host: label, addresses, whether its agent is connected, the agent version, OS/arch and capabilities, and `hooks`: whether its coding CLIs have the hooks workflows rely on (`reported: false` means the agent never said, not that they are missing; `fixCommand` is what a person runs ON the host). Read-only.",
+        "Read one host: label, addresses, whether its agent is connected, the agent version, OS/arch and capabilities, and `hooks`: whether its coding CLIs have the hooks workflows rely on (`reported: false` means the agent never said, not that they are missing; `fixCommand` is what a person runs ON the host; the agent installs hooks by itself unless turned off). Read-only.",
       inputSchema: { hostId: HOST_ID },
     },
     ({ hostId }) => call(() => gateway.detail(hostId)),

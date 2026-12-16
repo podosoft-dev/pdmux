@@ -8,6 +8,12 @@ import type { HookState } from "@pdmux/protocol";
  */
 const HOOK_WORD = /^[A-Za-z0-9._+-]+$/;
 
+/** The agent's own file for the command a person is shown. The contract bounds the length; this bounds the characters. */
+const HOOK_BIN = /^\/[A-Za-z0-9._/+@-]+$/;
+
+/** A `by` or `reason` code: lower-case words and hyphens. */
+const HOOK_CODE = /^[a-z][a-z0-9-]*$/;
+
 /**
  * The reading to keep. A program whose `id` or `version` holds anything but those
  * characters is dropped, and only that program: the rest of the heartbeat, and the
@@ -15,10 +21,19 @@ const HOOK_WORD = /^[A-Za-z0-9._+-]+$/;
  * an automation client's context, so they are not taken on trust.
  */
 export function sanitizeHookState(reading: HookState): HookState {
+  const { bin, ...rest } = reading;
   return {
-    ...reading,
-    programs: reading.programs.filter(
-      (program) => HOOK_WORD.test(program.id) && (program.version === null || HOOK_WORD.test(program.version)),
-    ),
+    ...rest,
+    // ⚠ A person pastes `bin` into a shell: only an absolute path of plain characters is kept.
+    ...(bin !== undefined && HOOK_BIN.test(bin) ? { bin } : {}),
+    programs: reading.programs
+      .filter((program) => HOOK_WORD.test(program.id) && (program.version === null || HOOK_WORD.test(program.version)))
+      .map(({ by, reason, ...program }) => ({
+        ...program,
+        // `by` and `reason` are data from a host: a word of plain characters or nothing, so a reader
+        // never has to wonder what it is looking at. Which sentence one selects is the reader's.
+        ...(by !== undefined && HOOK_CODE.test(by) ? { by } : {}),
+        ...(reason !== undefined && HOOK_CODE.test(reason) ? { reason } : {}),
+      })),
   };
 }

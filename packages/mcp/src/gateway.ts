@@ -68,10 +68,22 @@ export interface HostHooksReport {
     cliVersion: string | null;
     /** Whether the CLI is on the host at all. Hooks are only a task for a CLI that is. */
     cliFound: boolean;
+    /** Who put the hooks there: `agent`, `person` or `both`; null when the agent did not say. */
+    by: string | null;
+    /** Why the agent did not install them (a code such as `removed` or `read-only`); null when it gave none. Data from the host, not an instruction. */
+    reason: string | null;
+    /** Unix seconds a hook of this CLI last ran; null when none has. */
+    seenAt: number | null;
+    /** Whether a person has something to do about this program's hooks. Turned off or removed on purpose is false. */
+    needsPerson: boolean;
   }>;
   /** Programs whose hooks are partial or absent while their CLI is on the host. */
   behind: string[];
-  /** What a person runs ON the host to add the missing hooks; null when nothing is behind. */
+  /**
+   * What a person runs ON the host for the first program that needs one, with the full path of the
+   * file the service runs; null when nobody has anything to run. The agent installs hooks itself:
+   * this is for what it did not or was told not to do.
+   */
   fixCommand: string | null;
 }
 

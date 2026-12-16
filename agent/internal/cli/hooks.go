@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -129,8 +130,16 @@ const hooksHelp = `Usage: pdmux-agent hooks install|status|uninstall [--provider
                          [--project <dir>] [--no-statusline] [--dry-run]
 
 Reports an AI CLI's state to this agent from the CLI's own hooks, which is more
-accurate than reading its screen. install merges only entries it owns into the
-CLI's settings and prints what it changed; uninstall removes exactly those.
+accurate than reading its screen. A running agent installs them by itself for
+Claude Code (a folder of its own, ~/.claude/skills/pdmux-agent; your settings are
+not changed) and opencode. uninstall takes them out and keeps the agent from
+putting them back; install does it by hand and switches that on again.
+
+For a Claude Code older than 2.1.157 and for Codex, install merges only entries
+it owns into the CLI's settings; uninstall removes exactly those.
+Before the first change
+it keeps the file as it was beside it, named like it with .pdmux-backup added.
+A read-only file, and a link that leaves the CLI's folder, are left as they are.
 --project writes the project's settings instead of your own. Codex runs a new
 hook only after you review and trust it with /hooks.
 
@@ -146,9 +155,20 @@ making them.
 // hookFile is where one CLI's hooks live.
 type hookFile struct {
 	provider string
-	path     string
+	// root is the CLI's configuration folder: the file, links followed, stays in it.
+	root string
+	path string
+	// folder is the agent's own folder beside Claude Code's settings (hooks_folder.go),
+	// "" where there is none.
+	folder string
 	// events are the events install writes and status expects.
 	events []string
+}
+
+// settings is the file as settingsEditor takes it. opencode's is a plugin this agent
+// wrote, so there is nothing of the person's to keep a copy of.
+func (f hookFile) settings() settingsFile {
+	return settingsFile{root: f.root, path: f.path, backup: f.provider != "opencode"}
 }
 
 func commandHooks(argv []string, deps Deps) int {
@@ -158,13 +178,17 @@ func commandHooks(argv []string, deps Deps) int {
 	}
 	action := argv[0]
 	providers := []string{"claude", "codex", "opencode"}
-	project, dryRun, noStatusline := "", false, false
+	project, dryRun, noStatusline, all := "", false, false, true
+	why := ""
 	for i := 1; i < len(argv); i++ {
 		switch argv[i] {
 		case "--dry-run":
 			dryRun = true
 		case "--no-statusline":
 			noStatusline = true
+		case "--with-agent":
+			// `pdmux-agent uninstall` takes the hooks out before the agent itself.
+			why = ledgerUninstalled
 		case "--provider", "--project":
 			flag := argv[i]
 			i++
@@ -180,7 +204,7 @@ func commandHooks(argv []string, deps Deps) int {
 				fmt.Fprintf(deps.Stderr, "Unknown provider %q\n\n%s", argv[i], hooksHelp)
 				return exitRefused
 			}
-			providers = []string{argv[i]}
+			providers, all = []string{argv[i]}, false
 		default:
 			fmt.Fprint(deps.Stderr, hooksHelp)
 			return exitRefused
@@ -199,6 +223,11 @@ func commandHooks(argv []string, deps Deps) int {
 		getenv = func(name string) string { return deps.Env[name] }
 	}
 	failed := false
+	editor := &settingsEditor{beforeSwap: deps.BeforeSettingsSwap}
+	hand := newHandHooks(deps, getenv, dryRun)
+	if project != "" {
+		hand = nil // the agent looks after the account's hooks, never a project's
+	}
 	for _, provider := range providers {
 		file := hookFileFor(provider, project, deps.Home, getenv)
 		version := cliVersion(provider, deps, getenv)
@@ -207,15 +236,36 @@ func commandHooks(argv []string, deps Deps) int {
 		// The status line is the account's, not a project's: only your own settings carry it.
 		wrapStatusline := provider == "claude" && project == ""
 		var err error
+		if hand != nil {
+			// First: what a running agent does next depends on it.
+			switch action {
+			case "install":
+				err = hand.switchOn(provider, all)
+			case "uninstall":
+				err = hand.switchOff(provider, all, why)
+			}
+			if err != nil {
+				fmt.Fprintf(deps.Stderr, "%s: %s: %v\n", provider, hookLedgerPath(deps.Home), err)
+				failed = true
+				continue
+			}
+		}
 		switch action {
 		case "status":
-			fmt.Fprintf(deps.Stdout, "%-9s %s  %s\n", provider, hookStatus(file, deps.Executable), file.path)
+			text, path := hookStatus(file, deps.Executable)
+			fmt.Fprintf(deps.Stdout, "%-9s %s  %s\n", provider, text, path)
 			if wrapStatusline {
 				fmt.Fprintf(deps.Stdout, "%-9s statusline %s  %s\n", provider, statuslineStatus(file.path, deps.Executable), file.path)
 			}
+			if ledger, err := readLedger(deps.Home); hand != nil && err == nil && ledger.off(provider) && provider != "codex" {
+				fmt.Fprintf(deps.Stdout, "%-9s the agent does not install them by itself: switched off (`hooks install` switches it on)  %s\n", provider, hookLedgerPath(deps.Home))
+			}
 			continue
 		case "install":
-			err = applyHooks(file, deps.Executable, true, dryRun, deps.Stdout)
+			err = hand.install(editor, file, version)
+			if hand == nil {
+				err = applyHooks(editor, file, deps.Executable, true, dryRun, deps.Stdout)
+			}
 			if err == nil && len(left) > 0 {
 				fmt.Fprintf(deps.Stdout, "%-9s %s\n", provider, leftOut(provider, version, left))
 			}
@@ -229,14 +279,16 @@ func commandHooks(argv []string, deps Deps) int {
 				}
 				fmt.Fprintf(deps.Stdout, "%-9s statusline %s as it is (--no-statusline)  %s\n", provider, verb, file.path)
 			default:
-				err = applyStatusline(file.path, deps.Executable, true, dryRun, deps.Stdout)
+				err = applyStatusline(editor, file, deps.Executable, true, dryRun, deps.Stdout)
 			}
 		case "uninstall":
 			if wrapStatusline {
-				err = applyStatusline(file.path, deps.Executable, false, dryRun, deps.Stdout)
+				err = applyStatusline(editor, file, deps.Executable, false, dryRun, deps.Stdout)
 			}
-			if err == nil {
-				err = applyHooks(file, deps.Executable, false, dryRun, deps.Stdout)
+			if err == nil && hand == nil {
+				err = applyHooks(editor, file, deps.Executable, false, dryRun, deps.Stdout)
+			} else if err == nil {
+				err = hand.uninstall(editor, file, why != "")
 			}
 		}
 		if err != nil {
@@ -265,31 +317,35 @@ func leftOut(provider, version string, left []gatedHookEvent) string {
 
 func hookFileFor(provider, project, home string, getenv func(string) string) hookFile {
 	file := hookFile{provider: provider}
+	// folder is the CLI's own folder: inside the project, where its variable says, or
+	// in the home directory.
+	folder := func(inProject, variable string, inHome ...string) string {
+		if project != "" {
+			return filepath.Join(project, inProject)
+		}
+		if dir := getenv(variable); dir != "" {
+			return dir
+		}
+		return filepath.Join(append([]string{home}, inHome...)...)
+	}
 	switch provider {
 	case "claude":
+		file.root = folder(".claude", "CLAUDE_CONFIG_DIR", ".claude")
+		name := "settings.json"
 		if project != "" {
-			file.path = filepath.Join(project, ".claude", "settings.local.json")
-		} else if dir := getenv("CLAUDE_CONFIG_DIR"); dir != "" {
-			file.path = filepath.Join(dir, "settings.json")
+			name = "settings.local.json"
 		} else {
-			file.path = filepath.Join(home, ".claude", "settings.json")
+			file.folder = hookTarget("claude", file.root)
 		}
+		file.path = filepath.Join(file.root, name)
 	case "codex":
-		if project != "" {
-			file.path = filepath.Join(project, ".codex", "hooks.json")
-		} else if dir := getenv("CODEX_HOME"); dir != "" {
-			file.path = filepath.Join(dir, "hooks.json")
-		} else {
-			file.path = filepath.Join(home, ".codex", "hooks.json")
-		}
+		file.root = folder(".codex", "CODEX_HOME", ".codex")
+		file.path = filepath.Join(file.root, "hooks.json")
 	case "opencode":
-		if project != "" {
-			file.path = filepath.Join(project, ".opencode", "plugins", "pdmux-activity.js")
-		} else if dir := getenv("XDG_CONFIG_HOME"); dir != "" {
-			file.path = filepath.Join(dir, "opencode", "plugins", "pdmux-activity.js")
-		} else {
-			file.path = filepath.Join(home, ".config", "opencode", "plugins", "pdmux-activity.js")
+		if file.root = folder(".opencode", "XDG_CONFIG_HOME", ".config"); project == "" {
+			file.root = filepath.Join(file.root, "opencode")
 		}
+		file.path = filepath.Join(file.root, "plugins", "pdmux-activity.js")
 	}
 	return file
 }
@@ -323,6 +379,8 @@ type hookReading struct {
 	// partial: names from the agent's own list, never text from the file.
 	missing []string
 	text    string
+	// bySettings and byFolder are where Claude Code's were found.
+	bySettings, byFolder bool
 }
 
 // maxSettingsBytes caps what is read of one settings file. A real one is a few
@@ -375,8 +433,11 @@ func readSettings(path string) ([]byte, error) {
 // text, the agent's report sends its state, so the two cannot disagree.
 func readHooks(file hookFile, executable string) hookReading {
 	data, err := readSettings(file.path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && file.folder == "" {
 		return hookReading{state: HookAbsent, expected: len(file.events), text: "not installed"}
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		data, err = []byte("{}"), nil
 	}
 	if err != nil {
 		return hookReading{state: HookUnknown, text: "unreadable (" + err.Error() + ")"}
@@ -385,7 +446,7 @@ func readHooks(file hookFile, executable string) hookReading {
 		switch {
 		case !bytes.HasPrefix(data, []byte(opencodePluginMarker)):
 			return hookReading{state: HookAbsent, text: "not installed (a file of that name is not ours)"}
-		case !bytes.Contains(data, []byte(jsString(executable))):
+		case !bytes.Contains(data, []byte(jsString(executable))) && !slices.ContainsFunc(opencodeBinaries(string(data)), isProgram):
 			return hookReading{state: HookAbsent, text: "installed for another binary"}
 		}
 		return hookReading{state: HookInstalled, text: "installed"}
@@ -395,13 +456,20 @@ func readHooks(file hookFile, executable string) hookReading {
 		return hookReading{state: HookUnknown, text: "unreadable (" + err.Error() + ")"}
 	}
 	found := 0
-	var missing []string
-	hooks, _ := parseObject(settings.get("hooks"))
-	for _, event := range file.events {
-		if hooks == nil {
-			missing = append(missing, event)
-			continue
+	var missing, folder []string
+	var plugins map[string]any
+	_ = json.Unmarshal(settings.get("enabledPlugins"), &plugins)
+	if file.folder != "" && plugins[hookPluginKey] != false {
+		if events, binaries := readFolderHooks(file.folder); slices.Contains(binaries, executable) || slices.ContainsFunc(binaries, isProgram) {
+			folder = events
 		}
+	}
+	reading := hookReading{expected: len(file.events)}
+	hooks, _ := parseObject(settings.get("hooks"))
+	if string(bytes.TrimSpace(settings.get("disableAllHooks"))) == "true" {
+		hooks, folder = nil, nil
+	}
+	for _, event := range file.events {
 		var groups []struct {
 			Hooks []struct {
 				Command string `json:"command"`
@@ -409,11 +477,17 @@ func readHooks(file hookFile, executable string) hookReading {
 		}
 		_ = json.Unmarshal(hooks.get(event), &groups)
 		had := found
+		if slices.Contains(folder, event) {
+			found++
+			reading.byFolder = true
+		}
 	scan:
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
-				if hook.Command == hookCommand(executable, file.provider) {
-					found++
+				// Another pdmux-agent of this host serves as well as this one.
+				if hook.Command == hookCommand(executable, file.provider) || ours(hook.Command, file.provider) && slices.ContainsFunc(quotedPaths(hook.Command), isProgram) {
+					found = had + 1
+					reading.bySettings = true
 					break scan
 				}
 			}
@@ -422,7 +496,7 @@ func readHooks(file hookFile, executable string) hookReading {
 			missing = append(missing, event)
 		}
 	}
-	reading := hookReading{found: found, expected: len(file.events)}
+	reading.found = found
 	switch {
 	case found == 0:
 		reading.state, reading.text = HookAbsent, "not installed"
@@ -437,33 +511,38 @@ func readHooks(file hookFile, executable string) hookReading {
 	return reading
 }
 
-func hookStatus(file hookFile, executable string) string {
-	return readHooks(file, executable).text
+// hookStatus is what `hooks status` says of one program, and where its hooks are.
+func hookStatus(file hookFile, executable string) (text, path string) {
+	switch reading := readHooks(file, executable); {
+	case reading.byFolder && reading.bySettings:
+		return reading.text, file.folder + " and " + file.path
+	case reading.byFolder:
+		return reading.text, file.folder
+	default:
+		return reading.text, file.path
+	}
 }
 
 // applyHooks adds or removes this agent's entries, leaving everything else in
 // the file as it was.
-func applyHooks(file hookFile, executable string, install, dryRun bool, out io.Writer) error {
-	before, err := os.ReadFile(file.path)
-	exists := err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+func applyHooks(editor *settingsEditor, file hookFile, executable string, install, dryRun bool, out io.Writer) error {
+	change := func(before []byte, exists bool) ([]byte, error) {
+		if file.provider != "opencode" {
+			return mergeHooks(before, file.provider, executable, file.events, install)
+		}
+		if exists && !bytes.HasPrefix(before, []byte(opencodePluginMarker)) {
+			return nil, errors.New("a plugin of that name exists and was not written by pdmux-agent; leaving it")
+		}
+		if !install {
+			return nil, nil
+		}
+		return []byte(opencodePlugin(executable)), nil
+	}
+	after, changed, err := editor.edit(file.settings(), dryRun, change)
+	if err != nil {
 		return err
 	}
-	var after []byte
-	if file.provider == "opencode" {
-		if exists && !bytes.HasPrefix(before, []byte(opencodePluginMarker)) {
-			return errors.New("a plugin of that name exists and was not written by pdmux-agent; leaving it")
-		}
-		if install {
-			after = []byte(opencodePlugin(executable))
-		}
-	} else {
-		after, err = mergeHooks(before, file.provider, executable, file.events, install)
-		if err != nil {
-			return err
-		}
-	}
-	if exists && bytes.Equal(before, after) || !exists && after == nil {
+	if !changed {
 		fmt.Fprintf(out, "%-9s unchanged  %s\n", file.provider, file.path)
 		return nil
 	}
@@ -478,143 +557,173 @@ func applyHooks(file hookFile, executable string, install, dryRun bool, out io.W
 		}
 		return nil
 	}
-	if after == nil {
-		if err := os.Remove(file.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else if err := writeAtomic(file.path, after, exists); err != nil {
-		return err
-	}
 	fmt.Fprintf(out, "%-9s %s  %s\n", file.provider, verb, file.path)
 	return nil
 }
 
 // mergeHooks returns the settings with this agent's hook entries added for
-// events, or removed. Other keys keep their order and values; an object or
+// events, or removed. Every other byte stays as it was (jsonText); an object or
 // list this removal empties is dropped, and a file left holding nothing is
 // removed (nil). Install also removes this agent's entry from a gated event
 // not in events: an earlier install may have written it for a newer CLI.
 func mergeHooks(before []byte, provider, executable string, events []string, install bool) ([]byte, error) {
-	settings := &orderedObject{values: map[string]json.RawMessage{}}
-	if len(bytes.TrimSpace(before)) > 0 {
-		parsed, err := parseObject(before)
-		if err != nil {
-			return nil, fmt.Errorf("not a JSON object, so not editing it: %w", err)
-		}
-		settings = parsed
+	text, err := newJSONText(before)
+	if err != nil {
+		return nil, err
 	}
-	hooks := &orderedObject{values: map[string]json.RawMessage{}}
-	if raw := settings.get("hooks"); raw != nil {
-		parsed, err := parseObject(raw)
-		if err != nil {
-			return nil, fmt.Errorf("`hooks` is not an object: %w", err)
-		}
-		hooks = parsed
+	hooks, present, err := text.find("hooks")
+	if err != nil {
+		return nil, err
+	}
+	if present && hooks.kind != '{' {
+		return nil, errors.New("`hooks` is not an object, so not editing it")
 	}
 	wanted := make(map[string]bool, len(events))
-	for _, event := range events {
-		wanted[event] = true
-	}
-	visit := append([]string(nil), events...)
-	for _, gated := range gatedHookEvents[provider] {
-		if !wanted[gated.Name] {
-			visit = append(visit, gated.Name)
+	var visit []string
+	if install {
+		visit = append(visit, events...)
+		for _, event := range events {
+			wanted[event] = true
 		}
-	}
-	if !install {
-		visit = append([]string(nil), hooks.keys...)
-	}
-	for _, event := range visit {
-		var groups []json.RawMessage
-		if raw := hooks.get(event); raw != nil {
-			if err := json.Unmarshal(raw, &groups); err != nil {
-				return nil, fmt.Errorf("`hooks.%s` is not a list: %w", event, err)
+		for _, gated := range gatedHookEvents[provider] {
+			if !wanted[gated.Name] {
+				visit = append(visit, gated.Name)
 			}
 		}
-		kept := make([]json.RawMessage, 0, len(groups)+1)
-		for _, group := range groups {
-			stripped, err := stripOurs(group, provider)
-			if err != nil {
+	} else {
+		for _, member := range hooks.members {
+			visit = append(visit, member.key)
+		}
+	}
+	command := hookCommand(executable, provider)
+	for _, event := range visit {
+		has, err := cutOurs(text, event, provider, command, wanted[event])
+		if err != nil {
+			return nil, err
+		}
+		if wanted[event] && !has {
+			if err := addOurs(text, event, command); err != nil {
 				return nil, err
 			}
-			if stripped != nil {
-				kept = append(kept, stripped)
-			}
 		}
-		if install && wanted[event] {
-			entry, _ := json.Marshal(hookGroup{Hooks: []hookEntry{{
-				Type: "command", Command: hookCommand(executable, provider), Timeout: hookTimeoutSeconds,
-			}}})
-			kept = append(kept, entry)
-		}
-		if len(kept) == 0 {
-			hooks.remove(event)
-			continue
-		}
-		list, err := json.Marshal(kept)
-		if err != nil {
-			return nil, err
-		}
-		hooks.set(event, list)
 	}
-	if len(hooks.keys) == 0 {
-		settings.remove("hooks")
-	} else {
-		encoded, err := hooks.MarshalJSON()
-		if err != nil {
-			return nil, err
-		}
-		settings.set("hooks", encoded)
-	}
-	if len(settings.keys) == 0 {
+	if len(text.root().members) == 0 {
 		return nil, nil
 	}
-	compact, err := settings.MarshalJSON()
-	if err != nil {
-		return nil, err
-	}
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, compact, "", "  "); err != nil {
-		return nil, err
-	}
-	pretty.WriteByte('\n')
-	return pretty.Bytes(), nil
+	return text.data, nil
 }
 
-// stripOurs removes this agent's commands from one matcher group: nil when the
-// group held nothing else.
-func stripOurs(group json.RawMessage, provider string) (json.RawMessage, error) {
-	object, err := parseObject(group)
-	if err != nil {
-		// Not a shape we know: somebody else's, kept as it is.
-		return group, nil
+// cutOurs takes this agent's commands out of one event's groups, with every list
+// and object that leaves empty. With keep, the first one found becomes what install
+// would write, where it stands, and has says it is there.
+func cutOurs(text *jsonText, event, provider, command string, keep bool) (has bool, err error) {
+	list, ok, err := text.find("hooks", event)
+	if err != nil || !ok {
+		return false, err
 	}
-	var hooks []json.RawMessage
-	if json.Unmarshal(object.get("hooks"), &hooks) != nil {
-		return group, nil
+	if list.kind != '[' {
+		return false, fmt.Errorf("`hooks.%s` is not a list, so not editing it", event)
 	}
-	kept := hooks[:0:0]
-	for _, hook := range hooks {
-		var command struct {
-			Command string `json:"command"`
+	// From the end, so that an index still to come is not moved by a cut.
+	for g := len(list.members) - 1; g >= 0; g-- {
+		group, _, err := text.find("hooks", event, g, "hooks")
+		if err != nil {
+			return false, err
 		}
-		if json.Unmarshal(hook, &command) == nil && ours(command.Command, provider) {
-			continue
+		if group.kind != '[' {
+			continue // not a shape we know: somebody else's, kept as it is
 		}
-		kept = append(kept, hook)
+		for h := len(group.members) - 1; h >= 0; h-- {
+			entry, ok := entryOf(text, event, g, h)
+			if !ok || !ours(entry.Command, provider) {
+				continue
+			}
+			if keep && !has {
+				has = true
+				err = correctOurs(text, entry, command, "hooks", event, g, "hooks", h)
+			} else {
+				err = cutEntry(text, event, g, h)
+			}
+			if err != nil {
+				return false, err
+			}
+		}
 	}
-	if len(kept) == len(hooks) {
-		return group, nil
+	return has, nil
+}
+
+// writtenEntry is the part of an entry that says whose it is. The timeout is taken as it
+// is written, so one a person made `2.5` does not make the entry somebody else's.
+type writtenEntry struct {
+	Command string          `json:"command"`
+	Timeout json.RawMessage `json:"timeout"`
+}
+
+func entryOf(text *jsonText, event string, group, hook int) (entry writtenEntry, ok bool) {
+	at, ok, err := text.find("hooks", event, group, "hooks", hook)
+	return entry, err == nil && ok && json.Unmarshal(text.raw(at), &entry) == nil
+}
+
+// correctOurs brings an entry an earlier install wrote to what this one writes,
+// changing only the values that differ.
+func correctOurs(text *jsonText, entry writtenEntry, command string, path ...any) error {
+	if entry.Command != command {
+		at, _, err := text.find(append(path, "command")...)
+		if err != nil {
+			return err
+		}
+		text.replace(at, []byte(jsString(command)))
 	}
-	if len(kept) == 0 {
-		return nil, nil
+	seconds := compactJSON(hookTimeoutSeconds)
+	if bytes.Equal(entry.Timeout, seconds) {
+		return nil
 	}
-	list, err := json.Marshal(kept)
-	if err != nil {
-		return nil, err
+	if at, ok, err := text.find(append(path, "timeout")...); err != nil {
+		return err
+	} else if ok {
+		text.replace(at, seconds)
+		return nil
 	}
-	object.set("hooks", list)
-	return object.MarshalJSON()
+	return text.add(seconds, "timeout", path...)
+}
+
+// cutEntry takes one entry out, or the group, event or `hooks` it was the last of. A
+// group's matcher means nothing without a hook to run, so it goes with the group.
+func cutEntry(text *jsonText, event string, group, hook int) error {
+	for _, level := range []struct {
+		index int
+		path  []any
+	}{{hook, []any{"hooks", event, group, "hooks"}}, {group, []any{"hooks", event}}} {
+		if from, _, err := text.find(level.path...); err != nil || len(from.members) > 1 {
+			if err != nil {
+				return err
+			}
+			return text.cut(level.index, level.path...)
+		}
+	}
+	if hooks, _, err := text.find("hooks"); err != nil {
+		return err
+	} else if len(hooks.members) > 1 {
+		return text.cutKey(event, "hooks")
+	}
+	return text.cutKey("hooks")
+}
+
+// addOurs appends this agent's entry to event, making what is missing on the way.
+func addOurs(text *jsonText, event, command string) error {
+	group := compactJSON(hookGroup{Hooks: []hookEntry{{Type: "command", Command: command, Timeout: hookTimeoutSeconds}}})
+	if _, ok, err := text.find("hooks", event); err != nil {
+		return err
+	} else if ok {
+		return text.add(group, "", "hooks", event)
+	}
+	list := append(append([]byte("["), group...), ']')
+	if _, ok, err := text.find("hooks"); err != nil {
+		return err
+	} else if ok {
+		return text.add(list, event, "hooks")
+	}
+	return text.add([]byte("{"+jsString(event)+":"+string(list)+"}"), "hooks")
 }
 
 // statuslineStorePath is where install keeps the status line it replaced: beside the
@@ -623,42 +732,43 @@ func statuslineStorePath(settingsPath string) string {
 	return filepath.Join(filepath.Dir(settingsPath), statuslineStoreName)
 }
 
-// readStatusline is the settings file and its `statusLine`: the object (nil when
-// absent or null) and its command.
-func readStatusline(settingsPath string) (settings *orderedObject, exists bool, line *orderedObject, command string, err error) {
-	before, err := os.ReadFile(settingsPath)
-	exists = err == nil
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return nil, false, nil, "", err
+// readStatusline is a settings file's `statusLine`: its text (nil when absent or
+// null), where that is, and its command.
+func readStatusline(text *jsonText) (line jsonNode, has bool, command string, err error) {
+	line, ok, err := text.find("statusLine")
+	if err != nil || !ok || string(text.raw(line)) == "null" {
+		return line, false, "", err
 	}
-	settings = &orderedObject{values: map[string]json.RawMessage{}}
-	if len(bytes.TrimSpace(before)) > 0 {
-		if settings, err = parseObject(before); err != nil {
-			return nil, exists, nil, "", fmt.Errorf("not a JSON object, so not editing it: %w", err)
-		}
+	if line.kind != '{' {
+		return line, false, "", errors.New("`statusLine` is not an object")
 	}
-	raw := settings.get("statusLine")
-	if raw == nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		return settings, exists, nil, "", nil
+	if at, ok, err := text.find("statusLine", "command"); err != nil {
+		return line, false, "", err
+	} else if ok {
+		_ = json.Unmarshal(text.raw(at), &command)
 	}
-	if line, err = parseObject(raw); err != nil {
-		return settings, exists, nil, "", fmt.Errorf("`statusLine` is not an object: %w", err)
-	}
-	_ = json.Unmarshal(line.get("command"), &command)
-	return settings, exists, line, command, nil
+	return line, true, command, nil
 }
 
 func statuslineStatus(settingsPath, executable string) string {
-	_, _, line, command, err := readStatusline(settingsPath)
+	data, err := readSettings(settingsPath)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "unreadable (" + err.Error() + ")"
+	}
+	text, err := newJSONText(data)
+	if err != nil {
+		return "unreadable (" + err.Error() + ")"
+	}
+	_, has, command, err := readStatusline(text)
 	switch {
 	case err != nil:
 		return "unreadable (" + err.Error() + ")"
-	case line == nil || !statuslineOurs(command):
+	case !has || !statuslineOurs(command):
 		return "not wrapped"
 	case command != statuslineCommand(executable):
 		return "wrapped for another binary"
 	}
-	data, err := os.ReadFile(statuslineStorePath(settingsPath))
+	data, err = os.ReadFile(statuslineStorePath(settingsPath))
 	switch {
 	case err != nil:
 		return "wrapped, but your own status line was not recorded"
@@ -676,172 +786,154 @@ func statuslineStatus(settingsPath, executable string) string {
 // wrapping the wrapper would record the wrapper as the person's own status line and
 // lose theirs for good. The original is written before settings.json, so a failure
 // between the two leaves a status line that still works.
-func applyStatusline(settingsPath, executable string, install, dryRun bool, out io.Writer) error {
-	settings, exists, line, command, err := readStatusline(settingsPath)
+func applyStatusline(editor *settingsEditor, file hookFile, executable string, install, dryRun bool, out io.Writer) error {
+	say := func(format string, args ...any) {
+		fmt.Fprintf(out, "%-9s statusline "+format+"\n", append([]any{"claude"}, args...)...)
+	}
+	if install && runtime.GOOS == "windows" {
+		// Claude Code runs a Windows status line through Git Bash or PowerShell, and
+		// the wrapper runs the original with /bin/sh.
+		say("left as it is (not wrapped on Windows)  %s", file.path)
+		return nil
+	}
+	storePath := statuslineStorePath(file.path)
+	// What the change found, for after the file is written. It may run more than once.
+	var kept []byte // the person's own status line, to keep before the wrapper goes in
+	var left, note string
+	var wrapped bool
+	change := func(before []byte, exists bool) ([]byte, error) {
+		kept, left, note = nil, "", ""
+		asItWas := before
+		if !exists {
+			asItWas = nil
+		}
+		text, err := newJSONText(before)
+		if err != nil {
+			return nil, err
+		}
+		line, has, command, err := readStatusline(text)
+		if err != nil {
+			return nil, err
+		}
+		wrapped = has && statuslineOurs(command)
+		if !install {
+			if !wrapped {
+				return asItWas, nil
+			}
+			original, readErr := os.ReadFile(storePath)
+			original = bytes.TrimSpace(original)
+			if readErr == nil && len(original) > 0 && original[0] == '{' && json.Valid(original) {
+				text.replace(line, underIndent(original, text.lineIndent(line.start)))
+				return text.data, nil
+			}
+			if readErr != nil || string(original) != "null" {
+				note = fmt.Sprintf("%-9s statusline: your own was not recorded in %s, so none is put back\n", "claude", storePath)
+			}
+			if err := text.cutKey("statusLine"); err != nil {
+				return nil, err
+			}
+			if len(text.root().members) == 0 {
+				return nil, nil
+			}
+			return text.data, nil
+		}
+		wrapper := statuslineCommand(executable)
+		switch {
+		case wrapped && command == wrapper:
+			left = "unchanged"
+			return asItWas, nil
+		case has:
+			var kind string
+			if at, ok, _ := text.find("statusLine", "type"); ok {
+				_ = json.Unmarshal(text.raw(at), &kind)
+			}
+			if !wrapped && (kind != "command" || strings.TrimSpace(command) == "") {
+				left = "left as it is (not a command)"
+				return asItWas, nil
+			}
+			if !wrapped {
+				kept = append(text.raw(line), '\n')
+			}
+			at, _, err := text.find("statusLine", "command")
+			if err != nil {
+				return nil, err
+			}
+			text.replace(at, []byte(jsString(wrapper)))
+		default:
+			kept = []byte("null\n")
+			added := []byte(`{"type":"command","command":` + jsString(wrapper) + `}`)
+			if line.end > line.start { // `"statusLine": null`
+				if err := text.cutKey("statusLine"); err != nil {
+					return nil, err
+				}
+			}
+			if err := text.add(added, "statusLine"); err != nil {
+				return nil, err
+			}
+		}
+		// ⚠ THE ORIGINAL IS KEPT BEFORE THE WRAPPER GOES IN, so a failure between the
+		// two leaves a status line that still works.
+		if kept != nil && !dryRun {
+			if err := keepBackup(storePath, kept); err != nil {
+				return nil, fmt.Errorf("could not keep your status line first: %w", err)
+			}
+		}
+		return text.data, nil
+	}
+	after, changed, err := editor.edit(file.settings(), dryRun, change)
 	if err != nil {
 		return err
 	}
-	storePath := statuslineStorePath(settingsPath)
-	wrapped := line != nil && statuslineOurs(command)
-	var store []byte
-	if install {
-		if runtime.GOOS == "windows" {
-			// Claude Code runs a Windows status line through Git Bash or PowerShell, and
-			// the wrapper runs the original with /bin/sh.
-			fmt.Fprintf(out, "%-9s statusline left as it is (not wrapped on Windows)  %s\n", "claude", settingsPath)
-			return nil
-		}
-		next := &orderedObject{values: map[string]json.RawMessage{}}
-		switch {
-		case wrapped && command == statuslineCommand(executable):
-			fmt.Fprintf(out, "%-9s statusline unchanged  %s\n", "claude", settingsPath)
-			return nil
-		case wrapped:
-			next = line
-		case line != nil:
-			var kind string
-			if raw := line.get("type"); raw != nil && json.Unmarshal(raw, &kind) != nil || kind != "command" || strings.TrimSpace(command) == "" {
-				fmt.Fprintf(out, "%-9s statusline left as it is (not a command)  %s\n", "claude", settingsPath)
-				return nil
-			}
-			if store, err = indentJSON(settings.get("statusLine")); err != nil {
+	fmt.Fprint(out, note)
+	if !install && !wrapped {
+		// A wrapper the person has since replaced leaves only a stale copy behind.
+		if !dryRun {
+			if err := os.Remove(storePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			for _, key := range line.keys {
-				next.set(key, line.get(key))
-			}
-		default:
-			store = []byte("null\n")
-			next.set("type", json.RawMessage(`"command"`))
 		}
-		next.set("command", json.RawMessage(jsString(statuslineCommand(executable))))
-		encoded, err := next.MarshalJSON()
-		if err != nil {
-			return err
-		}
-		settings.set("statusLine", encoded)
-	} else {
-		if !wrapped {
-			// A wrapper the person has since replaced leaves only a stale copy behind.
-			if _, err := os.Stat(storePath); err == nil && !dryRun {
-				if err := os.Remove(storePath); err != nil {
-					return err
-				}
-			}
-			fmt.Fprintf(out, "%-9s statusline not wrapped  %s\n", "claude", settingsPath)
-			return nil
-		}
-		original, readErr := os.ReadFile(storePath)
-		var kept *orderedObject
-		if readErr == nil && !bytes.Equal(bytes.TrimSpace(original), []byte("null")) {
-			kept, _ = parseObject(bytes.TrimSpace(original))
-		}
-		if kept != nil {
-			encoded, err := kept.MarshalJSON()
-			if err != nil {
-				return err
-			}
-			settings.set("statusLine", encoded)
-		} else {
-			if readErr != nil || !bytes.Equal(bytes.TrimSpace(original), []byte("null")) {
-				fmt.Fprintf(out, "%-9s statusline: your own was not recorded in %s, so none is put back\n", "claude", storePath)
-			}
-			settings.remove("statusLine")
-		}
+		say("not wrapped  %s", file.path)
+		return nil
 	}
-	var after []byte
-	if len(settings.keys) > 0 {
-		encoded, err := settings.MarshalJSON()
-		if err != nil {
-			return err
+	if !changed {
+		if left == "" {
+			left = "unchanged"
 		}
-		if after, err = indentJSON(encoded); err != nil {
-			return err
-		}
+		say("%s  %s", left, file.path)
+		return nil
 	}
 	verb := "wrapped"
 	if !install {
 		verb = "restored"
 	}
 	if dryRun {
-		fmt.Fprintf(out, "%-9s statusline would be %s  %s\n", "claude", verb, settingsPath)
+		say("would be %s  %s", verb, file.path)
 		if after != nil {
 			fmt.Fprintf(out, "%s\n", after)
 		}
-		if store != nil {
-			fmt.Fprintf(out, "%-9s your status line would be kept in %s:\n%s\n", "claude", storePath, store)
+		if kept != nil {
+			fmt.Fprintf(out, "%-9s your status line would be kept in %s:\n%s\n", "claude", storePath, kept)
 		}
 		return nil
-	}
-	if store != nil {
-		if err := writeAtomic(storePath, store, false); err != nil {
-			return err
-		}
-	}
-	if after == nil {
-		if err := os.Remove(settingsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	} else if err := writeAtomic(settingsPath, after, exists); err != nil {
-		return err
 	}
 	if !install {
 		if err := os.Remove(storePath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 	}
-	fmt.Fprintf(out, "%-9s statusline %s  %s\n", "claude", verb, settingsPath)
+	say("%s  %s", verb, file.path)
 	return nil
 }
 
-// indentJSON is a value as this package writes a settings file: two-space indent and
-// a final newline.
-func indentJSON(compact []byte) ([]byte, error) {
-	var pretty bytes.Buffer
-	if err := json.Indent(&pretty, compact, "", "  "); err != nil {
-		return nil, err
+// underIndent is a kept status line as it stands in the file again. A copy an earlier
+// version kept starts its lines at the margin, so they move under the member's own
+// indentation; one kept as it stood closes there already.
+func underIndent(value []byte, indent string) []byte {
+	at := bytes.LastIndexByte(value, '\n')
+	if at < 0 || string(value[at+1:]) != "}" {
+		return value
 	}
-	pretty.WriteByte('\n')
-	return pretty.Bytes(), nil
-}
-
-// writeAtomic replaces a file through a sibling temporary, keeping its mode.
-//
-// ⚠ A SYMBOLIC LINK STAYS A LINK. The rename goes onto the file the link points
-// to (sys.ResolveLink), in that file's directory, so settings a person links in
-// from elsewhere keep being theirs; a dangling link is written through to the
-// path it names.
-func writeAtomic(path string, data []byte, exists bool) error {
-	path, err := sys.ResolveLink(path)
-	if err != nil {
-		return err
-	}
-	mode := os.FileMode(0o600)
-	if exists {
-		if info, err := os.Stat(path); err == nil {
-			mode = info.Mode().Perm()
-		}
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	temporary, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(temporary.Name())
-	if _, err := temporary.Write(data); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Chmod(mode); err != nil {
-		temporary.Close()
-		return err
-	}
-	if err := temporary.Close(); err != nil {
-		return err
-	}
-	return os.Rename(temporary.Name(), path)
+	return bytes.ReplaceAll(value, []byte("\n"), []byte("\n"+indent))
 }
 
 // orderedObject is a JSON object that keeps its keys in the order it read
@@ -899,55 +991,35 @@ func (o *orderedObject) set(key string, value json.RawMessage) {
 	o.values[key] = value
 }
 
-func (o *orderedObject) remove(key string) {
-	if _, ok := o.values[key]; !ok {
-		return
-	}
-	delete(o.values, key)
-	for i, existing := range o.keys {
-		if existing == key {
-			o.keys = append(o.keys[:i], o.keys[i+1:]...)
-			break
-		}
-	}
-}
+// jsString is value as a JSON string, with `&`, `<` and `>` as themselves.
+func jsString(value string) string { return string(compactJSON(value)) }
 
-func (o *orderedObject) MarshalJSON() ([]byte, error) {
-	var buffer bytes.Buffer
-	buffer.WriteByte('{')
-	for i, key := range o.keys {
-		if i > 0 {
-			buffer.WriteByte(',')
-		}
-		name, err := json.Marshal(key)
-		if err != nil {
-			return nil, err
-		}
-		buffer.Write(name)
-		buffer.WriteByte(':')
-		if err := json.Compact(&buffer, o.values[key]); err != nil {
-			return nil, err
-		}
-	}
-	buffer.WriteByte('}')
-	return buffer.Bytes(), nil
-}
-
-func jsString(value string) string {
-	encoded, _ := json.Marshal(value)
-	return string(encoded)
+func compactJSON(value any) []byte {
+	var out bytes.Buffer
+	encoder := json.NewEncoder(&out)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(value)
+	return bytes.TrimSpace(out.Bytes())
 }
 
 // opencodePlugin reports opencode's state to the agent. It runs inside
 // opencode (1.19.6, checked 2026-12-09), which loads a V1 plugin object from
 // 1.18.29 on and sends `session.status` (busy/idle/retry), `permission.asked`,
 // `permission.replied` and `session.idle`; `chat.params` carries the model.
-func opencodePlugin(executable string) string {
+//
+// With more than one agent file (a home several machines share), the plugin calls the
+// first that is here.
+func opencodePlugin(binaries ...string) string {
+	files, agent := "", jsString(binaries[0])
+	if len(binaries) > 1 {
+		files = "import { existsSync } from \"node:fs\";\n"
+		agent = string(compactJSON(binaries)) + ".find((file) => existsSync(file)) || " + agent
+	}
 	return opencodePluginMarker + `
 // It tells the pdmux agent on this host what this opencode session is doing.
 import { spawn } from "node:child_process";
-
-const AGENT = ` + jsString(executable) + `;
+` + files + `
+const AGENT = ` + agent + `;
 
 export const PdmuxActivity = async () => {
   let last = "";
@@ -989,4 +1061,20 @@ export const PdmuxActivity = async () => {
   };
 };
 `
+}
+
+// opencodeBinaries are the agent files a plugin this agent wrote tries.
+func opencodeBinaries(plugin string) []string {
+	_, line, _ := strings.Cut(plugin, "\nconst AGENT = ")
+	line, _, _ = strings.Cut(line, "\n")
+	var one string
+	if list, _, many := strings.Cut(line, ".find("); many {
+		var binaries []string
+		_ = json.Unmarshal([]byte(list), &binaries)
+		return binaries
+	}
+	if json.Unmarshal([]byte(strings.TrimSuffix(line, ";")), &one) != nil || one == "" {
+		return nil
+	}
+	return []string{one}
 }

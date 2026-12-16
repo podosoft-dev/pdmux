@@ -47,7 +47,7 @@ export type FleetListKey = (typeof FLEET_LIST_KEYS)[number];
  * out-of-range state to refuse. It still has to be in `FLEET_FIELD_GROUPS`, because
  * a setting nobody put on the screen is a setting with no way to change it.
  */
-export const FLEET_TOGGLE_KEYS = ["mcpUserTokens", "agentAutoUpdate", "automationPaused"] as const;
+export const FLEET_TOGGLE_KEYS = ["mcpUserTokens", "agentAutoUpdate", "agentHooks", "automationPaused"] as const;
 export type FleetToggleKey = (typeof FLEET_TOGGLE_KEYS)[number];
 
 export type FleetSettingKey = FleetNumberKey | FleetListKey | FleetToggleKey;
@@ -112,10 +112,12 @@ export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDay
   mcpUserTokens: false,
   // On: an agent half of a release that waits for a button is one some hosts never get.
   agentAutoUpdate: true,
+  // On: the agent installs the hooks a workflow relies on; an administrator turns it off for the organization.
+  agentHooks: true,
   automationPaused: false,
 };
 
-export type FleetGroupId = "cadence" | "history" | "caps" | "lists" | "sweep" | "access" | "updates" | "automation";
+export type FleetGroupId = "cadence" | "history" | "caps" | "lists" | "sweep" | "access" | "updates" | "hooks" | "automation";
 
 export interface FleetGroup {
   id: FleetGroupId;
@@ -143,6 +145,7 @@ export const FLEET_FIELD_GROUPS: readonly FleetGroup[] = [
   // collection knob, it decides who can reach every machine in the fleet at once.
   { id: "access", keys: ["mcpUserTokens"] },
   { id: "updates", keys: ["agentAutoUpdate"] },
+  { id: "hooks", keys: ["agentHooks"] },
   { id: "automation", keys: ["automationPaused"] },
 ];
 
@@ -211,6 +214,7 @@ export function draftFrom(settings: FleetSettingsView): FleetDraft {
     // same way (`String(value)` out, `value === "true"` in).
     mcpUserTokens: String(settings.mcpUserTokens),
     agentAutoUpdate: String(settings.agentAutoUpdate ?? FLEET_SETTING_FALLBACK.agentAutoUpdate),
+    agentHooks: String(settings.agentHooks ?? FLEET_SETTING_FALLBACK.agentHooks),
     automationPaused: String(settings.automationPaused ?? FLEET_SETTING_FALLBACK.automationPaused),
     gitRoots: listText(settings.gitRoots),
     usageProviders: listText(settings.usageProviders),

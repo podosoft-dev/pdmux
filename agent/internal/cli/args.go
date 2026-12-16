@@ -29,6 +29,8 @@ const (
 	// inverse of `install`, and it exists because nothing was: an agent that was
 	// installed and then stopped connecting could not be found from either end.
 	CommandInstances Command = "instances"
+	// CommandUninstall takes an installed agent off this machine (uninstall.go).
+	CommandUninstall Command = "uninstall"
 	CommandHelp      Command = "help"
 	CommandVersion   Command = "version"
 )
@@ -49,6 +51,8 @@ type Args struct {
 	// Instance names a second agent on this machine, for `install`. Empty is the
 	// ordinary install.
 	Instance string
+	// NoHooks is `install --no-hooks`: the agent installs no AI CLI hooks by itself.
+	NoHooks bool
 	// DryRun prints the install plan and writes nothing.
 	DryRun bool
 	// JSON asks `instances` for machine-readable output instead of the table.
@@ -81,6 +85,9 @@ func Parse(argv []string) Args {
 			continue
 		case "--dry-run":
 			parsed.DryRun = true
+			continue
+		case "--no-hooks":
+			parsed.NoHooks = true
 			continue
 		case "--json":
 			parsed.JSON = true
@@ -150,7 +157,7 @@ func isCommand(value string) bool {
 	// 2. Parse puts an unrecognised bare word in Args.Unknown, and Main refuses
 	// the whole invocation with the help text — so a new const above without a
 	// branch here produces a command that exists everywhere except at run time.
-	case CommandRun, CommandInstall, CommandDoctor, CommandVerify, CommandInstances:
+	case CommandRun, CommandInstall, CommandDoctor, CommandVerify, CommandInstances, CommandUninstall:
 		return true
 	default:
 		return false
@@ -164,7 +171,8 @@ const HelpText = `pdmux-agent — outbound host agent for a pdmux dashboard
 Usage:
   pdmux-agent run       [--server <url>] [--token <key>] [--config <path>]
   pdmux-agent install    --server <url> (--token <key> | --code <pdmxe_...>)
-                        [--user] [--instance <name>] [--dry-run]
+                        [--user] [--instance <name>] [--no-hooks] [--dry-run]
+  pdmux-agent uninstall [--user] [--instance <name>] [--dry-run]
   pdmux-agent doctor    [--server <url>] [--token <key>]
   pdmux-agent verify    [--server <url>] [--token <key>] [--config <path>]
   pdmux-agent instances [--json]
@@ -188,15 +196,21 @@ Commands:
             with its own config, state, service and binary — so a spare agent can
             point at a development server without disconnecting the one already
             serving somebody's dashboard.
+            --no-hooks writes "hooks": false to the config file: the agent then
+            installs no AI CLI hooks by itself (see hooks).
+  uninstall Take an installed agent off this machine: its AI CLI hooks first, then
+            its config file and service files; prints the commands that stop the
+            service. Hook files you changed stay. --dry-run only says what it would do.
   doctor    Check configuration, tooling, PTY and server connectivity.
   session   Manage native persistent terminals without tmux. Interactive new and
             attach keep the program running after disconnect; Ctrl+] d detaches.
             Use --config to select an agent instance or --root for a local engine.
   hooks     Let Claude Code, Codex and opencode report what they are doing to
-            this agent through their own hooks, for the dashboard's session
-            titles. install merges only its own entries and prints the files it
-            changed; uninstall removes exactly those. (The CLIs run
-            ` + "`pdmux-agent hook <cli>`" + `; it records a state and prints nothing.)
+            this agent through their own hooks. A running agent installs them
+            for Claude Code and opencode by itself, without changing your
+            settings; uninstall takes them out for good, and install does it by
+            hand, for Codex too, and prints the files it changed. (The CLIs run
+            ` + "`pdmux-agent hook <cli>`" + `; it records a state.)
             For Claude Code it also wraps your status line, the only place
             Claude reports its plan limits (` + "`pdmux-agent usage statusline`" + `),
             and uninstall puts your own status line back.

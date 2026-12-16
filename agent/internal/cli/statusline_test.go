@@ -156,6 +156,16 @@ func readJSONFile(t *testing.T, path string) any {
 	return value
 }
 
+// indentJSON is a value with two-space indent and a final newline, as a new settings file is written.
+func indentJSON(compact []byte) ([]byte, error) {
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, compact, "", "  "); err != nil {
+		return nil, err
+	}
+	pretty.WriteByte('\n')
+	return pretty.Bytes(), nil
+}
+
 func TestHooksStatusline(t *testing.T) {
 	const agent = "/opt/pdmux/bin/pdmux-agent"
 	const ownLine = `{"type":"command","command":"printf 'me@%s' \"$(cat | wc -c | tr -d ' ')\"","padding":2,"refreshInterval":5}`

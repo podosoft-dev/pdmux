@@ -68,6 +68,8 @@ type DaemonConfig struct {
 	DispatchOff bool
 	// TempFilesOff stops the file viewer opening files under the temporary folder.
 	TempFilesOff bool
+	// HooksOff keeps the agent from installing AI CLI hooks by itself.
+	HooksOff bool
 	// SessionRoot is the config's explicit engine root, empty for the default.
 	SessionRoot string
 	// Role is config.RoleLink for the desktop's server link, empty otherwise.
@@ -107,6 +109,14 @@ type Deps struct {
 	// CLIVersion is the version an AI CLI on PATH reports ("" when none is
 	// found or it does not say); nil asks the real one (`hooks install`).
 	CLIVersion func(provider string) string
+	// BeforeSettingsSwap runs when `hooks` has a changed settings file ready and
+	// not yet in place; a test writes to the file there, as another program would.
+	BeforeSettingsSwap func(path string)
+	// InstanceRoots are where `uninstall` looks for installed agents; nil is this machine's.
+	InstanceRoots *InstanceRoots
+	// AccountHome is an account's home directory, and RunAs runs this binary as an account.
+	AccountHome func(account string) (string, bool)
+	RunAs       func(account, home string, argv []string) int
 	// InstallIO applies an install plan; nil writes to the real filesystem.
 	InstallIO *InstallIO
 	// LinkSystem runs `link` commands; nil acts on this machine.
@@ -141,6 +151,17 @@ func (d Deps) withDefaults() Deps {
 	}
 	if d.Executable == "" {
 		d.Executable, _ = ExecutablePath()
+	}
+	if d.AccountHome == nil {
+		d.AccountHome = func(account string) (string, bool) {
+			found, err := user.Lookup(account)
+			return homeOf(found), err == nil && homeOf(found) != ""
+		}
+	}
+	if d.RunAs == nil {
+		d.RunAs = func(account, home string, argv []string) int {
+			return runAs(d, account, home, argv)
+		}
 	}
 	if d.Which == nil {
 		d.Which = whichOnPath
@@ -198,6 +219,8 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 		return commandVerify(ctx, args, deps)
 	case CommandInstances:
 		return commandInstances(args, deps)
+	case CommandUninstall:
+		return commandUninstall(args, deps)
 	case CommandVersion:
 		fmt.Fprintln(deps.Stdout, AgentVersion)
 		return exitOK
@@ -284,6 +307,7 @@ func commandRun(ctx context.Context, args Args, deps Deps) int {
 		ConfigPath:   resolved.ConfigPath,
 		DispatchOff:  resolved.DispatchOff,
 		TempFilesOff: resolved.TempFilesOff,
+		HooksOff:     resolved.HooksOff,
 		SessionRoot:  resolved.SessionRoot,
 		Role:         resolved.Role,
 	})
@@ -334,7 +358,7 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 		token = enrolled
 	}
 
-	plan, err := PlanInstall(InstallInput{
+	input := InstallInput{
 		Server:          resolved.Server,
 		Token:           token,
 		User:            args.User,
@@ -345,7 +369,12 @@ func commandInstall(ctx context.Context, args Args, deps Deps) int {
 		Hostname:        resolved.Hostname,
 		GOOS:            deps.GOOS,
 		ExecDirWritable: deps.ExecDirWritable,
-	})
+	}
+	// A host that said no to the hooks keeps saying it when it is installed again.
+	input.HooksOff = args.NoHooks || config.Resolve(config.Input{
+		Env: map[string]string{}, ReadFile: deps.ReadConfigFile, Candidates: []string{ConfigPathFor(input)},
+	}).HooksOff
+	plan, err := PlanInstall(input)
 	if err != nil {
 		logger.Error("Refusing to install", log.F("error", err))
 		return exitRefused
@@ -451,6 +480,7 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 		WSURL:        wsURL,
 		DispatchOff:  resolved.DispatchOff,
 		TempFilesOff: resolved.TempFilesOff,
+		HooksOff:     resolved.HooksOff,
 		Which:        deps.Which,
 		Connect: func(url, token string) ProbeResult {
 			return deps.Probe(ctx, url, token)

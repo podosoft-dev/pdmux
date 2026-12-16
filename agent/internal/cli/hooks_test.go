@@ -110,10 +110,12 @@ func TestHooksInstall(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDAGENT-159] settings linked in from elsewhere stay a link, and the file it points to is written", func(t *testing.T) {
+	t.Run("[TC-PDAGENT-159] settings linked from elsewhere in the CLI's folder stay a link, and the file it points to is written", func(t *testing.T) {
 		home := t.TempDir()
-		dotfiles := t.TempDir()
-		target := filepath.Join(dotfiles, "claude-settings.json")
+		target := filepath.Join(home, ".claude", "shared", "claude-settings.json")
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -161,8 +163,7 @@ func TestHooksInstall(t *testing.T) {
 		}
 
 		// A dangling link is written through to the path it names.
-		other := t.TempDir()
-		missing := filepath.Join(other, "settings.json")
+		missing := filepath.Join(home, ".claude", "other", "settings.json")
 		if err := os.Remove(file); err != nil {
 			t.Fatal(err)
 		}
@@ -344,7 +345,7 @@ func TestGatedHookEvents(t *testing.T) {
 
 	t.Run("[TC-PDAGENT-169] Interrupt and StopFailure go in only for a Claude Code that knows them, and come out again for one that does not", func(t *testing.T) {
 		home := t.TempDir()
-		file := filepath.Join(home, ".claude", "settings.json")
+		file := filepath.Join(home, ".claude", "settings.local.json")
 		// A person's own Interrupt hook, which is never ours to take out.
 		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 			t.Fatal(err)
@@ -352,19 +353,20 @@ func TestGatedHookEvents(t *testing.T) {
 		if err := os.WriteFile(file, []byte(`{"hooks":{"Interrupt":[{"hooks":[{"type":"command","command":"notify-send stopped"}]}]}}`+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude")
+		// In a project, whose settings file is the only place: for the account this version gets a folder.
+		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude", "--project", home)
 		got := claudeHookEvents(t, file)
 		if got["Interrupt"] != 1 || got["StopFailure"] != 1 || got["PostToolUseFailure"] != 1 || len(got) != len(hookEvents["claude"])+3 {
 			t.Fatalf("2.1.346 got %v, want the %d events and Interrupt, StopFailure and PostToolUseFailure", got, len(hookEvents["claude"]))
 		}
 		// Between the two versions: StopFailure only, and the reason is printed.
-		out := runHooksFor(t, home, agent, "2.1.300", "install", "--provider", "claude")
+		out := runHooksFor(t, home, agent, "2.1.300", "install", "--provider", "claude", "--project", home)
 		got = claudeHookEvents(t, file)
 		if got["Interrupt"] != 0 || got["StopFailure"] != 1 || !strings.Contains(out, "left out Interrupt (from 2.1.335): found 2.1.300") {
 			t.Fatalf("2.1.300 got %v, printed %q", got, out)
 		}
 		// Not found: neither, and the person's own Interrupt hook stays.
-		out = runHooksFor(t, home, agent, "", "install", "--provider", "claude")
+		out = runHooksFor(t, home, agent, "", "install", "--provider", "claude", "--project", home)
 		got = claudeHookEvents(t, file)
 		if got["Interrupt"] != 0 || got["StopFailure"] != 0 || got["PostToolUseFailure"] != 0 || len(got) != len(hookEvents["claude"]) || !strings.Contains(out, "no claude on PATH answered --version") {
 			t.Fatalf("no CLI got %v, printed %q", got, out)
@@ -373,8 +375,8 @@ func TestGatedHookEvents(t *testing.T) {
 			t.Fatalf("the person's own Interrupt hook went:\n%s", data)
 		}
 		// Uninstall takes out every entry of ours, gated or not.
-		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude")
-		runHooksFor(t, home, agent, "", "uninstall", "--provider", "claude")
+		runHooksFor(t, home, agent, "2.1.346", "install", "--provider", "claude", "--project", home)
+		runHooksFor(t, home, agent, "", "uninstall", "--provider", "claude", "--project", home)
 		if got = claudeHookEvents(t, file); len(got) != 0 {
 			t.Fatalf("uninstall left %v", got)
 		}

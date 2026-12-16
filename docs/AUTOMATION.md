@@ -293,19 +293,101 @@ that state stands (`source: hook`) until one of these says the turn is over:
 An end event sets `ended` itself; the notice, the keys and the box end the turn as `interrupt`
 with `source: screen`.
 
-`hooks install` adds `StopFailure`, `PostToolUseFailure` and `Interrupt` only when the `claude` on
-`PATH` is new enough to know them (2.1.78, 2.1.119 and 2.1.335): an older CLI shows a blocking
-warning at every start for an event name it does not know. Run `hooks install` again after updating Claude Code; `hooks status`
-says `partial` until then. An agent update does not rewrite a host's hooks: after updating to
-agent 0.1.48, run `pdmux-agent hooks install` again on each host to add the two end events.
+#### The agent installs the hooks by itself
+
+On Linux and macOS a running agent puts Claude Code's and opencode's hooks in, keeps them up to date and takes
+them out again. It does this without asking, so it opens no file of the person's for writing:
+
+| CLI | What it writes | From version |
+|---|---|---|
+| Claude Code | one folder, `~/.claude/skills/pdmux-agent/`, which Claude Code reads as a plugin when a session starts. `settings.json` is not changed by a byte | 2.1.157 |
+| opencode | one file, `~/.config/opencode/plugins/pdmux-activity.js` | 1.18.29 |
+| Codex | nothing. Codex stops at every start until a person trusts a new hook, so a person runs `pdmux-agent hooks install --provider codex` and trusts it with `/hooks` | |
+
+It looks after the first connection, when a look at the installed programs finds a new version, and
+when one of the files changes (polled every 30 seconds). It waits until the CLI's own folder exists
+and the CLI said its version. `StopFailure`, `PostToolUseFailure` and `Interrupt` are written only for
+a Claude Code that knows them (2.1.78, 2.1.119 and 2.1.335): 2.1.157 drops every hook of a plugin that
+names one it does not know. Where a person's own `settings.json` already calls pdmux for an event, the
+folder leaves that event out, so no hook runs twice. A session that was open before keeps running
+without the hooks until it is restarted or `/reload-plugins` is run in it. Claude's status line, the
+only place it reports plan limits, is still wrapped only by `hooks install`.
+
+The text of the hooks is in the agent; the server sends none. The hook command runs the agent only when
+its file is there, so an agent that was deleted leaves no error in a session. In the first session a
+person opens afterwards, Claude Code shows one line saying what was added and how to undo it; a session
+a workflow run holds, and `claude -p`, do not show it.
+
+**Switching it off.** All of these have to allow it; one that is off is enough.
+
+| Where | How | Who |
+|---|---|---|
+| the host | `"hooks": false` in the agent's config file, read when the agent starts; `install --no-hooks` and `install.sh --no-hooks` write it | whoever may edit that file |
+| the account | `pdmux-agent hooks uninstall`, which also takes them out; `hooks install` switches it on again. It is `{"mode":"off"}` in `~/.config/pdmux/hooks.json`, which may be written before the agent is updated | the account |
+| the organization | the setting **Install hooks automatically** in the dashboard. It can only refuse: it turns on nothing a host or an account has off | an organization admin |
+
+Switched off by the host or the organization, the agent takes out what it put in, once.
+
+**What a person did stays.** The agent remembers what it wrote in `~/.config/pdmux/hooks.json`. Hooks a
+person deleted, and entries a person took out of `settings.json`, do not come back, not after a restart
+or an update either. A tool that replaces the whole `skills` folder gets them put back once. A folder or
+plugin a person changed is not overwritten and not deleted.
+
+In doubt nothing is written, and the host's report carries the reason (`reason`):
+
+| Reason | Meaning |
+|---|---|
+| `off-host`, `off-account`, `off-org` | switched off there |
+| `removed` | a person took them out |
+| `edited` | a person changed what the agent wrote |
+| `disabled`, `hooks-disabled` | Claude's settings switch the folder off (`enabledPlugins`), or every hook (`disableAllHooks`) |
+| `symlink` | the CLI's folder, `skills` or `plugins` is a symbolic link |
+| `read-only` | the agent may not write there |
+| `unparseable` | `settings.json` cannot be read, so a hook could end up in both places |
+| `managed` | an administrator's Claude Code settings keep hooks or this kind of plugin out |
+| `unsafe` | another account could change the folder or the agent's file, which every session would then run |
+| `taken` | something else has the folder's or the plugin's name |
+| `old-cli` | the CLI is older than the version in the table above |
+| `needs-trust` | Codex: a person has to trust the hooks |
+| `failed` | it could not be written, or the account's own record of the hooks cannot be read |
+
+Several agents of one account share the hooks. Whichever agent file a hook finds first serves all of
+them; on a home several machines share, each machine's path is added, up to four. An agent does not
+rewrite what a newer one wrote, so after going back to an older agent the newer one's folder stays and
+keeps working, while an agent before 0.1.51 reports it as absent: do not run that older agent's
+`hooks install` then, or each hook runs twice.
+
+`pdmux-agent uninstall` takes an agent off a host: the hooks first, then its config and service files.
+It prints the commands that stop the service, and leaves a hook folder a person changed.
+
+#### Installing by hand
+
+`hooks install` does the same at once, for Codex too, and wraps Claude's status line. For a Claude Code
+before 2.1.157, or one it finds no version of, and with `--project`, it writes `settings.json` (a
+project's `settings.local.json`) instead of the folder. There an event the CLI does not know shows a
+blocking warning at every start, so run it again after updating such a Claude Code. An agent older than
+0.1.51 installs no hooks by itself: there `hooks install` is run again after each agent update, too.
+
+`hooks install` and `hooks uninstall` change a person's settings file (`settings.json`,
+`hooks.json`) as text. Only pdmux's own entries are put in or taken out; every other byte stays:
+keys, their order, values, the characters of a command (`&&`, `<`, `>`) and the indentation. Before
+the first change of a command the file as it was is kept beside it as `<name>.pdmux-backup`, for
+its owner alone; there is one such copy, and the next command that changes the file replaces it. The
+new file is written whole and put in place in one step. If another program changed the file in the
+meantime, the change is worked out again from what is there now; after five times it is left alone.
+Nothing is changed, and the command fails saying why, when the file is read-only, when it is a link
+to a file outside the CLI's folder, when it is not a JSON object, or when a key pdmux would edit is
+in it twice.
 
 A host's agent reports the hook state of each program (`installed`, `partial` with `n of m`
 events, `absent`, or `unknown` when it cannot tell) and the CLI's version in its heartbeat
 (`hookState`, `CONTRACTS.md`). It reads the settings with the code `hooks status` uses, at start,
 when a settings file's modification time or size changes (polled every 30 seconds) and every 15
-minutes (a CLI updated in place changes which events it knows); it never writes a hook, and only
-the state, event counts, version string and, for a partial install, the names of the missing events
-(from the agent's own list) leave the host. It looks at the account's own settings
+minutes (a CLI updated in place changes which events it knows). Only the state, event counts, version
+string, the names of missing events (from the agent's own list), who installed the hooks (`agent`,
+`person`, `both`) and when, the reason above, when a hook last ran, and the agent's own file path leave
+the host; that path is left out when a shell would not read it as it is. Hooks that call another
+pdmux-agent of the host count while that file is there. It looks at the account's own settings
 from the service's environment, so a person who keeps them under `CLAUDE_CONFIG_DIR`,
 `CODEX_HOME` or `XDG_CONFIG_HOME` in a shell is reported `absent` until the service has the same
 variables. The host screen shows a Hooks block per program with the command to run on the host;
@@ -382,8 +464,8 @@ hooks keep, and from git.
   shell command that exits non-zero sends `PostToolUseFailure` and no `PostToolUse`; a call
   interrupted with Escape sends neither, so its start stays alone and its outcome is unknown
   (measured with Claude Code 2.1.346, 2026-12-14). Other CLIs keep no record, and a check answers
-  `unsupported-cli` for them. The agent never installs a hook by itself: after updating to agent
-  0.1.49, run `pdmux-agent hooks install` again on the host to add `PostToolUseFailure`.
+  `unsupported-cli` for them. From 0.1.51 the agent adds these hooks by itself (§2.2); for an
+  older one, run `pdmux-agent hooks install` on the host.
 - **What it keeps.** Per call: the time, the tool's name, whether it succeeded, failed or has not
   ended, and for a shell command its command line cut to 2,000 characters, for an edit or a write
   the file's path. Before the agent pastes a prompt or presses keys into the session, it writes a

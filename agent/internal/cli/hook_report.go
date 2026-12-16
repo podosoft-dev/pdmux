@@ -4,9 +4,14 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/activity"
+	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
@@ -14,16 +19,16 @@ import (
 // `hooks status` prints them.
 var hookProviders = []string{"claude", "codex", "opencode"}
 
-// HookReporter reads, for each program this agent supports hooks for, whether
-// the hooks pdmux relies on are installed, with the same code `hooks status`
-// uses. It only reads: the agent never writes hooks by itself, and a person
-// runs `pdmux-agent hooks install` on the host.
+// HookReporter is the agent's hand on the AI CLIs' hooks: Install puts in what may be put
+// in without asking (hooks_auto.go), and Look reads what is there, with the same code
+// `hooks status` uses.
 //
-// Only the state, the event counts, a version string and, for a partial
-// install, the names of the missing events (from the agent's own list) leave
-// the host. The settings files are read here and never sent.
+// Only the state, the event counts, a version string, the names of missing events (from
+// the agent's own list), who put the hooks there and when, a reason code, when a hook last
+// ran and this binary's path leave the host. The settings files are read here and never
+// sent.
 //
-// ⚠ IT LOOKS AT THE ACCOUNT'S OWN SETTINGS, from the service's environment.
+// ⚠ THE REPORT IS ABOUT THE ACCOUNT'S OWN SETTINGS, from the service's environment.
 // `hooks status` run in a shell honours that shell's CLAUDE_CONFIG_DIR,
 // CODEX_HOME and XDG_CONFIG_HOME; the service has none of them, so a person who
 // keeps settings elsewhere is reported absent here until the service has the
@@ -35,13 +40,31 @@ type HookReporter struct {
 	Home string
 	// Getenv reads the service's environment; nil reads the real one.
 	Getenv func(string) string
+	// Off is the config file's `"hooks": false`: this host installs none by itself.
+	Off bool
+	// ConfigPath names this agent among the account's agents, and Version its build.
+	ConfigPath, Version string
+	// Managed are the folders an administrator's Claude Code settings are in; nil is this
+	// platform's own.
+	Managed []string
+	// HookDir is where the hooks record what they saw; "" is the real one.
+	HookDir string
+	// Logger says what was installed or removed, without a path.
+	Logger *log.Logger
+	// beforeSwap is a test's: it runs before each step another process could see.
+	beforeSwap func(string)
+
+	mu sync.Mutex
+	// reasons is why Install did not write, per program.
+	reasons map[string]string
+	started bool
 }
 
 // NewHookReporter is a reporter for this process's account and binary.
 func NewHookReporter() *HookReporter {
 	executable, _ := os.Executable()
 	home, _ := os.UserHomeDir()
-	return &HookReporter{Executable: executable, Home: home}
+	return &HookReporter{Executable: executable, Home: home, Version: AgentVersion}
 }
 
 func (r *HookReporter) getenv(name string) string {
@@ -49,6 +72,13 @@ func (r *HookReporter) getenv(name string) string {
 		return r.Getenv(name)
 	}
 	return os.Getenv(name)
+}
+
+func (r *HookReporter) hookStore() *activity.HookStore {
+	if r.HookDir != "" {
+		return &activity.HookStore{Dir: r.HookDir}
+	}
+	return &activity.HookStore{Dir: activity.DefaultHookDir()}
 }
 
 func (r *HookReporter) files() []hookFile {
@@ -59,17 +89,45 @@ func (r *HookReporter) files() []hookFile {
 	return files
 }
 
-// Stamp changes when a settings file does: each file's modification time and
-// size, or that it is absent. It stats three files and runs nothing.
+// Stamp changes when something the state depends on does: a settings file, the agent's own
+// folder or plugin, the folder they are in, the account's ledger, an administrator's
+// settings, and the first run of a program's hook. It stats a few files and runs nothing.
 func (r *HookReporter) Stamp() string {
 	var out strings.Builder
-	for _, file := range r.files() {
-		info, err := os.Stat(file.path)
-		if err != nil {
-			fmt.Fprintf(&out, "%s:-;", file.provider)
-			continue
+	stamp := func(name, path string) {
+		info, err := os.Lstat(path)
+		if err == nil && info.Mode()&os.ModeSymlink != 0 {
+			info, err = os.Stat(path)
 		}
-		fmt.Fprintf(&out, "%s:%d:%d;", file.provider, info.ModTime().UnixNano(), info.Size())
+		if err != nil {
+			fmt.Fprintf(&out, "%s:-;", name)
+			return
+		}
+		fmt.Fprintf(&out, "%s:%d:%d;", name, info.ModTime().UnixNano(), info.Size())
+	}
+	for _, file := range r.files() {
+		stamp(file.provider, file.path)
+	}
+	for _, provider := range []string{"claude", "opencode"} {
+		for i, root := range r.roots(provider) {
+			name := fmt.Sprintf("%s%d", provider, i)
+			stamp(name+"root", root)
+			stamp(name+"parent", hookParent(provider, root))
+			stamp(name, hookTarget(provider, root))
+			if provider == "claude" {
+				stamp(name+"settings", filepath.Join(root, "settings.json"))
+				stamp(name+"marker", filepath.Join(hookTarget(provider, root), folderMarkerName))
+				stamp(name+"hooks", filepath.Join(hookTarget(provider, root), filepath.FromSlash(folderHooks)))
+			}
+		}
+	}
+	stamp("ledger", hookLedgerPath(r.Home))
+	for i, folder := range r.managed() {
+		stamp(fmt.Sprintf("managed%d", i), filepath.Join(folder, "managed-settings.json"))
+		stamp(fmt.Sprintf("managed%dd", i), filepath.Join(folder, "managed-settings.d"))
+	}
+	for _, provider := range hookProviders {
+		fmt.Fprintf(&out, "%s:seen%v;", provider, r.hookStore().SeenAt(provider) > 0)
 	}
 	return out.String()
 }
@@ -86,16 +144,19 @@ func (r *HookReporter) Stamp() string {
 // count is unknown. A program with no hook of ours at all is still absent; that
 // does not depend on the version.
 func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) protocol.HookState {
-	versions := map[string]string{}
-	if programs != nil {
-		for _, program := range programs.Programs {
-			if program.Version != nil {
-				versions[program.ID] = *program.Version
-			}
-		}
-	}
+	versions := programVersions(programs)
 	state := protocol.NewHookState()
 	state.CheckedAt = time.Now().Unix()
+	if plainPath(r.Executable) {
+		state.Bin = &r.Executable
+	}
+	ledger, err := readLedger(r.Home)
+	if err != nil {
+		ledger = &hookLedger{}
+	}
+	r.mu.Lock()
+	reasons := r.reasons
+	r.mu.Unlock()
 	for _, file := range r.files() {
 		if ctx.Err() != nil {
 			break
@@ -123,7 +184,55 @@ func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) 
 		if version != "" {
 			program.Version = &version
 		}
+		place := ledgerPlace{}
+		if known := ledger.Places[placeKey(file.provider, file.root)]; known != nil {
+			place = *known
+		}
+		if by := putBy(file.provider, reading, place); by != "" {
+			program.By = &by
+			if by != "person" && place.WrittenAt > 0 {
+				at := place.WrittenAt
+				program.At = &at
+			}
+		}
+		if seen := r.hookStore().SeenAt(file.provider); seen > 0 {
+			program.SeenAt = &seen
+		}
+		reason := reasons[file.provider]
+		if reason == reasonNeedsTrust && reading.state == HookInstalled && program.SeenAt != nil {
+			reason = "" // a hook ran, so a person trusted it
+		}
+		if reason != "" {
+			program.Reason = &reason
+		}
 		state.Programs = append(state.Programs, program)
 	}
 	return state
 }
+
+// putBy is who put the hooks that were found there: "agent", "person", "both" or "".
+func putBy(provider string, reading hookReading, place ledgerPlace) string {
+	own, agents := reading.bySettings, reading.byFolder
+	if provider == "opencode" {
+		agents = reading.state == HookInstalled
+	}
+	if place.By == "person" {
+		own, agents = own || agents, false
+	}
+	switch {
+	case own && agents:
+		return "both"
+	case own:
+		return "person"
+	case agents:
+		return "agent"
+	}
+	return ""
+}
+
+// plainPath is whether path may be shown as a command to paste into a shell: absolute, at
+// most 256 characters, and only ones no shell reads as anything else. One that is not is
+// not sent: the server would refuse the heartbeat that carries it.
+func plainPath(path string) bool { return len(path) <= 256 && plainPathPattern.MatchString(path) }
+
+var plainPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/+@-]+$`)

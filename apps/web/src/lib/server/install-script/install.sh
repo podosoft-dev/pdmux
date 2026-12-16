@@ -107,6 +107,9 @@ Options:
                   the default is whatever path the installed service actually
                   starts.
   --no-service    Write the files but do not register or start a service.
+  --no-hooks      The agent installs no AI CLI hooks by itself on this host. Without
+                  this it adds its own folder to Claude Code's skills and a plugin to
+                  opencode, changes no settings of yours, and says so once.
   --dry-run       Download and verify, print what would be done, change nothing.
                   Never contacts the enrollment endpoint, so the code stays unspent.
   --help          This text.
@@ -150,6 +153,7 @@ want_version=''
 bin_dir=''
 user_install=0
 with_service=1
+with_hooks=1
 dry_run=0
 
 need_value() {
@@ -171,6 +175,7 @@ while [ $# -gt 0 ]; do
     --bin-dir=*) bin_dir=${1#--bin-dir=} ;;
     --user) user_install=1 ;;
     --no-service) with_service=0 ;;
+    --no-hooks) with_hooks=0 ;;
     --dry-run) dry_run=1 ;;
     -h|--help) usage; exit 0 ;;
     # Refused, never ignored. A typo in an automation role (`--user-install`) that
@@ -290,6 +295,10 @@ fi
 
 if [ -z "$code" ] && [ "$upgrade" -eq 0 ]; then
   die "$EX_USAGE" "--code is required for a first install (get one from the dashboard's 'Add host' dialog, or set PDMUX_CODE)"
+fi
+if [ -z "$code" ] && [ "$with_hooks" -eq 0 ]; then
+  # An upgrade keeps the configuration it finds, so the switch would be dropped in silence.
+  die "$EX_USAGE" "--no-hooks goes with --code. On a host that is already installed, put \"hooks\": false in $config_path (or run '$BINARY_NAME hooks uninstall') before you upgrade"
 fi
 
 # ---------------------------------------------------------------------------
@@ -417,6 +426,9 @@ if [ "$dry_run" -eq 1 ]; then
   else
     note "mode         first install (the enrollment code would be redeemed by '$BINARY_NAME install')"
   fi
+  if [ "$with_hooks" -eq 0 ]; then
+    note "AI CLI hooks not installed by the agent (--no-hooks)"
+  fi
   exit 0
 fi
 
@@ -490,11 +502,14 @@ fi
 if [ -n "$code" ]; then
   step "Enrolling with $server"
   install_status=0
+  set --
   if [ "$user_install" -eq 1 ]; then
-    "$target" install --server "$server" --user --code "$code" || install_status=$?
-  else
-    "$target" install --server "$server" --code "$code" || install_status=$?
+    set -- --user
   fi
+  if [ "$with_hooks" -eq 0 ]; then
+    set -- ${1+"$@"} --no-hooks
+  fi
+  "$target" install --server "$server" ${1+"$@"} --code "$code" || install_status=$?
   case "$install_status" in
     0) ;;
     1) die "$EX_WRITE" "'$BINARY_NAME install' could not write its configuration (see above)" ;;

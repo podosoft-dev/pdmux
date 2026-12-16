@@ -24,8 +24,7 @@ describe("[TC-PDWEB-354] a run step's hook note in words", () => {
     expect(view?.text).toBe(
       "Claude on this host has 9 of 11 hooks. Missing: the hooks that report failed turns, interruptions. A declined plan ends about 3 s after the input box returns. A turn that fails on a service error ends at Claude's idle notice, about 60 s later, and reads as a normal end.",
     );
-    expect(view?.command).toBe("pdmux-agent hooks install");
-    expect(view?.hostHref).toBe("/hosts/host-1");
+    expect(view?.hostHref).toBe("/hosts/host-1#host-hooks");
     // Korean from the catalogue, in the order the line puts it together.
     const k = ko.workflows.runView.hookNote;
     expect(hookNoteView(note, k)?.text).toBe(

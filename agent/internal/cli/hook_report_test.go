@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,12 +45,28 @@ func look(t *testing.T, r *HookReporter, versions map[string]string) protocol.Ho
 	return r.Look(t.Context(), &found)
 }
 
+// install puts provider's hooks where a person's settings have them. From 2.1.157 the command writes
+// Claude Code's folder instead, so for those versions the file is written here, as `--project` would.
 func install(t *testing.T, home string, version string, provider string) {
 	t.Helper()
+	if provider == "claude" && version != "" && claudeTakesFolder(".", version) {
+		events, _ := installableEvents("claude", version)
+		writeFileAt(t, filepath.Join(home, ".claude", "settings.json"), entriesFor(reportAgent, events...), 0o600)
+		return
+	}
 	deps := Deps{Executable: reportAgent, Home: home, Env: map[string]string{}, CLIVersion: func(string) string { return version }, Stdout: &strings.Builder{}, Stderr: &strings.Builder{}}
 	if code := Main(t.Context(), []string{"hooks", "install", "--provider", provider, "--no-statusline"}, deps); code != 0 {
 		t.Fatalf("install %s: exit %d", provider, code)
 	}
+}
+
+// entriesFor is a Claude settings file that calls binary for events.
+func entriesFor(binary string, events ...string) string {
+	var out []string
+	for _, event := range events {
+		out = append(out, fmt.Sprintf("%q: [{\"hooks\": [{\"type\": \"command\", \"command\": \"'%s' hook claude\", \"timeout\": 3}]}]", event, binary))
+	}
+	return "{\"theme\": \"dark\", \"hooks\": {" + strings.Join(out, ", ") + "}}\n"
 }
 
 func programOf(t *testing.T, state protocol.HookState, id string) protocol.HookProgram {

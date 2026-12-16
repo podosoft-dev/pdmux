@@ -22,8 +22,8 @@ const hookPayloadMax = 1 << 20
 // ⚠ IT ALWAYS EXITS 0, AND PRINTS ONE THING ONLY. Claude Code adds a hook's
 // output to the conversation on some events and reads exit code 2 as "block
 // this"; a status reporter must never change what the CLI does. The one thing
-// is Claude Code's line that notes are waiting for this session (hookNotes): a
-// count and a command, as Claude's own JSON, after the state is recorded.
+// is Claude's own JSON, after the state is recorded: that notes are waiting for this
+// session (hookNotes), or, once, what the agent installed and how to undo it (hookTold).
 func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	// When the event reached this hook, before anything here can be slow: the
 	// record orders events by it (HookStore.ApplyAt).
@@ -58,13 +58,15 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	}
 	dir := activity.DefaultHookDir()
 	store := &activity.HookStore{Dir: dir}
+	store.MarkSeen(adapter, now)
 	if parsed && update.End {
 		// The CLI ended, not the terminal: the tool record stays for a check that
 		// asks about it afterwards, and goes when the terminal does.
 		_ = store.Remove(key)
 		return exitOK
 	}
-	if pid, ok := hookCLIProcess(adapter); ok {
+	pid, ok := hookCLIProcess(adapter)
+	if ok {
 		if called {
 			_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
 		}
@@ -76,6 +78,11 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	if parsed && adapter == "claude" {
 		if line := hookNotes(ctx, update.Event, key, store, deps.LocalAsk, local.SocketPath(deps.Env), now); line != "" {
 			fmt.Fprintln(deps.Stdout, line)
+		} else if ok && len(argv) == 1 {
+			// One answer per run: with notes to tell, this waits for the next session.
+			if line := hookTold(ctx, payload, pid, deps, getenv); line != "" {
+				fmt.Fprintln(deps.Stdout, line)
+			}
 		}
 	}
 	return exitOK

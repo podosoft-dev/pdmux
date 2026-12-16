@@ -94,6 +94,18 @@
           "minimum": 1,
           "type": "integer"
         },
+        "hooks": {
+          "additionalProperties": true,
+          "properties": {
+            "auto": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "auto"
+          ],
+          "type": "object"
+        },
         "probeTimeoutMs": {
           "default": 2000,
           "maximum": 10000,
@@ -3294,6 +3306,14 @@
     "hookProgram": {
       "additionalProperties": true,
       "properties": {
+        "at": {
+          "$ref": "#/$defs/epochSeconds"
+        },
+        "by": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
         "expected": {
           "maximum": 64,
           "minimum": 0,
@@ -3317,6 +3337,14 @@
           },
           "maxItems": 64,
           "type": "array"
+        },
+        "reason": {
+          "maxLength": 24,
+          "minLength": 1,
+          "type": "string"
+        },
+        "seenAt": {
+          "$ref": "#/$defs/epochSeconds"
         },
         "state": {
           "maxLength": 16,
@@ -3346,6 +3374,11 @@
     "hookState": {
       "additionalProperties": true,
       "properties": {
+        "bin": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
         "checkedAt": {
           "$ref": "#/$defs/epochSeconds"
         },

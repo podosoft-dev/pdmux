@@ -106,6 +106,14 @@ export interface FleetSettings {
    * ⚠ NOT PUSHED TO AGENTS. The server stops sending; the agents are not told.
    */
   automationPaused: boolean;
+  /**
+   * Whether agents may install AI CLI hooks by themselves. On by default (2026-12-16 decision).
+   * Off turns it off for every host of the organization and has an agent take its own hooks out.
+   *
+   * ⚠ ONLY A REFUSAL REACHES AGENTS: `buildAgentConfig` sends `hooks.auto: false` when this is off
+   * and sends nothing when it is on, so the server can never turn on what a host or a person turned off.
+   */
+  agentHooks: boolean;
 }
 
 export const FLEET_SETTING_DEFAULTS: FleetSettings = {
@@ -133,6 +141,7 @@ export const FLEET_SETTING_DEFAULTS: FleetSettings = {
   mcpUserTokens: false,
   agentAutoUpdate: true,
   automationPaused: false,
+  agentHooks: true,
 };
 
 export const FLEET_SETTING_KEYS = Object.keys(FLEET_SETTING_DEFAULTS) as (keyof FleetSettings)[];
@@ -225,6 +234,10 @@ export function resolveFleetSettings(rows: { key: string; value: string }[]): Fl
       case "automationPaused":
         // A stop switch: only the exact string releases it, so a damaged row stops.
         out.automationPaused = row.value !== "false";
+        break;
+      case "agentHooks":
+        // Like the update switch: only the exact string turns it off.
+        out.agentHooks = row.value !== "false";
         break;
       default:
         break;

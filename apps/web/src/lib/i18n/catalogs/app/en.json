@@ -860,6 +860,10 @@
           "title": "Agent updates",
           "blurb": "How hosts get a new agent after the server is updated."
         },
+        "hooks": {
+          "title": "Coding CLI hooks",
+          "blurb": "Hooks tell the agent when a coding CLI finishes a turn or waits for an answer."
+        },
         "automation": {
           "title": "Automated input",
           "blurb": "Workflows and coding CLIs can type into sessions a person allowed. This stops all of it for the fleet at once."
@@ -933,6 +937,10 @@
         "agentAutoUpdate": {
           "label": "Update agents automatically",
           "hint": "When an agent older than the newest build connects, the server sends it the update. A machine that is offline is updated when it comes back. One host goes first; two failures stop the rollout of that version."
+        },
+        "agentHooks": {
+          "label": "Install hooks automatically",
+          "hint": "Agents add their hooks to Claude Code and opencode by themselves, in one folder of their own; your settings file is not changed. Turning this off stops that on every host of the organization, and agents take out the hooks they installed. Hooks a person installed stay. A host can also turn it off on its own."
         },
         "automationPaused": {
           "label": "Pause automated input",
@@ -1080,7 +1088,9 @@
     },
     "hooks": {
       "title": "Hooks",
-      "hint": "Hooks let a coding CLI tell the agent when its turn ends, which workflows rely on. The agent only reads the settings and never changes them. After an update of the agent or of the CLI, run the command again on the host to add the new events.",
+      "hint": "Hooks are small scripts a coding CLI runs at fixed moments. The agent installs them in a folder of its own and never edits your settings file. Hooks a person installed by hand are used as they are.",
+      "intro": "Hooks are signals a coding CLI sends to the pdmux agent when its turn ends or it waits for an answer. Without them the agent guesses from the screen, which can be late or wrong.",
+      "noSignal": "No signal yet. Restart Claude sessions that were already open, or type /reload-plugins in them.",
       "checked": "Checked {time}",
       "notReported": "This host's agent has not reported its hooks yet.",
       "state": {
@@ -1091,11 +1101,36 @@
       },
       "events": "{found} of {expected} events",
       "noCli": "CLI not found",
-      "runOnHost": "Run this on the host to add the missing hooks:",
       "copy": "Copy command",
       "copied": "Copied",
       "chip": "Hooks: {state}",
-      "chipSentence": "{programs}. Run {command} on this host."
+      "chipCheck": "Hooks: check",
+      "chipSentence": "{programs}. Open the host to see what to do.",
+      "note": {
+        "by-agent": "The agent installed them on {date}, in its own folder. Your settings file was not changed. To remove them, run on the host:",
+        "by-person": "Using the hooks a person installed.",
+        "both": "The agent kept the hooks a person installed and added the events that were missing. To remove what the agent added, run on the host:",
+        "pending": "The agent is about to install them, usually within a minute.",
+        "off-host": "Automatic install is off in this host's settings. To turn it on, remove \"hooks\": false from agent.json and restart the agent.",
+        "off-account": "The hooks were removed on this host, so the agent does not add them again. To use them again, run:",
+        "off-org": "Your organization turned automatic install off.",
+        "disabled": "This plugin is turned off in Claude's settings. To use it again, run: claude plugin enable pdmux-agent@skills-dir",
+        "hooks-disabled": "disableAllHooks in Claude's settings turns every hook off. Remove it to use them.",
+        "edited": "Someone edited the installed hook files, so the agent left them alone. To install them again, run:",
+        "symlink": "Claude's settings folder is a link to another place, so nothing was written. To install anyway, run:",
+        "read-only": "Claude's settings folder is read-only. The agent installs them once it can write there.",
+        "unparseable": "settings.json cannot be read. The agent installs them once its JSON is fixed.",
+        "managed": "Managed settings on this computer block hooks. Ask its administrator.",
+        "unsafe": "Other users can change this folder, so nothing was written. The agent installs them once its permissions are fixed.",
+        "taken": "Another folder already has this name, so nothing was written.",
+        "old-cli": "Automatic install needs Claude Code {minimum} or newer; this host has {version}. Update it and the agent installs them. To update, run:",
+        "failed": "Install failed. Run it on the host to see why:",
+        "codex-needs-trust": "Codex runs only hooks a person has trusted once. Run this on the host, then open Codex and choose \"2. Trust all and continue\". That trusts every listed hook, so read the list first.",
+        "codex-no-signal": "The file is there, but Codex has sent no signal yet. Open Codex and check that you trusted the hooks.",
+        "old-agent": "Update the agent to {minimum} or newer and it installs them by itself.",
+        "other": "The agent did not install them here. Run this on the host to see why:",
+        "not-checked": "The agent has not checked yet."
+      }
     },
     "gitRoots": {
       "title": "Git repositories",
@@ -2804,8 +2839,8 @@
           "noRecord": "A session check has no record to read and can only answer that it cannot tell.",
           "failedCallUnknown": "A failed tool call reads as one whose outcome is unknown."
         },
-        "run": "Run this on the host:",
-        "host": "Open the host"
+        "run": "The agent installs these hooks by itself unless it was told not to.",
+        "host": "Open the host's hooks"
       },
       "codes": {
         "ISSUE_READ_TIMEOUT": "The tracker did not answer in time. Nothing was changed, and the step can be tried again.",

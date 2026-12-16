@@ -109,4 +109,9 @@ export class UpdateFleetSettingsDto {
   @IsOptional()
   @IsBoolean()
   automationPaused?: boolean;
+
+  // Whether agents may install AI CLI hooks by themselves. On by default.
+  @IsOptional()
+  @IsBoolean()
+  agentHooks?: boolean;
 }

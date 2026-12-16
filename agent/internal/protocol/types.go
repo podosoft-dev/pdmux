@@ -476,6 +476,9 @@ type AiProgram struct {
 type HookState struct {
 	CheckedAt int64         `json:"checkedAt"`
 	Programs  []HookProgram `json:"programs"`
+	// Bin is the agent's own file, for the one command a person is shown and pastes
+	// into a shell: an absolute path of plain characters, or left out.
+	Bin *string `json:"bin,omitempty"`
 }
 
 // HookProgram is whether one AI CLI has the hooks pdmux relies on. State is an
@@ -492,6 +495,15 @@ type HookProgram struct {
 	Expected *int      `json:"expected,omitempty"`
 	Missing  *[]string `json:"missing,omitempty"`
 	Version  *string   `json:"version"`
+	// By is who put them there: agent, person or both.
+	By *string `json:"by,omitempty"`
+	// At is when the agent wrote its hooks.
+	At *int64 `json:"at,omitempty"`
+	// Reason is why the agent did not install or repair them: a code, never a path
+	// or text from the user's files.
+	Reason *string `json:"reason,omitempty"`
+	// SeenAt is when a hook of this CLI last ran.
+	SeenAt *int64 `json:"seenAt,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -1055,6 +1067,14 @@ type AgentConfig struct {
 	// built-in's id replaces it. A rule that does not compile disables that
 	// profile alone (activity.Compile) and the rest of this frame still applies.
 	AIProfiles []AiProfile `json:"aiProfiles"`
+	// Hooks with Auto false stops the agent from installing AI CLI hooks by itself.
+	// It is only ever a refusal: true turns on nothing the host or the account has off.
+	Hooks *AgentHooksConfig `json:"hooks,omitempty"`
+}
+
+// AgentHooksConfig is the server's say over hooks the agent installs by itself.
+type AgentHooksConfig struct {
+	Auto bool `json:"auto"`
 }
 
 // AiProfile is how the agent recognises an AI CLI's process, reads its screen

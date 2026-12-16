@@ -975,7 +975,7 @@
   />
 
   <!-- Whether those CLIs have the hooks workflows rely on; the command to run on the host when not. -->
-  <HostHooksCard hookState={host.hookState ?? null} aiPrograms={host.aiPrograms ?? null} />
+  <HostHooksCard hookState={host.hookState ?? null} aiPrograms={host.aiPrograms ?? null} agentVersion={host.agentVersion ?? null} />
 
   <Card.Root class="shrink-0" data-testid="host-tokens">
     <Card.Header>

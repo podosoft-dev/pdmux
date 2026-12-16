@@ -27,13 +27,28 @@ describe("[TC-PDMCP-126] host_detail carries the hook state", () => {
     expect(report.reported).toBe(true);
     expect(report.checkedAt).toBe(1_785_000_000);
     expect(report.programs).toEqual([
-      { program: "claude", state: "partial", eventsFound: 8, eventsExpected: 10, cliVersion: "2.1.346", cliFound: true },
-      { program: "codex", state: "absent", eventsFound: 0, eventsExpected: 8, cliVersion: null, cliFound: false },
-      { program: "opencode", state: "installed", eventsFound: null, eventsExpected: null, cliVersion: "1.19.6", cliFound: true },
+      { program: "claude", state: "partial", eventsFound: 8, eventsExpected: 10, cliVersion: "2.1.346", cliFound: true, by: null, reason: null, seenAt: null, needsPerson: true },
+      { program: "codex", state: "absent", eventsFound: 0, eventsExpected: 8, cliVersion: null, cliFound: false, by: null, reason: null, seenAt: null, needsPerson: false },
+      { program: "opencode", state: "installed", eventsFound: null, eventsExpected: null, cliVersion: "1.19.6", cliFound: true, by: null, reason: null, seenAt: null, needsPerson: false },
     ]);
     // Codex has no CLI on the host: its absent hooks are not a task.
     expect(report.behind).toEqual(["claude"]);
-    expect(report.fixCommand).toBe("pdmux-agent hooks install");
+    // An agent that sends none of the new fields is to be updated: there is no command to run.
+    expect(report.fixCommand).toBeNull();
+  });
+
+  it("[TC-PDMCP-126] gives the full path of the agent's file, and the reason as data, from an agent that installs hooks itself", () => {
+    const report = hostHooksReport({
+      agentVersion: "0.1.51",
+      aiPrograms: noCodex,
+      hookState: { checkedAt: 1, bin: "/opt/pdmux/bin/pdmux-agent", programs: [{ id: "claude", state: "absent", reason: "edited", version: "2.1.346" }] },
+    });
+    expect(report.programs[0]).toMatchObject({ reason: "edited", needsPerson: true });
+    expect(report.fixCommand).toBe("/opt/pdmux/bin/pdmux-agent hooks install");
+    // Turned off on purpose: nothing for a person to do, so no command.
+    const off = hostHooksReport({ agentVersion: "0.1.51", aiPrograms: noCodex, hookState: { checkedAt: 1, programs: [{ id: "claude", state: "absent", reason: "off-org", version: "2.1.346" }] } });
+    expect(off.programs[0]?.needsPerson).toBe(false);
+    expect(off.fixCommand).toBeNull();
   });
 
   it("[TC-PDMCP-126] gives no command when nothing is behind", () => {

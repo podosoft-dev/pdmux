@@ -156,7 +156,15 @@ Carries resources, sessions, agent usage and service probes in one frame.
   plugin file). `version` is what the CLI printed, or null when no CLI answered. Only these leave
   the host: the settings files are read there and never sent. A heartbeat carries it when the
   first reading of a connection is not yet known to it, and after each reading that differs from
-  the one before; a reader keeps the last one it got. **Absent is "unknown", never "not
+  the one before; a reader keeps the last one it got. From agent 0.1.51 a program also carries
+  `by` (`agent`, `person` or `both`), `at`, `reason` (why the agent did not install: a short code,
+  open like `state`, and a reader shows a general sentence for one it does not know) and `seenAt`,
+  and the state carries `bin`, the agent's own file, for the one command a person is shown. A
+  server keeps `bin` only when it is an absolute path of `[A-Za-z0-9._/+@-]` and `by` and `reason`
+  only when they are lower-case words; the dashboard checks `bin` again before it prints a command.
+  A refusal only goes the other way: `config.hooks.auto: false` (organization setting
+  `agentHooks`) stops installing and has the agent take its own hooks out; `true` or no key turns
+  nothing on. **Absent is "unknown", never "not
   installed"**: an older agent sends nothing, and an older server strips the key.
 - `notices` (optional) carries notifications programs in terminals raised: OSC 9, OSC 777
   `notify`, OSC 99 and the bell (see [`NATIVE-SESSIONS.md`](NATIVE-SESSIONS.md), "Program
