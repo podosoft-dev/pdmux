@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseWorkflow, resolveInputs, WORKFLOW_SCHEMA, type WorkflowInput } from "@pdmux/core";
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
@@ -84,5 +86,23 @@ describe("[TC-PDWEB-419] the words for empty text", () => {
     expect([many.shown.length, many.more]).toEqual([SHOWN_INPUTS, 3]);
     const cut = shownInputs({ long: "🗂".repeat(80) }).shown[0]?.value ?? "";
     expect(cut).toBe(`${"🗂".repeat(60)}…`);
+  });
+
+  it("[TC-PDWEB-472] a run's page tells an input left empty from one it has no value for, six at most", () => {
+    const declared = ["title", "note", "tag", "late"].map((key) => ({ key }));
+    expect(shownInputs({ note: "", title: "Fix it" }, declared)).toEqual({
+      shown: [{ key: "note", value: null }, { key: "title", value: "Fix it" }, { key: "tag", value: null, missing: true }, { key: "late", value: null, missing: true }], more: 0,
+    });
+    // What the run was given comes first, and what it was not given is counted with the rest.
+    const five = Object.fromEntries(Array.from({ length: 5 }, (_, at) => [`k${at}`, "v"]));
+    const line = shownInputs(five, declared);
+    expect([line.shown.map((input) => input.key), line.more]).toEqual([["k0", "k1", "k2", "k3", "k4", "title"], 3]);
+    expect(Array.from(shownInputs({ long: "🗂".repeat(61) }).shown[0]?.value ?? "")).toHaveLength(61);
+    expect(shownInputs({ long: "🗂".repeat(60) }).shown[0]?.value).toBe("🗂".repeat(60));
+    // The page draws the three apart, in both languages.
+    const page = readFileSync(join(import.meta.dirname, "../src/routes/(shell)/workflows/runs/[runId]/+page.svelte"), "utf8");
+    expect(page).toContain("shownInputs(run.inputs ?? {}, definition?.inputs)");
+    expect(page).toMatch(/input\.missing\}[^{]*\(\{copy\.runView\.missingInput\}\)[^{]*\{:else if input\.value === null\}/);
+    for (const { runView } of [english.workflows, korean.workflows]) expect(new Set([runView.missingInput, runView.emptyInput, ""]).size).toBe(3);
   });
 });

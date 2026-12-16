@@ -7,4 +7,4 @@ import korean from "../../src/lib/i18n/catalogs/app/ko.json";
 const ko = new URLSearchParams(location.search).get("lang") === "ko";
 const [base, app] = ko ? [adminKorean, korean] : [admin, english];
 // The app catalog adds keys inside module namespaces, as the message loader merges them.
-export const page = { data: { locale: ko ? "ko" : "en", messages: { ...base, ...app, settings: { ...base.settings, ...app.settings } } } };
+export const page = { url: new URL(location.href), params: {}, state: {}, data: { locale: ko ? "ko" : "en", messages: { ...base, ...app, settings: { ...base.settings, ...app.settings } } } };

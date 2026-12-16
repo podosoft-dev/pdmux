@@ -2849,7 +2849,9 @@ The answer visits `start` (computed), `build` (past run), `tests` (given: `failu
 `deploy`. The deploy's `{{ nodes.build.output.url }}` is filled from last night's `build`; had `build` been missing from
 the run, the deploy would be listed in `unfilled` with that expression (not given, not a failure) and the trace would go on. The editor
 shows the same under *Trace*: a panel beside the graph (under it on a phone) that says nothing was sent, lists what is
-unfilled first, then the path with each step's text (long text folded, cut on whole characters), and marks the path on
+unfilled first (a value that is missing for certain is marked as what fails the step, so the list and the end of the
+path agree; one only the trace was not given is not), then the path with each step's text (long text folded, cut on whole
+characters), and marks the path on
 the canvas.
 
 **What a trace cannot tell you.** What a host or a service would answer, how long a step takes, whether a session is

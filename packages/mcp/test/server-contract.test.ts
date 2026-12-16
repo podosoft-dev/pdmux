@@ -937,6 +937,16 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(JSON.stringify(edit?.inputSchema)).toMatch(/config: \{ ALL the step's settings \}/);
   });
 
+  it("[TC-PDMCP-179] tells the model that a step in a repeat group stays in it, and that a new one joins its neighbour's", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    const edit = (await client.listTools()).tools.find((tool) => tool.name === "workflow_run_edit");
+    expect(edit?.description).toMatch(/A step inside a repeat group stays in it, and a step inserted next to one joins its group; `group` cannot be set/);
+    // An insert beside a step of a group names no group, and is passed on as it is.
+    const insert = { revision: 4, action: "insert", nodeId: "nudge", position: "after", node: { type: "host.exec", config: { command: "echo" } } };
+    await client.callTool({ name: "workflow_run_edit", arguments: { runId: "run-1", ...insert } });
+    expect(gateway.calls).toEqual([`workflowRunEdit:run-1:${JSON.stringify(insert)}`]);
+  });
+
   it("tells the model that a lock group is the organization's, not one host's, and that it reserves no host", async () => {
     const { client } = await connectFleet("operate");
     const create = JSON.stringify((await client.listTools()).tools.find((tool) => tool.name === "workflow_create"));

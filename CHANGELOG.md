@@ -5,7 +5,8 @@
 - Changing or inserting a step in a running workflow no longer fails for a step inside a repeat group. A changed step
   stays in its group, a step put before or after a step inside a group joins that group (also before
   the first and after the last), and a step put around the group itself stays outside. `group` in an
-  edit is refused with a sentence saying the group cannot be changed.
+  edit is refused with a sentence saying the group cannot be changed. The run page could not save
+  such a step at all, because it sent the group along; it now sends only what an edit may set.
 - The key row under a terminal on a phone now shows what a coding CLI's questions need on its first
   page: esc, Shift+Tab, the four arrows and Enter, without turning a page or opening the phone's
   keyboard. The other two pages hold tab and the Ctrl chords, and home, end, page up and down and
@@ -140,7 +141,8 @@
   flow that starts when nothing is new.
 - An optional text input of a workflow whose default is empty (`"default": ""`) reads as empty text when it is left out, so a
   condition on it answers instead of failing the run; the editor has a switch for it under the default, the run dialog sends
-  a cleared field that has a default as empty text, and the run page shows what a run was started with. **What changes for a
+  a cleared field that has a default as empty text, and the run page shows what a run was started with, empty text and no
+  value each in words. **What changes for a
   saved workflow**: one that already had an empty default, or is given `""` for an optional text that has a default, used to
   see no value or the default there and now sees empty text. An empty input that would cut a command's argument, a folder, a
   path or an address short still fails the step with nothing sent (docs/WORKFLOWS.md §2), and so does one with no default. A
@@ -151,7 +153,8 @@
   start with: a step that reads a missing one fails in the trace as it would in the run (it used to be "cannot tell", or a
   false branch for `""`), and inputs a start refuses are refused with the same `400 WORKFLOW_INVALID`. **This changes calls
   that give some of the inputs, or one the workflow does not declare.** A workflow started by a schedule, a webhook or an
-  event is followed with that start's inputs when none are given, and a note says so.
+  event is followed with that start's inputs when none are given, and a note says so. The trace panel no longer says that
+  none of the listed values is a failure when one of them is: it marks the value that fails the step.
 - A trace can work out conditions that match a pattern: `evaluatePatterns: true` on
   `POST /workflows/:workflowId/trace` and `workflow_trace`, and a switch in the trace panel. At most 20 patterns and 3
   seconds, under a budget of its own that runs do not share; off by default, and refused for a read-only key.

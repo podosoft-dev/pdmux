@@ -63,7 +63,7 @@
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import { edgeConditionLabel, nodeTitle } from "#lib/workflows/node-form.js";
-  import { changedNodes, editableNodes, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
+  import { changedNodes, editableNodes, editedStep, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
   import RunGroupWait from "#lib/workflows/components/run-group-wait.svelte";
@@ -241,7 +241,7 @@
   const focusContinueRefusal = $derived(continueRefusalText(focusContinue, titleOf, copy));
   const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy, cleanupStatus) : null);
   // Where this run came from, and the runs that continue it.
-  const inputs = $derived(shownInputs(run.inputs ?? {}));
+  const inputs = $derived(shownInputs(run.inputs ?? {}, definition?.inputs));
   const judgeCost = $derived(judgeCostText(run.judgeCostUsd, i18n.locale));
   const continuedFromText = $derived.by(() => {
     const from = run.continuedFrom;
@@ -341,7 +341,7 @@
   async function applyEdit(): Promise<void> {
     const node = editing?.editor.node(editing.nodeId);
     if (!editing || !node) return;
-    const { id: _id, position: _position, ...settings } = node;
+    const settings = editedStep(node);
     if (await change(() => workflowsApi.editRun(run.id, run.revision, { action: "update", nodeId: node.id, node: settings }), copy.runView.edited, { nodes: [settings] })) sheetOpen = false;
   }
 
@@ -527,10 +527,10 @@
         </p>
       {/if}
       {#if inputs.shown.length > 0}
-        <!-- What the run was started with, on one quiet line. Empty text is said in words: a blank looks like something missing. -->
+        <!-- What the run was started with, on one quiet line. Empty text and no value are said in words: a blank could be either, and only the second fails a step that reads it. -->
         <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-inputs">
           {copy.settings.inputs}:
-          {#each inputs.shown as input, index (input.key)}{index > 0 ? ", " : ""}<span data-input={input.key}><span class="font-mono text-xs">{input.key}</span> {#if input.value === null}<i class="not-italic" data-empty>({copy.runView.emptyInput})</i>{:else}<span class="text-foreground">{input.value}</span>{/if}</span>{/each}
+          {#each inputs.shown as input, index (input.key)}{index > 0 ? ", " : ""}<span data-input={input.key}><span class="font-mono text-xs">{input.key}</span> {#if input.missing}<i class="not-italic" data-missing>({copy.runView.missingInput})</i>{:else if input.value === null}<i class="not-italic" data-empty>({copy.runView.emptyInput})</i>{:else}<span class="text-foreground">{input.value}</span>{/if}</span>{/each}
           {#if inputs.more > 0}<span>{fmt(copy.runView.continuedByMore, { count: inputs.more })}</span>{/if}
         </p>
       {/if}

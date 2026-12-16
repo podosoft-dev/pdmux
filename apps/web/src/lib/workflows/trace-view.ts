@@ -136,6 +136,17 @@ export function folded(value: string, max = TRACE_FOLD_CHARS): { shown: string; 
   return total <= max ? { shown: value, total, cut: false } : { shown: cutText(value, max), total, cut: true };
 }
 
+/**
+ * What the list of unfilled templates says over itself. A value that is missing for certain fails the real run as well,
+ * and the end of the path says so: the same list must not call it no failure. One only the trace was not given is shown
+ * as written; a text for a person that goes out with a dash says that beside its own line.
+ */
+export function unfilledNotes(items: ReadonlyArray<Pick<TraceUnfilled, "fails" | "marked">>, copy: Copy): string[] {
+  const fails = items.some((item) => item.fails);
+  const open = items.some((item) => !item.fails && !item.marked);
+  return [...(fails ? [copy.trace.unfilledFails] : []), ...(open ? [fails ? copy.trace.unfilledRest : copy.trace.unfilledNote] : [])];
+}
+
 /** The unfilled templates in the order a person fixes them: the first the run would meet first. */
 export function unfilledFirst(result: Pick<TraceResult, "unfilled">): TraceUnfilled[] {
   return [...result.unfilled].sort((a, b) => a.visit - b.visit);

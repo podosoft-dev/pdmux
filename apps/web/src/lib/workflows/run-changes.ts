@@ -6,7 +6,7 @@
  * `unhandled`), imported from `@pdmux/core` rather than restated, so a button shown here is
  * one the API takes at the revision the screen read.
  */
-import { isTriggerType, workflowFrontier, type StepState, type WorkflowDefinition } from "@pdmux/core";
+import { isTriggerType, RUN_EDIT_CHANGEABLE, workflowFrontier, type RunEditNode, type StepState, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { sessionFromOutput, TIMELINE_LIMIT, type RunSession } from "./run-model";
@@ -22,6 +22,15 @@ export function editableNodes(run: Pick<WorkflowRunView, "status">, definition: 
   if (!definition || !EDITABLE_RUN.has(run.status)) return new Set();
   const started = new Set(steps.filter((step) => step.started).map((step) => step.nodeId));
   return new Set(definition.nodes.filter((node) => !isTriggerType(node.type) && !started.has(node.id)).map((node) => node.id));
+}
+
+/**
+ * A step as an edit sends it: its type and what an edit may set. ⚠ NOT THE WHOLE STEP: the API refuses a
+ * body that names what an edit never changes, so a step sent with its repeat group could not be saved at all.
+ */
+export function editedStep(node: WorkflowNode): RunEditNode & { type: string } {
+  const set = RUN_EDIT_CHANGEABLE.flatMap((key) => (node[key] === undefined ? [] : [[key, node[key]] as const]));
+  return { type: node.type, config: node.config, ...Object.fromEntries(set) };
 }
 
 /** The nodes a person touched, for the mark on the graph: a step edited, put in, tried again or passed over. */

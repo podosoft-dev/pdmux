@@ -1,11 +1,11 @@
-import { WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
+import { RUN_EDIT_CHANGEABLE, RUN_EDIT_KEPT, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowNode } from "@pdmux/core";
 import { describe, expect, it } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import type { Messages } from "../src/lib/i18n/messages";
 import { toFlowNodes } from "../src/lib/workflows/canvas-model";
 import { indexIssues } from "../src/lib/workflows/graph";
-import { changedNodes, changeText, editableNodes, interruptMiss, interruptNotices, recoverableStep, timelineEvents, type InterruptMiss } from "../src/lib/workflows/run-changes";
+import { changedNodes, changeText, editableNodes, editedStep, interruptMiss, interruptNotices, recoverableStep, timelineEvents, type InterruptMiss } from "../src/lib/workflows/run-changes";
 import type { WorkflowRunChange, WorkflowStepView } from "../src/lib/workflows/types";
 
 const at = { x: 0, y: 0 };
@@ -44,6 +44,17 @@ describe("run changes as the run view reads them", () => {
     expect([...editableNodes({ status: "running" }, definition, steps)].sort()).toEqual(["after", "cmd"]);
     expect([...editableNodes({ status: "running" }, definition, [...steps.slice(0, 2), step("cmd", "queued", { started: true })])]).toEqual(["after"]);
     expect(editableNodes({ status: "succeeded" }, definition, steps).size).toBe(0);
+  });
+
+  it("[TC-PDWEB-476] sends what an edit may set and the step's type, never its group, its id or its place", () => {
+    const whole: Required<Pick<WorkflowNode, "id" | "type" | "position" | "config" | "name" | "timeoutMs" | "retry" | "onError">> & { group: string } = {
+      id: "cmd", type: "host.exec", position: at, group: "review", name: "Look", config: { command: "make" }, timeoutMs: 60_000, retry: { attempts: 2, delayMs: 1_000 }, onError: "continue",
+    };
+    expect(Object.keys(whole).sort()).toEqual([...RUN_EDIT_CHANGEABLE, ...RUN_EDIT_KEPT].sort());
+    const { id: _id, position: _position, group: _group, ...sent } = whole;
+    expect(editedStep(whole)).toEqual(sent);
+    // What the step does not have is left out, not sent empty.
+    expect(Object.keys(editedStep({ id: "cmd", type: "host.exec", config: {}, position: at })).sort()).toEqual(["config", "type"]);
   });
 
   it("[TC-PDFLOW-017] offers a retry for the step that stopped the run, and none when another branch was cut off", () => {

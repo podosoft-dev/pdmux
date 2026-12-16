@@ -27,7 +27,7 @@
   import type { TraceView, WorkflowRunView } from "../types";
   import { pauseAtEnd } from "../self-pause";
   import { formatFlowDateTime } from "../time";
-  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, unfilledFirst, traceRequestFrom, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
+  import { branchChoices, endSentence, failureSentence, hasPremise, nodeNameOf, noteSentence, placeholderSentence, refusedInputs, unfilledFirst, traceRequestFrom, unfilledNotes, unfilledSentence, visitBranchText, visitInputs, visitTitle, type GivenRow } from "../trace-view";
   import StepStatus from "./step-status.svelte";
 
   let {
@@ -250,13 +250,13 @@
         {#if unfilled.length === 0}
           <p class="text-muted-foreground text-xs">{words.unfilledNone}</p>
         {:else}
-          <p class="text-muted-foreground text-xs">{words.unfilledNote}</p>
+          {#each unfilledNotes(unfilled, copy) as note (note)}<p class="text-muted-foreground text-xs" data-testid="workflow-trace-unfilled-note">{note}</p>{/each}
           <ul class="grid gap-1.5">
             {#each unfilled as item, index (index)}
               <li class={["grid gap-0.5 rounded-md border p-2", item.fails ? "border-status-danger/40" : ""]} data-testid="workflow-trace-unfilled-item" data-node-id={item.nodeId} data-field={item.field} data-fails={item.fails}>
                 <span class="text-xs font-medium" data-testid="workflow-trace-unfilled-name">{nameOf(item.nodeId)}{item.pass > 0 ? ` · ${fmt(words.pass, { pass: item.pass })}` : ""} · <span class="font-mono">{item.field}</span></span>
                 <code class={["font-mono text-xs break-all", item.fails ? "text-status-danger" : "text-muted-foreground"]}>{item.expression}</code>
-                <span class="text-muted-foreground text-xs">{unfilledSentence(item, copy)}</span>
+                <span class="text-muted-foreground text-xs">{item.fails ? fmt(words.failsHere, { why: unfilledSentence(item, copy) }) : unfilledSentence(item, copy)}</span>
               </li>
             {/each}
           </ul>

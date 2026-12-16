@@ -1,9 +1,11 @@
 <script lang="ts">
-  /** The lock group's parts of the run page, a status board card and the workflow's settings, and what says that a workflow paused itself, with nothing behind them. */
+  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the run page and the trace panel, with nothing behind them. */
   import type { WorkflowConcurrency, WorkflowPauseEnd } from "@pdmux/core";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
   import PauseSettings from "../../src/lib/workflows/components/pause-settings.svelte";
   import RunGroupWait from "../../src/lib/workflows/components/run-group-wait.svelte";
+  import TracePanel from "../../src/lib/workflows/components/trace-panel.svelte";
+  import RunPage from "../../src/routes/(shell)/workflows/runs/[runId]/+page.svelte";
   import WorkflowPaused from "../../src/lib/workflows/components/workflow-paused.svelte";
   import { getI18n } from "../../src/lib/i18n/index.js";
   import type { WorkflowRunView, WorkflowSummary } from "../../src/lib/workflows/types";
@@ -23,7 +25,16 @@
   let started = $state(0);
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
 </script>
-{#if query.get("part") === "settings"}
+{#if query.get("part") === "run-page"}
+  <!-- The whole page as the route draws it; the test answers its requests, and gives what its load would. -->
+  {#await fetch("/api/test/run-page").then((answer) => answer.json()) then data}
+    <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><RunPage {data} params={{ runId: data.run.id }} form={null} /></main>
+  {/await}
+{:else if query.get("part") === "trace"}
+  {#await fetch("/api/test/trace").then((answer) => answer.json()) then definition}
+    <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><TracePanel workflowId="w1" {definition} dirty={false} placement={innerWidth < 900 ? "bottom" : "side"} onClose={() => undefined} onResult={() => undefined} /></main>
+  {/await}
+{:else if query.get("part") === "settings"}
   <main class="bg-background text-foreground grid max-w-2xl min-w-0 gap-4 p-4" data-testid="part">
     <ConcurrencySettings {value} workflowId="me" editable problemsAt={(path) => (query.has("wrong") && path === "concurrency.group" ? [copy.issues.FIELD_INVALID] : [])} onChange={(next) => (value = next)} />
     <output class="sr-only" data-testid="value">{JSON.stringify(value ?? null)}</output>

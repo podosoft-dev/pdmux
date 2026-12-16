@@ -4,7 +4,7 @@ import { TRACE_LIMITS, textLength, traceWorkflow, WORKFLOW_SCHEMA, parseWorkflow
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { workflowError } from "../src/lib/workflows/wording";
-import { endSentence, failureSentence, hasPremise, jsonObjectFrom, traceRequestFrom, folded, givenFromRows, nodeNameOf, branchChoices, visitTitle, type GivenRow, noteSentence, placeholderSentence, traceMarks, unfilledFirst, unfilledSentence, visitInputs, TRACE_FOLD_CHARS } from "../src/lib/workflows/trace-view";
+import { endSentence, failureSentence, hasPremise, jsonObjectFrom, traceRequestFrom, folded, givenFromRows, nodeNameOf, branchChoices, visitTitle, type GivenRow, noteSentence, placeholderSentence, traceMarks, unfilledFirst, unfilledNotes, unfilledSentence, visitInputs, TRACE_FOLD_CHARS } from "../src/lib/workflows/trace-view";
 
 vi.mock("$app/state", () => ({ page: { data: { locale: "en", messages: english } } }));
 
@@ -89,6 +89,28 @@ describe("[TC-PDWEB-291] what could not be filled in comes first, and the path m
     expect([...marks.keys()]).toEqual(["start", "w", "tell"]);
     expect(marks.get("start")).toEqual({ status: "succeeded", elapsed: "Worked out" });
     expect(marks.get("tell")?.status).toBe("failed");
+  });
+
+  it("[TC-PDWEB-477] does not call a value that fails the step for certain no failure, so the list and the failure card agree", () => {
+    const node = (id: string, type: string, config: object) => ({ id, type, position: { x: 0, y: 0 }, config });
+    const parsed = parseWorkflow({
+      schema: WORKFLOW_SCHEMA, name: "Clean", inputs: [{ key: "folder", label: "Folder", type: "text" }],
+      nodes: [node("start", "trigger.manual", {}), node("clean", "host.exec", { hostId: "11111111-1111-4111-8111-111111111111", command: "rm", args: ["-rf", "work/{{ inputs.folder }}"] })],
+      edges: [{ id: "e0", from: "start", to: "clean", when: "success" }],
+    });
+    if (!parsed.ok) throw new Error(JSON.stringify(parsed));
+    const result = traceWorkflow({ definition: parsed.definition, inputs: {}, inputsNotGiven: [] });
+    expect(result.end).toMatchObject({ kind: "failed", nodeId: "clean" });
+    const failing = result.unfilled.filter((item) => item.fails);
+    expect(failing.map((item) => item.nodeId)).toEqual(["clean"]);
+    for (const { trace, words } of [{ trace: english.workflows.trace, words: english.workflows }, { trace: korean.workflows.trace, words: korean.workflows }]) {
+      expect(unfilledNotes(failing, words)).toEqual([trace.unfilledFails]);
+      // With one the trace was only not given, each kind has its own sentence; with none that fails, the note is as it was.
+      expect(unfilledNotes([...failing, { fails: false }], words)).toEqual([trace.unfilledFails, trace.unfilledRest]);
+      expect(unfilledNotes([{ fails: false }, { fails: false, marked: true }], words)).toEqual([trace.unfilledNote]);
+      // A text for a person goes out with a dash, which its own line says.
+      expect(unfilledNotes([{ fails: false, marked: true }], words)).toEqual([]);
+    }
   });
 
   it("says where the trace ended in words", () => {

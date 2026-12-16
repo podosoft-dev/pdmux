@@ -54,11 +54,17 @@ export interface ShownInput {
   key: string;
   /** Null for empty text: the page says so in words, because a blank looks like something missing. */
   value: string | null;
+  /** True for an input of the workflow the run got no value for, not even empty text: a step that reads it fails. */
+  missing?: true;
 }
 
-/** The inputs a run was started with, in the order it holds them, cut to what one line can carry. */
-export function shownInputs(inputs: Readonly<Record<string, string | number | boolean>>): { shown: ShownInput[]; more: number } {
-  const all = Object.entries(inputs).map(([key, value]) => ({ key, value: value === "" ? null : shortValue(String(value)) }));
+/**
+ * The inputs a run was started with, in the order it holds them, then those of `declared` it has no value for, cut to
+ * what one line can carry.
+ */
+export function shownInputs(inputs: Readonly<Record<string, string | number | boolean>>, declared: ReadonlyArray<Pick<WorkflowInput, "key">> = []): { shown: ShownInput[]; more: number } {
+  const given = Object.entries(inputs).map(([key, value]): ShownInput => ({ key, value: value === "" ? null : shortValue(String(value)) }));
+  const all = [...given, ...declared.filter(({ key }) => !Object.hasOwn(inputs, key)).map(({ key }): ShownInput => ({ key, value: null, missing: true }))];
   return { shown: all.slice(0, SHOWN_INPUTS), more: Math.max(0, all.length - SHOWN_INPUTS) };
 }
 
