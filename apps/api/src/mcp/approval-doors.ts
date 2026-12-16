@@ -11,10 +11,10 @@ import { assertGateKept, continuePastApproval, NO_WORKFLOW } from "./approval-ga
  *
  * ⚠ ONE PLACE DECIDES, TWO DOORS ASK IT. MCP (`fleet-gateway.ts`) and the REST API
  * (`workflow.http.ts`) call these same functions and refuse with the same code
- * (`APPROVAL_NEEDS_PERSON`). The REST door asked only the key's tier here once, and a key MCP
- * refused took an approval out of a run over REST. Who is asked is each door's: MCP asks every key
- * on a save and a run edit, REST a key without the approval right (`approval-right.ts`); a person
- * signed in is never asked.
+ * (`APPROVAL_NEEDS_PERSON`). The REST door asked only the key's tier here once, and later only a key
+ * without the approval right, and each time a key MCP refused took an approval out of a run over REST.
+ * Both doors ask EVERY key on a save and a run edit, and a key without the approval right
+ * (`approval-right.ts`) on a continue; a person signed in is never asked.
  */
 
 /** What these read of the workflows service: a run, and a workflow's definition. */

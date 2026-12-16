@@ -3190,14 +3190,15 @@ leaked.
 
 All except the webhook need a session.
 
-⚠ **A personal API key without the `workflow:approve` scope is held here to what MCP holds it to**
-([MCP.md](MCP.md) §11), by the same functions and with the same codes: a save (`POST /workflows`,
-`POST /workflows/import`, `PUT`), a run edit and a continue that would take out, change or route
-around an approval, or continue past one nobody granted in the run it continues, is refused with
-`APPROVAL_NEEDS_PERSON` (403); turning a workflow on (`PATCH { enabled: true }`, an import with
-`enabled: true`) with `APPROVAL_KEY_NOT_ALLOWED` (403); and `POST /workflows` saves it turned off.
-Each refusal leaves an audit row with `refused`. A person signed in, and a key with the scope, are
-not asked.
+⚠ **A personal API key is held here to what MCP holds it to** ([MCP.md](MCP.md) §11), by the same
+functions and with the same codes. Every key, with the `workflow:approve` scope or without it: a save
+(`POST /workflows`, `POST /workflows/import`, `PUT`) and a run edit that would take out, change or
+route around an approval, or bring in a grant, are refused with `APPROVAL_NEEDS_PERSON` (403). The
+scope lets a key answer an approval, not remove one. A key without the scope, besides: a continue past
+an approval nobody granted in the run it continues is refused with `APPROVAL_NEEDS_PERSON` (403);
+turning a workflow on (`PATCH { enabled: true }`, an import with `enabled: true`) with
+`APPROVAL_KEY_NOT_ALLOWED` (403); and `POST /workflows` saves it turned off. Each refusal leaves an
+audit row with `refused`. A person signed in is not asked.
 
 | Route | Does |
 |---|---|

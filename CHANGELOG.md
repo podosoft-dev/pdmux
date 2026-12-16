@@ -38,6 +38,9 @@
   If terminals stay on "reconnecting" after this update, the log names the refused address; add it
   to `CORS_ORIGIN` (docs/OPERATIONS.md §1). Without `CORS_ORIGIN` nothing changes. API keys, the
   desktop app and the iPhone app connect as before.
+- Linking or unlinking a Telegram account and pressing a notification's button are for a signed-in
+  person only: an API key of any tier is refused (403 `API_KEY_FORBIDDEN`). Buttons pressed in
+  Telegram work as before.
 - PodoKit 1.15.0: only an owner, admin or manager of an organization can add a person to it. When
   a person is removed from an organization or leaves it, or the organization is deleted, every one
   of their logins leaves it at once and shows their own hosts.
@@ -351,6 +354,10 @@
   has places for could start.
 - Agent 0.1.51: everything in this list that runs on the host. Hosts receive it when they reconnect
   to an updated server.
+- The REST API refuses every personal API key a save or a run edit that would take out, change or
+  route around an approval, as MCP does (`APPROVAL_NEEDS_PERSON`, with an audit row), also a key with
+  the `workflow:approve` scope. That key still answers approvals, turns workflows on and continues
+  runs; a person signed in edits as before.
 
 ## 0.23.0
 

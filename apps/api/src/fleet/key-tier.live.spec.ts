@@ -195,3 +195,22 @@ describe("an API key of the write tier does not administer", () => {
     expect([...KEPT_FOR_WRITE_KEYS].filter((name) => !kept.has(name)).sort()).toEqual([]);
   }, 30_000);
 });
+
+describe("what no API key does, whatever its tier", () => {
+  it("[TC-PDAUTO-228][TC-PDAUTO-229] it neither links or unlinks a Telegram account nor presses a notification's button", async () => {
+    const refused = "403 API_KEY_FORBIDDEN(surface)";
+    const asks: Array<[string, string, number]> = [
+      ["POST", "/notify/telegram/link", 201],
+      ["DELETE", "/notify/telegram/link", 204],
+      // No such notification: the person is asked about it, a key is not.
+      ["POST", `/notify/actions/${NOWHERE}`, 404],
+    ];
+    for (const [method, path, asPerson] of asks) {
+      for (const at of [path, `${path}/`]) {
+        for (const key of [keys.write, keys.admin, own.write, own.admin]) expect([method, at, said(await api.ask(key, method, at, {}))]).toEqual([method, at, refused]);
+        expect((await api.ask(keys.read, method, at, {})).status).toBe(403);
+      }
+      expect([method, path, (await api.ask(person, method, path, {})).status]).toEqual([method, path, asPerson]);
+    }
+  });
+});

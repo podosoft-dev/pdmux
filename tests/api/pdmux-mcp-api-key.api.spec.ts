@@ -171,3 +171,68 @@ test("[TC-PDMCP-084] [TC-PDMCP-082] [TC-PDMCP-083] a key from the account page d
     await Promise.all([account.dispose(), member.dispose()]);
   }
 });
+
+/** start → wait → ask (an approval, still ahead while the wait runs) → act on `ship`. */
+const gatedLater = (name: string, title = "Ship it?"): Record<string, unknown> => ({
+  schema: "pdmux.workflow/v1",
+  name,
+  inputs: [],
+  nodes: [
+    { id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } },
+    { id: "wait", type: "delay", config: { ms: 60_000 }, position: { x: 0, y: 110 } },
+    { id: "ask", type: "approval", config: { title, options: [{ id: "ship", label: "Ship" }, { id: "hold", label: "Hold" }] }, position: { x: 0, y: 220 } },
+    { id: "act", type: "delay", config: { ms: 1000 }, position: { x: 0, y: 330 } },
+  ],
+  edges: [
+    { id: "e1", from: "start", to: "wait", when: "success" },
+    { id: "e2", from: "wait", to: "ask", when: "success" },
+    { id: "e3", from: "ask", to: "act", when: "ship" },
+  ],
+});
+
+test("[TC-PDFLOW-730] [TC-PDFLOW-731] over REST an approve key neither edits its run's approval nor saves it away", { tag: "@exclusive" }, async ({ playwright, e2eState }) => {
+  const account = await playwright.request.newContext({ baseURL, storageState: e2eState, extraHTTPHeaders: { origin: baseURL } });
+  const capabilities = (await (await account.get("/api/account/capabilities")).json()) as { apiKey?: boolean; appFlags?: { workflowsEnabled?: boolean } };
+  test.skip(!capabilities.apiKey, "personal API keys are turned off on this server");
+  const before = capabilities.appFlags?.workflowsEnabled ?? false;
+  let keyId = "";
+  let workflowId = "";
+  let runId = "";
+  try {
+    await ok(await account.put("/api/account/settings", { data: { workflowsEnabled: true } }));
+    const name = `rest-key-gate-${Date.now()}`;
+    const approver = await createKey(account, { name, tier: "write", scopes: [SCOPE] });
+    keyId = approver.id;
+    const byKey = async (method: string, path: string, data: unknown): Promise<{ status: number; body: { id?: string; run?: { id: string }; error?: { code?: string } } }> => {
+      const response = await fetch(new URL(`/api${path}`, baseURL), { method, headers: { "x-api-key": approver.key, "content-type": "application/json" }, body: JSON.stringify(data) });
+      return { status: response.status, body: (await response.json()) as { id?: string; run?: { id: string }; error?: { code?: string } } };
+    };
+
+    // The key makes a workflow with an approval and starts it: nothing of that is refused.
+    const created = await byKey("POST", "/workflows", { definition: gatedLater(name) });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    workflowId = created.body.id ?? "";
+    await expect.poll(async () => {
+      const started = await byKey("POST", `/workflows/${workflowId}/runs`, {});
+      runId = started.body.run?.id ?? "";
+      return started.status;
+    }, { timeout: 10_000, intervals: [500] }).toBe(202);
+
+    const revisionOf = async (): Promise<number> => ((await (await account.get(`/api/workflows/runs/${runId}`)).json()) as { run: { revision: number } }).run.revision;
+    const reworded = async (): Promise<unknown> => ({ revision: await revisionOf(), action: "update", nodeId: "ask", node: { type: "approval", config: { title: "Anything?", options: [{ id: "ship", label: "Ship" }, { id: "hold", label: "Hold" }] } } });
+    const edit = await byKey("POST", `/workflows/runs/${runId}/edits`, await reworded());
+    expect([edit.status, edit.body.error?.code]).toEqual([403, "APPROVAL_NEEDS_PERSON"]);
+    const save = await byKey("PUT", `/workflows/${workflowId}`, { definition: gatedLater(name, "Anything?") });
+    expect([save.status, save.body.error?.code]).toEqual([403, "APPROVAL_NEEDS_PERSON"]);
+
+    // The same edit by a person signed in goes through.
+    const byPerson = await account.post(`/api/workflows/runs/${runId}/edits`, { data: await reworded() });
+    expect(byPerson.status(), await byPerson.text()).toBe(200);
+  } finally {
+    if (runId) await account.post(`/api/workflows/runs/${runId}/cancel`, { data: {} });
+    if (workflowId) await account.delete(`/api/workflows/${workflowId}`);
+    if (keyId) await account.delete(`/api/account/api-keys/${keyId}`);
+    await account.put("/api/account/settings", { data: { workflowsEnabled: before } });
+    await account.dispose();
+  }
+});

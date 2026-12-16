@@ -89,6 +89,10 @@ These surfaces are not governed by the method, so each has its own rule:
 - **Who is in a team** (`GET /account/team-candidates`, `POST` and `DELETE /account/team-member`,
   `PUT /account/team-manager`): **no key**, whatever its tier, as for the rest of an organization's
   people. `apps/api/src/auth/person-only-routes.ts` holds the refusal.
+- **Telegram and notification buttons** (`POST` and `DELETE /notify/telegram/link`,
+  `POST /notify/actions/:token`): **no key**, whatever its tier. A linked Telegram account and a
+  button answer as the person, so a person signed in links the one and presses the other. Buttons
+  pressed in Telegram work as before. The refusal is in the same file.
 - **Host files** (`GET /hosts/:hostId/files`, `/files/content`, `/files/download`,
   `/files/resolve`, from the home or the temporary root), **file transfers** (every route
   under `/hosts/:hostId/file-transfers`: list, entries, create, download, cancel) and
@@ -598,8 +602,8 @@ So, for a token, the API refuses each of these with `APPROVAL_NEEDS_PERSON` (403
 reason. The check is one pure function (`apps/api/src/mcp/approval-gate.ts`), run on a
 save against the current version and on a run edit against the run's own copy (its
 version's when it has none). Both doors call it through the same functions
-(`apps/api/src/mcp/approval-doors.ts`): MCP for every token, the REST API for a personal API
-key without the `workflow:approve` scope (`POST /workflows`, `POST /workflows/import`,
+(`apps/api/src/mcp/approval-doors.ts`): MCP for every token, the REST API for every personal API
+key, with the `workflow:approve` scope or without it (`POST /workflows`, `POST /workflows/import`,
 `PUT /workflows/:workflowId`, `POST /workflows/runs/:runId/edits`), each refusal audited.
 
 **Continuing past an approval nobody granted is deciding it.** A continue carries the steps

@@ -51,10 +51,11 @@ async function assertKeyMayApprove(session: AuthSession, isServerAdmin: (userId:
 }
 
 /**
- * ⚠ A KEY WITHOUT THE APPROVAL RIGHT IS HELD TO WHAT MCP HOLDS IT TO (`approval-doors.ts`): it saves,
- * edits and continues nothing past a person's approval, and it turns no workflow on. These routes
- * asked only the key's tier once, so what MCP refused a key went through here. A person signed in,
- * and a key a server administrator gave the right, are not asked.
+ * ⚠ A KEY IS HELD HERE TO WHAT MCP HOLDS IT TO (`approval-doors.ts`). EVERY key is asked on a save and
+ * on a run edit: the approval right answers an approval, it does not take one out. These routes let a
+ * key with the right past once, so it edited the approval out of a run it had started and may not
+ * answer. This is the other half: a key WITHOUT the right also turns no workflow on and continues no
+ * run past an approval nobody granted in it. A person signed in is never asked.
  */
 async function keyWithoutRight(session: AuthSession, isServerAdmin: (userId: string) => Promise<boolean>): Promise<boolean> {
   if (keyOf(session) === null) return false;
@@ -148,9 +149,9 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .post("/workflows", async ({ request, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowSaveDto, body);
-      // As over MCP: such a key saves no grant, and saves the workflow turned off for a person to turn on.
+      // As over MCP: no key saves a grant, and one without the right saves the workflow turned off for a person to turn on.
       const held = await keyWithoutRight(session, isServerAdmin);
-      if (held) await heldToGate(request, session, "workflow.create", { type: "workflow" }, () => assertSaveKeepsGate(service, resolveScopeId(session), null, input.definition));
+      if (keyOf(session) !== null) await heldToGate(request, session, "workflow.create", { type: "workflow" }, () => assertSaveKeepsGate(service, resolveScopeId(session), null, input.definition));
       set.status = 201;
       return audit(pdmux, request, session, "workflow.create",
         () => service.create(resolveScopeId(session), actorOf(session), input.definition, held ? { enabled: false } : {}),
@@ -163,9 +164,9 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       // thing beside it is `enabled`, taken out first so the document stays an exported one.
       // ⚠ Absent means turned off: an import must not start firing a schedule it was never asked to.
       const { document, enabled: turnedOn } = importOf(body);
-      if (await keyWithoutRight(session, isServerAdmin)) {
+      if (keyOf(session) !== null) {
         await heldToGate(request, session, "workflow.import", { type: "workflow", metadata: { enabled: turnedOn } }, async () => {
-          if (turnedOn) throw enableKeyNotAllowed();
+          if (turnedOn && (await keyWithoutRight(session, isServerAdmin))) throw enableKeyNotAllowed();
           await assertSaveKeepsGate(service, resolveScopeId(session), null, document);
         });
       }
@@ -214,7 +215,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .post("/workflows/runs/:runId/edits", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunEditDto, body);
-      if (await keyWithoutRight(session, isServerAdmin)) {
+      if (keyOf(session) !== null) {
         await heldToGate(request, session, `workflow.run.${input.action}`, { type: "workflow-run", id: params.runId, metadata: { action: input.action, nodeId: input.nodeId } },
           () => assertRunEditKeepsGate(service, resolveScopeId(session), params.runId, input));
       }
@@ -371,7 +372,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .put("/workflows/:workflowId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowSaveDto, body);
-      if (await keyWithoutRight(session, isServerAdmin)) {
+      if (keyOf(session) !== null) {
         await heldToGate(request, session, "workflow.update", { type: "workflow", id: params.workflowId }, () => assertSaveKeepsGate(service, resolveScopeId(session), params.workflowId, input.definition));
       }
       return audit(pdmux, request, session, "workflow.update",

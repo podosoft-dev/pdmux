@@ -34,6 +34,20 @@ function ungated(): Record<string, unknown> {
   };
 }
 
+/** A workflow whose approval grants a permission: what no key may bring in itself. */
+function granting(): Record<string, unknown> {
+  return {
+    schema: WORKFLOW_SCHEMA, name: "Grants", inputs: [],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: at },
+      { id: "pick", type: "session.pick", config: { want: "shell" }, position: at },
+      { id: "ask", type: "approval", config: { title: "Push?", options: [{ id: "ship", label: "Ship", grants: ["push-main"] }, { id: "stop", label: "Hold" }] }, position: at },
+      { id: "done", type: "lease.release", config: {}, position: at },
+    ],
+    edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "ask", when: "success" }, { id: "e3", from: "ask", to: "done", when: "ship" }, { id: "e4", from: "ask", to: "done", when: "stop" }],
+  };
+}
+
 const codeOf = async (response: Response): Promise<unknown> => ((await response.json()) as { error?: { code?: string } }).error?.code;
 const refusalOf = async (promise: Promise<unknown>): Promise<unknown> => ((await promise.then(() => null, (error: unknown) => error)) as { code?: string } | null)?.code;
 const refusedRows = (f: Fixture): unknown[] => f.audited.filter((row) => JSON.stringify(row.target).includes("refused"));
@@ -60,9 +74,7 @@ describe("[TC-PDFLOW-710] a key without the approval right does not save or edit
     expect(await codeOf(overRest)).toBe("APPROVAL_NEEDS_PERSON");
     expect(refusedRows(f)).toEqual([{ action: "workflow.run.update", target: { type: "workflow-run", id: runId, metadata: { action: "update", nodeId: "ask", refused: "APPROVAL_NEEDS_PERSON" } } }]);
 
-    // A key with the right, and a person signed in, are not asked (the stand-in engine answers the edit).
-    withKey(f, "key-a", "approver", [WORKFLOW_APPROVE_SCOPE]);
-    expect((await f.handle(`/workflows/runs/${runId}/edits`, edit)).status).toBe(200);
+    // A person signed in is not asked (the stand-in engine answers the edit).
     f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
     expect((await f.handle(`/workflows/runs/${runId}/edits`, edit)).status).toBe(200);
   });
@@ -77,24 +89,80 @@ describe("[TC-PDFLOW-710] a key without the approval right does not save or edit
     expect(await f.db.getRepository(WorkflowVersion).countBy({ workflowId: workflow.id })).toBe(1);
     expect(refusedRows(f)).toEqual([{ action: "workflow.update", target: { type: "workflow", id: workflow.id, metadata: { refused: "APPROVAL_NEEDS_PERSON" } } }]);
 
-    const granting = {
-      schema: WORKFLOW_SCHEMA, name: "Grants", inputs: [],
-      nodes: [
-        { id: "start", type: "trigger.manual", config: {}, position: at },
-        { id: "pick", type: "session.pick", config: { want: "shell" }, position: at },
-        { id: "ask", type: "approval", config: { title: "Push?", options: [{ id: "ship", label: "Ship", grants: ["push-main"] }, { id: "stop", label: "Hold" }] }, position: at },
-        { id: "done", type: "lease.release", config: {}, position: at },
-      ],
-      edges: [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "ask", when: "success" }, { id: "e3", from: "ask", to: "done", when: "ship" }, { id: "e4", from: "ask", to: "done", when: "stop" }],
-    };
-    for (const response of [await f.handle("/workflows", JSON.stringify({ definition: granting })), await f.handle("/workflows/import", JSON.stringify(granting))]) {
+    for (const response of [await f.handle("/workflows", JSON.stringify({ definition: granting() })), await f.handle("/workflows/import", JSON.stringify(granting()))]) {
       expect(response.status).toBe(403);
       expect(await codeOf(response)).toBe("APPROVAL_NEEDS_PERSON");
     }
     expect(await f.db.getRepository(Workflow).count()).toBe(1);
+  });
+});
 
+describe("[TC-PDFLOW-730] a key with the approval right does not edit its way past an approval over REST either", () => {
+  it("refuses an edit that rewords an approval still ahead or swaps what its answers do, as MCP does, and audits it", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, OWNER, gated());
+    const runId = await startedRun(f, workflow.id);
     withKey(f, "key-a", "approver", [WORKFLOW_APPROVE_SCOPE]);
-    expect((await f.put(`/workflows/${workflow.id}`, JSON.stringify({ definition: ungated() }))).status).toBe(200);
+    const edits = [
+      { revision: 0, action: "update" as const, nodeId: "ask", node: { type: "approval", config: { ...GO_HOLD, title: "Ship anyway?" } } },
+      // The person who presses Hold would ship. (Taking a branching approval out is refused to anybody by the engine: NODE_BRANCHES.)
+      { revision: 0, action: "update" as const, nodeId: "ask", node: { type: "approval", config: { ...GO_HOLD, options: [{ id: "go", label: "Hold" }, { id: "hold", label: "Ship" }] } } },
+    ];
+    for (const edit of edits) {
+      const overMcp = await refusalOf(mcpOf(f, "admin", { keyId: "key-a", keyName: "approver", canApprove: true }).workflowRunEdit(runId, edit));
+      const overRest = await f.handle(`/workflows/runs/${runId}/edits`, JSON.stringify(edit));
+      expect(overMcp).toBe("APPROVAL_NEEDS_PERSON");
+      expect(overRest.status).toBe(403);
+      expect(await codeOf(overRest)).toBe("APPROVAL_NEEDS_PERSON");
+    }
+    expect(refusedRows(f)).toEqual(edits.map(({ action }) => (
+      { action: `workflow.run.${action}`, target: { type: "workflow-run", id: runId, metadata: { action, nodeId: "ask", refused: "APPROVAL_NEEDS_PERSON" } } })));
+  });
+
+  it("lets it edit a step that leaves the approval as it is, and a person edit the approval", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, OWNER, gated());
+    const runId = await startedRun(f, workflow.id);
+    withKey(f, "key-a", "approver", [WORKFLOW_APPROVE_SCOPE]);
+    const note = { revision: 0, action: "update", nodeId: "note", node: { type: "delay", config: { ms: 2_000 } } };
+    expect((await f.handle(`/workflows/runs/${runId}/edits`, JSON.stringify(note))).status).toBe(200);
+
+    f.state.session = { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } };
+    expect((await f.handle(`/workflows/runs/${runId}/edits`, JSON.stringify({ revision: 0, action: "update", nodeId: "ask", node: { type: "approval", config: { ...GO_HOLD, title: "Ship anyway?" } } }))).status).toBe(200);
+  });
+});
+
+describe("[TC-PDFLOW-731] a key with the approval right does not save its way past an approval over REST either", () => {
+  it("refuses a version that drops the approval, and a create or an import that brings a grant", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, OWNER, gated());
+    withKey(f, "key-a", "approver", [WORKFLOW_APPROVE_SCOPE]);
+    const refused = [
+      await f.put(`/workflows/${workflow.id}`, JSON.stringify({ definition: ungated() })),
+      await f.handle("/workflows", JSON.stringify({ definition: granting() })),
+      await f.handle("/workflows/import", JSON.stringify(granting())),
+      await f.handle("/workflows/import", JSON.stringify({ ...granting(), enabled: true })),
+    ];
+    for (const response of refused) {
+      expect(response.status).toBe(403);
+      expect(await codeOf(response)).toBe("APPROVAL_NEEDS_PERSON");
+    }
+    expect(refusedRows(f)).toHaveLength(refused.length);
+    expect(await f.db.getRepository(WorkflowVersion).countBy({ workflowId: workflow.id })).toBe(1);
+    expect(await f.db.getRepository(Workflow).count()).toBe(1);
+  });
+
+  it("still saves what keeps the approval, turned on, and turns a workflow on", async () => {
+    const f = await fixture();
+    const workflow = await f.service.create(ORG, OWNER, gated());
+    withKey(f, "key-a", "approver", [WORKFLOW_APPROVE_SCOPE]);
+    expect((await f.put(`/workflows/${workflow.id}`, JSON.stringify({ definition: { ...gated(), name: "Renamed" } }))).status).toBe(200);
+    const imported = await f.handle("/workflows/import", JSON.stringify({ ...gated("Imported on"), enabled: true }));
+    expect(imported.status).toBe(201);
+    expect(((await imported.json()) as { enabled: boolean }).enabled).toBe(true);
+    const on = await f.patch(`/workflows/${workflow.id}`, JSON.stringify({ enabled: true }));
+    expect(on.status).toBe(200);
+    expect(refusedRows(f)).toEqual([]);
   });
 });
 
