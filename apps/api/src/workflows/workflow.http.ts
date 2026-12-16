@@ -16,7 +16,7 @@ import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, isReadKey, runForReadKey, runsForReader, workflowForReadKey } from "./run-redaction";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
@@ -435,6 +435,19 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         ...(input.evaluatePatterns !== undefined ? { evaluatePatterns: input.evaluatePatterns } : {}),
         given: traceGivenOf(input.outputs),
       }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) };
+    })
+    .post("/workflows/:workflowId/node-runs", async ({ request, params, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      await assertEnabled(enabled);
+      assertTraceSize(request, body, "A request to run one node");
+      const { outputs, subject, subjectUrl, ...input } = dto(WorkflowNodeRunDto, body);
+      set.status = 202;
+      // ⚠ WHICH NODE AND WHETHER IT WAS A DRAFT, NEVER A VALUE: the prompt and the values put in are an issue's text.
+      return audit(pdmux, request, session, "workflow.node-run",
+        async () => ({ run: await service.runNode(resolveScopeId(session), params.workflowId, actorOf(session), {
+          ...input, given: traceGivenOf(outputs), ...(subject?.trim() ? { subject: { key: cutText(subject.trim(), 200), url: subjectUrl ?? null } } : {}),
+        }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) }),
+        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, nodeId: input.nodeId, draft: input.definition !== undefined, ...(input.fromRunId ? { fromRunId: input.fromRunId } : {}) } }));
     })
     .post("/workflows/:workflowId/runs", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);

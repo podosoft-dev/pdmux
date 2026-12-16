@@ -219,6 +219,12 @@
   `workflow.pause`. The API and the MCP tools answer `paused` and `heldRuns`. Adds columns to `workflows`.
   Switched on again after such a pause, a workflow with `skip.createdBefore: "enabled"` still finds the
   issues made while it was stopped.
+- Added: one AI decision (`agent.judge`) of a workflow can be run by itself. *Run only this node* in its
+  settings asks the AI with the prompt as it is in the editor, saved or not, with the values of the
+  steps before it taken from a past run or typed in, and shows the choice, the reason and the cost
+  there. No other step runs. Only a person signed in who may start the workflow can, one at a time
+  and ten a minute; no API key and no MCP tool does. Route: `POST /workflows/:workflowId/node-runs`.
+  Adds a column to `workflow_runs`.
 - Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
   the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.

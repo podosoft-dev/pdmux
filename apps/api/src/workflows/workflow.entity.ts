@@ -173,6 +173,7 @@ export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "con
 @Index("IDX_workflow_runs_subject", ["organizationId", "subjectKey"])
 @Index("IDX_workflow_runs_check_only", ["organizationId", "checkOnly", "createdAt"])
 @Index("IDX_workflow_runs_lock_group", ["organizationId", "lockGroup"], { where: '"lockGroup" IS NOT NULL' })
+@Index("IDX_workflow_runs_only_node", ["workflowId"], { unique: true, where: `"onlyNodeId" IS NOT NULL AND "status" IN ('pending', 'queued', 'running', 'paused', 'needs-attention')` })
 export class WorkflowRun {
   @PrimaryColumn({ type: "uuid" })
   id!: string;
@@ -315,6 +316,13 @@ export class WorkflowRun {
    */
   @Column({ type: "varchar", length: 8, nullable: true })
   dryRunFiles!: DryRunFiles | null;
+
+  /**
+   * The one node this run runs, with values put in for the steps before it (`node-run.ts`); null for a run of the workflow.
+   * Set when the run is recorded and, like `dryRun`, left out of every update: such a run never goes on to another node.
+   */
+  @Column({ type: "varchar", length: 64, nullable: true, update: false })
+  onlyNodeId!: string | null;
 
   /**
    * The run only checked: it succeeded, nobody asked for it by hand, nothing in it sent, changed or asked
@@ -461,7 +469,10 @@ export class WorkflowStep {
   @Column({ type: "jsonb", nullable: true, transformer: WELL_FORMED_JSON })
   decision!: { option: string; byId: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
 
-  /** On a step this run took over from the run it continues, without running it: that run's id. */
+  /**
+   * On a step this run took over from the run it continues, without running it: that run's id. In a run of one node
+   * (`WorkflowRun.onlyNodeId`) the run a value came from, and the run's own id on a value a person gave by hand.
+   */
   @Column({ type: "uuid", nullable: true })
   carriedFromRunId!: string | null;
 

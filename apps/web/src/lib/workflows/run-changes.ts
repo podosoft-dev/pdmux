@@ -18,8 +18,9 @@ type Copy = Messages["workflows"];
 const EDITABLE_RUN = new Set(["pending", "queued", "running", "paused", "needs-attention"]);
 
 /** The nodes a person may still change: every step the run has not taken, never the trigger. */
-export function editableNodes(run: Pick<WorkflowRunView, "status">, definition: WorkflowDefinition | null, steps: readonly WorkflowStepView[]): Set<string> {
-  if (!definition || !EDITABLE_RUN.has(run.status)) return new Set();
+export function editableNodes(run: Pick<WorkflowRunView, "status" | "onlyNodeId">, definition: WorkflowDefinition | null, steps: readonly WorkflowStepView[]): Set<string> {
+  // A run of one node has no step ahead, whatever its graph shows.
+  if (!definition || run.onlyNodeId || !EDITABLE_RUN.has(run.status)) return new Set();
   const started = new Set(steps.filter((step) => step.started).map((step) => step.nodeId));
   return new Set(definition.nodes.filter((node) => !isTriggerType(node.type) && !started.has(node.id)).map((node) => node.id));
 }
@@ -60,11 +61,13 @@ export function stepStatesOf(steps: readonly WorkflowStepView[]): Map<string, St
  * The step a person may try again or pass over: the one that needs attention, or the
  * failure that ended the run when no other branch was cut off with it. Null otherwise.
  */
-export function recoverableStep(run: Pick<WorkflowRunView, "status" | "cleanup">, definition: WorkflowDefinition | null, steps: readonly WorkflowStepView[]): WorkflowStepView | null {
+export function recoverableStep(run: Pick<WorkflowRunView, "status" | "cleanup" | "onlyNodeId">, definition: WorkflowDefinition | null, steps: readonly WorkflowStepView[]): WorkflowStepView | null {
   if (run.status === "needs-attention") return steps.find((step) => step.status === "needs-attention") ?? null;
   if (run.status !== "failed" || !definition || steps.some((step) => step.code === "RUN_ENDED")) return null;
   // Its clean-up ran after the end: trying the step again in place would follow undone work (CLEANUP_RAN).
   if ((run.cleanup?.status ?? "none") !== "none") return null;
+  // In a run of one node no edge could have handled the failure.
+  if (run.onlyNodeId) return steps.find((step) => step.status === "failed" && step.nodeId === run.onlyNodeId) ?? null;
   const unhandled = new Set(workflowFrontier(definition, stepStatesOf(steps)).unhandled);
   return steps.find((step) => step.status === "failed" && unhandled.has(step.nodeId)) ?? null;
 }

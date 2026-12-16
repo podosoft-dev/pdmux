@@ -47,6 +47,7 @@ export * from './workflow-person-text.js';
 export * from './workflow-step-output.js';
 export * from './workflow-inputs.js';
 export * from './workflow-trace.js';
+export * from './workflow-node-run.js';
 export * from './trace-bounds.js';
 export * from './workflow-task.js';
 export * from './workflow-questions.js';

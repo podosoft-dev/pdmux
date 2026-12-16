@@ -52,6 +52,7 @@
   import WorkflowPaused from "#lib/workflows/components/workflow-paused.svelte";
   import WorkflowRuns from "#lib/workflows/components/workflow-runs.svelte";
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
@@ -59,11 +60,11 @@
   import TracePanel from "#lib/workflows/components/trace-panel.svelte";
   import { traceMarks } from "#lib/workflows/trace-view.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
-  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
   const i18n = getI18n();
+  const shell = useShellState();
   const copy = $derived(i18n.t.workflows);
 
   // The page owns the detail after load: a save answers with the next one.
@@ -273,7 +274,6 @@
   }
 
   // The page stays open while runs go on: one of them can pause the workflow, and others can switch it.
-  const shell = useShellState();
   const switching = followSwitch({ id: () => detail.id, read: workflowsApi.get, show: (read) => (detail = withSwitch(detail, read)) });
   onMount(() => shell.feed.onWorkflowsChanged(() => void switching.changed()));
 
@@ -434,6 +434,7 @@
         {editable}
         canManage={data.canManage}
         enabledAt={detail.enabledAt}
+        workflow={{ id: detail.id, onChanged: (listener) => shell.feed.onWorkflowsChanged(listener) }}
         placement={phone.current ? "bottom" : "side"}
         onDeleteNode={(id) => remove([id], [])}
         onCancel={cancelPanel}

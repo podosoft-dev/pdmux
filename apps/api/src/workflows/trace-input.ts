@@ -44,18 +44,18 @@ export function traceGivenOf(raw: readonly unknown[] | undefined): TraceGiven[] 
  * tool): nothing stringifies or recurses over it before this has passed, because a value nested sixty thousand deep is 118 KiB that
  * held the thread for seconds and ended in a stack overflow, a 500, before the trace's own clock had started.
  */
-export function assertTraceCaller(input: unknown): void {
+export function assertTraceCaller(input: unknown, what = "A trace's request"): void {
   const checked = inspectCaller(input);
   if (checked.ok) return;
   const why = { bytes: `is more than ${TRACE_BODY_MAX} bytes`, values: `has more than ${CALLER_LIMITS.values} values`, depth: `nests deeper than ${CALLER_LIMITS.depth}` }[checked.reason];
-  throw new AppException("PAYLOAD_TOO_LARGE", `A trace's request ${why}`, 413);
+  throw new AppException("PAYLOAD_TOO_LARGE", `${what} ${why}`, 413);
 }
 
 /** The route's first look: the declared size, then the walk. The body is parsed already; it is not stringified. */
-export function assertTraceSize(request: Request, body: unknown): void {
+export function assertTraceSize(request: Request, body: unknown, what = "A trace's request"): void {
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declared) && declared > TRACE_BODY_MAX) throw new AppException("PAYLOAD_TOO_LARGE", `A trace's request is at most ${TRACE_BODY_MAX} bytes`, 413);
-  assertTraceCaller(body);
+  if (Number.isFinite(declared) && declared > TRACE_BODY_MAX) throw new AppException("PAYLOAD_TOO_LARGE", `${what} is at most ${TRACE_BODY_MAX} bytes`, 413);
+  assertTraceCaller(body, what);
 }
 
 /**

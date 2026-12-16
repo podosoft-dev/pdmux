@@ -3045,6 +3045,36 @@ This deployment runs alone (§5.8), and anything but a success stops the next on
 issue queue over a public tracker is the example. Leave `pauseOn` out there, or end only the paths you
 choose in a `handoff` and name `handed-over`.
 
+### 5.10 Running one judge by itself
+
+Writing an `agent.judge` prompt takes a few tries, and a whole run for each is slow and does everything else too.
+*Run only this node*, at the end of a judge's settings in the editor, asks the AI that one question with the prompt as it is
+in the editor, saved or not, and shows the choice, the reason, the time and the cost beside it.
+
+- ⚠ **It really asks.** It costs what the step costs in a run. Nothing else of the workflow happens: no step before or after
+  it, whatever it answers; no clean-up; no notice.
+- **Only an `agent.judge`**, and not one that names a `command` of its own, which is a command on a host under another name.
+  Any other type is refused (`VALIDATION_ERROR`). A dry run (§5.6) and a trace (§5.7) are the ways to try those.
+- **Only a person signed in**, who may start the workflow: its owner or a fleet administrator. No API key of any tier may
+  (`NODE_RUN_NEEDS_PERSON`, 403), also not to try the node of such a run again, and there is no MCP tool: the prompt need not
+  have been saved, so no one else may have seen it. It works while the workflow is turned off. A draft is checked as a save
+  checks it, the settings only an administrator saves included, and no version is saved.
+- **The values.** `fromRunId` takes them from a past run of this workflow: the latest finished output of each step the prompt
+  reads, the run's inputs, its trigger's payload and its issue. `outputs`, `inputs`, `trigger` and `subject` win over them,
+  and an item of `outputs` replaces all of that step's output. They are kept as finished steps and read by the template as
+  any output is, so a value that contains `{{ … }}` is sent as it is. While a value the prompt or the folder reads is
+  missing, nothing is sent: `NODE_RUN_VALUES_MISSING` (400) names every one in `details.expressions`. What a repeat group
+  knows (`repeat.*`) cannot be given.
+- **The host.** A judge with a `hostId` is asked there. One that works on a session's host holds no session here, so the
+  request names the `hostId`. Either must be one the workflow may use, by id and by tag (`HOST_OUT_OF_SCOPE`).
+- **It is a run**, with its page, cancel, time limit, the host's limits and the owner's authority. Its `onlyNodeId` names
+  the node, and it is a dry run. It takes no place of `concurrency.maxRuns`, joins no lock group and is not one of its
+  owner's runs, so a schedule starts on time beside it. It is no try at an issue (§3.10) and is in no count and not the
+  workflow's last run. A step whose value was put in says where it came from in `carriedFromRunId`: the past run, or this run
+  itself for a value given by hand.
+- **One at a time for a workflow** (`NODE_RUN_BUSY`, 409, with the open run in `details.runId`) and ten a minute for a person.
+- Afterwards the node can be tried again; the run cannot be continued (`CONTINUE_NOT_ALLOWED`, 409), changed or skipped past.
+
 ## 6. Safety
 
 - A task or a wait with `questions` (§3.6.1) lets an AI answer the CLI's permissions. It can allow
@@ -3146,6 +3176,7 @@ not asked.
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
+| `POST /workflows/:workflowId/node-runs` `{ nodeId, definition?, fromRunId?, outputs?, inputs?, trigger?, subject?, subjectUrl?, hostId? }` | run one `agent.judge` by itself (202, `{ run }`); asks the AI for real (§5.10). A signed-in person only: an API key gets `NODE_RUN_NEEDS_PERSON` (403). Ten a minute; no MCP tool |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, dryRunFiles?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run, and `dryRunFiles: true` with it lets it save its issue files to a temporary folder (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
@@ -3197,7 +3228,8 @@ whole character after 512 UTF-16 units; none when the agent did not report it; n
 A dry run's start records no such row: it accepts nothing. A run a
 hand-over ended is `workflow.run.handed-over`. A dry run's start carries `dryRun: true`, and each
 write it held back is `workflow.not-sent` (the run, the step, the kind and an HTTP method), not
-`workflow.http`. A `lease can` check is not audited.
+`workflow.http`. One node run by itself is `workflow.node-run` (the run, the node, whether it was a draft, the past run the
+values came from). A `lease can` check is not audited.
 **Never** a prompt, an input value, a webhook body or a command's arguments — each can carry a
 secret, and an audit trail that records secrets is a second place they leak from.
 
@@ -3247,6 +3279,7 @@ answers held in the API process.
 | `/workflows?tab=status` | runs that have not finished, as cards: workflow, session (or host), the step it is on with its status and time, and the questions it waits on, answerable on the card |
 | `/workflows/:id` | the canvas editor, the workflow's runs (`?tab=runs`) and its settings. A schedule is edited as a repeat and a time (§3.1); `agent.start` offers the organization's programs, with a way to define a new one in place for administrators, and says which default an empty model, effort or permission leaves to the program. An event start is chosen from a list of events, and its card reads as a sentence ("When a session waits for input · claude"); `http.request` picks a connection and says where it goes, and the issue steps offer only GitHub and Jira connections. *Tidy up* stands the main path in one column (from the trigger, each step follows plain success or its node's first branch: an approval's first answer, `found`, `true`, `idle`) and puts every other step to its right, in the first column whose lane is free down to it. Lines run at right angles and turn only in the gaps between rows, and a card in the way is gone around; a `failure` line is dashed. Default branches (§2) are not drawn: a step that takes one shows a small mark with the count, its panel lists each branch with where it goes and whether every step's default or its type's gave it, and the settings tab edits them as rows (which steps, branch, where to); the tidy-up places a step only a default leads to below the steps that take it. A repeat group (§5.5) is a frame with its steps inside, and "again" is a return mark on the step it leaves from, not a line. A clean-up (§5.3) is laid out on its own, in a column two gaps right of the main graph, with dashed cards; the add menu offers its entry until there is one, and after a clean-up step lists only the kinds a clean-up runs. A graph too tall to read whole opens at 75% from its top; the fit button shows all of it. Since the 2026-12 redesign the editor has one 48 px header row (back, title, state, tabs, notices as chips, actions), the graph's own tools float on the canvas, and a node's settings open in a panel that docks beside the graph (400 px on a wide screen, under it on a phone) instead of covering it; from 1200 px a column of the workflows sits beside the editor |
 | `/workflows/:id` — Trace | the *Trace* button opens a panel beside the graph (420 px on a wide screen, under it on a phone): a note that nothing was sent, a past run to take outputs from (or none), outputs given by hand (pick a step by its name, then how it ends and, if wanted, an output as JSON), what is unfilled, then the path, one item per step with its source, branch and text; the canvas marks the visited cards (§5.7) |
+| `/workflows/:id` — a judge's settings | at their end, *Run only this node*: a past run to take the values from, a box for each value the prompt reads, and the AI's answer with its reason, time and cost (§5.10). Such a run says *One node only* in the lists and on its page, and a value typed in says *Filled in* |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
 | `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out. A run that waits for its lock group says so, with a link to each run ahead, how long it has waited and *Start without waiting* (§5.8) |

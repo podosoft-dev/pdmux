@@ -1,7 +1,8 @@
 <script lang="ts">
-  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the workflow list, the run page and the trace panel, with nothing behind them. */
-  import type { WorkflowConcurrency, WorkflowPauseEnd } from "@pdmux/core";
+  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the workflow list, the run page, the trace panel, and a judge's settings with the button that runs only it, with nothing behind them. */
+  import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowConcurrency, type WorkflowPauseEnd } from "@pdmux/core";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
+  import NodePanel from "../../src/lib/workflows/components/node-panel.svelte";
   import PauseSettings from "../../src/lib/workflows/components/pause-settings.svelte";
   import RunGroupWait from "../../src/lib/workflows/components/run-group-wait.svelte";
   import ListColumn from "../../src/lib/workflows/components/workflow-list-column.svelte";
@@ -10,6 +11,7 @@
   import RunPage from "../../src/routes/(shell)/workflows/runs/[runId]/+page.svelte";
   import WorkflowPaused from "../../src/lib/workflows/components/workflow-paused.svelte";
   import { getI18n } from "../../src/lib/i18n/index.js";
+  import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
   import type { WorkflowRunView, WorkflowSummary } from "../../src/lib/workflows/types";
   const query = new URLSearchParams(location.search);
   const copy = getI18n().t.workflows;
@@ -23,6 +25,19 @@
   /** A reason as long as one is kept, with what must not be drawn as it is. */
   const reason = `Ship it: the release\u202e is half out\nexit code 1: ${"could not reach build-agent-07.example.test over port 8443, ".repeat(9)}`.slice(0, 499) + "🚢";
   const off = (extra: Partial<WorkflowSummary>) => ({ id: "w1", name: "Deploy", enabled: false, paused: { at: "2026-12-16T01:02:03Z", runId: "0f4c2a1e-9b7d-4c3a-8e21-5d6f7a8b9c01", reason }, heldRuns: 12, ...extra }) as unknown as WorkflowSummary;
+  const at = { x: 0, y: 0 };
+  const hostId = "11111111-1111-4111-8111-111111111111";
+  const judged = parseWorkflow({
+    schema: WORKFLOW_SCHEMA, name: "Plan check", inputs: [{ key: "target", label: "Target", type: "string", default: "web" }],
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: at },
+      { id: "read", type: "host.exec", name: "Read the plan of the customer portal's move", config: { hostId, command: "cat", args: ["plan.md"] }, position: at },
+      { id: "judge", type: "agent.judge", config: { hostId, prompt: "Is this plan for {{ inputs.target }} ready?\n{{ nodes.read.output.stdout }}", choices: [{ id: "ready", label: "Good to go", description: "Every step has a test" }, { id: "hold", description: "Something is missing" }] }, position: at },
+    ],
+    edges: [{ id: "e1", from: "start", to: "read", when: "success" }, { id: "e2", from: "read", to: "judge", when: "success" }],
+  });
+  const editor = judged.ok ? new WorkflowEditor(judged.definition) : null;
+  const nothing = (): void => undefined;
   let pauseOn = $state<WorkflowPauseEnd[] | undefined>(["failed"]);
   let started = $state(0);
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
@@ -62,6 +77,10 @@
   <main class="bg-background text-foreground grid max-w-2xl min-w-0 gap-4 p-4" data-testid="part">
     <PauseSettings value={pauseOn} editable problems={[]} onChange={(next) => (pauseOn = next)} />
     <output class="sr-only" data-testid="value">{JSON.stringify(pauseOn ?? null)}</output>
+  </main>
+{:else if query.get("part") === "node-run" && editor}
+  <main class="bg-background text-foreground flex h-dvh min-w-0 items-end justify-end" data-testid="part">
+    <NodePanel {editor} nodeId="judge" hosts={[{ id: hostId, label: "build-agent-07.example.test", tags: [] }]} editable placement={innerWidth < 600 ? "bottom" : "side"} workflow={{ id: "w1", onChanged: (listener) => { const heard = setInterval(listener, 300); return () => clearInterval(heard); } }} onDeleteNode={nothing} onCancel={nothing} onApply={nothing} />
   </main>
 {:else}
   <main class="bg-background text-foreground grid min-w-0 gap-6 p-4" data-testid="part">

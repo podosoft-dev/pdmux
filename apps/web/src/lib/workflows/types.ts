@@ -103,6 +103,8 @@ export interface WorkflowRunView {
   dryRun?: true;
   /** A dry run that saved its issue files to a folder of its own: `kept` until that folder is removed. */
   dryRunFiles?: "kept" | "removed";
+  /** The one node this run ran by itself, with values put in for the steps before it. Absent on a run of the workflow. */
+  onlyNodeId?: string;
   /** The run only checked: succeeded unattended and sent, changed and asked nothing. The lists leave it out unless asked. */
   checkOnly?: true;
   /** The issue the run is about, when it is about one. */
@@ -138,7 +140,7 @@ export interface WorkflowStepView {
   decision: { option: string; byName: string; at: string; via?: WorkflowDecisionVia } | null;
   /** The engine has taken it; a step that has can no longer be changed. */
   started: boolean;
-  /** Carried over, not run, from the run this one continues: that run's id. */
+  /** Carried over, not run, from the run this one continues: that run's id. In a run of one node, its own id on a value given by hand. */
   carriedFromRunId?: string | null;
   /** What the step fell back on because its host's hooks were behind as it began; absent or null when nothing. */
   hookNote?: (import("@pdmux/core").StepHookNote & { hostId: string }) | null;

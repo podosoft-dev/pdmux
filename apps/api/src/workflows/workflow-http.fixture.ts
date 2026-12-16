@@ -13,6 +13,7 @@ import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
+import { recordNodeRun } from "./node-run";
 import { approvalDecided, type WorkflowEngine } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion, type WorkflowDecisionVia } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
@@ -114,6 +115,16 @@ export async function fixture(): Promise<Fixture> {
       }
       queued.push(id);
       return { run: await repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
+    },
+    // As the real one records a run of one node, by the function it records it with; nothing runs it here.
+    createNodeRun: async (input: Parameters<WorkflowEngine["createNodeRun"]>[0]) => {
+      const version = await repos.versions.findOneOrFail({ where: { workflowId: input.workflow.id, version: input.workflow.currentVersion } });
+      const run = await recordNodeRun(repos, {
+        id: crypto.randomUUID(), organizationId: ORG, workflowId: input.workflow.id, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner",
+        trigger: "manual", status: "queued", revision: 0, inputs: input.inputs, triggerData: input.triggerData, definition: JSON.stringify(input.definition), onlyNodeId: input.nodeId, dryRun: true,
+      }, input.steps, new Date());
+      queued.push(run.id);
+      return run;
     },
     // As the real one records a continue: a new run that names the run and the step it continues.
     continueRun: async (input: Parameters<WorkflowEngine["continueRun"]>[0]) => {

@@ -25,6 +25,7 @@
   import { workflowsApi } from "../api";
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
+  import RunKindWord from "./run-kind-word.svelte";
   import RunStatus from "./run-status.svelte";
   import { onDestroy, onMount } from "svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
@@ -111,7 +112,7 @@
       <Table.Cell>
         <span class="flex items-center gap-2">
           <a href={`/workflows/runs/${run.id}`} class="pointer-coarse:min-h-11 inline-flex items-center rounded-md" data-testid="workflow-run-link" data-run-id={run.id}><RunStatus status={run.status} /></a>
-          {#if run.dryRun}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
+          <RunKindWord {run} at="workflow-run" class="text-xs" />
           {#if run.checkOnly}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.runs.quietHint} data-testid="workflow-run-quiet-word">{copy.runs.quietWord}</span>{/if}
         </span>
         <!-- The subject has no column of its own on a phone, and it is what the list is searched by: it goes under the status there. -->

@@ -29,6 +29,7 @@ export const WORKFLOW_HTTP_ROUTES = [
   "POST /workflows/:workflowId/webhook",
   "POST /workflows/:workflowId/runs",
   "POST /workflows/:workflowId/trace",
+  "POST /workflows/:workflowId/node-runs",
 ] as const;
 
 /** The public route a sender calls; it carries its own token and has no session. */
@@ -66,6 +67,13 @@ export const WORKFLOW_TRACE_BUDGET = {
   method: "POST",
   pathPrefix: "/workflows/:workflowId/trace",
   profile: { name: "workflow-traces", limit: 20, ttlSeconds: 60 },
+} as const;
+
+/** One node run by itself asks an AI CLI, which costs the person money each time: a hand pressing again and again stays under ten a minute. */
+export const WORKFLOW_NODE_RUN_BUDGET = {
+  method: "POST",
+  pathPrefix: "/workflows/:workflowId/node-runs",
+  profile: { name: "workflow-node-runs", limit: 10, ttlSeconds: 60 },
 } as const;
 
 export const WORKFLOW_DOCUMENTED_HTTP_ROUTES = WORKFLOW_HTTP_ROUTES.map((route) => route.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}"));

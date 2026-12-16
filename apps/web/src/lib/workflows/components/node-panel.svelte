@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -82,10 +82,12 @@
   import IssueTriesField from "./issue-tries-field.svelte";
   import OutcomeLabelsField from "./outcome-labels-field.svelte";
   import ModelPicker from "./model-picker.svelte";
+  import NodeRun from "./node-run.svelte";
   import ProgramPicker from "./program-picker.svelte";
   import ScheduleEditor from "./schedule-editor.svelte";
   import ApproversField from "./approvers-field.svelte";
   import { factEditRows, withFactAdded } from "../approval-facts";
+  import type { OpenWorkflow } from "../node-run-view";
   import InfoHint from "#lib/dashboard/components/info-hint.svelte";
 
   let {
@@ -101,6 +103,7 @@
     apply,
     notice,
     enabledAt,
+    workflow,
   }: {
     editor: WorkflowEditor;
     nodeId: string | null;
@@ -124,6 +127,8 @@
     notice?: string;
     /** When the workflow was last switched on, for the queue's "only issues made since"; undefined where the page does not know. */
     enabledAt?: string | null;
+    /** The workflow whose draft this is: a judge can then be run by itself. Left out where the panel edits a step of a run. */
+    workflow?: OpenWorkflow;
   } = $props();
 
   const i18n = getI18n();
@@ -1005,6 +1010,9 @@
               </Select.Root>
             </div>
           </fieldset>
+        {/if}
+        {#if workflow && node.type === NODE_RUN_TYPE}
+          {#key node.id}<NodeRun {workflow} definition={editor.draft} dirty={editor.dirty} {node} {hosts} {editable} />{/key}
         {/if}
       </div>
       <footer class="flex shrink-0 items-center justify-between gap-2 border-t px-4 py-3 pointer-coarse:py-2">

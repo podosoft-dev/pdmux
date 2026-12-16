@@ -63,10 +63,12 @@
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
   import NodePanel from "#lib/workflows/components/node-panel.svelte";
   import { edgeConditionLabel, nodeTitle } from "#lib/workflows/node-form.js";
+  import { givenByHand } from "#lib/workflows/node-run-view.js";
   import { changedNodes, editableNodes, editedStep, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
   import RunGroupWait from "#lib/workflows/components/run-group-wait.svelte";
+  import RunKindWord from "#lib/workflows/components/run-kind-word.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
@@ -270,6 +272,7 @@
   });
   const carriedText = $derived.by(() => {
     if (!focusStep?.carriedFromRunId) return null;
+    if (givenByHand(run, focusStep)) return copy.nodeRun.byHandMark;
     const time = run.continuedFrom?.runId === focusStep.carriedFromRunId ? run.continuedFrom.createdAt : null;
     return time ? fmt(copy.runView.carriedFrom, { time: formatFlowDateTime(time, i18n.locale) }) : copy.runView.carriedFromGone;
   });
@@ -487,7 +490,7 @@
     <!-- On a phone the state takes the second row, and the actions stay on the title's. -->
     <div class="order-last flex min-w-0 basis-full items-center gap-2 pb-1 pl-2 text-xs min-[900px]:order-none min-[900px]:basis-auto min-[900px]:pb-0 min-[900px]:pl-0">
       <RunStatus status={run.status} />
-      {#if run.dryRun}<span class="text-muted-foreground shrink-0" title={copy.dryRun.wordHint} data-testid="workflow-run-dry-word">{copy.dryRun.word}</span>{/if}
+      <RunKindWord {run} at="workflow-run" />
       {#if run.subject}
         {@const href = subjectHref(run.subject.url)}
         {#if href}
@@ -535,7 +538,7 @@
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
       <RunStoppedLease {run} mayChange={mayCancel} onRun={(next) => { if (next.id === run.id) run = next; }} onStale={reload} />
-      {#if run.dryRun}
+      {#if run.dryRun && !run.onlyNodeId}
         {@const pauses = pauseAtEnd(definition, run.status, copy, true)}
         {#if pauses}<p class="text-muted-foreground shrink-0 text-sm break-words" data-testid="workflow-run-dry-pauses">{pauses}</p>{/if}
       {/if}
@@ -640,7 +643,7 @@
         </section>
       {/if}
         <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step" data-stop={stopShown ? "true" : undefined}>
-          <RunStepDetail {run} step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} waitingSaidAbove={heldQuestions.some((held) => held.step.id === focusStep?.id)} />
+          <RunStepDetail {run} step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} unreached={run.onlyNodeId ? copy.nodeRun.notRun : undefined} waitingSaidAbove={heldQuestions.some((held) => held.step.id === focusStep?.id)} />
           {#if focusContinueRefusal}
             <p class="text-muted-foreground border-t pt-3 text-xs break-words" data-testid="workflow-step-continue-refusal">{focusContinueRefusal}</p>
           {/if}
@@ -650,9 +653,11 @@
                 <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (retryOpen = true))} data-testid="workflow-step-retry">
                   <RotateCwIcon class="size-4" aria-hidden="true" />{copy.runView.retry}
                 </Button>
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (skipOpen = true))} data-testid="workflow-step-skip">
-                  <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
-                </Button>
+                {#if !run.onlyNodeId}
+                  <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (skipOpen = true))} data-testid="workflow-step-skip">
+                    <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
+                  </Button>
+                {/if}
               {/if}
               {#if focusContinueOk}
                 <!-- Quiet: an outline button among the step's own. The new run is the page that follows. -->
@@ -679,7 +684,7 @@
         </section>
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
           <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-          <RunTimeline steps={split.main} changes={run.changes ?? []} {definition} original={data.definition} selected={focusNode} {now} said={saidAbove} onSelect={(nodeId) => (selected = nodeId)} />
+          <RunTimeline steps={split.main} changes={run.changes ?? []} byHand={run.onlyNodeId ? run.id : null} {definition} original={data.definition} selected={focusNode} {now} said={saidAbove} onSelect={(nodeId) => (selected = nodeId)} />
         </section>
         {#if cleanupShown}
           <!-- After the run ended, apart from it: its own outcome word, coloured only when it did not finish its work. -->

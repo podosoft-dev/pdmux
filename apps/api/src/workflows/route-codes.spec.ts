@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 /**
- * [TC-PDFLOW-666] Every code the continue, retry, start and approval routes answer has a sentence in `workflows.errors`,
+ * [TC-PDFLOW-666] Every code the continue, retry, start, node-run and approval routes answer has a sentence in `workflows.errors`,
  * in both languages: the web says a refusal by its code, and a code without a sentence reaches a person as "Something
  * went wrong" (a continue refused because another run held its issue did, until 0.23.0).
  *
@@ -22,11 +22,11 @@ const ROUTES: Record<string, readonly string[]> = {
   "POST /workflows/runs/:runId/continue": [
     "WORKFLOWS_DISABLED", "RUN_NOT_FOUND", "WORKFLOW_NOT_FOUND", "WORKFLOW_FORBIDDEN", "WORKFLOW_DISABLED", "RUN_NOT_FINISHED", "CLEANUP_RUNNING",
     "NODE_NOT_FOUND", "NODE_IS_TRIGGER", "CONTINUE_FROM_CLEANUP", "CONTINUE_NOT_READY", "CONTINUE_BRANCH_OPEN", "CONTINUE_REFERENCE_UNRESOLVED",
-    "CONTINUE_CONFIRM_REQUIRED", "SESSION_TAKEN", "LEASE_INTERVENED", "CONTINUE_SUBJECT_HELD", "CONTINUE_SAVED_GONE", "CONTINUE_FILES_GONE", "WORKFLOW_INVALID",
+    "CONTINUE_CONFIRM_REQUIRED", "CONTINUE_NOT_ALLOWED", "SESSION_TAKEN", "LEASE_INTERVENED", "CONTINUE_SUBJECT_HELD", "CONTINUE_SAVED_GONE", "CONTINUE_FILES_GONE", "WORKFLOW_INVALID",
   ],
   "POST /workflows/runs/:runId/steps/:stepId/retry": [
     "RUN_NOT_FOUND", "WORKFLOW_FORBIDDEN", "STEP_NOT_FOUND", "STEP_NOT_RETRYABLE", "RUN_REVISION_CHANGED", "RUN_HANDED_OVER", "CLEANUP_RAN", "CONTINUE_FILES_GONE",
-    "RUN_NOT_RESUMABLE", "RUN_LIMIT_REACHED", "GROUP_BUSY", "SESSION_TAKEN", "SESSION_NOT_PICKED", "HOST_NOT_FOUND", "AGENT_STILL_WAITING", "SESSION_NOT_READY", "WORKFLOW_INVALID",
+    "RUN_NOT_RESUMABLE", "NODE_RUN_NEEDS_PERSON", "NODE_RUN_BUSY", "RUN_LIMIT_REACHED", "GROUP_BUSY", "SESSION_TAKEN", "SESSION_NOT_PICKED", "HOST_NOT_FOUND", "AGENT_STILL_WAITING", "SESSION_NOT_READY", "WORKFLOW_INVALID",
     "LEASE_INTERVENED",
   ],
   "POST /workflows/runs/:runId/start-now": [
@@ -40,6 +40,10 @@ const ROUTES: Record<string, readonly string[]> = {
     "WORKFLOWS_DISABLED", "WORKFLOW_NOT_FOUND", "WORKFLOW_FORBIDDEN", "TEXT_NOT_STORABLE", "TEXT_TOO_COMPLEX", "WORKFLOW_DISABLED", "WORKFLOW_INVALID",
     "DRY_RUN_MANUAL_ONLY",
   ],
+  "POST /workflows/:workflowId/node-runs": [
+    "WORKFLOWS_DISABLED", "WORKFLOW_NOT_FOUND", "WORKFLOW_FORBIDDEN", "NODE_RUN_NEEDS_PERSON", "TEXT_TOO_COMPLEX", "WORKFLOW_INVALID", "FLEET_ADMIN_REQUIRED",
+    "APPROVER_NOT_MEMBER", "NODE_NOT_FOUND", "RUN_NOT_FOUND", "WORKFLOW_VERSION_NOT_FOUND", "NODE_RUN_VALUES_MISSING", "HOST_NOT_FOUND", "HOST_OUT_OF_SCOPE", "NODE_RUN_BUSY",
+  ],
   "POST /workflows/approvals/:stepId": [
     "APPROVAL_NOT_FOUND", "APPROVAL_TIMED_OUT", "WORKFLOW_FORBIDDEN", "APPROVAL_STARTED_BY_THIS_KEY", "APPROVAL_OPTION_INVALID",
     "APPROVAL_GRANT_NEEDS_PERSON", "APPROVAL_DECIDED", "APPROVAL_CLOSED",
@@ -48,9 +52,8 @@ const ROUTES: Record<string, readonly string[]> = {
 
 /** Thrown in this folder, answered only by other routes (save, edit, pause, trace, webhook, clean-up, claims). */
 const OTHER_ROUTES: readonly string[] = [
-  "APPROVER_NOT_MEMBER", "CLAIM_NO_LEASE", "CLEANUP_NOT_RUNNING", "FLEET_ADMIN_REQUIRED", "RUN_NOT_PAUSED", "RUN_NOT_RUNNING",
+  "CLAIM_NO_LEASE", "CLEANUP_NOT_RUNNING", "RUN_NOT_PAUSED", "RUN_NOT_RUNNING",
   "STEP_STARTED", "TIER_INSUFFICIENT", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
-  "WORKFLOW_VERSION_NOT_FOUND",
 ];
 
 function errorsIn(language: string): Record<string, string> {

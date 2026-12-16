@@ -46,6 +46,7 @@
     now,
     onSelect,
     said = [],
+    byHand = null,
   }: {
     steps: readonly WorkflowStepView[];
     changes?: readonly WorkflowRunChange[];
@@ -55,6 +56,8 @@
     selected: string | null; now: number; onSelect: (nodeId: string) => void;
     /** Sentences the page already says whole above the timeline: a row that would repeat one says its reason short. */
     said?: readonly string[];
+    /** In a run of one node, its own id: a step that says it was carried from there holds a value a person gave. */
+    byHand?: string | null;
   } = $props();
 
   const i18n = getI18n();
@@ -172,7 +175,8 @@
             <!-- A step in a repeat group runs once per pass: each line says which. -->
             {#if (step.pass ?? 0) > 0}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums" data-testid="workflow-timeline-pass">{fmt(copy.runView.passLabel, { pass: step.pass ?? 0 })}</span>{/if}
             {#if step.carriedFromRunId}
-              <span class="text-muted-foreground shrink-0 text-2xs" title={copy.runView.carriedMark} data-testid="workflow-timeline-carried">{copy.runView.carried}</span>
+              {@const hand = step.carriedFromRunId === byHand}
+              <span class="text-muted-foreground shrink-0 text-2xs" title={hand ? copy.nodeRun.byHandMark : copy.runView.carriedMark} data-testid="workflow-timeline-carried">{hand ? copy.nodeRun.byHand : copy.runView.carried}</span>
             {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
             <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch)} />
           </Button>

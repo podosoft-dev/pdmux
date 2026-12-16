@@ -5,6 +5,7 @@
 import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
 import type { WorkflowMember } from "./approval-facts";
+import type { NodeRunRequest } from "./node-run-view";
 import type { LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary, WorkflowTypedSinceEnd } from "./types";
 
 type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
@@ -79,6 +80,8 @@ export const workflowsApi = {
    */
   trace: async (id: string, request: { definition: WorkflowDefinition; fromRunId?: string; outputs?: TraceGiven[]; trigger?: Record<string, unknown>; inputs?: Record<string, unknown>; evaluatePatterns?: boolean }): Promise<TraceView> =>
     (await api.post<{ trace: TraceView }>(`/workflows/${encodeURIComponent(id)}/trace`, request)).trace,
+  /** Runs one judge node by itself, with values put in for the steps before it. ⚠ It asks the AI for real. */
+  runNode: async (id: string, request: NodeRunRequest): Promise<WorkflowRunView> => (await api.post<{ run: WorkflowRunView }>(`/workflows/${encodeURIComponent(id)}/node-runs`, request)).run,
   /** The definition a run was started from: a run keeps its version while the workflow moves on. */
   version: async (workflowId: string, version: number): Promise<WorkflowDefinition> =>
     (await api.get<{ definition: WorkflowDefinition }>(`/workflows/${encodeURIComponent(workflowId)}/versions/${version}`)).definition,

@@ -1054,6 +1054,17 @@ describe("[TC-PDMCP-154] workflow_trace is a read tool that says it sends nothin
   });
 });
 
+describe("[TC-PDMCP-176] no tool runs one node by itself", () => {
+  it("[TC-PDMCP-176] offers none in any tier, and names the door in no text", async () => {
+    for (const tier of ["read", "operate", "admin"] as const) {
+      const { client } = await connectFleet(tier);
+      const tools = (await client.listTools()).tools;
+      expect(tools.map((tool) => tool.name).filter((name) => /node_run|run_node|judge/.test(name)), tier).toEqual([]);
+      expect(JSON.stringify(tools), tier).not.toContain("node-runs");
+    }
+  });
+});
+
 describe("[TC-PDMCP-174] workflow_trace takes inputs as a run does, and works patterns out when asked", () => {
   it("says how inputs are read and what evaluatePatterns costs, and passes both on", async () => {
     const { client, gateway } = await connectFleet("read");

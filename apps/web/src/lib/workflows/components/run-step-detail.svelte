@@ -42,6 +42,7 @@
     carried = null,
     waitingSaidAbove = false,
     run = null,
+    unreached,
   }: {
     step: WorkflowStepView | null;
     node: WorkflowNode | null;
@@ -53,6 +54,8 @@
     waitingSaidAbove?: boolean;
     /** The run the step is of: whether a dry run's issue files are still on the host is the run's to say. */
     run?: FilesRun | null;
+    /** Why the node has no step, where "not yet" would be wrong. */
+    unreached?: string;
   } = $props();
 
   const i18n = getI18n();
@@ -137,7 +140,7 @@
       {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-step-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
     </div>
     {#if !step}
-      <p class="text-muted-foreground text-sm" data-testid="workflow-step-unreached">{copy.runView.notReached}</p>
+      <p class="text-muted-foreground text-sm" data-testid="workflow-step-unreached">{unreached ?? copy.runView.notReached}</p>
     {:else}
       <div class="text-muted-foreground grid gap-0.5 text-xs">
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}

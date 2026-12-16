@@ -10,6 +10,7 @@ import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
 import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
 import type { DryRunFiles } from "./dry-run-files";
+import { assertFilled, assertNodeRunPerson, onlyNode, putIn, type NodeRunInput } from "./node-run";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
@@ -151,6 +152,8 @@ export interface RunView {
   dryRun?: true;
   /** The issue files of a dry run that was started to save them: `kept` until they are removed from the host, then `removed`. */
   dryRunFiles?: DryRunFiles;
+  /** The one node this run ran by itself, with values put in for the steps before it. Absent on a run of the workflow. */
+  onlyNodeId?: string;
   /**
    * The run only checked (`runOnlyChecked`): the lists leave it out unless asked. Absent on any other run, whose view is as it was.
    */
@@ -176,7 +179,10 @@ export interface StepView {
   decision: WorkflowStep["decision"];
   /** Whether the engine has taken it: a step that has can no longer be changed. */
   started: boolean;
-  /** On a step this run took over from the run it continues, without running it: that run's id. */
+  /**
+   * On a step this run took over from the run it continues, without running it: that run's id. In a run of one node, the run a
+   * value came from, or this run's own id on a value a person gave by hand.
+   */
   carriedFromRunId: string | null;
   /** A step of the clean-up, which ran after the run ended. */
   cleanup: boolean;
@@ -310,6 +316,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: 
     group: groups?.get(run.id) ?? rowGroup(run),
     ...(run.dryRun ? { dryRun: true as const } : {}),
     ...(run.dryRunFiles ? { dryRunFiles: run.dryRunFiles } : {}),
+    ...(run.onlyNodeId ? { onlyNodeId: run.onlyNodeId } : {}),
     ...(run.checkOnly ? { checkOnly: true as const } : {}),
     createdAt: run.createdAt.toISOString(),
     startedAt: run.startedAt?.toISOString() ?? null,
@@ -438,7 +445,7 @@ export class WorkflowsService {
 
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "createNodeRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -617,6 +624,53 @@ export class WorkflowsService {
       subject: options.subject?.key ? { key: cutText(options.subject.key.trim(), RUN_SUBJECT_KEY_MAX), url: options.subject.url } : null,
     });
     return runView(run, new Map([[workflow.id, workflow.name]]));
+  }
+
+  /**
+   * Runs one judge node by itself, with values from a past run or given by hand for the steps before it (`node-run.ts`).
+   *
+   * ⚠ WHO MAY is who may start the workflow (its owner, a fleet administrator), signed in: never a key. A draft is held to what a
+   * save holds it to, its administrator-only settings included, so nothing runs here that the same person could not save and start.
+   * Nothing is recorded until the node, the host and every value hold.
+   */
+  async runNode(organizationId: string, id: string, actor: WorkflowActor, input: NodeRunInput, reader: RunReader): Promise<RunView> {
+    assertTraceCaller(input, "A request to run one node");
+    const workflow = await this.find(organizationId, id);
+    this.assertMay(workflow, actor);
+    assertNodeRunPerson(actor);
+    assertStorable({ outputs: input.given, inputs: input.inputs, trigger: input.trigger, subject: input.subject });
+    let drafted: WorkflowDefinition;
+    if (input.definition === undefined) {
+      drafted = await this.definition(organizationId, id, workflow.currentVersion);
+    } else {
+      drafted = this.check(input.definition, actor);
+      assertStorable({ definition: drafted }, DEFINITION_WALK);
+      await this.checkPrograms(organizationId, drafted);
+      await this.checkApprovers(organizationId, drafted);
+    }
+    const { node, hostId, definition } = onlyNode(drafted, input.nodeId, input.hostId);
+    const run = input.fromRunId === undefined ? null : await this.findRun(organizationId, input.fromRunId);
+    // ⚠ A RUN OF THIS WORKFLOW ONLY, as for a trace.
+    if (run && run.workflowId !== workflow.id) throw new AppException("RUN_NOT_FOUND", "Run not found", 404);
+    const read = run ? readFor(reader, await this.readRun(run)) : null;
+    // What is given is checked as a start checks it; what is left out is the run's or the default, and refused only if the node reads it.
+    const given = resolveInputs(definition.inputs.filter((declared) => Object.hasOwn(input.inputs ?? {}, declared.key)), input.inputs ?? {});
+    if (!given.ok) throw invalid(given.issues);
+    const resolved = tracedInputs(definition, undefined, { ...read?.inputs, ...given.values }, true);
+    if (!resolved.ok) throw invalid(resolved.issues);
+    const values = {
+      inputs: resolved.traced.inputs as WorkflowRun["inputs"],
+      // The run's own payload, which its page does not show: it is filled in on the server and shown nowhere, as when a run is continued.
+      trigger: input.trigger ?? run?.triggerData ?? null,
+      subject: input.subject ?? read?.subject ?? null,
+      steps: putIn(definition, node, run && read ? { runId: run.id, steps: read.steps } : null, input.given ?? []),
+    };
+    assertFilled(workflow, node, values);
+    const made = await this.engine.createNodeRun({
+      workflow, definition, nodeId: node.id, hostId, inputs: values.inputs, triggerData: values.trigger, subject: values.subject, steps: values.steps,
+      startedBy: { id: actor.id, name: actor.name },
+    });
+    return runView(made, new Map([[workflow.id, workflow.name]]));
   }
 
   /**
@@ -899,6 +953,8 @@ export class WorkflowsService {
   async retryStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number, typed: readonly SeenTyping[] = []): Promise<{ run: RunDetail; outcome: "retried" | "continued"; nodeId: string }> {
     const run = await this.mayChange(organizationId, runId, actor);
     const step = await this.findStep(run, stepId);
+    // It asks the AI again with what may be a draft nobody saved, so it is held to what started it.
+    if (run.onlyNodeId) assertNodeRunPerson(actor);
     const { outcome } = await this.engine.retryStep(run, step, revision, actor, readBy(actor, typed));
     return { run: await this.getRun(organizationId, runId), outcome, nodeId: step.nodeId };
   }

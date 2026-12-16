@@ -160,6 +160,7 @@ import { removedWithRun, removeSavedOf, removesSaved, SavedFilesLook } from "./s
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
+import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
@@ -840,6 +841,11 @@ function startApproval(definition: Pick<WorkflowDefinition, "requireStartApprova
   return definition.requireStartApproval ?? trigger === "webhook";
 }
 
+/** How many of the workflow's runs may be open for this one to start; null is no limit, as for a run of one node, which takes no place. */
+function maxRunsFor(run: Pick<WorkflowRun, "onlyNodeId">, definition: Pick<WorkflowDefinition, "concurrency">): number | null {
+  return run.onlyNodeId ? null : (definition.concurrency?.maxRuns ?? null);
+}
+
 /** How a continue the plan refuses is answered: the same codes on every path, with what to fix. */
 const CONTINUE_REFUSALS: Record<Extract<ContinuePlan, { ok: false }>["code"], { code: string; status: number }> = {
   NODE_NOT_FOUND: { code: "NODE_NOT_FOUND", status: 404 },
@@ -1249,6 +1255,37 @@ export class WorkflowEngine {
     return { run: await this.repos.runs.findOneOrFail({ where: { id } }), duplicate: false };
   }
 
+  /**
+   * Records a run of one node (`node-run.ts`) and puts it in line to start. It waits for no start approval: the person who
+   * asks for it is the one an approval would ask, or an administrator.
+   */
+  async createNodeRun(input: {
+    workflow: Workflow;
+    /** The run's own definition, with the node on `hostId`. */
+    definition: WorkflowDefinition;
+    nodeId: string;
+    hostId: string;
+    inputs: WorkflowRun["inputs"];
+    triggerData: Record<string, unknown> | null;
+    subject: RunSubject | null;
+    steps: readonly PutIn[];
+    startedBy: { id: string; name: string };
+  }): Promise<WorkflowRun> {
+    const { workflow } = input;
+    await assertNodeRunHost(this.deps.hosts, workflow.organizationId, input.hostId, input.definition);
+    const version = await this.repos.versions.findOneOrFail({ where: { workflowId: workflow.id, version: workflow.currentVersion } });
+    const run = await recordNodeRun(this.repos, {
+      id: randomUUID(), organizationId: workflow.organizationId, workflowId: workflow.id, versionId: version.id, version: version.version,
+      ownerId: workflow.ownerId, ownerName: workflow.ownerName, ownerTier: null, trigger: "manual", deliveryId: null, status: "queued", revision: 0,
+      inputs: input.inputs, triggerData: input.triggerData, definition: JSON.stringify(input.definition), onlyNodeId: input.nodeId, dryRun: true,
+      startedById: input.startedBy.id, startedByName: cutText(input.startedBy.name, 255), startedViaKeyId: null,
+      subjectKey: input.subject?.key ?? null, subjectUrl: input.subject?.url ?? null, createdAt: this.date(), updatedAt: this.date(),
+    }, input.steps, this.date());
+    await this.enqueue(FLOW_START_JOB, { runId: run.id }, { deduplicationKey: `start:${run.workflowId}:${run.id}` });
+    this.changed(run.organizationId);
+    return run;
+  }
+
   /** A run just recorded waits for its start approval, or goes in line to start. */
   private async queueStart(row: WorkflowRun, definition: WorkflowDefinition, approval: boolean): Promise<void> {
     const trigger = triggerOf(definition);
@@ -1426,6 +1463,8 @@ export class WorkflowEngine {
   }
 
   private async continuePlan(from: WorkflowRun, nodeId: string): Promise<{ definition: WorkflowDefinition; steps: WorkflowStep[]; preview: ContinuePreview; kept: WorkflowStep[] }> {
+    // Its steps hold values a person put in, which no run of the workflow may go on from as if they had happened.
+    if (from.onlyNodeId) throw new AppException("CONTINUE_NOT_ALLOWED", "This run ran one node by itself, with values put in for the steps before it; it cannot be continued", 409);
     if (!FINAL_RUN.includes(from.status)) throw new AppException("RUN_NOT_FINISHED", "Only a run that has ended can be continued", 409, { status: from.status });
     // Its clean-up may be resetting what the continued run would build on.
     if (from.cleanupStatus === "running") throw new AppException("CLEANUP_RUNNING", "This run's clean-up is still running; continue it once the clean-up has ended", 409);
@@ -1520,7 +1559,7 @@ export class WorkflowEngine {
     const { definition } = await this.runDefinition(run);
     // ⚠ A RUN IN CLEAN-UP STILL COUNTS. Its clean-up resets what the run touched; a run that
     // started beside it (with `maxRuns: 1`, the one run allowed) would work on a half-reset host.
-    const limits = { maxRuns: definition.concurrency?.maxRuns ?? null };
+    const limits = { maxRuns: maxRunsFor(run, definition) };
     if ((await this.ownerFull(run)) || (await noPlace(this.repos.runs, run, limits))) {
       // Held back by something other than its lock group: it does not stand in the group's line meanwhile.
       await this.leaveLine(run);
@@ -1552,7 +1591,7 @@ export class WorkflowEngine {
     // A start a person approved has already asked somebody, so it is announced now. Any
     // other run is announced by `advance` when it first acts (run-acts.ts).
     if (opened?.decision) this.event((events) => events.run(run, "running", null));
-    if (trigger && !opened) {
+    if (trigger && !opened && !run.onlyNodeId) {
       // The body stays on the run, where templates read it; a step's output is shown on screens.
       await this.insertStep(run, trigger, { status: "succeeded", startedAt: this.date(), finishedAt: this.date(), output: triggerOutput(run.trigger) });
     }
@@ -1569,6 +1608,7 @@ export class WorkflowEngine {
         startedById: run.startedById,
         ...(run.continuedFromRunId ? { continuedFromRunId: run.continuedFromRunId, continuedFromNodeId: run.continuedFromNodeId } : {}),
         ...(run.dryRun ? { dryRun: true } : {}),
+        ...(run.onlyNodeId ? { onlyNodeId: run.onlyNodeId } : {}),
         ...(run.lockGroup ? { lockGroup: run.lockGroup, lockMode: run.lockMode, lockWaitedSeconds: run.lockWaitSince ? Math.max(0, Math.round((this.now() - run.lockWaitSince.getTime()) / 1000)) : 0 } : {}),
       },
     });
@@ -1576,9 +1616,11 @@ export class WorkflowEngine {
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
   }
 
-  /** Whether the run's owner has as many runs going as a person may have. */
-  private async ownerFull(run: Pick<WorkflowRun, "ownerId">): Promise<boolean> {
-    return (await this.repos.runs.count({ where: [{ ownerId: run.ownerId, status: In(["running", "needs-attention"]) }, { ownerId: run.ownerId, cleanupStatus: "running" }] })) >= OWNER_RUN_CAP;
+  /** Whether the run's owner has as many runs going as a person may have. A run of one node is not one of them, and is held back by none. */
+  private async ownerFull(run: Pick<WorkflowRun, "ownerId" | "onlyNodeId">): Promise<boolean> {
+    if (run.onlyNodeId) return false;
+    const own = { ownerId: run.ownerId, onlyNodeId: IsNull() };
+    return (await this.repos.runs.count({ where: [{ ...own, status: In(["running", "needs-attention"]) }, { ...own, cleanupStatus: "running" }] })) >= OWNER_RUN_CAP;
   }
 
   /** Takes a queued run out of its lock group's line; whoever stood behind it looks again. */
@@ -1659,7 +1701,7 @@ export class WorkflowEngine {
     // ⚠ A tick that finds the workflow at its limit is skipped, not queued: a queued run per
     // tick would pile up behind a run that is stuck, and all of them would start at once later.
     if (definition.concurrency?.maxRuns !== undefined) {
-      const busy = (await placeHolders(this.repos.runs, workflowId, null)).length + (await this.repos.runs.count({ where: { workflowId, status: "queued" } }));
+      const busy = (await placeHolders(this.repos.runs, workflowId, null)).length + (await this.repos.runs.count({ where: { workflowId, status: "queued", onlyNodeId: IsNull() } }));
       if (busy >= definition.concurrency.maxRuns) {
         this.logger.log(`Schedule tick skipped at the run limit workflow=${workflowId} minute=${minute}`);
         return;
@@ -1684,7 +1726,7 @@ export class WorkflowEngine {
   private async tickHasNoUse(workflow: Workflow, definition: WorkflowDefinition): Promise<boolean> {
     const group = workflowGroup(definition);
     if (!group) return false;
-    if ((await this.repos.runs.count({ where: { workflowId: workflow.id, status: "queued" } })) > 0) return true;
+    if ((await this.repos.runs.count({ where: { workflowId: workflow.id, status: "queued", onlyNodeId: IsNull() } })) > 0) return true;
     return group.waitMinutes === 0 && (await blockersOf(this.repos.runs, { id: NO_RUN, organizationId: workflow.organizationId }, group, "last", 1)).length > 0;
   }
 
@@ -1763,6 +1805,10 @@ export class WorkflowEngine {
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.status !== "running") return;
     const { definition } = await this.runDefinition(run);
+    if (run.onlyNodeId) {
+      await this.advanceOnly(run, definition, run.onlyNodeId);
+      return;
+    }
     let steps = await this.repos.steps.find({ where: { runId } });
     // ⚠ A HAND-OVER ENDS THE RUN WHERE IT STANDS. Branches still under way stop as on a cancel,
     // but the sessions go back untouched: no interrupt, whatever the workflow's onCancel says.
@@ -1797,6 +1843,23 @@ export class WorkflowEngine {
       if (created) await this.wake(created);
     }
     if (frontier.complete) await this.finishRun(run, "succeeded", null, null);
+  }
+
+  /**
+   * A run of one node: that node's step is made, and how it ends is how the run ends. ⚠ THE GRAPH IS NOT ASKED: no edge is
+   * followed from it, also not the one its answer names, and no step before it is run.
+   */
+  private async advanceOnly(run: WorkflowRun, definition: WorkflowDefinition, nodeId: string): Promise<void> {
+    const step = await this.repos.steps.findOne({ where: { runId: run.id, nodeId } });
+    if (step) {
+      if (ACTIVE_STEP.includes(step.status)) return;
+      if (step.status === "succeeded") await this.finishRun(run, "succeeded", null, null);
+      else await this.finishRun(run, "failed", step.code ?? "STEP_FAILED", `${nodeId}: ${step.message ?? "failed"}`, undefined, nodeId);
+      return;
+    }
+    const node = definition.nodes.find((candidate) => candidate.id === nodeId);
+    const created = node ? await this.insertStep(run, node, { status: "queued" }) : null;
+    if (created) await this.wake(created);
   }
 
   /**
@@ -2108,6 +2171,8 @@ export class WorkflowEngine {
    */
   async editRun(run: WorkflowRun, expected: number, edit: RunEdit, by: RunActor): Promise<{ run: WorkflowRun; nodeId: string; fields: string[] }> {
     this.expectOpen(run);
+    // ⚠ What its node may be was checked when it was recorded (`nodeRunProblem`), and it has no step ahead to change.
+    if (run.onlyNodeId) throw new AppException("STEP_STARTED", "This run runs one node by itself, so there is no step ahead to change", 409, { revision: run.revision });
     this.expectRevision(run, expected);
     const { definition } = await this.runDefinition(run);
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
@@ -2240,6 +2305,7 @@ export class WorkflowEngine {
 
   /** A person passes over a step that stopped the run: it counts as skipped and the run goes on past it. */
   async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor, seen: readonly SeenTyping[] = []): Promise<WorkflowRun> {
+    if (run.onlyNodeId) throw new AppException("STEP_NOT_RETRYABLE", "This run runs one node by itself, so there is nothing to go on to past it", 409, { revision: run.revision });
     const steps = await this.expectRecoverable(run, step, expected);
     await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId }, seen);
     await this.reopenGroup(steps, step);
@@ -2312,6 +2378,8 @@ export class WorkflowEngine {
     }
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
+    // Whatever its graph would do with the failure: in a run of one node nothing else could have handled it.
+    if (run.onlyNodeId && step.nodeId === run.onlyNodeId && run.status === "failed" && step.status === "failed") return steps;
     const temporary = run.status === "failed" ? temporaryStep(steps) : null;
     if (temporary) throw this.filesGone(temporary);
     if (run.status === "failed" && step.status === "failed") {
@@ -2353,7 +2421,7 @@ export class WorkflowEngine {
    */
   private async reopen(run: WorkflowRun, steps: WorkflowStep[], expected: number, by: RunActor, change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision">, seen: readonly SeenTyping[]): Promise<void> {
     const limits = run.status === "failed"
-      ? { maxRuns: (await this.runDefinition(run)).definition.concurrency?.maxRuns ?? null, group: groupFree(run.organizationId, groupUseOf(run), "last") }
+      ? { maxRuns: maxRunsFor(run, (await this.runDefinition(run)).definition), group: groupFree(run.organizationId, groupUseOf(run), "last") }
       : undefined;
     const refused = limits ? await noRoomRefusal(this.repos.runs, run, limits) : null;
     if (refused) throw refused;
@@ -2363,7 +2431,7 @@ export class WorkflowEngine {
       await this.moveRun(run, expected, by, typed.length > 0 ? { ...change, typed } : change, { status: "running", code: null, message: null, finishedAt: null, ...(run.dryRunFiles ? { dryRunFiles: "kept" as const } : {}), ...(limits && run.lockGroup ? { lockTakenAt: this.date() } : {}) }, run.status, limits);
     } catch (error: unknown) {
       for (const lease of leases) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
-      throw error;
+      throw await busyOr(this.repos.runs, run, error);
     }
     for (const lease of leases) {
       await this.repos.steps.update({ id: lease.stepId }, stepPatch({ output: lease.output, updatedAt: this.date() }));
@@ -2461,7 +2529,7 @@ export class WorkflowEngine {
     // since the advance that made it. One that is no longer next goes away. Nobody changes an
     // ended run, so a clean-up step is always still next.
     const first = !stepHasStarted(step);
-    if (!cleanup && first && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step))) {
+    if (!cleanup && first && run.onlyNodeId !== step.nodeId && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step))) {
       await this.retire(run, step);
       return;
     }
@@ -4975,7 +5043,8 @@ export class WorkflowEngine {
         );
         if (!moved.affected) return;
         for (const entry of result.audits ?? []) this.deps.audit(entry);
-        if (result.status === "failed") this.event((events) => events.stepFailed(run, step, result.code ?? null));
+        // Nobody is told of a run of one node, here or at its end: the person who pressed the button is looking at it.
+        if (result.status === "failed" && !run.onlyNodeId) this.event((events) => events.stepFailed(run, step, result.code ?? null));
         await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
         break;
@@ -5188,7 +5257,7 @@ export class WorkflowEngine {
     // A run that only looked was never announced, so its success is not news either.
     const acted = status !== "succeeded" || (await this.acted(run, steps));
     // One that switched the workflow off is, whatever it did.
-    if (acted || off) this.event((events) => events.run(run, status, code, off !== null));
+    if ((acted || off) && !run.onlyNodeId) this.event((events) => events.run(run, status, code, off !== null));
     if (!acted) await this.classQuiet(run, steps);
     this.changed(run.organizationId);
     await this.refreshWatch();
@@ -5319,6 +5388,8 @@ export class WorkflowEngine {
    */
   private async cleanupAfter(run: WorkflowRun, status: WorkflowRunStatus): Promise<WorkflowNode | null> {
     if (status !== "failed" && status !== "cancelled") return null;
+    // A run of one node did nothing a clean-up is there to undo, and the clean-up is other nodes.
+    if (run.onlyNodeId) return null;
     // Read again: the caller's row may be from before the run started.
     const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { id: true, startedAt: true } });
     if (!current?.startedAt) return null;

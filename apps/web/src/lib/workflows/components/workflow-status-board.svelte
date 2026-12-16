@@ -20,6 +20,7 @@
   import type { WorkflowRunDetail } from "../types";
   import ApprovalCard from "./approval-card.svelte";
   import RunGroupWait from "./run-group-wait.svelte";
+  import RunKindWord from "./run-kind-word.svelte";
   import RunStatus from "./run-status.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -99,7 +100,7 @@
       <li class="bg-card grid min-w-0 content-start gap-2 rounded-md border p-3" data-testid="workflow-board-card" data-run-id={run.id} data-status={run.status}>
         <div class="flex min-w-0 items-center gap-2">
           <a class="min-w-0 flex-1 truncate text-sm font-medium hover:underline" href={`/workflows/runs/${run.id}`} data-testid="workflow-board-name">{run.workflowName ?? copy.runView.title}</a>
-          {#if run.dryRun}<span class="text-muted-foreground shrink-0 text-xs" title={copy.dryRun.wordHint} data-testid="workflow-board-dry-word">{copy.dryRun.word}</span>{/if}
+          <RunKindWord {run} at="workflow-board" class="text-xs" />
           <RunStatus status={run.status} />
         </div>
         <dl class="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs">

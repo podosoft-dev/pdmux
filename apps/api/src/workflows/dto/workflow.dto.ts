@@ -46,6 +46,58 @@ export class WorkflowRunDto {
   subjectUrl?: string;
 }
 
+/**
+ * One node run by itself (`docs/WORKFLOWS.md` §5.10): a saved version's or a draft's (`definition`), with outputs from a past run
+ * (`fromRunId`) and given by hand (`outputs`, which win). Each item of `outputs` is checked by `traceGivenOf`.
+ */
+export class WorkflowNodeRunDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  nodeId!: string;
+
+  @IsOptional()
+  @IsObject()
+  definition?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9a-fA-F-]{36}$/)
+  fromRunId?: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  outputs?: unknown[];
+
+  /** The workflow's inputs the node reads; with a past run, the run's are the base. */
+  @IsOptional()
+  @IsObject()
+  inputs?: Record<string, unknown>;
+
+  /** The trigger's payload; with a past run, the run's when this is left out. */
+  @IsOptional()
+  @IsObject()
+  trigger?: Record<string, unknown>;
+
+  /** The issue the run is about, as when a run is started; with a past run, the run's when this is left out. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  subject?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  @Matches(/^https?:\/\/\S+$/)
+  subjectUrl?: string;
+
+  /** The host to ask on, for a node that works on a session's host. */
+  @IsOptional()
+  @IsString()
+  @Matches(/^[0-9a-fA-F-]{36}$/)
+  hostId?: string;
+}
+
 export class WorkflowDecisionDto {
   @IsString()
   @MaxLength(32)

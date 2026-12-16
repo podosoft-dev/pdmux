@@ -18,9 +18,12 @@ const PLACED_RUN: readonly WorkflowRunStatus[] = ["running", "paused", "needs-at
 /** How many of the runs in the way a refusal names. */
 const HOLDERS_NAMED = 10;
 
-/** True of a row that has a place. A run in clean-up has one too: it is undoing what it did on the same host. */
+/**
+ * True of a row that has a place. A run in clean-up has one too: it is undoing what it did on the same host. A run of one node
+ * (`onlyNodeId`) has none: a person trying a prompt must not make a schedule's run wait, or be skipped.
+ */
 export function hasPlace(alias: string): string {
-  return `("${alias}"."status" IN (${PLACED_RUN.map((status) => `'${status}'`).join(", ")}) OR "${alias}"."cleanupStatus" = 'running')`;
+  return `("${alias}"."onlyNodeId" IS NULL AND ("${alias}"."status" IN (${PLACED_RUN.map((status) => `'${status}'`).join(", ")}) OR "${alias}"."cleanupStatus" = 'running'))`;
 }
 
 /** The same of a row in hand. */

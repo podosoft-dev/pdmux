@@ -450,6 +450,7 @@ it, and `POST /workflows/runs/:runId/start-now` answers a key with the same `APP
 So is letting a run type again into a session a person typed into ([WORKFLOWS.md](WORKFLOWS.md) §4):
 `workflow_run_get` lists those sessions in `stopped`, no tool lets the run go on, and
 `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` refuses a key of any tier.
+Running one judge by itself ([WORKFLOWS.md](WORKFLOWS.md) §5.10) is too: no tool, and `NODE_RUN_NEEDS_PERSON` (403) for a key.
 
 ⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
 They still decide on the run's page, as before. This is the narrow start on purpose: a

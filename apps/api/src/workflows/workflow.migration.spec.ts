@@ -11,6 +11,7 @@ import { AddWorkflowStepPass1792740000000 } from "../migrations/1792740000000-Ad
 import { AddWorkflowRunGroup1793010000000 } from "../migrations/1793010000000-AddWorkflowRunGroup";
 import { AddWorkflowPause1793010100000 } from "../migrations/1793010100000-AddWorkflowPause";
 import { AddWorkflowRunDryRunFiles1793020000000 } from "../migrations/1793020000000-AddWorkflowRunDryRunFiles";
+import { AddWorkflowRunOnlyNode1793020100000 } from "../migrations/1793020100000-AddWorkflowRunOnlyNode";
 import { AddWorkflowRunSubject1792800000000 } from "../migrations/1792800000000-AddWorkflowRunSubject";
 import { AddWorkflowRunDryRun1792840000000 } from "../migrations/1792840000000-AddWorkflowRunDryRun";
 import { AddWorkflowRunCheckOnly1792900000000 } from "../migrations/1792900000000-AddWorkflowRunCheckOnly";
@@ -53,6 +54,7 @@ describe("workflow migration", () => {
     await new AddWorkflowRunSubject1792800000000().up(recordingRunner(later));
     await new AddWorkflowRunCheckOnly1792900000000().up(recordingRunner(later));
     await new AddWorkflowRunGroup1793010000000().up(recordingRunner(later));
+    await new AddWorkflowRunOnlyNode1793020100000().up(recordingRunner(later));
     const all = [...queries, ...later].join("\n");
     const created = new Set([...all.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]));
     for (const match of all.matchAll(/DROP INDEX "([^"]+)"/g)) created.delete(match[1]);
@@ -325,5 +327,23 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunDryRunFiles1793020000000().down(recordingRunner(down));
     expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "dryRunFiles"']);
+  });
+
+  it("[TC-PDFLOW-867] gives a run the one node it runs, null for every run there is, with one open per workflow held by the index, and takes both away again", async () => {
+    const up: string[] = [];
+    await new AddWorkflowRunOnlyNode1793020100000().up(recordingRunner(up));
+    const open = `"onlyNodeId" IS NOT NULL AND "status" IN ('pending', 'queued', 'running', 'paused', 'needs-attention')`;
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" ADD COLUMN "onlyNodeId" varchar(64)',
+      `CREATE UNIQUE INDEX "IDX_workflow_runs_only_node" ON "workflow_runs" ("workflowId") WHERE ${open}`,
+    ]);
+    const { columns, indices } = getMetadataArgsStorage();
+    expect(columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === "onlyNodeId")?.options).toMatchObject({ nullable: true, update: false });
+    // The tests' databases are made from the entity, so the two must say the same.
+    expect(indices.find((entry) => entry.name === "IDX_workflow_runs_only_node")).toMatchObject({ columns: ["workflowId"], unique: true, where: open });
+
+    const down: string[] = [];
+    await new AddWorkflowRunOnlyNode1793020100000().down(recordingRunner(down));
+    expect(down).toEqual(['DROP INDEX "IDX_workflow_runs_only_node"', 'ALTER TABLE "workflow_runs" DROP COLUMN "onlyNodeId"']);
   });
 });

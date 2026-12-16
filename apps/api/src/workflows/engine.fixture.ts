@@ -37,6 +37,10 @@ type ExecInput = Parameters<EngineDependencies["exec"]["run"]>[2];
 
 export interface EngineHarness {
   service: WorkflowsService;
+  engine: WorkflowEngine;
+  clock: { now: number };
+  /** The queue as a server that stopped leaves it: whatever was to run next is gone, and the sweep has to find it. */
+  loseQueue(): void;
   /** Every dispatch asked for, in order. */
   submits: Array<{ id: string; action: string; request: Json }>;
   /** Every command sent to the host, as the engine handed it over. */
@@ -68,7 +72,7 @@ export function engineFlow(nodes: Json[], edges: Array<[string, string, string?]
   };
 }
 
-export async function engineHarness(options: { agentVersion?: string } = {}): Promise<EngineHarness> {
+export async function engineHarness(options: { agentVersion?: string; tags?: string[] } = {}): Promise<EngineHarness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-"));
   const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
   await db.initialize();
@@ -116,7 +120,7 @@ export async function engineHarness(options: { agentVersion?: string } = {}): Pr
     },
   };
   const view = (): HostView => ({
-    id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: options.agentVersion ?? "0.1.50", capabilities: ["files", "files-transfer-v1", "exec"],
+    id: HOST, label: "build-1", online: true, enabled: true, tags: options.tags ?? [], agentVersion: options.agentVersion ?? "0.1.50", capabilities: ["files", "files-transfer-v1", "exec"],
     resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1,
@@ -188,7 +192,8 @@ export async function engineHarness(options: { agentVersion?: string } = {}): Pr
   };
 
   return {
-    service, submits, execs, checks, audits, drain,
+    service, engine, clock, submits, execs, checks, audits, drain,
+    loseQueue: () => { jobs.length = 0; },
     async finish(index, status) {
       const row = rows.get(submits[index]?.id ?? "");
       if (!row) throw new Error(`No dispatch ${index}`);
