@@ -1,3 +1,5 @@
+import { readNotYet } from "@pdmux/core";
+
 /** Codes that say how a run was ended by a person or by time: the state chip already says it, so no code word follows the sentence. */
 const ENDING_CODES: ReadonlySet<string> = new Set(["CANCELLED", "RUN_ENDED", "START_REJECTED", "START_APPROVAL_EXPIRED", "OWNER_UNAUTHORIZED", "OWNER_AUTHORITY_REDUCED"]);
 
@@ -59,10 +61,22 @@ export function failureWords(
   const code = failure.code;
   if (code && Object.hasOwn(sentences, code)) return { text: sentences[code] ?? "", detail: null };
   const kindKey = code === null ? null : unansweredKindKey(code, failure.message);
+  const notYet = code === "TEMPLATE_MISSING" ? notYetWords(failure.message, known.TEMPLATE_MISSING_NOT_YET) : null;
+  if (notYet !== null) return { text: notYet, detail: code };
   const sentence = kindKey !== null && Object.hasOwn(known, kindKey) ? known[kindKey] : code !== null && Object.hasOwn(known, code) ? known[code] : undefined;
   const text = code !== null && Object.hasOwn(NAMED_IN_MESSAGE, code) ? namedWords(code, failure.message, known) ?? failure.message ?? noReason : (sentence ?? (failure.message || noReason));
   const quiet = sentence !== undefined && code !== null && ENDING_CODES.has(code);
   return { text, detail: quiet ? null : code || null };
+}
+
+/**
+ * A command in a repeat group that reads a step which has not run yet: `sentence` with the setting, the value and the group the
+ * message names (`readNotYet` reads what the engine's own builder wrote). Null for any other message.
+ */
+export function notYetWords(message: string | null, sentence: string | undefined): string | null {
+  const found = readNotYet(message);
+  if (!found || sentence === undefined) return null;
+  return sentence.replace("{setting}", () => found.setting).replace("{value}", () => found.path).replace("{group}", () => found.group);
 }
 
 /**

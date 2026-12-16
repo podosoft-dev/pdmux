@@ -11,7 +11,8 @@
 import { compareCondition } from './workflow-runtime.js';
 import type { PatternAsk } from './workflow-match.js';
 import { execOutcomeBranches } from './workflow-exec.js';
-import { emptyInputMessage, emptyInputRule } from './workflow-empty-inputs.js';
+import { emptyInputMessage, emptySetting } from './workflow-empty-inputs.js';
+import { missingRule } from './workflow-person-text.js';
 import { PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 import { edgeConditions, HANDOFF_TYPE, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
@@ -28,6 +29,8 @@ export interface FieldProblem {
 	expression: string;
 	code: FieldProblemCode;
 	message: string;
+	/** The text goes out with a mark there (`missingRule`): said, and not a failure. */
+	marked?: true;
 }
 
 export interface RenderedField {
@@ -56,12 +59,6 @@ export interface RenderOptions {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/** Whether a missing path in this setting reads as empty. Everything else refuses. */
-function missingIsEmpty(node: Pick<WorkflowNode, 'type' | 'config'>, name: string): boolean {
-	if (node.type.startsWith('claim.')) return name !== 'repo';
-	return node.type === 'condition' && name === 'left' && node.config.op === 'exists';
 }
 
 /** The message a prompt, an answer or a reminder gets when its filled-in text is more than a dispatch carries. */
@@ -135,25 +132,25 @@ function partialJson(value: unknown, context: TemplateContext, missing: string[]
  * trace does: every setting is rendered as far as it can be and every expression that names nothing
  * is listed, so the person fixes them all at once.
  */
-export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'>, context: TemplateContext, options: RenderOptions = {}): RenderedNode {
+export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'> & { group?: string }, context: TemplateContext, options: RenderOptions = {}): RenderedNode {
 	const fields: RenderedField[] = [];
 	const problems: FieldProblem[] = [];
 	const ctx: TemplateContext = options.extra ? { ...context, ...options.extra } : context;
 	const done = (): boolean => (options.first === true && problems.length > 0) || options.budget?.spent != null;
 	const text = (field: string, name: string, template: string, encode?: (value: string) => string): void => {
-		const missing = missingIsEmpty(node, name) ? 'empty' : 'error';
-		const empty = emptyInputRule(node.type, name, template);
+		const missing = missingRule(node, name);
+		const empty = emptySetting(node, name, template, field);
 		if (options.first) {
 			const rendered = renderTemplate(template, ctx, { missing, empty, ...(encode ? { encode } : {}) });
 			if (rendered.ok) fields.push({ field, value: rendered.value, emptyParts: rendered.emptyParts });
 			else problems.push({ field, expression: `{{ ${rendered.path} }}`, code: rendered.code, message: rendered.message });
 			return;
 		}
-		const rendered = renderTemplatePartial(template, ctx, { ...(encode ? { encode } : {}), ...(options.budget ? { budget: options.budget } : {}), ...(missing === 'empty' ? { missing } : {}), empty });
+		const rendered = renderTemplatePartial(template, ctx, { ...(encode ? { encode } : {}), ...(options.budget ? { budget: options.budget } : {}), missing, empty });
 		fields.push({ field, value: rendered.value });
 		if (rendered.syntax) problems.push({ field, expression: rendered.syntax.path === '' ? template.slice(0, 80) : `{{ ${rendered.syntax.path} }}`, code: 'TEMPLATE_SYNTAX', message: rendered.syntax.message });
-		for (const path of rendered.missing) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: `Nothing at ${path}` });
-		for (const path of rendered.empty) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: emptyInputMessage(path, empty) });
+		for (const [index, path] of rendered.missing.entries()) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: rendered.why[index] ?? '', ...(rendered.marked.includes(path) ? { marked: true as const } : {}) });
+		for (const path of rendered.empty) problems.push({ field, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: emptyInputMessage(path, empty.rule) });
 	};
 	for (const [name, kind] of templateSettings(node)) {
 		if (done()) break;

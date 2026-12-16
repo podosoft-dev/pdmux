@@ -158,6 +158,19 @@
   is the CLI's list of errors or its standard error when it gave no text. **What changes**: a run's AI decision cost now
   counts every attempt, so it can be higher than before; a judge's `reason` is kept to 600 characters; a read-tier key no
   longer gets the sentence of a failed judge, on the step or the run, only its code.
+- A notification, a hand-over, an approval or an issue comment that reads a step which did not run goes out with `—` in
+  that place, instead of failing: the notification that tells you about a failure used to fail because of it, and the run
+  ended with nobody told. Only the output of a step is written so; a missing input, and any missing value in a command, a
+  folder, a prompt, a condition or a request, fails the step as before with nothing sent. A trace now says the run fails
+  when such a step reads one the path went past, and such a run can be continued from that notification.
+- **A saved workflow may now fail where it did not**: a command inside a repeat group that reads a step of the group which
+  has not run yet, as in the first pass, fails `TEMPLATE_MISSING` and nothing is sent to the host. The value used to be
+  filled in as nothing, so `work/{{ nodes.check.output.stdout }}` went out as `work/`. It holds for a command's
+  arguments and folder, the other paths and addresses a step fills in, a value an outcome sets, and a prompt line that
+  starts with `!`. The message says which setting and which value, and how to send the first pass another way: a condition
+  on `{{ repeat.<group>.pass }}` before the command. Other prompts, messages and conditions read such a value as empty, as
+  before, and from the second pass on the command gets what the step left. A trace says so beforehand
+  (docs/WORKFLOWS.md §5.5).
 
 ## 0.23.0
 

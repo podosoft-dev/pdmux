@@ -22,8 +22,8 @@ import {
   compareCondition,
   type ConditionOperator,
   dispatchTextProblem,
-  emptyInputRule,
-  type EmptyInputRule,
+  emptySetting,
+  type EmptySetting,
   fieldOf,
   findBranch,
   localizedOf,
@@ -2418,7 +2418,7 @@ export class WorkflowEngine {
     return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
-  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }, empty?: EmptyInputRule): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
+  private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }, empty?: EmptySetting): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
     const context = await this.context(run);
     // A step under way is not in the context; a command's outcome values read the result it just got.
     if (own) context.nodes[own.nodeId] = { output: own.output };
@@ -2547,7 +2547,7 @@ export class WorkflowEngine {
     // ⚠ A FOLDER WITH AN EMPTY PART NAMES ITS PARENT. `~/work/{{ nodes.name.output.stdout }}`
     // after a command that printed nothing is `~/work/`, and trusting that trusts every folder
     // below it, for good: the start still happens, and leaves the question to a person. A blank
-    // value counts as empty. (An empty input never gets here: `emptyInputRule` fails the step as
+    // value counts as empty. (An empty input never gets here: `emptySetting` fails the step as
     // TEMPLATE_MISSING and nothing starts.)
     const emptyPart = (folder?.emptyParts ?? 0) > 0;
     const request: DispatchRequest = {
@@ -2968,7 +2968,7 @@ export class WorkflowEngine {
           words = withAdded(fieldOf(filled.rendered, "text") ?? "", promptAdded(definition, node));
         } else {
           const nudge = typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
-          const rendered = await this.render(run, nudge, "error", extra, undefined, undefined, emptyInputRule(node.type, "nudge", nudge));
+          const rendered = await this.render(run, nudge, "error", extra, undefined, undefined, emptySetting(node, "nudge", nudge));
           if (!rendered.ok) return rendered.result;
           words = rendered.value;
         }
@@ -3034,7 +3034,7 @@ export class WorkflowEngine {
       );
       if (!moved.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
       const nudge = typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
-      const words = await this.render(run, nudge, "error", taskTemplateValues(path), undefined, undefined, emptyInputRule(node.type, "nudge", nudge));
+      const words = await this.render(run, nudge, "error", taskTemplateValues(path), undefined, undefined, emptySetting(node, "nudge", nudge));
       if (!words.ok) return words.result;
       return waiting(await this.send(run, { ...step, dispatchId: null }, session, "send", { text: words.value, submit: true }));
     }
@@ -3307,7 +3307,7 @@ export class WorkflowEngine {
     if (!matched) return asIs();
     const values: Record<string, string> = {};
     for (const [name, template] of Object.entries(matched.set ?? {})) {
-      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: base.output ?? {} }, emptyInputRule(node.type, "outcomes", template));
+      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: base.output ?? {} }, emptySetting(node, "outcomes", template));
       if (!rendered.ok) {
         // The command has run: asking again would run it again.
         const failed = rendered.result;
@@ -3852,7 +3852,7 @@ export class WorkflowEngine {
     if (typeof block.folder === "string") {
       // A filled-in value is ONE path part: a separator inside it (a title such as `Library/LaunchAgents`, or a backslash form)
       // becomes `_` before the folder is split, so depth and parent folders come from the template's own text only.
-      const rendered = await this.render(run, block.folder, "error", {}, (value) => value.replace(/[\\/]/g, "_"), undefined, emptyInputRule(node.type, "save", block.folder));
+      const rendered = await this.render(run, block.folder, "error", {}, (value) => value.replace(/[\\/]/g, "_"), undefined, emptySetting(node, "save", block.folder, "save.folder"));
       if (!rendered.ok) return { result: rendered.result };
       const clean = checkedFolder(rendered.value);
       if ("problem" in clean) return { result: fail("SAVE_FOLDER_INVALID", `The folder is not a path a host can take. ${clean.problem}`) };

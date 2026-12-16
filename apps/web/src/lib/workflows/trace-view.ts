@@ -11,6 +11,7 @@ import { cutText, DISPATCH_TEXT_MAX, inspectCaller, textLength, type TraceGiven,
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { NodeRunMark } from "./canvas-model";
+import { notYetWords } from "./error-words";
 import { edgeConditionLabel, nodeTitle, outcomeBranchLabel } from "./node-form";
 
 type Copy = Messages["workflows"];
@@ -212,10 +213,13 @@ export function hasPremise(result: Pick<TraceResult, "visits">): boolean {
 }
 
 /**
- * Why a template could not be filled, in the reader's language. ⚠ From the code, never from the server's `message`: that is
- * one English sentence for a tool with no catalogue, and it would show in a Korean screen.
+ * Why a template could not be filled, in the reader's language. ⚠ From the code, never the server's `message` itself: that is
+ * one English sentence for a tool with no catalogue, and it would show in a Korean screen. Only names are read out of it.
  */
-export function unfilledSentence(item: Pick<TraceUnfilled, "code"> & Partial<Pick<TraceUnfilled, "fails" | "expression">>, copy: Copy): string {
+export function unfilledSentence(item: Pick<TraceUnfilled, "code"> & Partial<Pick<TraceUnfilled, "fails" | "expression" | "marked" | "message">>, copy: Copy): string {
+  const notYet = notYetWords(item.message ?? null, copy.runView.codes.TEMPLATE_MISSING_NOT_YET);
+  if (notYet !== null) return notYet;
+  if (item.marked) return copy.trace.unfilledWhy.MARKED;
   const words = copy.trace.unfilledWhy as Record<string, string>;
   // Known to be missing or empty, which a person settles in the inputs and not in an earlier step.
   if (item.fails && item.code === "TEMPLATE_MISSING" && item.expression?.startsWith("{{ inputs.")) return copy.trace.unfilledWhy.INPUT_MISSING;

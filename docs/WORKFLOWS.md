@@ -106,6 +106,15 @@ whether a laptop should act on hosts unattended is a decision of its own.
   | the values an outcome sets (`outcomes[].set`) | in whole or in part, because a later step puts them in its own command |
 
   Text for a person or a model (a prompt, a message, a comment, a condition, a request's body) takes the empty text.
+  The same settings refuse a value that a step of the same repeat group has not made yet (§5.5), an argument that is
+  nothing but that value included.
+- **A text for a person goes out with `—` where a step's output is missing.** The step that tells somebody about a failure
+  often reads a step that the failure kept from running, so in these settings a `{{ nodes.… }}` path with nothing at it is
+  written as `—` and the step goes on: `title` and `message` of `notify`, `message` of `handoff`, `title` and `message` of
+  `approval`, the same words in other languages (`localized`), and `comment` of `issue.update`. Nothing else is: a missing
+  `inputs`, `trigger` or `subject` path still fails the step, and so does any missing path in a command's argument, a
+  folder, a prompt, a condition, a request's path or body, or a notification's `key`. An approval's `facts` say "not given".
+  Inside a repeat group that is still running, a step of that group which has not run yet reads empty instead (§5.5).
 - A schedule, a webhook or an event has nobody to fill in a form, so a workflow they start is not saved while a required
   input has no default or an empty one (`INPUT_DEFAULT_REQUIRED`). When the inputs refuse a tick or an event all the same,
   no run is made and the server log has one warning with the workflow's id and the inputs' names.
@@ -2367,8 +2376,28 @@ again, a few times at most. A **`repeat`** node holds them in a frame and runs t
   steps), and a step is unique per run, node and pass. Nothing is overwritten.
 - **Templates.** `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` read the group's pass inside it
   and after it (`TEMPLATE_UNKNOWN_REPEAT` anywhere else). `{{ nodes.<id>.output }}` is the latest row,
-  so inside a loop it is the previous pass's output until the step runs again; a step inside that
-  reads a step of its own group that has not run yet in any pass reads empty, not an error.
+  so inside a loop it is the previous pass's output until the step runs again; a prompt, a message, a
+  condition or a request's body inside that reads a step of its own group that has not run yet in any
+  pass reads empty, not an error.
+- **A command never goes out with a value that is not there yet.** In the settings of the table in §2 (a
+  command's argument, the whole argument too, a folder, a path, an address, a value an outcome sets, a
+  prompt line that starts with `!`), reading a step of the group that has not run yet fails the step
+  `TEMPLATE_MISSING`, and nothing is sent. The message names the setting and the value. From the second
+  pass on, the value is what the step left. To run something else in the first pass, put a condition on the pass
+  before the command and send the first pass a way that does not read the value:
+
+  ```jsonc
+  // in the group "loop": the first pass builds from scratch, every later one fixes what "check" said
+  { "id": "fresh", "type": "condition", "group": "loop", "config": { "left": "{{ repeat.loop.pass }}", "op": "eq", "right": "1" } },
+  { "id": "build", "type": "host.exec", "group": "loop", "config": { "hostId": "…", "command": "make", "args": ["all"] } },
+  { "id": "fix", "type": "host.exec", "group": "loop", "config": { "hostId": "…", "command": "make", "args": ["{{ nodes.check.output.stdout }}"] } }
+  // edges: fresh -true→ build, fresh -false→ fix, build → check, fix → check, check -failure→ loop
+  ```
+- **What a step after the group can read**, whichever branch the group ended with: for each step inside, the last time it
+  finished. When pass 2 fails at its first step, a notification after the group reads what the later steps said in pass 1,
+  and `{{ repeat.<id>.pass }}` is the pass it stopped in, so write that beside the value. A step that ran in no pass has no
+  output: `—` in a text for a person, `TEMPLATE_MISSING` anywhere else (§2). `{{ nodes.<id>.output.nodeId }}` of the group
+  names the step that failed.
 - **Changing a run.** Retry and skip act on the row they name: trying again or passing over a step
   inside reopens its group in the same pass, and a group is not tried again itself. Continuing an
   ended run from a step inside a group (§5.2) restarts that group's current pass at its entry and
@@ -2567,7 +2596,9 @@ same afterwards (`[TC-PDFLOW-402]`).
 - **Not given is not failed.** A template that names a value the trace was not given (an output it assumed, a trigger
   it was not handed) is listed in `unfilled` with `fails: false`, shown as written, and the walk goes on: a real run may
   have the value. A step fails in a trace only where that is certain: it reads a key that a worked-out step does not have,
-  or an input that is absent for certain (`fails: true`). Only a certain failure takes the failure edge and starts the clean-up (`[TC-PDFLOW-539]`,
+  an input that is absent for certain, or the output of a step that the path went past without running it (`fails: true`).
+  Where that text is for a person (§2) the step goes on: the text shows `—`, and the item in `unfilled` has `marked: true`.
+  A step that might have run beside a failure is not certain, and stays not given. Only a certain failure takes the failure edge and starts the clean-up (`[TC-PDFLOW-539]`,
   `[TC-PDFLOW-540]`). The end message is built by the function the engine uses (`stepFailureMessage`), so `{{ end.message }}`
   reads the same in both. A trace that ends `succeeded` after assuming a step is worded "if every step ends the ordinary
   way", never a bare success.

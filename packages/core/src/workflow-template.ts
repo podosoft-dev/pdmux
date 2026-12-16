@@ -10,13 +10,15 @@
  *
  * ⚠ A MISSING PATH IS AN ERROR, NOT AN EMPTY STRING. A prompt that silently loses the
  * issue title still gets sent, and the model works on half a sentence. The `exists`
- * condition is the one caller that asks for absence as a value (`missing: 'empty'`).
+ * condition asks for absence as a value (`missing: 'empty'`), and a text for a person goes
+ * out with a mark where an earlier step's output is missing (`missing: 'mark'`, `workflow-person-text.ts`).
  *
  * ⚠ ONLY OWN PROPERTIES ARE WALKED. `{{ trigger.body.constructor }}` must not reach
  * `Object.prototype`; a body is data from another machine.
  */
 
-import { emptyInputMessage, type EmptyInputRule } from './workflow-empty-inputs.js';
+import { emptyInputMessage, notYetMessage, refusesNotYet, type EmptyInputRule, type EmptySetting } from './workflow-empty-inputs.js';
+import { marksMissing, MISSING_MARK, type MissingRule } from './workflow-person-text.js';
 
 /** What a template can name. Node outputs are keyed by node id. */
 export interface TemplateContext {
@@ -50,6 +52,11 @@ export interface TemplateContext {
 /** Whether a missing `path` reads as empty in `context` (`TemplateContext.loose`). */
 function looseMiss(context: TemplateContext, path: readonly string[]): boolean {
 	return path[0] === 'nodes' && path[1] !== undefined && context.loose?.includes(path[1]) === true;
+}
+
+/** Why `path` fills in nothing: a step of this repeat group that has not finished yet says so, and how to go round it. */
+function missingMessage(context: TemplateContext, path: readonly string[], at: EmptySetting | null): string {
+	return at !== null && looseMiss(context, path) && !Object.hasOwn(context.nodes, path[1] ?? '') ? notYetMessage(path.join('.'), at) : `Nothing at ${path.join('.')}`;
 }
 
 export type TemplateErrorCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING';
@@ -154,27 +161,32 @@ function refusesEmpty(rule: EmptyInputRule | undefined, tokens: readonly Token[]
 	return rule === 'any' || tokens.some((other) => other !== token && (other.literal !== '' || other.path !== null));
 }
 
+function ruleOf(empty: EmptyInputRule | EmptySetting | undefined): { rule: EmptyInputRule | undefined; at: EmptySetting | null } {
+	return typeof empty === 'object' ? { rule: empty.rule, at: empty } : { rule: empty, at: null };
+}
+
 /**
  * Fills every `{{ path }}` in `text` from `context`.
- * `missing: 'empty'` turns an absent path into an empty string; the default refuses.
+ * `missing: 'empty'` turns an absent path into an empty string, `'mark'` puts the mark where a step's output is missing; the default refuses.
  */
 export function renderTemplate(
 	text: string,
 	context: TemplateContext,
 	options: {
-		missing?: 'error' | 'empty';
+		missing?: MissingRule;
 		/**
 		 * Applied to each filled-in value and never to the text around it: a request path
 		 * encodes what a template supplies, so a value cannot add a segment, a query or a host.
 		 */
 		encode?: (value: string) => string;
-		/** What the setting does with a run input that is "" (`emptyInputRule`); left out, it is filled in. */
-		empty?: EmptyInputRule;
+		/** What the setting does with a run input that is "", and with a step of its repeat group that has not run (`emptySetting`); left out, both are filled in. */
+		empty?: EmptyInputRule | EmptySetting;
 	} = {},
 ): TemplateResult {
 	const parsed = tokenize(text);
 	if (!parsed.ok) return { ok: false, code: 'TEMPLATE_SYNTAX', path: parsed.raw, message: parsed.message };
 	const encode = options.encode ?? ((value: string) => value);
+	const { rule, at } = ruleOf(options.empty);
 	let out = '';
 	let emptyParts = 0;
 	for (const token of parsed.tokens) {
@@ -182,15 +194,19 @@ export function renderTemplate(
 		if (!token.path) continue;
 		const found = lookup(context, token.path);
 		if (!found.found) {
-			if (options.missing === 'empty' || looseMiss(context, token.path)) {
+			if (options.missing === 'empty' || (looseMiss(context, token.path) && !refusesNotYet(rule))) {
 				emptyParts++;
 				continue;
 			}
-			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: `Nothing at ${token.raw}` };
+			if (marksMissing(options.missing, token.path)) {
+				out += MISSING_MARK;
+				continue;
+			}
+			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: missingMessage(context, token.path, at) };
 		}
 		const value = stringify(found.value);
-		if (options.empty && refusesEmpty(options.empty, parsed.tokens, token, value)) {
-			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: emptyInputMessage(token.raw, options.empty) };
+		if (rule && refusesEmpty(rule, parsed.tokens, token, value)) {
+			return { ok: false, code: 'TEMPLATE_MISSING', path: token.raw, message: emptyInputMessage(token.raw, rule) };
 		}
 		if (value.trim() === '') emptyParts++;
 		out += encode(value);
@@ -258,6 +274,10 @@ export interface PartialTemplate {
 	value: string;
 	/** Each path that named nothing, in the order the text names them (`TEMPLATE_MISSING`), once each. */
 	missing: string[];
+	/** Why each of `missing` fills in nothing, in the same order. */
+	why: string[];
+	/** Those of `missing` that went out as the mark (`missing: 'mark'`): the text is sent all the same. */
+	marked: string[];
 	/** Each run input that is "" where the setting refuses one (`emptyInputRule`): known, and a failure in a run too. */
 	empty: string[];
 	/** Set when the text is not a template at all; `value` is then the text as written. */
@@ -269,11 +289,14 @@ export interface PartialTemplate {
  * far as it can be filled, and every template that could not be, not only the first.
  * ⚠ A step does not send this. A path that names nothing fails the step (`renderTemplate`).
  */
-export function renderTemplatePartial(text: string, context: TemplateContext, options: { encode?: (value: string) => string; budget?: RenderBudget; missing?: 'empty'; empty?: EmptyInputRule } = {}): PartialTemplate {
+export function renderTemplatePartial(text: string, context: TemplateContext, options: { encode?: (value: string) => string; budget?: RenderBudget; missing?: MissingRule; empty?: EmptyInputRule | EmptySetting } = {}): PartialTemplate {
 	const parsed = tokenize(text);
-	if (!parsed.ok) return { value: text, missing: [], empty: [], syntax: { path: parsed.raw, message: parsed.message } };
+	if (!parsed.ok) return { value: text, missing: [], why: [], marked: [], empty: [], syntax: { path: parsed.raw, message: parsed.message } };
 	const encode = options.encode ?? ((value: string) => value);
+	const { rule, at } = ruleOf(options.empty);
 	const missing: string[] = [];
+	const why: string[] = [];
+	const marked: string[] = [];
 	const empty: string[] = [];
 	const budget = options.budget;
 	let out = '';
@@ -292,13 +315,19 @@ export function renderTemplatePartial(text: string, context: TemplateContext, op
 		const found = lookup(context, token.path);
 		let piece: string;
 		if (!found.found) {
-			if (looseMiss(context, token.path)) continue;
-			if (options.missing === 'empty' && !(context.notGiven?.(token.path) ?? false)) continue;
-			if (missing.length < PARTIAL_MISSING_MAX && !missing.includes(token.raw)) missing.push(token.raw);
-			piece = `{{ ${token.raw} }}`;
+			if (looseMiss(context, token.path) && !refusesNotYet(rule)) continue;
+			const notGiven = context.notGiven?.(token.path) ?? false;
+			if (options.missing === 'empty' && !notGiven) continue;
+			const mark = marksMissing(options.missing, token.path) && !notGiven;
+			if (missing.length < PARTIAL_MISSING_MAX && !missing.includes(token.raw)) {
+				missing.push(token.raw);
+				why.push(missingMessage(context, token.path, at));
+				if (mark) marked.push(token.raw);
+			}
+			piece = mark ? MISSING_MARK : `{{ ${token.raw} }}`;
 		} else {
 			const value = stringify(found.value);
-			const refused = refusesEmpty(options.empty, parsed.tokens, token, value);
+			const refused = refusesEmpty(rule, parsed.tokens, token, value);
 			if (refused && empty.length < PARTIAL_MISSING_MAX && !empty.includes(token.raw)) empty.push(token.raw);
 			piece = refused ? `{{ ${token.raw} }}` : encode(value);
 		}
@@ -311,7 +340,7 @@ export function renderTemplatePartial(text: string, context: TemplateContext, op
 		}
 		out += piece;
 	}
-	return { value: out, missing, empty, syntax: null };
+	return { value: out, missing, why, marked, empty, syntax: null };
 }
 
 export type JsonTemplateResult = { ok: true; value: unknown } | { ok: false; code: TemplateErrorCode; path: string; message: string };

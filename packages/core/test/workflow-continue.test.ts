@@ -108,8 +108,10 @@ describe('[TC-PDFLOW-074] continuing a closed run from a step', () => {
 		// … and refused when the run being continued has no such input.
 		expect(plan(steps, 'ask', {})).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'inputs.issue' });
 		// A carried output without the field the step reads is refused too.
-		const thin: ContinueSourceStep[] = [pick, { nodeId: 'launch', status: 'succeeded' }, { nodeId: 'ask', status: 'succeeded' }, { nodeId: 'tests', status: 'failed', output: {} }];
-		expect(plan(thin, 'report')).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'nodes.tests.output.exitCode' });
+		const thin = (status: string): ContinueSourceStep[] => [pick, { nodeId: 'launch', status: 'succeeded' }, { nodeId: 'ask', status: 'succeeded' }, { nodeId: 'tests', status, output: {} }];
+		expect(plan(thin('succeeded'), 'check')).toMatchObject({ ok: false, code: 'REFERENCE_UNRESOLVED', path: 'nodes.tests.output.stdout' });
+		// … except in a text a person reads, which says the value is missing instead (`workflow-person-text.ts`).
+		expect(plan(thin('failed'), 'report')).toMatchObject({ ok: true });
 	});
 
 	it('leaves the trigger data unchecked for a screen that is not given it, and nothing else', () => {

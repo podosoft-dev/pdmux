@@ -3056,6 +3056,7 @@
         "EXEC_OUTCOME_PATTERN": "A pattern of this command's outcomes cannot be used, so the step stopped before sending the command. Open the step and write a simpler pattern.",
         "TASK_PATTERN_INVALID": "A pattern of this task's outcomes cannot be used, so the step stopped. Open the step and write a simpler pattern.",
         "TEMPLATE_MISSING": "A value the step uses is missing or empty, so the step stopped. Check the names it uses and the run's inputs.",
+        "TEMPLATE_MISSING_NOT_YET": "The setting {setting} uses {value}, which has no value yet: that step has not finished in this repeat group. Put a condition on {{ repeat.{group}.pass }} before this step, and send the first pass a way that does not use it.",
         "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again."
       },
       "noReason": "No reason was given.",
@@ -3544,6 +3545,7 @@
       "unfilledWhy": {
         "INPUT_MISSING": "This input has no value, or is empty, when the run starts. Give it a value or a default.",
         "TEMPLATE_MISSING": "There is nothing at that place yet. No earlier step gives it, or the name is wrong.",
+        "MARKED": "There is no value on this path. The text goes out with — in its place.",
         "TEMPLATE_SYNTAX": "This template cannot be read.",
         "TEXT_TOO_LONG": "The text is too long."
       },
@@ -3728,7 +3730,17 @@
         "folder": "Inside the home folder of the account the agent runs as; left empty, .cache/pdmux-tasks. Every try writes a new file there, and pdmux does not delete them.",
         "maxBytes": "A larger file is not read and counts as no result. 1,024 to 65,536; left empty, 16,384."
       },
+      "handoff": {
+        "message": "The value of a step that has not run is written as —."
+      },
+      "approval": {
+        "message": "The value of a step that has not run is written as —."
+      },
+      "issue.update": {
+        "comment": "The value of a step that has not run is written as —."
+      },
       "notify": {
+        "message": "The value of a step that has not run is written as —.",
         "key": "Name what this notification is about, such as a session name or a host. A notification whose key already sent inside the time below is not sent; the step still succeeds. The same key in another workflow is separate. Leave both empty to send every time.",
         "minIntervalMinutes": "From 1 minute to 30 days (43200). Write {{ notify.held }} in the message to say how many were held since the last one sent."
       }

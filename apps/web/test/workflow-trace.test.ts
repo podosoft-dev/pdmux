@@ -25,16 +25,17 @@ function traced(text: string): TraceResult {
   const parsed = parseWorkflow({
     schema: WORKFLOW_SCHEMA,
     name: "T",
-    inputs: [{ key: "text", label: "Text", type: "text", default: text }],
+    inputs: [{ key: "text", label: "Text", type: "text", default: text }, { key: "gone", label: "Gone", type: "text" }],
     nodes: [
       { id: "start", type: "trigger.manual", config: {}, position: at },
       { id: "w", type: "delay", config: { ms: 1000 }, position: at },
-      { id: "tell", type: "notify", config: { title: "x", message: "{{ inputs.text }}{{ inputs.text }} {{ nodes.w.output.nope }}" }, position: at },
+      { id: "tell", type: "notify", config: { title: "x", message: "{{ inputs.text }}{{ inputs.text }} {{ inputs.gone }}" }, position: at },
     ],
     edges: [{ id: "e0", from: "start", to: "w", when: "success" }, { id: "e1", from: "w", to: "tell", when: "success" }],
   });
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
-  return traceWorkflow({ definition: parsed.definition });
+  // An input left out, and known to be: the one thing missing that fails a notification for certain.
+  return traceWorkflow({ definition: parsed.definition, inputs: { text }, inputsNotGiven: [] });
 }
 
 describe("[TC-PDWEB-289] the outputs a person gives are checked before anything is asked", () => {

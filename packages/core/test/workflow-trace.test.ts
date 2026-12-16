@@ -896,7 +896,7 @@ describe('[TC-PDFLOW-540] a failure the trace is certain of leaves the message a
 		nodes: [
 			{ id: 'start', type: 'trigger.manual', config: {}, position: at },
 			{ id: 'w', type: 'delay', config: { ms: 1000 }, position: at },
-			{ id: 'n', type: 'notify', config: { title: 'x', message: '{{ nodes.w.output.nope }}' }, position: at },
+			{ id: 'n', type: 'host.exec', config: { hostId: BUILD, command: 'deploy', args: ['{{ nodes.w.output.nope }}'] }, position: at },
 			{ id: 'clean', type: 'cleanup.start', config: {}, position: at },
 			{ id: 'tell', type: 'notify', config: { title: 'x', message: '{{ end.code }} | {{ end.message }}' }, position: at },
 		],
@@ -1079,7 +1079,7 @@ describe('[TC-PDFLOW-560] the trigger step and the clean-up entry leave what the
 			nodes: [
 				{ id: 'start', type: 'trigger.manual', config: {}, position: at },
 				{ id: 'w', type: 'delay', config: { ms: 1000 }, position: at },
-			{ id: 'n', type: 'notify', config: { title: 'x', message: '{{ nodes.w.output.nope }}' }, position: at },
+			{ id: 'n', type: 'host.exec', config: { hostId: BUILD, command: 'deploy', args: ['{{ nodes.w.output.nope }}'] }, position: at },
 				{ id: 'clean', type: 'cleanup.start', config: {}, position: at },
 				{ id: 'tell', type: 'notify', config: { title: '{{ end.status }}', message: '{{ nodes.clean.output.status }} {{ nodes.clean.output.nodeId }} {{ nodes.clean.output.code }}' }, position: at },
 			],

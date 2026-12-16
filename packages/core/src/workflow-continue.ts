@@ -33,7 +33,8 @@
  */
 import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, REPEAT_TYPE, repeatBody, repeatPasses, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
-import { emptyInputRule } from './workflow-empty-inputs.js';
+import { emptySetting } from './workflow-empty-inputs.js';
+import { missingRule } from './workflow-person-text.js';
 import { readableOutput } from './workflow-step-output.js';
 import { renderTemplate, type TemplateContext } from './workflow-template.js';
 
@@ -150,7 +151,7 @@ function unresolved(node: WorkflowNode, context: TemplateContext, checkTrigger: 
 		const own = node.type === 'notify' && field !== 'key' && node.config.key !== undefined ? { ...context, notify: { held: 0 } } : context;
 		// ⚠ `task.resultPath` is the task's own file, named when it runs (the save allows it nowhere else): given a value here, as
 		// `notify.held` is. Without it no task that reads a result file could be continued from.
-		const rendered = renderTemplate(text, node.type === 'agent.task' ? { ...own, task: { resultPath: '' } } : own, { empty: emptyInputRule(node.type, field, text) });
+		const rendered = renderTemplate(text, node.type === 'agent.task' ? { ...own, task: { resultPath: '' } } : own, { missing: missingRule(node, field), empty: emptySetting(node, field, text) });
 		if (rendered.ok) continue;
 		if (!checkTrigger && (rendered.path === 'trigger' || rendered.path.startsWith('trigger.'))) continue;
 		// A command's outcome values read its own result, which it makes when it runs again.

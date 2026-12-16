@@ -38,6 +38,7 @@ import { execOutcomes } from './workflow-exec.js';
 import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type ConditionOutcome, type FieldProblem } from './workflow-inputs.js';
 import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { readableOutput } from './workflow-step-output.js';
+import { stepsPassed } from './workflow-trace-passed.js';
 import { cutText, taskFormat, taskResultPath, taskTemplateValues, textLength } from './workflow-task.js';
 import { jsonBytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 
@@ -150,6 +151,8 @@ export interface TraceUnfilled {
 	message: string;
 	/** The step fails here for certain, from the definition and what the trace knows alone. Otherwise the trace was not given the value and goes on. */
 	fails: boolean;
+	/** A text for a person: the step goes on, and the text has a mark (`MISSING_MARK`) where this value would be. */
+	marked?: true;
 }
 
 export interface TraceVisit {
@@ -337,13 +340,17 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	const unknownKeys = new Map<string, (key: string) => boolean>();
 	// The steps visited in the pass being walked (a repeat's passes each start empty).
 	const visitedThisPass = new Set<string>();
+	const passed = stepsPassed(definition);
 	const base: TemplateContext = { inputs, trigger: request.trigger ?? {}, nodes: {}, ...(request.subject?.key ? { subject: { key: request.subject.key, url: request.subject.url ?? null } } : {}) };
 	base.notGiven = (path) => {
 		switch (path[0]) {
 			// The trigger the caller gave is the whole of it: a key it lacks is absent, as in a run with that trigger.
 			case 'trigger': return request.trigger === undefined;
 			case 'inputs': return path[1] === undefined || (!Object.hasOwn(inputs, path[1]) && (request.inputsNotGiven?.includes(path[1]) ?? true));
-			case 'nodes': return path[1] === undefined || !known.has(path[1]) || (path[2] === 'output' && (unknownKeys.get(path[1])?.(path[3] ?? '') ?? false));
+			// A step this path went past without running has no output in a run either: that is known, not "not given".
+			case 'nodes':
+				if (path[1] !== undefined && passed.neverRan(path[1])) return false;
+				return path[1] === undefined || !known.has(path[1]) || (path[2] === 'output' && (unknownKeys.get(path[1])?.(path[3] ?? '') ?? false));
 			case 'repeat': return false;
 			default: return true;
 		}
@@ -407,7 +414,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	/**
 	 * Whether a template that names nothing is a failure for certain. A value the trace was not given is not one: a real run
 	 * may have it. Only what is known in full fails: a node the trace worked out itself (its output is all there is), read for
-	 * a key it does not have.
+	 * a key it does not have, or a step the path went past without running (`stepsPassed`).
 	 */
 	const certainMiss = (expression: string): boolean => {
 		const path = expression.replace(/^\{\{\s*|\s*\}\}$/g, '').split('.');
@@ -415,6 +422,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		// absent for certain has no value in a run either: the run fails too.
 		if (path[0] === 'inputs') return path[1] !== undefined && !(base.notGiven?.(path) ?? true);
 		if (path[0] !== 'nodes' || path[2] !== 'output' || path[1] === undefined) return false;
+		if (passed.neverRan(path[1])) return true;
 		const target = byId.get(path[1]);
 		return target !== undefined && isComputed(target) && base.nodes[path[1]] !== undefined && !(unknownKeys.get(path[1])?.(path[3] ?? '') ?? false);
 	};
@@ -470,6 +478,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const spec = WORKFLOW_NODE_TYPES[node.type];
 		if (!spec) return stopWith({ kind: 'unfollowable', nodeId: node.id, code: 'UNKNOWN_NODE_TYPE', message: `The trace cannot follow ${node.id}: it does not know the node type ${node.type}` });
 		const context = base;
+		passed.readBy(node.id);
 		const taskPath = node.type === 'agent.task' && taskFormat(node.config) ? taskResultPath(node.config, { runId: '<run>', nodeId: node.id, pass, attempt: 0 }) : null;
 		// The reminder of a task is sent only when the CLI left no result; a trace shows the prompt.
 		const rendered = renderNodeFields(node, context, { budget, ...(taskPath ? { extra: taskTemplateValues(taskPath) } : {}) });
@@ -479,7 +488,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		// ⚠ NOT GIVEN IS NOT FAILED. A template that names a value the trace does not have is marked and the walk goes on; the
 		// step fails only where that is certain from what the trace knows in full (`certainMiss`) or the text cannot be read at all.
 		const problems: FieldProblem[] = rendered.problems.slice(0, TRACE_LIMITS.problems);
-		const hard = (problem: FieldProblem): boolean => problem.code !== 'TEMPLATE_MISSING' || certainMiss(problem.expression);
+		const hard = (problem: FieldProblem): boolean => problem.code !== 'TEMPLATE_MISSING' || (problem.marked !== true && certainMiss(problem.expression));
 		const text = node.type === 'agent.prompt' ? fieldOf(rendered, 'text') : node.type === 'agent.answer' ? fieldOf(rendered, 'text') : node.type === 'agent.task' ? fieldOf(rendered, 'text') : undefined;
 		const tooLong = text !== undefined && problems.length === 0 ? dispatchTextProblem(node.type, text) : null;
 		const extra: TraceInput[] = [];
@@ -611,7 +620,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			code,
 			message,
 			inputs: inputsOf(node, rendered, extra),
-			unfilled: problems.filter((problem) => problem.code !== 'TEXT_TOO_LONG').map(({ field, expression, code: problemCode, message: problemMessage }) => ({ field, expression, code: problemCode, message: problemMessage, fails: first !== undefined && problemCode === first.code && expression === first.expression })),
+			unfilled: problems.filter((problem) => problem.code !== 'TEXT_TOO_LONG').map(({ field, expression, code: problemCode, message: problemMessage, marked }) => ({ field, expression, code: problemCode, message: problemMessage, fails: first !== undefined && problemCode === first.code && expression === first.expression, ...(marked ? { marked } : {}) })),
 			output,
 			edges: [],
 		};
@@ -645,6 +654,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		if (source !== 'assumed') known.add(node.id);
 		else known.delete(node.id);
 		visitedThisPass.add(node.id);
+		passed.visited(node.id);
 		// A search that finds an issue makes it the run's subject, the first one only (the engine's `takeSubject`); one that only looks does not.
 		if (node.type === 'issue.find' && !findOnlyLooks(node.config) && status === 'succeeded' && branch === 'found' && context.subject === undefined && typeof visit.output.key === 'string' && visit.output.key.trim() !== '') {
 			context.subject = { key: visit.output.key.trim(), url: typeof visit.output.url === 'string' ? visit.output.url : null };
@@ -703,6 +713,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 					continue;
 				}
 				ended = true;
+				passed.stopped(inside, states, frontier.dead);
 				if (end.kind === 'again') continue;
 				if (end.kind === 'failed') {
 					const failed = [...visits].reverse().find((item) => item.nodeId === end.nodeId && item.pass === pass);
@@ -746,6 +757,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const unhandled = frontier.unhandled[0];
 		if (unhandled !== undefined) {
 			failedAt = unhandled;
+			passed.stopped(definition.nodes.filter((node) => node.group === undefined).map((node) => node.id), states, frontier.dead);
 			const last = [...visits].reverse().find((item) => item.nodeId === unhandled && !item.cleanup);
 			failure = last ?? null;
 			stop = { kind: 'failed', nodeId: unhandled, code: last?.code ?? null, message: stepFailureMessage(unhandled, last?.message) };
