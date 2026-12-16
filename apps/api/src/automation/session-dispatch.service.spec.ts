@@ -572,6 +572,20 @@ describe("[TC-PDFLOW-107] the dispatch bypass warning migration", () => {
   });
 });
 
+describe("an interrupt that leaves a question alone", () => {
+  it("[TC-PDAUTO-251] tells the agent to leave a question alone only for an interrupt that asked for it", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    for (const [request, busyOnly] of [[{ submit: false, busyOnly: true }, true], [{ submit: false }, false]] as const) {
+      const row = await h.service.submit({ ...start(A), action: "interrupt", request, caller: { ...caller, via: "flow" } });
+      await h.drain();
+      const frame = agentDownstreamSchema.parse(h.frames.find((candidate) => candidate.type === "dispatch" && candidate.dispatch.commandId === row.id));
+      expect(frame.type === "dispatch" && frame.dispatch.busyOnly).toBe(busyOnly);
+      await h.answer(row.id, "ok");
+    }
+  });
+});
+
 describe("[TC-PDAUTO-088] the ask to note the folder reaches the agent only from a workflow's start or prompt", () => {
   const noting = (via: DispatchCaller["via"], action: "start" | "send" | "keys"): Parameters<SessionDispatchService["submit"]>[0] => ({
     ...start(A),

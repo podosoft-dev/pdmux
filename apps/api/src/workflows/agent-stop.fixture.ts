@@ -26,7 +26,8 @@ import { WorkflowsService, type WorkflowActor } from "./workflows.service";
  * (`cli.state`) and what the server last heard of it are two things here, as they are in life: the
  * server hears only through `report()`. The agent's side refuses what the real one refuses
  * (`agent/internal/agent/dispatch.go`, `send` and `interrupt`): text goes only into an idle CLI, the
- * stop key only to one that works or asks, and an answer carries what the agent saw at its end.
+ * stop key only to one that works, or asks when the request did not say `busyOnly`, and an answer
+ * carries what the agent saw at its end.
  */
 
 type Json = Record<string, unknown>;
@@ -262,6 +263,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
       }
       if (row.action === "interrupt") {
         if (cli.state === "shell" || cli.state === "program") return end("NOT_AI_CLI");
+        if (cli.state === "waiting" && row.request?.busyOnly === true) return end("NOT_READY", "The CLI asks something; no key was pressed");
         if (cli.state === "busy" || cli.state === "waiting") {
           made.presses += 1;
           if (cli.onInterrupt === "ignores") return end("INTERRUPT_NO_EFFECT", "The CLI did not stop in time");

@@ -13,7 +13,8 @@ import { agentAtLeast, AGENT_TOO_OLD, agentTooOldMessage } from "./agent-floor";
  *
  * ⚠ IT TYPES ONLY INTO AN IDLE CLI. Never into a question, before its exit command or after it: an
  * answer could throw away a work folder or stop a job nobody meant to stop, so it is a person's
- * (`STOP_ASKING`, `STOP_ASKED`). The stop key (`interrupt`) is pressed once, on a turn under way.
+ * (`STOP_ASKING`, `STOP_ASKED`). The stop key (`interrupt`) is pressed once, on a turn under way:
+ * `busyOnly` has the agent refuse it on a question that opened since the last report.
  *
  * ⚠ ONLY A REPORT RECEIVED AFTER THE LAST REQUEST COUNTS. The last one before it may still say
  * `shell`, from before the CLI started.
@@ -63,6 +64,14 @@ export interface StopReading {
   activity: MuxActivity | undefined;
 }
 
+/** What it asks the agent for. */
+interface StopRequest {
+  text?: string;
+  submit: boolean;
+  timeoutMs?: number;
+  busyOnly?: boolean;
+}
+
 /** What it needs of the engine. */
 export interface StopPort<Step extends StopStep> {
   now(): number;
@@ -73,7 +82,7 @@ export interface StopPort<Step extends StopStep> {
   exitText(program: string): Promise<string | null>;
   /** Writes the step's output and lets go of its request id; false when another loop changed the step. */
   save(step: Step, output: Record<string, unknown>): Promise<boolean>;
-  send(step: Step, action: "send" | "interrupt", request: { text?: string; submit: boolean; timeoutMs?: number }): Promise<StopResult>;
+  send(step: Step, action: "send" | "interrupt", request: StopRequest): Promise<StopResult>;
   /** The step's request: a wait while it is under way, else how it ended. */
   awaitRequest(step: Step, action: "send" | "interrupt"): Promise<StopResult>;
   /** The session as the agent saw it when the step's request ended. */
@@ -134,7 +143,7 @@ export async function stopAgent<Step extends StopStep>(port: StopPort<Step>, con
     }
     return result.kind === "attention" ? { ...result, output: shown() } : result;
   };
-  const request = async (phase: "interrupting" | "sending", body: { text?: string; submit: boolean; timeoutMs?: number }): Promise<StopResult> => {
+  const request = async (phase: "interrupting" | "sending", body: StopRequest): Promise<StopResult> => {
     state = { ...state, phase };
     if (!(await port.save(step, kept()))) return fail("STEP_CONFLICT", "Another loop changed this step");
     return waiting(await port.send({ ...step, dispatchId: null }, phase === "sending" ? "send" : "interrupt", body));
@@ -199,7 +208,7 @@ export async function stopAgent<Step extends StopStep>(port: StopPort<Step>, con
   if (expired()) return activity.state === "busy" ? fail("STOP_BUSY", "The program was still working at the time limit; the exit command was not sent") : unconfirmed();
   if (activity.state === "busy" && node.config.interrupt === true && !state.interrupted) {
     if (!agentAtLeast(reading.agentVersion, "dispatchKeys")) return fail(AGENT_TOO_OLD, agentTooOldMessage("dispatchKeys"));
-    return request("interrupting", { submit: false, timeoutMs: STOP_INTERRUPT_MS });
+    return request("interrupting", { submit: false, busyOnly: true, timeoutMs: STOP_INTERRUPT_MS });
   }
   return activity.state === "idle" ? request("sending", { text, submit: true }) : wait();
 }

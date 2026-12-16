@@ -530,8 +530,9 @@ func (d dispatcher) settle(ctx context.Context, target dispatchTarget, seen disp
 }
 
 // interrupt stops an AI CLI's turn with its interrupt key and waits until the
-// CLI is idle. An idle CLI has no turn to stop and gets nothing.
-func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, program string) (dispatchLook, error) {
+// CLI is idle. An idle CLI has no turn to stop and gets nothing. With busyOnly, nor
+// does one that asks something: the key would refuse what it asks.
+func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, program string, busyOnly bool) (dispatchLook, error) {
 	seen, err := target.look(ctx)
 	if err != nil {
 		return seen, err
@@ -542,7 +543,11 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 	switch seen.state() {
 	case activity.StateIdle, activity.StateDraft:
 		return seen, nil
-	case activity.StateBusy, activity.StateWaiting:
+	case activity.StateBusy:
+	case activity.StateWaiting:
+		if busyOnly {
+			return seen, refuse("NOT_READY", "The CLI asks something; no key was pressed")
+		}
 	default:
 		return seen, refuse("NOT_READY", "The session is %s; there is no turn this agent can tell to stop", seen.state())
 	}
@@ -1565,7 +1570,7 @@ func (d dispatcher) run(ctx context.Context, target dispatchTarget, command prot
 		}
 		return d.keysAsked(ctx, target, command.Keys, command.Text, command.Submit, deref(command.Program), deref(command.AskID))
 	case "interrupt":
-		return d.interrupt(ctx, target, deref(command.Program))
+		return d.interrupt(ctx, target, deref(command.Program), command.BusyOnly)
 	case "start":
 		return d.start(ctx, target, deref(command.Program), deref(command.Model), deref(command.Effort), command.PermissionMode, deref(command.Cwd), startConsentOf(command))
 	}

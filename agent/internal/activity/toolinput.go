@@ -85,7 +85,8 @@ var contentNames = map[string]bool{
 }
 
 // secretEnds are how the name of a field that carries a credential ends.
-var secretEnds = []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "privatekey", "credential", "credentials", "authorization", "cookie"}
+var secretEnds = []string{"password", "passwd", "passphrase", "secret", "token", "apikey", "privatekey", "credential", "credentials", "authorization", "cookie",
+	"accesskey", "secretkey", "signingkey", "pwd", "jwt", "otp"}
 
 func contentField(name string) bool { return contentNames[plainName(name)] }
 

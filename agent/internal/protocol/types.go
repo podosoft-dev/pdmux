@@ -1338,6 +1338,10 @@ type AgentDispatch struct {
 	// folder-trust question and the bypass warning as a start with both
 	// consents would, report what it would do, and press nothing.
 	JudgeStartQuestions bool `json:"judgeStartQuestions"`
+
+	// BusyOnly, on an interrupt, has the agent press the key only on a turn under
+	// way: a CLI that asks something is NOT_READY and gets none.
+	BusyOnly bool `json:"busyOnly"`
 }
 
 // DispatchResult is the outcome of one AgentDispatch: Code is "ok" or why

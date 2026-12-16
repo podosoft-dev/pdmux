@@ -231,6 +231,34 @@ describe("agent.stop with interrupt", () => {
     expect([h.presses, h.typed]).toEqual([1, ["/exit"]]);
   });
 
+  it("[TC-PDAUTO-251] a question that opened after the last report gets no stop key, and the step says that the program asks", async () => {
+    const h = await harness();
+    const runId = await atStop(h, "busy", { interrupt: true });
+    h.cli.state = "waiting";
+    await h.agent();
+    // Not pressed again on the report that said busy.
+    await h.wakeOnOldReport();
+    expect(actions(h)).toEqual(["interrupt"]);
+    await h.report();
+    expect(await h.step(runId)).toMatchObject({ status: "failed", code: "STOP_ASKING", message: expect.stringContaining("asking something"), output: { interrupted: false, sentAt: null } });
+    expect([h.presses, h.typed, h.cli.state]).toEqual([0, [], "waiting"]);
+  });
+
+  it("[TC-PDAUTO-251] once a person answered that question, the turn gets its key", async () => {
+    const h = await harness();
+    const runId = await atStop(h, "busy", { interrupt: true });
+    h.cli.state = "waiting";
+    await h.agent();
+    h.cli.state = "busy";
+    await h.report();
+    await h.agent();
+    await h.report();
+    await h.agent();
+    await h.report();
+    expect(await h.step(runId)).toMatchObject({ status: "succeeded", output: { interrupted: true } });
+    expect([h.presses, h.typed]).toEqual([1, ["/exit"]]);
+  });
+
   it("[TC-PDFLOW-967] does not call the CLI working by a report from before the key", async () => {
     const h = await harness();
     const runId = await atStop(h, "busy", { interrupt: true });

@@ -119,6 +119,8 @@
   - Claude Code sessions that are already open need a restart, or `/reload-plugins` in them. The first
     session you open afterwards says once what was added and how to undo it.
   - Hooks you delete or change are not put back or overwritten.
+  - A project where you ran `hooks install --project` runs Claude Code's hooks twice from then on. Take
+    the project's out with `pdmux-agent hooks uninstall --provider claude --project <dir>`.
 - `pdmux-agent uninstall` takes an agent off a host: its hooks, its config and its service files. It
   prints the commands that stop the service.
 - Installing an agent again on a host that has one, with a new enrollment code or token, keeps what
@@ -277,8 +279,10 @@
   exit command and succeeds only when the host reports the session back at its shell. A session
   already at its shell succeeds with nothing typed. It never answers a question, before or after the
   exit command, and leaves a person's text in the input box alone; a CLI at work is waited for, or
-  its turn is stopped first with `interrupt`. An AI program's definition takes an exit command
-  (`exitText`, in AI program settings); Claude Code, Codex, opencode and Gemini CLI have one built in.
+  its turn is stopped first with `interrupt`. A question that opens just before that stop key keeps
+  the key back; an agent older than 0.1.51 presses it, which refuses the question. An AI program's
+  definition takes an exit command (`exitText`, in AI program settings); Claude Code, Codex, opencode
+  and Gemini CLI have one built in.
 - A session check can ask what a tool was given, not only that it ran: a `ran` or `didNot` rule of a
   tool other than `Bash` takes up to four `input` conditions (a field of the tool's input and a
   pattern), such as a code review run at medium or above after the last file change. For it the

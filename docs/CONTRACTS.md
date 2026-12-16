@@ -681,7 +681,7 @@ server -> agent   { type: 'dispatch', dispatch: { commandId, backend, sessionId?
                                                   text, submit, keys[], program?, model?, effort?,
                                                   permissionMode, cwd?, timeoutMs,
                                                   acceptBypassWarning, acceptFolderTrust,
-                                                  noteFolder, judgeStartQuestions } }
+                                                  noteFolder, judgeStartQuestions, busyOnly } }
 agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, activity?, lines[],
                                                       bypassWarningAccepted, folderTrustAccepted,
                                                       folderTrustDeclares[], folderTrustWhy?,
@@ -702,6 +702,9 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `interrupt` stops an AI CLI's turn. In state `idle` it answers `ok` and writes nothing. In
   `busy` or `waiting` it presses the profile's interrupt key (`aiProfile.interrupt`, `escape`
   when absent) and answers when the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
+- `busyOnly` (default `false`) keeps an `interrupt` off a question: in `waiting` the agent answers
+  `NOT_READY` and presses nothing, because the key would refuse what the CLI asks. The server sets
+  it for the `agent.stop` step. An agent before 0.1.51 ignores the field and presses the key.
 - `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass`, `planBypass` or `auto` (agent 0.1.49); `start` adds the
   arguments the profile lists for that mode and refuses a mode the profile has none for.
 - `acceptBypassWarning` (default `false`) lets a `start` in `bypass` or `planBypass` accept the

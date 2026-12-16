@@ -138,6 +138,21 @@ func TestToolInput(t *testing.T) {
 		expectField(t, in, "password", "", FieldUnknown)
 	})
 
+	t.Run("[TC-PDAGENT-481] an access, secret or signing key, a pwd, a jwt and an otp are kept by name only", func(t *testing.T) {
+		for _, name := range []string{"secret_access_key", "AWS_SECRET_ACCESS_KEY", "access_key", "accessKey", "secret_key", "client-secret-key", "signing_key", "webhookSigningKey", "pwd", "db_pwd", "jwt", "session_jwt", "otp", "totp"} {
+			in := hookStart(t, "mcp__a__login", fmt.Sprintf(`{"user":"u",%q:"CREDENTIAL"}`, name)).Input
+			if encoded, _ := json.Marshal(in); strings.Contains(string(encoded), "CREDENTIAL") {
+				t.Fatalf("%s: %s", name, encoded)
+			}
+			expectField(t, in, name, "", FieldUnknown)
+			expectField(t, in, "user", "u", FieldKept)
+		}
+		// A name that only looks like one of them is a field like any other.
+		for _, name := range []string{"key", "hotkey", "cwd", "access", "signing", "option"} {
+			expectField(t, hookStart(t, "mcp__a__login", fmt.Sprintf(`{%q:"v"}`, name)).Input, name, "v", FieldKept)
+		}
+	})
+
 	t.Run("[TC-PDAGENT-398] a shell call keeps its command line and no input, and the file is the user's own", func(t *testing.T) {
 		line := hookStart(t, "Bash", `{"command":"bun test","description":"run"}`)
 		if line.Command != "bun test" || line.Input != nil {

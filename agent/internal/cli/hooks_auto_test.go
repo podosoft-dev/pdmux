@@ -311,6 +311,52 @@ func TestHooksAutoInstall(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-482] hooks a person installed stay when the organization switches automatic install off, and go when the account does", func(t *testing.T) {
+		for _, provider := range []string{"claude", "opencode"} {
+			h := newAutoHost(t)
+			runHooksFor(t, h.home, h.binary, "2.1.348", "install", "--provider", provider)
+			target := hookTarget(provider, map[string]string{"claude": h.claude, "opencode": h.opencode}[provider])
+			before := treeOf(t, target)
+			// Twice: each agent takes hooks out once, so a second look must not either.
+			for range 2 {
+				program := h.run(h.agent(), everything, true, provider)
+				h.wantReason(program, reasonOffOrg)
+				if program.State != HookInstalled || program.By == nil || *program.By != "person" {
+					t.Fatalf("%s: %+v", provider, program)
+				}
+				if after := treeOf(t, target); after != before {
+					t.Fatalf("%s:\n%s\n--- now\n%s", provider, before, after)
+				}
+			}
+			writeFileAt(t, hookLedgerPath(h.home), strings.Replace(readText(t, hookLedgerPath(h.home)), "{", `{"mode":"off",`, 1), 0o600)
+			h.wantReason(h.run(h.agent(), everything, true, provider), reasonOffAccount)
+			if _, err := os.Lstat(target); !os.IsNotExist(err) {
+				t.Fatalf("%s: the account switched them off and they stayed", provider)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-482] hooks uninstalled while the agent is about to install them are not installed", func(t *testing.T) {
+		h := newAutoHost(t)
+		agent := h.agent()
+		// The agent asks for the folder's place after it read the switch and before it has
+		// the lock: the moment `hooks uninstall` runs here.
+		agent.Getenv = func(string) string {
+			agent.Getenv = func(string) string { return "" }
+			runHooksFor(t, h.home, h.binary, "2.1.348", "uninstall")
+			return ""
+		}
+		before := treeOf(t, h.claude)
+		agent.Install(t.Context(), claudeAt("2.1.348"), false)
+		if ledger, err := readLedger(h.home); err != nil || !ledger.off("claude") {
+			t.Fatalf("the account's switch is not off: %v %+v", err, ledger)
+		}
+		if after := treeOf(t, h.claude); after != before {
+			t.Fatalf("installed all the same:\n%s\n--- now\n%s", before, after)
+		}
+		h.wantReason(programOf(t, agent.Look(t.Context(), claudeAt("2.1.348")), "claude"), reasonOffAccount)
+	})
+
 	t.Run("[TC-PDAGENT-415] what a person took out or switched off stays so, across restarts and updates", func(t *testing.T) {
 		for name, take := range map[string]func(h *autoHost){
 			"deleted the folder": func(h *autoHost) { _ = os.RemoveAll(h.folder()) },
@@ -422,6 +468,42 @@ func TestHooksAutoInstall(t *testing.T) {
 			h.wantReason(h.run(h.agent(), claudeAt("2.1.348"), false, "claude"), reasonTaken)
 			h.wantReason(h.run(h.agent(), claudeAt("2.1.348"), true, "claude"), reasonOffOrg)
 			h.wantNothing(before)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-479] a person's file where the hooks are put together is neither deleted nor changed, and the report says they could not be written", func(t *testing.T) {
+		for name, put := range map[string]func(stage string){
+			"a folder of theirs": func(stage string) { writeFileAt(t, filepath.Join(stage, "notes.txt"), "mine\n", 0o644) },
+			"theirs beside the agent's": func(stage string) {
+				writeFileAt(t, filepath.Join(stage, "hooks", "hooks.json"), "{}\n", 0o600)
+				writeFileAt(t, filepath.Join(stage, "hooks", "mine.json"), "{}\n", 0o644)
+			},
+			"a file": func(stage string) { writeFileAt(t, stage, "mine\n", 0o644) },
+			"a link": func(stage string) {
+				if err := os.Symlink(filepath.Join(filepath.Dir(stage), "skills", "mine"), stage); err != nil {
+					t.Fatal(err)
+				}
+			},
+		} {
+			h := newAutoHost(t)
+			put(filepath.Join(h.claude, folderStaging))
+			before := treeOf(t, h.claude)
+			program := h.run(h.agent(), claudeAt("2.1.348"), false, "claude")
+			h.wantReason(program, reasonFailed)
+			if after := treeOf(t, h.claude); after != before || program.State != HookAbsent {
+				t.Fatalf("%s: %s\n%s\n--- now\n%s", name, program.State, before, after)
+			}
+
+			// Nor when the hooks are to be brought up to date, or to go.
+			h = newAutoHost(t)
+			h.run(h.agent(), claudeAt("2.1.334"), false, "claude")
+			put(filepath.Join(h.claude, folderStaging))
+			before = treeOf(t, h.claude)
+			h.run(h.agent(), claudeAt("2.1.348"), false, "claude")
+			h.run(h.agent(), claudeAt("2.1.348"), true, "claude")
+			if after := treeOf(t, h.claude); after != before {
+				t.Fatalf("%s:\n%s\n--- now\n%s", name, before, after)
+			}
 		}
 	})
 

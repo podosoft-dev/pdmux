@@ -349,7 +349,8 @@ when one of the files changes (polled every 30 seconds). It waits until the CLI'
 and the CLI said its version. `StopFailure`, `PostToolUseFailure` and `Interrupt` are written only for
 a Claude Code that knows them (2.1.78, 2.1.119 and 2.1.335): 2.1.157 drops every hook of a plugin that
 names one it does not know. Where a person's own `settings.json` already calls pdmux for an event, the
-folder leaves that event out, so no hook runs twice. A session that was open before keeps running
+folder leaves that event out, so no hook runs twice. A project's own settings are not looked at (see
+"Installing by hand"). A session that was open before keeps running
 without the hooks until it is restarted or `/reload-plugins` is run in it. Claude's status line, the
 only place it reports plan limits, is still wrapped only by `hooks install`.
 
@@ -408,6 +409,12 @@ before 2.1.157, or one it finds no version of, and with `--project`, it writes `
 project's `settings.local.json`) instead of the folder. There an event the CLI does not know shows a
 blocking warning at every start, so run it again after updating such a Claude Code. An agent older than
 0.1.51 installs no hooks by itself: there `hooks install` is run again after each agent update, too.
+
+A project that has Claude Code's hooks from `hooks install --project` runs them twice once the agent's
+own folder is there: two processes for each event. What pdmux reports of the session stays right, and a
+`ran` rule counts a call once; a `didNot` rule that fails gives twice the number of calls, and the record
+of the last 500 calls (§2.4) holds half as many. The project no longer needs its own:
+`pdmux-agent hooks uninstall --provider claude --project <dir>` takes them out and leaves the folder.
 
 `hooks install` and `hooks uninstall` change a person's settings file (`settings.json`,
 `hooks.json`) as text. Only pdmux's own entries are put in or taken out; every other byte stays:
@@ -489,7 +496,8 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
   20 ms.
 - **`interrupt`** stops a busy or waiting AI CLI with the profile's interrupt key (`escape`
   unless the profile names another) and waits for it to be idle (`INTERRUPT_NO_EFFECT`
-  otherwise). An idle CLI is answered at once.
+  otherwise). An idle CLI is answered at once. With `busyOnly` (agent 0.1.51) a waiting one gets
+  no key and the answer is `NOT_READY`: the key would refuse its question.
 - Both keep every check of §2: same foreground process group, same input sequence, and the
   session lock. A native session in an engine older than this feature answers
   `SESSION_ENGINE_UPDATE_REQUIRED`; in tmux the keys go through `send-keys` by name.
@@ -514,7 +522,8 @@ hooks keep, and from git.
   most 500 characters each and 2,000 characters in one call. A value is kept whole or not at all; a
   longer one, a list or an object, and a field past those bounds are kept by name only, and so is
   what a tool writes into a file (`content`, `new_string` and the like, under the names MCP servers
-  use for them too) and a field named as a credential (`password`, `token`, …). A condition on a
+  use for them too) and a field named as a credential (its name ends in `password`, `token`, `secret`, `access_key`,
+  `secret_key`, `signing_key`, `pwd`, `jwt`, `otp` and the like). A condition on a
   field kept by name only, or on a call recorded by an older agent, answers "cannot tell". Before the agent pastes a prompt or presses keys into the session, it writes a
   mark with the request's id, so "since the prompt of step X" is "later in the file than X's
   mark" and no clock is compared between the server and the host.

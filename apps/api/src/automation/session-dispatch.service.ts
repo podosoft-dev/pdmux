@@ -1086,6 +1086,8 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld: boolea
       judgeStartQuestions: !withheld && request.judgeStartQuestions === true,
       // An agent that predates the field ignores it and notes nothing.
       noteFolder: request.noteFolder === true,
+      // An agent that predates the field ignores it and presses the key on a question too.
+      busyOnly: request.busyOnly === true,
     },
   };
 }

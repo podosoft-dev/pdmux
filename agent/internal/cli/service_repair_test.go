@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -607,6 +608,39 @@ func TestServiceRepair(t *testing.T) {
 		if repair, changes := lab.start("1"); len(changes) != 0 || len(repair.Notices()) != 1 {
 			t.Fatalf("ran %v, says %v", changes, repair.Notices())
 		}
+	})
+
+	t.Run("[TC-PDAGENT-480] a try is written down before sudo runs, so an agent that ends during it does not ask again with this version", func(t *testing.T) {
+		lab := newServiceLab(t, systemAgent, 1000)
+		repair := lab.agent(AgentVersion)
+		run, asked := repair.host.run, 0
+		repair.host.run = func(ctx context.Context, env, argv []string) (string, error) {
+			if argv[0] != lab.tool("sudo") {
+				return run(ctx, env, argv)
+			}
+			asked++
+			// The agent ends here: nothing after this line runs, and nothing was changed.
+			runtime.Goexit()
+			return "", nil
+		}
+		ended := make(chan struct{})
+		go func() {
+			defer close(ended)
+			repair.start(t.Context())
+		}()
+		<-ended
+		if asked != 1 {
+			t.Fatalf("asked sudo %d times", asked)
+		}
+		next, changes := lab.start(AgentVersion)
+		if len(changes) != 0 || len(next.Notices()) != 1 || next.Notices()[0].Code != "service."+repairFailed {
+			t.Fatalf("the next start ran %v and says %+v", changes, next.Notices())
+		}
+		// A new version tries once more.
+		if _, changes = lab.start("later"); len(changes) != 1 {
+			t.Fatalf("a new version ran %v", changes)
+		}
+		lab.wantForce("continue", "process")
 	})
 
 	t.Run("[TC-PDAGENT-445] without systemd, or outside its service, the agent does nothing and says nothing", func(t *testing.T) {

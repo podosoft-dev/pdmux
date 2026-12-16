@@ -55,6 +55,8 @@ export interface DispatchRequest {
    * of the consents nor the judge-only field (`SessionDispatchService`).
    */
   startConsentWithheld?: boolean;
+  /** `interrupt`: only a turn under way gets the key; a CLI that asks something answers `NOT_READY`. An agent before 0.1.51 ignores it. */
+  busyOnly?: boolean;
   /** A person signed in through the browser answered the CLI's question with these keys (`answerAskIdOf`): for the step of the run holding the lease, never sent to the agent. */
   personAnswer?: boolean;
 }

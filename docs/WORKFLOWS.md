@@ -2136,7 +2136,10 @@ in it only says that the text went in. This step succeeds **only when the host r
 - **Only into an idle CLI.** The agent looks at the session again right before it writes, and refuses otherwise. Then the step
   looks again after the host's next report.
 - **A question is never answered**, with or without `interrupt`: neither one that is open when the step begins nor one the CLI
-  asks after its exit command (keep the work tree? stop the running job?). The step fails and a person decides.
+  asks after its exit command (keep the work tree? stop the running job?). The step fails and a person decides. One that
+  opens after the host's last report, just before the stop key, gets no key either (`STOP_ASKING`). ⚠ **An agent older than
+  0.1.51 does press the key then**: that refuses the question, the step goes on to the exit command, and nothing says there
+  was a question. Update the agent, or leave `interrupt` off.
 - **Already at the shell** is a success with `alreadyStopped: true` and nothing typed. A report from before the run's last
   request to the session does not count: it may be from before the CLI started. That request may be a task's, or one whose
   step failed after it went out: what the host last reported may be the CLI as it was before.

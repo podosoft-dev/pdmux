@@ -131,9 +131,16 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 		expect(muxActivitySchema.safeParse({ state: 'idle', source: 'hook', ended: 'e'.repeat(17) }).success).toBe(false);
 	});
 
+	it('[TC-PDAUTO-251] an interrupt says whether a question is left alone, and without the field it is as before', () => {
+		const interrupt = { commandId: '11111111-1111-4111-8111-111111111111', backend: 'tmux', tmuxId: '$1', action: 'interrupt' };
+		expect(agentDispatchSchema.parse(interrupt).busyOnly).toBe(false);
+		expect(agentDispatchSchema.parse({ ...interrupt, busyOnly: true }).busyOnly).toBe(true);
+		expect(agentDispatchSchema.safeParse({ ...interrupt, busyOnly: 'yes' }).success).toBe(false);
+	});
+
 	it('[TC-PDPROTO-021] freezes the key sets of the grown shapes, as additions', () => {
 		expect(Object.keys(agentDispatchSchema.shape).sort()).toEqual([
-			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'answer', 'askId', 'backend', 'commandId', 'cwd', 'effort', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
+			'acceptBypassWarning', 'acceptFolderTrust', 'action', 'answer', 'askId', 'backend', 'busyOnly', 'commandId', 'cwd', 'effort', 'judgeStartQuestions', 'keys', 'model', 'noteFolder',
 			'permissionMode', 'program', 'sessionId', 'submit', 'text', 'timeoutMs', 'tmuxId',
 		]);
 		expect(Object.keys(dispatchResultSchema.shape).sort()).toEqual([

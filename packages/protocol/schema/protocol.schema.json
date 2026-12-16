@@ -262,6 +262,10 @@
           ],
           "type": "string"
         },
+        "busyOnly": {
+          "default": false,
+          "type": "boolean"
+        },
         "commandId": {
           "format": "uuid",
           "type": "string"

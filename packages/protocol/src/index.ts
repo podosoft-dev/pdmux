@@ -1505,6 +1505,7 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * - `interrupt` stops an AI CLI's turn: `idle` answers `ok` and writes nothing; `busy`
  *   or `waiting` presses the profile's interrupt key (`escape` unless the profile says
  *   otherwise) and answers once the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
+ *   With `busyOnly`, `waiting` answers `NOT_READY` and no key is pressed.
  *
  * `program`, when given, names the AI profile the foreground program must match for
  * `send`, `keys` and `interrupt`.
@@ -1589,6 +1590,12 @@ export const agentDispatchSchema = z.object({
 	 * are not sent beside it. An agent before 0.1.49 ignores it, and judges nothing.
 	 */
 	judgeStartQuestions: z.boolean().default(false),
+	/**
+	 * `interrupt`: press the key only on a turn under way. A CLI that asks something answers
+	 * `NOT_READY` and gets no key, because the key would refuse what it asks. An agent before
+	 * 0.1.51 ignores the field and presses the key on a question too.
+	 */
+	busyOnly: z.boolean().default(false),
 });
 export type AgentDispatch = z.infer<typeof agentDispatchSchema>;
 

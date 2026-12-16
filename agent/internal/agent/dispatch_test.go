@@ -437,7 +437,7 @@ func TestDispatchInterrupt(t *testing.T) {
 	t.Run("[TC-PDAUTO-031] a running or asking CLI gets its interrupt key and the answer waits for idle", func(t *testing.T) {
 		for _, state := range []string{"busy", "waiting"} {
 			session := &scripted{looks: []dispatchLook{at(state, "claude"), at(state, "claude"), at("idle", "claude")}}
-			seen, err := quick().interrupt(ctx, session, "claude")
+			seen, err := quick().interrupt(ctx, session, "claude", false)
 			codeIs(t, err, "ok")
 			if strings.Join(session.writes, "|") != "key:escape" || seen.state() != "idle" {
 				t.Fatalf("%s: writes %q, ended %s", state, session.writes, seen.state())
@@ -447,23 +447,51 @@ func TestDispatchInterrupt(t *testing.T) {
 		d := quick()
 		d.profiles = append(d.profiles, activity.Profile{ID: "custom", Interrupt: "ctrl-c"})
 		custom := &scripted{looks: []dispatchLook{at("busy", "custom"), at("idle", "custom")}}
-		_, err := d.interrupt(ctx, custom, "")
+		_, err := d.interrupt(ctx, custom, "", false)
 		codeIs(t, err, "ok")
 		if strings.Join(custom.writes, "|") != "key:ctrl-c" {
 			t.Fatalf("writes %q", custom.writes)
 		}
 	})
 
+	t.Run("[TC-PDAUTO-251] told to stop only a turn under way, it presses nothing on a question and says so", func(t *testing.T) {
+		frame := func(busyOnly bool) protocol.AgentDispatch {
+			command := protocol.NewAgentDispatch()
+			command.Action, command.BusyOnly = "interrupt", busyOnly
+			return command
+		}
+		question := &scripted{looks: []dispatchLook{asking("claude", "Do you want to proceed?")}}
+		seen, err := quick().run(ctx, question, frame(true))
+		codeIs(t, err, "NOT_READY")
+		if len(question.writes) != 0 || seen.state() != "waiting" {
+			t.Fatalf("writes %q, ended %s", question.writes, seen.state())
+		}
+		for state, command := range map[string]protocol.AgentDispatch{"busy": frame(true), "waiting": frame(false)} {
+			session := &scripted{looks: []dispatchLook{at(state, "claude"), at("idle", "claude")}}
+			_, err := quick().run(ctx, session, command)
+			codeIs(t, err, "ok")
+			if strings.Join(session.writes, "|") != "key:escape" {
+				t.Fatalf("%s: writes %q", state, session.writes)
+			}
+		}
+		idle := &scripted{looks: []dispatchLook{at("idle", "claude")}}
+		_, err = quick().run(ctx, idle, frame(true))
+		codeIs(t, err, "ok")
+		if len(idle.writes) != 0 {
+			t.Fatalf("an idle CLI got %q", idle.writes)
+		}
+	})
+
 	t.Run("[TC-PDAUTO-031] an idle CLI gets nothing, another program is refused, a turn that will not stop says so", func(t *testing.T) {
 		idle := &scripted{looks: []dispatchLook{at("idle", "claude")}}
-		_, err := quick().interrupt(ctx, idle, "claude")
+		_, err := quick().interrupt(ctx, idle, "claude", false)
 		codeIs(t, err, "ok")
 		if len(idle.writes) != 0 {
 			t.Fatalf("an idle CLI got %q", idle.writes)
 		}
 		for _, look := range []dispatchLook{at("shell", ""), at("program", ""), at("busy", "codex")} {
 			session := &scripted{looks: []dispatchLook{look}}
-			_, err := quick().interrupt(ctx, session, "claude")
+			_, err := quick().interrupt(ctx, session, "claude", false)
 			codeIs(t, err, "NOT_AI_CLI")
 			if len(session.writes) != 0 {
 				t.Fatalf("wrote %q", session.writes)
@@ -472,7 +500,7 @@ func TestDispatchInterrupt(t *testing.T) {
 		stuck := &scripted{looks: []dispatchLook{at("busy", "claude")}}
 		short, cancel := context.WithTimeout(ctx, 40*time.Millisecond)
 		defer cancel()
-		_, err = quick().interrupt(short, stuck, "")
+		_, err = quick().interrupt(short, stuck, "", false)
 		codeIs(t, err, "INTERRUPT_NO_EFFECT")
 	})
 }
