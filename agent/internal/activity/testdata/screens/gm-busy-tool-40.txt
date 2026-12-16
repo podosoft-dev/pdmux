@@ -1,0 +1,41 @@
+# cursor 3 36 Gemini CLI 0.74.0, 40 columns, an allowed command running, 2026-12-16
+$ gemini
+
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.0
+
+ Authenticated with gemini-api-key /auth
+
+
+Tips for getting started:
+1. Create GEMINI.md files to customize
+your interactions
+2. /help for more information
+3. Ask coding questions, edit code or
+run commands
+4. Be specific for the best results
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > TOOL:run_shell_command
+   {"command":"touch a.txt && sleep
+   4","description":"make a file"}
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────╮
+│ ⊷  Shell touch a.txt && sleep 4  │
+│                                  │
+╰──────────────────────────────────╯
+
+
+ ⠼ Thinking... (esc to cancel, 1s)
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /home/dev/project       no sandbox   …

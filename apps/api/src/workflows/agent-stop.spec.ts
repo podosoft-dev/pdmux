@@ -296,13 +296,45 @@ describe("agent.stop knows how to end a program from its definition", () => {
   });
 
   it.each(["idle", "busy"])("[TC-PDFLOW-974] a program with none gets nothing typed or pressed, and the step says what to write (%s)", async (state) => {
-    const h = await harness();
-    h.cli.profile = "gemini";
+    const silent: AiProgramSpec = { ...spec };
+    delete silent.exitText;
+    const h = await harness({ specs: [silent] });
+    h.cli.profile = "mycli";
     const runId = await atStop(h, state, { interrupt: true });
     const step = await h.step(runId);
-    expect(step).toMatchObject({ status: "failed", code: "STOP_NO_COMMAND", output: { program: "gemini" } });
+    expect(step).toMatchObject({ status: "failed", code: "STOP_NO_COMMAND", output: { program: "mycli" } });
     expect(step.message).toContain("exit command");
     expect(h.submits).toEqual([]);
+  });
+});
+
+describe("agent.stop with the programs that end in their own time", () => {
+  it.each([["opencode", "/exit"], ["gemini", "/quit"]])("[TC-PDAUTO-190] %s is ended with %s without a definition", async (profile, command) => {
+    const h = await harness();
+    h.cli.profile = profile;
+    const runId = await atStop(h, "idle");
+    expect(h.submits).toMatchObject([{ action: "send", request: { text: command, submit: true } }]);
+    await h.agent();
+    await h.report();
+    expect(await h.step(runId)).toMatchObject({ status: "succeeded", output: { program: profile } });
+  });
+
+  // opencode 1.19.6 takes its screen away at once and keeps the terminal for about five seconds:
+  // the agent reads no state off it (`unknown`) until the shell is back.
+  it("[TC-PDAGENT-460] a CLI that needs seconds to end is waited for, and nothing is typed again", async () => {
+    const h = await harness();
+    Object.assign(h.cli, { profile: "opencode", onExit: "stays" });
+    const runId = await atStop(h, "idle");
+    await h.agent();
+    for (const state of ["unknown", "unknown", "unknown"]) {
+      h.cli.state = state;
+      await h.report();
+      expect((await h.step(runId)).status).toBe("waiting");
+    }
+    h.cli.state = "shell";
+    await h.report();
+    expect(await h.step(runId)).toMatchObject({ status: "succeeded", output: { program: "opencode", alreadyStopped: false } });
+    expect(h.typed).toEqual(["/exit"]);
   });
 });
 

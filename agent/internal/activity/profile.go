@@ -96,8 +96,8 @@ var interpreters = map[string]bool{"node": true, "nodejs": true, "bun": true, "d
 // Builtin returns the profiles this agent ships, compiled from the embedded
 // copy of packages/protocol/src/ai-profiles.ts. The screen rules were read off
 // real screens (testdata/screens, recorded 2026-12-09 from Claude Code 2.1.340,
-// Codex 0.175.0 and opencode 1.19.6); a CLI update that changes its wording is
-// caught there first.
+// Codex 0.175.0 and opencode 1.19.6, and 2026-12-16 from Gemini CLI 0.74.0); a
+// CLI update that changes its wording is caught there first.
 //
 // ⚠ A BUILT-IN THAT DOES NOT COMPILE IS A BUILD DEFECT, not a host's problem:
 // TestBuiltinProfilesCompile fails on it. At run time it is still only that

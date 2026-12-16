@@ -104,7 +104,13 @@ describe('the exit command of an AI program', () => {
 	});
 
 	it('[TC-PDFLOW-985] is built in only for the programs somebody checked', () => {
-		expect(Object.fromEntries(Object.entries(BUILTIN_PROGRAM_HINTS).map(([id, hint]) => [id, hint.exitText ?? null]))).toEqual({ claude: '/exit', codex: '/quit', opencode: null, gemini: null });
-		expect([exitTextOf([], 'codex'), exitTextOf([], 'opencode'), exitTextOf([], 'gemini'), exitTextOf([], 'toString')]).toEqual(['/quit', null, null, null]);
+		expect(Object.fromEntries(Object.entries(BUILTIN_PROGRAM_HINTS).map(([id, hint]) => [id, hint.exitText ?? null]))).toEqual({ claude: '/exit', codex: '/quit', opencode: '/exit', gemini: '/quit' });
+		expect([exitTextOf([], 'codex'), exitTextOf([], 'aider'), exitTextOf([], 'toString')]).toEqual(['/quit', null, null]);
+	});
+
+	it("[TC-PDAUTO-190] opencode and Gemini CLI have their own, and an organization's command goes before it", () => {
+		expect([exitTextOf([], 'opencode'), exitTextOf([], 'gemini')]).toEqual(['/exit', '/quit']);
+		const specs = [spec({ id: 'opencode', exitText: '/q' }), spec({ id: 'gemini' })];
+		expect([exitTextOf(specs, 'opencode'), exitTextOf(specs, 'gemini')]).toEqual(['/q', '/quit']);
 	});
 });

@@ -1,0 +1,30 @@
+# cursor 3 25 Gemini CLI 0.74.0, 40 columns, a status line cut before its hint, 2026-12-16
+$ gemini
+
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.0
+
+ Authenticated with gemini-api-key /auth
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > THINK:5 SUBJ:Weighing the many ways
+   in which the folder layout could be
+   changed without breaking the build;
+   SLOW:3
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+
+ ⠦ Weighing the many ways in which the f
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /home/dev/project       no sandbox   …

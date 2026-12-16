@@ -79,7 +79,7 @@ describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () =>
     expect(catalog.map((program) => [program.id, program.source])).toEqual([["claude", "builtin"], ["codex", "override"], ["opencode", "builtin"], ["gemini", "builtin"], ["zed-ai", "custom"]]);
     expect(catalog[1]).toMatchObject({ label: "Codex (pinned)", effort: false, models: ["o3"], detects: true });
     expect(catalog[0]).toMatchObject({ effort: true, efforts: ["low", "medium", "high", "xhigh", "max"], permissions: ["acceptEdits", "plan", "bypass", "planBypass", "auto"] });
-    expect(catalog[3]).toMatchObject({ id: "gemini", startable: false });
+    expect(catalog[3]).toMatchObject({ id: "gemini", startable: true, detects: true, model: true, effort: false, permissions: ["acceptEdits", "plan", "bypass"] });
     expect(catalog[4]).toMatchObject({ detects: false, startable: true });
   });
 
@@ -154,7 +154,8 @@ describe("[TC-PDFLOW-028] a start the program cannot take is refused when the wo
       expect(await codes({ program: "claude" })).toEqual([]);
       expect(await codes({ program: "codex", model: "o3", effort: "high", permissionMode: "acceptEdits" })).toEqual([]);
       expect(await codes({ program: "opencode", effort: "high", permissionMode: "acceptEdits" })).toEqual(["PROGRAM_EFFORT_UNSUPPORTED", "PROGRAM_PERMISSION_UNSUPPORTED"]);
-      expect(await codes({ program: "gemini" })).toEqual(["PROGRAM_NOT_STARTABLE"]);
+      expect(await codes({ program: "gemini", model: "gemini-2.5-pro", permissionMode: "plan" })).toEqual([]);
+      expect(await codes({ program: "gemini", effort: "high" })).toEqual(["PROGRAM_EFFORT_UNSUPPORTED"]);
       expect(await codes({ program: "aider" })).toEqual(["PROGRAM_UNKNOWN"]);
       const created = await programs.create(ORG, input());
       // The definition survives the desktop's SQLite as it does PostgreSQL's jsonb.

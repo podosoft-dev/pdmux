@@ -1,0 +1,25 @@
+# cursor 20 20 Gemini CLI 0.74.0, 40 columns, three lines pasted, 2026-12-16
+$ gemini
+
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.0
+
+ Authenticated with gemini-api-key /auth
+
+
+Press Ctrl+C again to exit.
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > first line
+   second line
+     third, indented
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /home/dev/project       no sandbox   …

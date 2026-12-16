@@ -1986,8 +1986,10 @@ in it only says that the text went in. This step succeeds **only when the host r
 - **Config.** `session` as the other session steps have it. `interrupt` (default `false`): a CLI at work gets its stop key
   once, then its exit command. Without it the step waits for the turn to end. `timeoutMs` covers the whole step; left out, 60 seconds.
 - **What it types.** The program's exit command: `exitText` of the organization's definition of that program
-  (Settings → AI programs), else the built-in's: `/exit` for Claude Code, `/quit` for Codex. opencode and Gemini CLI have none
-  built in, so give them one in a definition.
+  (Settings → AI programs), else the built-in's: `/exit` for Claude Code and opencode, `/quit` for Codex and Gemini CLI. A
+  program of your own has none until its definition names one.
+- **A CLI that ends slowly.** opencode takes its screen away at once and gives the shell back about five seconds later. The step
+  waits for that, within its time limit, and types nothing more.
 - **Only into an idle CLI.** The agent looks at the session again right before it writes, and refuses otherwise. Then the step
   looks again after the host's next report.
 - **A question is never answered**, with or without `interrupt`: neither one that is open when the step begins nor one the CLI

@@ -1,0 +1,24 @@
+# cursor 8 18 Gemini CLI 0.74.0, 40 columns, /quit pasted and not sent, 2026-12-16
+$ gemini
+
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.0
+
+ Authenticated with gemini-api-key /auth
+
+
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > /quit
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ quit   Exit the cli
+ workspace               sandbox
+ /home/dev/project       no sandbox   …

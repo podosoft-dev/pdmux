@@ -1,0 +1,25 @@
+# cursor 0 23 Gemini CLI 0.74.0, 80 columns, the model has no quota left, 2026-12-16
+$ gemini
+
+ ▝▜▄     Gemini CLI v0.74.0
+   ▝▜▄
+  ▗▟▀    Authenticated with gemini-api-key /auth
+ ▝▀
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > ERR:429q please
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│                                                                              │
+│ Usage limit reached for gemini-3.8-flash.                                    │
+│ /stats model for usage details                                               │
+│ /model to switch models.                                                     │
+│                                                                              │
+│                                                                              │
+│ ● 1. Keep trying                                                             │
+│   2. Stop                                                                    │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+

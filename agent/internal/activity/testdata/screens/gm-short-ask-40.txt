@@ -1,0 +1,31 @@
+# cursor 0 29 Gemini CLI 0.74.0, 40 columns, the short view (Tab twice): may it run a command, 2026-12-16
+$ gemini
+
+ ▝▜▄
+   ▝▜▄
+  ▗▟▀
+ ▝▀
+
+ Gemini CLI v0.74.0
+
+ Authenticated with gemini-api-key /auth
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > TOOL:run_shell_command
+   {"command":"touch made3.txt; sleep
+   14"}
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────────╮
+│ ? Shell  touch made3.txt; sleep 14   │
+│ ╭──────────────────────────────────╮ │
+│ │ touch made3.txt; sleep 14        │ │
+│ ╰──────────────────────────────────╯ │
+│ Allow execution of [Shell]?          │
+│                                      │
+│ ● 1. Allow once                      │
+│   2. Allow for this session          │
+│   3. No, suggest changes (esc)       │
+╰──────────────────────────────────────╯
+
+

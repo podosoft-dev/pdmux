@@ -267,11 +267,106 @@
         "gemini"
       ],
       "id": "gemini",
+      "launch": {
+        "command": "gemini",
+        "effort": [],
+        "enterDelayMs": 150,
+        "model": [
+          "--model",
+          "{}"
+        ],
+        "paste": true,
+        "permission": [
+          {
+            "args": [
+              "--approval-mode",
+              "auto_edit"
+            ],
+            "mode": "acceptEdits",
+            "shown": "^ auto-accept edits\\b"
+          },
+          {
+            "args": [
+              "--approval-mode",
+              "plan"
+            ],
+            "mode": "plan",
+            "shown": "^ plan Shift\\+Tab to "
+          },
+          {
+            "args": [
+              "--approval-mode",
+              "yolo"
+            ],
+            "mode": "bypass",
+            "shown": "^ YOLO Ctrl\\+Y"
+          },
+          {
+            "args": [],
+            "mode": "default",
+            "shown": "^ Shift\\+Tab to accept edits"
+          }
+        ]
+      },
       "listModels": [],
       "names": [
         "gemini"
       ],
-      "rules": []
+      "prompt": "^ [>*!] ",
+      "rules": [
+        {
+          "pattern": "^ ?[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \\S",
+          "state": "busy"
+        },
+        {
+          "pattern": "^(?:\\? for shortcuts|press tab twice for more) *\\S",
+          "state": "busy"
+        },
+        {
+          "pattern": "^ ! Shell awaiting input \\(Tab to focus\\)",
+          "state": "busy"
+        },
+        {
+          "pattern": "^│ .*\\(Shift\\+Tab to unfocus\\) │$",
+          "state": "busy"
+        },
+        {
+          "pattern": "^  Queued \\(press ↑ to edit\\):$",
+          "state": "busy"
+        },
+        {
+          "pattern": "^ !   Type your shell command",
+          "state": "draft"
+        },
+        {
+          "pattern": "^ {20,}(?:\\? for shortcuts|press tab twice for more)$",
+          "state": "idle"
+        },
+        {
+          "pattern": "^│ [● ] \\d+\\. No, suggest ch",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^│ Enter to (?:select|submit) · ",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^ [>*]   (?:Type your message or|Press '(?:Esc' for NORMAL|i' for INSERT) mode\\.)",
+          "state": "idle"
+        },
+        {
+          "pattern": "^ (?:Shift\\+Tab to accept edits|auto-accept edits|plan Shift\\+Tab to |YOLO Ctrl\\+Y)",
+          "state": "idle"
+        },
+        {
+          "pattern": "^ ?│ +● +\\d+\\. ",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^ ?│ +\\((?:Use|Press) Enter to ",
+          "state": "waiting"
+        }
+      ]
     }
   ]
 }

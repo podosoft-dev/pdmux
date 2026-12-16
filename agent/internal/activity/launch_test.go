@@ -30,6 +30,8 @@ func TestLaunch(t *testing.T) {
 			{"codex", "gpt-6.2-sol", "high", "default", []string{"codex", "-m", "gpt-6.2-sol", "-c", "model_reasoning_effort=high"}},
 			{"codex", "", "", "bypass", []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}},
 			{"opencode", "local/qwen3-27b", "", "bypass", []string{"opencode", "-m", "local/qwen3-27b", "--auto"}},
+			{"gemini", "gemini-2.5-pro", "", "bypass", []string{"gemini", "--model", "gemini-2.5-pro", "--approval-mode", "yolo"}},
+			{"gemini", "", "", "acceptEdits", []string{"gemini", "--approval-mode", "auto_edit"}},
 		}
 		for _, c := range cases {
 			got, err := launchOf(t, c.id).Argv(c.model, c.effort, c.mode)

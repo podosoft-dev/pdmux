@@ -1,0 +1,51 @@
+# cursor 0 49 Gemini CLI 0.74.0, 40 columns, a plan to approve, 2026-12-16
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+╭──────────────────────────────────────╮
+│ Ready to start implementation?       │
+│                                      │
+│ Plan                                 │
+│                                      │
+│  1. Do a thing                       │
+│  2. Do another                       │
+│                                      │
+│ ● 1.  Yes, automatically accept      │
+│      edits                           │
+│       Approves plan and allows tools │
+│       to run automatically           │
+│   2.  Yes, manually accept edits     │
+│       Approves plan but requires     │
+│       confirmation for each tool     │
+│   3.  Type your feedback...          │
+│                                      │
+│ Enter to select · ↑/↓ to navigate ·  │
+│ Ctrl+G to edit plan · Esc to cancel  │
+╰──────────────────────────────────────╯
+
+

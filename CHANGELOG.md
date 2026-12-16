@@ -200,7 +200,7 @@
   already at its shell succeeds with nothing typed. It never answers a question, before or after the
   exit command, and leaves a person's text in the input box alone; a CLI at work is waited for, or
   its turn is stopped first with `interrupt`. An AI program's definition takes an exit command
-  (`exitText`, in AI program settings); Claude Code and Codex have one built in.
+  (`exitText`, in AI program settings); Claude Code, Codex, opencode and Gemini CLI have one built in.
 - A session check can ask what a tool was given, not only that it ran: a `ran` or `didNot` rule of a
   tool other than `Bash` takes up to four `input` conditions (a field of the tool's input and a
   pattern), such as a code review run at medium or above after the last file change. For it the
@@ -215,6 +215,11 @@
   run starts (`host.exec` and `agent.judge`) also get `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and
   `PDMUX_NODE_ID` in their environment, so a lock file or a log line can name its run. The variables
   need agent 0.1.51 on the host; an older one runs the command without them.
+- Gemini CLI can be used in a workflow like the other coding CLIs: the agent starts it with a model
+  and a permission mode, reads off its screen whether it waits for a prompt, works or asks something,
+  and sends it a prompt of several lines in one piece. Until now it was only known by name. A
+  question it asks, its first start's screens among them, is left for a person. Needs the agent that
+  ships with this version.
 
 ## 0.23.0
 

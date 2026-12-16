@@ -169,7 +169,8 @@ export type FolderTrustDeclare = (typeof FOLDER_TRUST_DECLARES)[number];
 /**
  * The profiles every agent ships. The screen rules were read off real screens
  * (`agent/internal/activity/testdata/screens`, recorded 2026-12-09 from Claude Code 2.1.340,
- * Codex 0.175.0 and opencode 1.19.6); a CLI update that changes its wording is caught there.
+ * Codex 0.175.0 and opencode 1.19.6, and 2026-12-16 from Gemini CLI 0.74.0); a CLI update that
+ * changes its wording is caught there.
  */
 export const AI_PROFILES: readonly AiProfileInput[] = [
 	{
@@ -359,9 +360,71 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 		model: '^\\s*┃  \\w+ · (?P<model>\\S+)',
 	},
 	{
-		// No screen recorded yet: known by its process and its hooks only.
+		// Everything below was read off Gemini CLI 0.74.0 in tmux at 120, 80 and 40 columns
+		// (2026-12-16, testdata/screens/gm-*), with a model server of our own behind it.
+		//
+		// ⚠ ITS OWN ROWS ARE KNOWN BY THEIR FIRST COLUMNS. The status row and the input row start
+		// at column 0 or 1, what the AI writes after `✦ ` or at column 2, a person's prompt at
+		// column 3 after ` > `, and what a program printed stands behind a box's `│`. So the rules
+		// are anchored, and a conversation that quotes these rows does not look like them. Two
+		// rows could be imitated: an answer that is only the `Queued` line reads busy, and a
+		// program that prints a question's last row bare reads waiting, below 80 columns.
 		id: 'gemini',
 		names: ['gemini'],
 		commands: ['gemini'],
+		rules: [
+			// The status row while a turn runs; it starts at column 0 in the short view (Tab twice).
+			// ⚠ `(esc to cancel, 5s)` IS NOT ON EVERY ONE: a long thought cuts it off.
+			{ state: 'busy', pattern: '^ ?[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \\S' },
+			// ⚠ NEITHER IS THE SPINNER. Where the thought leaves no room for the hint at the right
+			// edge (from about 34 characters at 80 columns), the CLI draws the hint over the start
+			// of the row, sometimes with no space after it, and the empty input box below it would
+			// read idle.
+			{ state: 'busy', pattern: '^(?:\\? for shortcuts|press tab twice for more) *\\S' },
+			// ⚠ THE THREE SCREENS OF A RUNNING TURN WITHOUT THAT ROW, each with the empty input box:
+			// a command that has printed nothing for 5 s (a quiet build shows it too, so it is
+			// not a question), a command the keys go to (Tab), and a prompt kept while its MCP
+			// servers start.
+			{ state: 'busy', pattern: '^ ! Shell awaiting input \\(Tab to focus\\)' },
+			{ state: 'busy', pattern: '^│ .*\\(Shift\\+Tab to unfocus\\) │$' },
+			{ state: 'busy', pattern: '^  Queued \\(press ↑ to edit\\):$' },
+			// Shell mode: a person typed `!`, and a prompt would run as a command.
+			{ state: 'draft', pattern: '^ !   Type your shell command' },
+			// This hint stands alone only beside an empty input box with nothing asked (80 columns
+			// and wider). It comes before the questions: the output of a command may quote one.
+			{ state: 'idle', pattern: '^ {20,}(?:\\? for shortcuts|press tab twice for more)$' },
+			// The last row of every question about a tool, and the keys of a question with
+			// choices or a plan. They come before the input row, which stays on screen under the
+			// question with `ui.collapseDrawerDuringApproval` off.
+			{ state: 'waiting', pattern: '^│ [● ] \\d+\\. No, suggest ch' },
+			{ state: 'waiting', pattern: '^│ Enter to (?:select|submit) · ' },
+			// The empty input box, `*` in YOLO mode; the last two are vim mode, where a paste goes in too.
+			{ state: 'idle', pattern: "^ [>*]   (?:Type your message or|Press '(?:Esc' for NORMAL|i' for INSERT) mode\\.)" },
+			// The mode row, which is drawn with the input box and never with a dialog in its place. A
+			// folder just trusted leaves the answered dialog on screen, above the CLI it restarts:
+			// with text in the box, and so no placeholder, that dialog would read as a question.
+			{ state: 'idle', pattern: '^ (?:Shift\\+Tab to accept edits|auto-accept edits|plan Shift\\+Tab to |YOLO Ctrl\\+Y)' },
+			// The dialogs that take the input box's place: the folder's trust, the sign-in, a used-up
+			// quota, /model.
+			{ state: 'waiting', pattern: '^ ?│ +● +\\d+\\. ' },
+			{ state: 'waiting', pattern: '^ ?│ +\\((?:Use|Press) Enter to ' },
+		],
+		// `!` is shell mode: a command half typed there is a person's text too.
+		prompt: '^ [>*!] ',
+		// Flags as `gemini --help` lists them (0.74.0). It has no effort flag, and `--list-models`
+		// prints a description of each model, not one name on a line. A folder that is not trusted
+		// takes no mode: the CLI comes up asking, which its mode row shows.
+		launch: {
+			command: 'gemini',
+			model: ['--model', '{}'],
+			permission: [
+				{ mode: 'acceptEdits', args: ['--approval-mode', 'auto_edit'], shown: '^ auto-accept edits\\b' },
+				{ mode: 'plan', args: ['--approval-mode', 'plan'], shown: '^ plan Shift\\+Tab to ' },
+				{ mode: 'bypass', args: ['--approval-mode', 'yolo'], shown: '^ YOLO Ctrl\\+Y' },
+				{ mode: 'default', args: [], shown: '^ Shift\\+Tab to accept edits' },
+			],
+			enterDelayMs: 150,
+			paste: true,
+		},
 	},
 ];

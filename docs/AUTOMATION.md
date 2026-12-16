@@ -92,6 +92,12 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   accept, §5, with `folderTrust.declares`, which only names what a question declares) are kept the same way. A definition with its own screen patterns has neither, so
   both are left for a person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
+- **Gemini CLI** is read by its screen alone, as version 0.74.0 draws it; the agent sets up no hooks for it. It takes a model and
+  the modes `acceptEdits`, `plan` and `bypass`, and no effort. The first start in a folder asks whether to trust it, and the first
+  start on a host how to sign in: the session then reads `waiting`, nothing is typed, and a person answers. A folder that is not
+  trusted takes no mode: the CLI comes up asking, and the session's `permissionMode` says `default`. A command that has printed nothing for
+  five seconds reads `busy` although the CLI writes `Shell awaiting input`, because a quiet build shows the same row. An agent
+  before this answers a start with `PROGRAM_NOT_STARTABLE`.
 - **How a program is ended** is the definition's `exitText`: one line of 1 to 64 characters with no control character
   (`AI_PROGRAM_EXIT_INVALID`), typed by a workflow's `agent.stop` ([WORKFLOWS.md](WORKFLOWS.md) §3.17). A definition that
   replaces a built-in without one keeps the built-in's. It stays on the server: no agent is sent it.

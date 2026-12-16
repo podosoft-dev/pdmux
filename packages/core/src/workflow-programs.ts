@@ -45,7 +45,9 @@ export interface ProgramCaps {
  * "an alias for the latest model (e.g. 'sonnet' or 'opus')").
  *
  * `exitText` is what `agent.stop` types to end the CLI (2026-12-16: the command each lists
- * itself, Claude Code 2.1.348 `/exit` and Codex 0.178.0 `/quit`).
+ * itself, Claude Code 2.1.348 `/exit`, Codex 0.178.0 `/quit`, opencode 1.19.6 `/exit` and
+ * Gemini CLI 0.74.0 `/quit`; the last two were pasted into the running CLI, which went back to
+ * its shell, opencode after about five seconds).
  *
  * ⚠ A PROGRAM NOBODY CHECKED HAS NONE. A guess would go to a model as a prompt; without one the
  * step types nothing and says where to write the command (`STOP_NO_COMMAND`).
@@ -53,8 +55,8 @@ export interface ProgramCaps {
 export const BUILTIN_PROGRAM_HINTS: Readonly<Record<string, { label: string; efforts?: readonly string[]; models?: readonly string[]; exitText?: string }>> = {
 	claude: { label: 'Claude Code', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], models: ['sonnet', 'opus', 'haiku'], exitText: '/exit' },
 	codex: { label: 'Codex', efforts: ['minimal', 'low', 'medium', 'high', 'xhigh'], exitText: '/quit' },
-	opencode: { label: 'opencode' },
-	gemini: { label: 'Gemini CLI' },
+	opencode: { label: 'opencode', exitText: '/exit' },
+	gemini: { label: 'Gemini CLI', exitText: '/quit' },
 };
 
 /** The parts of a profile (`aiProfileSchema`) that say what a start may ask. */

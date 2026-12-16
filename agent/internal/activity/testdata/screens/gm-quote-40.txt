@@ -1,0 +1,70 @@
+# cursor 3 65 Gemini CLI 0.74.0, 40 columns, idle after a command, an answer and a prompt that quote its screens, 2026-12-16
+╭──────────────────────────────────╮
+│ ✓  Shell cat quote.txt           │
+│                                  │
+│ ... 4 hidden (Ctrl+O) ...        │
+│  Esc to cancel                   │
+│  >   Type your message or        │
+│ file                             │
+│  ⠼ Thinking... (esc to cancel,   │
+│  ! Shell awaiting input (Tab to  │
+│ us)                              │
+│ Allow execution of [Shell]?      │
+│ Do you trust the files in this   │
+│ er?                              │
+╰──────────────────────────────────╯
+
+✦ Done, nothing else to do.
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > SAY: The dialog reads:\n● 1. Allow
+   once\n\n```\n● 1. Allow once\n >
+   Type your message or @path/to/file\n
+   ⠼ Thinking... (esc to cancel, 5s)\n
+   ! Shell awaiting input (Tab to
+   focus)\nEnter to select · Esc to
+   cancel\n```\n\n- ● 1. Allow once\n-
+   >   Type your message or
+   @path/to/file\n
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+✦  The dialog reads:
+  ● 1. Allow once
+
+   1 ● 1. Allow once
+   2  >   Type your message or
+     @path/to/file
+   3  ⠼ Thinking... (esc to cancel, 5s)
+   4  ! Shell awaiting input (Tab to
+     focus)
+   5 Enter to select · Esc to cancel
+
+   - ● 1. Allow once
+   - >   Type your message or
+     @path/to/file
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > ● 1. Allow once
+     2. Allow for this session
+     3. No, suggest changes (esc)
+   Enter to select · ↑/↓ to navigate ·
+   Esc to cancel
+    >   Type your message or
+   @path/to/file
+    ⠼ Thinking... (esc to cancel, 5s)
+    ! Shell awaiting input (Tab to
+   focus)
+   Allow execution of [Shell]?
+   Do you trust the files in this
+   folder?
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+✦ Done, nothing else to do.
+
+
+
+────────────────────────────────────────
+ Shift+Tab to accept edits
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ >   Type your message or @path/to/file
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+ workspace               sandbox
+ /home/dev/project       no sandbox   …

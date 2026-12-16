@@ -516,7 +516,9 @@ func TestDispatchStart(t *testing.T) {
 			}
 		}
 
-		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "gemini", "", "", "default", "", startConsent{})
+		known := quick()
+		known.profiles = append(known.profiles, activity.Profile{ID: "known", Names: []string{"known"}})
+		_, err = known.start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "known", "", "", "default", "", startConsent{})
 		codeIs(t, err, "PROGRAM_NOT_STARTABLE")
 		_, err = quick().start(ctx, &scripted{looks: []dispatchLook{at("shell", "")}}, "claude", "opus;id", "", "default", "", startConsent{})
 		codeIs(t, err, "LAUNCH_VALUE_INVALID")

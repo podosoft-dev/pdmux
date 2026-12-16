@@ -1,0 +1,45 @@
+# cursor 0 43 Gemini CLI 0.74.0, 40 columns, a question with choices (ask_user), 2026-12-16
+run commands
+4. Be specific for the best results
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > TOOL:write_file
+   {"file_path":"b2.txt","content":"hel
+   lo\nworld\n"}
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+  -  WriteFile  b2.txt
+   → Rejected (+2, -0)
+
+      1 hello
+      2 world
+
+
+
+ℹ Request cancelled.
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > TOOL:ask_user
+   {"questions":[{"question":"Which one
+   should I
+   use?","header":"Choice","type":"choi
+   ce","options":[{"label":"First","des
+   cription":"the first
+   way"},{"label":"Second","description
+   ":"the second way"}]}]}
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────────╮
+│ Answer Questions                     │
+│                                      │
+│ Which one should I use?              │
+│                                      │
+│ ● 1.  First                          │
+│       the first way                  │
+│   2.  Second                         │
+│       the second way                 │
+│   3.  Enter a custom value           │
+│                                      │
+│ Enter to select · ↑/↓ to navigate ·  │
+│ Esc to cancel                        │
+╰──────────────────────────────────────╯
+
+

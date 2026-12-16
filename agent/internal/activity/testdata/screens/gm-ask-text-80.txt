@@ -1,0 +1,23 @@
+# cursor 4 17 Gemini CLI 0.74.0, 80 columns, a question to answer in words (ask_user), 2026-12-16
+$ gemini
+
+ ▝▜▄     Gemini CLI v0.74.0
+   ▝▜▄
+  ▗▟▀    Authenticated with gemini-api-key /auth
+ ▝▀
+
+▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+ > TOOL:ask_user {"questions":[{"question":"What shall the file be
+   called?","header":"Name","type":"text","placeholder":"a name"}]}
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+
+╭──────────────────────────────────────────────────────────────────────────────╮
+│ Answer Questions                                                             │
+│                                                                              │
+│ What shall the file be called?                                               │
+│                                                                              │
+│ > a name                                                                     │
+│                                                                              │
+│                                                                              │
+│ Enter to submit · Esc to cancel                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯

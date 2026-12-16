@@ -1,0 +1,37 @@
+# cursor 0 1 opencode 1.19.6, 120 columns, a tenth of a second after Enter: its screen is gone, its process ends 5 s later, 2026-12-16
+$ opencode
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

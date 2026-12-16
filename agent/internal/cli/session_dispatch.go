@@ -19,7 +19,8 @@ import (
 const dispatchHelp = `Usage:
   pdmux-agent session state <name> [--tmux] [--json]
   pdmux-agent session send  <name> [--tmux] [--no-submit] [--json] < prompt.txt
-  pdmux-agent session start <name> --program claude|codex|opencode [--model m]
+  pdmux-agent session start <name> --program claude|codex|opencode|gemini
+                            [--model m]
                             [--effort e] [--mode default|acceptEdits|bypass]
                             [--cwd dir] [--tmux] [--json]
 
