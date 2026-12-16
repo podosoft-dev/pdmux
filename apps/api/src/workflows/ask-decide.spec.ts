@@ -76,7 +76,7 @@ describe("[TC-PDFLOW-648] what an answer sends: its meaning, never a key, never 
     expect(readDecision(judged({ decision: "answer", choices: [3], reason: "x" }), question()).ok).toBe(false);
     expect(readDecision(judged({ decision: "answer", choices: [1, 1], reason: "x" }), question()).ok).toBe(false);
     expect(readDecision({ exitCode: 1, stdout: "" }, question()).ok).toBe(false);
-    expect(readDecision(judged({ decision: "allow-once", reason: "x" }, { is_error: true, result: "Not signed in" }), permission)).toEqual({ ok: false, message: "Not signed in", costUsd: 0.0123 });
+    expect(readDecision(judged({ decision: "allow-once", reason: "x" }, { is_error: true, result: "Not signed in" }), permission)).toEqual({ ok: false, message: "The CLI reported an error", said: "Not signed in", costUsd: 0.0123 });
     expect(readDecision(judged({ decision: "person", reason: "It deletes data" }), plan)).toMatchObject({ ok: true, act: { kind: "person" }, reason: "It deletes data" });
   });
 });
@@ -123,7 +123,7 @@ describe("[TC-PDFLOW-655] the judge sees only text: no tool, no MCP server, an e
     const old = readDecision({ exitCode: 1, stdout: "", stderr: "error: unknown option '--safe-mode'" }, permission);
     expect(old).toEqual({ ok: false, costUsd: null, message: expect.stringContaining("update Claude Code") });
     const costly = readDecision({ exitCode: 1, stdout: JSON.stringify({ is_error: true, result: "overloaded", total_cost_usd: 0.04 }) }, permission);
-    expect(costly).toEqual({ ok: false, message: "overloaded", costUsd: 0.04 });
+    expect(costly).toEqual({ ok: false, message: "The CLI ended in an error (exit code 1)", said: "overloaded", costUsd: 0.04 });
   });
 });
 

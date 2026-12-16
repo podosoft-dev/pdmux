@@ -49,6 +49,8 @@ export interface EngineRun {
   out: Outbound[];
   /** What a command answers, by its name; exit 0 and no output otherwise. */
   answers: Map<string, Partial<ExecResult>>;
+  /** Set while a test keeps an answer back: `settle` then waits for no answer. */
+  held: boolean;
   /** Runs every job that is due, and waits for what a step sent to be answered. */
   settle(): Promise<void>;
   /** Saves `raw` and starts it by hand. */
@@ -201,13 +203,13 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     }
   };
   const fixture: EngineRun = {
-    db, engine, service, clock, out, answers,
+    db, engine, service, clock, out, answers, held: false,
     async settle() {
       // A command's or a request's answer is recorded off the job that sent it: wait while a step waits for one.
       for (let tries = 0; tries < 500; tries++) {
         await drain();
         const open = await repos.steps.find({ where: { status: "waiting" } });
-        if (!open.some((step) => step.wakeKind === "exec" || step.wakeKind === "http") && !jobs.some((job) => job.dueAt <= clock.now)) return;
+        if ((fixture.held || !open.some((step) => step.wakeKind === "exec" || step.wakeKind === "http")) && !jobs.some((job) => job.dueAt <= clock.now)) return;
         await Bun.sleep(2);
       }
       throw new Error("A step never got its answer");

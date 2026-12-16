@@ -9,6 +9,7 @@ import type { AppContext } from "../core/services";
 import { ServiceRegistry } from "../core/services";
 import { Shutdown } from "../core/shutdown";
 import { DesktopRouter } from "../desktop/desktop-router";
+import { resolveScopeId } from "../fleet/session-scope";
 import { TerminalRelayService } from "../terminal/terminal-relay.service";
 import { PdmuxGateway } from "./pdmux.gateway";
 import { pdmuxHttpPlugin } from "./pdmux.http";
@@ -170,12 +171,16 @@ describe("a read API key at the terminal socket", () => {
 });
 
 /** The host file routes with a faked agent side; each call says which root it was asked for. */
-function filesApp(as: AuthSession): { handle(request: Request): Response | Promise<Response>; reached: ReturnType<typeof mock> } {
+function filesApp(as: AuthSession | null): { handle(request: Request): Response | Promise<Response>; reached: ReturnType<typeof mock> } {
   const reached = mock((..._args: unknown[]) => undefined);
   const chunk = mock(async (...args: unknown[]) => { reached(...args); return { data: "", size: 0, eof: true, error: null }; });
   const pdmux = {
     database: { assertReady: (): void => undefined },
-    auth: { requireSession: mock(async () => as), requireAdmin: mock(async () => as), session: mock(async () => as) },
+    auth: {
+      // Nobody signed in: what Better Auth's guard answers.
+      requireSession: mock(async () => { if (!as) throw new AppException("UNAUTHORIZED", "Sign in", 401); return as; }),
+      requireAdmin: mock(async () => as), session: mock(async () => as),
+    },
     audit: { recordRequest: mock(async () => undefined) },
     agentFiles: {
       list: async (...args: unknown[]) => { reached(...args); return { path: "", entries: [], error: null }; },
@@ -223,6 +228,24 @@ describe("a read API key at the host file routes", () => {
   it("[TC-PDFILE-080] cannot read a file, from the home or the temporary root", async () => { await expectTiers("content"); });
   it("[TC-PDFILE-081] cannot resolve a path", async () => { await expectTiers("resolve"); });
   it("[TC-PDFILE-082] cannot download a file, from the home or the temporary root", async () => { await expectTiers("download"); });
+
+  it("[TC-PDFILE-103] copying a whole file asks the download route, which gives it to nobody who may not see the file", async () => {
+    // The address `files.url` of the web app makes for a file of the temporary folder and for one with spaces and Hangul.
+    for (const path of ["/tmp/s/a.md&root=temp", "\ubcf4\uace0 \uc11c.md"]) {
+      const [name, root] = path.split("&");
+      const url = `http://localhost/hosts/host-1/files/download?path=${encodeURIComponent(name ?? "")}${root ? `&${root}` : ""}`;
+      for (const [who, status] of [[null, 401], ["read", 403]] as const) {
+        const app = filesApp(who ? sessionOf(who) : null);
+        expect((await app.handle(new Request(url))).status, String(who)).toBe(status);
+        expect(app.reached).not.toHaveBeenCalled();
+      }
+      // A person gets it, and only of a host of their own organization: the host is looked up under it.
+      const person = sessionOf("person");
+      const app = filesApp(person);
+      expect((await app.handle(new Request(url))).status).toBe(200);
+      expect(app.reached.mock.calls[0]?.slice(0, 3)).toEqual([resolveScopeId(person), "host-1", name]);
+    }
+  });
 
   it("[TC-PDFILE-083] cannot reach a desktop-bound host's files through the desktop router either", async () => {
     const forward = async (credential: Credential): Promise<string> => {

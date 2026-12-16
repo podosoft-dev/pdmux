@@ -937,6 +937,13 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(JSON.stringify(edit?.inputSchema)).toMatch(/config: \{ ALL the step's settings \}/);
   });
 
+  it("tells the model that a lock group is the organization's, not one host's, and that it reserves no host", async () => {
+    const { client } = await connectFleet("operate");
+    const create = JSON.stringify((await client.listTools()).tools.find((tool) => tool.name === "workflow_create"));
+    expect(create).toMatch(/The group is the organization's and holds on every host at once, whichever hosts the runs work on, so no lock file on a host is needed/);
+    expect(create).toMatch(/it keeps no host and no session from a person, another tool or a workflow without the group/);
+  });
+
   it("[TC-PDMCP-138] says an approval's time limit takes its timeout branch, chooses nothing, and takes no late answer", async () => {
     const { client } = await connectFleet("operate");
     const tools = (await client.listTools()).tools;

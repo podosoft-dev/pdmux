@@ -8,7 +8,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
-import { attemptCosts } from "./judge-attempts";
+import { answersCost, attemptCosts } from "./judge-attempts";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
@@ -358,7 +358,7 @@ export function judgeCost(steps: readonly StepView[]): number | null {
   let reported = false;
   for (const step of steps) {
     if ((step.nodeType !== "agent.judge" && step.nodeType !== "agent.task") || step.carriedFromRunId) continue;
-    for (const cost of step.nodeType === "agent.judge" ? attemptCosts(step.output) : [step.output?.costUsd]) {
+    for (const cost of step.nodeType === "agent.judge" ? attemptCosts(step.output) : [answersCost(step.output)]) {
       if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) continue;
       if (cost === 0 && step.nodeType === "agent.task") continue;
       total += cost;

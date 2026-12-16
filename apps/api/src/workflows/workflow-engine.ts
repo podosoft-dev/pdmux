@@ -163,7 +163,7 @@ import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
-import { keptAttempts, nextAttemptOutput } from "./judge-attempts";
+import { keptAttempts, nextOutput, withLateCost } from "./judge-attempts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
@@ -2127,7 +2127,7 @@ export class WorkflowEngine {
       await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     } else {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: step.nodeType === "agent.judge" ? nextAttemptOutput(step.output, { at: step.finishedAt ?? this.date(), code: step.code, message: step.message }) : null, code: null, message: null, branch: null, decision: null,
+        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: nextOutput(step.nodeType, step.output, { at: step.finishedAt ?? this.date(), code: step.code, message: step.message, commandId: step.dispatchId }), code: null, message: null, branch: null, decision: null,
         wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, startedAt: null, finishedAt: null, updatedAt: this.date(),
       }));
       await this.wake(step.id);
@@ -3464,7 +3464,9 @@ export class WorkflowEngine {
     } else {
       // A judge's earlier attempts stay on its step: this answer is written beside them.
       const earlier = judge ? keptAttempts((await this.repos.steps.findOne({ where: { id: stepId } }))?.output) : {};
-      await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}), ...earlier }, updatedAt: this.date() });
+      const verdict = judge ? readVerdict(result, judge) : null;
+      const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...earlier }, updatedAt: this.date() });
+      if (verdict && !kept.affected) await this.addLateCost(stepId, commandId, verdict.costUsd);
     }
     const released = await this.deps.slots.release(stepId);
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
@@ -3489,6 +3491,17 @@ export class WorkflowEngine {
     });
     await this.wakeSlotWaiters(released);
     await this.wake(stepId);
+  }
+
+  /** A judge's answer that came after a person tried the step again: what it cost still counts. Read again when the step moved meanwhile. */
+  private async addLateCost(stepId: string, commandId: string, costUsd: number | null): Promise<void> {
+    for (let tries = 0; tries < 5; tries++) {
+      const step = await this.repos.steps.findOne({ where: { id: stepId } });
+      const output = step ? withLateCost(step.output, commandId, costUsd) : null;
+      if (!step || !output) return;
+      const moved = await this.repos.steps.update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
+      if (moved.affected) return;
+    }
   }
 
   /**
@@ -4871,11 +4884,11 @@ export class WorkflowEngine {
     const delayMs = Math.min(10 * 60_000, Math.max(1_000, base * 2 ** step.attempt));
     const moved = await this.repos.steps.update(
       { id: step.id, status: "running" },
-      {
+      stepPatch({
         status: "queued",
         attempt: step.attempt + 1,
         dispatchId: null,
-        output: node.type === "agent.judge" ? nextAttemptOutput(result.output ?? step.output, { at: this.date(), code: result.code, message: result.message }) : null,
+        output: nextOutput(node.type, result.output ?? step.output, { at: this.date(), code: result.code, message: result.message }),
         code: result.code ?? null,
         message: result.message ? cutText(result.message, 512) : null,
         wakeKind: null,
@@ -4884,7 +4897,7 @@ export class WorkflowEngine {
         wakeAt: null,
         startedAt: null,
         updatedAt: this.date(),
-      },
+      }),
     );
     if (!moved.affected) return true;
     await this.wakeSlotWaiters(await this.deps.slots.release(step.id));

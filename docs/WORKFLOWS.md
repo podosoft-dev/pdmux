@@ -670,7 +670,7 @@ project and repository are placeholders to change.
 
 ### 3.5 Asking an AI to decide: `agent.judge`
 
-A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every attempt at them (one that failed cost money too), and of what the AI's answers to the CLI's questions cost in its `agent.task` steps (3.6.1), every pass counted, and `null` when neither reported one (the run page then draws no line). Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
+A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every attempt at them (one that failed cost money too), and of what the AI's answers to the CLI's questions cost in its `agent.task` steps (3.6.1), every pass and every attempt counted, and `null` when neither reported one (the run page then draws no line). A judge whose answer comes after its step stopped waiting for it (a timeout, a person who tried the step again) is counted when it arrives, on the attempt it belongs to; its answer is not used. Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
 
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
 acceptable. It runs the Claude Code CLI once, headless, on a host and reads its structured answer.
@@ -1083,7 +1083,7 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
   the credentials of an address become `***`), `answer` (what was pressed, in words),
-  `reason`, `by` (`ai`, `pdmux` for its own result file or its own refusal, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `refused` (on a refusal by `pdmux`: `partial`, a command shown in part, or `outside`, a write outside the working folder; a run of before has none, and its refusals were `partial`), `why` (the code of `held` below, when pdmux wrote the reason; the run page words it in its reader's language, and `reason` keeps the English; absent when the reason is the AI's own), `detail` (what those words leave out: the value the rules name, the judge program's message), `costUsd`, `durationMs`. `costUsd` on
+  `reason`, `by` (`ai`, `pdmux` for its own result file or its own refusal, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `refused` (on a refusal by `pdmux`: `partial`, a command shown in part, or `outside`, a write outside the working folder; a run of before has none, and its refusals were `partial`), `why` (the code of `held` below, when pdmux wrote the reason; the run page words it in its reader's language, and `reason` keeps the English; absent when the reason is the AI's own), `detail` (what those words leave out: the value the rules name, the judge program's own words, where `reason` says only how it ended), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost; `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
   `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`, `partial`, `outside`; the
@@ -2890,6 +2890,9 @@ in use and says which other workflows have the one you chose). A workflow is in 
   not keep an exclusive one waiting for ever. A run held back by `maxRuns` or by its owner's limit is
   not in the line and holds nobody up; when it has room again it takes the place it had. A run that
   waits for its start approval is not in the line yet.
+- **It is not a host's.** The group holds wherever its runs work: a deployment on one host waits for an
+  issue run on another, which a lock file on one of them cannot do. Nor does it reserve a host: a
+  person, another tool and a workflow without the group go on as they did.
 - **Every start waits**: by hand, by a webhook, an event, a key, a dry run, and in a workflow that is
   turned off. A schedule's tick makes one run that waits, and no second one while it does. Trying a
   failed run's step again is refused (409 `GROUP_BUSY`, naming the runs) while another run holds the

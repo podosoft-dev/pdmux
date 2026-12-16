@@ -64,7 +64,7 @@ export type AskAct =
   | { kind: "revise"; words: string }
   | { kind: "person" };
 
-export type AskVerdict = { ok: true; act: AskAct; reason: string; costUsd: number | null; durationMs: number | null } | { ok: false; message: string; costUsd: number | null };
+export type AskVerdict = { ok: true; act: AskAct; reason: string; costUsd: number | null; durationMs: number | null } | { ok: false; message: string; costUsd: number | null; said?: string };
 
 export const DECISIONS_MAX = 50;
 const QUESTION_MAX = 300;
@@ -314,7 +314,11 @@ export function readDecision(result: Pick<ExecResult, "exitCode" | "stdout"> & P
     return { ok: false, costUsd, message: "Claude Code on this host does not know a flag the judge needs (--tools, --strict-mcp-config, --safe-mode); update Claude Code there" };
   }
   if (result.exitCode === 125 && !body) return { ok: false, costUsd, message: "The host could not make an empty folder for the judge" };
-  if (failed) return { ok: false, costUsd, message: cutText(said, 300) || `The judge exited with ${String(result.exitCode)}` };
+  // ⚠ THE SENTENCE IS PDMUX'S OWN: what the CLI printed goes beside it (`said`), never into it.
+  if (failed) {
+    const words = cutText(said, 300);
+    return { ok: false, costUsd, message: result.exitCode === 0 ? "The CLI reported an error" : `The CLI ended in an error (exit code ${String(result.exitCode)})`, ...(words ? { said: words } : {}) };
+  }
   if (!body) return { ok: false, costUsd, message: "The judge did not answer in JSON" };
   const act = answer ? actOf(ask, answer) : null;
   if (!answer || !act) return { ok: false, costUsd, message: "The judge's answer did not fit the question" };

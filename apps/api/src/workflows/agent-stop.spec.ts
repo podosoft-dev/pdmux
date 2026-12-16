@@ -380,6 +380,35 @@ describe("agent.stop and the run around it", () => {
     expect((await h.run(runId)).status).toBe("cancelled");
   });
 
+  /**
+   * The case above ends at the first look: a cancelled step is never taken up again. This one is already taken up, and
+   * the run's lease, which the dispatch would refuse without, is not given back yet: only the write that comes before a
+   * request (`status: "running"`, in `save` and again in `send`) can still stop it.
+   */
+  it("[TC-PDFLOW-977] a run cancelled while the step is on its way to the exit command sends none", async () => {
+    const h = await harness({ leaseStays: true });
+    const runId = await atStop(h, "busy", { interrupt: true });
+    await h.agent();
+    // From here on the next report is the one the exit command follows, and the step reads the host before it sends.
+    const taken: string[] = [];
+    h.meanwhile = async () => {
+      taken.push((await h.step(runId)).status);
+      await h.service.cancelRun(ORG, runId, OWNER);
+    };
+    await h.report();
+    expect(taken).toEqual(["running"]);
+    expect(actions(h)).toEqual(["interrupt"]);
+    expect(h.typed).toEqual([]);
+    expect((await h.run(runId)).status).toBe("cancelled");
+    // The same road without the cancellation does reach the exit command.
+    const other = await harness();
+    await atStop(other, "busy", { interrupt: true });
+    await other.agent();
+    expect(actions(other)).toEqual(["interrupt"]);
+    await other.report();
+    expect(actions(other)).toEqual(["interrupt", "send"]);
+  });
+
   it("[TC-PDFLOW-981] a dry run ends the program too", async () => {
     const h = await harness();
     const runId = await atStop(h, "idle", {}, { dryRun: true });

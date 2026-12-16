@@ -161,8 +161,11 @@
   is shown as not used, and the run still takes the failure's way; no template, condition, notification or audit row can
   read it. A retry keeps the attempts before it (the ten newest, `output.previousAttempts`), and the failed step's message
   is the CLI's list of errors or its standard error when it gave no text. **What changes**: a run's AI decision cost now
-  counts every attempt, so it can be higher than before; a judge's `reason` is kept to 600 characters; a read-tier key no
+  counts every attempt, an answer that came too late to be used, and what a task's questions cost before the task was tried
+  again, so it can be higher than before; a judge's `reason` is kept to 600 characters; a read-tier key no
   longer gets the sentence of a failed judge, on the step or the run, only its code.
+- When the program that judges a CLI's question fails, the record's `reason` is pdmux's own sentence with the exit code, and
+  the program's words are in `detail`, which a read-tier key does not get.
 - A notification, a hand-over, an approval or an issue comment that reads a step which did not run goes out with `—` in
   that place, instead of failing: the notification that tells you about a failure used to fail because of it, and the run
   ended with nobody told. Only the output of a step is written so; a missing input, and any missing value in a command, a

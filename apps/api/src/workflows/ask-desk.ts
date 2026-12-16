@@ -499,7 +499,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     // Read: the judge's raw words leave the step with the next save; its decision keeps them masked.
     const { deskResult: _read, ...unread } = this.step.output ?? {};
     this.step = { ...this.step, output: unread };
-    if (!verdict.ok) return this.hold(ask, "judge-failed", `The judge could not answer: ${verdict.message}`, { costUsd: verdict.costUsd, durationMs: null }, undefined, verdict.message);
+    if (!verdict.ok) return this.hold(ask, "judge-failed", `The judge could not answer: ${verdict.message}`, { costUsd: verdict.costUsd, durationMs: null }, undefined, verdict.said ?? verdict.message);
     const cost = { costUsd: verdict.costUsd, durationMs: verdict.durationMs };
     if (verdict.act.kind === "person" || !ask) return this.hold(ask, "judge", verdict.reason || HELD_REASON.judge, cost);
     if (verdict.act.kind === "allow" && ask.mode === "auto") return this.hold(ask, "auto-mode", HELD_REASON["auto-mode"], cost);

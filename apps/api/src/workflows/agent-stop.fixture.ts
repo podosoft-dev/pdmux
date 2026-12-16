@@ -53,6 +53,8 @@ export interface StopHarness {
   typed: string[];
   presses: number;
   submits: Array<{ id: string; action: string; request: Json }>;
+  /** Runs once, the next time a step looks at the host: what somebody else does while that step works. */
+  meanwhile: (() => Promise<void>) | null;
   flags: { automation: boolean };
   options: HarnessOptions;
   /** Runs every job that is due. */
@@ -80,6 +82,8 @@ export interface HarnessOptions {
   queued?: boolean;
   /** A person typed in the session: its lease takes nothing more. */
   intervened?: boolean;
+  /** An ended run's lease is not given back yet: its steps are closed first, and then each lease is let go. */
+  leaseStays?: boolean;
 }
 
 let shared: { db: DataSource; root: string } | null = null;
@@ -151,6 +155,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     setRunTags: async () => false,
     acknowledgeIntervention: async () => ({ acknowledged: false }),
     async releaseLease(_organizationId: string, leaseId: string): Promise<{ released: boolean }> {
+      if (options.leaseStays) return { released: false };
       await slots.release(leaseId);
       return { released: leases.delete(leaseId) };
     },
@@ -178,7 +183,12 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     dispatch: dispatch as unknown as EngineDependencies["dispatch"],
     hosts: {
       list: async (organizationId) => (organizationId === ORG ? [view()] : []),
-      getView: async () => view(),
+      getView: async () => {
+        const act = made.meanwhile;
+        made.meanwhile = null;
+        await act?.();
+        return view();
+      },
       getById: async (id) => (id === HOST ? { organizationId: ORG } : null),
       heartbeatReceivedAt: () => heard.at,
     },
@@ -211,6 +221,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     typed: [],
     presses: 0,
     submits: [],
+    meanwhile: null,
     flags: { automation: true },
     async drain() {
       for (let ran = 0; ; ran++) {
