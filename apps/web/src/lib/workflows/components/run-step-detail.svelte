@@ -24,7 +24,7 @@
   import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { stopLines } from "../stop-view";
-  import { outputRows } from "../step-output";
+  import { NOTIFY_BODY_KEPT, outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
@@ -68,6 +68,9 @@
   const refused = $derived(startWaitingText(step?.output ?? null, copy.runView, true, step?.code ?? null));
   const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
 
+  /** What a notify step sent, kept whole in the output: shown folded, as plain text, below the rows. */
+  const sentBody = $derived(step?.nodeType === "notify" && typeof step.output?.message === "string" && step.output.message !== "" ? { text: step.output.message, cut: step.output.truncated === true } : null);
+
   /** Said as a sentence above (`acceptedText`), not as a row. */
   const SAID: ReadonlySet<string> = new Set(ACCEPTED_KEYS);
 
@@ -75,7 +78,7 @@
   function omitted(nodeType: string): (key: string) => boolean {
     const hidden = hiddenOutputKeys(nodeType);
     const said = saidKeys(nodeType);
-    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || SAID.has(key);
+    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || SAID.has(key) || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
   }
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
@@ -236,6 +239,14 @@
             </li>
           {/if}
         </ul>
+      {/if}
+      {#if sentBody}
+        <details class="grid min-w-0 gap-2 text-xs" data-testid="workflow-step-sent-body">
+          <summary class="text-muted-foreground min-h-8 cursor-pointer text-xs font-medium">{copy.runView.sentBody}</summary>
+          <!-- Plain text, never markdown or HTML: the body can hold what an issue or a command printed. -->
+          <pre class="bg-muted max-h-60 overflow-auto rounded-sm p-2 font-mono text-2xs whitespace-pre-wrap wrap-anywhere select-text" data-testid="workflow-step-sent-body-text">{sentBody.text}</pre>
+          {#if sentBody.cut}<p class="text-muted-foreground" data-testid="workflow-step-sent-body-cut">{fmt(copy.runView.sentBodyCut, { kept: NOTIFY_BODY_KEPT.toLocaleString(i18n.locale) })}</p>{/if}
+        </details>
       {/if}
       {#if rows.length > 0}
         <div class="grid min-w-0 gap-1">

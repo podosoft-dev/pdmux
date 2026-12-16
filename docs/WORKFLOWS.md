@@ -218,7 +218,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `outcomes` makes the command choose a branch by its own result (§3.16). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
-| `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
+| `notify` | sends a notification (`title`, `message`, `level`; the output is `title` and the sent `message`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
@@ -323,7 +323,10 @@ an administrator configured on the Settings page decide who receives it. The eve
 filled-in `title` and `message` (the title again when the message is empty), as the author wrote
 them in every language, a link to the run's page, and a severity from `level`: `info`, `warning`,
 or `critical` for `error`. The step succeeds once the event is handed to the notifier; a delivery
-that fails afterwards is logged and does not fail the run. Only an engine started without a
+that fails afterwards is logged and does not fail the run. A message longer than 4,000 characters is cut there and ends with a sentence that says
+so (and, with the run's link, that the rest is behind it); a shorter one goes out as written. The step's output keeps the
+sent message (`message`, up to 16,384 characters, and `truncated: true` when that is cut too), shown folded on the
+run's page; a read-tier key never sees step output, and no audit entry or log line holds it. Only an engine started without a
 notifier (`workflow.module.ts` always gives it one) skips the step with `NOTIFIER_UNAVAILABLE`,
 and the run continues.
 

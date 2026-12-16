@@ -31,7 +31,7 @@ describe("a workflow that paused itself", () => {
     expect(heldRunNote({ ...run, status: "running" }, english.workflows)).toBeNull();
   });
 
-  it("[TC-PDWEB-438] an open page follows the switch and keeps what is being edited", async () => {
+  it("[TC-PDWEB-438] [TC-PDWEB-481] an open page follows the switch and keeps what is being edited", async () => {
     const detail = { id: "a", name: "Mine", currentVersion: 3, enabled: true, enabledAt: AT, paused: null, heldRuns: 0 } as unknown as WorkflowDetail;
     const paused = { at: AT, runId: "r", reason: "x" };
     expect(withSwitch(detail, { ...detail, name: "Theirs", currentVersion: 4, enabled: false, enabledAt: null, paused, heldRuns: 2 })).toEqual({ ...detail, enabled: false, enabledAt: null, paused, heldRuns: 2 });

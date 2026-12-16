@@ -3191,6 +3191,8 @@
         }
       },
       "output": "출력",
+      "sentBody": "보낸 글",
+      "sentBodyCut": "앞의 {kept}자만 여기에 남아 있습니다.",
       "decision": "{name} 님이 「{option}」(으)로 답함",
       "acceptedFolderTrust": "CLI가 시작한 폴더를 믿을지 물어 소유자를 대신해 동의함 (「{setting}」)",
       "acceptedFolderTrustIn": "CLI가 시작한 폴더를 믿을지 물어 소유자를 대신해 동의함 (「{setting}」): {folder}",

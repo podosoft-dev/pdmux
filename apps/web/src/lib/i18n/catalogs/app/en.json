@@ -3191,6 +3191,8 @@
         }
       },
       "output": "Output",
+      "sentBody": "Text that was sent",
+      "sentBodyCut": "Only the first {kept} characters are kept here.",
       "decision": "Answered “{option}” by {name}",
       "acceptedFolderTrust": "Answered yes for the owner when the CLI asked whether to trust the folder it started in, as “{setting}” allows",
       "acceptedFolderTrustIn": "Answered yes for the owner when the CLI asked whether to trust the folder it started in, as “{setting}” allows: {folder}",

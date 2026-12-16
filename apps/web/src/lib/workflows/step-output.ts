@@ -29,3 +29,6 @@ export function outputRows(output: Record<string, unknown> | null, omit: (key: s
     return [{ key, text: cut, block: cut.includes("\n") || cut.length > 80, whole: false }];
   });
 }
+
+/** How much of a sent notification's body the engine keeps (`notify-body.ts` in the API); the run view says so when it is cut. */
+export const NOTIFY_BODY_KEPT = 16_384;

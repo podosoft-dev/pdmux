@@ -3,6 +3,7 @@ import { cutText, wellFormedDeep } from "../common/text-cut";
 import { ProductLogger } from "../logging/product-logger";
 import { notify, notifyLinkOrigin, type NotifyActionRequest, type NotifyRequest } from "../notify/notify-service";
 import type { NoticeObserver, NoticeSubject } from "./notice-subject";
+import { fitMessage } from "./notice-cut";
 import { NOTICE_COPY, NOTICE_LOCALES, type NoticeCopy, type NoticeLocale, type NoticeText } from "./notice-copy";
 import type { PersonalAudience, PersonalFeed } from "./personal-feed";
 
@@ -114,7 +115,7 @@ export class PdmuxNotices {
     const link = notice.link ?? "open";
     const words = (locale: NoticeLocale, text: NoticeText) => ({
       title: cutText(text.title, TITLE_MAX).text,
-      message: cutText(text.message, MESSAGE_MAX).text,
+      message: fitMessage(text.message, MESSAGE_MAX, NOTICE_COPY[locale], Boolean(notice.path)),
       ...(notice.path ? { urlTitle: NOTICE_COPY[locale].link[link] } : {}),
     });
     const request: NotifyRequest = {

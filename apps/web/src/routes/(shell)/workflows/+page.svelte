@@ -52,6 +52,8 @@
   import TemplateGallery from "#lib/workflows/components/template-gallery.svelte";
   import WorkflowStatusBoard from "#lib/workflows/components/workflow-status-board.svelte";
   import WorkflowPaused from "#lib/workflows/components/workflow-paused.svelte";
+  import { followSwitch } from "#lib/workflows/self-pause.js";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import { typeLabel } from "#lib/workflows/node-form.js";
   import { nodeIcon } from "#lib/workflows/node-icons.js";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -62,6 +64,23 @@
   let { data }: { data: PageData } = $props();
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
+  const shell = useShellState();
+
+  /**
+   * The list as it was read since the page was loaded: a run can pause its own workflow, and then nobody here pressed
+   * anything. Null again with every load, which is the newer one.
+   */
+  let read = $state.raw<WorkflowSummary[] | null>(null);
+  const workflows = $derived(read ?? data.workflows);
+  const following = followSwitch({ id: () => "list", read: () => workflowsApi.list(), show: (rows) => (read = rows) });
+  $effect.pre(() => {
+    void data.workflows;
+    following.pressed();
+    read = null;
+  });
+  onMount(() => shell.feed.onWorkflowsChanged(() => {
+    if (data.state === "ok") void following.changed();
+  }));
 
   let period = $state<OutcomePeriodDays>(DEFAULT_PERIOD);
   /** The counts over a period other than the list's own (the server's default, 7 days), read when it is chosen and each time the list is. */
@@ -83,7 +102,7 @@
     period = readPeriod();
   });
   $effect(() => {
-    void data.workflows;
+    void workflows;
     const asked = period;
     if (asked !== DEFAULT_PERIOD) untrack(() => void readCounts(asked));
   });
@@ -118,7 +137,7 @@
   let query = $state("");
   const shown = $derived.by(() => {
     const needle = query.trim().toLocaleLowerCase(i18n.locale);
-    return needle ? data.workflows.filter((row) => row.name.toLocaleLowerCase(i18n.locale).includes(needle)) : data.workflows;
+    return needle ? workflows.filter((row) => row.name.toLocaleLowerCase(i18n.locale).includes(needle)) : workflows;
   });
   /** The API's rule (owner or fleet administrator), mirrored to hide controls that would 403. */
   function mayChange(row: WorkflowSummary): boolean {
@@ -141,6 +160,7 @@
 
   async function toggle(row: WorkflowSummary, enabled: boolean): Promise<void> {
     toggling = row.id;
+    following.pressed();
     try {
       await workflowsApi.setEnabled(row.id, enabled);
       toast.success(fmt(enabled ? copy.turnedOn : copy.turnedOff, { name: row.name }));
@@ -275,7 +295,7 @@
           </div>
           </div>
           <div class="w-full" data-testid="workflows-table">
-            <DataTable {columns} rows={shown} getKey={(row) => row.id} empty={query.trim() && data.workflows.length > 0 ? copy.noMatch : copy.empty} ariaLabel={copy.title} perPage={25}>
+            <DataTable {columns} rows={shown} getKey={(row) => row.id} empty={query.trim() && workflows.length > 0 ? copy.noMatch : copy.empty} ariaLabel={copy.title} perPage={25}>
               {#snippet row(workflow, context)}
                 <Table.Cell class="max-w-0 min-w-32 font-medium">
                   <a class="block truncate hover:underline pointer-coarse:leading-11" href={`/workflows/${workflow.id}`} data-testid="workflow-row-name" data-workflow-id={workflow.id}>{workflow.name}</a>

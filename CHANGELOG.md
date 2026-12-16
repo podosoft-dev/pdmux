@@ -223,7 +223,7 @@
   the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.
   The page of a run that waits for this says so and leads to the switch, and an open workflow page
-  shows a pause as it happens. `GET /workflows/runs/:runId` answers `held`.
+  and the lists of workflows show a pause as it happens. `GET /workflows/runs/:runId` answers `held`.
 - Added: `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list`: every run that has
   not ended, and every run whose clean-up still runs, in one question, with `total`, how many there are.
 - A workflow can end the coding CLI in a session: the new step `agent.stop` types the program's own
@@ -283,6 +283,14 @@
   MCP's `workflow_run_start`), off unless asked for. The folder is `pdmux-issues/dry-run-<run id>/` in the host account's home, never the
   one the workflow names, and goes when the run ends, or once the host is back. Such a run is not continued, and no step of it is tried
   again, past the save: continue from the step that saves.
+- A notification longer than the limit now ends with a sentence saying that it was cut, and, when it
+  has the run's link, that the rest is behind it, instead of ending without a word. A message inside
+  the limit is sent as it was. A notify step keeps the message it sent in its output, shown folded on
+  the run's page (up to 16,384 characters); a read-tier key does not see it and it is in no audit entry
+  or log line. The channels still cut by their own limits: the fix for those comes with the notifier's
+  next release.
+- `POST /desktop/sync` with an empty body, or with a body that is not a sync batch, now answers 400 with
+  a sentence saying what is wrong with it, not a server error.
 
 ## 0.23.0
 

@@ -166,6 +166,7 @@ import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from ".
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
+import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
@@ -4868,7 +4869,7 @@ export class WorkflowEngine {
         if (!(error instanceof NotSent)) throw error;
         return done("succeeded", { output: { title: title.value, sent: false, wouldSend: error.wouldSend, ...held } });
       }
-      return done("succeeded", { output: { title: title.value, ...held } });
+      return done("succeeded", { output: { title: title.value, ...sentBody(message.value), ...held } });
     } catch (error: unknown) {
       // ⚠ A FAILED SEND GIVES THE KEY BACK: one bad request must not silence the key for a whole interval.
       await undo?.().catch(() => undefined);

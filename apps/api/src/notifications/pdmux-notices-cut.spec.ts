@@ -48,8 +48,9 @@ describe("[TC-PDNOTIFY-044] a notice cut to its limit never ends inside a charac
     if (!request) throw new Error("nothing was sent");
     const texts = [request.title, request.message, request.dedupeKey, request.actions?.[0]?.label, ...Object.values(request.localized ?? {}).flatMap((words) => [words.title, words.message])];
     for (const said of texts) expect(whole(said ?? "")).toBe(true);
+    // A message over the limit ends with the sentence that says it was cut (`notice-cut.spec.ts`); the front is cut by code point.
     expect(request.localized?.en?.message ? Array.from(request.localized.en.message) : []).toHaveLength(4_000);
-    expect(request.localized?.en?.message?.endsWith(EMOJI)).toBe(true);
+    expect(request.localized?.en?.message?.endsWith("Cut short here.")).toBe(true);
     expect(whole(JSON.stringify(request.actions))).toBe(true);
   });
 

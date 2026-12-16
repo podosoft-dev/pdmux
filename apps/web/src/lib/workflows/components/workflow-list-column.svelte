@@ -11,6 +11,7 @@
   import { onMount } from "svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { followSwitch } from "../self-pause";
   import { statusIcon } from "../status-icons";
   import { workflowsApi } from "../api.js";
   import type { WorkflowSummary } from "../types.js";
@@ -30,16 +31,24 @@
    */
   const shown = $derived(failed ? "failed" : rows === null ? "loading" : rows.length === 0 ? "empty" : null);
 
+  function show(read: WorkflowSummary[]): void {
+    rows = read.toSorted((a, b) => a.name.localeCompare(b.name));
+    failed = false;
+  }
+  // A run moves its row, and can pause its workflow, without anything pressed here. A read that fails leaves what is drawn.
+  const following = followSwitch({ id: () => "list", read: () => workflowsApi.list(), show });
+
   async function read(): Promise<void> {
     failed = false;
+    following.pressed();
     try {
-      rows = (await workflowsApi.list()).toSorted((a, b) => a.name.localeCompare(b.name));
-      failed = false;
+      show(await workflowsApi.list());
     } catch {
       failed = true;
     }
   }
   onMount(() => void read());
+  onMount(() => shell.feed.onWorkflowsChanged(() => void following.changed()));
   $effect(() => {
     // A save or a run on this page changes its row; re-read when the page says so.
     if (reloadKey > 0) void read();

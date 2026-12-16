@@ -48,11 +48,11 @@ export function withSwitch(detail: WorkflowDetail, read: Switched): WorkflowDeta
 }
 
 /**
- * Keeps an open workflow page at what its switch says: a run can pause the workflow, and somebody else can switch it.
- * One read at a time, and a change during a read is read after it. An answer is dropped when the page went to another
- * workflow, or when this page's own switch was pressed, while it was out.
+ * Keeps an open workflow page, or the list of them, at what the switch says: a run can pause a workflow, and somebody else
+ * can switch it. One read at a time, and a change during a read is read after it. An answer is dropped when the page went
+ * to another workflow, or when something newer came (its own switch was pressed, the list was loaded), while it was out.
  */
-export function followSwitch(page: { id: () => string; read: (id: string) => Promise<Switched>; show: (read: Switched) => void }): { changed: () => Promise<void>; pressed: () => void } {
+export function followSwitch<Read = Switched>(page: { id: () => string; read: (id: string) => Promise<Read>; show: (read: Read) => void }): { changed: () => Promise<void>; pressed: () => void } {
   let reading = false;
   let again = false;
   let presses = 0;

@@ -9,6 +9,11 @@ import { DesktopRecord } from "./desktop-record.entity";
 import { KeyedMutex } from "./keyed-mutex";
 import { appearanceSchema, hostSchema, layoutSchema, widgetsSchema } from "./record-schema";
 
+/** The first few things wrong with a sync body, each as `where: what`; the body itself is never quoted. */
+function syncIssueText(error: { issues: ReadonlyArray<{ path: ReadonlyArray<PropertyKey>; message: string }> }): string {
+  return error.issues.slice(0, 3).map((issue) => `${issue.path.length > 0 ? issue.path.map(String).join(".") : "body"}: ${issue.message}`).join("; ");
+}
+
 export function recordHash(value: unknown): string { return createHash("sha256").update(canonical(value)).digest("hex"); }
 function select<T extends object, K extends keyof T>(value: T, keys: readonly K[]): Pick<T, K> { return Object.fromEntries(keys.map(key => [key, value[key]])) as Pick<T, K>; }
 const hostKeys = ["label", "address", "description", "tags", "sortOrder", "enabled"] as const;
@@ -88,7 +93,10 @@ export class DesktopService {
   }
 
   async sync(session: AuthSession, body: unknown): Promise<SyncResult> {
-    const batch = syncBatchSchema.parse(body);
+    // ⚠ A body that is not a sync batch is the caller's mistake: 400 with the reason, never the 500 an unread parse error becomes.
+    const parsed = syncBatchSchema.safeParse(body);
+    if (!parsed.success) throw new AppException("DESKTOP_RECORD_INVALID", `The sync request is not valid: ${syncIssueText(parsed.error)}`, 400);
+    const batch = parsed.data;
     return this.lock.run(this.syncKeys(session), async () => {
       const current = new Map((await this.snapshot(session)).map(record => [record.key, record]));
       const conflicts: SyncResult["conflicts"] = [];

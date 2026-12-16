@@ -585,7 +585,7 @@ every event with its default severity; the names are a contract with saved rules
 
 - A notification names the host, session or workflow and links to this server (`NOTIFY_LINK_ORIGIN`,
   else the first `CORS_ORIGIN`). It never carries terminal contents, command output or secrets;
-  only a notify step sends text, and that text is what its author wrote.
+  only a notify step sends text, and that text is what its author wrote. A message over 4,000 characters is cut with a closing sentence saying so, before it reaches a channel; the run's page keeps what the step sent.
 - An approval notification has one button per option (up to five). A button opens a confirmation
   page: the link is single-use for the whole notification, expires with the approval, and decides
   only for a signed-in person who could decide on the approvals page (the run's owner or the fleet's
