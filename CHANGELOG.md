@@ -31,6 +31,13 @@
   and goes out with the next key, a key of the key row, a paste, or on leaving the terminal. When the
   connection is lost it stays there and goes out first once the terminal is back. Japanese, Chinese
   and ten-key Korean keyboards were not measured (`docs/IME_INPUT.md`).
+- A workflow that sends prompts to one session more than ten minutes apart no longer fails with
+  `LEASE_INTERVENED` while nobody typed. The host's agent reported the earlier prompt as a person's
+  input once the next one went out; the server now recognises the prompts it sent itself, whatever
+  version the agent is. A person's prompts and typed keys stop the run as before.
+- The agent no longer takes a prompt pdmux submitted for a person's once ten minutes have passed, so
+  the time of a person's last prompt is no longer replaced by one of pdmux's. Two requests that
+  overlapped in one session could also leave it taking every later prompt of a person for pdmux's own.
 
 ## 0.23.0
 

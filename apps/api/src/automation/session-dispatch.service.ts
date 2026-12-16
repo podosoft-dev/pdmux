@@ -15,6 +15,7 @@ import type { AutomationEnabled } from "./automation-enabled";
 import type { AutomationSlot } from "./automation-slot.entity";
 import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
+import { submittedByPdmux } from "./own-prompt";
 import type { SessionAutomation } from "./session-automation.entity";
 import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
 import { assertStorable, cutText, wellFormed } from "../common/text-cut";
@@ -582,6 +583,8 @@ export class SessionDispatchService {
       const at = new Date(Math.max(typed * 1000, slot.createdAt.getTime()));
       if (slot.intervenedAt && slot.intervenedAt.getTime() >= at.getTime()) continue;
       const by = interventionBasis(session?.activity?.humanInputBy);
+      // Typed keys are always a person's, and an agent that names no source may mean keys.
+      if (by?.source === "prompt" && (await submittedByPdmux(this.repos.dispatches, hostId, parsed, typed))) continue;
       const marked = await this.slots.markIntervened(slot.id, at, by);
       if (!marked) continue;
       this.changed(hostId);

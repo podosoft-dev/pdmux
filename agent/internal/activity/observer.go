@@ -19,13 +19,6 @@ var shells = map[string]bool{
 // forgetAfter drops what the observer remembers of a session it has not seen.
 const forgetAfter = 10 * time.Minute
 
-// ownPromptMargin is how far outside the agent's own submitting a prompt the
-// hooks report has to be to count as a person's.
-const ownPromptMargin = 2 * time.Second
-
-// ownWindowsMax bounds the windows remembered per terminal.
-const ownWindowsMax = 32
-
 // waitingGrace is how long the CLI's input box has to stand, idle, before it
 // ends a turn whose hook says a question is open. The question's dialog takes
 // the box's place while it is open (inputRow).
@@ -65,10 +58,9 @@ type Observer struct {
 	// started is when this observer began: a prompt the hooks report from
 	// before it is not news.
 	started time.Time
-	// own are the windows in which a dispatch submitted a prompt itself, per
-	// terminal key, so the hook that reports that prompt is not read as a
-	// person's.
-	own map[string][]window
+	// own is what dispatches submitted themselves, per terminal key, so the hook
+	// that reports such a prompt is not read as a person's (own_prompts.go).
+	own map[string]*ownPrompts
 	// launches are the screens dispatches started a program on, per terminal
 	// key: their rows are not the program's (stale.go).
 	launches map[string]*launchMark
@@ -100,8 +92,6 @@ type rowEntry struct {
 	verdict rowVerdict
 	until   time.Time
 }
-
-type window struct{ from, to time.Time }
 
 type remembered struct {
 	state, profile string
@@ -152,7 +142,7 @@ func NewObserver(options Options) *Observer {
 		o.now = time.Now
 	}
 	o.started = o.now()
-	o.own = make(map[string][]window)
+	o.own = make(map[string]*ownPrompts)
 	o.launches = make(map[string]*launchMark)
 	o.servers = make(map[string]string)
 	o.typed = make(map[string]int64)
@@ -323,33 +313,6 @@ func (o *Observer) HookDir() string {
 	return o.hooks.Dir
 }
 
-// OwnPrompt marks the start of a prompt the agent submits itself into the
-// terminal key; the returned function marks its end. A prompt the hooks report
-// within ownPromptMargin of such a window is the agent's, not a person's.
-func (o *Observer) OwnPrompt(key string) (done func()) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	now := o.now()
-	kept := o.own[key][:0:0]
-	for _, w := range o.own[key] {
-		if w.to.IsZero() || now.Sub(w.to) < forgetAfter {
-			kept = append(kept, w)
-		}
-	}
-	if len(kept) >= ownWindowsMax {
-		kept = kept[len(kept)-ownWindowsMax+1:]
-	}
-	o.own[key] = append(kept, window{from: now})
-	index := len(o.own[key]) - 1
-	return func() {
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		if windows := o.own[key]; index < len(windows) && windows[index].from.Equal(now) {
-			windows[index].to = o.now()
-		}
-	}
-}
-
 // NoteInterrupt records that a dispatch pressed the interrupt key in the
 // terminal key: an idle screen after it is an interrupted turn at once.
 func (o *Observer) NoteInterrupt(key string) { o.notePressed(key) }
@@ -375,22 +338,6 @@ func (o *Observer) notePressed(key string) {
 		o.memory[key] = memory
 	}
 	memory.pressedAt = o.now()
-}
-
-// ownPrompt is whether atMs falls within ownPromptMargin of a window the agent
-// submitted a prompt in. The caller holds o.mu.
-func (o *Observer) ownPrompt(key string, atMs int64, now time.Time) bool {
-	at := time.UnixMilli(atMs)
-	for _, w := range o.own[key] {
-		to := w.to
-		if to.IsZero() {
-			to = now
-		}
-		if !at.Before(w.from.Add(-ownPromptMargin)) && !at.After(to.Add(ownPromptMargin)) {
-			return true
-		}
-	}
-	return false
 }
 
 // TmuxTyped records that a person typed into the tmux session `$id` through a
@@ -484,6 +431,11 @@ func (o *Observer) forget(at time.Time) {
 		delete(o.rows, key)
 	}
 	o.rowsMu.Unlock()
+	for key, own := range o.own {
+		if at.Sub(own.used) > ownForget {
+			delete(o.own, key)
+		}
+	}
 	for key, mark := range o.launches {
 		// A launch whose program was never read: a start that failed.
 		if !mark.used && at.Sub(mark.at) > forgetAfter {
@@ -861,9 +813,11 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	// own row: the latest may be the CLI's, submitted before a person's row was
 	// read, and must not hide the person's.
 	if hook != nil {
-		for _, mark := range hook.Prompts() {
+		marks, own := hook.Prompts(), p.o.own[target.Key]
+		own.judge(marks, p.at)
+		for _, mark := range marks {
 			row := rowOf(rows, mark)
-			if mark.At > max(p.o.started.UnixMilli(), memory.person.at) && !p.o.ownPrompt(target.Key, mark.At, p.at) && row.state != rowPending && row.person() {
+			if mark.At > max(p.o.started.UnixMilli(), memory.person.at) && !own.has(mark) && row.state != rowPending && row.person() {
 				memory.person = personPrompt{at: mark.At, tag: mark.Tag, origin: row.origin}
 			}
 		}

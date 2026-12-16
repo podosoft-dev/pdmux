@@ -127,7 +127,8 @@ idle-looking screen during a turn, below.
   request for the same tool; that request is the same question, not a permission.
 - `ended`, once the state is `idle`: `stop` for a turn that finished, `failure`, or `interrupt`.
 - `humanInputAt`: the latest prompt a person submitted. Prompts the agent itself pasted are
-  left out, and so are prompts Claude Code submits itself: a background command or subagent
+  left out for as long as the CLI runs (agent 0.1.51; an older one forgets them after ten minutes,
+  §3), and so are prompts Claude Code submits itself: a background command or subagent
   that finishes, and a message from another session, arrive as a prompt starting with
   `<task-notification>` or a similar tag (measured on 2.1.346). They still mark the turn busy.
   `humanInputBy` says what it was (below).
@@ -452,6 +453,17 @@ question (a permission prompt, a choice) are not typing: the agent reports them 
 can release the hold. The agent reports the last time a person typed in whole seconds, so a key
 pressed in the same second the lease was taken counts as an intervention: a false one pauses a
 workflow until somebody releases it, while a missed one would let it type over a person.
+
+A prompt pdmux submitted itself is no intervention, also when the host reports it as a person's. An
+older agent does that: it forgets a request ten minutes after it ended, and reports its prompt once the
+next one goes to the same session. The server compares the reported second with the requests it sent
+to that session, under this lease or any other, that the agent answered `ok`. Keys typed, input whose
+source the agent does not name, a prompt at any other time, and text a request left in the input
+box without Enter (`submit: false`) stop the lease as before.
+
+Known limit: the comparison allows two seconds between the host's clock and the server's, so a host
+whose clock is further off, 30 seconds ahead for example, can still have its lease stopped by pdmux's
+own prompt while its agent is older than 0.1.51.
 
 The lease keeps what the input was (`intervenedBy`, §2.2: `source`, `tag`, `origin`) until it is
 acknowledged. The pane's mark and menu say it, as do the `LEASE_INTERVENED` refusal's message and

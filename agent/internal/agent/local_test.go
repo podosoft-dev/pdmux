@@ -31,6 +31,22 @@ func shortLocalDir(t *testing.T) string {
 	return dir
 }
 
+// apartFromTmux is a folder of the test's own that tmux looks for its server in,
+// empty until the test starts one there.
+//
+// ⚠ A PRIVATE SERVER, NEVER THE PERSON'S, also in a test that starts none: run
+// from a tmux pane, the test process is in a session of the person's server, and
+// the lookup would find it. tmux reads TMUX before TMUX_TMPDIR, so the test's
+// own TMUX goes first.
+func apartFromTmux(t *testing.T) string {
+	t.Helper()
+	dir := shortLocalDir(t)
+	t.Setenv("TMUX", "")
+	os.Unsetenv("TMUX")
+	t.Setenv("TMUX_TMPDIR", dir)
+	return dir
+}
+
 // sleeperScript starts a `sleep` and writes its pid: a process whose parent is the
 // shell, as a command typed in a terminal is.
 func sleeperScript(pidFile string) string {
@@ -57,12 +73,8 @@ func TestLocalSessionLookup(t *testing.T) {
 		if err != nil {
 			t.Skip("tmux is not installed")
 		}
-		// ⚠ A PRIVATE SERVER, NEVER THE PERSON'S. tmux reads TMUX before TMUX_TMPDIR,
-		// so the test's own TMUX goes first; every call below names the socket.
-		dir := shortLocalDir(t)
-		t.Setenv("TMUX", "")
-		os.Unsetenv("TMUX")
-		t.Setenv("TMUX_TMPDIR", dir)
+		// Every call below names the socket as well.
+		dir := apartFromTmux(t)
 		socket := filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), "default")
 		run := func(args ...string) string {
 			t.Helper()
@@ -98,7 +110,7 @@ func TestLocalSessionLookup(t *testing.T) {
 	})
 
 	t.Run("[TC-PDAGENT-185] finds a process's native session from the engine's shell", func(t *testing.T) {
-		dir := shortLocalDir(t)
+		dir := apartFromTmux(t)
 		pidFile := filepath.Join(dir, "native.pid")
 		shell := exec.Command("sh", "-c", sleeperScript(pidFile))
 		if err := shell.Start(); err != nil {
@@ -125,7 +137,7 @@ func TestLocalSessionLookup(t *testing.T) {
 
 func TestLocalLookupCost(t *testing.T) {
 	t.Run("[TC-PDAGENT-200] reads only the caller's own parents, one process each", func(t *testing.T) {
-		dir := shortLocalDir(t)
+		dir := apartFromTmux(t)
 		pidFile := filepath.Join(dir, "native.pid")
 		shell := exec.Command("sh", "-c", sleeperScript(pidFile))
 		if err := shell.Start(); err != nil {

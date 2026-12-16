@@ -21,6 +21,7 @@ type liveManager struct {
 
 	mu     sync.Mutex
 	output map[string]*strings.Builder
+	opened map[string]bool
 	exited map[string]bool
 	failed map[string]string
 	sizes  map[string]protocol.TerminalSize
@@ -42,7 +43,7 @@ func newLiveManager(t *testing.T) *liveManager {
 
 func newLiveManagerGrace(t *testing.T, grace time.Duration) *liveManager {
 	t.Helper()
-	l := &liveManager{output: map[string]*strings.Builder{}, exited: map[string]bool{}, failed: map[string]string{}, sizes: map[string]protocol.TerminalSize{}, told: map[string][]protocol.TerminalSize{}}
+	l := &liveManager{output: map[string]*strings.Builder{}, opened: map[string]bool{}, exited: map[string]bool{}, failed: map[string]string{}, sizes: map[string]protocol.TerminalSize{}, told: map[string][]protocol.TerminalSize{}}
 	l.manager = NewManager(Options{Send: l.receive})
 	l.manager.ownerGrace = grace
 	t.Cleanup(func() {
@@ -110,6 +111,7 @@ func (l *liveManager) openTarget(t *testing.T, termID, session string, cols, row
 	l.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: termID, Target: target})
 	l.mu.Lock()
 	failure, failed := l.failed[termID]
+	l.opened[termID] = !failed
 	l.mu.Unlock()
 	if failed {
 		t.Fatalf("open %s: %s", termID, failure)
@@ -127,6 +129,14 @@ func (l *liveManager) take(termID string, cols, rows int) {
 
 func (l *liveManager) input(termID, data string) {
 	l.manager.Handle(&protocol.TerminalInput{Type: protocol.TermInput, TermID: termID, Data: data})
+}
+
+// attached is whether termID was opened and has not exited. A subtest run by its
+// own tag finds none of the viewers the ones before it would have opened.
+func (l *liveManager) attached(termID string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.opened[termID] && !l.exited[termID]
 }
 
 func (l *liveManager) close(t *testing.T, termID string) {
@@ -353,8 +363,8 @@ func TestTmuxSharedWindowSize(t *testing.T) {
 		waitFor(t, ptyTimeout, "the direct client to leave", func() bool { return len(shared.clients(t)) == 3 })
 		shared.want(t, "130x42", 2, "a direct client left")
 	})
-	viewers.close(t, "tool")
 	t.Run("[TC-PDTERM-202] R6 then R5: the owner leaving leaves the size, and the one left owns after the grace", func(t *testing.T) {
+		viewers.close(t, "tool")
 		viewers.close(t, "large")
 		if got := shared.size(t); got != "130x42" {
 			t.Fatalf("the owner leaving resized the window to %s", got)
@@ -366,8 +376,12 @@ func TestTmuxSharedWindowSize(t *testing.T) {
 	if got := mux.run(t, "display-message", "-p", "-t", "=shared:", "#{pane_pid}"); got != panePID {
 		t.Fatalf("sizing replaced the running program: %s -> %s", panePID, got)
 	}
-	viewers.close(t, "small")
 	t.Run("[TC-PDTERM-023] the grace after the last viewer returns an inherited window to inheriting", func(t *testing.T) {
+		if !viewers.attached("small") {
+			viewers.open(t, "small", "shared", 45, 12)
+			viewers.waitTold(t, "small", 45, 12, true)
+		}
+		viewers.close(t, "small")
 		if got, _ := shared.policy(t); got != "manual" {
 			t.Fatalf("the policy came back before the grace: %q", got)
 		}
@@ -376,6 +390,10 @@ func TestTmuxSharedWindowSize(t *testing.T) {
 	})
 
 	t.Run("[TC-PDTERM-202] a viewer back within the grace finds the window as it was, and owns it after the grace", func(t *testing.T) {
+		if viewers.attached("small") {
+			viewers.close(t, "small")
+			shared.waitPolicy(t, "", "")
+		}
 		slow := newLiveManagerGrace(t, slowGrace)
 		before := shared.count(t)
 		slow.open(t, "back", "shared", 45, 12)
