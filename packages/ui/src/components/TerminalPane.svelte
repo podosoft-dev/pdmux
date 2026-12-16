@@ -752,18 +752,21 @@
 	 * exactly ONE composer in the document, because a pane that scrolled off the page stays
 	 * mounted and would otherwise contribute a second hidden input field.
 	 *
+	 * ⚠ ONE TERMINAL ON SCREEN, OR NO BARS (`solo`: one cell, or a zoomed pane). A split drew them on
+	 * the focused pane until 2026-12, and an unfolded foldable phone showed why that is wrong: the
+	 * pane tapped in the single view kept both rows after the switch to four, over half of a pane a
+	 * quarter the size. Zooming a pane brings them back, with the line that was being written.
+	 *
 	 * ⚠ IT MUST NOT REQUIRE FOCUS. This read `keyBar && active && onScreen`, and on a phone
 	 * nothing is focused until a finger lands — so the composer, which is the ONLY way to
 	 * type Korean/Japanese/Chinese at a terminal here (`pdmux-work/docs/IME_INPUT.md`), was absent until
 	 * the user tapped a pane they had no reason to believe was inert. Reported from an iPhone;
 	 * Chrome's device emulation hid it because its pane came up focused.
 	 *
-	 * `solo` is what makes "no focus" safe rather than merely convenient: with one cell on
+	 * `solo` is also what makes "no focus" safe rather than merely convenient: with one cell on
 	 * screen the pane on screen IS the pane being used, so there is nothing for focus to
 	 * disambiguate — and neither bar ever needed it, since both send on THIS pane's
-	 * `connection` rather than to whatever holds the keyboard. In a split several panes are on
-	 * screen at once, `active` is still the honest answer to "which terminal does this type
-	 * into", and it stays as the other arm.
+	 * `connection` rather than to whatever holds the keyboard.
 	 *
 	 * REJECTED — focusing the on-screen pane instead of relaxing this test. It fights both
 	 * mechanisms a phone depends on. (1) `focused` comes from the layout's `focusId`, which is
@@ -775,7 +778,9 @@
 	 * Auto-focus would trade a missing composer for a missing keyboard, and take the
 	 * drag-versus-tap classification (i.e. text selection) with it.
 	 */
-	const touchBar = $derived(keyBar && visible && onScreen && (active || solo));
+	const touchBar = $derived(keyBar && visible && onScreen && solo);
+	/** The line being written in the composer: held here because the composer goes away in a split. */
+	let composerDraft = $state('');
 
 	/**
 	 * Refuse a keystroke while the pane is cut off, and say so.
@@ -1515,13 +1520,12 @@
 			</p>
 		{/if}
 	</div>
-	<!-- Under the terminal, above the keyboard: the keys a phone does not have. On the pane the
-	     user is LOOKING at, which is not the same thing as the pane that happens to hold
-	     focus — see `touchBar` for why that distinction is the whole bug. -->
+	<!-- Under the terminal, above the keyboard: the keys a phone does not have. Only while this is
+	     the one terminal on screen, focused or not — see `touchBar`. -->
 	{#if touchBar}
 		<!-- The composer is above the key row because that is the order they are used in:
 		     compose a line, then reach for a control key. Both only exist on a touch screen. -->
-		<TerminalComposer {t} onSubmit={composerSubmit} />
+		<TerminalComposer {t} bind:value={composerDraft} onSubmit={composerSubmit} />
 		<!-- ⚠ NO POPOVER. `⌘` on this row turns it to the next set of keys IN PLACE; the
 		     panel that used to open here was a thing on top of the terminal it types into,
 		     which is exactly what was reported. See `TerminalKeyBar`. -->

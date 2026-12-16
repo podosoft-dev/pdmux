@@ -22,15 +22,17 @@
 
 	let {
 		t,
+		value = $bindable(''),
 		onSubmit,
 	}: {
 		t?: Translate;
+		/** The line being written. The caller binds it to keep the line while this is not drawn. */
+		value?: string;
 		/** The finished line. The caller decides whether to append a carriage return. */
 		onSubmit?: (text: string, submit: boolean) => void;
 	} = $props();
 
 	const tr = $derived(translator(t));
-	let value = $state('');
 	/** True between compositionstart and compositionend — Enter belongs to the IME then. */
 	let composing = $state(false);
 

@@ -13,9 +13,12 @@ Related: TC-PDTERM-127 and TC-PDTERM-128.
 | Situation | Composed characters | ASCII |
 |---|---|---|
 | Desktop, typing into the terminal | **Supported** — the browser announces composition and only finished characters are sent | Supported |
-| Phone or tablet, the **composer** at the bottom | **Supported** — this is the intended path. A finished line is sent in one go | Supported |
+| Phone or tablet, the **composer** at the bottom (one terminal on screen, or a zoomed pane) | **Supported** — this is the intended path. A finished line is sent in one go | Supported |
 | Phone or tablet, typing into the terminal | **Not supported** — the syllable comes apart into its letters (§3) | Supported |
 | A full-screen TUI (vim, an agent's screen) needing **one composed character at a time** | **Not supported on a phone** — a line-based composer cannot feed composed text to a screen that reads every keystroke as it arrives | Supported (direct typing) |
+
+The composer is there while **one** terminal is on screen. In a split on a tablet or an unfolded
+foldable phone, zoom the pane or go back to one terminal to write composed text.
 
 So on a phone, **composed text is line-at-a-time**. Writing a command at a prompt or
 sending a sentence to an agent works; putting Korean into a screen that consumes each

@@ -13,6 +13,10 @@
   step's result file is the one exception, named with its path) and the turn goes on. At most twice
   per step, then it is a person's. Needs an agent that reports such a write as `ANSWER_OUTSIDE`; with
   an older one a person answers, as before.
+- On a touch screen the input line and the key row under a terminal are drawn only while one terminal
+  is on screen (the single view, or a zoomed pane). A split of two, four or nine no longer keeps them
+  on the focused pane, which an unfolded foldable phone showed; a line half written is still there
+  when they come back.
 
 ## 0.23.0
 

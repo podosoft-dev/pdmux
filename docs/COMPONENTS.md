@@ -308,6 +308,7 @@ Files are switches in the terminal screen's header, not tabs.
 
 | prop | type | description |
 |---|---|---|
+| `value` | `string` (bindable) | the line being written. `TerminalPane` binds it, so a line half written is still there when the composer comes back |
 | `onSubmit` | `(text: string, submit: boolean) => void` | a finished line. With `submit=true` the caller appends `\r` (`↦` passes false) |
 | `t` | `Translate` | placeholder and labels |
 
@@ -318,16 +319,17 @@ the finished line is sent. ⚠ **The Enter that ends a composition belongs to th
 word disappears). The font must be 16 px (below that, iOS zooms the entire shell). Support and limits:
 [`IME_INPUT.md`](IME_INPUT.md).
 
-⚠ **When it renders — nothing to do with focus.** `TerminalPane` draws the composer and the helper key
-row when `keyBar && visible && onScreen && (active || solo)`: `keyBar` is the device gate (the app
+⚠ **When it renders — one terminal on screen, whatever has the focus.** `TerminalPane` draws the composer
+and the helper key row when `keyBar && visible && onScreen && solo`: `keyBar` is the device gate (the app
 passes `(pointer: coarse)` → desktop never gets it however visible), `visible && onScreen` means this
 pane's box is on screen (a pane left mounted off-page does not create a second input field), and `solo`
 means the grid is showing **one** cell (phone, `tab`, zoom). **Requiring `active` (focus) would be
 wrong** — a phone focuses nothing until you tap, so the only path for entering composed characters
 would hide behind a tap (reported from an iPhone; Chrome device emulation did not reproduce it because
 the pane came up focused). Both rows send to **their own pane's `connection`**, so keyboard focus was
-never needed anyway. In a split, several panes are visible at once and `active` is the right answer
-there, so it remains as the other axis. Contract = TC-PDTERM-131.
+never needed anyway. **A split of two, four or nine draws neither row, on the focused pane either**: they
+would take half of a small pane. Zooming a pane or going back to one terminal brings them back.
+Contract = TC-PDTERM-131, TC-PDTERM-220.
 
 ### `TerminalKeyBar` (soft-keyboard helpers)
 

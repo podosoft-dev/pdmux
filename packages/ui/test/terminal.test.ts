@@ -968,7 +968,7 @@ describe('[TC-PDUI-013] a pane speaks to an injected adapter, not to a transport
  * cannot be trusted in xterm's hidden textarea — pdmux-work/docs/IME_INPUT.md), so "when is it there"
  * is a product contract and not a detail. It used to require `focused || zoomed`; on a phone
  * nothing is focused until a finger lands, so the one path that works was hidden behind a
- * tap. The matrix below is the fix: device gate x on-screen x (single cell or chosen).
+ * tap. The matrix below is the rule: device gate x on-screen x a single cell.
  */
 describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focus', () => {
 	const paneProps = (over: Record<string, unknown> = {}) => ({
@@ -1003,14 +1003,13 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		expect(bars(container)).toEqual({ composer: false, keys: false });
 	});
 
-	it('still asks for focus where several panes share the screen', () => {
-		const split = render(TerminalPane, { props: paneProps({ solo: false }) });
-		expect(bars(split.container), 'in a split, "which terminal does this type into" is a real question').toEqual({
-			composer: false,
-			keys: false,
-		});
-		const chosen = render(TerminalPane, { props: paneProps({ solo: false, focused: true }) });
-		expect(bars(chosen.container)).toEqual({ composer: true, keys: true });
+	it('[TC-PDTERM-220] draws none where several panes share the screen, on the chosen pane either', () => {
+		// Reported from an unfolded foldable phone: the pane tapped in the single view kept the
+		// bars after the switch to four, over half of a pane a quarter the size.
+		for (const focused of [false, true]) {
+			const split = render(TerminalPane, { props: paneProps({ solo: false, focused }) });
+			expect(bars(split.container), `focused ${focused}`).toEqual({ composer: false, keys: false });
+		}
 	});
 
 	it('renders none on a pane that is off the page or behind another tab', () => {
@@ -1060,14 +1059,51 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		await tick();
 		expect(solo.container.querySelectorAll('[data-pdmux-composer]')).toHaveLength(1);
 
-		// The user's own 2x2 on a touch screen: the chosen pane, and only it.
-		const focusId = buildDefaultSlots(HOSTS, { pad: 2 })[1]?.id ?? '';
-		const split = render(TerminalGrid, { props: gridProps(layoutWith({ mode: 'split4', focusId })) });
+	});
+
+	it('[TC-PDTERM-220] every split takes the bars off the grid, and a zoomed pane has them again', async () => {
+		// The pane a single view shows first, and the one a tap there focused.
+		const focusId = buildDefaultSlots(HOSTS, { pad: 2 })[0]?.id ?? '';
+		const props = (over: Partial<TerminalLayout>) => ({
+			layout: layoutWith({ focusId, ...over }),
+			hosts: HOSTS,
+			adapter: new EchoTerminalAdapter(),
+			createSurface: fakeSurface().factory,
+			keyBar: true,
+			sweepMs: 0,
+		});
+		const { container, rerender } = render(TerminalGrid, { props: props({ mode: 'tab' }) });
+		const marked = (): (string | null | undefined)[] =>
+			[...container.querySelectorAll('[data-pdmux-composer], [data-pdmux-keys]')].map((node) =>
+				node.closest('[data-pdmux-pane]')?.getAttribute('data-pdmux-pane'),
+			);
 		await tick();
-		const marked = [...split.container.querySelectorAll('[data-pdmux-composer]')].map(
-			(node) => node.closest('[data-pdmux-pane]')?.getAttribute('data-pdmux-pane'),
-		);
-		expect(marked).toEqual([focusId]);
+		expect(marked(), 'one terminal').toEqual([focusId, focusId]);
+		for (const mode of ['split2', 'split4', 'split9'] as const) {
+			await rerender(props({ mode }));
+			await tick();
+			expect(marked(), mode).toEqual([]);
+		}
+		await rerender(props({ mode: 'split4', zoomId: focusId }));
+		await tick();
+		expect(marked(), 'zoomed').toEqual([focusId, focusId]);
+	});
+
+	it('[TC-PDTERM-221] keeps the line being written while the bars are away, for its own pane only', async () => {
+		const { container, rerender } = render(TerminalPane, { props: paneProps() });
+		const field = (root: HTMLElement): HTMLInputElement | null => root.querySelector('[data-testid="terminal-composer-input"]');
+		const input = field(container) as HTMLInputElement;
+		input.value = 'half a line 🚧';
+		input.dispatchEvent(new Event('input', { bubbles: true }));
+		await tick();
+
+		await rerender(paneProps({ solo: false, focused: true }));
+		expect(field(container)).toBeNull();
+		await rerender(paneProps({ solo: true, focused: true }));
+		expect(field(container)?.value).toBe('half a line 🚧');
+
+		const other = render(TerminalPane, { props: paneProps({ slot: { id: 's2', hostId: 'h1', kind: 'attach' as const, session: 'other' } }) });
+		expect(field(other.container)?.value).toBe('');
 	});
 });
 

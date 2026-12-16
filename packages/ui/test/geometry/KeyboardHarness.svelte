@@ -47,6 +47,6 @@
 			<TerminalGrid {layout} {hosts} {adapter} sweepMs={0} keyboard={open} />
 		</div>
 	{:else}
-		<TerminalPane slot={{ id: 'k1', hostId: 'h1', kind: 'attach', session: 'main' }} index={0} hostName="alpha" {adapter} focused keyBar keyboard={open} />
+		<TerminalPane slot={{ id: 'k1', hostId: 'h1', kind: 'attach', session: 'main' }} index={0} hostName="alpha" {adapter} focused solo keyBar keyboard={open} />
 	{/if}
 </div>
