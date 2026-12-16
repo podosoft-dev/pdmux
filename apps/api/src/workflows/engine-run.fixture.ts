@@ -51,6 +51,8 @@ export interface EngineRun {
   answers: Map<string, Partial<ExecResult>>;
   /** Set while a test keeps an answer back: `settle` then waits for no answer. */
   held: boolean;
+  /** Jobs of this name are never written down: the server process ends just before it does. */
+  lost: { job: string | null };
   /** Runs every job that is due, and waits for what a step sent to be answered. */
   settle(): Promise<void>;
   /** Saves `raw` and starts it by hand. */
@@ -114,8 +116,9 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
   const out: Outbound[] = [];
   const answers = new Map<string, Partial<ExecResult>>();
-  const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
+  const jobs: Array<{ name: string; payload: unknown; dueAt: number; key?: string | undefined }> = [];
   const keys = new Set<string>();
+  const lost: EngineRun["lost"] = { job: null };
   const dispatches = new Map<string, SessionDispatch>();
   const leases = new Set<string>();
   const tiers = new Map<string, McpTier>([["owner", "admin"], ["member", "operate"]]);
@@ -166,11 +169,12 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     authority: { ceilingFor: async (userId) => tiers.get(userId) ?? null },
     queue: {
       enqueue: async (name, payload, options) => {
+        if (lost.job === name) return;
         if (options?.deduplicationKey) {
           if (keys.has(options.deduplicationKey)) return;
           keys.add(options.deduplicationKey);
         }
-        jobs.push({ name, payload, dueAt: clock.now + (options?.delayMs ?? 0) });
+        jobs.push({ name, payload, dueAt: clock.now + (options?.delayMs ?? 0), key: options?.deduplicationKey });
       },
       schedule: async () => undefined,
       unschedule: async () => undefined,
@@ -205,10 +209,12 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
       else if (job.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
       else if (job.name === FLOW_STEP_JOB) await engine.step(job.payload);
       else if (job.name === FLOW_SAVED_JOB) await engine.removeSaved(job.payload);
+      // A queue's key is taken while its job waits or runs, and free again once the job is done.
+      if (job.key !== undefined) keys.delete(job.key);
     }
   };
   const fixture: EngineRun = {
-    db, engine, service, clock, out, answers, held: false,
+    db, engine, service, clock, out, answers, held: false, lost,
     async settle() {
       // A command's or a request's answer is recorded off the job that sent it: wait while a step waits for one.
       for (let tries = 0; tries < 500; tries++) {

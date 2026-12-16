@@ -3,16 +3,21 @@
  * succeeded, one try at removing them, and when the next try is (`docs/WORKFLOWS.md` §3.4). The engine queues the tries.
  */
 import type { IssueSaved } from "@pdmux/core";
-import type { Repository } from "typeorm";
+import { And, In, IsNull, LessThan, MoreThan, MoreThanOrEqual, type Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { removeSavedFiles, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { isRecord } from "../issue-trackers/tracker";
+import { NO_RUN } from "./run-groups";
 import type { WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 /** How long after a try that did not finish the next one is; after the last of them the files are left where they are. */
 export const SAVED_RETRY_MS: readonly number[] = [60_000, 10 * 60_000, 60 * 60_000, 6 * 60 * 60_000, 24 * 60 * 60_000];
+
+/** The runs one look reads, and how long after its end a run is looked at: by then what its end wrote can be read. */
+const LOOK_SLICE = 200;
+const LOOK_AFTER_MS = 60_000;
 
 /** Where a save that wrote to a host put its files, or null for a step that wrote none (a dry run's save says `sent: false`). */
 function savedOf(step: WorkflowStep): IssueSaved | null {
@@ -73,4 +78,62 @@ export async function removeSavedOf(
     });
   }
   return waiting ? next : null;
+}
+
+/** The try a run that ended so long ago has come to. Never past the last but one: files nobody asked for since get two more. */
+function tryAfter(elapsedMs: number): number {
+  let due = 0;
+  const come = SAVED_RETRY_MS.filter((wait) => (due += wait) <= elapsedMs).length;
+  return Math.min(come, SAVED_RETRY_MS.length - 1);
+}
+
+/**
+ * Finds the runs that succeeded and whose files nobody removes: the server went down between the run's end and the job that
+ * removes them, or the queue lost that job.
+ *
+ * ⚠ EACH RUN IS LOOKED AT ONCE BY A SERVER, the ones that ended before it started as well. One whose files wait for a host
+ * that is away looks the same as a lost one, and is asked for one more try under the key its own tries use: nothing is
+ * removed twice (`removeSavedOf` reads the marks), and its next try stays the one it was.
+ */
+export class SavedFilesLook {
+  private from = new Date(0);
+  private to: Date | null = null;
+  private after = NO_RUN;
+
+  constructor(
+    private readonly runs: Repository<WorkflowRun>,
+    private readonly steps: Repository<WorkflowStep>,
+    private readonly slice = LOOK_SLICE,
+  ) {}
+
+  /** One page. `again` asks for a try; when it throws, the next look begins with the same page. */
+  async next(now: number, again: (runId: string, attempt: number) => Promise<unknown>): Promise<void> {
+    this.to ??= new Date(now - LOOK_AFTER_MS);
+    const ended = await this.runs.find({
+      where: {
+        status: "succeeded",
+        checkOnly: false,
+        dryRunFiles: IsNull(),
+        finishedAt: And(MoreThanOrEqual(this.from), LessThan(this.to)),
+        id: MoreThan(this.after),
+      },
+      select: { id: true, finishedAt: true },
+      order: { id: "ASC" },
+      take: this.slice,
+    });
+    const saves = ended.length === 0 ? [] : await this.steps.find({ where: { runId: In(ended.map((run) => run.id)), nodeType: "issue.get", status: "succeeded", carriedFromRunId: IsNull() }, select: { id: true, runId: true } });
+    for (const run of ended) {
+      for (const { id } of saves.filter((save) => save.runId === run.id)) {
+        // One at a time: an output holds the whole issue.
+        const step = await this.steps.findOne({ where: { id } });
+        const saved = step && goesOnSuccess(step);
+        if (!saved || saved.removed || saved.left) continue;
+        await again(run.id, tryAfter(now - (run.finishedAt?.getTime() ?? now)));
+        break;
+      }
+    }
+    const last = ended.length === this.slice ? ended.at(-1) : undefined;
+    if (last) this.after = last.id;
+    else [this.from, this.to, this.after] = [this.to, null, NO_RUN];
+  }
 }

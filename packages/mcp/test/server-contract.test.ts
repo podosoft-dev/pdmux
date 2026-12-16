@@ -1707,6 +1707,18 @@ describe("[TC-PDMCP-177] a workflow that paused itself", () => {
   });
 });
 
+describe("[TC-PDMCP-180] workflows that share a lock group", () => {
+  it("[TC-PDMCP-180] the definition's help says whose the group is, how far it reaches and what it does not hold", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const help = JSON.stringify(tools.find((tool) => tool.name === name)?.inputSchema);
+      expect(help, name).toMatch(/concurrency says how many runs go together/);
+      expect(help, name).toMatch(/The group is the organization's and holds on every host at once, whichever hosts the runs work on/);
+      expect(help, name).toMatch(/keeps no host and no session from a person, another tool or a workflow without the group/);
+    }
+  });
+});
+
 describe("[TC-PDAUTO-154] no tool lets a run type again into a session a person typed into", () => {
   it("[TC-PDAUTO-154] is offered at no tier, and the run's tool says whose it is", async () => {
     for (const tier of ["read", "operate", "admin"] as const) {

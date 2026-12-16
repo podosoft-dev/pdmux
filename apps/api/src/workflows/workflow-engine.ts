@@ -156,7 +156,7 @@ import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, 
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
-import { removedWithRun, removeSavedOf, removesSaved } from "./saved-files";
+import { removedWithRun, removeSavedOf, removesSaved, SavedFilesLook } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
@@ -168,7 +168,7 @@ import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
-import { keptAttempts, nextOutput, withLateCost } from "./judge-attempts";
+import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
@@ -197,6 +197,9 @@ const QUIET_SWEEP_SLICE = 1_000;
 const QUIET_SWEEP_PASSES = 20;
 /** How many ended dry runs one sweep looks at whose issue files are still on a host. */
 const DRY_FILES_SLICE = 50;
+/** How often, and how far apart, a late answer's cost waits for a step that is being worked on (`addLateCost`). */
+const LATE_COST_TRIES = 50;
+const LATE_COST_WAIT_MS = 100;
 const MISSED_WAKE_MS = 60_000;
 /** A loop that took a step and never put it down died with it. */
 const STALE_RUNNING_MS = 2 * 60_000;
@@ -1049,10 +1052,12 @@ export class WorkflowEngine {
   private schedulesRestored = false;
   /** Where the next look at dry runs' files goes on from (`sweepDryRunFiles`). */
   private dryFilesAfter = NO_RUN;
+  private readonly savedLook: SavedFilesLook;
   private readonly now: () => number;
 
   constructor(private readonly deps: EngineDependencies) {
     this.now = deps.now ?? Date.now;
+    this.savedLook = new SavedFilesLook(deps.repos.runs, deps.repos.steps);
   }
 
   /** Wires what other parts of pdmux report later; a port left out keeps its null default. */
@@ -3265,7 +3270,7 @@ export class WorkflowEngine {
    * step recorded before steps named their session counts for its host, as it did then.
    */
   private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<TurnSend | null> {
-    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.stop"]) } });
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.stop", TASK_TYPE]) } });
     let latest: TurnSend | null = null;
     for (const step of steps) {
       const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
@@ -3610,7 +3615,9 @@ export class WorkflowEngine {
     if (read) {
       // ⚠ A JUDGE INSIDE A TASK OR A WAIT (`questions`) KEEPS THE STEP'S OWN STATE: its answer is added beside it, never in its place.
       const current = await this.repos.steps.findOne({ where: { id: stepId } });
-      await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { ...(current?.output ?? {}), deskResult: { commandId, verdict: read(result) } }, updatedAt: this.date() });
+      const verdict = read(result);
+      const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { ...(current?.output ?? {}), deskResult: { commandId, verdict } }, updatedAt: this.date() });
+      if (!kept.affected && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict.costUsd);
     } else {
       // A judge's earlier attempts stay on its step: this answer is written beside them.
       const earlier = judge ? keptAttempts((await this.repos.steps.findOne({ where: { id: stepId } }))?.output) : {};
@@ -3643,12 +3650,21 @@ export class WorkflowEngine {
     await this.wake(stepId);
   }
 
-  /** A judge's answer that came after a person tried the step again: what it cost still counts. Read again when the step moved meanwhile. */
-  private async addLateCost(stepId: string, commandId: string, costUsd: number | null): Promise<void> {
-    for (let tries = 0; tries < 5; tries++) {
+  /**
+   * An AI's answer that came after its step had given it up, or after a person tried the step again: what it cost still
+   * counts. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
+   * without what came since: the cost waits for it.
+   */
+  private async addLateCost(stepId: string, commandId: string, costUsd: unknown): Promise<void> {
+    if (typeof costUsd !== "number") return;
+    for (let tries = 0; tries < LATE_COST_TRIES; tries++) {
       const step = await this.repos.steps.findOne({ where: { id: stepId } });
-      const output = step ? withLateCost(step.output, commandId, costUsd) : null;
-      if (!step || !output) return;
+      if (!step) return;
+      if (step.status === "running") {
+        await new Promise((next) => setTimeout(next, LATE_COST_WAIT_MS));
+        continue;
+      }
+      const output = step.nodeType === "agent.judge" ? withLateCost(step.output, commandId, costUsd) : withLateAnswer(step.output, costUsd);
       const moved = await this.repos.steps.update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
       if (moved.affected) return;
     }
@@ -5147,6 +5163,7 @@ export class WorkflowEngine {
     // A dry run's own files go however it ended, after its clean-up when one runs: `removeDryRunFiles` waits for it and `endCleanup`
     // asks again. ⚠ NO KEY: a run that is tried again ends again, and the queue would drop that removal as one it had.
     if (run.dryRunFiles) await this.enqueue(FLOW_SAVED_JOB, { runId: run.id, attempt: 0 }, {});
+    // A server that goes down before this line leaves it to the sweep (`sweepSavedFiles`).
     else if (removesSaved(status, steps)) await this.enqueue(FLOW_SAVED_JOB, { runId: run.id, attempt: 0 }, { deduplicationKey: `run:${run.id}:saved:0` });
     for (const step of steps) {
       if (ACTIVE_STEP.includes(step.status)) await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
@@ -5222,6 +5239,12 @@ export class WorkflowEngine {
     this.dryFilesAfter = runs.length < DRY_FILES_SLICE ? NO_RUN : (runs.at(-1)?.id ?? NO_RUN);
     const away = new Set<string>();
     for (const run of runs) await this.removeDryRunFiles(run, this.deps.savedFiles ?? null, false, away);
+  }
+
+  /** Runs that succeeded and whose saved files nobody removes (`SavedFilesLook`). ⚠ NOT `enqueue`, which hides a queue that refused. */
+  private async sweepSavedFiles(): Promise<void> {
+    if (!(await this.deps.flags.workflows())) return;
+    await this.savedLook.next(this.now(), (runId, attempt) => this.deps.queue.enqueue(FLOW_SAVED_JOB, { runId, attempt }, { deduplicationKey: `run:${runId}:saved:${attempt}` }));
   }
 
   /** The last try at the files of dry runs whose rows are about to go. What is left after it stays on the host, which the log says. */
@@ -5670,6 +5693,7 @@ export class WorkflowEngine {
     await sweepNoticeMemory(this.repos.notifyMemory, now);
     await this.sweepQuietRuns(now);
     await this.refreshWatch();
+    await this.sweepSavedFiles();
     // Last: a host that does not answer takes its time.
     await this.sweepDryRunFiles();
   }

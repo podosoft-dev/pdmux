@@ -20,6 +20,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   // The engine's own.
   desk: "engine",
   deskResult: "engine",
+  // What a judge's attempts cost that are no longer listed: in the run's own sum.
+  earlierCostUsd: "engine",
   askUnseen: "engine",
   sawWork: "engine",
   // What the CLI left running: said as a sentence where the step waits for it (`background-wait.ts`).

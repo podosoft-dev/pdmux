@@ -20,16 +20,31 @@ export interface AttemptEnd {
   commandId?: string | null;
 }
 
-/** The earlier attempts as they stand on `output`, to be carried onto what replaces it. Nothing when there are none. */
-export function keptAttempts(output: Output | null | undefined): { previousAttempts?: unknown[] } {
-  return Array.isArray(output?.previousAttempts) && output.previousAttempts.length > 0 ? { previousAttempts: output.previousAttempts } : {};
+/** Adds up what was reported; null when nothing was. */
+function sum(costs: readonly unknown[]): number | null {
+  const reported = costs.filter((cost): cost is number => typeof cost === "number");
+  return reported.length > 0 ? reported.reduce((total, cost) => total + cost, 0) : null;
+}
+
+const costOf = (attempt: unknown): unknown => (isOutput(attempt) ? attempt.costUsd : null);
+
+/**
+ * The earlier attempts as they stand on `output`, to be carried onto what replaces it, with what the attempts that are no
+ * longer among them cost (`earlierCostUsd`). Nothing when there are none.
+ */
+export function keptAttempts(output: Output | null | undefined): { previousAttempts?: unknown[]; earlierCostUsd?: number } {
+  return {
+    ...(Array.isArray(output?.previousAttempts) && output.previousAttempts.length > 0 ? { previousAttempts: output.previousAttempts } : {}),
+    ...(typeof output?.earlierCostUsd === "number" ? { earlierCostUsd: output.earlierCostUsd } : {}),
+  };
 }
 
 /**
  * What a judge step begins its next attempt with: the attempts before it, oldest first, the one that just ended last.
- * An attempt that never got an answer (the host was offline) has its code and its sentence only.
+ * An attempt that never got an answer (the host was offline) has its code and its sentence only. Of one that is dropped
+ * because there are too many, what it cost stays.
  */
-export function nextAttemptOutput(output: Output | null | undefined, end: AttemptEnd): { previousAttempts: unknown[] } {
+export function nextAttemptOutput(output: Output | null | undefined, end: AttemptEnd): { previousAttempts: unknown[]; earlierCostUsd?: number } {
   const costUsd = ownCost(output);
   const attempt = {
     at: end.at.toISOString(),
@@ -41,7 +56,10 @@ export function nextAttemptOutput(output: Output | null | undefined, end: Attemp
     ...(end.commandId && costUsd === null && !isOutput(output?.result) ? { commandId: end.commandId } : {}),
     ...(output?.failure !== undefined ? { failure: output.failure } : {}),
   };
-  return { previousAttempts: [...(keptAttempts(output).previousAttempts ?? []), attempt].slice(-JUDGE_ATTEMPTS_KEPT) };
+  const kept = keptAttempts(output);
+  const attempts = [...(kept.previousAttempts ?? []), attempt];
+  const earlier = sum([kept.earlierCostUsd, ...attempts.slice(0, -JUDGE_ATTEMPTS_KEPT).map(costOf)]);
+  return { previousAttempts: attempts.slice(-JUDGE_ATTEMPTS_KEPT), ...(earlier !== null ? { earlierCostUsd: earlier } : {}) };
 }
 
 /** A judge step's own cost: on its output once it was read, with the answer itself until then, and for good when nobody reads it any more. */
@@ -52,11 +70,12 @@ function ownCost(output: Output | null | undefined): number | null {
 
 /**
  * The output of a judge step whose earlier attempt got its answer after the next one began: what it cost goes onto that
- * attempt. Null when no attempt waits for `commandId`. ⚠ THE COST ONLY: the answer came too late to be used or shown.
+ * attempt, or to those that are no longer kept when none of them waits for `commandId`. ⚠ THE COST ONLY: the answer came
+ * too late to be used or shown.
  */
-export function withLateCost(output: Output | null | undefined, commandId: string, costUsd: number | null): Output | null {
-  const earlier = keptAttempts(output).previousAttempts ?? [];
-  if (costUsd === null || !earlier.some((attempt) => isOutput(attempt) && attempt.commandId === commandId)) return null;
+export function withLateCost(output: Output | null | undefined, commandId: string, costUsd: number): Output {
+  const { previousAttempts: earlier = [], earlierCostUsd = 0 } = keptAttempts(output);
+  if (!earlier.some((attempt) => isOutput(attempt) && attempt.commandId === commandId)) return { ...output, earlierCostUsd: earlierCostUsd + costUsd };
   return {
     ...output,
     previousAttempts: earlier.map((attempt) => {
@@ -67,27 +86,38 @@ export function withLateCost(output: Output | null | undefined, commandId: strin
   };
 }
 
+/** The steps that can have an AI answer the CLI's questions (`questions`, `ask-desk.ts`). */
+export const ANSWERING_STEPS: ReadonlySet<string> = new Set(["agent.task", "agent.wait"]);
+
 /**
- * What the AI's answers to the CLI's questions cost in a task step: on its output once it ended, with the state it keeps
- * between questions (`ask-desk.ts`) until then.
+ * What the AI's answers to the CLI's questions cost in a step: on its output once it ended, with the state it keeps between
+ * questions (`ask-desk.ts`) until then, and an answer nobody read before the step was closed.
  */
 export function answersCost(output: Output | null | undefined): number | null {
   const open = isOutput(output?.desk) ? output.desk.costUsd : null;
-  return typeof output?.costUsd === "number" ? output.costUsd : typeof open === "number" ? open : null;
+  const unread = isOutput(output?.deskResult) && isOutput(output.deskResult.verdict) ? output.deskResult.verdict.costUsd : null;
+  return sum([typeof output?.costUsd === "number" ? output.costUsd : open, unread]);
+}
+
+/** The output of such a step whose AI answered after the step had given it up: what that cost is counted, where `answersCost` reads it. */
+export function withLateAnswer(output: Output | null | undefined, costUsd: number): Output {
+  if (typeof output?.costUsd === "number") return { ...output, costUsd: output.costUsd + costUsd };
+  const desk = isOutput(output?.desk) ? output.desk : {};
+  return { ...output, desk: { ...desk, costUsd: (sum([desk.costUsd]) ?? 0) + costUsd } };
 }
 
 /**
- * What a step begins its next attempt with. A judge keeps its earlier attempts. A task keeps what the answers to the CLI's
- * questions cost, which the next attempt counts on from, and nothing else. Any other step begins empty.
+ * What a step begins its next attempt with. A judge keeps its earlier attempts. A task or a wait keeps what the answers to
+ * the CLI's questions cost, which the next attempt counts on from, and nothing else. Any other step begins empty.
  */
 export function nextOutput(nodeType: string, output: Output | null | undefined, end: AttemptEnd): Output | null {
   if (nodeType === "agent.judge") return nextAttemptOutput(output, end);
-  const cost = nodeType === "agent.task" ? answersCost(output) : null;
+  const cost = ANSWERING_STEPS.has(nodeType) ? answersCost(output) : null;
   return cost !== null && cost > 0 ? { desk: { costUsd: cost } } : null;
 }
 
 /** What each attempt at a judge step reported to have cost: the earlier ones, then its own. */
 export function attemptCosts(output: Output | null | undefined): unknown[] {
-  const earlier = (keptAttempts(output).previousAttempts ?? []).map((attempt) => (attempt as Output | null)?.costUsd);
-  return [...earlier, ownCost(output)];
+  const { previousAttempts = [], earlierCostUsd } = keptAttempts(output);
+  return [earlierCostUsd, ...previousAttempts.map(costOf), ownCost(output)];
 }

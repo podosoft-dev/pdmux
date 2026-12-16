@@ -257,12 +257,31 @@ describe("[TC-PDFLOW-842] [TC-PDFLOW-843] a host that is away when the dry run e
     }
   });
 
-  it("[TC-PDFLOW-851] and so when its workflow is deleted, after one more try", async () => {
+  it("[TC-PDFLOW-851] [TC-PDAUTO-236] and so when its workflow is deleted, after one more try", async () => {
     const e = await attached();
     const run = await leftBehind(e);
     e.host.online = true;
     await e.service.remove(ORG, run.workflowId, OWNER);
     expect(e.host.files()).toEqual([]);
+  });
+
+  it("[TC-PDAUTO-236] a host that is still away when the workflow is deleted is asked once, and the log says what stayed there", async () => {
+    const warn = spyOn(ProductLogger.prototype, "warn").mockImplementation(() => undefined);
+    try {
+      const e = await attached();
+      const run = await leftBehind(e);
+      const left = e.host.files();
+      await e.service.remove(ORG, run.workflowId, OWNER);
+      const lines = () => warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes("dry run"));
+      expect(lines()).toEqual([`A dry run's issue files were left on a host run=${run.id} host=${BUILD}`]);
+      // The run went with its workflow: the host is not asked again when it is back.
+      e.host.online = true;
+      await e.engine.sweep();
+      await e.settle();
+      expect([left.length, e.host.files(), lines().length]).toEqual([2, left, 1]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 
@@ -283,12 +302,16 @@ describe("[TC-PDFLOW-847] [TC-PDFLOW-848] going on from a dry run whose files ar
     expect([seen[0]?.length, e.host.files()]).toEqual([2, []]);
   });
 
-  it("[TC-PDFLOW-847] so is trying a later step again in the ended run, which would read what is gone", async () => {
+  it("[TC-PDFLOW-847] [TC-PDAUTO-235] so is trying a later step again in the ended run, or passing over it, for what follows would read what is gone", async () => {
     const e = await attached();
     e.answers.set("work", { exitCode: 1 });
     const run = await e.start(saving(NAMED, [command("work")]), {}, FILES);
+    const ended = await e.run(run.id);
     const step = (await e.steps(run.id)).get("work")!;
-    expect(await refusal(e.service.retryStep(ORG, run.id, step.id, OWNER, (await e.run(run.id)).revision))).toEqual(["CONTINUE_FILES_GONE", { nodeId: "read" }]);
+    for (const again of [() => e.service.retryStep(ORG, run.id, step.id, OWNER, ended.revision), () => e.service.skipStep(ORG, run.id, step.id, OWNER, ended.revision)]) {
+      expect(await refusal(again())).toEqual(["CONTINUE_FILES_GONE", { nodeId: "read" }]);
+    }
+    expect(await e.run(run.id)).toEqual(ended);
   });
 
   it("[TC-PDFLOW-848] a save that is tried again writes to a new folder, and all of the run's go with it", async () => {

@@ -130,6 +130,8 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
   };
   const held: HeldSession = {
     ...base,
+    get held() { return base.held; },
+    set held(value) { base.held = value; },
     dispatches,
     stops,
     refuses,

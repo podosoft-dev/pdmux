@@ -6,13 +6,17 @@ import { readDecision } from "./ask-decide";
 import { withQuestions, type DeskPort, type DeskResult, type DeskStep } from "./ask-desk";
 import { cleanEngineRuns, engineRun, flow, HOST, ORG, type EngineRun, type Json } from "./engine-run.fixture";
 import realJudgeResult from "./fixtures/judge-result.json";
-import { nextOutput } from "./judge-attempts";
+import { heldSession, stopHeldSessions, type HeldSession } from "./held-session.fixture";
+import { attemptCosts, nextAttemptOutput, nextOutput, withLateCost } from "./judge-attempts";
 import { runForReadKey } from "./run-redaction";
 import type { StepView } from "./workflows.service";
 import type { WorkflowRun } from "./workflow.entity";
 
 /** What the AI's answers cost in a run when a step is tried again, or when its answer comes late. */
-afterEach(cleanEngineRuns);
+afterEach(async () => {
+  stopHeldSessions();
+  await cleanEngineRuns();
+});
 
 const person = { id: "owner", name: "Owner" };
 const stepOf = async (f: EngineRun, run: WorkflowRun, id: string) => {
@@ -159,5 +163,125 @@ describe("the judge of the CLI's questions, when it fails", () => {
     const step = { id: "s", nodeId: "task", status: "succeeded", code: null, message: null, output } as unknown as StepView;
     const read = JSON.stringify(runForReadKey({ inputs: {}, steps: [step] }));
     for (const word of ["CLI-WORDS", "exit code", "0.04"]) expect(read).not.toContain(word);
+  });
+});
+
+describe("the AI's answers to the CLI's questions, in every step that has them", () => {
+  const questions = { by: "ai" };
+  const asks = (node: Json): Json => flow([{ id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } }, { id: "first", type: "agent.prompt", config: { text: "Make the tests pass" } }, node], node.type === "agent.task" ? [["start", "pick"], ["pick", "task"]] : [["start", "pick"], ["pick", "first"], ["first", "turn"]]);
+  const says = (total_cost_usd: number): ExecResult => ({
+    commandId: "c", exitCode: 0, stderr: "", truncated: false, timedOut: false, code: null, message: "",
+    stdout: JSON.stringify({ ...realJudgeResult, result: "{}", structured_output: { decision: "allow-once", reason: "The tests are the task" }, total_cost_usd }),
+  }) as unknown as ExecResult;
+
+  /** A run whose CLI asks for a permission, with the AI that is to answer still thinking. */
+  async function asking(node: Json): Promise<{ h: HeldSession; run: WorkflowRun; answer: Array<(result: ExecResult) => void> }> {
+    const answer: Array<(result: ExecResult) => void> = [];
+    const h = await heldSession({ exec: { run: () => new Promise<ExecResult>((done) => answer.push(done)) } });
+    h.held = true;
+    const raw = asks(node);
+    const run = await h.start(node.type === "agent.task" ? { ...raw, nodes: (raw.nodes as Json[]).filter((each) => each.id !== "first") } : raw);
+    h.clock.now += 1_000;
+    await h.beat({ state: "busy", since: h.seconds() });
+    h.clock.now += 1_000;
+    await h.beat({ state: "waiting", since: h.seconds(), ask: permission });
+    expect(answer).toHaveLength(1);
+    return { h, run, answer };
+  }
+  const costs = async (h: HeldSession, run: WorkflowRun, expected: number): Promise<void> => {
+    await until(async () => (await cost(h, run)) !== null);
+    expect(await cost(h, run)).toBe(expected);
+  };
+
+  it("[TC-PDAUTO-238] a wait's count while it goes on, when it ends, and when it is tried again", async () => {
+    const { h, run, answer } = await asking({ id: "turn", type: "agent.wait", config: { questions } });
+    answer[0]!(says(0.04));
+    await costs(h, run, 0.04);
+    h.held = false;
+    h.clock.now += 3_000;
+    await h.settleAll();
+    await h.turnEnds({ ask: undefined });
+    const step = await stepOf(h, run, "turn");
+    expect(step).toMatchObject({ status: "succeeded", branch: "idle", output: { costUsd: 0.04, decisions: [{ by: "ai" }] } });
+    expect(await cost(h, run)).toBe(0.04);
+    expect(nextOutput("agent.wait", step.output, { at: new Date(), code: "X", message: "x" })).toEqual({ desk: { costUsd: 0.04 } });
+    expect(nextOutput("agent.wait", { state: "idle" }, { at: new Date(), code: "X", message: "x" })).toBeNull();
+  });
+
+  for (const node of [{ id: "task", type: "agent.task", config: { text: "Make the tests pass", questions } }, { id: "turn", type: "agent.wait", config: { questions } }]) {
+    it(`[TC-PDAUTO-238] an ${node.type} counts an answer that came after it had given the question to a person`, async () => {
+      const { h, run, answer } = await asking(node);
+      h.clock.now += 10 * 60_000;
+      await h.engine.sweep();
+      await h.beat({});
+      const before = await stepOf(h, run, node.id);
+      expect(before).toMatchObject({ status: "waiting", output: { desk: { decisions: [{ by: "held", why: "judge-failed" }], costUsd: 0 } } });
+      expect(await cost(h, run)).toBeNull();
+      answer[0]!(says(0.04));
+      await costs(h, run, 0.04);
+      // The answer itself came too late to be used.
+      expect((await stepOf(h, run, node.id)).output).toMatchObject({ desk: { decisions: [{ by: "held", why: "judge-failed" }] } });
+      h.held = false;
+      await h.turnEnds({ ask: undefined });
+      expect(await stepOf(h, run, node.id)).toMatchObject({ status: "succeeded", output: { costUsd: 0.04 } });
+      expect(await cost(h, run)).toBe(0.04);
+    });
+  }
+
+  it("[TC-PDAUTO-238] one that came after the step had ended counts too, whether it was cancelled meanwhile or done", async () => {
+    const open = await asking({ id: "task", type: "agent.task", config: { text: "Make the tests pass", questions } });
+    await open.h.service.cancelRun(ORG, open.run.id, { id: "owner", name: "Owner", canManage: true });
+    await open.h.settleAll();
+    expect(await open.h.run(open.run.id)).toMatchObject({ status: "cancelled" });
+    open.answer[0]!(says(0.04));
+    await costs(open.h, open.run, 0.04);
+
+    const { h, run, answer } = await asking({ id: "task", type: "agent.task", config: { text: "Make the tests pass", questions } });
+    h.clock.now += 10 * 60_000;
+    await h.engine.sweep();
+    await h.beat({});
+    await h.turnEnds({ ask: undefined });
+    expect(await stepOf(h, run, "task")).toMatchObject({ status: "succeeded", output: { costUsd: 0 } });
+    answer[0]!(says(0.05));
+    await costs(h, run, 0.05);
+  });
+
+  it("[TC-PDAUTO-238] a late answer waits for the loop that holds its step, which writes the whole output", async () => {
+    const { h, run, answer } = await asking({ id: "task", type: "agent.task", config: { text: "Make the tests pass", questions } });
+    h.clock.now += 10 * 60_000;
+    await h.engine.sweep();
+    await h.beat({});
+    const steps = h.db.getRepository("workflow_steps");
+    const held = await stepOf(h, run, "task");
+    await steps.update({ id: held.id }, { status: "running", updatedAt: held.updatedAt });
+    answer[0]!(says(0.04));
+    await Bun.sleep(30);
+    await steps.update({ id: held.id }, { status: "waiting", output: held.output as never, updatedAt: held.updatedAt });
+    await costs(h, run, 0.04);
+  });
+});
+
+describe("a judge that was tried more often than its step keeps", () => {
+  it("[TC-PDAUTO-238] counts every attempt, the ones no longer listed too", async () => {
+    let output: Json = {};
+    for (let attempt = 1; attempt <= 14; attempt++) output = nextAttemptOutput({ ...output, costUsd: 0.01 * attempt }, { at: new Date(attempt), code: "JUDGE_FAILED", message: "x" });
+    expect(output.previousAttempts).toHaveLength(10);
+    const total = (of: Json): number => attemptCosts(of).reduce<number>((all, one) => all + (typeof one === "number" ? one : 0), 0);
+    expect(total(output)).toBeCloseTo(1.05, 9);
+    // The attempt whose answer is still to come was dropped from the list meanwhile: its cost is not.
+    expect(total(withLateCost(output, "gone", 0.5))).toBeCloseTo(1.55, 9);
+
+    const f = await engineRun();
+    f.answers.set("claude", { exitCode: 1, stdout: JSON.stringify({ ...realJudgeResult, is_error: true, total_cost_usd: 0.01 }) });
+    const run = await f.start(flow([{ id: "judge", type: "agent.judge", config: { hostId: HOST, prompt: "Is it ready?", choices: [{ id: "ready", description: "Go on" }, { id: "hold", description: "Stop" }] } }], [["start", "judge"]]));
+    for (let again = 0; again < 12; again++) {
+      const now = await f.run(run.id);
+      await f.engine.retryStep(now, await stepOf(f, now, "judge"), now.revision, person);
+      await f.settle();
+    }
+    const step = await stepOf(f, run, "judge");
+    expect([step.attempt, (step.output?.previousAttempts as unknown[]).length]).toEqual([12, 10]);
+    expect(await cost(f, run)).toBe(0.13);
+    expect(runForReadKey({ inputs: {}, steps: [{ ...step } as unknown as StepView] }).steps[0]?.output).toBeNull();
   });
 });

@@ -8,7 +8,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
-import { answersCost, attemptCosts } from "./judge-attempts";
+import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
 import type { DryRunFiles } from "./dry-run-files";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
@@ -365,17 +365,18 @@ function readFor(reader: RunReader, read: ReturnType<typeof runRead>): ReturnTyp
 /**
  * What the AI's decisions cost in this run, as they were reported; null when none did: its judge steps with every attempt
  * at them (one that failed cost money too), and the answers
- * an AI gave to the CLI's questions inside a task step (0 there means rules answered, which is no report). Carried-over
+ * an AI gave to the CLI's questions inside a task or a wait (0 there means rules answered, which is no report). Carried-over
  * steps are the earlier run's.
  */
 export function judgeCost(steps: readonly StepView[]): number | null {
   let total = 0;
   let reported = false;
   for (const step of steps) {
-    if ((step.nodeType !== "agent.judge" && step.nodeType !== "agent.task") || step.carriedFromRunId) continue;
-    for (const cost of step.nodeType === "agent.judge" ? attemptCosts(step.output) : [answersCost(step.output)]) {
+    const answering = ANSWERING_STEPS.has(step.nodeType);
+    if ((step.nodeType !== "agent.judge" && !answering) || step.carriedFromRunId) continue;
+    for (const cost of answering ? [answersCost(step.output)] : attemptCosts(step.output)) {
       if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) continue;
-      if (cost === 0 && step.nodeType === "agent.task") continue;
+      if (cost === 0 && answering) continue;
       total += cost;
       reported = true;
     }

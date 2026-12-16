@@ -5,6 +5,9 @@ import type { IssueSaved } from "@pdmux/core";
 import { removeSavedFiles } from "../issue-trackers/issue-save-remove";
 import { cleanEngineRuns, flow, HOST, ORG, OWNER, type Json } from "./engine-run.fixture";
 import { BUILD, reads, saveFlow, saving, type SaveFlow } from "./issue-save.fixture";
+import { SavedFilesLook } from "./saved-files";
+import { FLOW_SAVED_JOB } from "./workflow-engine";
+import { WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 afterEach(cleanEngineRuns);
 
@@ -145,6 +148,64 @@ describe("[TC-PDFLOW-830] [TC-PDFLOW-831] a host that is away when the run ends"
     expect([e.host.files(), e.host.folders()]).toEqual([[], ["work"]]);
     expect(await e.saved(run.id)).toMatchObject({ removed: true });
     expect(told(e).map(([action]) => action)).toEqual(["workflow.saved.removed"]);
+  });
+
+  it("[TC-PDAUTO-237] a server that went down before it wrote the removal down leaves it to the next one, as often as it takes", async () => {
+    const e = await attached();
+    e.answers.set("fail", { exitCode: 1 });
+    e.lost.job = FLOW_SAVED_JOB;
+    const run = await e.start(saving(KEEP, [command("look")]));
+    const others = [await e.start(saving({ ...KEEP, folder: "work/two", keep: "always" })), await e.start(saving({ ...KEEP, folder: "work/three" }, [command("fail")]))];
+    await e.pass(40 * MIN);
+    expect([run.status, e.host.files().length]).toEqual(["succeeded", 9]);
+    e.restart();
+    e.lost.job = null;
+    e.host.online = false;
+    await e.sweep();
+    await e.settle();
+    expect(e.host.files()).toHaveLength(9);
+    e.host.online = true;
+    await e.pass(HOUR);
+    expect([e.host.files().filter((path) => path.startsWith("work/one/")), e.host.files().length]).toEqual([[], 6]);
+    expect(await e.saved(run.id)).toMatchObject({ removed: true });
+    expect(others.map((other) => other.status)).toEqual(["succeeded", "failed"]);
+    expect(told(e).map(([action]) => action)).toEqual(["workflow.saved.removed"]);
+  });
+
+  it("[TC-PDAUTO-237] a server that finds the files of a host that is away asks that host no more often than before", async () => {
+    const e = await attached();
+    leaving(e);
+    const run = await e.start(saving(KEEP, [command("look")]));
+    await e.pass(1 * MIN);
+    e.restart();
+    for (let minute = 2; minute < 11; minute++) {
+      await e.pass(1 * MIN);
+      await e.sweep();
+      await e.settle();
+      if (minute === 5) e.host.online = true;
+    }
+    expect(e.host.files()).toHaveLength(3);
+    await e.pass(1 * MIN);
+    expect([e.host.files(), await e.saved(run.id)]).toEqual([[], expect.objectContaining({ removed: true })]);
+  });
+
+  it("[TC-PDAUTO-237] looks at every run that succeeded once, page by page, and asks only for files that are still there", async () => {
+    const e = await attached();
+    const removed = await e.start(saving({ ...KEEP, folder: "work/gone" }));
+    expect(await e.saved(removed.id)).toMatchObject({ removed: true });
+    e.lost.job = FLOW_SAVED_JOB;
+    await e.start(saving({ ...KEEP, folder: "work/stays", keep: "always" }));
+    const left: string[] = [];
+    for (const folder of ["work/one", "work/two", "work/three"]) left.push((await e.start(saving({ ...KEEP, folder }))).id);
+    const look = new SavedFilesLook(e.db.getRepository(WorkflowRun), e.db.getRepository(WorkflowStep), 2);
+    const now = e.clock.now + 2 * MIN;
+    // A queue that is down loses no run: the page is read again.
+    let refused = 0;
+    for (let page = 0; page < 5 && refused === 0; page++) await look.next(now, () => Promise.reject(new Error("The queue is down"))).catch(() => (refused += 1));
+    expect(refused).toBe(1);
+    const asked: string[] = [];
+    for (let page = 0; page < 5; page++) await look.next(now, async (runId) => asked.push(runId));
+    expect(asked.sort()).toEqual(left.sort());
   });
 
   it("[TC-PDFLOW-830] goes on after a removal that stopped half way", async () => {
