@@ -260,7 +260,9 @@ starts the tmux server, that server's global environment, and so every later ses
 otherwise keep all of them. Everything else passes through, including other `PDMUX_*` names;
 on Linux and macOS the pane also gets `TERM=xterm-256color` and, when no locale is set, a
 UTF-8 `LC_CTYPE`. Git calls drop the same variables because git runs hooks, diff drivers,
-credential helpers and ssh. A tmux server started by an older agent keeps what it was given
+credential helpers and ssh. So does every command the server asks for (the `exec` frame: a
+workflow's `host.exec` and `agent.judge`, MCP's `run_command`), which then gets the login
+shell's `PATH` and the run it is for ([`CONTRACTS.md`](CONTRACTS.md) C6-2). A tmux server started by an older agent keeps what it was given
 until it is restarted.
 
 ### Shared session geometry

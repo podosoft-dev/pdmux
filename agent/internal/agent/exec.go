@@ -15,7 +15,6 @@ package agent
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -84,7 +83,9 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 		Dir:       cwd,
 		MaxOutput: execOutputMax,
 		KeepTail:  true,
-		Env:       commandEnv(os.Environ(), loginPath, command.Context),
+		// ⚠ NOT THE AGENT'S OWN ENVIRONMENT: what configures the agent, the host's credential
+		// among it, is no command's to read, as it is no terminal's and no git hook's.
+		Env: commandEnv(sys.ChildEnv(), loginPath, command.Context),
 	}
 	if command.Stdin != nil {
 		// Written to the process's standard input, which is then closed. ⚠ NEVER

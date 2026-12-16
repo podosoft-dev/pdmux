@@ -3596,7 +3596,11 @@ export class WorkflowEngine {
     return done("succeeded", { output: { released, leaseId: session.leaseId } });
   }
 
-  /** The host a command-running node runs on, or the failure to report: its own, or its session's, inside the workflow's host scope. */
+  /**
+   * The host a command-running node runs on, or the failure to report: its own, or its session's, inside the workflow's host
+   * scope. ⚠ A HOST THE NODE NAMES WAS HELD TO NO SCOPE YET, so its tags are read here, as they are now. A session's host was
+   * held to them when the session was picked.
+   */
   private async execTarget(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<{ hostId: string } | { result: StepResult }> {
     let hostId: string;
     if (typeof node.config.hostId === "string") {
@@ -3606,10 +3610,19 @@ export class WorkflowEngine {
       if (!session) return { result: fail("SESSION_NOT_PICKED", "The session this step works on was not picked") };
       hostId = session.hostId;
     }
-    const scope = definition.hostScope;
-    if (scope?.hostIds && scope.hostIds.length > 0 && !scope.hostIds.includes(hostId)) {
-      return { result: fail("HOST_OUT_OF_SCOPE", "This host is outside the workflow's host scope") };
+    const { hostIds, tags: wanted } = definition.hostScope ?? {};
+    const byTag = typeof node.config.hostId === "string" && (wanted ?? []).length > 0;
+    let tags: readonly string[] = [];
+    if (byTag) {
+      try {
+        ({ tags } = await this.deps.hosts.getView(run.organizationId, hostId));
+      } catch (error: unknown) {
+        if (error instanceof AppException) return { result: fail("HOST_NOT_FOUND", "The host this step names is not known") };
+        throw error;
+      }
     }
+    const scope = { ...(hostIds ? { hostIds } : {}), ...(byTag && wanted ? { tags: wanted } : {}) };
+    if (!hostInWorkflowScope({ id: hostId, tags }, scope)) return { result: fail("HOST_OUT_OF_SCOPE", "This host is outside the workflow's host scope") };
     return { hostId };
   }
 

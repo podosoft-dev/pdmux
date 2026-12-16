@@ -213,4 +213,26 @@ describe("what no API key does, whatever its tier", () => {
       expect([method, path, (await api.ask(person, method, path, {})).status]).toEqual([method, path, asPerson]);
     }
   });
+
+  it("[TC-PDFLOW-864][TC-PDFLOW-929][TC-PDAUTO-154] it does not start a run past its lock group, let one type after a person did, or run one step by itself", async () => {
+    const choices = [{ id: "ready", description: "Go on" }, { id: "hold", description: "Stop" }];
+    const judged = {
+      schema: WORKFLOW_SCHEMA, name: "Flow", inputs: [],
+      nodes: [{ id: "start", type: "trigger.manual", config: {}, position: at }, { id: "judge", type: "agent.judge", config: { hostId: await makeHost(), prompt: "Ready?", choices }, position: at }],
+      edges: [{ id: "e0", from: "start", to: "judge", when: "success" }],
+    };
+    const made = await api.ask(person, "POST", "/workflows", { definition: judged });
+    if (made.status !== 201) throw new Error(`workflow: ${said(made)}`);
+    const id = String(made.body.id);
+    const asks: Array<[string, unknown, string, string]> = [
+      [`/workflows/runs/${NOWHERE}/start-now`, { revision: 0 }, "403 APPROVAL_NEEDS_PERSON", "404 RUN_NOT_FOUND"],
+      [`/workflows/runs/${NOWHERE}/leases/${NOWHERE}/acknowledge`, { seen: new Date().toISOString() }, "403 APPROVAL_NEEDS_PERSON", "404 RUN_NOT_FOUND"],
+      [`/workflows/${id}/node-runs`, { nodeId: "judge" }, "403 NODE_RUN_NEEDS_PERSON", "202"],
+    ];
+    for (const [path, body, refused, asPerson] of asks) {
+      for (const key of [keys.write, keys.admin]) expect([path, said(await api.ask(key, "POST", path, body))]).toEqual([path, refused]);
+      expect((await api.ask(keys.read, "POST", path, body)).status).toBe(403);
+      expect([path, said(await api.ask(person, "POST", path, body))]).toEqual([path, asPerson]);
+    }
+  });
 });

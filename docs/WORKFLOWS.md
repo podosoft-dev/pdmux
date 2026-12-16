@@ -48,6 +48,11 @@ whether a laptop should act on hosts unattended is a decision of its own.
 }
 ```
 
+- **`hostScope` says which hosts the workflow works on**: `hostIds`, `tags` (a host that carries any of them), or both, and
+  then a host must meet both. It holds for the hosts `session.pick` looks at and for a host a node names itself (`hostId` of
+  `host.exec`, `agent.judge` and an `issue.get` that saves): a step that names a host outside it fails with
+  `HOST_OUT_OF_SCOPE` and sends nothing. The tags are those the host has when the step runs. Without `hostScope`, or with empty
+  lists, every host of the organization counts.
 - **Exactly one trigger, and it is the root.** Every other node is reachable from it, or from the
   clean-up's entry (§5.3), the one other root a definition may have.
 - **Edges carry `when`**: `success`, `failure`, or a branch of the source node (`idle`/`waiting`/

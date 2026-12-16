@@ -420,6 +420,10 @@ names are fixed and the frame carries no others**: a frame with an environment o
 the loader's or the shell's variables. An agent older than 0.1.51 ignores `context` and runs the
 command as before, without the variables.
 
+A command does not inherit the variables that configure the agent itself (the list is in
+[`AGENT_GO.md`](AGENT_GO.md), "What a terminal inherits"). Everything else of the agent's
+environment passes through, with `PATH` replaced by the login shell's.
+
 ⚠ **The executable is RESOLVED, not merely looked up on `PATH`.** A service manager's
 environment is not a person's: launchd passes neither homebrew prefix and systemd omits
 whatever a user installed under their home, so `tmux` or `node` can be plainly present and

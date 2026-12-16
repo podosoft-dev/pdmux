@@ -132,6 +132,8 @@ const READS = lines(`
  * Everyday work on the hosts. Four of these also hold something a member is refused, judged inside the
  * route by the same `canManageFleet`: a forced power change, a forced release of a claim, a CLI that
  * asks nobody (`[TC-PDAUTO-213]`), and a workflow that starts one or somebody else's (`[TC-PDAUTO-214]`).
+ * Three are a signed-in person's only, and refuse a key of every tier inside the route: starting a run past
+ * its lock group, letting a run type again after a person did, and running one step by itself (the last test).
  */
 const WORK = lines(`
   GET /claims
@@ -182,6 +184,7 @@ const WORK = lines(`
   PATCH /workflows/:workflowId
   DELETE /workflows/:workflowId
   GET /workflows/:workflowId/export
+  POST /workflows/:workflowId/node-runs
   POST /workflows/:workflowId/runs
   POST /workflows/:workflowId/trace
   GET /workflows/:workflowId/versions
@@ -190,14 +193,17 @@ const WORK = lines(`
   GET /workflows/approvals
   POST /workflows/approvals/:stepId
   POST /workflows/import
+  GET /workflows/groups
   GET /workflows/runs
   GET /workflows/runs/:runId
   POST /workflows/runs/:runId/cancel
   POST /workflows/runs/:runId/cleanup/stop
   POST /workflows/runs/:runId/continue
   POST /workflows/runs/:runId/edits
+  POST /workflows/runs/:runId/leases/:leaseId/acknowledge
   POST /workflows/runs/:runId/pause
   POST /workflows/runs/:runId/resume
+  POST /workflows/runs/:runId/start-now
   POST /workflows/runs/:runId/steps/:stepId/retry
   POST /workflows/runs/:runId/steps/:stepId/skip
 `);

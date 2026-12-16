@@ -358,6 +358,15 @@
   route around an approval, as MCP does (`APPROVAL_NEEDS_PERSON`, with an audit row), also a key with
   the `workflow:approve` scope. That key still answers approvals, turns workflows on and continues
   runs; a person signed in edits as before.
+- A command that pdmux runs on a host (a workflow's `host.exec` and `agent.judge`, MCP's
+  `run_command`) no longer gets the variables that configure the agent itself: `PDMUX_TOKEN`,
+  `PDMUX_CONFIG`, `PDMUX_STATE_DIR`, `PDMUX_SERVER` and the rest of that list, as terminals and git
+  already did not. A script that read one of them has to be given the value another way, such as an
+  argument. Every other variable, `PATH` included, is as before. From agent 0.1.51.
+- ⚠ A workflow's `hostScope.tags` now holds for a host that a `host.exec` or `agent.judge` names itself, as
+  `hostScope.hostIds` already did: a step that names a host without any of these tags fails with
+  `HOST_OUT_OF_SCOPE` and sends nothing. **A workflow that ran such a step until now starts to fail**: add
+  a tag of the host to the scope, or the tag to the host.
 
 ## 0.23.0
 
