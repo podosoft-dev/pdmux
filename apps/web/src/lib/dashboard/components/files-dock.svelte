@@ -22,6 +22,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { toast } from "svelte-sonner";
   import { filesApi } from "../api";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -289,10 +290,10 @@
       value={files.hostId ?? ""}
       onValueChange={(value: string) => onHostChange(value)}
     >
-      <Select.Trigger class="h-7 min-w-24 flex-1 text-xs" data-testid="files-host"><span class="truncate">{hostName}</span></Select.Trigger>
-      <Select.Content>
+      <Select.Trigger class="h-7 min-w-24 flex-1 text-xs" title={hostName} data-testid="files-host"><SelectName text={hostName} /></Select.Trigger>
+      <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
         {#each hosts as host (host.id)}
-          <Select.Item value={host.id}>{host.label}</Select.Item>
+          <Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>
         {/each}
       </Select.Content>
     </Select.Root>

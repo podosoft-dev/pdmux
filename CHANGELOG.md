@@ -38,6 +38,11 @@
 - The agent no longer takes a prompt pdmux submitted for a person's once ten minutes have passed, so
   the time of a person's last prompt is no longer replaced by one of pdmux's. Two requests that
   overlapped in one session could also leave it taking every later prompt of a person for pdmux's own.
+- A long name no longer runs under the arrow of a select. The host and repository selects of the git
+  panel, and every other select that shows a name someone typed (hosts, repositories, connections,
+  VM providers, notification targets, workflow steps and sessions), end the name in an ellipsis,
+  carry the whole name as a tooltip and show it in full, wrapped, in the open list. The git panel's
+  host select also takes a share of the room the header has left, up to 10rem.
 
 ## 0.23.0
 

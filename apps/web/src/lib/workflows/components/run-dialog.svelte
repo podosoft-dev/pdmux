@@ -20,6 +20,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { getI18n } from "#lib/i18n/index.js";
@@ -104,9 +105,9 @@
               <Switch id={`run-${input.key}`} checked={values[input.key] === true} onCheckedChange={(checked) => (values[input.key] = checked)} />
             {:else if input.type === "select"}
               <Select.Root type="single" value={String(values[input.key] ?? "")} onValueChange={(value) => (values[input.key] = value)}>
-                <Select.Trigger id={`run-${input.key}`} class="w-full">{values[input.key] || copy.run.choose}</Select.Trigger>
+                <Select.Trigger id={`run-${input.key}`} class="min-w-0 w-full" title={String(values[input.key] || copy.run.choose)}><SelectName text={String(values[input.key] || copy.run.choose)} /></Select.Trigger>
                 <Select.Content>
-                  {#each input.options ?? [] as option (option)}<Select.Item value={option}>{option}</Select.Item>{/each}
+                  {#each input.options ?? [] as option (option)}<Select.Item value={option}><SelectName text={option} wrap /></Select.Item>{/each}
                 </Select.Content>
               </Select.Root>
             {:else if input.type === "text"}

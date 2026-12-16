@@ -34,6 +34,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import DialogClose from "#lib/popups/dialog-close.svelte";
   import { MORE_BELOW, watchMoreBelow } from "#lib/dashboard/more-below.js";
@@ -261,13 +262,14 @@
             <Select.Root type="single" value={answers.connection} onValueChange={(next) => (answers.connection = next)}>
               <Select.Trigger
                 id="template-connection"
-                class="tap-target w-full"
+                class="tap-target w-full min-w-0"
+                title={answers.connection || words.connectionChoose}
                 aria-invalid={shown.connection ? "true" : undefined}
                 aria-describedby={shown.connection ? "template-connection-problem" : undefined}
                 data-template-field="connection"
                 data-testid="template-connection"
               >
-                {answers.connection || words.connectionChoose}
+                <SelectName text={answers.connection || words.connectionChoose} />
               </Select.Trigger>
               <Select.Content>
                 {#each connections as connection (connection.id)}

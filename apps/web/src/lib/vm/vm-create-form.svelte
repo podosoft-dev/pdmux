@@ -17,6 +17,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { causeMessage } from "#lib/dashboard/wording.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { vmApi } from "./api";
@@ -70,6 +71,11 @@
     const name = templates.find((entry) => entry.ref.node === fallback.node && entry.ref.vmid === fallback.vmid)?.name ?? `${fallback.node}/${fallback.vmid}`;
     return provider?.defaults.template ? fmt(i18n.t.vm.create.templateDefault, { name }) : fmt(i18n.t.vm.create.templateTagged, { name });
   });
+  const templateLabel = $derived(
+    template !== DEFAULT
+      ? (templates.find((entry) => `${entry.ref.node}/${entry.ref.vmid}` === template)?.name ?? template)
+      : fallback ? fallbackName : i18n.t.vm.create.template,
+  );
 
   onMount(() => {
     if (providers[0]) void choose(providers[0].id);
@@ -136,10 +142,10 @@
     <div class="flex flex-col gap-1.5">
       <Label for="vm-create-provider">{i18n.t.vm.create.provider}</Label>
       <Select.Root type="single" value={providerId} onValueChange={(value: string) => void choose(value)}>
-        <Select.Trigger id="vm-create-provider" data-testid="vm-create-provider">{provider?.name ?? ""}</Select.Trigger>
-        <Select.Content>
+        <Select.Trigger id="vm-create-provider" data-testid="vm-create-provider" class="min-w-0 max-w-full" title={provider?.name ?? ""}><SelectName text={provider?.name ?? ""} /></Select.Trigger>
+        <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
           {#each providers as entry (entry.id)}
-            <Select.Item value={entry.id}>{entry.name}</Select.Item>
+            <Select.Item value={entry.id}><SelectName text={entry.name} wrap /></Select.Item>
           {/each}
         </Select.Content>
       </Select.Root>
@@ -149,15 +155,13 @@
     <Label for="vm-create-template">{i18n.t.vm.create.template}</Label>
     {#if fallback || templates.length > 0}
       <Select.Root type="single" bind:value={template}>
-        <Select.Trigger id="vm-create-template" data-testid="vm-create-template">
-          {template !== DEFAULT ? (templates.find((entry) => `${entry.ref.node}/${entry.ref.vmid}` === template)?.name ?? template) : fallback ? fallbackName : i18n.t.vm.create.template}
-        </Select.Trigger>
-        <Select.Content>
+        <Select.Trigger id="vm-create-template" class="min-w-0 max-w-full" title={templateLabel} data-testid="vm-create-template"><SelectName text={templateLabel} /></Select.Trigger>
+        <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
           {#if fallback}
             <Select.Item value={DEFAULT}>{fallbackName}</Select.Item>
           {/if}
           {#each templates as entry (`${entry.ref.node}/${entry.ref.vmid}`)}
-            <Select.Item value={`${entry.ref.node}/${entry.ref.vmid}`}>{entry.name} · {entry.ref.node}/{entry.ref.vmid}</Select.Item>
+            <Select.Item value={`${entry.ref.node}/${entry.ref.vmid}`}><SelectName text={`${entry.name} · ${entry.ref.node}/${entry.ref.vmid}`} wrap /></Select.Item>
           {/each}
         </Select.Content>
       </Select.Root>

@@ -8,6 +8,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { cloudflareApi, type SettingsTarget } from "#lib/dashboard/api.js";
   import { cloudflareFailure } from "#lib/dashboard/cloudflare-error-words.js";
   import { getI18n } from "#lib/i18n/index.js";
@@ -35,6 +36,7 @@
   const policies = $derived(
     discovery?.policies.filter((policy) => policy.accountId === zone?.accountId) ?? [],
   );
+  const policyName = $derived(policies.find((policy) => policy.id === policyId)?.name ?? i18n.t.dash.cloudflare.choosePolicy);
 
   onMount(() => {
     void cloudflareApi.get(target)
@@ -159,10 +161,10 @@
           <div class="grid gap-1.5">
             <Label for="cloudflare-zone">{i18n.t.dash.cloudflare.zone}</Label>
             <Select.Root type="single" value={zoneId} onValueChange={selectZone}>
-              <Select.Trigger id="cloudflare-zone" data-testid="cloudflare-zone">{zone?.name ?? i18n.t.dash.cloudflare.chooseZone}</Select.Trigger>
-              <Select.Content>
+              <Select.Trigger id="cloudflare-zone" data-testid="cloudflare-zone" class="min-w-0 max-w-full" title={zone?.name ?? i18n.t.dash.cloudflare.chooseZone}><SelectName text={zone?.name ?? i18n.t.dash.cloudflare.chooseZone} /></Select.Trigger>
+              <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
                 {#each discovery.zones as candidate (candidate.id)}
-                  <Select.Item value={candidate.id}>{candidate.name}</Select.Item>
+                  <Select.Item value={candidate.id}><SelectName text={candidate.name} wrap /></Select.Item>
                 {/each}
               </Select.Content>
             </Select.Root>
@@ -170,12 +172,10 @@
           <div class="grid gap-1.5">
             <Label for="cloudflare-policy">{i18n.t.dash.cloudflare.policy}</Label>
             <Select.Root type="single" bind:value={policyId}>
-              <Select.Trigger id="cloudflare-policy" data-testid="cloudflare-policy">
-                {policies.find((policy) => policy.id === policyId)?.name ?? i18n.t.dash.cloudflare.choosePolicy}
-              </Select.Trigger>
-              <Select.Content>
+              <Select.Trigger id="cloudflare-policy" class="min-w-0 max-w-full" title={policyName} data-testid="cloudflare-policy"><SelectName text={policyName} /></Select.Trigger>
+              <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
                 {#each policies as policy (policy.id)}
-                  <Select.Item value={policy.id}>{policy.name}</Select.Item>
+                  <Select.Item value={policy.id}><SelectName text={policy.name} wrap /></Select.Item>
                 {/each}
               </Select.Content>
             </Select.Root>

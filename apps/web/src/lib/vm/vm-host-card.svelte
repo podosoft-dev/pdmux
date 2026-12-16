@@ -14,6 +14,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import type { HostView } from "#lib/dashboard/types.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -47,6 +48,7 @@
 
   let providers = $state<VmProviderView[] | null>(null);
   let providerId = $state("");
+  const providerName = $derived(providers?.find((entry) => entry.id === providerId)?.name ?? i18n.t.vm.section.chooseProvider);
   let catalog = $state<VmCatalog | null>(null);
   let node = $state("");
   let vmid = $state("");
@@ -194,12 +196,10 @@
           <div class="flex flex-col gap-1.5">
             <Label for="vm-link-provider">{i18n.t.vm.section.provider}</Label>
             <Select.Root type="single" value={providerId} onValueChange={(value: string) => void chooseProvider(value)}>
-              <Select.Trigger id="vm-link-provider" data-testid="host-vm-provider">
-                {providers.find((entry) => entry.id === providerId)?.name ?? i18n.t.vm.section.chooseProvider}
-              </Select.Trigger>
-              <Select.Content>
+              <Select.Trigger id="vm-link-provider" class="min-w-0 max-w-full" title={providerName} data-testid="host-vm-provider"><SelectName text={providerName} /></Select.Trigger>
+              <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
                 {#each providers as provider (provider.id)}
-                  <Select.Item value={provider.id}>{provider.name}</Select.Item>
+                  <Select.Item value={provider.id}><SelectName text={provider.name} wrap /></Select.Item>
                 {/each}
               </Select.Content>
             </Select.Root>
@@ -207,10 +207,10 @@
           <div class="flex flex-col gap-1.5">
             <Label for="vm-link-node">{i18n.t.vm.section.location}</Label>
             <Select.Root type="single" bind:value={node} disabled={!catalog}>
-              <Select.Trigger id="vm-link-node" data-testid="host-vm-node">{node || i18n.t.vm.section.chooseNode}</Select.Trigger>
-              <Select.Content>
+              <Select.Trigger id="vm-link-node" data-testid="host-vm-node" class="min-w-0 max-w-full" title={node || i18n.t.vm.section.chooseNode}><SelectName text={node || i18n.t.vm.section.chooseNode} /></Select.Trigger>
+              <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
                 {#each catalog?.nodes ?? [] as entry (entry.name)}
-                  <Select.Item value={entry.name} disabled={!entry.online}>{entry.name}</Select.Item>
+                  <Select.Item value={entry.name} disabled={!entry.online}><SelectName text={entry.name} wrap /></Select.Item>
                 {/each}
               </Select.Content>
             </Select.Root>

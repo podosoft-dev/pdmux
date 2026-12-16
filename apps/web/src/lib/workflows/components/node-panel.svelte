@@ -25,6 +25,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -465,19 +466,19 @@
   {:else if spec.widget === "session"}
     {@const picks = sessionChoices(editor.draft, current)}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{text(value) || copy.sheet.automatic}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full min-w-0" title={text(value) || copy.sheet.automatic} data-testid="workflow-field-select"><SelectName text={text(value) || copy.sheet.automatic} /></Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.automatic}</Select.Item>
-        {#each picks as pick (pick)}<Select.Item value={pick}>{pick}</Select.Item>{/each}
+        {#each picks as pick (pick)}<Select.Item value={pick}><SelectName text={pick} wrap /></Select.Item>{/each}
       </Select.Content>
     </Select.Root>
   {:else if spec.widget === "since"}
     {@const steps = sinceChoices(editor.draft, current)}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-since">{text(value) ? titleOf(text(value)) : copy.checkRule.since}</Select.Trigger>
+      <Select.Trigger {id} class="min-w-0 tap-target w-full" data-testid="workflow-field-since" title={text(value) ? titleOf(text(value)) : copy.checkRule.since}><SelectName text={text(value) ? titleOf(text(value)) : copy.checkRule.since} /></Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
-        {#each steps as step (step)}<Select.Item value={step} label={titleOf(step)}>{titleOf(step)}</Select.Item>{/each}
+        {#each steps as step (step)}<Select.Item value={step} label={titleOf(step)}><SelectName text={titleOf(step)} wrap /></Select.Item>{/each}
         {#if text(value) && !steps.includes(text(value))}<Select.Item value={text(value)}>{text(value)}</Select.Item>{/if}
       </Select.Content>
     </Select.Root>
@@ -540,10 +541,10 @@
     {#if chosen.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.anyHost}</p>{/if}
   {:else if spec.widget === "host"}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full min-w-0" title={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} data-testid="workflow-field-select"><SelectName text={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} /></Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
-        {#each hosts as host (host.id)}<Select.Item value={host.id}>{host.label}</Select.Item>{/each}
+        {#each hosts as host (host.id)}<Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>{/each}
       </Select.Content>
     </Select.Root>
   {:else if spec.widget === "connection"}
@@ -554,12 +555,12 @@
     {@const known = connections.find((connection) => connection.name === chosen)}
     {@const plain = trackerOnly && !known && (editor.connections ?? []).some((connection) => connection.name === chosen)}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-connection">{chosen || copy.sheet.connectionChoose}</Select.Trigger>
+      <Select.Trigger {id} class="min-w-0 tap-target w-full" data-testid="workflow-field-connection" title={chosen || copy.sheet.connectionChoose}><SelectName text={chosen || copy.sheet.connectionChoose} /></Select.Trigger>
       <Select.Content>
         {#each connections as connection (connection.id)}
           <Select.Item value={connection.name} label={connection.name}>
             <span class="flex min-w-0 flex-col">
-              <span class="truncate">{connection.name}</span>
+              <span class="truncate" title={connection.name}>{connection.name}</span>
               <span class="text-muted-foreground truncate text-xs">{connection.kind !== "http" ? `${i18n.t.httpConnections.kinds[connection.kind]} · ` : ""}{connection.baseUrl}</span>
             </span>
           </Select.Item>

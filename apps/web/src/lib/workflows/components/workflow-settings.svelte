@@ -18,6 +18,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -295,18 +296,18 @@
           <div class="grid gap-1">
             <Label for={`default-branch-${index}`}>{copy.settings.defaultBranch}</Label>
             <Select.Root type="single" value={row.branch} disabled={!editable} onValueChange={(branch) => setRow(index, { branch })}>
-              <Select.Trigger id={`default-branch-${index}`} class="tap-target w-full" data-testid="workflow-default-branch">{branchLabel(row.scope, row.branch)}</Select.Trigger>
+              <Select.Trigger id={`default-branch-${index}`} class="min-w-0 tap-target w-full" data-testid="workflow-default-branch" title={branchLabel(row.scope, row.branch)}><SelectName text={branchLabel(row.scope, row.branch)} /></Select.Trigger>
               <Select.Content>
-                {#each branchesFor(index, row.scope) as branch (branch)}<Select.Item value={branch}>{branchLabel(row.scope, branch)}</Select.Item>{/each}
+                {#each branchesFor(index, row.scope) as branch (branch)}<Select.Item value={branch}><SelectName text={branchLabel(row.scope, branch)} wrap /></Select.Item>{/each}
               </Select.Content>
             </Select.Root>
           </div>
           <div class="grid gap-1">
             <Label for={`default-target-${index}`}>{copy.settings.defaultTarget}</Label>
             <Select.Root type="single" value={row.target} disabled={!editable} onValueChange={(target) => setRow(index, { target })}>
-              <Select.Trigger id={`default-target-${index}`} class="tap-target w-full" data-testid="workflow-default-target">{row.target ? targetLabel(row.target) : copy.settings.defaultTargetChoose}</Select.Trigger>
+              <Select.Trigger id={`default-target-${index}`} class="min-w-0 tap-target w-full" data-testid="workflow-default-target" title={row.target ? targetLabel(row.target) : copy.settings.defaultTargetChoose}><SelectName text={row.target ? targetLabel(row.target) : copy.settings.defaultTargetChoose} /></Select.Trigger>
               <Select.Content>
-                {#each targets as node (node.id)}<Select.Item value={node.id}>{nodeTitle(node, copy)}</Select.Item>{/each}
+                {#each targets as node (node.id)}<Select.Item value={node.id}><SelectName text={nodeTitle(node, copy)} wrap /></Select.Item>{/each}
               </Select.Content>
             </Select.Root>
           </div>

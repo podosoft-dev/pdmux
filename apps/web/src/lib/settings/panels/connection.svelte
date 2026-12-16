@@ -12,6 +12,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import DialogClose from "#lib/popups/dialog-close.svelte";
@@ -63,8 +64,8 @@
         {#if data.status.connected && data.status.organizations?.length}
           <div class="grid max-w-xl gap-2"><Label for="desktop-workspace">{i18n.t.desktop.workspace}</Label>
             <Select.Root type="single" value={data.status.scopeId?.startsWith("personal:") ? "personal" : data.status.scopeId ?? "personal"} onValueChange={value => change(async () => { await desktopConnection()?.workspace(value === "personal" ? null : value); })}>
-              <Select.Trigger id="desktop-workspace" disabled={busy}>{data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal}</Select.Trigger>
-              <Select.Content><Select.Item value="personal">{i18n.t.desktop.personal}</Select.Item>{#each data.status.organizations as organization (organization.id)}<Select.Item value={organization.id}>{organization.name}</Select.Item>{/each}</Select.Content>
+              <Select.Trigger id="desktop-workspace" disabled={busy} class="min-w-0 max-w-full" title={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal}><SelectName text={data.status.organizations.find(row => row.id === data.status.scopeId)?.name ?? i18n.t.desktop.personal} /></Select.Trigger>
+              <Select.Content><Select.Item value="personal">{i18n.t.desktop.personal}</Select.Item>{#each data.status.organizations as organization (organization.id)}<Select.Item value={organization.id}><SelectName text={organization.name} wrap /></Select.Item>{/each}</Select.Content>
             </Select.Root>
           </div>
         {/if}

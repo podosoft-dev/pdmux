@@ -14,6 +14,7 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import OrganizationTeamsDialog from "#lib/components/organization-teams-dialog.svelte";
   import { page } from "$app/state";
@@ -257,10 +258,10 @@
       <div class="flex flex-col gap-1">
         <Label for="o-parent">{i18n.t.organizations.parent}</Label>
         <Select.Root type="single" bind:value={form.parentOrganizationId}>
-          <Select.Trigger id="o-parent" class="w-full">{form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent}</Select.Trigger>
-          <Select.Content>
+          <Select.Trigger id="o-parent" class="min-w-0 w-full" title={form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent}><SelectName text={form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent} /></Select.Trigger>
+          <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
             <Select.Item value=""><PopupIcon icon={Minus} /> {i18n.t.organizations.noParent}</Select.Item>
-            {#each orgs as o (o.id)}<Select.Item value={o.id}><PopupIcon icon={Building2} /> {o.name}</Select.Item>{/each}
+            {#each orgs as o (o.id)}<Select.Item value={o.id}><PopupIcon icon={Building2} /> <SelectName text={o.name} wrap /></Select.Item>{/each}
           </Select.Content>
         </Select.Root>
       </div>

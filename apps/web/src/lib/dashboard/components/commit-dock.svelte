@@ -11,6 +11,7 @@
   import { CommitDetail, GitGraph, GitRefPanel, SplitHandle, type Translate } from "@pdmux/ui";
   import { UNCOMMITTED, feedAge, remoteComparison, normalizeDiffFilePaths } from "@pdmux/core";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import { SHELL_STACKED_QUERY } from "@pdmux/core";
@@ -326,10 +327,13 @@
         value={dock.hostId ?? ""}
         onValueChange={(value: string) => onHostChange?.(value)}
       >
-        <Select.Trigger class="h-7 w-28 text-xs" data-testid="dock-host">{hostName}</Select.Trigger>
-        <Select.Content>
+        <!-- ⚠ A NAME, SO IT SHRINKS. It starts at 7rem, the width the row has always wrapped at,
+             and takes a share of any room the row has left, up to 10rem; a longer name ends in
+             an ellipsis instead of running under the chevron. -->
+        <Select.Trigger class="h-7 min-w-28 max-w-40 grow basis-28 text-xs" title={hostName} data-testid="dock-host"><SelectName text={hostName} /></Select.Trigger>
+        <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
           {#each hosts as host (host.id)}
-            <Select.Item value={host.id}>{host.label}</Select.Item>
+            <Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>
           {/each}
         </Select.Content>
       </Select.Root>
@@ -340,10 +344,13 @@
       disabled={!dock.repos.length}
       onValueChange={(value: string) => onRepoChange?.(value)}
     >
-      <Select.Trigger class="h-7 flex-1 text-xs" data-testid="dock-repo">{repoName}</Select.Trigger>
-      <Select.Content>
+      <!-- `min-w-24` is the floor at which the row wraps; with `min-w-0` alone the box would be
+           squeezed to nothing instead (the files dock's host select has the same floor). The
+           repository is the main thing here, so it takes most of the room that is left. -->
+      <Select.Trigger class="h-7 min-w-24 grow-3 basis-0 text-xs" title={repoName} data-testid="dock-repo"><SelectName text={repoName} /></Select.Trigger>
+      <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
         {#each dock.repos as row (row.id)}
-          <Select.Item value={row.id}>{row.name}</Select.Item>
+          <Select.Item value={row.id}><SelectName text={row.name} wrap /></Select.Item>
         {/each}
       </Select.Content>
     </Select.Root>
