@@ -2924,7 +2924,8 @@ same afterwards (`[TC-PDFLOW-402]`).
 - **Not given is not failed.** A template that names a value the trace was not given (an output it assumed, a trigger
   it was not handed) is listed in `unfilled` with `fails: false`, shown as written, and the walk goes on: a real run may
   have the value. A step fails in a trace only where that is certain: it reads a key that a worked-out step does not have,
-  an input that is absent for certain, or the output of a step that the path went past without running it (`fails: true`).
+  an input that is absent for certain, or the output of a step that the path went past without running it, or that failed in
+  the trace for such a reason and so did nothing (`fails: true`).
   Where that text is for a person (§2) the step goes on: the text shows `—`, and the item in `unfilled` has `marked: true`.
   A step that might have run beside a failure is not certain, and stays not given. Only a certain failure takes the failure edge and starts the clean-up (`[TC-PDFLOW-539]`,
   `[TC-PDFLOW-540]`). The end message is built by the function the engine uses (`stepFailureMessage`), so `{{ end.message }}`

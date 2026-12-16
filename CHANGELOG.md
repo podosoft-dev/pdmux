@@ -192,7 +192,9 @@
   false branch for `""`), and inputs a start refuses are refused with the same `400 WORKFLOW_INVALID`. **This changes calls
   that give some of the inputs, or one the workflow does not declare.** A workflow started by a schedule, a webhook or an
   event is followed with that start's inputs when none are given, and a note says so. The trace panel no longer says that
-  none of the listed values is a failure when one of them is: it marks the value that fails the step.
+  none of the listed values is a failure when one of them is: it marks the value that fails the step. A step that reads
+  the output of one the trace itself failed now fails in the trace too, and a hand-over inside a repeat group ends the trace, as
+  both do in a run: the steps after them were shown as sent.
 - A trace can work out conditions that match a pattern: `evaluatePatterns: true` on
   `POST /workflows/:workflowId/trace` and `workflow_trace`, and a switch in the trace panel. At most 20 patterns and 3
   seconds, under a budget of its own that runs do not share; off by default, and refused for a read-only key.

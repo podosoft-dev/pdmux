@@ -122,6 +122,22 @@ describe('[TC-PDAUTO-168] a trace past a step that did not run', () => {
 		const trace = traceWorkflow({ definition: cleaned, given: [FAILED] });
 		expect(trace.visits.filter((visit) => visit.cleanup).map((visit) => [visit.nodeId, visit.status])).toEqual([['clean', 'succeeded'], ['rm', 'succeeded'], ['rm2', 'failed']]);
 	});
+
+	it('[TC-PDAUTO-168] a step beside the reader in its group may have run by then, so it is not given', () => {
+		// Both start when `open` ends. The walk comes to the reader first; in a run either may be the quicker one.
+		const inside = { group: 'loop' };
+		const beside = (text: string): WorkflowDefinition => made(
+			[{ id: 'loop', type: 'repeat', config: { max: 1 } }, { id: 'open', type: 'delay', config: { ms: 1000 }, ...inside }, command('reader', { args: [text] }, inside), command('other', {}, inside), command('next', {}, inside)],
+			[['start', 'loop'], ['open', 'reader'], ['open', 'other'], ['reader', 'next']],
+		);
+		const read = (text: string): TraceResult => traceWorkflow({ definition: beside(text), inputs: {} });
+		const trace = read('{{ nodes.other.output.stdout }}');
+		expect(trace.visits.map((visit) => visit.nodeId)).toEqual(['start', 'loop', 'open', 'reader', 'other', 'next']);
+		expect(trace.end.kind).toBe('succeeded');
+		expect(trace.unfilled).toMatchObject([{ nodeId: 'reader', fails: false }]);
+		// One that comes after the reader has not run for certain.
+		expect(read('{{ nodes.next.output.stdout }}').end).toMatchObject({ kind: 'failed', code: 'TEMPLATE_MISSING' });
+	});
 });
 
 describe('[TC-PDAUTO-169] continuing from a text with a value that is not there', () => {

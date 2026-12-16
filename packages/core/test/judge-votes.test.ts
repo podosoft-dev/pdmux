@@ -98,4 +98,10 @@ describe('what others see of it', () => {
 		expect(readableOutput('agent.judge', { votes, costUsd: 1, failure: { exitCode: 1 } })).toEqual({ costUsd: 1, failure: { exitCode: 1 } });
 		expect(readableOutput('agent.judge', { choice: 'ready', previousAttempts: [{ code: 'JUDGE_FAILED', votes }] })).toEqual({ choice: 'ready', previousAttempts: [{ code: 'JUDGE_FAILED' }] });
 	});
+
+	it('[TC-PDAUTO-178] nor the answer of a failed one, where the engine keeps it until the step is settled by it', () => {
+		const said = { ok: false, code: 'JUDGE_FAILED', message: 'The CLI failed', costUsd: 1, durationMs: 5 };
+		const verdict = { ...said, failure: { exitCode: 1, answer: { choice: 'ready', reason: 'Text a model wrote' } } };
+		expect(readableOutput('agent.judge', { verdict })).toEqual({ verdict: { ...said, failure: { exitCode: 1 } } });
+	});
 });

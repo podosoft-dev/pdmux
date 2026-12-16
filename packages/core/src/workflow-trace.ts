@@ -337,6 +337,9 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	// The steps whose output the trace actually has (computed, given or taken from a past run). An assumed step's is not: every
 	// key of it is "not given", and the engine's loose rule for a step inside a repeat does not apply to it.
 	const known = new Set<string>();
+	// The steps the trace failed by itself (a text with no value, a condition that cannot be worked out): they did nothing and have
+	// no output, and that is known.
+	const without = new Set<string>();
 	// Keys of a known step's output that the trace does not have all the same (a start approval's title, a clean-up's code): per node.
 	const unknownKeys = new Map<string, (key: string) => boolean>();
 	// The steps visited in the pass being walked (a repeat's passes each start empty).
@@ -415,7 +418,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 	/**
 	 * Whether a template that names nothing is a failure for certain. A value the trace was not given is not one: a real run
 	 * may have it. Only what is known in full fails: a node the trace worked out itself (its output is all there is), read for
-	 * a key it does not have, or a step the path went past without running (`stepsPassed`).
+	 * a key it does not have, a step it failed itself, or one the path went past without running (`stepsPassed`).
 	 */
 	const certainMiss = (expression: string): boolean => {
 		const path = expression.replace(/^\{\{\s*|\s*\}\}$/g, '').split('.');
@@ -423,7 +426,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		// absent for certain has no value in a run either: the run fails too.
 		if (path[0] === 'inputs') return path[1] !== undefined && !(base.notGiven?.(path) ?? true);
 		if (path[0] !== 'nodes' || path[2] !== 'output' || path[1] === undefined) return false;
-		if (passed.neverRan(path[1])) return true;
+		if (without.has(path[1]) || passed.neverRan(path[1])) return true;
 		const target = byId.get(path[1]);
 		return target !== undefined && isComputed(target) && base.nodes[path[1]] !== undefined && !(unknownKeys.get(path[1])?.(path[3] ?? '') ?? false);
 	};
@@ -601,7 +604,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			problems.push({ field: 'text', expression: '', code: 'TEXT_TOO_LONG', message: tooLong.message });
 		}
 		const first = problems.find(hard);
-		if (first && status !== 'failed') {
+		const sendsNothing = first !== undefined && status !== 'failed';
+		if (sendsNothing) {
 			// ⚠ A step with text it cannot make sends nothing and fails, as the engine's does; its failure edge is followed.
 			// The message is the problem's own, as the engine records it, so `{{ end.message }}` reads the same in both.
 			status = 'failed';
@@ -654,7 +658,10 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		}
 		const state: StepState = { phase: status, branch };
 		if (status === 'succeeded' || status === 'failed' || status === 'skipped') context.nodes[node.id] = { output: readableOutput(node.type, visit.output) };
-		if (source !== 'assumed') known.add(node.id);
+		const failedHere = sendsNothing || (status === 'failed' && source === 'computed');
+		if (failedHere) without.add(node.id);
+		else without.delete(node.id);
+		if (source !== 'assumed' || failedHere) known.add(node.id);
 		else known.delete(node.id);
 		visitedThisPass.add(node.id);
 		passed.visited(node.id);
@@ -667,6 +674,15 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			for (const id of visit.edges) followedEdgeIds.add(id);
 		}
 		return state;
+	};
+
+	/** Whether this step handed the run over, inside a group or out: the trace ends there, whatever was to come after it. */
+	const handsOver = (node: WorkflowNode, state: StepState, states: ReadonlyMap<string, StepState>): boolean => {
+		if (node.type !== HANDOFF_TYPE || state.phase !== 'succeeded') return false;
+		const view = visits[visits.length - 1];
+		if (view) view.output = { ...view.output, from: followedEdges(definition, states).filter((edge) => edge.to === node.id).map((edge) => ({ nodeId: edge.from, when: edge.when })) };
+		stop = { kind: 'handed-over', nodeId: node.id, code: null, message: `${node.id} hands the run over to a person` };
+		return true;
 	};
 
 	/** Runs a repeat group's passes: the frame is one visit, the steps in it are visited by pass. */
@@ -708,6 +724,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 					const settled = visitNode(inner, pass, false);
 					if (!settled) break;
 					states.set(id, settled);
+					if (handsOver(inner, settled, states)) break;
 				}
 				if (stop) break;
 				const end = frontier.end;
@@ -729,14 +746,14 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			}
 		}
 		delete base.loose;
-		if (undecided.length > waitingBefore) {
-			// A step inside needs an answer the trace was not given, so how the group ends is not known: nothing after it is followed.
+		if (stop || undecided.length > waitingBefore) {
+			// The trace ended inside (a hand-over, or a bound of the trace), or a step needs an answer it was not given, so how the
+			// group ends is not known: nothing after it is followed.
 			visit.output = { pass: lastPass, max };
 			visit.edges = [];
 			return { phase: 'active', branch: null };
 		}
-		const passes = stop ? lastPass : Math.min(lastPass, max);
-		visit.output = { pass: passes, max, ...(result.phase === 'failed' ? { nodeId: visit.message?.split(':')[0] ?? '' } : {}) };
+		visit.output = { pass: Math.min(lastPass, max), max, ...(result.phase === 'failed' ? { nodeId: visit.message?.split(':')[0] ?? '' } : {}) };
 		base.nodes[frame.id] = { output: visit.output };
 		if (result.phase === 'succeeded') visit.branch = result.branch ?? null;
 		visit.edges = takenEdges(definition, frame, result).edges;
@@ -782,12 +799,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			const state = visit(node);
 			if (!state) break;
 			states.set(id, state);
-			if (node.type === HANDOFF_TYPE && state.phase === 'succeeded') {
-				const view = visits[visits.length - 1];
-				if (view) view.output = { ...view.output, from: followedEdges(definition, states).filter((edge) => edge.to === node.id).map((edge) => ({ nodeId: edge.from, when: edge.when })) };
-				stop = { kind: 'handed-over', nodeId: node.id, code: null, message: `${node.id} hands the run over to a person` };
-				break;
-			}
+			if (handsOver(node, state, states)) break;
 		}
 	}
 
