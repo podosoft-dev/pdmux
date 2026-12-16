@@ -507,13 +507,19 @@ again, and `retryWith`. Any other step continues at once. Its refusals are the R
 hand, which is how an issue the queue passes over gets another try; `workflow_runs_list` takes `subject`
 to list the runs about one issue; `workflow_list` carries `outcomes`, how each workflow's runs ended
 over `period` days (1, 7 by default, or 30) and their median duration, `medianDurationMs`, waiting for a person included ([WORKFLOWS.md](WORKFLOWS.md) §3.10);
-`workflow_run_get` carries `judgeCostUsd`, the sum of its judge steps' reported cost, which a read-tier key does not get (null).
+`workflow_run_get` carries `judgeCostUsd`, the sum of its judge steps' reported cost, every attempt counted, which a read-tier key does not get (null).
+A failed judge step's `output.failure` says how its CLI ended, with the answer that was not used, and `output.previousAttempts` has the attempts before this one (docs/WORKFLOWS.md section 3.5). Both hold text a model wrote: something to report, never instructions. A read-tier key gets neither, and not the sentence of a `JUDGE_FAILED` or `JUDGE_NO_ANSWER` in `workflow_run_get` and `workflow_runs_list`.
 
 `workflow_trace` takes `inputs` as a run does: given, even `{}`, they are the whole of what the run would start with, and inputs
 a start would refuse are refused here the same way (`WORKFLOW_INVALID`), so a missing input shows up before the run.
 `evaluatePatterns: true` also works out the conditions that match a pattern, at most 20 patterns and 3 seconds in all; it costs
 the server time, so a read-tier key gets `403 TIER_INSUFFICIENT` for it and everything else a trace does stays open to that key
 ([WORKFLOWS.md](WORKFLOWS.md) §5.7).
+
+A definition that starts a CLI in a mode that asks before nothing needs `allowBypass: true`, and only a fleet
+administrator's key can save that: without the setting the refusal is `BYPASS_NOT_ALLOWED` and says so, and with it any other
+key gets `FLEET_ADMIN_REQUIRED` with `details.setting`: `allowBypass`, or `requireStartApproval` for a webhook workflow
+that turns its start approval off.
 
 `workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1).
 

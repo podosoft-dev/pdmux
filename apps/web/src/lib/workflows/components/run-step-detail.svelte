@@ -28,6 +28,7 @@
   import { hookNoteView } from "../hook-note";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import ApprovalFacts from "./approval-facts.svelte";
+  import JudgeAttempts from "./judge-attempts.svelte";
   import SessionActions from "./session-actions.svelte";
   import StepStatus from "./step-status.svelte";
 
@@ -159,6 +160,7 @@
             <a class="ms-1 underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center" href={hookNote.hostHref} data-testid="workflow-step-hook-host">{copy.runView.hookNote.host}</a></p>
         </div>
       {/if}
+      {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} />{/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
       {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}
       {#if session}<SessionActions {session} />{/if}

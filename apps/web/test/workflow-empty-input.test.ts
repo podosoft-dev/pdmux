@@ -19,7 +19,7 @@ function settings(inputs: WorkflowInput[], locale: "en" | "ko" = "en"): string {
   const parsed = parseWorkflow(JSON.parse(JSON.stringify(saved(inputs))) as unknown);
   if (!parsed.ok) throw new Error(JSON.stringify(parsed.issues));
   const detail = { id: "w1", enabled: true, definition: parsed.definition, webhook: null } as unknown as WorkflowDetail;
-  return render(WorkflowSettings, { props: { editor: new WorkflowEditor(parsed.definition), detail, hosts: [], editable: true, onEnabledChange: async () => {} } }).body;
+  return render(WorkflowSettings, { props: { editor: new WorkflowEditor(parsed.definition), detail, hosts: [], editable: true, canManage: true, onEnabledChange: async () => {} } }).body;
 }
 const emptySwitch = (html: string): string | null => html.match(/<[^>]*data-testid="workflow-input-empty"[^>]*>/)?.[0] ?? null;
 

@@ -34,6 +34,7 @@
 import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, REPEAT_TYPE, repeatBody, repeatPasses, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { emptyInputRule } from './workflow-empty-inputs.js';
+import { readableOutput } from './workflow-step-output.js';
 import { renderTemplate, type TemplateContext } from './workflow-template.js';
 
 /** One step of the run being continued, as its row records it. */
@@ -208,7 +209,7 @@ export function planRunContinue(
 		if (again.has(node.id) || cleanup.has(node.id) || !step || !carries(definition, node, step)) continue;
 		carried.push(node.id);
 		states.set(node.id, { phase: phaseOf(step.status), branch: step.branch ?? null });
-		nodes[node.id] = { output: step.output ?? {} };
+		nodes[node.id] = { output: readableOutput(node.type, step.output) };
 	}
 	// A group carried whole keeps every pass; the group a step inside restarts keeps the passes before.
 	const passes: Record<string, number> = {};
@@ -225,7 +226,7 @@ export function planRunContinue(
 		for (const step of [...rows].sort((a, b) => (a.pass ?? 0) - (b.pass ?? 0))) {
 			if ((step.pass ?? 0) > kept || !finished(step.status)) continue;
 			if (!carried.includes(step.nodeId)) carried.push(step.nodeId);
-			nodes[step.nodeId] = { output: step.output ?? {} };
+			nodes[step.nodeId] = { output: readableOutput(definition.nodes.find((candidate) => candidate.id === step.nodeId)?.type ?? '', step.output) };
 		}
 	}
 	if (restarted && !repeat[restarted.id]) repeat[restarted.id] = { pass: 1, max: repeatPasses(restarted.config) ?? 1 };

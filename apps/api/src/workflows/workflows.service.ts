@@ -8,6 +8,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
+import { attemptCosts } from "./judge-attempts";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
@@ -330,7 +331,8 @@ function readFor(reader: RunReader, read: ReturnType<typeof runRead>): ReturnTyp
 }
 
 /**
- * What the AI's decisions cost in this run, as they were reported; null when none did: its judge steps, and the answers
+ * What the AI's decisions cost in this run, as they were reported; null when none did: its judge steps with every attempt
+ * at them (one that failed cost money too), and the answers
  * an AI gave to the CLI's questions inside a task step (0 there means rules answered, which is no report). Carried-over
  * steps are the earlier run's.
  */
@@ -339,11 +341,12 @@ export function judgeCost(steps: readonly StepView[]): number | null {
   let reported = false;
   for (const step of steps) {
     if ((step.nodeType !== "agent.judge" && step.nodeType !== "agent.task") || step.carriedFromRunId) continue;
-    const cost = step.output?.costUsd;
-    if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) continue;
-    if (cost === 0 && step.nodeType === "agent.task") continue;
-    total += cost;
-    reported = true;
+    for (const cost of step.nodeType === "agent.judge" ? attemptCosts(step.output) : [step.output?.costUsd]) {
+      if (typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) continue;
+      if (cost === 0 && step.nodeType === "agent.task") continue;
+      total += cost;
+      reported = true;
+    }
   }
   return reported ? Math.round(total * 1e6) / 1e6 : null;
 }
@@ -779,7 +782,7 @@ export class WorkflowsService {
     // owner is not an administrator; this refuses the editor, who may be someone else — a
     // fleet token below admin among them (`docs/MCP.md` §11).
     if (edit.action !== "delete" && asksBeforeNothing(edit.node.config.permissionMode) && !actor.canManage) {
-      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403);
+      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403, { setting: "allowBypass" });
     }
     if (actor.person !== true) {
       // Tried on the run's own copy first, as the MCP tool does: an edit the engine refuses goes on for its own answer.
@@ -1012,10 +1015,10 @@ export class WorkflowsService {
     const definition = parsed.definition;
     const trigger = triggerOf(definition);
     if (definition.allowBypass === true && !actor.canManage) {
-      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can allow a CLI that asks before nothing", 403);
+      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can save allowBypass: true, which lets a CLI start that asks before nothing", 403, { setting: "allowBypass" });
     }
     if (trigger?.type === "trigger.webhook" && definition.requireStartApproval === false && !actor.canManage) {
-      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can let a webhook start runs without approval", 403);
+      throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can save requireStartApproval: false, which lets a webhook start runs without approval", 403, { setting: "requireStartApproval" });
     }
     if (trigger && trigger.type !== "trigger.manual") {
       const issues = definition.inputs

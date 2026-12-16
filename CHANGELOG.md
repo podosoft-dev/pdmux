@@ -146,6 +146,18 @@
 - A trace can work out conditions that match a pattern: `evaluatePatterns: true` on
   `POST /workflows/:workflowId/trace` and `workflow_trace`, and a switch in the trace panel. At most 20 patterns and 3
   seconds, under a budget of its own that runs do not share; off by default, and refused for a read-only key.
+- A workflow refused for `BYPASS_NOT_ALLOWED` says at once that only an administrator can save `allowBypass`, and
+  `FLEET_ADMIN_REQUIRED` says which setting it is about (`details.setting`: `allowBypass` or `requireStartApproval`). The
+  import dialog lists what is wrong with the document, step by step, up to eight problems. In a workflow's settings someone
+  who is not an administrator can no longer turn bypass on, or a webhook's start approval off, only to have the save
+  refused; turning bypass off still works for them. Who may save what has not changed.
+- An `agent.judge` step that fails says why: its exit code, the CLI's own words for how it ended, the model server's error
+  number, its turns and whether it had answered, on the run page and in `output.failure`. An answer that came with an error
+  is shown as not used, and the run still takes the failure's way; no template, condition, notification or audit row can
+  read it. A retry keeps the attempts before it (the ten newest, `output.previousAttempts`), and the failed step's message
+  is the CLI's list of errors or its standard error when it gave no text. **What changes**: a run's AI decision cost now
+  counts every attempt, so it can be higher than before; a judge's `reason` is kept to 600 characters; a read-tier key no
+  longer gets the sentence of a failed judge, on the step or the run, only its code.
 
 ## 0.23.0
 

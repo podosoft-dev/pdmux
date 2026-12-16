@@ -15,7 +15,8 @@
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
-  import { workflowErrorWords } from "../wording";
+  import { refusedLines, workflowErrorWords } from "../wording";
+  import ProblemList from "./problem-list.svelte";
 
   let { open = $bindable(false) }: { open?: boolean } = $props();
 
@@ -24,6 +25,8 @@
   let text = $state("");
   let problem = $state("");
   let problemDetail = $state("");
+  /** What is wrong with the document the server refused, step by step. */
+  let problems = $state<string[]>([]);
   let busy = $state(false);
   let fileInput = $state<HTMLInputElement | null>(null);
 
@@ -32,6 +35,7 @@
       text = "";
       problem = "";
       problemDetail = "";
+      problems = [];
     }
   });
 
@@ -43,6 +47,7 @@
   async function submit(): Promise<void> {
     if (busy) return;
     let document: unknown;
+    problems = [];
     try {
       document = JSON.parse(text);
     } catch {
@@ -60,7 +65,9 @@
       await goto(`/workflows/${created.id}`);
     } catch (cause) {
       const words = workflowErrorWords(cause, copy, "", document);
-      problem = words.text;
+      problems = refusedLines(cause, copy, document);
+      // The general sentence points at places marked in the editor; here the list is the place.
+      problem = problems.length > 0 ? copy.importDialog.problems : words.text;
       problemDetail = words.detail ?? "";
     } finally {
       busy = false;
@@ -76,11 +83,12 @@
     </Dialog.Header>
     <div class="grid gap-2">
       <Label for="workflow-import-text">{copy.importDialog.label}</Label>
-      <Textarea id="workflow-import-text" rows={10} class="font-mono text-xs" bind:value={text} data-testid="workflow-import-text" />
+      <Textarea id="workflow-import-text" rows={10} class="max-h-[40dvh] font-mono text-xs" bind:value={text} data-testid="workflow-import-text" />
       <input bind:this={fileInput} type="file" accept="application/json,.json" class="hidden" onchange={readFile} />
       <Button variant="outline" size="sm" class="tap-target w-fit" onclick={() => fileInput?.click()}>{copy.importDialog.file}</Button>
       <p class="text-muted-foreground text-xs" data-testid="workflow-import-saved-off">{copy.importDialog.savedOff}</p>
       {#if problem}<p class="text-status-danger text-sm" data-testid="workflow-import-problem">{problem}</p>{/if}
+      <ProblemList {problems} testid="workflow-import-problems" />
       {#if problem && problemDetail}<p class="text-muted-foreground font-mono text-xs break-all" data-testid="workflow-import-problem-detail">{problemDetail}</p>{/if}
     </div>
     <Dialog.Footer>

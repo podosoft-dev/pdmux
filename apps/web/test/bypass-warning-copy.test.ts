@@ -13,7 +13,7 @@ describe("[TC-PDWEB-159] allowBypass says it also accepts the CLI's first-time w
   it("[TC-PDWEB-159] says so under the switch, in each language, on the owner's behalf", () => {
     expect(bypassHelp("en")).toContain("first-time warning");
     expect(bypassHelp("en")).toContain("on the owner's behalf");
-    expect(bypassHelp("en")).toContain("Only a fleet administrator can save this.");
+    expect(bypassHelp("en")).toContain("Only a pdmux administrator can turn this on.");
     // The Korean help names the owner with the catalogue's own word, and says as much as the English.
     expect(bypassHelp("ko")).toContain(copies.ko.columns.owner);
     expect(sentences(bypassHelp("ko"))).toBe(sentences(bypassHelp("en")));

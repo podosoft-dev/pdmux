@@ -654,7 +654,7 @@ project and repository are placeholders to change.
 
 ### 3.5 Asking an AI to decide: `agent.judge`
 
-A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported and of what the AI's answers to the CLI's questions cost in its `agent.task` steps (3.6.1), every pass counted, and `null` when neither reported one (the run page then draws no line). Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
+A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every attempt at them (one that failed cost money too), and of what the AI's answers to the CLI's questions cost in its `agent.task` steps (3.6.1), every pass counted, and `null` when neither reported one (the run page then draws no line). Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
 
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
 acceptable. It runs the Claude Code CLI once, headless, on a host and reads its structured answer.
@@ -670,16 +670,32 @@ acceptable. It runs the Claude Code CLI once, headless, on a host and reads its 
   it elsewhere. `timeoutSec` is 10 to 600, default 120.
 - **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
   options. The step follows the edge named by the chosen `id`.
-- **Output.** `choice`, `reason`, `costUsd` (the CLI's `total_cost_usd`, or null) and
-  `durationMs`. The prompt and the CLI's raw output are not stored on the step.
+- **Output.** `choice`, `reason` (at most 600 characters), `costUsd` (the CLI's `total_cost_usd`, or
+  null) and `durationMs`. The prompt and the CLI's raw output are not stored on the step, except what
+  a failure keeps, below.
 - **Where the prompt goes.** On the command's standard input only: never in an argument, a log or
   the audit trail. The input is the rendered prompt, a blank line and a fixed instruction listing
   the choices; the whole of it must fit the exec's input limit.
 - **Failures.** `AGENT_TOO_OLD` (the host's agent is older than 0.1.47), `JUDGE_PROMPT_TOO_LONG`
   (nothing was sent), `JUDGE_FAILED` (the CLI reported an error or exited non-zero; the message is
-  its text cut to 300 characters, or the exit code), `JUDGE_NO_ANSWER` (no answer, or a choice
-  that is not listed). A command that is not on the host fails with the exec's own code and names
+  its text, else its list of errors, else its standard error, cut to 300 characters, or the exit
+  code), `JUDGE_NO_ANSWER` (no answer, or a choice that is not listed). A command that is not on the host fails with the exec's own code and names
   the command. A step that runs out of time fails as `host.exec` does. The CLI is looked up and run with the login shell's `PATH` like any `host.exec` command, so a `#!/usr/bin/env node` CLI finds the account's own `node`.
+- **What a failed judge keeps.** `output.failure` says how the CLI ended: `exitCode`, `isError`,
+  `subtype`, `terminalReason`, `stopReason` (`refusal` when the model refused), `apiErrorStatus`,
+  `numTurns` and `hadStructuredOutput`, each null when the CLI did not give it, and `truncated` when
+  the host cut its output. `costUsd` and `durationMs` are there as on a success. When the CLI had
+  answered with one of the choices and then ended in an error, `failure.answer` has that `choice` and
+  its `reason`. **Such an answer is shown and never used**: the run takes the failure's way, as
+  Claude Code's own documentation says to, since an answer beside an error may have been withdrawn. It
+  is text a model wrote, so nothing but the step holds it: no template and no condition reads
+  `failure.answer` (the path names nothing), and it is in no audit row, log or automatic
+  notification. The step's sentence says only that there is one.
+- **Attempts before.** A retry, the node's own `retry` or a person's, keeps what was there before:
+  `output.previousAttempts` has the ten newest, oldest first, each with `at`, `code`, `message`,
+  `costUsd`, `durationMs` and `failure`. The run page shows both on the step. They go with the run
+  (§6), and a read-tier key gets neither: no step output, and not the sentence of a `JUDGE_FAILED`
+  or `JUDGE_NO_ANSWER`, on the step or on the run, which may be the CLI's own words.
 - **Needs.** Agent 0.1.47 or newer, and the Claude Code CLI installed and signed in on the host
   as the account the agent runs as. **Every run costs model usage.**
 - **Who may, and notices.** The same tier as `host.exec` (`operate`). It only looks, so a run made

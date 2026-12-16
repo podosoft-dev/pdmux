@@ -436,7 +436,7 @@
   </Tabs.Content>
 
   <Tabs.Content value="settings" class="min-h-0 flex-1 overflow-y-auto p-4">
-    <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} onEnabledChange={setEnabled} />
+    <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} canManage={data.canManage} onEnabledChange={setEnabled} />
   </Tabs.Content>
 </Tabs.Root>
 </div>

@@ -37,12 +37,15 @@
     detail,
     hosts,
     editable,
+    canManage,
     onEnabledChange,
   }: {
     editor: WorkflowEditor;
     detail: WorkflowDetail;
     hosts: readonly ScopedHost[];
     editable: boolean;
+    /** The reader is a pdmux administrator, who alone turns bypass on or a webhook's approval off. The server checks it on every save. */
+    canManage: boolean;
     onEnabledChange: (enabled: boolean) => Promise<void>;
   } = $props();
 
@@ -379,14 +382,14 @@
       </div>
       <Switch id="workflow-layout-auto" class="tap-area" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
     </div>
-    <BypassSetting checked={draft.allowBypass === true} disabled={!editable} onCheckedChange={(checked) => (checked ? set({ allowBypass: true }) : set({}, ["allowBypass"]))} />
+    <BypassSetting checked={draft.allowBypass === true} disabled={!editable} {canManage} onCheckedChange={(checked) => (checked ? set({ allowBypass: true }) : set({}, ["allowBypass"]))} />
     {#if webhookDraft}
       <div class="flex items-center justify-between gap-4 rounded-md border p-3">
         <div class="grid gap-0.5">
           <Label for="workflow-start-approval">{copy.settings.requireStartApproval}</Label>
           <p class="text-muted-foreground text-xs">{copy.settings.requireStartApprovalHelp}</p>
         </div>
-        <Switch id="workflow-start-approval" class="tap-area" checked={draft.requireStartApproval !== false} disabled={!editable} onCheckedChange={(checked) => (checked ? set({}, ["requireStartApproval"]) : set({ requireStartApproval: false }))} />
+        <Switch id="workflow-start-approval" class="tap-area" checked={draft.requireStartApproval !== false} disabled={!editable || (!canManage && draft.requireStartApproval !== false)} onCheckedChange={(checked) => (checked ? set({}, ["requireStartApproval"]) : set({ requireStartApproval: false }))} />
       </div>
     {/if}
   </section>

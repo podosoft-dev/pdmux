@@ -14,11 +14,14 @@
   let {
     checked,
     disabled,
+    canManage,
     onCheckedChange,
     open = $bindable(false),
   }: {
     checked: boolean;
     disabled: boolean;
+    /** Only a pdmux administrator turns it on. Anyone who may edit turns it off: while it is on they can save nothing else. */
+    canManage: boolean;
     onCheckedChange: (checked: boolean) => void;
     open?: boolean;
   } = $props();
@@ -32,8 +35,9 @@
     <div class="grid gap-0.5">
       <Label for="workflow-allow-bypass">{copy.allowBypass}</Label>
       <p class="text-muted-foreground text-xs" data-testid="workflow-settings-bypass-help">{copy.allowBypassHelp}</p>
+      <p class="text-xs {canManage ? 'text-muted-foreground' : ''}" id="workflow-allow-bypass-admin" data-testid="workflow-settings-bypass-admin">{copy.allowBypassAdmin}</p>
     </div>
-    <Switch id="workflow-allow-bypass" class="tap-area" {checked} {disabled} {onCheckedChange} data-testid="workflow-settings-bypass" />
+    <Switch id="workflow-allow-bypass" class="tap-area" {checked} disabled={disabled || (!canManage && !checked)} aria-describedby="workflow-allow-bypass-admin" {onCheckedChange} data-testid="workflow-settings-bypass" />
   </div>
   <Collapsible.Root bind:open>
     <Collapsible.Trigger>

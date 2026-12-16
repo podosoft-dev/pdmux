@@ -11,16 +11,31 @@ import type { ApprovalView, StepView } from "./workflows.service";
  * hook note (what it fell back on, read from the host),
  * (captured screen lines, command output, the trigger's content, an approval's rendered
  * text) and the run's inputs. A step's output is where a host's text lands, so the whole
- * output goes, not a field of it.
+ * output goes, not a field of it. The sentence of a judge that gave no usable answer goes too, from
+ * the step, its group and the run (`failureForReadKey`).
  */
 export function isReadKey(session: KeyBackedSession): boolean {
   return session.apiKey?.tier === "read";
 }
 
+/**
+ * A run's or a step's failure for a read-tier key. Most sentences are the server's own. A judge's is what the CLI on the
+ * host printed, so it is left out and the code says what happened.
+ */
+export function failureForReadKey<T extends { code: string | null; message: string | null }>(row: T): T {
+  return row.code === "JUDGE_FAILED" || row.code === "JUDGE_NO_ANSWER" ? { ...row, message: null } : row;
+}
+
+/** A page of runs as its reader gets it: a read-tier key without those sentences. */
+export function runsForReader<T extends { runs: Array<{ code: string | null; message: string | null }> }>(page: T, readKey: boolean): T {
+  return readKey ? { ...page, runs: page.runs.map(failureForReadKey) } : page;
+}
+
 /** The same run, without anything a host or an outside caller wrote into it. */
-export function runForReadKey<T extends { inputs: Record<string, unknown>; steps: StepView[] }>(run: T): T {
+export function runForReadKey<T extends { inputs: Record<string, unknown>; steps: StepView[]; code?: string | null; message?: string | null }>(run: T): T {
   return {
     ...run,
+    ...("message" in run ? { message: failureForReadKey({ code: run.code ?? null, message: run.message ?? null }).message } : {}),
     inputs: {},
     steps: run.steps.map(stepForReadKey),
     // What the steps reported is withheld, and so is the sum of it.
@@ -31,7 +46,7 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
 function stepForReadKey(step: StepView): StepView {
   // Who may answer names people: like the output, it is not a read-tier key's.
   const { answer: _answer, ...rest } = step;
-  return { ...rest, output: null, hookNote: null };
+  return { ...failureForReadKey(rest), output: null, hookNote: null };
 }
 
 /**

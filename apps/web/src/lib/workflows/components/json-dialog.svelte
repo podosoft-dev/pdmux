@@ -12,8 +12,8 @@
   import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import { getI18n } from "#lib/i18n/index.js";
-  import { issueText } from "../node-form";
-  import { downloadJson, exportFileName } from "../wording";
+  import { downloadJson, exportFileName, problemLines } from "../wording";
+  import ProblemList from "./problem-list.svelte";
 
   let {
     open = $bindable(false),
@@ -48,7 +48,7 @@
     }
     const parsed = parseWorkflow(document);
     if (!parsed.ok) {
-      problems = parsed.issues.slice(0, 8).map((issue) => `${issue.path}: ${issueText(issue, copy)}`);
+      problems = problemLines(parsed.issues, copy, document);
       return;
     }
     onApply(parsed.definition);
@@ -69,11 +69,7 @@
       bind:value={text}
       data-testid="workflow-json-text"
     />
-    {#if problems.length > 0}
-      <ul class="text-status-danger grid max-h-32 gap-0.5 overflow-y-auto text-xs" data-testid="workflow-json-problem">
-        {#each problems as problem, index (index)}<li>{problem}</li>{/each}
-      </ul>
-    {/if}
+    <ProblemList {problems} testid="workflow-json-problem" scrolls />
     <Dialog.Footer class="gap-2">
       <Button variant="outline" onclick={() => downloadJson(definition, exportFileName(definition.name))}>{copy.json.download}</Button>
       <Button variant="outline" onclick={() => (open = false)}>{i18n.t.dash.form.cancel}</Button>

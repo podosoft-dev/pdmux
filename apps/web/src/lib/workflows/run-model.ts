@@ -188,6 +188,8 @@ export function hiddenOutputKeys(nodeType: string): readonly string[] {
   // Said as a sentence (`issueStepSentence`).
   if (nodeType === "issue.find") return ["attemptsReset", "enabledAt", "recentMinutes"];
   if (nodeType === "issue.update") return ["unassigned"];
+  // Why a judge gave no usable answer, and its earlier attempts, have their own part (`judge-attempts.svelte`).
+  if (nodeType === "agent.judge") return ["failure", "previousAttempts"];
   return [];
 }
 

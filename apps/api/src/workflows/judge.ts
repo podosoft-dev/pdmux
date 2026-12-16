@@ -10,6 +10,8 @@ import { EXEC_STDIN_MAX, type ExecResult } from "@pdmux/protocol";
 export const JUDGE_DEFAULT_COMMAND = "claude";
 export const JUDGE_DEFAULT_TIMEOUT_SEC = 120;
 const JUDGE_FAILED_MESSAGE_MAX = 300;
+/** A reason's most characters: what the schema asks the model for, and what is kept of it whatever it wrote. */
+const JUDGE_REASON_MAX = 600;
 
 export interface JudgeChoice {
   id: string;
@@ -20,7 +22,7 @@ export interface JudgeChoice {
 export function judgeSchema(ids: readonly string[]): string {
   return JSON.stringify({
     type: "object",
-    properties: { choice: { enum: [...ids] }, reason: { type: "string", maxLength: 600 } },
+    properties: { choice: { enum: [...ids] }, reason: { type: "string", maxLength: JUDGE_REASON_MAX } },
     required: ["choice", "reason"],
     additionalProperties: false,
   });
@@ -52,9 +54,50 @@ export function judgeStdin(prompt: string, choices: readonly JudgeChoice[]): str
   return text.length > EXEC_STDIN_MAX ? null : text;
 }
 
+/**
+ * Why a run of the CLI gave no decision: what it said about itself, in words and numbers of known shapes.
+ *
+ * ⚠ `answer` IS SHOWN AND NEVER USED. Claude Code can end in an error after it answered (the last model request failed, or
+ * was refused) and its documentation says not to use `structured_output` then: an answer given before a change of model may
+ * have been withdrawn. A model wrote it, after reading what may be an issue's text, so no template, condition, notice or
+ * audit row reads it either (`readableOutput` in `@pdmux/core`).
+ */
+export interface JudgeFailure {
+  exitCode: number | null;
+  /** The CLI's own `is_error`; null when it did not answer in JSON. */
+  isError: boolean | null;
+  subtype: string | null;
+  terminalReason: string | null;
+  stopReason: string | null;
+  apiErrorStatus: number | null;
+  numTurns: number | null;
+  hadStructuredOutput: boolean;
+  /** The host cut the command's output, so its JSON could not be read to the end. */
+  truncated?: true;
+  /** The answer that was not used, when it names one of the choices. */
+  answer?: { choice: string; reason: string };
+}
+
 export type Verdict =
   | { ok: true; choice: string; reason: string; costUsd: number | null; durationMs: number | null }
-  | { ok: false; code: "JUDGE_FAILED" | "JUDGE_NO_ANSWER"; message: string };
+  | { ok: false; code: "JUDGE_FAILED" | "JUDGE_NO_ANSWER"; message: string; costUsd: number | null; durationMs: number | null; failure: JudgeFailure };
+
+/** What a read needs of a command's result. */
+export type CliOutcome = Pick<ExecResult, "exitCode" | "stdout"> & Partial<Pick<ExecResult, "stderr" | "truncated">>;
+
+/** One run of `claude -p --output-format json`, read once for everyone who asks it something: a judge, and the answers to a CLI's questions (`ask-decide.ts`). */
+export interface CliResult {
+  /** The JSON object the CLI printed; null when it printed none. */
+  body: Record<string, unknown> | null;
+  /** The CLI said it ended in an error, or its command exited non-zero. An answer beside that is not to be used. */
+  failed: boolean;
+  /** Its `result` text. */
+  text: string;
+  /** What it answered, not yet held to a question: the structured output, else its text read as JSON. */
+  answer: Record<string, unknown> | null;
+  costUsd: number | null;
+  durationMs: number | null;
+}
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -68,25 +111,63 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** Reads the CLI's answer from the whole standard output of the exec. */
-export function readVerdict(result: Pick<ExecResult, "exitCode" | "stdout">, ids: readonly string[]): Verdict {
+/** Reads the CLI's result from the whole standard output of the exec. */
+export function readCliResult(result: CliOutcome): CliResult {
   const body = record(parseJson(result.stdout.trim()));
   const text = typeof body?.result === "string" ? body.result : "";
-  if (body?.is_error === true || result.exitCode !== 0) {
-    const said = cutText(text, JUDGE_FAILED_MESSAGE_MAX);
-    return { ok: false, code: "JUDGE_FAILED", message: said || `The command exited with ${String(result.exitCode)}` };
-  }
-  if (!body) return { ok: false, code: "JUDGE_NO_ANSWER", message: "The command did not answer in JSON" };
-  const answer = record(body.structured_output) ?? record(parseJson(text));
-  const choice = answer?.choice;
-  if (typeof choice !== "string" || !ids.includes(choice)) {
-    return { ok: false, code: "JUDGE_NO_ANSWER", message: "The answer did not name one of the choices" };
-  }
   return {
-    ok: true,
-    choice,
-    reason: typeof answer?.reason === "string" ? answer.reason : "",
-    costUsd: typeof body.total_cost_usd === "number" ? body.total_cost_usd : null,
-    durationMs: typeof body.duration_ms === "number" ? body.duration_ms : null,
+    body,
+    failed: body?.is_error === true || result.exitCode !== 0,
+    text,
+    answer: record(body?.structured_output) ?? record(parseJson(text)),
+    costUsd: typeof body?.total_cost_usd === "number" ? body.total_cost_usd : null,
+    durationMs: typeof body?.duration_ms === "number" ? body.duration_ms : null,
   };
+}
+
+/** One of the CLI's own words (`api_error`, `refusal`). Anything else in its place is not kept: it would be free text. */
+function word(value: unknown): string | null {
+  return typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : null;
+}
+
+function whole(value: unknown, min: number, max: number): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max ? value : null;
+}
+
+/** Why the judging failed, for a person: the CLI's text, its list of errors, its standard error, or how it ended. */
+function failedMessage(result: CliOutcome, read: CliResult, kept: boolean): string {
+  // ⚠ NOT THE ANSWER. Where the CLI answered, its `result` is that answer again, as JSON.
+  if (kept) return "The CLI ended in an error after it answered; the answer is kept on the step and was not used";
+  if (record(read.body?.structured_output) || typeof read.answer?.choice === "string") return "The CLI ended in an error, and what it answered names none of the choices";
+  const errors = Array.isArray(read.body?.errors) ? read.body.errors.filter((one): one is string => typeof one === "string") : [];
+  for (const said of [read.text, errors.join("; "), result.stderr ?? ""]) {
+    const cut = cutText(said.trim(), JUDGE_FAILED_MESSAGE_MAX);
+    if (cut) return cut;
+  }
+  return result.exitCode === 0 ? "The CLI reported an error and did not say which" : `The command exited with ${String(result.exitCode)}`;
+}
+
+/** Reads the CLI's answer: the choice it made, or why there is none to follow. */
+export function readVerdict(result: CliOutcome, ids: readonly string[]): Verdict {
+  const read = readCliResult(result);
+  const { body, costUsd, durationMs } = read;
+  const choice = read.answer?.choice;
+  const reason = read.answer?.reason;
+  const answer = typeof choice === "string" && ids.includes(choice) ? { choice, reason: typeof reason === "string" ? cutText(reason, JUDGE_REASON_MAX) : "" } : null;
+  if (answer && !read.failed) return { ok: true, ...answer, costUsd, durationMs };
+  const failure: JudgeFailure = {
+    exitCode: whole(result.exitCode, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
+    isError: typeof body?.is_error === "boolean" ? body.is_error : null,
+    subtype: word(body?.subtype),
+    terminalReason: word(body?.terminal_reason),
+    stopReason: word(body?.stop_reason),
+    apiErrorStatus: whole(body?.api_error_status, 100, 599),
+    numTurns: whole(body?.num_turns, 0, Number.MAX_SAFE_INTEGER),
+    hadStructuredOutput: record(body?.structured_output) !== null,
+    ...(result.truncated === true ? { truncated: true } : {}),
+    ...(answer ? { answer } : {}),
+  };
+  if (read.failed) return { ok: false, code: "JUDGE_FAILED", message: failedMessage(result, read, answer !== null), costUsd, durationMs, failure };
+  const message = body ? "The answer did not name one of the choices" : result.truncated === true ? "The host cut the command's output, so its answer could not be read" : "The command did not answer in JSON";
+  return { ok: false, code: "JUDGE_NO_ANSWER", message, costUsd, durationMs, failure };
 }

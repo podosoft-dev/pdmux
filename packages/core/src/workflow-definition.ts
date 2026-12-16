@@ -2114,7 +2114,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 			issues.add(path, 'FIELD_INVALID', `${node.type} names a host or a session, not both`, at);
 		}
 		if (node.type === 'agent.start' && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {
-			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass on the workflow', at);
+			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass: true on the workflow, which only a fleet administrator can save', at);
 		}
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);

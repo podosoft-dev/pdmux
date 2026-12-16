@@ -37,6 +37,7 @@ import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { execOutcomes } from './workflow-exec.js';
 import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type ConditionOutcome, type FieldProblem } from './workflow-inputs.js';
 import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
+import { readableOutput } from './workflow-step-output.js';
 import { cutText, taskFormat, taskResultPath, taskTemplateValues, textLength } from './workflow-task.js';
 import { jsonBytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 
@@ -640,7 +641,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			return { phase: 'active', branch: null };
 		}
 		const state: StepState = { phase: status, branch };
-		if (status === 'succeeded' || status === 'failed' || status === 'skipped') context.nodes[node.id] = { output: visit.output };
+		if (status === 'succeeded' || status === 'failed' || status === 'skipped') context.nodes[node.id] = { output: readableOutput(node.type, visit.output) };
 		if (source !== 'assumed') known.add(node.id);
 		else known.delete(node.id);
 		visitedThisPass.add(node.id);

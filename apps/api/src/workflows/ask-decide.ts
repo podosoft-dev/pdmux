@@ -3,7 +3,7 @@ import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type AgentDispatch, type ExecResult, type MuxAsk } from "@pdmux/protocol";
 import { maskValues } from "./ask-mask";
 import { COMMAND_ADVICE } from "./prompt-added";
-import { JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD } from "./judge";
+import { JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD, readCliResult } from "./judge";
 
 /**
  * `questions: { by: "ai" }` on an `agent.task` or `agent.wait`: what the CLI asks during the
@@ -262,18 +262,6 @@ export function decideStdin(input: { purpose: string; rules: string | null; ask:
   return text.length > EXEC_STDIN_MAX ? null : text;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 /** Words made one line: line breaks become spaces, control characters go, cut on code points. */
 export function oneLine(text: string, max: number = WORDS_MAX): string {
   // eslint-disable-next-line no-control-regex
@@ -321,16 +309,13 @@ const UNKNOWN_FLAG = /unknown option|unknown argument|unrecognized option|unexpe
 
 /** Reads the judge's answer from the whole standard output of the exec, as `readVerdict` does. A failed judge's cost is kept. */
 export function readDecision(result: Pick<ExecResult, "exitCode" | "stdout"> & Partial<Pick<ExecResult, "stderr">>, ask: MuxAsk): AskVerdict {
-  const body = record(parseJson(result.stdout.trim()));
-  const said = typeof body?.result === "string" ? body.result : "";
-  const costUsd = typeof body?.total_cost_usd === "number" ? body.total_cost_usd : null;
+  const { body, failed, text: said, answer, costUsd, durationMs } = readCliResult(result);
   if (result.exitCode !== 0 && UNKNOWN_FLAG.test(`${result.stdout}\n${result.stderr ?? ""}`)) {
     return { ok: false, costUsd, message: "Claude Code on this host does not know a flag the judge needs (--tools, --strict-mcp-config, --safe-mode); update Claude Code there" };
   }
   if (result.exitCode === 125 && !body) return { ok: false, costUsd, message: "The host could not make an empty folder for the judge" };
-  if (body?.is_error === true || result.exitCode !== 0) return { ok: false, costUsd, message: cutText(said, 300) || `The judge exited with ${String(result.exitCode)}` };
+  if (failed) return { ok: false, costUsd, message: cutText(said, 300) || `The judge exited with ${String(result.exitCode)}` };
   if (!body) return { ok: false, costUsd, message: "The judge did not answer in JSON" };
-  const answer = record(body.structured_output) ?? record(parseJson(said));
   const act = answer ? actOf(ask, answer) : null;
   if (!answer || !act) return { ok: false, costUsd, message: "The judge's answer did not fit the question" };
   return {
@@ -338,7 +323,7 @@ export function readDecision(result: Pick<ExecResult, "exitCode" | "stdout"> & P
     act,
     reason: typeof answer.reason === "string" ? cutText(answer.reason, REASON_MAX) : "",
     costUsd,
-    durationMs: typeof body.duration_ms === "number" ? body.duration_ms : null,
+    durationMs,
   };
 }
 

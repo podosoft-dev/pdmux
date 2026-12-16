@@ -65,7 +65,7 @@ import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
 import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
-import { approvalForReadKey, runForReadKey } from "../workflows/run-redaction";
+import { approvalForReadKey, runForReadKey, runsForReader } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import { assertTraceCaller, MCP_TRACE_METER, traceGivenOf } from "../workflows/trace-input";
@@ -1091,14 +1091,14 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async workflowRunsList(filter: { workflowId?: string; status?: string; subject?: string; includeDry?: boolean; limit?: number; includeCheckOnly?: boolean }): Promise<unknown> {
     const status = RUN_STATUSES.find((value) => value === filter.status);
     return {
-      ...await this.workflows.service.listRunsPage(this.scope, {
+      ...runsForReader(await this.workflows.service.listRunsPage(this.scope, {
         showCheckOnly: filter.includeCheckOnly === true,
         ...(filter.workflowId ? { workflowId: filter.workflowId } : {}),
         ...(filter.subject ? { subject: filter.subject } : {}),
         ...(filter.includeDry === true ? { includeDry: true } : {}),
         ...(status ? { status } : {}),
         limit: filter.limit ?? 20,
-      }),
+      }), this.tier === "read"),
     };
   }
 

@@ -15,7 +15,7 @@ const html = (text: string): string => text.replaceAll("&", "&amp;").replaceAll(
 
 function draw(locale: "en" | "ko", open: boolean): string {
   page.data = { locale, messages: catalogs[locale] };
-  return render(BypassSetting, { props: { checked: false, disabled: false, onCheckedChange: () => {}, open } }).body;
+  return render(BypassSetting, { props: { checked: false, disabled: false, canManage: true, onCheckedChange: () => {}, open } }).body;
 }
 
 describe("[TC-PDWEB-339] the bypass help is short, and the rest is behind a disclosure", () => {

@@ -14,7 +14,7 @@ function panel(): string {
   const parsed = parseWorkflow({ schema: WORKFLOW_SCHEMA, name: "Touch", inputs: [], nodes: [{ id: "start", type: "trigger.manual", config: {} }], edges: [] });
   if (!parsed.ok) throw new Error("fixture does not parse");
   const detail = { id: "w1", enabled: true, definition: parsed.definition, webhook: null } as unknown as WorkflowDetail;
-  return render(WorkflowSettings, { props: { editor: new WorkflowEditor(parsed.definition), detail, hosts: [], editable: true, onEnabledChange: async () => {} } }).body;
+  return render(WorkflowSettings, { props: { editor: new WorkflowEditor(parsed.definition), detail, hosts: [], editable: true, canManage: true, onEnabledChange: async () => {} } }).body;
 }
 
 const tag = (html: string, marker: string): string => html.match(new RegExp(`<[^>]*${marker}[^>]*>`))?.[0] ?? "";

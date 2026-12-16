@@ -102,6 +102,7 @@ import {
   cleanupEntryOutput,
   triggerOutput,
   hookStepKind,
+  readableOutput,
   stepHookNote,
 } from "@pdmux/core";
 import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
@@ -154,6 +155,7 @@ import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
 import { checkFailure, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
+import { keptAttempts, nextAttemptOutput } from "./judge-attempts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 
@@ -2006,7 +2008,7 @@ export class WorkflowEngine {
       await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     } else {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: null, code: null, message: null, branch: null, decision: null,
+        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: step.nodeType === "agent.judge" ? nextAttemptOutput(step.output, { at: step.finishedAt ?? this.date(), code: step.code, message: step.message }) : null, code: null, message: null, branch: null, decision: null,
         wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, startedAt: null, finishedAt: null, updatedAt: this.date(),
       }));
       await this.wake(step.id);
@@ -2392,7 +2394,7 @@ export class WorkflowEngine {
     const nodes: TemplateContext["nodes"] = {};
     // A step inside a repeat group has a row per pass: the latest that finished is the one read.
     for (const step of [...steps].sort((a, b) => a.pass - b.pass)) {
-      if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped") nodes[step.nodeId] = { output: step.output ?? {} };
+      if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped") nodes[step.nodeId] = { output: readableOutput(step.nodeType, step.output) };
     }
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
@@ -3248,7 +3250,9 @@ export class WorkflowEngine {
       const current = await this.repos.steps.findOne({ where: { id: stepId } });
       await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { ...(current?.output ?? {}), deskResult: { commandId, verdict: read(result) } }, updatedAt: this.date() });
     } else {
-      await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}) }, updatedAt: this.date() });
+      // A judge's earlier attempts stay on its step: this answer is written beside them.
+      const earlier = judge ? keptAttempts((await this.repos.steps.findOne({ where: { id: stepId } }))?.output) : {};
+      await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { command, argCount, result: summary, ...(judge ? { verdict: readVerdict(result, judge) } : {}), ...earlier }, updatedAt: this.date() });
     }
     const released = await this.deps.slots.release(stepId);
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
@@ -3560,14 +3564,16 @@ export class WorkflowEngine {
       if (base.kind === "done" && base.code === "COMMAND_NOT_FOUND") {
         return fail(base.code, `${String(step.output?.command ?? node.config.command ?? JUDGE_DEFAULT_COMMAND)} was not found on the host: ${base.message ?? ""}`.trim(), "never");
       }
-      return base;
+      return base.kind !== "wait" && "output" in base && base.output ? { ...base, output: { ...base.output, ...keptAttempts(step.output) } } : base;
     }
     const verdict = isRecord(step.output?.verdict) ? step.output.verdict : null;
     if (!verdict) return fail("JUDGE_NO_ANSWER", "No answer was recorded");
     if (verdict.ok === true && typeof verdict.choice === "string") {
-      return done("succeeded", { branch: verdict.choice, output: { choice: verdict.choice, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs } });
+      return done("succeeded", { branch: verdict.choice, output: { choice: verdict.choice, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs, ...keptAttempts(step.output) } });
     }
-    return fail(String(verdict.code ?? "JUDGE_NO_ANSWER"), String(verdict.message ?? ""), "policy");
+    const { failure, costUsd, durationMs, ...said } = verdict;
+    const output = { ...step.output, verdict: said, costUsd, durationMs, failure };
+    return fail(String(said.code ?? "JUDGE_NO_ANSWER"), String(said.message ?? ""), "policy", output);
   }
 
   /**
@@ -4623,7 +4629,7 @@ export class WorkflowEngine {
         status: "queued",
         attempt: step.attempt + 1,
         dispatchId: null,
-        output: null,
+        output: node.type === "agent.judge" ? nextAttemptOutput(result.output ?? step.output, { at: this.date(), code: result.code, message: result.message }) : null,
         code: result.code ?? null,
         message: result.message ? cutText(result.message, 512) : null,
         wakeKind: null,

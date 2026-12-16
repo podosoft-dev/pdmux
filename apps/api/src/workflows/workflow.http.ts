@@ -13,7 +13,7 @@ import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate } 
 import { approvalKeyNotAllowed, approvalSkipNeedsPerson, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
-import { approvalForReadKey, isReadKey, runForReadKey } from "./run-redaction";
+import { approvalForReadKey, isReadKey, runForReadKey, runsForReader } from "./run-redaction";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
@@ -180,14 +180,14 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const limit = Number(stringOf(query.limit) ?? "50");
       return {
         // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`.
-        ...await service.listRunsPage(resolveScopeId(session), {
+        ...runsForReader(await service.listRunsPage(resolveScopeId(session), {
           ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
           ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
           ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
           ...(status ? { status: status as WorkflowRunStatus } : {}),
           limit: Number.isFinite(limit) ? limit : 50,
           showCheckOnly: stringOf(query.checkOnly) === "show",
-        }),
+        }), isReadKey(session)),
       };
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {

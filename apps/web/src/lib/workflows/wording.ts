@@ -2,11 +2,12 @@
  * Workflow failures in the reader's language, chosen by `error.code` and never by the
  * server's message (AGENTS.md).
  */
-import { approvalOptionLabel } from "@pdmux/core";
+import { approvalOptionLabel, type WorkflowIssue } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { errorCode } from "#lib/dashboard/api.js";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import { issueText } from "./node-form";
 
 type Copy = Messages["workflows"];
 
@@ -32,7 +33,39 @@ export function workflowErrorWords(cause: unknown, copy: Copy, locale = "", defi
     if (step) return { text: fmt(copy.errors.TEXT_NOT_STORABLE_STEP, { step }), detail: field };
     return { text: fmt(copy.errors.TEXT_NOT_STORABLE, { field }), detail: null };
   }
+  if (code === "FLEET_ADMIN_REQUIRED") return { text: adminSettingText(cause, copy) ?? copy.errors.FLEET_ADMIN_REQUIRED, detail: null };
   return { text: known[code] ?? copy.errors.generic, detail: null };
+}
+
+/** Which of the settings only an administrator saves a refusal is about, as a sentence; null when it does not say. */
+function adminSettingText(cause: unknown, copy: Copy): string | null {
+  if (!(cause instanceof ApiError)) return null;
+  const details: unknown = cause.details;
+  if (typeof details !== "object" || details === null || !("setting" in details)) return null;
+  if (details.setting === "allowBypass") return copy.errors.FLEET_ADMIN_REQUIRED_BYPASS;
+  if (details.setting === "requireStartApproval") return copy.errors.FLEET_ADMIN_REQUIRED_START_APPROVAL;
+  return null;
+}
+
+/** How many problems of a document a dialog lists: enough to start on, short enough to read. */
+const PROBLEMS_LISTED = 8;
+
+/** Problems of a document as lines: the step by its title where the problem is in one, the place in the document, and what is wrong. */
+export function problemLines(issues: readonly Pick<WorkflowIssue, "path" | "code">[], copy: Copy, definition?: unknown): string[] {
+  return issues.slice(0, PROBLEMS_LISTED).map((issue) => {
+    const step = stepTitle(definition, issue.path);
+    return `${step ? `${step} (${issue.path})` : issue.path}: ${issueText(issue, copy)}`;
+  });
+}
+
+/** The problems a refused save or import names (`WORKFLOW_INVALID`), as `problemLines`; none for any other refusal. */
+export function refusedLines(cause: unknown, copy: Copy, definition?: unknown): string[] {
+  if (!(cause instanceof ApiError) || cause.code !== "WORKFLOW_INVALID") return [];
+  const details: unknown = cause.details;
+  if (typeof details !== "object" || details === null || !("issues" in details) || !Array.isArray(details.issues)) return [];
+  const issues = (details.issues as unknown[]).filter((issue): issue is Pick<WorkflowIssue, "path" | "code"> =>
+    typeof issue === "object" && issue !== null && "path" in issue && typeof issue.path === "string" && "code" in issue && typeof issue.code === "string");
+  return problemLines(issues, copy, definition);
 }
 
 const STEP_TITLE_MAX = 40;
