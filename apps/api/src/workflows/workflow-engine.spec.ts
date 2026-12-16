@@ -17,7 +17,7 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
-import { knownWhy } from "../automation/session-dispatch.service";
+import { knownWhy, type AcknowledgeAnswer } from "../automation/session-dispatch.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import { ClaimsService, type ClaimSessionRef } from "../claims/claims.service";
 import { WorkClaim } from "../claims/work-claim.entity";
@@ -232,10 +232,11 @@ class FakeDispatch {
   }
 
   /** As the real one: clears what the holder saw, and nothing typed after it. */
-  async acknowledgeIntervention(_organizationId: string, leaseId: string, seen: Date): Promise<{ acknowledged: boolean }> {
+  async acknowledgeIntervention(_organizationId: string, leaseId: string, seen: Date): Promise<AcknowledgeAnswer> {
     this.acknowledged.push({ leaseId, seen: seen.toISOString() });
     const typed = this.intervened.get(leaseId);
-    if (typed === undefined || typed * 1000 > seen.getTime()) return { acknowledged: false };
+    if (typed === undefined) return { acknowledged: false, reason: "none" };
+    if (typed * 1000 > seen.getTime()) return { acknowledged: false, reason: "later", intervenedAt: new Date(typed * 1000).toISOString(), intervenedBy: null };
     this.intervened.delete(leaseId);
     return { acknowledged: true };
   }

@@ -413,7 +413,11 @@
           "leased": "Held by a workflow or tool",
           "intervened": "A person typed here, so the workflow stopped sending. Release the hold to let it continue."
         },
-        "stopped": "So the workflow stopped sending. Release the hold to let it continue."
+        "stopped": "So the workflow stopped sending. Release the hold to let it continue.",
+        "run": {
+          "intervened": "A person typed here, so the run stopped typing into this session. The run's page can let it go on. If you release the session, the run cannot type here again.",
+          "stopped": "So the run stopped typing into this session. The run's page can let it go on. If you release the session, the run cannot type here again."
+        }
       },
       "phase": {
         "needs": "Needs you",
@@ -1874,6 +1878,7 @@
       "CONTINUE_REFERENCE_UNRESOLVED": "This step reads a value that run does not have.",
       "CONTINUE_CONFIRM_REQUIRED": "This step types into a session. Confirm it to continue.",
       "LEASE_INTERVENED": "A person typed into the session since the run ended. Look at the terminal first.",
+      "LEASE_NOT_FOUND": "This run does not hold that session any more.",
       "CLEANUP_RAN": "This run's clean-up already ran, so the step is not tried again here. Continue the run from the step instead.",
       "CLEANUP_RUNNING": "This run's clean-up is still running. Wait for it to end, or stop it.",
       "CLEANUP_NOT_RUNNING": "The clean-up is not running.",
@@ -3241,6 +3246,15 @@
       "paused": "The run is paused. Steps already under way finish; nothing new starts.",
       "resumed": "The run goes on.",
       "pausedNotice": "Paused by a person. Steps already under way finish; nothing new starts until it is resumed.",
+      "stopped": {
+        "label": "Sessions a person typed into",
+        "title": "A person typed into {session} on {host}, so this run stopped typing there.",
+        "hint": "Look at the terminal first. The run then types its next prompt into this session.",
+        "who": "{name}, who owns the workflow, or an administrator can let the run go on.",
+        "letGoOn": "Let it keep typing",
+        "done": "The run can type into {session} again.",
+        "again": "A person typed into the session again in the meantime, so nothing changed. Check what it says now."
+      },
       "changeActions": "Change this step",
       "edit": "Edit",
       "insertBefore": "Insert before",
@@ -3265,6 +3279,11 @@
       "skip": "Skip",
       "skipTitle": "Skip this step?",
       "skipWarning": "The run goes on as if “{node}” had finished with nothing to say. Steps that read its output may fail.",
+      "typedSinceEnd": {
+        "title": "A person typed into {session} on {host} after the run ended.",
+        "hint": "Look at the terminal first. If you go on, the run may type into this session again.",
+        "again": "A person typed into the session again in the meantime, so nothing was started. Look at what stands now, then press again."
+      },
       "skipped": "The step was skipped.",
       "changedMark": "Changed by a person",
       "changed": "Changed",
@@ -3278,6 +3297,7 @@
         "retry": "{name} tried {node} again",
         "skip": "{name} skipped {node}",
         "start-now": "{name} started the run without waiting for {ahead} runs ahead of it in the lock group",
+        "acknowledge": "{name} let the run type again into the session of {node}",
         "continue": "{name} carried on past {node}: the CLI was ready",
         "cancel": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions",
         "cancelUnconfirmed": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions; {unconfirmed} did not answer in time and may still stop"
@@ -4395,6 +4415,7 @@
     "workflow_run_cancel": "Cancelled a workflow run",
     "workflow_run_pause": "Paused a workflow run",
     "workflow_run_resume": "Resumed a workflow run",
+    "workflow_lease_acknowledge": "Let a workflow run type again after a person typed",
     "workflow_run_retry": "Retried a workflow step",
     "workflow_run_skip": "Skipped a workflow step",
     "workflow_run_insert": "Added a step to a running workflow",

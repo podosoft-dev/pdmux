@@ -198,6 +198,16 @@
   (`noticeMinutes`, four hours). The run's page names the runs ahead, and its owner or a fleet
   administrator can start it without waiting. Routes: `GET /workflows/groups`,
   `POST /workflows/runs/:runId/start-now`. Adds columns to `workflow_runs`.
+- Added: a person can let a run go on after somebody typed into its session. The run's page names the
+  session, what the typing was and when; the workflow's owner or a fleet administrator, signed in, lets the
+  run type there again, and a wait or a task under way then does not take `intervened` for that typing. No
+  API key and no MCP key can do it. The terminal pane of such a session now points to the run's page: letting
+  go of the hold does not help a run. Route: `POST /workflows/runs/:runId/leases/:leaseId/acknowledge`. A
+  run's detail has `stopped`.
+- Fixed: trying a step of a failed run again, or skipping it, no longer types into a session a person has used
+  since the run ended. With an API key or over MCP it is refused (409 `LEASE_INTERVENED`) and nothing is sent.
+  On the run's page the dialog names the session and when the person typed, and a person who typed again
+  meanwhile is asked about again. A run's detail has `typedSinceEnd`; the two routes take `typed`.
 - Added: a workflow can pause itself. `pauseOn` in its definition lists ends of a run (`failed`,
   `cancelled`, `handed-over`, `succeeded`); after one of them the workflow turns itself off in the same
   write, and no run starts until a person turns it on again. The list and the workflow's page say why

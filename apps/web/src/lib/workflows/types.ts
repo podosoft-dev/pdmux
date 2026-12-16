@@ -172,7 +172,7 @@ export interface WorkflowRunChange {
   at: string;
   byId: string;
   byName: string;
-  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now";
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now" | "acknowledge";
   revision: number;
   nodeId?: string;
   newNodeId?: string;
@@ -180,8 +180,39 @@ export interface WorkflowRunChange {
   fields?: string[];
   /** `start-now`: the runs that were ahead in the lock group. */
   aheadRunIds?: string[];
+  /** `acknowledge`: the typing into the session of the pick `nodeId` that the person let the run go on after. */
+  seen?: string;
   /** A cancel that interrupted the AI CLIs: what each held session answered (`ok` or a code). */
   interrupts?: Array<{ hostId: string; sessionKey: string; outcome: string }>;
+}
+
+/** A session a failed run held in which a person typed after it ended: trying the run again takes the session, so the dialog says it first. */
+export interface WorkflowTypedSinceEnd {
+  /** The step that picked the session. */
+  nodeId: string;
+  hostId: string;
+  hostLabel: string | null;
+  backend: "native" | "tmux";
+  sessionKey: string;
+  sessionName: string | null;
+  typedAt: string;
+  /** What the typing was (`human-input.ts`); null when the host's agent does not say. */
+  typedBy: { source: string; tag?: string; origin?: string } | null;
+}
+
+/** A session an open run holds in which a person typed, so that the run types nothing more there. */
+export interface WorkflowStoppedLease {
+  leaseId: string;
+  /** The step that picked the session. */
+  nodeId: string;
+  hostId: string;
+  hostLabel: string | null;
+  backend: "native" | "tmux";
+  sessionKey: string;
+  sessionName: string | null;
+  intervenedAt: string;
+  /** What the typing was (`human-input.ts`); null when the host's agent does not say. */
+  intervenedBy: { source: string; tag?: string; origin?: string } | null;
 }
 
 export interface WorkflowRunDetail extends WorkflowRunView {
@@ -194,6 +225,10 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   judgeCostUsd?: number | null;
   /** True while it waits only because its workflow is switched off; absent on an older API. */
   held?: boolean;
+  /** The held sessions a person typed into; empty for a read-only key, absent on an older API. */
+  stopped?: WorkflowStoppedLease[];
+  /** The sessions of a failed run a person typed into after it ended; empty for a read-only key, absent on an older API. */
+  typedSinceEnd?: WorkflowTypedSinceEnd[];
   /** The runs that continue this one, newest first. */
   continuedBy?: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }

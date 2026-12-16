@@ -13,6 +13,7 @@ import type { DryRunFiles } from "./dry-run-files";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
 import { runForReadKey } from "./run-redaction";
+import type { SeenTyping, StoppedLease, TypedSinceEnd } from "./run-leases";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
 import { RunGroupViews, rowGroup, type LockGroupView, type RunGroupView } from "./run-group-views";
@@ -215,6 +216,16 @@ export interface RunDetail extends RunView {
   judgeCostUsd: number | null;
   /** True while it waits only because its workflow is switched off: it goes on when a person switches that on. */
   held: boolean;
+  /**
+   * The sessions this open run holds in which a person typed: it types nothing more there until the workflow's owner or
+   * an administrator lets it (`acknowledgeLease`). When and how, never what was typed. Empty for a read-tier key.
+   */
+  stopped: StoppedLease[];
+  /**
+   * The sessions this failed run held in which a person typed after it ended. Trying a step again or skipping it takes
+   * them again, so only a signed-in person who names this typing may (`SeenTyping`). Empty for a read-tier key.
+   */
+  typedSinceEnd: TypedSinceEnd[];
   /** The runs that continue this one, newest first: this run is not changed by them. */
   continuedBy: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
 }
@@ -413,12 +424,20 @@ function stepView(step: WorkflowStep): StepView {
  */
 const DEFINITION_WALK: StorableWalk = { depth: WORKFLOW_JSON_DEPTH + 8, count: Number.POSITIVE_INFINITY };
 
+/** The typing `actor` read on the run's page. ⚠ A key read nothing, whatever it names: only a signed-in person looked at the terminal. */
+function readBy(actor: WorkflowActor, typed: readonly SeenTyping[]): readonly SeenTyping[] {
+  return actor.person === true && !actor.viaKey ? typed : [];
+}
+
+/** Why a key is refused where a person lets a run type into a session again. */
+export const LEASE_NEEDS_PERSON = "Only a person signed in on the run's page may let it type into a session somebody typed into";
+
 export class WorkflowsService {
   private readonly groups: RunGroupViews;
 
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "switched" | "leaveDryRunFiles">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -635,6 +654,18 @@ export class WorkflowsService {
   }
 
   /**
+   * Lets a run type again into a session a person typed into, up to the typing the reader saw (`seen`). `acknowledged` is
+   * what stood, null when nothing did. ⚠ ONLY A SIGNED-IN PERSON, the workflow's owner or a fleet administrator, and
+   * asked before anything else: a key that could do this would end "the run stops when a person steps in".
+   */
+  async acknowledgeLease(organizationId: string, runId: string, leaseId: string, actor: WorkflowActor, seen: Date): Promise<{ run: RunDetail; acknowledged: StoppedLease | null }> {
+    if (actor.person !== true || actor.viaKey) throw new AppException("APPROVAL_NEEDS_PERSON", LEASE_NEEDS_PERSON, 403);
+    const run = await this.mayChange(organizationId, runId, actor);
+    const acknowledged = await this.engine.acknowledgeLease(run, leaseId, seen, actor);
+    return { run: await this.getRun(organizationId, runId, actor), acknowledged };
+  }
+
+  /**
    * The runs a list shows, and how many more it left out. A run that only checked is left out unless `showCheckOnly`; the count is of
    * what is left out under the same filters (workflow, status, issue), not of all of them, and is 0 when they are shown.
    * The list of open runs leaves none out, and only it has a `total`: how many are open, also when the page holds fewer.
@@ -763,6 +794,8 @@ export class WorkflowsService {
       changes: run.changes ?? [],
       judgeCostUsd: judgeCost(read.steps),
       held: run.status === "queued" && (await heldBack(this.repos.runs, run.id)),
+      stopped: await this.engine.stoppedLeases(run),
+      typedSinceEnd: await this.engine.typedSinceEnd(run),
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
     };
   }
@@ -862,17 +895,17 @@ export class WorkflowsService {
     return this.getRun(organizationId, runId);
   }
 
-  async retryStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; outcome: "retried" | "continued"; nodeId: string }> {
+  async retryStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number, typed: readonly SeenTyping[] = []): Promise<{ run: RunDetail; outcome: "retried" | "continued"; nodeId: string }> {
     const run = await this.mayChange(organizationId, runId, actor);
     const step = await this.findStep(run, stepId);
-    const { outcome } = await this.engine.retryStep(run, step, revision, actor);
+    const { outcome } = await this.engine.retryStep(run, step, revision, actor, readBy(actor, typed));
     return { run: await this.getRun(organizationId, runId), outcome, nodeId: step.nodeId };
   }
 
-  async skipStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number): Promise<{ run: RunDetail; nodeId: string }> {
+  async skipStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number, typed: readonly SeenTyping[] = []): Promise<{ run: RunDetail; nodeId: string }> {
     const run = await this.mayChange(organizationId, runId, actor);
     const step = await this.findStep(run, stepId);
-    await this.engine.skipStep(run, step, revision, actor);
+    await this.engine.skipStep(run, step, revision, actor, readBy(actor, typed));
     return { run: await this.getRun(organizationId, runId), nodeId: step.nodeId };
   }
 

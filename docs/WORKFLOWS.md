@@ -2185,8 +2185,23 @@ when the run ends, whatever the outcome.
 run sends there is refused (`LEASE_INTERVENED`), so a workflow never types over somebody who
 stepped in. An `agent.wait` that takes its `intervened` branch acknowledges that typing, up to the
 `humanInputAt` it saw: the run's requests to that session are accepted again, and typing after
-that moment stops the lease again. Without an `intervened` branch nothing is acknowledged, and the
-session takes nothing more from the run until the lease is released.
+that moment stops the lease again. Without an `intervened` branch the run acknowledges nothing, and the
+session takes nothing more from it until a person lets it go on; its next request there fails the step.
+
+**A person lets the run go on.** While the run is open, its page names each held session a person typed
+into, what the typing was (keys or a prompt, and a prompt's tag, §2.2 of [AUTOMATION.md](AUTOMATION.md))
+and when. What the person wrote is not there, because the server never gets it. The workflow's owner or a
+fleet administrator, signed in, may let the run type there again. No API key and no MCP key does this,
+whatever its tier or scopes (`APPROVAL_NEEDS_PERSON`): a program that could would end the rule above.
+
+- The request names the typing the page showed. Typed again since, it is refused (`LEASE_INTERVENED`) and
+  the session stays stopped. Typing after it stops the run again.
+- A wait or a task under way then does not take `intervened` for that typing, and a task sends its
+  reminders again. A run that took its `intervened` branch by itself, with nobody asked, works as before:
+  a later wait on the same typing takes the branch again.
+- It changes nothing once the next request has failed: the run has then gone its failure's way. A paused
+  run and one that needs attention can be let go on too.
+- The run's history and the audit log (`workflow.lease.acknowledge`) keep who did it and for which session.
 
 **An answer to the CLI's own question is not typing.** A workflow runs without a person, and a
 person who answers the question the CLI asks in a held session (a permission prompt, a choice)
@@ -2399,12 +2414,20 @@ instead of changing a run that is no longer the one the person saw.
   nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the
   answer is 409 `GROUP_BUSY`. The leases it held are then taken again (`SESSION_TAKEN` when the session went to
   someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
-  branches. **An `agent.start` that ended `needs-attention` looks at the session first**, never
+  branches. **A session a person typed into after the run ended is not taken silently**: the run's detail
+  lists those sessions in `typedSinceEnd` (what the typing was and when, never its text), and the answer is
+  409 `LEASE_INTERVENED` with the same list in `details.typed`, and nothing is sent. Only a person signed in
+  goes on, by naming the typing they read (`typed`: `nodeId` and, as `seen`, its `typedAt`); typed again
+  since, they are refused and asked again. An API key or MCP is refused whatever it names. The run's record
+  keeps what was named, and a wait does not take `intervened` for it. Typing the host has not reported
+  yet is not seen, as for a continue (§5.2).
+  **An `agent.start` that ended `needs-attention` looks at the session first**, never
   typing the CLI twice: the requested CLI in front and idle → the step succeeds as carried on by a
   person (`continue`) and the run goes on; the CLI still asking something → `AGENT_STILL_WAITING`;
   a plain shell → started again; anything else → `SESSION_NOT_READY`.
 - **Skipping** marks the step `skipped` (`SKIPPED_BY_PERSON`) and the run goes on along its success
-  edges, as after a step with nothing to say. A step that reads its output may fail.
+  edges, as after a step with nothing to say. A step that reads its output may fail. A failed run opens again
+  as for trying again, with the same question about typing after its end.
 - **Recorded** on the run as `changes`: who, when, which action, which step, the new step's id and
   the names of the settings changed — never their values. The newest 200 are kept.
 
@@ -3125,9 +3148,10 @@ not asked.
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |
-| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403) |
+| `POST /workflows/runs/:runId/steps/:stepId/retry` · `…/skip` `{ revision, typed? }` | try the step that stopped the run again (`outcome`: `retried` or `continued`); skip it. `typed` is what a person read of the typing since a failed run ended (`[{ nodeId, seen }]`, §5.1); without it such a run answers 409 `LEASE_INTERVENED`, and a key always gets that. Skipping an approval decides it, so a personal API key may not (`APPROVAL_NEEDS_PERSON`, 403) |
 | `GET /workflows/groups` | the organization's lock groups (§5.8): `{ groups: [{ name, holders, waiting, workflows }] }`, the runs by id, workflow, status and mode |
 | `POST /workflows/runs/:runId/start-now` `{ revision }` | start a run that waits for its lock group without waiting (`{ run, ahead }`); the workflow's owner or a fleet administrator, signed in (§5.8) |
+| `POST /workflows/runs/:runId/leases/:leaseId/acknowledge` `{ seen }` | let an open run type again into a session a person typed into (§4; 200, `{ run }`): the workflow's owner or a fleet administrator, signed in. `leaseId` and `seen` are `leaseId` and `intervenedAt` of an entry of the run's `stopped`. `LEASE_NOT_FOUND` (409) when this run does not hold it; `LEASE_INTERVENED` (409) when a person typed again after `seen`. With nothing to let go on it answers the run and records nothing |
 | `POST /workflows/runs/:runId/cleanup/stop` | stop the run's clean-up while it runs (200, `{ run }`); the run's own end is unchanged (§5.3) |
 | `POST /workflows/runs/:runId/continue` `{ nodeId, confirm? }` | a new run that continues an ended one from `nodeId` (202, `{ run }`); the old run is not changed (§5.2). Its detail lists the runs that continue it (`continuedBy`), and a continued run's view says where it came from (`continuedFrom`) |
 | `GET /workflows/approvals` · `POST /workflows/approvals/:stepId { option }` | approvals waiting on me; decide one. An approval somebody already answered is refused with `APPROVAL_DECIDED` (409), whose `details.decision` names who and what. A personal API key decides only when a server administrator gave it the `workflow:approve` scope and is still one, as over MCP (`APPROVAL_KEY_NOT_ALLOWED`, 403), and never on a run it started ([MCP.md](MCP.md) §11) |
@@ -3155,7 +3179,9 @@ answer); each change to a connection (its origin, whether internal and how many 
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
 `workflow.run.step.retry`·`skip`: the step and node ids, the names of the settings changed, the
 revision); a person starting a run without waiting for its lock group (`workflow.run.group-skip`: the group and the
-runs that were ahead); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
+runs that were ahead); a person letting a run type again into a session somebody typed into
+(`workflow.lease.acknowledge`: the workflow, the step that picked the session, the host, the session, when the
+typing was, its source and its tag); continuing a run (`workflow.run.continue`: the old run, the node and the new run); a
 clean-up's end (`workflow.run.cleanup`: the run and the outcome) and a person stopping one
 (`workflow.run.cleanup.stop`); a grant attached (`lease.grant.attached`: who chose the answer,
 the run, step, host, session and the names) and its end (`lease.grant.ended`: the run, host,
@@ -3234,7 +3260,8 @@ answers held in the API process.
 - **Changing a run happens on the run's screen**, for its owner or a fleet administrator. A step
   the run has not started offers *Edit* (the editor's own settings sheet, applying to this run
   only), *Insert before*, *Insert after* (a manual approval with one answer, *Done*) and *Delete*,
-  asked first. The step that stopped the run offers *Try again* and *Skip*, both asked first. What
+  asked first. The step that stopped the run offers *Try again* and *Skip*, both asked first; the question
+  names each session a person typed into since the run ended, and when. What
   a person changed is marked on its node and in the timeline, by name, with an icon and a word as
   well as the colour. A refusal because the run moved on reads it again.
 - **Continuing an ended run happens on its screen too** (§5.2). The step card offers *Continue from

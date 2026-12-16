@@ -29,9 +29,11 @@ export function interventionBasis(by: MuxHumanInput | undefined | null): Interve
 /**
  * The refusal's sentence for a lease a person stopped. English, as every refusal message the
  * server writes; the dashboard words it again from the structured basis in the reader's language.
+ * `heldByRun`: a workflow run holds the lease. Released, its session is gone for that run, so the
+ * way on is the run's page.
  */
-export function interventionMessage(by: InterventionBasis | null): string {
-  const release = "release the lease to continue";
+export function interventionMessage(by: InterventionBasis | null, heldByRun = false): string {
+  const release = heldByRun ? "a person can let the run go on from its page" : "release the lease to continue";
   if (!by) return `A person typed into this session; ${release}`;
   if (by.source === "keys") return `A person typed into this session through a pdmux terminal; ${release}`;
   if (by.source === "prompt") {

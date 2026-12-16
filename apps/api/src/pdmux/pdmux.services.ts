@@ -324,9 +324,13 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     metadata: { dispatchId: row.id, action: row.action, backend: row.backend, sessionKey: row.sessionKey, code: row.code, textBytes: row.textBytes, via: row.via },
   }).catch(() => undefined));
   // A person stopped a lease: the source and the tag only (`interventionAudit`).
-  sessionDispatch.onIntervened(({ slot, target, by }) => void recordAudit(interventionAudit({
-    leaseId: slot.holderId, ownerId: slot.ownerId, hostId: target.hostId, backend: target.backend, sessionKey: target.sessionKey, by,
-  })).catch(() => undefined));
+  sessionDispatch.onIntervened(({ slot, target, by }) => {
+    void recordAudit(interventionAudit({
+      leaseId: slot.holderId, ownerId: slot.ownerId, hostId: target.hostId, backend: target.backend, sessionKey: target.sessionKey, by,
+    })).catch(() => undefined);
+    // The run's page says it stopped, so an open one reads the run again.
+    if (slot.runId) events.publishWorkflowsChanged(slot.organizationId);
+  });
   hosts.addViewExtension(async (_organizationId, views) => sessionDispatch.decorate(views));
   agentIngest.setDispatches(sessionDispatch);
   agentIngest.setChecks(agentChecks);

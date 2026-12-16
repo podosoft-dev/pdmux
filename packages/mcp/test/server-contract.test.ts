@@ -1706,3 +1706,24 @@ describe("[TC-PDMCP-177] a workflow that paused itself", () => {
     expect(JSON.stringify(tools.find((tool) => tool.name === "workflow_create")?.inputSchema)).toMatch(/pauseOn lists the ends of a run/);
   });
 });
+
+describe("[TC-PDAUTO-154] no tool lets a run type again into a session a person typed into", () => {
+  it("[TC-PDAUTO-154] is offered at no tier, and the run's tool says whose it is", async () => {
+    for (const tier of ["read", "operate", "admin"] as const) {
+      const tools = (await (await connectFleet(tier)).client.listTools()).tools;
+      expect(tools.map((tool) => tool.name).filter((name) => /acknowledge|intervene|go_on/.test(name))).toEqual([]);
+      expect(tools.find((tool) => tool.name === "workflow_run_get")?.description).toMatch(/stopped lists the sessions .* until a person lets it go on, on the run's page\. No key and no tool can: tell the person/);
+    }
+  });
+});
+
+describe("[TC-PDAUTO-187] the tools that try a failed run again say when a person has to", () => {
+  it("[TC-PDAUTO-187] name the refusal, that nothing is sent, and that only a person goes on", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const said = (name: string): string => tools.find((tool) => tool.name === name)?.description ?? "";
+    expect(said("workflow_step_retry")).toMatch(/after it ended may be working there: it is refused \(LEASE_INTERVENED\) and nothing is sent; only a person can go on, on the run's page/);
+    expect(said("workflow_step_skip")).toMatch(/LEASE_INTERVENED.*typed into one of its sessions after it ended/);
+    // Neither takes a word that stands in for the person's.
+    for (const name of ["workflow_step_retry", "workflow_step_skip"]) expect(Object.keys((tools.find((tool) => tool.name === name)?.inputSchema as { properties: object }).properties)).toEqual(["runId", "stepId", "revision"]);
+  });
+});

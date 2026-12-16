@@ -145,6 +145,16 @@ export interface LeaseIntervention {
   by: InterventionBasis | null;
 }
 
+/**
+ * What became of an acknowledgement. Not acknowledged: `none` stands, the lease records typing `later` than what was
+ * seen (named, so a person can be asked again), or the lease is `gone`.
+ */
+export type AcknowledgeAnswer =
+  | { acknowledged: true }
+  | { acknowledged: false; reason: "none" }
+  | { acknowledged: false; reason: "gone" }
+  | { acknowledged: false; reason: "later"; intervenedAt: string; intervenedBy: InterventionBasis | null };
+
 /** What a session's card says about automation. */
 export interface SessionAutomationView {
   enabled: boolean;
@@ -584,7 +594,7 @@ export class SessionDispatchService {
       if (slot.intervenedAt && slot.intervenedAt.getTime() >= at.getTime()) continue;
       const by = interventionBasis(session?.activity?.humanInputBy);
       // Typed keys are always a person's, and an agent that names no source may mean keys.
-      if (by?.source === "prompt" && (await submittedByPdmux(this.repos.dispatches, hostId, parsed, typed))) continue;
+      if (await this.isOwnPrompt(hostId, parsed, typed, by)) continue;
       const marked = await this.slots.markIntervened(slot.id, at, by);
       if (!marked) continue;
       this.changed(hostId);
@@ -593,6 +603,11 @@ export class SessionDispatchService {
         for (const listener of this.interventions) listener({ slot, target: parsed, by });
       }
     }
+  }
+
+  /** Whether what a host reports as a person's input is a prompt pdmux submitted there itself (`own-prompt.ts`). */
+  async isOwnPrompt(hostId: string, target: DispatchTarget, typed: number, by: InterventionBasis | null): Promise<boolean> {
+    return by?.source === "prompt" && (await submittedByPdmux(this.repos.dispatches, hostId, target, typed));
   }
 
   /**
@@ -634,15 +649,29 @@ export class SessionDispatchService {
    * Refused (`acknowledged: false`) when nothing stands, or when the lease records typing
    * later than `seen`, which its holder has not seen.
    */
-  async acknowledgeIntervention(organizationId: string, leaseId: string, seen: Date): Promise<{ acknowledged: boolean }> {
+  async acknowledgeIntervention(organizationId: string, leaseId: string, seen: Date): Promise<AcknowledgeAnswer> {
     const slot = await this.slots.byHolder(leaseId, "lease");
-    if (!slot || slot.organizationId !== organizationId || !slot.intervenedAt) return { acknowledged: false };
+    if (!slot || slot.organizationId !== organizationId) return { acknowledged: false, reason: "gone" };
+    if (!slot.intervenedAt) return { acknowledged: false, reason: "none" };
     // Whole seconds, as the agent reports them: typing in the second the lease was taken is
     // recorded at the lease's own millisecond, later in that second than `seen`.
     const before = new Date((Math.floor(seen.getTime() / 1000) + 1) * 1000);
-    if (!(await this.slots.acknowledge(slot.id, before, seen))) return { acknowledged: false };
+    if (!(await this.slots.acknowledge(slot.id, before, seen))) {
+      const now = await this.slots.byHolder(leaseId, "lease");
+      if (!now) return { acknowledged: false, reason: "gone" };
+      if (!now.intervenedAt) return { acknowledged: false, reason: "none" };
+      return { acknowledged: false, reason: "later", intervenedAt: now.intervenedAt.toISOString(), intervenedBy: now.intervenedBy ?? null };
+    }
     this.changed(slot.hostId);
     return { acknowledged: true };
+  }
+
+  /** The leases a workflow run holds now, with what a person typed into each (`intervenedAt`). */
+  async leasesOfRun(organizationId: string, runId: string): Promise<LeaseView[]> {
+    return (await this.slots.leasesOfRun(organizationId, runId)).flatMap((slot) => {
+      const parsed = parseSessionResource(slot.resource, "lease");
+      return parsed ? [leaseView(slot.holderId, slot.hostId, parsed, slot.expiresAt, slot)] : [];
+    });
   }
 
   // ---------------------------------------------------------------- the queue
@@ -907,7 +936,7 @@ export class SessionDispatchService {
       if (leaseId && !lease) return new AppException("LEASE_NOT_FOUND", "Lease not found or expired", 409);
       if (lease?.intervenedAt) {
         const by = lease.intervenedBy ?? null;
-        return new AppException("LEASE_INTERVENED", interventionMessage(by), 409, { intervenedBy: by });
+        return new AppException("LEASE_INTERVENED", interventionMessage(by, lease.runId !== null), 409, { intervenedBy: by });
       }
     }
     if (!this.transport.isConnected(hostId)) {

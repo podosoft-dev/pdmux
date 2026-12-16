@@ -153,7 +153,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     },
     renewLease: async () => undefined,
     setRunTags: async () => false,
-    acknowledgeIntervention: async () => ({ acknowledged: false }),
+    acknowledgeIntervention: async () => ({ acknowledged: false as const, reason: "none" as const }),
     async releaseLease(_organizationId: string, leaseId: string): Promise<{ released: boolean }> {
       if (options.leaseStays) return { released: false };
       await slots.release(leaseId);

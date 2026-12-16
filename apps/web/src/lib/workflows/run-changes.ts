@@ -38,7 +38,8 @@ export function changedNodes(changes: readonly WorkflowRunChange[]): Set<string>
   const out = new Set<string>();
   for (const change of changes) {
     if (change.action === "insert" && change.newNodeId) out.add(change.newNodeId);
-    else if (change.action !== "delete" && change.action !== "insert" && change.nodeId) out.add(change.nodeId);
+    // A word about the session a pick holds changes nothing of that step.
+    else if (change.action !== "delete" && change.action !== "insert" && change.action !== "acknowledge" && change.nodeId) out.add(change.nodeId);
   }
   return out;
 }

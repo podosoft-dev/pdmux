@@ -123,7 +123,7 @@ export interface WorkflowRunChange {
   at: string;
   byId: string;
   byName: string;
-  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now";
+  action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now" | "acknowledge";
   /** The run's revision the change made. */
   revision: number;
   nodeId?: string;
@@ -134,6 +134,10 @@ export interface WorkflowRunChange {
   fields?: string[];
   /** `start-now`: the runs that were ahead in the lock group, which it did not wait for. */
   aheadRunIds?: string[];
+  /** `acknowledge`: the typing the person saw, up to which the run may go on (`acknowledgedUpTo`); `nodeId` is the pick. */
+  seen?: string;
+  /** A retry, a skip or a continued start of a failed run: the typing after its end the person had read, by the pick of each session. */
+  typed?: Array<{ nodeId: string; seen: string }>;
   /** A cancel that interrupted the AI CLIs: what each session the run held answered. */
   interrupts?: WorkflowRunInterrupt[];
 }

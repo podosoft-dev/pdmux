@@ -13,6 +13,7 @@ import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import type { AcknowledgeAnswer } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
 import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
@@ -114,8 +115,8 @@ class FakeDispatch {
     return false;
   }
 
-  async acknowledgeIntervention(): Promise<{ acknowledged: boolean }> {
-    return { acknowledged: false };
+  async acknowledgeIntervention(): Promise<AcknowledgeAnswer> {
+    return { acknowledged: false, reason: "none" };
   }
 
   async releaseLease(_organizationId: string, leaseId: string): Promise<{ released: boolean }> {

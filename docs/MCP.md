@@ -447,6 +447,9 @@ either way (`APPROVAL_NEEDS_PERSON`, 403): `workflow_step_skip` refused it alrea
 again and stays open to a key. A person signed in is not asked any of this. Starting a run without
 waiting for its lock group ([WORKFLOWS.md](WORKFLOWS.md) §5.8) is a signed-in person's too: there is no tool for
 it, and `POST /workflows/runs/:runId/start-now` answers a key with the same `APPROVAL_NEEDS_PERSON`.
+So is letting a run type again into a session a person typed into ([WORKFLOWS.md](WORKFLOWS.md) §4):
+`workflow_run_get` lists those sessions in `stopped`, no tool lets the run go on, and
+`POST /workflows/runs/:runId/leases/:leaseId/acknowledge` refuses a key of any tier.
 
 ⚠ **A personal-fleet owner who is not a server administrator cannot approve with a key.**
 They still decide on the run's page, as before. This is the narrow start on purpose: a
@@ -539,6 +542,10 @@ description. `workflow_run_get` and `workflow_runs_list` return the clean-up's o
 with `cleanup: true`. No tool stops a clean-up; it ends at its time limit, or a person stops it on
 the run's page. Once one ran, `workflow_step_retry` is refused with `CLEANUP_RAN` and the run is
 continued instead.
+
+When a person typed into a session of a failed run after it ended, `workflow_step_retry` and `workflow_step_skip`
+are refused with `LEASE_INTERVENED` and nothing is sent; `workflow_run_get` lists those sessions in
+`typedSinceEnd`. A person goes on from the run's page ([WORKFLOWS.md](WORKFLOWS.md) §5.1).
 
 A task's or a wait's `decisions` (WORKFLOWS.md §3.6.1: what the CLI asked during the turn, the answer, the
 reason, who gave it and the cost) are part of the step's output in the run's detail; a read-tier

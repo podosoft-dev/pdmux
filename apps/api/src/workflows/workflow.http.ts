@@ -16,12 +16,12 @@ import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, isReadKey, runForReadKey, runsForReader, workflowForReadKey } from "./run-redaction";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
-import { WorkflowDecisionDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
-import { runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
+import { LEASE_NEEDS_PERSON, runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
 
 const RUN_STATUSES: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention", "succeeded", "failed", "cancelled", "handed-over"];
 
@@ -256,6 +256,24 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         },
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, group: result.run.group?.name ?? null, aheadRunIds: result.ahead, revision: result.run.revision } }));
     })
+    // A person lets a run type again into a session somebody typed into. No key does, at any tier. Like a resume it needs no switch.
+    .post("/workflows/runs/:runId/leases/:leaseId/acknowledge", async ({ request, params, body }) => {
+      const session = await sessionFor(pdmux, request);
+      const input = dto(WorkflowLeaseAcknowledgeDto, body);
+      const record = (metadata: Record<string, unknown>): Promise<void> =>
+        pdmux.audit.recordRequest("workflow.lease.acknowledge", request, session, { type: "workflow-run", id: params.runId, metadata });
+      if (keyOf(session) !== null) {
+        await record({ refused: "APPROVAL_NEEDS_PERSON" });
+        throw new AppException("APPROVAL_NEEDS_PERSON", LEASE_NEEDS_PERSON, 403);
+      }
+      const { run, acknowledged } = await service.acknowledgeLease(resolveScopeId(session), params.runId, params.leaseId, actorOf(session), new Date(input.seen));
+      // Nothing stood, or somebody else let it go on first: nobody did anything here.
+      if (acknowledged) {
+        const { nodeId, hostId, backend, sessionKey, intervenedAt, intervenedBy } = acknowledged;
+        await record({ workflowId: run.workflowId, nodeId, hostId, backend, sessionKey, intervenedAt, source: intervenedBy?.source ?? null, tag: intervenedBy?.tag ?? null });
+      }
+      return { run: shown(session, run) };
+    })
     // A new run that continues an ended one from a step. Starting a run needs workflows on,
     // and a key is held to a turned-off workflow as on the start route below.
     .post("/workflows/runs/:runId/continue", async ({ request, params, body, set }) => {
@@ -282,14 +300,14 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .post("/workflows/runs/:runId/steps/:stepId/retry", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
-      const input = dto(WorkflowRunRevisionDto, body);
+      const input = dto(WorkflowRunReopenDto, body);
       return audit(pdmux, request, session, "workflow.run.retry",
-        async () => shown(session, await service.retryStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision)),
+        async () => shown(session, await service.retryStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision, input.typed)),
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, outcome: result.outcome, revision: result.run.revision } }));
     })
     .post("/workflows/runs/:runId/steps/:stepId/skip", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
-      const input = dto(WorkflowRunRevisionDto, body);
+      const input = dto(WorkflowRunReopenDto, body);
       return audit(pdmux, request, session, "workflow.run.skip",
         async () => {
           // ⚠ As over MCP: skipping an approval decides it, so no key skips one (`approvalSkipNeedsPerson`).
@@ -300,7 +318,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
               throw approvalSkipNeedsPerson(step.nodeId);
             }
           }
-          return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision));
+          return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision, input.typed));
         },
         (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, revision: result.run.revision } }));
     })

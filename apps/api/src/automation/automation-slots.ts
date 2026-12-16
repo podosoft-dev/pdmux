@@ -159,6 +159,12 @@ export class AutomationSlots {
     return slot;
   }
 
+  /** The live leases one workflow run holds. */
+  async leasesOfRun(organizationId: string, runId: string): Promise<AutomationSlot[]> {
+    const rows = await this.slots.find({ where: { organizationId, runId, kind: "lease" } });
+    return rows.filter((slot) => slot.expiresAt.getTime() > this.now());
+  }
+
   /** Live slots of one kind on these hosts. */
   async forHosts(hostIds: string[], kind: SlotKind): Promise<AutomationSlot[]> {
     if (hostIds.length === 0) return [];

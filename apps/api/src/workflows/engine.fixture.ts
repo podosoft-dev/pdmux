@@ -109,7 +109,7 @@ export async function engineHarness(options: { agentVersion?: string } = {}): Pr
     },
     renewLease: async () => undefined,
     setRunTags: async () => false,
-    acknowledgeIntervention: async () => ({ acknowledged: false }),
+    acknowledgeIntervention: async () => ({ acknowledged: false as const, reason: "none" as const }),
     releaseLease: async (_organizationId: string, leaseId: string) => {
       await slots.release(leaseId);
       return { released: leases.delete(leaseId) };

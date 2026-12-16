@@ -70,6 +70,8 @@
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
+  import RunStoppedLease from "#lib/workflows/components/run-stopped-lease.svelte";
+  import RunTypedSince from "#lib/workflows/components/run-typed-since.svelte";
   import RunTimeline from "#lib/workflows/components/run-timeline.svelte";
   import SessionActions from "#lib/workflows/components/session-actions.svelte";
   import WorkflowCanvas from "#lib/workflows/components/workflow-canvas.svelte";
@@ -80,7 +82,7 @@
   import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import { continueFailureWords, type ContinueFailure } from "#lib/workflows/continue-failure.js";
-  import type { WorkflowRunDetail } from "#lib/workflows/types.js";
+  import type { WorkflowRunDetail, WorkflowTypedSinceEnd } from "#lib/workflows/types.js";
   import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
   import { heldRunNote, pauseAtEnd } from "#lib/workflows/self-pause.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
@@ -162,6 +164,12 @@
   });
   let skipOpen = $state(false);
   let retryOpen = $state(false);
+  /**
+   * What a person typed into the run's sessions since it ended, as the open retry or skip dialog says it. ⚠ The request
+   * names this, not what a later read brought: the person answers for what they read.
+   */
+  let typedSince = $state.raw<WorkflowTypedSinceEnd[]>([]);
+  let typedAgain = $state(false);
   let stopCleanupOpen = $state(false);
   let sheetOpen = $state(false);
   let editing = $state<{ editor: WorkflowEditor; nodeId: string } | null>(null);
@@ -309,6 +317,13 @@
       await reload();
       return true;
     } catch (cause) {
+      // Typed again since the dialog opened: it stays open, says so above its buttons and shows the newer typing.
+      if (errorCode(cause) === "LEASE_INTERVENED") {
+        await reload();
+        typedSince = run.typedSinceEnd ?? [];
+        typedAgain = true;
+        return false;
+      }
       // `sent` is the step the person typed: a refusal inside it names the step by its title and keeps the path as the muted line.
       const words = workflowErrorWords(cause, copy, "", sent);
       const blocking = runInTheWay(cause);
@@ -329,6 +344,24 @@
    */
   function pin(): void {
     selected = focusNode;
+  }
+
+  /**
+   * Opens the dialog that tries the step again or skips it. Nothing tells an open page that a person typed into a session
+   * the run no longer holds, so a failed run is read again first.
+   */
+  async function askAgain(open: () => void): Promise<void> {
+    if (busy) return;
+    pin();
+    if (run.status === "failed") {
+      busy = true;
+      await reload();
+      busy = false;
+    }
+    if (!focusRecoverable) return;
+    typedSince = run.typedSinceEnd ?? [];
+    typedAgain = false;
+    open();
   }
 
   function openEditor(): void {
@@ -372,7 +405,7 @@
     if (!step) return false;
     let outcome = "retried" as "retried" | "continued";
     const ok = await change(async () => {
-      outcome = (await workflowsApi.retryStep(run.id, step.id, run.revision)).outcome;
+      outcome = (await workflowsApi.retryStep(run.id, step.id, run.revision, typedSince)).outcome;
     }, copy.runView.retried);
     if (ok && outcome === "continued") toast.success(copy.runView.continued);
     return ok;
@@ -501,6 +534,7 @@
       {#if run.status === "paused"}
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
+      <RunStoppedLease {run} mayChange={mayCancel} onRun={(next) => { if (next.id === run.id) run = next; }} onStale={reload} />
       {#if run.dryRun}
         {@const pauses = pauseAtEnd(definition, run.status, copy, true)}
         {#if pauses}<p class="text-muted-foreground shrink-0 text-sm break-words" data-testid="workflow-run-dry-pauses">{pauses}</p>{/if}
@@ -613,10 +647,10 @@
           {#if focusEditable || focusRecoverable || focusContinueOk}
             <div class="flex min-w-0 flex-wrap gap-2 border-t pt-3" role="group" aria-label={copy.runView.changeActions} data-testid="workflow-step-actions">
               {#if focusRecoverable}
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); retryOpen = true; }} data-testid="workflow-step-retry">
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (retryOpen = true))} data-testid="workflow-step-retry">
                   <RotateCwIcon class="size-4" aria-hidden="true" />{copy.runView.retry}
                 </Button>
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); skipOpen = true; }} data-testid="workflow-step-skip">
+                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (skipOpen = true))} data-testid="workflow-step-skip">
                   <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
                 </Button>
               {/if}
@@ -735,9 +769,11 @@
   warning={fmt(copy.runView.skipWarning, { node: focusTitle })}
   confirmLabel={copy.runView.skip}
   testId="workflow-step-skip-confirm"
+  details={typedSince.length > 0 ? typedDetails : undefined}
+  failure={typedAgain ? typedFailure : undefined}
   onConfirm={() => {
     const step = focusRecoverable;
-    return step ? change(() => workflowsApi.skipStep(run.id, step.id, run.revision), copy.runView.skipped) : false;
+    return step ? change(() => workflowsApi.skipStep(run.id, step.id, run.revision, typedSince), copy.runView.skipped) : false;
   }}
 />
 
@@ -758,6 +794,9 @@
     <p>{continueFailure.text}{#if continueFailure.runId}{" "}<a class="font-medium underline underline-offset-4" href={`/workflows/runs/${encodeURIComponent(continueFailure.runId)}`} onclick={() => (continueOpen = false)} data-testid="workflow-step-continue-held-run">{copy.runView.continueHeldRun}</a>{/if}</p>
   {/if}
 {/snippet}
+
+{#snippet typedDetails()}<RunTypedSince typed={typedSince} />{/snippet}
+{#snippet typedFailure()}{copy.runView.typedSinceEnd.again}{/snippet}
 
 {#snippet continueDetails()}
   {#if continueWords}
@@ -785,6 +824,8 @@
   warning={run.status === "failed" ? copy.runView.retryFailedWarning : copy.runView.retryWarning}
   confirmLabel={copy.runView.retry}
   testId="workflow-step-retry-confirm"
+  details={typedSince.length > 0 ? typedDetails : undefined}
+  failure={typedAgain ? typedFailure : undefined}
   onConfirm={retry}
 />
 

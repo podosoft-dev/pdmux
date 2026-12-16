@@ -160,6 +160,7 @@ import { removedWithRun, removeSavedOf, removesSaved } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine } from "./run-groups";
+import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
@@ -329,6 +330,13 @@ export const HOLDING_RUN: readonly WorkflowRunStatus[] = ["pending", "queued", "
 export const CANCEL_INTERRUPT_MS = 10_000;
 /** What the agent is given to see the CLI stop; less than the bound, so its answer arrives within it. */
 const CANCEL_INTERRUPT_AGENT_MS = 8_000;
+/** How often a person's word about a session is written again when the run moved on under it. */
+const ACKNOWLEDGE_TRIES = 10;
+
+function leaseNotHeld(): AppException {
+  return new AppException("LEASE_NOT_FOUND", "This run does not hold that session", 409);
+}
+
 /** The newest changes a run keeps on its record; the audit log has every one. */
 const CHANGES_KEPT = 200;
 const FINAL_RUN: readonly WorkflowRunStatus[] = ["succeeded", "failed", "cancelled", "handed-over"];
@@ -468,7 +476,7 @@ export interface EngineRepositories {
 export interface EngineDependencies {
   repos: EngineRepositories;
   slots: AutomationSlots;
-  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder"> & Partial<Pick<SessionDispatchService, "personAnsweredSince">>;
+  dispatch: Pick<SessionDispatchService, "submit" | "get" | "waitFor" | "lease" | "renewLease" | "releaseLease" | "setRunTags" | "acknowledgeIntervention" | "withdraw" | "notedUnder"> & Partial<Pick<SessionDispatchService, "personAnsweredSince" | "leasesOfRun" | "isOwnPrompt">>;
   hosts: {
     list(organizationId: string): Promise<HostView[]>;
     getView(organizationId: string, id: string): Promise<HostView>;
@@ -2134,6 +2142,55 @@ export class WorkflowEngine {
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
   }
 
+  /** The sessions an open run holds in which a person typed, so that it types nothing more there. */
+  async stoppedLeases(run: WorkflowRun): Promise<StoppedLease[]> {
+    if (!OPEN_RUN.includes(run.status)) return [];
+    const leases = (await this.deps.dispatch.leasesOfRun?.(run.organizationId, run.id)) ?? [];
+    return leases.some((lease) => lease.intervenedAt) ? stoppedLeases(await this.picksOf(run), leases) : [];
+  }
+
+  private picksOf(run: WorkflowRun): Promise<WorkflowStep[]> {
+    return this.repos.steps.find({ where: { runId: run.id, nodeType: "session.pick", status: "succeeded" }, order: { createdAt: "ASC" } });
+  }
+
+  /**
+   * A person lets the run type again into a session somebody typed into, up to the typing they saw (`seen`). Returns
+   * what stood, or null when nothing did. Who may ask is the caller's to check: a signed-in person, never a key.
+   *
+   * ⚠ NEVER FURTHER THAN WHAT THE LEASE RECORDS. `seen` comes from a request: a time still to come would let the run
+   * type over everything people type until then.
+   * ⚠ THE MARK GOES FIRST, THE RECORD AFTER. Stopped between the two, the run has no record and a wait takes
+   * `intervened`, the careful side.
+   */
+  async acknowledgeLease(run: WorkflowRun, leaseId: string, seen: Date, by: RunActor): Promise<StoppedLease | null> {
+    this.expectOpen(run);
+    const lease = ((await this.deps.dispatch.leasesOfRun?.(run.organizationId, run.id)) ?? []).find((candidate) => candidate.leaseId === leaseId);
+    const pick = lease ? pickOfLease(await this.picksOf(run), lease.leaseId) : null;
+    if (!lease || !pick) throw leaseNotHeld();
+    const stood = stoppedLease(pick, lease);
+    if (!stood) return null;
+    const upTo = new Date(Math.min(seen.getTime(), Date.parse(stood.intervenedAt)));
+    const answer = await this.deps.dispatch.acknowledgeIntervention(run.organizationId, leaseId, upTo);
+    if (!answer.acknowledged) {
+      if (answer.reason === "none") return null;
+      if (answer.reason === "gone") throw leaseNotHeld();
+      throw new AppException("LEASE_INTERVENED", "A person typed into this session again since the page was read", 409, { intervenedAt: answer.intervenedAt, intervenedBy: answer.intervenedBy });
+    }
+    for (let left = ACKNOWLEDGE_TRIES; ; left--) {
+      const now = await this.repos.runs.findOneOrFail({ where: { id: run.id } });
+      this.expectOpen(now);
+      try {
+        await this.moveRun(now, now.revision, by, { action: "acknowledge", nodeId: pick.nodeId, seen: upTo.toISOString() }, {});
+      } catch (error: unknown) {
+        // The run moved on between the read and the write, which says nothing about the session: look again.
+        if (left > 1 && error instanceof AppException && error.code === "RUN_REVISION_CHANGED") continue;
+        throw error;
+      }
+      if (now.status === "running") await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${now.revision + 1}` });
+      return stood;
+    }
+  }
+
   /**
    * A person tries a step that stopped the run again: one that needs attention, or the
    * failure that ended it. A failed run opens again, with its sessions held again.
@@ -2141,8 +2198,10 @@ export class WorkflowEngine {
    * ⚠ A CLI START IS NOT TYPED TWICE. An `agent.start` that sent something reads the
    * session first: the CLI ready there means a person finished what it asked, and the step
    * is done (`continue`); still asking is refused; only a plain shell starts it again.
+   *
+   * `seen` is the typing after the run's end that the person read (`expectRead`).
    */
-  async retryStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<{ run: WorkflowRun; outcome: "retried" | "continued" }> {
+  async retryStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor, seen: readonly SeenTyping[] = []): Promise<{ run: WorkflowRun; outcome: "retried" | "continued" }> {
     // A group runs again through the step inside it that failed; skipping the group goes past it.
     if (step.nodeType === REPEAT_TYPE) {
       throw new AppException("STEP_NOT_RETRYABLE", "A repeat group is tried again through the step inside it that failed", 409, { revision: run.revision });
@@ -2150,7 +2209,7 @@ export class WorkflowEngine {
     const steps = await this.expectRecoverable(run, step, expected);
     const resumed = step.nodeType === "agent.start" && step.dispatchId ? await this.startedCli(run, step) : null;
     const action = resumed ? "continue" : "retry";
-    await this.reopen(run, steps, expected, by, { action, nodeId: step.nodeId });
+    await this.reopen(run, steps, expected, by, { action, nodeId: step.nodeId }, seen);
     await this.reopenGroup(steps, step);
     if (resumed) {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
@@ -2173,9 +2232,9 @@ export class WorkflowEngine {
   }
 
   /** A person passes over a step that stopped the run: it counts as skipped and the run goes on past it. */
-  async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor): Promise<WorkflowRun> {
+  async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor, seen: readonly SeenTyping[] = []): Promise<WorkflowRun> {
     const steps = await this.expectRecoverable(run, step, expected);
-    await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId });
+    await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId }, seen);
     await this.reopenGroup(steps, step);
     await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
       status: "skipped", branch: null, code: "SKIPPED_BY_PERSON", message: cutText(`Skipped by ${by.name}`, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
@@ -2285,15 +2344,16 @@ export class WorkflowEngine {
    * workflow has no place free (`RUN_LIMIT_REACHED`) or somebody has the group or waits for it (`GROUP_BUSY`). Asked before its sessions are taken, so a refusal touches nothing, and again by the
    * write itself. A run that needs attention kept its place and is never refused here; neither is a resume.
    */
-  private async reopen(run: WorkflowRun, steps: WorkflowStep[], expected: number, by: RunActor, change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision">): Promise<void> {
+  private async reopen(run: WorkflowRun, steps: WorkflowStep[], expected: number, by: RunActor, change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision">, seen: readonly SeenTyping[]): Promise<void> {
     const limits = run.status === "failed"
       ? { maxRuns: (await this.runDefinition(run)).definition.concurrency?.maxRuns ?? null, group: groupFree(run.organizationId, groupUseOf(run), "last") }
       : undefined;
     const refused = limits ? await noRoomRefusal(this.repos.runs, run, limits) : null;
     if (refused) throw refused;
+    const typed = await this.expectRead(run, steps, seen);
     const leases = run.status === "failed" ? await this.relock(run, steps) : [];
     try {
-      await this.moveRun(run, expected, by, change, { status: "running", code: null, message: null, finishedAt: null, ...(run.dryRunFiles ? { dryRunFiles: "kept" as const } : {}), ...(limits && run.lockGroup ? { lockTakenAt: this.date() } : {}) }, run.status, limits);
+      await this.moveRun(run, expected, by, typed.length > 0 ? { ...change, typed } : change, { status: "running", code: null, message: null, finishedAt: null, ...(run.dryRunFiles ? { dryRunFiles: "kept" as const } : {}), ...(limits && run.lockGroup ? { lockTakenAt: this.date() } : {}) }, run.status, limits);
     } catch (error: unknown) {
       for (const lease of leases) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
       throw error;
@@ -2309,12 +2369,9 @@ export class WorkflowEngine {
    * the same one. A session somebody else took since refuses the retry; none is half-taken.
    */
   private async relock(run: WorkflowRun, steps: WorkflowStep[]): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
-    const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
-    for (const pick of steps) {
+    for (const pick of heldPicks(steps)) {
       const output = pick.output;
-      if (pick.nodeType !== "session.pick" || pick.status !== "succeeded" || !output) continue;
-      if (typeof output.leaseId !== "string" || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || released.has(output.leaseId)) continue;
       try {
         const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey }, this.caller(run), LEASE_TTL_MS, run.id);
         taken.push({ stepId: pick.id, leaseId, output: { ...output, leaseId } });
@@ -3091,7 +3148,7 @@ export class WorkflowEngine {
       const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, served) };
       // With `questions`, a question the step answers itself settles the turn too (`ask-desk.ts`).
       const settled = activity.state === "idle" || (activity.state === "waiting" && (turn.gate?.settle(activity) === "desk" || branchLeaves(definition, node, "waiting")));
-      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt) : null;
+      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt, await this.mayGoOnAfter(run, definition, node, seen.humanInputAt)) : null;
       // An idle CLI that left work running goes on by itself: the turn is not over yet (`background-hold.ts`).
       if (result) left = backgroundHold(node, activity, result);
       if (result && left === 0) {
@@ -3126,12 +3183,13 @@ export class WorkflowEngine {
    * A wait that saw the CLI settle. A turn that did not end normally is not a success: it
    * follows `interrupted`, or fails. A person's typing is not a failure (answering a CLI in
    * the terminal is what people do here): it follows `intervened` where the node has it, and
-   * otherwise the wait succeeds as before, with `humanInputAt` in the output.
+   * otherwise the wait succeeds as before, with `humanInputAt` in the output. Typing a person let
+   * the run go on after (`goOn`) is neither: the wait ends as if nobody had typed.
    *
    * ⚠ AN INTERRUPT THIS RUN SENT WHILE CANCELLING NEVER REACHES HERE: the run is cancelled
    * first, and a step of a cancelled run is not looked at again.
    */
-  private waitSettled(definition: WorkflowDefinition, node: WorkflowNode, activity: MuxActivity, output: Record<string, unknown>, sentAt: number | null): StepResult {
+  private waitSettled(definition: WorkflowDefinition, node: WorkflowNode, activity: MuxActivity, output: Record<string, unknown>, sentAt: number | null, goOn: boolean): StepResult {
     if (activity.state === "idle" && (activity.ended === "interrupt" || activity.ended === "failure")) {
       if (branchLeaves(definition, node, "interrupted")) return done("succeeded", { branch: "interrupted", output });
       return activity.ended === "interrupt"
@@ -3140,9 +3198,62 @@ export class WorkflowEngine {
     }
     // ⚠ THE AGENT REPORTS WHOLE SECONDS: a key pressed in the second of the send counts as
     // after it, as a lease's intervention does (`noteHeartbeat`).
-    const typed = activity.humanInputAt !== undefined && sentAt !== null && (activity.humanInputAt + 1) * 1000 > sentAt;
+    const typed = !goOn && activity.humanInputAt !== undefined && sentAt !== null && (activity.humanInputAt + 1) * 1000 > sentAt;
     if (typed && branchLeaves(definition, node, "intervened")) return done("succeeded", { branch: "intervened", output });
     return done("succeeded", { branch: activity.state === "idle" ? "idle" : "waiting", output });
+  }
+
+  /**
+   * The sessions a failed run held in which a person typed after it ended, as their hosts report them now. Trying the run
+   * again takes those sessions anew, and a hold is stopped only by typing after it was taken: nothing else would tell.
+   * What a host has not reported yet is not here, as for a continue.
+   */
+  async typedSinceEnd(run: WorkflowRun, known?: readonly WorkflowStep[]): Promise<TypedSinceEnd[]> {
+    if (run.status !== "failed" || !run.finishedAt) return [];
+    const steps = known ?? (await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } }));
+    const typed: TypedSinceEnd[] = [];
+    for (const pick of heldPicks(steps)) {
+      const session = pickedSession(pick);
+      const view = await this.deps.hosts.getView(run.organizationId, session.hostId).catch((error: unknown) => {
+        // A host that is gone holds no session to take. ⚠ Any other failure is not "nobody typed".
+        if (error instanceof AppException) return null;
+        throw error;
+      });
+      const activity = view?.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity;
+      const at = activity?.humanInputAt;
+      // Whole seconds, as the agent reports them: a key pressed in the second the run ended counts as after it.
+      if (at === undefined || (at + 1) * 1000 <= run.finishedAt.getTime()) continue;
+      const by = interventionBasis(activity?.humanInputBy);
+      if (await this.deps.dispatch.isOwnPrompt?.(session.hostId, session, at, by)) continue;
+      typed.push({ ...session, typedAt: new Date(at * 1000).toISOString(), typedBy: by });
+    }
+    return typed;
+  }
+
+  /**
+   * Refuses to take a failed run's sessions again while one holds typing from after its end that nobody named (`seen`).
+   * Returns what was named, for the run's record. A key names nothing (`WorkflowsService`), so it is always refused.
+   */
+  private async expectRead(run: WorkflowRun, steps: readonly WorkflowStep[], seen: readonly SeenTyping[]): Promise<SeenTyping[]> {
+    const typed = await this.typedSinceEnd(run, steps);
+    const unseen = unseenTyping(typed, seen);
+    if (unseen[0]) {
+      const name = unseen[0].sessionName ?? unseen[0].sessionKey;
+      throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} since the run ended; look at it, then try again on the run's page`, 409, { revision: run.revision, nodeId: unseen[0].nodeId, typed: unseen });
+    }
+    return typed.map((one) => ({ nodeId: one.nodeId, seen: one.typedAt }));
+  }
+
+  /**
+   * Whether a person let the run go on after the typing at `typedAt` (the agent's whole seconds). Read from the run's
+   * row again: the step may have begun its look before the person answered.
+   */
+  private async mayGoOnAfter(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, typedAt: number | undefined): Promise<boolean> {
+    const pickId = typedAt === undefined ? null : sessionNodeOf(definition, node);
+    if (!pickId || typedAt === undefined) return false;
+    const now = await this.repos.runs.findOne({ where: { id: run.id }, select: { id: true, changes: true } });
+    const upTo = acknowledgedUpTo(now?.changes, pickId);
+    return upTo !== null && typedAt * 1000 <= upTo;
   }
 
   /**
@@ -3273,7 +3384,7 @@ export class WorkflowEngine {
     // ⚠ NO REMINDER AFTER A PERSON TYPED. They are answering the CLI themselves, and the wait
     // saw it after this task's last send; the agent reports whole seconds, as `waitSettled` reads.
     const typedAt = typeof turnOutput.humanInputAt === "string" ? Date.parse(turnOutput.humanInputAt) : Number.NaN;
-    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > own.sentAt;
+    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > own.sentAt && !(await this.mayGoOnAfter(run, definition, node, typedAt / 1000));
     if (state.nudges < taskNudges(node.config) && !typed && deadline.getTime() > this.now()) {
       // ⚠ THE REMINDER IS RECORDED BEFORE IT IS SENT, and the prompt's request is let go of in
       // the same write: a loop that dies between the two sends the reminder on its next look,

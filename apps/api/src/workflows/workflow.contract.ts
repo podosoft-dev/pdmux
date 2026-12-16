@@ -11,6 +11,7 @@ export const WORKFLOW_HTTP_ROUTES = [
   "POST /workflows/runs/:runId/pause",
   "POST /workflows/runs/:runId/start-now",
   "POST /workflows/runs/:runId/resume",
+  "POST /workflows/runs/:runId/leases/:leaseId/acknowledge",
   "POST /workflows/runs/:runId/continue",
   "POST /workflows/runs/:runId/cleanup/stop",
   "POST /workflows/runs/:runId/steps/:stepId/retry",

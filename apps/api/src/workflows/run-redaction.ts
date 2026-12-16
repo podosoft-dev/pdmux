@@ -11,7 +11,7 @@ import type { ApprovalView, StepView } from "./workflows.service";
  * state, times, branch taken, failure code and sentence. Left out: each step's output and its
  * hook note (what it fell back on, read from the host),
  * (captured screen lines, command output, the trigger's content, an approval's rendered
- * text) and the run's inputs. A step's output is where a host's text lands, so the whole
+ * text), the sessions a person typed into (`stopped`, `typedSinceEnd`) and the run's inputs. A step's output is where a host's text lands, so the whole
  * output goes, not a field of it. The sentence of a judge that gave no usable answer goes too, from
  * the step, its group and the run (`failureForReadKey`).
  */
@@ -33,7 +33,7 @@ export function runsForReader<T extends { runs: Array<{ code: string | null; mes
 }
 
 /** The same run, without anything a host or an outside caller wrote into it. */
-export function runForReadKey<T extends { inputs: Record<string, unknown>; steps: StepView[]; code?: string | null; message?: string | null }>(run: T): T {
+export function runForReadKey<T extends { inputs: Record<string, unknown>; steps: StepView[]; code?: string | null; message?: string | null; stopped?: unknown[]; typedSinceEnd?: unknown[] }>(run: T): T {
   return {
     ...run,
     ...("message" in run ? { message: failureForReadKey({ code: run.code ?? null, message: run.message ?? null }).message } : {}),
@@ -41,6 +41,9 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
     steps: run.steps.map(stepForReadKey),
     // What the steps reported is withheld, and so is the sum of it.
     ...("judgeCostUsd" in run ? { judgeCostUsd: null } : {}),
+    // Which session somebody typed into, and how, came from a host.
+    ...("stopped" in run ? { stopped: [] } : {}),
+    ...("typedSinceEnd" in run ? { typedSinceEnd: [] } : {}),
   };
 }
 

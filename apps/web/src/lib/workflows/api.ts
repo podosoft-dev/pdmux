@@ -5,11 +5,15 @@
 import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
 import type { WorkflowMember } from "./approval-facts";
-import type { LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary } from "./types";
+import type { LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary, WorkflowTypedSinceEnd } from "./types";
 
 type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
 const runPage = (page: RunPage): { runs: WorkflowRunView[]; quietHidden: number } => ({ runs: page.runs, quietHidden: page.quietHidden ?? 0 });
 const runPath = (runId: string): string => `/workflows/runs/${encodeURIComponent(runId)}`;
+
+/** The typing since a run ended, as the person who tries it again read it; nothing when there was none. */
+const seenTyping = (typed: readonly WorkflowTypedSinceEnd[]): { typed?: Array<{ nodeId: string; seen: string }> } =>
+  typed.length > 0 ? { typed: typed.map((one) => ({ nodeId: one.nodeId, seen: one.typedAt })) } : {};
 
 export const workflowsApi = {
   list: async (period?: number): Promise<WorkflowSummary[]> => (await api.get<{ workflows: WorkflowSummary[] }>(period ? `/workflows?period=${period}` : "/workflows")).workflows,
@@ -58,14 +62,17 @@ export const workflowsApi = {
     api.post<{ run: WorkflowRunDetail; nodeId: string }>(`${runPath(runId)}/edits`, { revision, ...edit }),
   pauseRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/pause`, { revision })).run,
   resumeRun: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/resume`, { revision })).run,
+  /** Lets the run type again into a session a person typed into, up to the typing `seen` names. */
+  letGoOn: async (runId: string, leaseId: string, seen: string): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/leases/${encodeURIComponent(leaseId)}/acknowledge`, { seen })).run,
   /** Starts a run that waits for its lock group now: only a signed-in person, at the revision they saw. */
   startNow: async (runId: string, revision: number): Promise<WorkflowRunDetail> => (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/start-now`, { revision })).run,
   /** The lock groups of the organization: who holds each, who waits, and which workflows name it. */
   lockGroups: async (): Promise<LockGroupView[]> => (await api.get<{ groups: LockGroupView[] }>("/workflows/groups")).groups,
-  retryStep: async (runId: string, stepId: string, revision: number): Promise<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }> =>
-    api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision }),
-  skipStep: async (runId: string, stepId: string, revision: number): Promise<WorkflowRunDetail> =>
-    (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/skip`, { revision })).run,
+  /** `typed` is what the person read of the typing since the run ended; the API refuses when more came since. */
+  retryStep: async (runId: string, stepId: string, revision: number, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }> =>
+    api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision, ...seenTyping(typed) }),
+  skipStep: async (runId: string, stepId: string, revision: number, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<WorkflowRunDetail> =>
+    (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/skip`, { revision, ...seenTyping(typed) })).run,
   /**
    * Where a definition goes with the outputs it is given. Reads only: nothing is sent or stored on the server.
    * `definition` is the editor's draft, saved or not; `fromRunId` takes its outputs from a past run.

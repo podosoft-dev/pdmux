@@ -70,26 +70,27 @@ describe("[TC-PDWEB-248] a run's wait that went the person's way says what the p
 describe("[TC-PDWEB-249] a pane whose lease a person stopped says what the person did", () => {
   const states = english.pdmux.pane.automation.state;
   const stopped = english.pdmux.pane.automation.stopped;
+  const run = english.pdmux.pane.automation.run;
   const lease = { leaseId: "l1", expiresAt: "2026-12-14T01:00:00.000Z", intervenedAt: null };
   const held = (extra: Partial<NonNullable<SessionAutomation["lease"]>>): SessionAutomation => ({ enabled: true, lease: { ...lease, ...extra }, pending: null });
 
   it("[TC-PDWEB-249] puts the person's input before the stop, and says only the stop for an older agent", () => {
-    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: { source: "keys" } }), states, stopped, en)).toBe(`${en.keys} ${stopped}`);
-    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: { source: "prompt" } }), states, stopped, en)).toBe(`${en.prompt} ${stopped}`);
-    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: null }), states, stopped, en)).toBe(states.intervened);
-    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z" }), states, stopped, en)).toBe(states.intervened);
-    expect(automationText(held({}), states, stopped, en)).toBe(states.leased);
+    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: { source: "keys" } }), states, stopped, en, run)).toBe(`${en.keys} ${stopped}`);
+    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: { source: "prompt" } }), states, stopped, en, run)).toBe(`${en.prompt} ${stopped}`);
+    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: null }), states, stopped, en, run)).toBe(states.intervened);
+    expect(automationText(held({ intervenedAt: "2026-12-14T00:30:00.000Z" }), states, stopped, en, run)).toBe(states.intervened);
+    expect(automationText(held({}), states, stopped, en, run)).toBe(states.leased);
     // A lease nobody stopped says nothing about a person, whatever else it carries.
-    expect(automationText(held({ intervenedBy: { source: "keys" } }), states, stopped, en)).toBe(states.leased);
-    expect(automationText(undefined, states, stopped, en)).toBe("");
+    expect(automationText(held({ intervenedBy: { source: "keys" } }), states, stopped, en, run)).toBe(states.leased);
+    expect(automationText(undefined, states, stopped, en, run)).toBe("");
   });
 
   it("[TC-PDWEB-249] says that a person typed once, in English and in Korean", () => {
     const korean_ = korean.pdmux.pane.automation;
     const lease_ = held({ intervenedAt: "2026-12-14T00:30:00.000Z", intervenedBy: { source: "keys" } });
-    expect(automationText(lease_, states, stopped, en)).toBe("A person typed into the session through a pdmux terminal. So the workflow stopped sending. Release the hold to let it continue.");
-    expect(automationText(lease_, korean_.state, korean_.stopped, ko)).toBe(`${ko.keys} ${korean_.stopped}`);
-    expect(automationText(lease_, states, stopped, en).match(/A person/g)).toHaveLength(1);
+    expect(automationText(lease_, states, stopped, en, run)).toBe("A person typed into the session through a pdmux terminal. So the workflow stopped sending. Release the hold to let it continue.");
+    expect(automationText(lease_, korean_.state, korean_.stopped, ko, korean_.run)).toBe(`${ko.keys} ${korean_.stopped}`);
+    expect(automationText(lease_, states, stopped, en, run).match(/A person/g)).toHaveLength(1);
   });
 
   it("[TC-PDWEB-249] the pane's badge and menu read it from that function", () => {
@@ -108,4 +109,28 @@ describe("[TC-PDWEB-366] a step during which a person answered the CLI's questio
     expect(stepAnswer({ output: { humanAnswerAt: "not a time" } }, sentence, format)).toBeNull();
     expect(stepAnswer(null, sentence, format)).toBeNull();
   });
+});
+
+describe("[TC-PDWEB-469] a pane whose session a workflow run holds", () => {
+  const run = { runId: "run-1", label: "OPS-12", subject: true, tags: [] };
+  const held = (by: { source: string } | null, withRun: boolean): SessionAutomation =>
+    ({ enabled: true, pending: null, lease: { leaseId: "l1", expiresAt: "2026-12-16T01:00:00.000Z", intervenedAt: "2026-12-16T00:30:00.000Z", intervenedBy: by, ...(withRun ? { run } : {}) } });
+  for (const [language, catalog] of [["en", english], ["ko", korean]] as const) {
+    const pane = catalog.pdmux.pane.automation;
+    const said = (by: { source: string } | null, withRun: boolean): string => automationText(held(by, withRun), pane.state, pane.stopped, catalog.humanInput, pane.run);
+
+    it(`[TC-PDWEB-469] does not say that letting go of it helps, and names the run's page, in ${language}`, () => {
+      expect(said({ source: "keys" }, true)).toBe(`${catalog.humanInput.keys} ${pane.run.stopped}`);
+      expect(said(null, true)).toBe(pane.run.intervened);
+      // A session a tool holds keeps its words: there letting go is the way on.
+      expect(said({ source: "keys" }, false)).toBe(`${catalog.humanInput.keys} ${pane.stopped}`);
+      expect(said(null, false)).toBe(pane.state.intervened);
+      // A run's words are its own, and in English they say both halves: where it goes on, and that letting go ends it here.
+      expect([pane.stopped, pane.state.intervened]).not.toContain(pane.run.stopped);
+      expect([pane.stopped, pane.state.intervened]).not.toContain(pane.run.intervened);
+      if (language === "en") {
+        for (const text of [pane.run.stopped, pane.run.intervened]) expect(text).toMatch(/The run's page can let it go on\. If you release the session, the run cannot type here again\./);
+      }
+    });
+  }
 });

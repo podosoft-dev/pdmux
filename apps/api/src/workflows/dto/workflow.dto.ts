@@ -1,4 +1,5 @@
-import { IsArray, ArrayMaxSize, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Matches, MaxLength, Min } from "class-validator";
+import { Type } from "class-transformer";
+import { IsArray, ArrayMaxSize, IsBoolean, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, Matches, MaxLength, Min, ValidateNested } from "class-validator";
 
 /**
  * A definition to save. Its shape is `pdmux.workflow/v1`, checked by `parseWorkflow`
@@ -57,6 +58,36 @@ export class WorkflowRunRevisionDto {
   @IsInt()
   @Min(0)
   revision!: number;
+}
+
+/** Typing after the run's end that the person read: `typedSinceEnd[]`'s `nodeId` and `typedAt`. */
+export class WorkflowSeenTypingDto {
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  nodeId!: string;
+
+  @IsString()
+  @MaxLength(40)
+  @IsISO8601({ strict: true })
+  seen!: string;
+}
+
+/** Trying a step of a stopped run again, or skipping it: `typed` is what the person read of the typing since it ended. */
+export class WorkflowRunReopenDto extends WorkflowRunRevisionDto {
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => WorkflowSeenTypingDto)
+  typed?: WorkflowSeenTypingDto[];
+}
+
+/** The typing a person saw on the run's page (`stopped[].intervenedAt`): what came after it is not theirs to let pass. */
+export class WorkflowLeaseAcknowledgeDto {
+  @IsString()
+  @MaxLength(40)
+  @IsISO8601({ strict: true })
+  seen!: string;
 }
 
 /**

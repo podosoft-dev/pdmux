@@ -4,6 +4,12 @@ import type { HostView, SessionAutomation } from "./types.js";
 /** What the pane shows about automated input, most pressing first. */
 export type AutomationState = "intervened" | "leased" | "pending" | "allowed";
 
+/** What the pane says when a person stopped the workflow run that holds the session. */
+export interface StoppedRunWords {
+  intervened: string;
+  stopped: string;
+}
+
 /** The automation block of the session a pane shows, found by the id pdmux names it by. */
 export function sessionAutomation(
   host: Pick<HostView, "sessions"> | undefined,
@@ -31,16 +37,21 @@ export function automationState(automation: SessionAutomation | undefined): Auto
  * What the pane's badge and menu say about automated input. A lease a person stopped says
  * what the person did, as the run's step does (`humanInputSentence`), when the host's agent
  * said; from an older agent it says only that a person typed, as before.
+ *
+ * ⚠ A LEASE A RUN HOLDS HAS ITS OWN WORDS. A tool goes on once the hold is let go; a run does not: the session is
+ * gone for it, and its page is where it is let go on.
  */
 export function automationText(
   automation: SessionAutomation | undefined,
   states: Record<AutomationState, string>,
   stopped: string,
   words: HumanInputWords,
+  run: StoppedRunWords,
 ): string {
   const state = automationState(automation);
   if (!state) return "";
   const by = state === "intervened" ? humanInputOf(automation?.lease?.intervenedBy) : null;
   // The basis says who typed and how; the rest says what that did, without saying "a person typed" twice.
-  return by ? `${humanInputSentence(by, words)} ${stopped}` : states[state];
+  const held = state === "intervened" && automation?.lease?.run ? run : null;
+  return by ? `${humanInputSentence(by, words)} ${held?.stopped ?? stopped}` : (held?.intervened ?? states[state]);
 }

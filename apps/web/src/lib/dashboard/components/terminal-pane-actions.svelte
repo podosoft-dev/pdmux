@@ -83,7 +83,7 @@
   const holdingRun = $derived(sessionRun(automation?.lease));
   /** The status line when a run holds the session: the run's own sentence (dry-run form too), its label isolated for direction. */
   const runHeldLine = $derived(holdingRun ? fmt(holdingRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([holdingRun.label], "") }) : null);
-  const automationLabel = $derived(automationText(automation, i18n.t.pdmux.pane.automation.state, i18n.t.pdmux.pane.automation.stopped, i18n.t.humanInput));
+  const automationLabel = $derived(automationText(automation, i18n.t.pdmux.pane.automation.state, i18n.t.pdmux.pane.automation.stopped, i18n.t.humanInput, i18n.t.pdmux.pane.automation.run));
   /**
    * ⚠ NOT "ALLOWED" ON A PHONE: at 320px the badge took 30px from the session name, and
    * a standing permission is the one state nobody needs to see at a glance — the menu
