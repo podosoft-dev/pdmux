@@ -365,6 +365,15 @@
   route around an approval, as MCP does (`APPROVAL_NEEDS_PERSON`, with an audit row), also a key with
   the `workflow:approve` scope. That key still answers approvals, turns workflows on and continues
   runs; a person signed in edits as before.
+- Changed: an approval inside a repeat group guards the steps after the group as it does those inside it. A save or a
+  run edit by a key, over the REST API or MCP, that would let one of them run without it is refused
+  (`APPROVAL_NEEDS_PERSON`). A key without the `workflow:approve` scope no longer skips a repeat group that holds an
+  approval; a group without one, a key with the scope and a person signed in are as before.
+- Changed: a read-tier key reads how many files an `issue.get` had written when it stopped partway, and no longer their
+  names. The sentence of such a step now has both for everybody else (`3 of 4 files`).
+- Changed: a read-tier key reads the hook state of a host without the path of the agent's file (`hookState.bin` of
+  `GET /hosts` and `GET /hosts/:id`), and MCP `host_detail` gives it `fixCommand: null`. `needsPerson` still says that there
+  is something to do. A person signed in and a key that operates the fleet get both as before.
 - A command that pdmux runs on a host (a workflow's `host.exec` and `agent.judge`, MCP's
   `run_command`) no longer gets the variables that configure the agent itself: `PDMUX_TOKEN`,
   `PDMUX_CONFIG`, `PDMUX_STATE_DIR`, `PDMUX_SERVER` and the rest of that list, as terminals and git

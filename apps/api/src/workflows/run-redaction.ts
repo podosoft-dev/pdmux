@@ -1,4 +1,5 @@
 import type { KeyBackedSession } from "../auth/key-surface";
+import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
 import type { PausedView } from "./workflow-pause";
 import type { ApprovalView, StepView } from "./workflows.service";
 
@@ -12,8 +13,9 @@ import type { ApprovalView, StepView } from "./workflows.service";
  * hook note (what it fell back on, read from the host),
  * (captured screen lines, command output, the trigger's content, an approval's rendered
  * text), the sessions a person typed into (`stopped`, `typedSinceEnd`) and the run's inputs. A step's output is where a host's text lands, so the whole
- * output goes, not a field of it. The sentence of a judge that gave no usable answer goes too, from
- * the step, its group and the run (`failureForReadKey`).
+ * output goes, not a field of it. The sentence of a judge that gave no usable answer goes too, and the
+ * names of the attachments a save wrote before it stopped, from the step, its group and the run
+ * (`failureForReadKey`).
  */
 export function isReadKey(session: KeyBackedSession): boolean {
   return session.apiKey?.tier === "read";
@@ -21,10 +23,11 @@ export function isReadKey(session: KeyBackedSession): boolean {
 
 /**
  * A run's or a step's failure for a read-tier key. Most sentences are the server's own. A judge's is what the CLI on the
- * host printed, so it is left out and the code says what happened.
+ * host printed, so it is left out and the code says what happened. A save that stopped partway names the attachments it
+ * had written, which the tracker named: the sentence keeps how many.
  */
 export function failureForReadKey<T extends { code: string | null; message: string | null }>(row: T): T {
-  return row.code === "JUDGE_FAILED" || row.code === "JUDGE_NO_ANSWER" ? { ...row, message: null } : row;
+  return row.code === "JUDGE_FAILED" || row.code === "JUDGE_NO_ANSWER" ? { ...row, message: null } : row.message === null ? row : { ...row, message: withoutWrittenNames(row.message) };
 }
 
 /** A page of runs as its reader gets it: a read-tier key without those sentences. */

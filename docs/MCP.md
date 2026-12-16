@@ -330,7 +330,7 @@ So the loop, per machine, is:
    single-use and fifteen minutes are for.
 3. `host_detail` until `online: true` (its `hooks` says whether the host's coding CLIs have the
    hooks workflows rely on; `reported: false` is an agent that never said, not missing hooks, and
-   `fixCommand` is what a person runs on the host). **The installer exits before the first
+   `fixCommand` is what a person runs on the host, null for a read-tier key). **The installer exits before the first
    handshake**, so exit code 0 does not mean connected.
 
 For several machines, one at a time: a code minted for the twelfth host is dead before
@@ -589,7 +589,8 @@ closed too, and they stay closed for an allowed key as well: being allowed to an
 not being allowed to remove the question.
 
 - **skip** — an approval that times out stops the run, and skipping the stopped step lets
-  the run go on as though somebody had answered;
+  the run go on as though somebody had answered. A repeat group (WORKFLOWS.md §5.5) is skipped
+  whole, the approval in it with it;
 - **run edit** — deleting or changing an approval still ahead in one run;
 - **a new version** — runs take the version they start with. One that drops a gate,
   changes what it asks, swaps which option leads on, reconnects its edges, or adds a path
@@ -606,6 +607,10 @@ version's when it has none). Both doors call it through the same functions
 key, with the `workflow:approve` scope or without it (`POST /workflows`, `POST /workflows/import`,
 `PUT /workflows/:workflowId`, `POST /workflows/runs/:runId/edits`), each refusal audited.
 
+A skip is held to the same two doors (`skipRefusal`): no key skips an approval step, and a key without
+`workflow:approve` does not skip a repeat group that holds an approval, wherever in the group it is. With the
+scope it does, and a group without an approval is skipped by any key that may change the run.
+
 **Continuing past an approval nobody granted is deciding it.** A continue carries the steps
 before the one it starts from and runs that one and all after it. From past an approval that
 was answered the other way, timed out or never reached in the run it continues, it would run
@@ -619,11 +624,14 @@ and continuing past one somebody granted in that run goes on. An existing approv
 2. keep every edge into and out of it, and gain no new way out;
 3. stay the only way from a trigger to everything it guarded. The graph's reachability
    is computed with the approval taken out. A node the old graph reached only through
-   the approval must not be reachable without it in the new graph.
+   the approval must not be reachable without it in the new graph. An approval inside a
+   repeat group guards the steps after the group too, also when it is on only one of the
+   ways through a pass. Nor may an answer of it gain a way to them through the end of the group.
 
 A start approval must stay on. Both versions are compared as a run follows them: with
-the edges their default branches give (`effectiveEdges`, WORKFLOWS.md §2), and from each
-repeat group into the step every pass starts at (WORKFLOWS.md §5.5). A default for
+the edges their default branches give (`effectiveEdges`, WORKFLOWS.md §2), from each
+repeat group into the step every pass starts at (WORKFLOWS.md §5.5), and out of the group
+from the steps a pass can end at. A default for
 every step's `failure`, or for an approval's own answer, is a way around or out that no
 line on the canvas shows, and so is a line inside a group's frame that skips an approval in it. Reachability ignores an edge's `when`: a branch the run
 might not take is still a way around. That refuses more than it strictly has to, which

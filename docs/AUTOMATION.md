@@ -442,6 +442,9 @@ variables. The host screen shows a Hooks block per program with the command to r
 the hosts table and the home list show one chip for a connected host that is `partial` or `absent`
 for a CLI that is on it, and nothing for `installed`, `unknown` or a host that never connected.
 MCP `host_detail` carries the same under `hooks` (`reported: false` is an agent that never said).
+The agent's file path, and the command made of it, go to a person signed in and to a key at
+`operate` and above; a key at `read` gets the states and counts, without `hookState.bin` in the host
+views and with `fixCommand: null` over MCP.
 An older agent sends nothing and the dashboard says unknown.
 
 A workflow step that rests on those hooks (`agent.start`, `agent.prompt`, `agent.answer`,

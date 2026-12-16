@@ -310,6 +310,23 @@ export function readerTierOf(session: ScopedSession & { apiKey?: { tier: keyof t
   return session.apiKey ? minTier(ceiling, MCP_TIER_OF_KEY[session.apiKey.tier]) : ceiling;
 }
 
+/** What a reader gets of the paths a host view holds. Left out, a path goes. */
+export interface HostPathsShown {
+  /** The path of an AI CLI's transcript. */
+  hostPaths?: boolean;
+  /** The agent's own file in `hookState`, which the command that repairs the hooks is made of. */
+  hookBinary?: boolean;
+}
+
+/**
+ * What a request on the dashboard's API reads of them. A person signed in reads the agent's file at any tier: the host
+ * screen shows them the command to run. An API key reads it from `operate` up, as it does the other host paths.
+ */
+export function hostPathsFor(session: Parameters<typeof readerTierOf>[0]): Required<HostPathsShown> {
+  const hostPaths = readsHostPaths(readerTierOf(session));
+  return { hostPaths, hookBinary: hostPaths || !session.apiKey };
+}
+
 /** An activity without the transcript's path; the same object when it has none. */
 export function withoutTranscript<T extends object>(activity: T): T;
 export function withoutTranscript(activity: Record<string, unknown>): Record<string, unknown> {
@@ -323,8 +340,8 @@ export function withoutTranscript(activity: Record<string, unknown>): Record<str
  * A host view as it goes to a browser or the desktop app: what an AI CLI asks keeps its
  * kind, tool and path, drops its `questions` and has its text cut to
  * `BROWSER_ASK_TEXT_MAX` characters, marked `truncated` when anything was dropped or cut.
- * An AI CLI's transcript path stays only when `hostPaths` says the viewer reads host paths
- * (`readsHostPaths`); left out, it goes.
+ * An AI CLI's transcript path and the agent's own file stay only for a viewer who reads them
+ * (`hostPathsFor`); left out, they go.
  *
  * ⚠ EVERY HOST VIEW A BROWSER OR THE DESKTOP APP RECEIVES PASSES HERE: the host list, the
  * single host, and the desktop's own answers for both. The dashboard polls the list, and an
@@ -333,8 +350,9 @@ export function withoutTranscript(activity: Record<string, unknown>): Record<str
  * views, which keep the whole ask: a workflow step may need all of it. Taking a view that
  * has passed here again changes nothing, so a route may apply it to a view it was handed.
  */
-export function hostViewForBrowser<T>(view: T, options: { hostPaths?: boolean } = {}): T {
-  if (!view || typeof view !== "object") return view;
+export function hostViewForBrowser<T>(given: T, options: HostPathsShown = {}): T {
+  if (!given || typeof given !== "object") return given;
+  const view = options.hookBinary ? given : withoutHookBinary(given);
   const sessions = (view as { sessions?: unknown }).sessions;
   if (!Array.isArray(sessions)) return view;
   let changed = false;
@@ -353,4 +371,12 @@ export function hostViewForBrowser<T>(view: T, options: { hostPaths?: boolean } 
     return { ...(session as object), activity: next };
   });
   return changed ? { ...view, sessions: cut } : view;
+}
+
+/** A host view whose hook state does not say where the agent's file is; the same object when it does not say. */
+function withoutHookBinary<T extends object>(view: T): T {
+  const state = (view as { hookState?: unknown }).hookState;
+  if (!state || typeof state !== "object" || !("bin" in state)) return view;
+  const { bin: _path, ...rest } = state as Record<string, unknown>;
+  return { ...view, hookState: rest };
 }

@@ -1,6 +1,7 @@
 import { hookNote, hookReadings, hookStateBinary, hookStateHasNewFields, hooksBehind, installedPrograms } from "@pdmux/core";
 import type { HostHooksReport } from "@pdmux/mcp";
-import type { HostView } from "../hosts/host-view";
+import { readsHostPaths, type HostView } from "../hosts/host-view";
+import type { McpTier } from "./mcp-tier";
 
 /**
  * A host's hook state as the MCP tools say it. The same judgement the dashboard uses
@@ -33,4 +34,9 @@ export function hostHooksReport(row: (Pick<HostView, "hookState" | "aiPrograms">
     behind,
     fixCommand: notes.find(({ reading, note }) => reading.cliFound && note.needsPerson && note.command)?.note.command ?? null,
   };
+}
+
+/** The report for a reader at `tier`: the command names the agent's file on the host, so below `operate` there is none. `needsPerson` still says that there is something to do. */
+export function hooksForTier(report: HostHooksReport, tier: McpTier): HostHooksReport {
+  return readsHostPaths(tier) ? report : { ...report, fixCommand: null };
 }

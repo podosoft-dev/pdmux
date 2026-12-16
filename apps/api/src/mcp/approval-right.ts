@@ -52,3 +52,8 @@ export function enableKeyNotAllowed(): AppException {
 export function approvalSkipNeedsPerson(nodeId: string): AppException {
   return new AppException("APPROVAL_NEEDS_PERSON", `Skipping the approval ${nodeId} would decide it. ${APPROVAL_GATE_NOTE}`, 403, { approval: nodeId });
 }
+
+/** A repeat group is skipped whole, the approval in it unanswered: refused to a key that may not decide approvals. */
+export function groupSkipNeedsPerson(groupId: string, approvalId: string): AppException {
+  return new AppException("APPROVAL_NEEDS_PERSON", `Skipping the group ${groupId} would pass over the approval ${approvalId} in it. ${APPROVAL_GATE_NOTE}`, 403, { approval: approvalId });
+}

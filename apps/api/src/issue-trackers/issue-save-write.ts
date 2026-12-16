@@ -75,6 +75,22 @@ const START_WAIT_MS = 15_000;
 /** The code and sentence of a save that ran out of time: it may have written some files, so it is not "nothing was changed". */
 export const SAVE_TIMEOUT_MESSAGE = "The save did not finish in time and may be incomplete; some files may have been written";
 
+/** The longest list of names a partial save's sentence holds. */
+const WRITTEN_NAMES_MAX = 250;
+
+/** What a save that stopped partway says: how many files were written, then which. ⚠ The names are the tracker's: `withoutWrittenNames` takes them out for a reader who gets no text from outside. */
+export function partialSaveMessage(message: string, written: readonly string[], total: number): string {
+  const list = written.join(", ");
+  return `${message}. Written before it stopped (${written.length} of ${total} files): ${list.length > WRITTEN_NAMES_MAX ? `${cutText(list, WRITTEN_NAMES_MAX).text}...` : list}`;
+}
+
+/** The same sentence with the counts and no names; any other sentence as it is. A run from before the counts were written says only that some files were. */
+export function withoutWrittenNames(message: string): string {
+  const found = /^([\s\S]*?)\. Written before it stopped(?: \((\d+ of \d+ files)\))?: /.exec(message);
+  if (!found) return message;
+  return found[2] ? `${found[1]}. Written before it stopped: ${found[2]}` : `${found[1]}. Some files were written before it stopped`;
+}
+
 function failure(error: unknown): TrackerFailure {
   if (error instanceof TrackerFailure) return error;
   if (error instanceof AppException) {
@@ -156,8 +172,7 @@ export async function writeFiles(
     if (created) await transfers.control(owner, id, "cancel").catch(() => undefined);
     const failed = failure(error);
     if (written.length === 0) throw failed;
-    // A partial save says which files were written (their names are the tracker's: this is the step's output, never an audit).
-    const list = written.join(", ");
-    throw new TrackerFailure(failed.code, `${failed.message}. Written before it stopped: ${list.length > 250 ? `${cutText(list, 250).text}...` : list}`, failed.retry, failed.status);
+    // A partial save says which files were written: on the run, never in an audit.
+    throw new TrackerFailure(failed.code, partialSaveMessage(failed.message, written, files.length), failed.retry, failed.status);
   }
 }

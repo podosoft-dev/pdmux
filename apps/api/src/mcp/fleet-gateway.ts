@@ -39,7 +39,7 @@ import type {
   WorkflowTraceInput,
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
-import { hostHooksReport } from "./host-hooks-report";
+import { hooksForTier, hostHooksReport } from "./host-hooks-report";
 import { asksBeforeNothing, backgroundLeft, cutText, isTimeZone, storeSchedule, textLength } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
@@ -52,8 +52,8 @@ import { MetricsService } from "../metrics/metrics.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
-import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate } from "./approval-doors";
-import { approvalKeyNotAllowed, approvalSkipNeedsPerson, ENABLE_NOTE, enableKeyNotAllowed } from "./approval-right";
+import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, skipRefusal } from "./approval-doors";
+import { approvalKeyNotAllowed, ENABLE_NOTE, enableKeyNotAllowed } from "./approval-right";
 import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { ClaimsService } from "../claims/claims.service";
 import type { SessionNotesService } from "../notes/session-notes.service";
@@ -319,7 +319,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       arch: host.arch ?? null,
       capabilities: host.capabilities ?? [],
       lastSeenAt: host.lastSeenAt ? new Date(host.lastSeenAt).toISOString() : null,
-      hooks: hostHooksReport(row),
+      hooks: hooksForTier(hostHooksReport(row), this.tier),
     };
   }
 
@@ -1138,14 +1138,13 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return runForReader(result, readsHostPaths(this.tier));
   }
 
-  /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it lets the run on. */
+  /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it, or over the group it is in, lets the run on (`skipRefusal`). */
   async workflowStepSkip(runId: string, stepId: string, revision: number): Promise<unknown> {
     const { service } = this.workflows;
-    const run = await service.getRun(this.scope, runId);
-    const step = run.steps.find((candidate) => candidate.id === stepId);
-    if (step?.nodeType === "approval") {
-      this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: "APPROVAL_NEEDS_PERSON" } });
-      throw approvalSkipNeedsPerson(step.nodeId);
+    const refused = await skipRefusal(service, this.scope, runId, stepId, () => this.identity.canApprove);
+    if (refused) {
+      this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: refused.code } });
+      throw refused;
     }
     const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision);
     this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId } });

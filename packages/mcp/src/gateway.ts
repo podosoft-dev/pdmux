@@ -82,7 +82,7 @@ export interface HostHooksReport {
   /**
    * What a person runs ON the host for the first program that needs one, with the full path of the
    * file the service runs; null when nobody has anything to run. The agent installs hooks itself:
-   * this is for what it did not or was told not to do.
+   * this is for what it did not or was told not to do. Null too for a key below the `operate` tier.
    */
   fixCommand: string | null;
 }

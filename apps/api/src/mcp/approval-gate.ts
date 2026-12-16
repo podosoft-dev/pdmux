@@ -1,12 +1,8 @@
-import { approvalApprovers, approvalGrants, branchLeaves, edgeConditions, effectiveEdges, hasBranchEdge, REPEAT_TYPE, repeatBody, sessionNodeOf, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { approvalApprovers, approvalGrants, sessionNodeOf, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
-
-/** The approval node, as the engine runs it. */
-const APPROVAL = "approval";
-
-type Graph = Pick<WorkflowDefinition, "nodes" | "edges" | "requireStartApproval" | "defaults">;
+import { APPROVAL, followed, groupsAround, type FollowedGraph, type Graph } from "./approval-groups";
 
 /** Nothing saved yet: what a new workflow is checked against. */
 export const NO_WORKFLOW: Graph = { nodes: [], edges: [] };
@@ -78,6 +74,9 @@ export function assertGrantsKept(before: Graph, after: Graph): void {
  * ⚠ A DEFAULT BRANCH IS AN EDGE TOO. A default for every step's `failure`, or for an approval's
  * own answer, is a way around or out that no line on the canvas shows. So both sides are compared
  * as a run follows them: with the edges their defaults give (`effectiveEdges`).
+ *
+ * ⚠ AN APPROVAL INSIDE A REPEAT GROUP GUARDS WHAT FOLLOWS THE GROUP, the groups around that one too
+ * (`approval-groups.ts`).
  */
 export function approvalWeakening(given: Graph, changed: Graph): { reason: string; approval?: string } | null {
   const before = followed(given);
@@ -96,66 +95,49 @@ export function approvalWeakening(given: Graph, changed: Graph): { reason: strin
     for (const edge of after.edges) {
       if (edge.from === gate.id && !had.has(edgeKey(edge))) return { reason: `It adds a way out of the approval ${gate.id}`, approval: gate.id };
     }
-    const guarded = reachable(before, [gate.id], null);
+    const guarded = reachable(stepsOf(before), [gate.id, ...endsAround(before, gate.id).map((end) => end.edge.to)], null);
     guarded.delete(gate.id);
-    const aroundBefore = reachable(before, triggersOf(before), gate.id);
-    const aroundAfter = reachable(after, triggersOf(after), gate.id);
-    for (const node of guarded) {
-      if (aroundAfter.has(node) && !aroundBefore.has(node)) {
-        return { reason: `It lets ${node} run without passing the approval ${gate.id}`, approval: gate.id };
+    for (const steps of [stepsOf, stepsPastGroupsOf(gate.id)]) {
+      const aroundBefore = reachable(steps(before), triggersOf(before), gate.id);
+      const aroundAfter = reachable(steps(after), triggersOf(after), gate.id);
+      for (const node of guarded) {
+        if (aroundAfter.has(node) && !aroundBefore.has(node)) {
+          return { reason: `It lets ${node} run without passing the approval ${gate.id}`, approval: gate.id };
+        }
       }
+    }
+    // An answer with no edge of its own, and one that asks for another pass at the last one, ends the group. Where that leads is the answer's way out.
+    const ledBefore = endedInto(before, gate.id);
+    const ledAfter = endedInto(after, gate.id);
+    for (const node of guarded) {
+      if (ledAfter.has(node) && !ledBefore.has(node)) return { reason: `It gives an answer of the approval ${gate.id} a way to ${node} through its group`, approval: gate.id };
     }
   }
   return null;
 }
 
-/**
- * The graph as a run follows it: its drawn edges, those its default branches give, from each
- * repeat group into the step every pass starts at, and a group's ways out from the steps inside
- * that take them (`groupWays`). No edge is drawn into a group, and without it the steps in a group
- * read as reached by nothing: a way past an approval inside one would go unseen.
- */
-function followed(graph: Graph): Graph {
-  const entries = graph.nodes.flatMap((node): WorkflowEdge[] => {
-    if (node.type !== REPEAT_TYPE) return [];
-    const entry = repeatBody(graph, node.id).entry;
-    return entry ? [{ id: `enter-${node.id}`, from: node.id, to: entry, when: "success" }] : [];
-  });
-  const effective = effectiveEdges(graph);
-  const ways = groupWays(graph, effective);
-  return { ...graph, edges: [...effective.filter((edge) => !ways.moved.has(edge)), ...ways.edges, ...entries] };
+/** The ends of the groups around `nodeId`. */
+function endsAround(graph: FollowedGraph, nodeId: string): FollowedGraph["ends"] {
+  const around = groupsAround(graph, nodeId);
+  return graph.ends.filter((end) => around.includes(end.group));
 }
 
-/** How a group ends on its own, after a pass ran its course; no step inside takes these. */
-const GROUP_ENDS = new Set(["done", "exhausted"]);
+/** Every way from step to step. */
+const stepsOf = (graph: FollowedGraph): readonly WorkflowEdge[] => [...graph.steps, ...graph.ends.map((end) => end.edge)];
 
 /**
- * ⚠ A STEP INSIDE A REPEAT LEAVES THROUGH ITS GROUP. A branch it draws no edge for ends the group
- * with that branch when the group has an edge for it, drawn or a default, and a failure it leaves
- * unhandled fails the group (`branchLeaves`, the engine's own answer; docs §5.5). Left on the group
- * node, such a way reads as open to anything that reaches the group: an approval's `timeout` or
- * `failure` way added to its group was no new way out of it, and a step only its answer leads to
- * past the group read as reached around it. So each such way is drawn from every step inside that
- * takes it, as if the step had drawn it; the group keeps only its own ends (`GROUP_ENDS`). Its
- * failure way is then read as reached only from the steps inside, though a group that cannot start
- * fails too: that refuses more, not less. Version 1 allows no group inside a group, so a step's
- * group is every group around it.
+ * The same without the ends of the groups around the approval `gate`: an approval in a group guards what follows the
+ * group, also when only some of the ways through a pass meet it. A new line there that passes the whole group is a way
+ * around it, though the group could already end without it.
  */
-function groupWays(graph: Graph, effective: readonly WorkflowEdge[]): { edges: WorkflowEdge[]; moved: Set<WorkflowEdge> } {
-  const edges: WorkflowEdge[] = [];
-  const moved = new Set<WorkflowEdge>();
-  for (const node of graph.nodes) {
-    if (node.group === undefined || node.type === REPEAT_TYPE) continue;
-    for (const branch of edgeConditions(node, graph)) {
-      if (hasBranchEdge(graph, node, branch) || !branchLeaves(graph, node, branch)) continue;
-      for (const edge of effective) {
-        if (edge.from !== node.group || edge.when !== branch) continue;
-        edges.push({ id: `${edge.id}-${node.id}`, from: node.id, to: edge.to, when: branch });
-        if (!GROUP_ENDS.has(branch)) moved.add(edge);
-      }
-    }
-  }
-  return { edges, moved };
+const stepsPastGroupsOf = (gate: string) => (graph: FollowedGraph): readonly WorkflowEdge[] => {
+  const around = groupsAround(graph, gate);
+  return [...graph.steps, ...graph.ends.filter((end) => !around.includes(end.group)).map((end) => end.edge)];
+};
+
+/** What follows when a pass ends at the step `nodeId` itself. */
+function endedInto(graph: FollowedGraph, nodeId: string): Set<string> {
+  return reachable(stepsOf(graph), graph.ends.filter((end) => end.edge.from === nodeId).map((end) => end.edge.to), null);
 }
 
 /** Refuses with the reason and the note every tool result shares. */
@@ -187,14 +169,17 @@ export function continuePastApproval(definition: Graph, steps: readonly Answered
   // The engine refuses a step that is not there on its own (`NODE_NOT_FOUND`).
   if (!node) return null;
   // Inside a group, the pass starts again at the group: everything in it runs again.
-  const from = node.group ?? node.id;
-  const again = reachable(graph, [from], null);
+  const from = groupsAround(graph, node.id).at(-1) ?? node.id;
+  const ways = stepsOf(graph);
+  const again = reachable(ways, [from], null);
   for (const gate of graph.nodes) {
-    if (gate.type !== APPROVAL || again.has(gate.id) || !reachable(graph, [gate.id], null).has(from)) continue;
+    if (gate.type !== APPROVAL || again.has(gate.id) || !reachable(ways, [gate.id], null).has(from)) continue;
     const step = steps.filter((candidate) => candidate.nodeId === gate.id).sort((a, b) => (b.pass ?? 0) - (a.pass ?? 0))[0];
     if (step?.status === "succeeded" && step.decision) {
-      const answer = graph.edges.filter((edge) => edge.from === gate.id && edge.when === step.branch).map((edge) => edge.to);
-      if (reachable(graph, answer, null).has(from)) continue;
+      // An answer with no edge of its own ends the pass, and leads on from the end of the group.
+      const drawn = graph.edges.filter((edge) => edge.from === gate.id && edge.when === step.branch);
+      const answer = (drawn.length > 0 ? drawn : graph.ends.map((end) => end.edge).filter((edge) => edge.from === gate.id)).map((edge) => edge.to);
+      if (reachable(ways, answer, null).has(from)) continue;
     }
     return gate.id;
   }
@@ -221,14 +206,14 @@ function edgeKey(edge: WorkflowEdge): string {
   return `${edge.from}\u0000${edge.to}\u0000${edge.when}`;
 }
 
-function triggersOf(definition: Graph): string[] {
+function triggersOf(definition: Pick<Graph, "nodes">): string[] {
   return definition.nodes.filter((node) => node.type.startsWith("trigger.")).map((node) => node.id);
 }
 
-/** The nodes reachable from `from` along edges, never entering `avoid`. */
-function reachable(definition: Graph, from: readonly string[], avoid: string | null): Set<string> {
+/** The nodes reachable from `from` along `edges`, never entering `avoid`. */
+function reachable(edges: readonly WorkflowEdge[], from: readonly string[], avoid: string | null): Set<string> {
   const next = new Map<string, string[]>();
-  for (const edge of definition.edges) next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
+  for (const edge of edges) next.set(edge.from, [...(next.get(edge.from) ?? []), edge.to]);
   const seen = new Set<string>();
   const queue = from.filter((id) => id !== avoid);
   while (queue.length > 0) {

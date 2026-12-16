@@ -494,7 +494,7 @@ describe("[TC-PDFLOW-235] a save that runs out of time writes nothing more, and 
     expect(error.code).toBe("SAVE_TIMEOUT");
     expect(error.retry).toBe("never");
     expect(error.message).toContain(SAVE_TIMEOUT_MESSAGE);
-    expect(error.message).toContain("Written before it stopped: issue.md");
+    expect(error.message).toContain("Written before it stopped (1 of 2 files): issue.md");
     expect(error.message).not.toContain("attachments/1-a");
     expect(fake.calls.filter((call) => call === "commit")).toHaveLength(1);
     expect(fake.calls).toContain("cancel");

@@ -9,8 +9,8 @@ import { dto } from "../common/dto";
 import { clientAddressOf } from "../core/client-address";
 import type { AppPlugin } from "../core/services";
 import { resolveScopeId } from "../fleet/session-scope";
-import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate } from "../mcp/approval-doors";
-import { approvalKeyNotAllowed, approvalSkipNeedsPerson, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
+import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, skipRefusal } from "../mcp/approval-doors";
+import { approvalKeyNotAllowed, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
 import { approvalForReadKey, isReadKey, runForReadKey, runsForReader, workflowForReadKey } from "./run-redaction";
@@ -311,13 +311,11 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const input = dto(WorkflowRunReopenDto, body);
       return audit(pdmux, request, session, "workflow.run.skip",
         async () => {
-          // ⚠ As over MCP: skipping an approval decides it, so no key skips one (`approvalSkipNeedsPerson`).
-          if (keyOf(session) !== null) {
-            const step = (await service.getRun(resolveScopeId(session), params.runId)).steps.find((candidate) => candidate.id === params.stepId);
-            if (step?.nodeType === "approval") {
-              await pdmux.audit.recordRequest("workflow.run.skip", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: params.stepId, refused: "APPROVAL_NEEDS_PERSON" } });
-              throw approvalSkipNeedsPerson(step.nodeId);
-            }
+          // ⚠ As over MCP: skipping an approval, or the group it is in, decides it (`skipRefusal`).
+          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, params.stepId, async () => !(await keyWithoutRight(session, isServerAdmin)));
+          if (refused) {
+            await pdmux.audit.recordRequest("workflow.run.skip", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: params.stepId, refused: refused.code } });
+            throw refused;
           }
           return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision, input.typed));
         },

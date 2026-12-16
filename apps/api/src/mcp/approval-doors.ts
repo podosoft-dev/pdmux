@@ -1,19 +1,21 @@
-import { applyRunEdit, parseWorkflow, type RunEdit, type RunEditNode } from "@pdmux/core";
+import { applyRunEdit, parseWorkflow, REPEAT_TYPE, type RunEdit, type RunEditNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
 import type { WorkflowsService } from "../workflows/workflows.service";
 import { assertGateKept, continuePastApproval, NO_WORKFLOW } from "./approval-gate";
+import { APPROVAL, approvalsIn } from "./approval-groups";
+import { approvalSkipNeedsPerson, groupSkipNeedsPerson } from "./approval-right";
 
 /**
  * What a credential that may not get past a person's approval is asked before it saves a workflow,
- * edits a run or continues one.
+ * edits a run, continues one or skips a step of one.
  *
  * ⚠ ONE PLACE DECIDES, TWO DOORS ASK IT. MCP (`fleet-gateway.ts`) and the REST API
  * (`workflow.http.ts`) call these same functions and refuse with the same code
  * (`APPROVAL_NEEDS_PERSON`). The REST door asked only the key's tier here once, and later only a key
  * without the approval right, and each time a key MCP refused took an approval out of a run over REST.
- * Both doors ask EVERY key on a save and a run edit, and a key without the approval right
+ * Both doors ask EVERY key on a save, a run edit and a skip, and a key without the approval right
  * (`approval-right.ts`) on a continue; a person signed in is never asked.
  */
 
@@ -71,6 +73,19 @@ export async function assertContinueKeepsGate(service: Reader, organizationId: s
   if (gate !== null) {
     throw new AppException("APPROVAL_NEEDS_PERSON", `Continuing from ${nodeId} would pass the approval ${gate}, which nobody granted in this run. ${APPROVAL_GATE_NOTE}`, 403, { approval: gate });
   }
+}
+
+/**
+ * Why a key may not skip the step `stepId`, or null. An approval is skipped by a person only. A repeat group that holds
+ * one, in a group inside it too, goes on past an approval nobody answered: a key needs the approval right for it.
+ */
+export async function skipRefusal(service: Reader, organizationId: string, runId: string, stepId: string, mayApprove: () => boolean | Promise<boolean>): Promise<AppException | null> {
+  const run = await service.getRun(organizationId, runId);
+  const step = run.steps.find((candidate) => candidate.id === stepId);
+  if (step?.nodeType === APPROVAL) return approvalSkipNeedsPerson(step.nodeId);
+  if (step?.nodeType !== REPEAT_TYPE || (await mayApprove())) return null;
+  const [approval] = approvalsIn(run.definition ?? (await service.definition(organizationId, run.workflowId, run.version)), step.nodeId);
+  return approval === undefined ? null : groupSkipNeedsPerson(step.nodeId, approval);
 }
 
 /** The engine's edit from what was asked; what the engine does not take is dropped. */
