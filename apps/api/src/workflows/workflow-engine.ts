@@ -51,6 +51,7 @@ import {
   approvalOptionGrants as optionGrants,
   stepHasStarted,
   TASK_NO_RESULT,
+  TASK_WAIT_BRANCHES,
   TASK_NUDGE_DEFAULT,
   TASK_TIMEOUT_MS,
   TASK_TYPE,
@@ -80,6 +81,8 @@ import {
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
   findOnlyLooks,
+  backgroundLeft,
+  waitBackground,
   ISSUE_GET_LIMITS,
   ISSUE_SKIP_LIMITS,
   type IssueSkipHeld,
@@ -163,6 +166,8 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextAttemptOutput } from "./judge-attempts";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
+import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
+import { refusedBusy, resendLook, resendMark, resendOf, type Resend, type WaitedTurn } from "./resend";
 import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
@@ -659,7 +664,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /**
  * What `agent.wait` records: the state, and what the CLI asks (`ask`), how its turn ended
- * (`ended`) and when a person last typed and what that was, for the next step's templates.
+ * (`ended`), what it left running (`background`, null when the host does not say) and when a
+ * person last typed and what that was, for the next step's templates.
  *
  * ⚠ `ask` IS THE CLI'S OWN WORDS, a plan or a command, and may hold a secret: it is kept on
  * the step like a command's output, and never logged, audited or put in a notice.
@@ -672,6 +678,7 @@ function waitOutput(activity: MuxActivity): Record<string, unknown> {
     model: activity.model ?? null,
     ask: activity.ask ?? null,
     ended: activity.ended ?? null,
+    background: activity.background ?? null,
     humanInputAt: activity.humanInputAt !== undefined ? new Date(activity.humanInputAt * 1000).toISOString() : null,
     // What that input was (`keys` or `prompt`, a prompt's tag and origin); null from an older
     // agent, which the run's page words as "source unknown". Never the prompt's text.
@@ -907,6 +914,8 @@ export function pickCandidates(
       const activity = session.activity;
       if (!automation?.enabled || automation.lease || automation.pending || !activity) return false;
       if (activity.state !== want) return false;
+      // Its subagents still work: the CLI goes on by itself with what they bring back.
+      if (backgroundLeft(activity, "agents") > 0) return false;
       return want !== "idle" || !program || activity.profile === program;
     });
     // Leave the person `keepFree` sessions of the kind asked for.
@@ -2700,10 +2709,15 @@ export class WorkflowEngine {
     const session = await this.held(run, definition, node);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const added = promptAdded(definition, node);
+    const deadline = this.deadline(step, node, WAIT_TIMEOUT_MS);
     if (step.dispatchId) {
       const sent = await this.awaitDispatch(run, step, session, "send");
+      const again = await this.letGoOfBusy(run, definition, node, step, session, sent, deadline);
+      if (again) return again;
       return added && sent.kind === "done" ? { ...sent, output: { ...sent.output, added } } : sent;
     }
+    const resting = await this.untilResend(run, step, session, deadline);
+    if (resting) return resting;
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
     const text = withAdded(fieldOf(filled.rendered, "text") ?? "", added);
@@ -2851,6 +2865,55 @@ export class WorkflowEngine {
   }
 
   /**
+   * A prompt refused because the CLI had begun to work again by itself, after this run waited for its
+   * turn to end: lets go of the request and waits to send it once more (`resend.ts`). Null when the
+   * refusal stands, and for every other result. `own` is the turn an `agent.task` waited for itself.
+   */
+  private async letGoOfBusy(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, session: HeldSession, sent: StepResult, deadline: Date, own: WaitedTurn | null = null): Promise<StepResult | null> {
+    if (sent.kind !== "done" || sent.code !== "NOT_READY" || !step.dispatchId || resendOf(step.output)) return null;
+    const row = await this.deps.dispatch.get(run.organizationId, step.dispatchId);
+    const waited = refusedBusy(row) ? (own ?? (await this.waitedTurn(run, definition, node, session))) : null;
+    if (!waited) return null;
+    const output = { ...(step.output ?? {}), resend: { message: row.message ?? "NOT_READY", refusedAt: this.now(), ...waited } satisfies Resend };
+    const moved = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: step.dispatchId }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));
+    if (!moved.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
+    return this.untilResend(run, { ...step, dispatchId: null, output }, session, deadline);
+  }
+
+  /** Where a step that let go of a refused prompt stands: still waiting, or over; null when its prompt goes out now. */
+  private async untilResend(run: WorkflowRun, step: WorkflowStep, session: HeldSession, deadline: Date): Promise<StepResult | null> {
+    const resend = resendOf(step.output);
+    if (!resend) return null;
+    // Read before the view, so a heartbeat that comes in between is judged as the older one.
+    const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
+    const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
+    const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
+    if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
+    const look = resendLook(resend, found?.activity, receivedAt, deadline.getTime(), this.now());
+    if (look === "send") return null;
+    if (look === "exited") return fail("AGENT_EXITED", "The CLI exited back to the shell");
+    if (look === "not-ready") return fail("NOT_READY", resend.message, "policy");
+    return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, output: step.output ?? {} };
+  }
+
+  /**
+   * The end of the turn this run waited for in `session`, when that is the last thing it did there: a
+   * wait or a task that saw the CLI idle, with no request of the run's sent after it. Null otherwise,
+   * and for a wait a run this one continues made.
+   */
+  private async waitedTurn(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, session: HeldSession): Promise<WaitedTurn | null> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.wait", TASK_TYPE]) }, order: { finishedAt: "DESC" } });
+    const last = steps.find((step) => {
+      const candidate = definition.nodes.find(({ id }) => id === step.nodeId);
+      return candidate !== undefined && sessionNodeOf(definition, candidate) === sessionNodeOf(definition, node) && (step.hostId === null || step.hostId === session.hostId);
+    });
+    if (!last?.finishedAt || last.carriedFromRunId) return null;
+    const ended = last.nodeType === "agent.wait" ? last.branch === "idle" : last.nodeType === TASK_TYPE && last.output?.state === "idle" && !(TASK_WAIT_BRANCHES as readonly string[]).includes(last.branch ?? "");
+    const from = definition.nodes.find(({ id }) => id === last.nodeId);
+    return ended && from ? { waitedAt: last.finishedAt.getTime(), wait: waitBackground(from.config) } : null;
+  }
+
+  /**
    * What a start's record and audit say when its agent accepted the CLI's folder-trust
    * question or its bypass warning: the step's output says so, and one audit row for each
    * names the host, the program, the workflow and the consent it acted on. The folder's row
@@ -2974,6 +3037,7 @@ export class WorkflowEngine {
       if (activity.since !== undefined) return sinceSent();
       return this.now() - sentAt > 5_000;
     };
+    let left = 0;
     if (activity && fresh()) {
       // ⚠ AN ENDING FROM BEFORE THIS RUN LOOKED IS NOT THIS RUN'S. A CLI idle since an old
       // interrupted turn still reports `ended`; it counts only when the idle began at or after
@@ -2988,8 +3052,10 @@ export class WorkflowEngine {
       const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, served) };
       // With `questions`, a question the step answers itself settles the turn too (`ask-desk.ts`).
       const settled = activity.state === "idle" || (activity.state === "waiting" && (turn.gate?.settle(activity) === "desk" || branchLeaves(definition, node, "waiting")));
-      if (settled) {
-        const result = this.waitSettled(definition, node, seen, output, sentAt);
+      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt) : null;
+      // An idle CLI that left work running goes on by itself: the turn is not over yet (`background-hold.ts`).
+      if (result) left = backgroundHold(node, activity, result);
+      if (result && left === 0) {
         // ⚠ TAKING `intervened` IS THE RUN SAYING IT SAW THE TYPING. The same typing stopped
         // the lease (`noteHeartbeat`), so without this the branch could send nothing more to
         // the session. Only what the wait saw is acknowledged: typing after it stops the lease
@@ -3009,8 +3075,12 @@ export class WorkflowEngine {
     if (unseen && activity?.state === "waiting" && turn.gate?.settle(activity) === "desk") {
       return done("succeeded", { branch: "waiting", output: { ...waitOutput(activity), [ASK_UNSEEN_MARK]: true } });
     }
-    if (deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", `The session did not settle in time (last ${activity?.state ?? "unknown"})`);
-    return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, ...(sawWork ? { output: { sawWork: true } } : {}) };
+    const held = heldBackground(activity, left);
+    if (deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", waitTimeoutMessage(activity, left), "never", left > 0 ? held : undefined);
+    const output = { ...(sawWork ? { sawWork: true } : {}), ...held };
+    // Written when it says something, and once more when what it said is over.
+    const told = Object.keys(output).length > 0 || backgroundShownChanged(step.output, output);
+    return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, ...(told ? { output } : {}) };
   }
 
   /**
@@ -3085,9 +3155,12 @@ export class WorkflowEngine {
     const path = format ? taskResultPath(node.config, { runId: run.id, nodeId: node.id, pass: step.pass, attempt: step.attempt }) : null;
     let state = taskState(step.output);
     // The `wait` results this returns keep the state, and set the node's one time limit from the first.
-    const waiting = (result: StepResult): StepResult => (result.kind === "wait" ? { ...result, deadlineAt: deadline, output: taskOutput(state, path, session) } : result);
+    const waiting = (result: StepResult, shown: Record<string, unknown> = {}): StepResult => (result.kind === "wait" ? { ...result, deadlineAt: deadline, output: { ...taskOutput(state, path, session), ...shown } } : result);
     if (state.phase !== "turn") {
+      const marked = (result: StepResult): StepResult => waiting(result, result.kind === "wait" ? resendMark(result.output ?? step.output) : {});
       if (!step.dispatchId) {
+        const resting = await this.untilResend(run, step, session, deadline);
+        if (resting) return marked(resting);
         if (state.phase === "prompt" && path !== null) {
           const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
           if (!this.deps.files || !(view.capabilities ?? []).includes("files")) {
@@ -3110,12 +3183,16 @@ export class WorkflowEngine {
         if (tooLong) return fail(tooLong.code, tooLong.message);
         // A reminder never takes the note: the work began with the prompt.
         const note = state.phase === "prompt" && (await this.takesNote(run, definition, node, session)) ? { noteFolder: true } : {};
-        return waiting(await this.send(run, step, session, "send", { text: words, submit: true, ...note }));
+        return marked(await this.send(run, step, session, "send", { text: words, submit: true, ...note }));
       }
       const delivered = await this.awaitDispatch(run, step, session, "send");
+      // A reminder follows a turn this step waited for itself.
+      const turn = state.phase === "nudge" ? state.actions.filter((action) => action.what === "turn").at(-1) : undefined;
+      const again = await this.letGoOfBusy(run, definition, node, step, session, delivered, deadline, turn ? { waitedAt: Date.parse(turn.at), wait: waitBackground(node.config) } : null);
+      if (again) return marked(again);
       // The one limit covers a send still under way as well as a turn.
       if (delivered.kind === "wait" && deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", "The task did not finish in time: its last prompt was still being sent");
-      if (delivered.kind !== "done" || delivered.status !== "succeeded") return waiting(delivered);
+      if (delivered.kind !== "done" || delivered.status !== "succeeded") return marked(delivered);
       const sentAt = typeof delivered.output?.sentAt === "string" ? delivered.output.sentAt : this.date().toISOString();
       state = {
         ...state,
@@ -3133,7 +3210,8 @@ export class WorkflowEngine {
     const ended = await this.awaitTurn(run, definition, node, step, session, { last: async () => own, sawWork: state.sawWork, deadline, gate });
     if (ended.kind === "wait") {
       state = { ...state, sawWork: state.sawWork || ended.output?.sawWork === true };
-      return waiting(ended);
+      const { background } = ended.output ?? {};
+      return waiting(ended, background === undefined ? {} : { background });
     }
     const settledAt = this.date().toISOString();
     if (ended.kind !== "done" || ended.status !== "succeeded") {
@@ -4725,6 +4803,7 @@ export class WorkflowEngine {
         // A deadline is queued once, when it is first set; a recheck when the last one came due.
         if (first && result.deadlineAt) await this.wake(step.id, Math.max(1_000, result.deadlineAt.getTime() - this.now()), false);
         if (due && result.wakeAt) await this.wake(step.id, Math.max(1_000, result.wakeAt.getTime() - this.now()), false);
+        if (result.output && (backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)))) this.changed(run.organizationId);
         if (result.wakeKind === "approval") {
           if (first) this.event((events) => events.approval(run, { ...step, deadlineAt: result.deadlineAt ?? step.deadlineAt }, result.output ?? null));
           this.changed(run.organizationId);

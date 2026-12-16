@@ -63,6 +63,7 @@ export function activityBrief(activity: MuxActivity): SessionActivityBrief {
     ...(activity.program ? { program: activity.program } : {}),
     ...(activity.model ? { model: activity.model } : {}),
     ...(activity.effort ? { effort: activity.effort } : {}),
+    ...(activity.background ? { background: activity.background } : {}),
   };
 }
 

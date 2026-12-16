@@ -3988,6 +3988,9 @@
         "ask": {
           "$ref": "#/$defs/muxAsk"
         },
+        "background": {
+          "$ref": "#/$defs/muxBackground"
+        },
         "conversation": {
           "$ref": "#/$defs/muxConversation"
         },
@@ -4138,6 +4141,26 @@
       },
       "required": [
         "kind"
+      ],
+      "type": "object"
+    },
+    "muxBackground": {
+      "additionalProperties": true,
+      "properties": {
+        "agents": {
+          "maximum": 999,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "others": {
+          "maximum": 999,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agents",
+        "others"
       ],
       "type": "object"
     },

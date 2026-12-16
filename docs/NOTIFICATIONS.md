@@ -29,7 +29,7 @@ client ◄── GET /notifications?after=<cursor> ◄──┘
 | Kind | When | Operator notifier |
 |---|---|---|
 | `session.waiting` | A program in a session asks the person and waits, once per waiting period. A wait that began more than 5 minutes before the API first saw it is not reported. | Yes (existing event) |
-| `session.finished` | A session that was busy for at least 10 seconds becomes idle, once per busy period. Waiting → idle is not "finished"; the first sight of a session after an API restart reports nothing. | **No**, personal only |
+| `session.finished` | A session that was busy for at least 10 seconds becomes idle, once per busy period. Waiting → idle is not "finished"; an idle CLI whose subagents still work is not either, and is reported once when the last has ended ([WORKFLOWS.md](WORKFLOWS.md) §3.6.2); the first sight of a session after an API restart reports nothing. | **No**, personal only |
 | `workflow.approval.requested` | A workflow run waits for an approval. Only the people who may answer it read it: the run's owner and fleet administrators, the rule `GET /workflows/approvals` uses (`mayAnswerApproval`). | Yes (existing event) |
 | `session.notification` | A program in a terminal raised a notification: OSC 9, OSC 777 (`notify`), OSC 99, or the bell. | **No**, personal only |
 

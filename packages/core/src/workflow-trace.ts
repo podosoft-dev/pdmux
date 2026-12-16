@@ -15,6 +15,7 @@
  * not read; where a real step would use them the visit shows a named placeholder.
  */
 import { fillApprovalFacts } from './approval-facts.js';
+import { waitBackground } from './background-work.js';
 import { readQuestions } from './workflow-questions.js';
 import {
 	CLEANUP_ENTRY_TYPE,
@@ -501,6 +502,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		}
 		// `questions`: a run would have an AI answer what the CLI asks; a trace runs no judge.
 		if ((node.type === 'agent.task' || node.type === 'agent.wait') && readQuestions(node.config)) extra.push({ field: 'questions', value: 'an AI answers what the CLI asks', kind: 'fixed' });
+		// `waitBackground`: a trace runs no CLI, so it only says what a run would wait for.
+		if ((node.type === 'agent.task' || node.type === 'agent.wait') && node.config.waitBackground !== undefined) extra.push({ field: 'waitBackground', value: waitBackground(node.config), kind: 'fixed' });
 		let source: TraceSource = 'computed';
 		let status: TraceVisit['status'] = 'succeeded';
 		let branch: string | null = null;

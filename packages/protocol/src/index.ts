@@ -168,6 +168,22 @@ export const muxConversationSchema = z.object({
 export type MuxConversation = z.infer<typeof muxConversationSchema>;
 
 /**
+ * What the AI CLI said it left running when its last turn ended (Claude Code's `Stop` hook,
+ * `background_tasks`), as two counts. The CLI sits at its prompt and goes on by itself once such
+ * a task ends. `agents` end by themselves and hand their result back: subagents, and the CLI's own
+ * workflows. `others` may never end (a dev server): background commands, monitors, MCP tasks,
+ * and every kind the agent does not know. Counts only: a task's description and command are a
+ * person's and the model's words, may hold a secret, and never leave the CLI's hook.
+ *
+ * ⚠ THE AGENT CUTS BOTH AT 999: a value outside the range takes the whole heartbeat with it.
+ */
+export const muxBackgroundSchema = z.object({
+	agents: z.number().int().min(0).max(999),
+	others: z.number().int().min(0).max(999),
+});
+export type MuxBackground = z.infer<typeof muxBackgroundSchema>;
+
+/**
  * A terminal multiplexer session on the host (tmux today; the shape is generic on
  * purpose — `attached` and `windows` are what a target picker needs to show).
  */
@@ -234,6 +250,13 @@ export const muxActivitySchema = z.object({
 	 * when the CLI's hooks are not installed, before its first hook, and from older agents.
 	 */
 	conversation: muxConversationSchema.optional(),
+	/**
+	 * What the AI CLI left running in the background, present only while `state` is `idle`.
+	 * ⚠ ABSENT MEANS UNKNOWN, AND ZERO MEANS NONE: a CLI whose hooks name no such list (Codex,
+	 * opencode, an older Claude Code), no hooks, no turn ended yet, a conversation just
+	 * cleared, and an older agent all send nothing here.
+	 */
+	background: muxBackgroundSchema.optional(),
 });
 export type MuxActivity = z.infer<typeof muxActivitySchema>;
 

@@ -802,6 +802,12 @@ parsing a newer agent's heartbeat:
   values (`agent/internal/activity/testdata/conversation-values.json`). It rides in every
   `muxActivity`, so a `dispatchResult`'s `activity` carries it too. The server gives `transcript`
   only to readers at the `operate` tier and above ([`AUTOMATION.md`](AUTOMATION.md) §2.2).
+- `background` (optional, agent 0.1.51) counts what the AI CLI left running when its turn ended:
+  `agents` (subagents and the CLI's own workflows, which end by themselves) and `others` (commands,
+  monitors and every kind not known, which may not). Present only while `state` is `idle`. Absent is
+  unknown, not zero. Both are whole numbers from 0 to 999; the agent cuts a larger one, since a value
+  outside them rejects the whole heartbeat. Counts only, never a task's description or command. An
+  older server drops the field ([`AUTOMATION.md`](AUTOMATION.md) §2.2).
 
 ## C6-7. Local request frames (`local` / `localResult`)
 

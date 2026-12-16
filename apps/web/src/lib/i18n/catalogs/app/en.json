@@ -2268,6 +2268,7 @@
       "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing."
     },
     "fieldHints": {
+      "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. A command may never end: with a dev server left on, “Commands too” waits until the step's time limit. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
       "readOnly": "Mark a command that only looks: a run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting), and pdmux cannot check the mark.",
       "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee; on GitHub it takes off every assignee. The step fails if the tracker does not do it.",
@@ -2288,6 +2289,7 @@
       "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes."
     },
     "fields": {
+      "waitBackground": "Background work",
       "questions": "When the CLI asks",
       "cron": "Schedule (cron)",
       "timezone": "Time zone",
@@ -2362,6 +2364,11 @@
       "rules": "Rules"
     },
     "values": {
+      "waitBackground": {
+        "agents": "Until its subagents end (default)",
+        "all": "Commands too",
+        "none": "Do not wait for it"
+      },
       "want": {
         "shell": "A free shell",
         "idle": "An idle coding CLI"
@@ -2466,6 +2473,7 @@
         "outcomes": "Outcomes",
         "keepText": "Let later steps read the file's text",
         "nudges": "Reminders",
+        "waitBackground": "Background work",
         "questions": "When the CLI asks",
         "nudge": "Reminder text",
         "folder": "Folder for result files",
@@ -3201,6 +3209,11 @@
       "decisionViaKey": "Answered “{option}” by {name} with the key “{key}”",
       "decisionViaTelegram": "Answered “{option}” by {name} in Telegram",
       "decisionViaLink": "Answered “{option}” by {name} from a notification link",
+      "background": {
+        "waiting": "The turn has ended. Waiting for background work to finish ({count} running).",
+        "timedOut": "The turn had ended, but background work was still running at the time limit ({count} running).",
+        "unknown": "The host did not say whether background work was left, so the step did not wait for it."
+      },
       "waitingFor": {
         "session": "Waiting for the CLI",
         "pick": "Waiting for a free session",

@@ -145,6 +145,31 @@ idle-looking screen during a turn, below.
   terminal. Those keys do not move `humanInputAt` (WORKFLOWS.md §4).
 - `conversation`: the CLI's current conversation, its `id` and the path of its `transcript` on the
   host (agent 0.1.49; below).
+- `background`, only while the state is `idle`: what the CLI left running when its turn ended, as
+  two counts, `agents` and `others` (agent 0.1.51; below).
+
+**What the CLI left running** (`background`): Claude Code runs subagents and some skills in the
+background. Its turn ends, the session reads `idle`, and the CLI goes on by itself when a result
+comes back. Its `Stop` hook lists what is still running (`background_tasks`, since 2.1.145), and the
+agent counts the list:
+
+- `agents`: subagents and the CLI's own workflows. They end by themselves and wake the CLI.
+- `others`: commands, monitors, MCP tasks and every kind the agent does not know. A command may
+  never end (a dev server), so it is counted apart. Scheduled wake-ups (`session_crons`) are not
+  counted.
+
+⚠ **Absent means unknown, and zero means none.** There is no `background` from Codex and opencode,
+whose hooks name no such list, from an older Claude Code, without hooks, before the first turn of a
+CLI process ends, after `/clear` or a `/compact`, after a turn that did not end normally, and from an
+older agent. Everything that reads the counts treats unknown as it treated an idle session before.
+
+The counts stay while the subagents work: their tool calls reach the same hooks with an `agent_id`,
+make the session `busy`, and say nothing about the turn that started them. The main conversation's
+next prompt or tool call clears them. Claude Code sends its idle notice (`Notification`,
+`idle_prompt`) about 60 seconds after a turn, and only when no background agent runs; it sets
+`agents` to 0, which corrects a count left from an agent somebody stopped. Only the counts are kept
+and sent: a task's description and command are the person's and the model's words, may hold a
+secret, and are written nowhere.
 
 **The CLI's conversation** (`conversation`): every Claude Code hook names the conversation it
 belongs to and its transcript (`session_id`, `transcript_path`; 2.1.346, 2026-12-14), and the
@@ -301,6 +326,12 @@ that state stands (`source: hook`) until one of these says the turn is over:
 
 An end event sets `ended` itself; the notice, the keys and the box end the turn as `interrupt`
 with `source: screen`.
+
+When the main conversation's turn had already ended and only a subagent's hooks said busy or
+waiting since, the keys, the box and the 90 quiet seconds keep the end the CLI gave (`stop` or
+`failure`) instead of `interrupt` (agent 0.1.51): a subagent's command that runs longer than 90
+seconds, or an answer to a subagent's permission question, interrupted nothing. An older agent
+reports `interrupt` there.
 
 #### The agent installs the hooks by itself
 
@@ -873,7 +904,7 @@ person has allowed.
 
 | Tool | Tier | Does |
 |---|---|---|
-| `session_find_free` | read | sessions that are allowed, not held, with nothing waiting, in the state asked (`idle` AI CLI or empty `shell`) |
+| `session_find_free` | read | sessions that are allowed, not held, with nothing waiting, in the state asked (`idle` AI CLI whose subagents have ended, or empty `shell`) |
 | `session_dispatch_status` | read | a dispatch's state |
 | `session_send` · `session_screen` · `session_lease` · `session_release` | operate | as the routes above |
 | `session_start_agent` | operate; `bypass` and `planBypass` need admin | as the route above |

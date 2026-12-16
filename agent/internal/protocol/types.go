@@ -242,6 +242,19 @@ type MuxActivity struct {
 	// Conversation is the AI CLI's current conversation, as its hooks named it;
 	// absent without hooks, before the first hook, and from older agents.
 	Conversation *MuxConversation `json:"conversation,omitempty"`
+	// Background is what the AI CLI said it left running when its turn ended;
+	// only while State is idle. Absent means unknown, and a zero count none.
+	Background *MuxBackground `json:"background,omitempty"`
+}
+
+// MuxBackground counts what an AI CLI left running at the end of its turn:
+// Agents end by themselves and wake the CLI (subagents, the CLI's workflows),
+// Others may never end (commands, monitors, kinds not known). Counts only: a
+// task's words stay in the hook. Each is at most 999 (the contract's range),
+// since a session the server refuses takes the whole heartbeat with it.
+type MuxBackground struct {
+	Agents int `json:"agents"`
+	Others int `json:"others"`
 }
 
 // MuxConversation names the AI CLI's conversation: its id, and the path of its

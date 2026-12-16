@@ -415,6 +415,21 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     await expect(gateway.findFreeSessions({ want: "idle", hostId: THEIRS })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
   });
 
+  it("[TC-PDAUTO-196] an idle CLI whose subagents still work is not free; a command it left running does not matter", async () => {
+    const session = (name: string, tmuxId: string, background?: { agents: number; others: number }) => ({
+      name, backend: "tmux", tmuxId, attached: 0, windows: 1, automation: { enabled: true, lease: null, pending: null },
+      activity: { state: "idle", source: "hook", profile: "claude", ...(background ? { background } : {}) },
+    });
+    const { gateway } = withSessions("read", [
+      session("reviewing", "$1", { agents: 2, others: 0 }),
+      session("serving", "$2", { agents: 0, others: 1 }),
+      session("done", "$3", { agents: 0, others: 0 }),
+      session("unsaid", "$4"),
+    ]);
+    const free = await gateway.findFreeSessions({ want: "idle" });
+    expect(free.map((row) => [row.name, row.activity.background])).toEqual([["serving", { agents: 0, others: 1 }], ["done", { agents: 0, others: 0 }], ["unsaid", undefined]]);
+  });
+
   it("[TC-PDMCP-145] says what a person's input was on a stopped lease and on the dispatch it refused", async () => {
     const { gateway, dispatcher } = withSessions("operate");
     dispatcher.lease.mockImplementation(async () => ({ leaseId: "l1", expiresAt: "2026-12-09T01:00:00.000Z", intervenedAt: "2026-12-09T00:30:00.000Z", intervenedBy: { source: "prompt", tag: "relay-next" } }) as never);

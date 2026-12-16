@@ -30,6 +30,7 @@ import {
   installedPrograms,
   QUESTIONS_MAX,
   QUESTIONS_NEW,
+  WAIT_BACKGROUND_DEFAULT,
   QUESTIONS_PERSON_MINUTES,
   REPEAT_TYPE,
   sessionNodeOf,
@@ -163,6 +164,17 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
  */
 export function grantsOf(text: string): string[] {
   return text.split(/[\s,]+/).map((name) => name.trim().toLowerCase()).filter((name) => name.length > 0);
+}
+
+/**
+ * What an optional choice means when it is left out, where that is one of its own values. The editor
+ * shows that value as chosen, offers no separate "unset", and writes nothing for it.
+ */
+export const CHOICE_DEFAULTS: Readonly<Record<string, string>> = { waitBackground: WAIT_BACKGROUND_DEFAULT };
+
+/** What the editor writes for a choice: nothing where the value is what leaving it out means. */
+export function choiceWritten(name: string, value: string): string | undefined {
+  return Object.hasOwn(CHOICE_DEFAULTS, name) && CHOICE_DEFAULTS[name] === value ? undefined : value;
 }
 
 /** The fields a node type's form shows, in the spec's order, given what the node is set to. */

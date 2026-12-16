@@ -206,9 +206,9 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
 | `session.pick` | a free session (§4) and a lease on it; waits in line when none fits | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
 | `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model, effort or permission sends no flag, so the CLI uses its own default. `permissionMode` is `default`, `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit), or `auto` (the CLI's own auto mode, where its classifier judges each action: §3.8; it needs no `allowBypass` and agent 0.1.49); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there and the folder has nothing for it to load (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` with `trustedFolder` and `bypassWarningAccepted: true` when the step accepted those; `folderTrustDeclares` when it left the folder's question to a person; `startConsentFloor`, the agent release a start needs, when the server sent no consent because the host's agent was older; `permissionModeShown`, the mode the CLI's footer showed once ready (`auto`), and `autoModeOff: true` when the step asked for `auto` and the CLI came up in another mode (the run page says so and the run goes on); `conversationId` and `transcriptPath` (below) |
-| `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it | `textBytes`, `sentAt` |
+| `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it; a CLI that went back to work right after this run waited for it gets it once it is idle again (3.6.3) | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
-| `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output | `state`, `since`, `model`; `conversationId` and `transcriptPath`, the conversation current when it settled (below); `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null; `humanInputBy`, what that was (`source`: `keys` or `prompt`, and for a prompt `tag` and `origin`; never its text), or null when nobody typed or the host's agent is older than 0.1.49. The run's step says it in a sentence |
+| `agent.wait` | waits until the CLI is `idle` (or `waiting`, if that branch exists) after the last request this run sent to that session (a start, a prompt or an answer; requests to the run's other sessions on the same host do not count). It reads only what the server received from the host after that request finished: the host reports activity times in whole seconds on its own clock, so a CLI that went idle in the second of the request could otherwise pass for the answer while the new turn was still running. After an API restart the wait takes the host's next heartbeat. A turn that ended without finishing (`ended` is `interrupt`, as after Escape or a rejected plan, or `failure`) follows `interrupted` if that branch exists, and otherwise fails the step with `AGENT_TURN_INTERRUPTED` or `AGENT_TURN_FAILED`. An ending counts only when the CLI went idle at or after the run's last request to that session or, when the run sent it nothing, after the wait began: a CLI idle since an older interrupted turn reads as plain `idle`, with `ended` null. When a person typed into the session after the run last sent to it, the wait follows `intervened` if that branch exists, which lets the run send to the session again (§4), and otherwise succeeds as before; either way `humanInputAt` is in the output An idle CLI whose subagents still work has not finished: `waitBackground`, see 3.6.2 | `state`, `since`, `model`; `conversationId` and `transcriptPath`, the conversation current when it settled (below); `ask`, what the CLI asks as its hooks reported it (`kind`, `tool`, `text`, `path`, `questions` with their `options`, `truncated`), or null; `ended`, how its last turn ended (`stop`, `interrupt`, `failure`), or null; `humanInputAt`, when a person last typed into the session (ISO time), or null; `humanInputBy`, what that was (`source`: `keys` or `prompt`, and for a prompt `tag` and `origin`; never its text), or null when nobody typed or the host's agent is older than 0.1.49; `background`, what it left running (`agents`, `others`), or null when the host does not say. The run's step says who typed in a sentence |
 | `agent.task` | sends one prompt, waits for the turn as `agent.wait` does and, with `result`, reads the file the CLI wrote and follows the outcome it names; see 3.6 | `outcome`, `value`, `reason`, `path`, `nudges`, `sentAt`, `sessionKey`, `actions`; `text` with `keepText` |
 | `agent.stop` | ends the CLI in the session with its own exit command and waits until the session is back at its shell; see 3.17 | `program`, `alreadyStopped`, `interrupted`, `waitedMs` |
 | `session.screen` | reads the session's screen | `lines` |
@@ -1103,6 +1103,74 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   `agent.*` step: nothing wider. A dry run and a trace say that an AI would answer, and run no judge.
 - **Not replaced.** The agent's own strict rules for the first folder-trust and bypass questions at
   a start (§3.8), push grants (§4.1) and an `approval` step.
+
+### 3.6.2 Background work after the turn: `waitBackground`
+
+A coding CLI can start subagents and commands in the background, end its turn and go back to its
+prompt. To a person it looks idle; it is not done. When a subagent ends, the CLI wakes by itself,
+takes up the result and goes on. A step that took the first idle for the end would read a result
+file that is not written yet, remind a CLI that is working, or hand the session back.
+
+So both steps wait for the CLI's subagents, and `waitBackground` on `agent.wait` and `agent.task`
+changes it:
+
+| Value | An idle CLI has finished when |
+|---|---|
+| `agents` (the default, also when it is left out) | no subagent or workflow of the CLI is left |
+| `all` | nothing is left: no subagent, no command, no monitor |
+| `none` | it is idle, whatever it left running |
+
+⚠ **The default holds for workflows saved before the setting existed** (agent 0.1.51 and a server
+that knows it). A step of theirs that ended while subagents still worked now waits for them, longer
+than it did. It used to end there, and the next prompt was refused one moment later (`NOT_READY`, "The
+session is busy"), because a subagent's tool calls make the session busy. Write `"waitBackground":
+"none"` on a step to have the old ending back.
+
+- ⚠ **`all` waits for a command that never ends.** A development server or a log that is followed
+  keeps running until somebody stops it, so the step runs into its time limit. `agents` does not
+  wait for commands, because a command's end does not mean that the CLI has more to do.
+- **Where the count comes from.** The host's agent reads what Claude Code says it left running when
+  its turn ends (`background` in [AUTOMATION.md](AUTOMATION.md) §2.2). It needs pdmux's hooks on the
+  host, Claude Code 2.1.145 or newer and agent 0.1.51 or newer. Only numbers are reported, never what
+  the work is.
+- **A host that does not say** is not waited for: the step ends on the first idle, as with `none`,
+  and the run page says that the host did not say. That is every other CLI, an older agent
+  or Claude Code, and a session whose CLI was cleared, compacted or resumed since its last turn.
+- **What still leaves at once.** A question (`waiting`), an interrupted or failed turn, a CLI that
+  exited, and a person's typing where `intervened` is drawn.
+- **The time limit is the step's own** (`timeoutMs`). When it runs out while work is left, the step
+  fails with `WAIT_TIMEOUT`, its message says how many tasks were still running, and nothing stops them.
+- **`agent.task`** reads the result file and sends its reminder only after that work has ended.
+- **On screen.** The run page says that the turn has ended and how many background tasks the step
+  waits for. The step's output holds `background` (`agents`, `others`), null when the host did not
+  say.
+- **Nothing is remembered.** Each report of the host is judged by its own count, so a restarted
+  server goes on waiting, and a session whose count comes back as none is finished.
+
+The same count decides two more things, without a setting: `session.pick` (and `session_find_free`)
+does not take an idle session whose subagents still work, and the notice that a session's work has
+finished waits for them ([NOTIFICATIONS.md](NOTIFICATIONS.md)). Commands left running matter to neither.
+
+### 3.6.3 A prompt the CLI was too busy to take
+
+A wait ends on what the host last reported, and the agent looks at the session once more before it
+types. A CLI that wakes by itself in between (a subagent's result, a tool call of one that still
+works) is busy again, and the agent refuses the prompt with `NOT_READY` before its first byte.
+
+When **this run had just waited for that session's turn to end**, `agent.prompt` and `agent.task` do
+not fail on it. Nothing was typed, so the step waits until the CLI is idle again and sends the prompt
+**once more**:
+
+- It looks at what the host reports at least 10 seconds after the refusal, and for an idle CLI the way
+  the wait before it did (`waitBackground`).
+- It stays within the step's own `timeoutMs` (30 minutes for an `agent.prompt` that sets none, an hour
+  for a task). At the limit, and when the second prompt is refused too, it fails with `NOT_READY`.
+- A server that restarts in between still sends once.
+- A task's reminder follows a turn the task itself waited for, so it is treated the same way.
+
+Every other refusal fails the step as before: a session this run did not wait for, or sent something
+to or gave back since it waited; a wait that ended on a question; a CLI that shows a question or a draft somebody began to write; and a person who
+typed in the session since the wait ended (a person's typing also stops the lease, §4).
 
 ### 3.7 An approval's time limit and reminders
 
@@ -2057,7 +2125,7 @@ a folder) names the run it belongs to.
 online and enabled, and takes a session that is **free on all four counts**, as MCP's
 `session_find_free` does: a person allowed automated input, nobody holds it, nothing waits for it,
 and the agent judged it to be in the state asked for (`want: "shell"`, an empty prompt, or
-`want: "idle"`, an idle CLI of `program`).
+`want: "idle"`, an idle CLI of `program`). An idle CLI whose subagents still work is not free (§3.6.2).
 
 - **`keepFree: N`** counts only sessions that allow automated input and are free right now. A
   host is skipped unless it has **more than** N of them, so a host with one such session is never

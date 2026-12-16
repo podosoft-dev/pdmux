@@ -9,6 +9,8 @@
  * Like the operator events, the kind names are a contract: a device's saved settings name
  * them. Add, do not rename.
  */
+import { backgroundLeft, type BackgroundCount } from './background-work.js';
+
 export const PERSONAL_NOTICE_KINDS = [
 	'session.waiting',
 	'session.finished',
@@ -92,6 +94,11 @@ export interface FinishMark {
 	key: string;
 	/** When the current busy period began, or null while the session is not busy. */
 	busySince: number | null;
+	/**
+	 * The turn ended and subagents work on: the work that began at `busySince` has not ended,
+	 * whatever the session shows until they have (it wakes, it asks, somebody types).
+	 */
+	open?: true;
 }
 
 export interface FinishStep {
@@ -110,21 +117,28 @@ export interface FinishStep {
  *   busy → waiting is `session.waiting`'s to say.
  * - The busy period starts at the agent's `since` when it gives one, else at the first beat
  *   that showed it busy; it ends at the idle state's `since`, else now.
+ * - An idle session whose subagents still work has not finished (`background-work.ts`): the
+ *   notice waits for the idle that has none left and goes out once, for the whole work. What
+ *   may never end (a command, a dev server) holds nothing back, and a host that does not say
+ *   what is left is reported at the first idle.
  */
 export function stepFinished(
 	previous: FinishMark | undefined,
 	key: string,
-	activity: { state: string; since?: number } | null | undefined,
+	activity: { state: string; since?: number; background?: BackgroundCount | undefined } | null | undefined,
 	now: number,
 ): FinishStep {
 	const known = previous !== undefined && previous.key === key;
 	const state = activity?.state ?? null;
+	const open = known && previous.open === true && previous.busySince !== null;
+	if (open && (state === 'busy' || state === 'waiting' || state === 'draft')) return { mark: previous, finished: null };
 	if (state === 'busy') {
 		const reported = activity?.since !== undefined ? activity.since * 1000 : null;
 		const busySince = reported ?? (known && previous.busySince !== null ? previous.busySince : now);
 		return { mark: { key, busySince }, finished: null };
 	}
 	if (state === 'idle' && known && previous.busySince !== null) {
+		if (backgroundLeft(activity, 'agents') > 0) return { mark: { key, busySince: previous.busySince, open: true }, finished: null };
 		const endedAt = activity?.since !== undefined ? activity.since * 1000 : now;
 		const busyMs = endedAt - previous.busySince;
 		return { mark: { key, busySince: null }, finished: busyMs >= SESSION_FINISHED_MIN_BUSY_MS ? { busyMs } : null };

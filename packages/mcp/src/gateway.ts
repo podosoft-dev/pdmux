@@ -126,6 +126,8 @@ export interface SessionActivityBrief {
   program?: string;
   model?: string;
   effort?: string;
+  /** What the CLI left running when its turn ended, only while idle; absent when it did not say. */
+  background?: { agents: number; others: number };
 }
 
 /** One session, named the way every session_* tool takes it. */

@@ -10,6 +10,7 @@
  * field this one does not know must say so: silently dropping `allowBypass: false` or an
  * edge condition changes what the workflow does.
  */
+import { WAIT_BACKGROUND } from './background-work.js';
 import { QUESTIONS_RULES_MAX, questionsProblems } from './workflow-questions.js';
 import {
 	ISSUE_ASSIGNEE_PATTERN,
@@ -505,7 +506,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 	'agent.wait': {
 		trigger: false,
 		session: true,
-		fields: { session: { kind: 'sessionRef' }, questions: { kind: 'questions' } },
+		// `waitBackground`: an idle CLI with these still running has not settled; left out, `agents` (`background-work.ts`).
+		fields: { session: { kind: 'sessionRef' }, waitBackground: { kind: 'enum', values: WAIT_BACKGROUND }, questions: { kind: 'questions' } },
 		// `interrupted`: the turn ended without finishing (stopped, or failed). `intervened`:
 		// a person typed into the session since the run last sent to it.
 		branches: () => ['idle', 'waiting', 'interrupted', 'intervened'],
@@ -518,6 +520,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		fields: {
 			session: { kind: 'sessionRef' },
 			text: { kind: 'template', required: true, maxLength: 16_384 },
+			waitBackground: { kind: 'enum', values: WAIT_BACKGROUND },
 			result: { kind: 'enum', values: TASK_RESULT_FORMATS },
 			field: { kind: 'string', maxLength: 200, pattern: TASK_FIELD_PATTERN },
 			outcomes: { kind: 'taskOutcomes', maxLength: TASK_OUTCOMES_MAX },

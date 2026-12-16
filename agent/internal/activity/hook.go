@@ -46,6 +46,9 @@ type HookRecord struct {
 	Queued   []QueuedAsk `json:"queued,omitempty"`
 	// Ended is how the last turn ended, "" when the last event does not say.
 	Ended string `json:"ended,omitempty"`
+	// Rest is how the main conversation's last turn ended and what it left
+	// running, which a subagent's later events do not change (background.go).
+	Rest TurnRest `json:"rest,omitzero"`
 	// PromptAt is when a prompt was last submitted, Unix milliseconds.
 	PromptAt int64 `json:"promptAt,omitempty"`
 	// PromptTag is the tag that prompt began with (HookUpdate); never its text.
@@ -417,7 +420,11 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 	if ok && sameBoot && previous.Seq > stamp {
 		// A later event already spoke. An earlier run's event changes nothing;
 		// this run's adds its prompt, where it belongs among the others.
-		if previous.PID != pid || !update.Prompt {
+		if previous.PID != pid {
+			return previous
+		}
+		previous.Rest = previous.Rest.after(update, stamp)
+		if !update.Prompt {
 			return previous
 		}
 		mark := PromptMark{At: atMs, Tag: update.PromptTag, Transcript: update.Transcript, ID: update.PromptID, Seq: stamp}
@@ -436,8 +443,10 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 			record.AskCalls, record.Queued = previous.AskCalls, previous.Queued
 		}
 		record.Calls = nextCalls(previous.Calls, update)
+		record.Rest = previous.Rest.after(update, stamp)
 	} else {
 		record.Calls = nextCalls(nil, update)
+		record.Rest = TurnRest{}.after(update, stamp)
 	}
 	if update.Prompt {
 		mark := PromptMark{At: atMs, Tag: update.PromptTag, Transcript: update.Transcript, ID: update.PromptID, Seq: stamp}
@@ -671,6 +680,7 @@ func (s *HookStore) read(key string) (HookRecord, []string, bool) {
 			run = append(run, record)
 		}
 	}
+	latest.Rest = latestRest(run)
 	return latest.withPrompts(unionPrompts(run)), names, true
 }
 

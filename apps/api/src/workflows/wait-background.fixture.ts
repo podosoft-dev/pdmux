@@ -1,0 +1,276 @@
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { DataSource } from "typeorm";
+
+import { WORKFLOW_SCHEMA } from "@pdmux/core";
+import { heartbeatSchema, type FsDir, type FsFile, type MuxActivity } from "@pdmux/protocol";
+import { AutomationSlot } from "../automation/automation-slot.entity";
+import { AutomationSlots } from "../automation/automation-slots";
+import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import { createAppDataSource } from "../database/app-data-source";
+import { APP_ENTITIES } from "../database/entities";
+import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import type { HostView } from "../hosts/host-view";
+import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { WorkflowsService, type WorkflowActor } from "./workflows.service";
+
+/**
+ * One host with one Claude Code session, through the real engine: what the server knows of the
+ * session is the last heartbeat `beat` sent, read by the contract's own schema, so a field the
+ * contract does not take is lost here as it is on the server. The agent's side refuses what the real
+ * one refuses (`agent/internal/agent/dispatch.go`, `readyForPrompt`): a prompt goes only to a CLI that
+ * is idle at that moment, whatever the server last heard.
+ */
+
+type Json = Record<string, unknown>;
+
+export const ORG = "personal:owner";
+const OWNER: WorkflowActor = { id: "owner", name: "Owner", canManage: true };
+const HOST = "11111111-1111-4111-8111-111111111111";
+
+export interface WaitHarness {
+  clock: { now: number };
+  /** The texts typed into the session, in order: only what the agent was handed and did not refuse. */
+  typed: string[];
+  /** The files on the host by path, and the paths that were read. */
+  files: Map<string, string>;
+  reads: string[];
+  /** How often the run's page was told to look again. */
+  told: { count: number };
+  /** The host reports the session, `ms` after the last thing that happened; `since` is now unless given. */
+  beat(activity: Partial<MuxActivity> & { state: string }, ms?: number): Promise<void>;
+  /** The session changes now, before any heartbeat has said so. */
+  turnsTo(state: string): void;
+  /** The agent takes the request it was sent and answers `ok`, or refuses it when the CLI is not idle. */
+  deliver(): Promise<void>;
+  /** Every request the server made, and how it ended. */
+  requests(): string[];
+  /** Another process takes over on the same database, beginning with its sweep. */
+  restart(): Promise<void>;
+  pass(ms: number): Promise<void>;
+  start(definition: Json): Promise<string>;
+  step(runId: string, nodeId: string): Promise<WorkflowStep | null>;
+  /** Marks a finished step as one this run took over from another, as a continued run has them. */
+  carried(runId: string, nodeId: string): Promise<void>;
+}
+
+let shared: { db: DataSource; root: string } | null = null;
+
+/** One database for the file, emptied for each harness: making its tables takes most of a test's time. */
+async function emptyDatabase(): Promise<DataSource> {
+  if (!shared) {
+    const root = await mkdtemp(join(tmpdir(), "pdmux-wait-background-"));
+    const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
+    await db.initialize();
+    shared = { db, root };
+  }
+  for (const entity of [WorkflowStep, WorkflowRun, WorkflowVersion, Workflow, AutomationSlot]) await shared.db.getRepository(entity).createQueryBuilder().delete().execute();
+  return shared.db;
+}
+
+export async function closeDatabase(): Promise<void> {
+  await shared?.db.destroy();
+  if (shared) await rm(shared.root, { recursive: true, force: true });
+  shared = null;
+}
+
+export async function waitHarness(): Promise<WaitHarness> {
+  const db = await emptyDatabase();
+  const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
+  const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
+  const keys = new Set<string>();
+  const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
+  const rows = new Map<string, SessionDispatch>();
+  const leases = new Set<string>();
+  const parsed = (activity: Json): MuxActivity => {
+    const beat = heartbeatSchema.parse({ ts: Math.floor(clock.now / 1000), sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", activity }] });
+    return beat.sessions[0]?.activity as MuxActivity;
+  };
+  const before = { source: "hook", profile: "claude", since: Math.floor(clock.now / 1000) - 60 };
+  let now = parsed({ ...before, state: "idle" });
+  let heard = { activity: now, at: clock.now };
+
+  const dispatch = {
+    async submit(input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
+      if (!input.leaseId || !leases.has(input.leaseId)) throw new Error("The lease is not held");
+      const row = {
+        id: input.id ?? randomUUID(), via: input.caller.via, status: "sent", action: input.action, request: input.request, hostId: input.hostId, backend: input.target.backend, sessionKey: input.target.sessionKey,
+        leaseId: input.leaseId, textBytes: 0, createdAt: new Date(clock.now), sentAt: new Date(clock.now), lines: null, activity: null, code: null, message: null,
+      } as unknown as SessionDispatch;
+      rows.set(row.id, row);
+      return row;
+    },
+    async get(_organizationId: string, id: string): Promise<SessionDispatch> {
+      const row = rows.get(id);
+      if (!row) throw new Error("The request was never made");
+      return row;
+    },
+    withdraw: (organizationId: string, id: string) => dispatch.get(organizationId, id),
+    waitFor: (organizationId: string, id: string) => dispatch.get(organizationId, id),
+    notedUnder: async () => [],
+    async lease(_organizationId: string, _hostId: string, _target: unknown, _caller: unknown, ttlMs: number): Promise<{ leaseId: string; expiresAt: string }> {
+      const leaseId = randomUUID();
+      leases.add(leaseId);
+      return { leaseId, expiresAt: new Date(clock.now + ttlMs).toISOString() };
+    },
+    renewLease: async () => undefined,
+    setRunTags: async () => false,
+    acknowledgeIntervention: async () => ({ acknowledged: true }),
+    async releaseLease(_organizationId: string, leaseId: string): Promise<{ released: boolean }> {
+      await slots.release(leaseId);
+      return { released: leases.delete(leaseId) };
+    },
+  };
+
+  const view = (): HostView => ({
+    id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: "0.1.51", capabilities: ["files", "exec"],
+    resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
+    sessions: [{
+      name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: heard.activity,
+      automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
+    }],
+  }) as unknown as HostView;
+
+  const repos = {
+    workflows: db.getRepository(Workflow),
+    versions: db.getRepository(WorkflowVersion),
+    runs: db.getRepository(WorkflowRun),
+    steps: db.getRepository(WorkflowStep),
+    notifyMemory: db.getRepository(WorkflowNotifyMemory),
+  };
+  const deps: EngineDependencies = {
+    repos,
+    slots,
+    dispatch: dispatch as unknown as EngineDependencies["dispatch"],
+    hosts: {
+      list: async (organizationId) => (organizationId === ORG ? [view()] : []),
+      getView: async () => view(),
+      getById: async (id) => (id === HOST ? { organizationId: ORG } : null),
+      heartbeatReceivedAt: () => heard.at,
+    },
+    exec: { run: async () => { throw new Error("no command is run here"); } },
+    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+    authority: { ceilingFor: async () => "admin" },
+    queue: {
+      enqueue: async (name, payload, opts) => {
+        if (opts?.deduplicationKey) {
+          if (keys.has(opts.deduplicationKey)) return;
+          keys.add(opts.deduplicationKey);
+        }
+        jobs.push({ name, payload, dueAt: clock.now + (opts?.delayMs ?? 0) });
+      },
+      schedule: async () => undefined,
+      unschedule: async () => undefined,
+    },
+    // The worker has its own specs; in place it answers the same for a pattern that finishes.
+    patterns: {
+      test: async (_key: string, pattern: string, flags: string, subject: string) => ({ ok: true, value: new RegExp(pattern, flags).test(subject) }),
+    } as unknown as EngineDependencies["patterns"],
+    flags: { workflows: async () => true, automation: async () => true },
+    audit: () => undefined,
+    // As the agent answers: a file that was never written is not in the listing.
+    files: {
+      async list(_organizationId, _hostId, path) {
+        const entries = [...made.files].filter(([key]) => key.startsWith(`${path}/`)).map(([key, text]) => ({ name: key.slice(path.length + 1), dir: false, symlink: false, size: Buffer.byteLength(text), modified: 0, mode: 0o644 }));
+        return { requestId: randomUUID(), path, home: "", entries, dropped: 0, truncated: false, error: entries.length === 0 ? "open: no such file or directory" : null } as FsDir;
+      },
+      async read(_organizationId, _hostId, path) {
+        made.reads.push(path);
+        const text = made.files.get(path) ?? "";
+        return { requestId: randomUUID(), path, lines: text.split("\n"), binary: false, truncated: false, bytes: Buffer.byteLength(text), error: made.files.has(path) ? null : "no such file" } as FsFile;
+      },
+    },
+    now: () => clock.now,
+  };
+  const engineOf = (): WorkflowEngine => {
+    const engine = new WorkflowEngine(deps);
+    engine.onChange(() => {
+      made.told.count += 1;
+    });
+    return engine;
+  };
+  const drain = async (): Promise<void> => {
+    for (let ran = 0; ; ran++) {
+      const index = jobs.findIndex((job) => job.dueAt <= clock.now);
+      if (index < 0) return;
+      if (ran > 2_000) throw new Error("The queue did not settle");
+      const [job] = jobs.splice(index, 1);
+      if (job?.name === FLOW_START_JOB) await engine.start(job.payload);
+      else if (job?.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
+      else if (job?.name === FLOW_STEP_JOB) await engine.step(job.payload);
+    }
+  };
+
+  const made: WaitHarness = {
+    clock,
+    typed: [],
+    files: new Map(),
+    reads: [],
+    told: { count: 0 },
+    turnsTo(state) {
+      now = { ...now, state };
+    },
+    requests: () => [...rows.values()].map((row) => [row.status, row.code].filter(Boolean).join(" ")),
+    async beat(activity, ms = 2_000) {
+      clock.now += ms;
+      now = parsed({ source: "hook", profile: "claude", since: Math.floor(clock.now / 1000), ...activity });
+      heard = { activity: now, at: clock.now };
+      await engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
+      await drain();
+    },
+    async deliver() {
+      const row = [...rows.values()].find((candidate) => candidate.status === "sent");
+      if (!row) throw new Error("Nothing was sent to the session");
+      clock.now += 500;
+      const ready = now.state === "idle";
+      if (ready) made.typed.push(String(row.request?.text));
+      Object.assign(row, ready ? { status: "done", code: "ok", activity: now } : { status: "refused", code: "NOT_READY", message: `The session is ${now.state}; a prompt goes only to an AI CLI that is idle`, activity: now });
+      await engine.noteDispatch(row);
+      await drain();
+    },
+    async restart() {
+      engine = engineOf();
+      service = new WorkflowsService(repos, engine, () => clock.now);
+      await engine.sweep();
+      await drain();
+    },
+    async pass(ms) {
+      clock.now += ms;
+      await drain();
+    },
+    async start(definition) {
+      const workflow = await service.create(ORG, OWNER, definition);
+      const run = await service.runManual(ORG, workflow.id, OWNER, {}, {});
+      await drain();
+      return run.id;
+    },
+    step: (runId, nodeId) => repos.steps.findOne({ where: { runId, nodeId } }),
+    async carried(runId, nodeId) {
+      await repos.steps.update({ runId, nodeId }, { carriedFromRunId: randomUUID() });
+    },
+  };
+  let engine = engineOf();
+  let service = new WorkflowsService(repos, engine, () => clock.now);
+  return made;
+}
+
+/** Picks the session, sends it a prompt unless `nodes` does, and runs `nodes` one after another; `extra` edges leave by a branch. */
+export function waitFlow(nodes: Json[], extra: Array<[string, string, string]> = [], after: Json[] = []): Json {
+  const at = { x: 0, y: 0 };
+  const line: Json[] = [{ id: "start", type: "trigger.manual", config: {} }, { id: "pick", type: "session.pick", config: { want: "idle", program: "claude" } }, ...nodes];
+  return {
+    schema: WORKFLOW_SCHEMA,
+    name: "Flow",
+    inputs: [],
+    nodes: [...line, ...after].map((node) => ({ position: at, ...node })),
+    edges: [
+      ...line.slice(1).map((node, index) => ({ id: `e${index}`, from: line[index]?.id, to: node.id, when: "success" })),
+      ...extra.map(([from, to, when], index) => ({ id: `x${index}`, from, to, when })),
+    ],
+  };
+}

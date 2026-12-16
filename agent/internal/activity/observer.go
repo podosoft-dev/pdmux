@@ -1,6 +1,7 @@
 package activity
 
 import (
+	"cmp"
 	"os"
 	"strings"
 	"sync"
@@ -530,6 +531,7 @@ func (p *Pass) Observe(target Target) *protocol.MuxActivity {
 	activity.HumanInputBy = humanInputBy(target.HumanInputAt, judged)
 	activity.Ask = judged.ask
 	activity.Conversation = judged.conversation
+	activity.Background = judged.background
 	if judged.permissionMode != "" {
 		mode := judged.permissionMode
 		activity.PermissionMode = &mode
@@ -619,6 +621,9 @@ type aiJudgement struct {
 	// conversation is the CLI's current conversation as its hooks named it;
 	// nil without a hook record of this process.
 	conversation *protocol.MuxConversation
+	// background is what the CLI left running when its turn ended, only while
+	// state is idle; nil when it did not say.
+	background *protocol.MuxBackground
 }
 
 // conversationOf is the conversation a hook record names, nil when it names
@@ -701,6 +706,14 @@ func humanInputBy(keysAt int64, judged aiJudgement) *protocol.MuxHumanInput {
 //
 // All of these but the hook's own end event end it as `interrupt`.
 //
+// ⚠ UNLESS THE MAIN CONVERSATION HAD ALREADY SAID ITS TURN ENDED. A subagent
+// left running calls tools after the Stop, and the hook says busy again at an
+// idle prompt nobody interrupted: a command of its own that runs past
+// quietTurnEnd, or an answer pressed into its permission question, read as an
+// interrupted turn, and a workflow failed its step. The turn then ended the way
+// the CLI said it did (HookRecord.Rest); only the CLI's own interrupt notice
+// still outranks that.
+//
 // Measured with Claude Code 2.1.346 at 50 columns (2026-12-14): with a
 // background shell running, the status line reads `· 1 shell · esc to i…` or
 // `· 2 shells · esc to …`, the busy rule finds no `esc to interrupt`, and the
@@ -771,15 +784,16 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 			break
 		}
 		pressed := !memory.pressedAt.IsZero() && memory.pressedAt.UnixMilli() >= hook.At
+		over := cmp.Or(hook.Rest.Ended, EndedInterrupt)
 		quiet := hook.State == StateBusy && target.Revision != "" && p.at.Sub(memory.changed) >= quietTurnEnd &&
 			p.at.Sub(time.UnixMilli(hook.At)) >= quietTurnEnd
 		switch {
-		case pressed || notice:
+		case notice:
 			ended = EndedInterrupt
-		case waitingBox && p.at.Sub(memory.boxFrom) >= waitingGrace:
-			ended = EndedInterrupt
+		case pressed, waitingBox && p.at.Sub(memory.boxFrom) >= waitingGrace:
+			ended = over
 		case quiet:
-			ended, source = EndedInterrupt, SourceQuiet
+			ended, source = over, SourceQuiet
 		default:
 			state, source = hook.State, SourceHook
 		}
@@ -845,7 +859,11 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 		effort = memory.effort
 	}
 	memory.model, memory.effort = model, effort
-	return aiJudgement{permissionMode: verdict.PermissionMode, state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin, conversation: p.o.conversationOf(hook)}
+	var background *protocol.MuxBackground
+	if state == StateIdle && hook != nil {
+		background = hook.Rest.Background
+	}
+	return aiJudgement{background: background, permissionMode: verdict.PermissionMode, state: state, source: source, model: model, effort: effort, ended: ended, ask: ask, promptAt: promptAt, promptTag: promptTag, promptOrigin: promptOrigin, conversation: p.o.conversationOf(hook)}
 }
 
 // turnRunning is whether a hook of a CLI that reports every turn's end says a

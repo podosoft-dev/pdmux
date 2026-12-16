@@ -40,7 +40,7 @@ import type {
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hostHooksReport } from "./host-hooks-report";
-import { asksBeforeNothing, cutText, isTimeZone, storeSchedule, textLength } from "@pdmux/core";
+import { asksBeforeNothing, backgroundLeft, cutText, isTimeZone, storeSchedule, textLength } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -634,6 +634,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
         // it, and the agent judged it ready. A session it could not judge is not free.
         if (!automation?.enabled || automation.lease || automation.pending || !activity) continue;
         if (activity.state !== filter.want) continue;
+        // Its subagents still work: the CLI goes on by itself with what they bring back.
+        if (backgroundLeft(activity, "agents") > 0) continue;
         if (filter.profile && activity.profile !== filter.profile) continue;
         const backend = session.backend ?? "tmux";
         out.push({

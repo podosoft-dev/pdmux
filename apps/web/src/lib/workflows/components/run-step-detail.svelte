@@ -27,6 +27,7 @@
   import { outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { hookNoteView } from "../hook-note";
+  import { backgroundWaitText } from "../background-wait";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import ApprovalFacts from "./approval-facts.svelte";
   import JudgeAttempts from "./judge-attempts.svelte";
@@ -109,6 +110,8 @@
   const holdWords = $derived(step ? noticeHoldSentence(step.nodeType, step.output ?? null, copy.runView, (iso) => formatFlowDateTime(iso, i18n.locale)) : null);
   const waitingWords = $derived(copy.runView.waitingFor as Record<string, string>);
   const waitingFor = $derived(step ? stepWaitingFor(step) : null);
+  /** The turn is over and the step waits for what the CLI left running, or the host never said what was. */
+  const background = $derived(step ? backgroundWaitText(step, node, copy) : null);
   /** A wait that went the person's way: what the person did, or that it is not known. */
   const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
   const answered = $derived(stepAnswer(step, i18n.t.humanInput.answered, (at) => formatFlowDateTime(at, i18n.locale)));
@@ -133,7 +136,7 @@
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
         {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
         {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
-        {#if waitingFor && !waitingSaidAbove}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}

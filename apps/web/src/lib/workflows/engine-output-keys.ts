@@ -22,6 +22,10 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   deskResult: "engine",
   askUnseen: "engine",
   sawWork: "engine",
+  // What the CLI left running: said as a sentence where the step waits for it (`background-wait.ts`).
+  background: "engine",
+  // A prompt the agent refused while the CLI worked, sent once more when it is idle.
+  resend: "engine",
   phase: "engine",
   after: "engine",
   doneAt: "engine",

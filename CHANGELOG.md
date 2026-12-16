@@ -220,6 +220,27 @@
   and sends it a prompt of several lines in one piece. Until now it was only known by name. A
   question it asks, its first start's screens among them, is left for a person. Needs the agent that
   ships with this version.
+- The agent reports what Claude Code left running when its turn ended: how many subagents and how
+  many other background tasks such as commands (`background` on a session's activity). Only numbers
+  leave the host. It needs pdmux's hooks and Claude Code 2.1.145 or newer; without them nothing is
+  reported, and nothing is assumed.
+- A turn that had ended is no longer reported as interrupted when a subagent it left behind ran a
+  command longer than 90 seconds, or when somebody answered a question that subagent asked. A
+  workflow's wait step could fail with `AGENT_TURN_INTERRUPTED` there.
+- ⚠ A workflow's wait and task steps no longer take a coding CLI for finished while its subagents still
+  work, **also in workflows saved before this version**: such a step now waits longer, until the last
+  subagent has ended. It used to end at the first idle, and the next prompt was refused a moment later
+  with `NOT_READY` because a subagent was busy. The new setting `waitBackground` turns it off with `none`,
+  and `all` waits for commands too. The run page says how many background tasks a step waits for, and a
+  step that runs out of time says how many were left. Where the host does not say what is left (a CLI
+  other than Claude Code, an agent older than 0.1.51), steps end as before.
+- An idle session whose subagents still work is no longer picked by `session.pick` or listed by
+  `session_find_free`, and "work finished" is sent once, when the last of them has ended.
+- A prompt that the agent refuses with `NOT_READY` because the CLI began to work again by itself, right
+  after the run waited for its turn to end, no longer fails the step. Nothing was typed, so the step
+  waits for the CLI to be idle again within its own time limit and sends the prompt once more. This
+  also covers hosts whose agent does not report background work yet. A session the run did not wait
+  for, an open question, a draft and a person's typing fail as before.
 
 ## 0.23.0
 
