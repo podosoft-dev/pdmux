@@ -118,6 +118,7 @@ var objectDefs = map[string]objectUnderTest{
 	"resource":                {func() any { return new(Resource) }, func() any { v := NewResource(); return &v }},
 	"serviceProbe":            {func() any { return new(ServiceProbe) }, func() any { v := NewServiceProbe(); return &v }},
 	"terminalTarget":          {func() any { return new(TerminalTarget) }, func() any { v := NewTerminalTarget(); return &v }},
+	"execContext":             {func() any { return new(ExecContext) }, func() any { v := NewExecContext(); return &v }},
 	"execResult":              {func() any { return new(ExecResult) }, func() any { v := NewExecResult(); return &v }},
 	"updateStatus":            {func() any { return new(UpdateStatus) }, func() any { v := NewUpdateStatus(); return &v }},
 	"usageWindow":             {func() any { return new(UsageWindow) }, func() any { v := NewUsageWindow(); return &v }},

@@ -1265,6 +1265,17 @@ type AgentExec struct {
 	// Stdin is written to the command's standard input, which is then closed; nil
 	// means no standard input. Never logged: it can carry a prompt.
 	Stdin *string `json:"stdin,omitempty"`
+	// Context is the workflow run the command is for; nil for a command no
+	// workflow runs.
+	Context *ExecContext `json:"context,omitempty"`
+}
+
+// ExecContext is the run, the workflow and the step a command belongs to. The
+// agent hands them to the command as three fixed variables (agent/exec_env.go).
+type ExecContext struct {
+	RunID      string `json:"runId"`
+	WorkflowID string `json:"workflowId"`
+	NodeID     string `json:"nodeId"`
 }
 
 // AgentDispatch asks the agent to put work into a session or read its screen.

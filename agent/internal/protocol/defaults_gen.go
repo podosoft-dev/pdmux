@@ -803,6 +803,33 @@ func (x *DispatchResult) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewExecContext returns a new ExecContext, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewExecContext() ExecContext {
+	var value ExecContext
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero ExecContext.
+func (x *ExecContext) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so ExecContext inside a list is defaulted exactly like one at the root.
+func (x *ExecContext) UnmarshalJSON(data []byte) error {
+	*x = ExecContext{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain ExecContext
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewExecResult returns a new ExecResult, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero

@@ -1,7 +1,7 @@
 /**
  * Workflow templates: `{{ inputs.title }}`, `{{ trigger.body.issue.number }}`,
  * `{{ nodes.tests.output.exitCode }}`, `{{ subject.key }}` (the issue a run is about, once it has
- * one) and in a clean-up `{{ end.code }}`.
+ * one), `{{ run.id }}` (the run the text is filled in for) and in a clean-up `{{ end.code }}`.
  *
  * ⚠ PATH SUBSTITUTION AND NOTHING ELSE. A template names a value; it never computes
  * one. No expressions, no filters, no function calls: a workflow's text can arrive
@@ -45,18 +45,34 @@ export interface TemplateContext {
 	task?: { resultPath: string };
 	/** The issue the run is about (`RunSubject`); absent until the run has one, so naming it then is a missing path. */
 	subject?: Record<string, unknown>;
+	/** The run the text is filled in for (`RUN_KEYS`). Absent in a trace: there is no run yet, and an id is not made up. */
+	run?: RunValues;
 	/** For a `notify` step with a key and a minimum interval: how many notifications that key held back since the last one sent. */
 	notify?: { held: number };
 }
+
+/** What a step reads as `{{ run.* }}`: the same values in every step of a run, its repeat groups and its clean-up included. */
+export interface RunValues {
+	id: string;
+	workflowId: string;
+	dryRun: boolean;
+}
+
+export const RUN_KEYS = ['id', 'workflowId', 'dryRun'] as const satisfies ReadonlyArray<keyof RunValues>;
 
 /** Whether a missing `path` reads as empty in `context` (`TemplateContext.loose`). */
 function looseMiss(context: TemplateContext, path: readonly string[]): boolean {
 	return path[0] === 'nodes' && path[1] !== undefined && context.loose?.includes(path[1]) === true;
 }
 
+/** That nothing is at `path`. A run's own values are not missing: there is no run until it starts, which only a trace meets. */
+export function nothingAt(path: string): string {
+	return path.startsWith('run.') ? `${path} is settled when the run starts` : `Nothing at ${path}`;
+}
+
 /** Why `path` fills in nothing: a step of this repeat group that has not finished yet says so, and how to go round it. */
 function missingMessage(context: TemplateContext, path: readonly string[], at: EmptySetting | null): string {
-	return at !== null && looseMiss(context, path) && !Object.hasOwn(context.nodes, path[1] ?? '') ? notYetMessage(path.join('.'), at) : `Nothing at ${path.join('.')}`;
+	return at !== null && looseMiss(context, path) && !Object.hasOwn(context.nodes, path[1] ?? '') ? notYetMessage(path.join('.'), at) : nothingAt(path.join('.'));
 }
 
 export type TemplateErrorCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING';
@@ -75,7 +91,7 @@ export type TemplatePathsResult =
 	| { ok: false; code: 'TEMPLATE_SYNTAX'; path: string; message: string };
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;
-const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat', 'task', 'subject', 'notify']);
+const ROOTS = new Set(['inputs', 'trigger', 'nodes', 'end', 'repeat', 'task', 'subject', 'notify', 'run']);
 /** A template longer than this is not a template somebody wrote by hand. */
 const MAX_TEMPLATE = 64 * 1024;
 
@@ -102,7 +118,7 @@ function tokenize(text: string): { ok: true; tokens: Token[] } | { ok: false; ra
 		const segments = raw.split('.');
 		const [root, ...rest] = segments;
 		if (!root || !ROOTS.has(root) || rest.length === 0 || !segments.every((segment) => SEGMENT.test(segment))) {
-			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat, task, subject, notify or end, and nothing else' };
+			return { ok: false, raw, message: 'A template names a path under inputs, trigger, nodes, repeat, task, subject, notify, run or end, and nothing else' };
 		}
 		if (root === 'nodes' && (rest.length < 2 || rest[1] !== 'output')) {
 			return { ok: false, raw, message: 'A node is named as nodes.<id>.output' };
@@ -115,6 +131,9 @@ function tokenize(text: string): { ok: true; tokens: Token[] } | { ok: false; ra
 		}
 		if (root === 'task' && (rest.length !== 1 || rest[0] !== 'resultPath')) {
 			return { ok: false, raw, message: 'A task names its result file as task.resultPath' };
+		}
+		if (root === 'run' && (rest.length !== 1 || !(RUN_KEYS as readonly string[]).includes(rest[0] ?? ''))) {
+			return { ok: false, raw, message: `A run has ${RUN_KEYS.join(', ')}, named as run.<name>` };
 		}
 		tokens.push({ literal: '', path: segments, raw });
 		at = close + 2;

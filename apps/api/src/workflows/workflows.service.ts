@@ -499,9 +499,9 @@ export class WorkflowsService {
     const at = new Date(this.now());
     let groups: string[] = [];
     // ⚠ A WORKFLOW THAT PAUSED ITSELF (`workflow.pausedByRunId` is set, read before this clears it) GOES ON WHERE IT WAS
-    // when it is switched on; only one a person switched off starts anew. Whatever keeps the time it was switched on
-    // asks that here.
-    if (enabled) await switchOn(this.repos.workflows, id, at, enabledAtAfter(workflow, true, at.getTime()));
+    // when it is switched on: it keeps the time it was switched on, so `issue.find` still sees the issues made while it was
+    // off. Only one a person switched off starts anew.
+    if (enabled) await switchOn(this.repos.workflows, id, at, enabledAtAfter({ ...workflow, pausedItself: workflow.pausedByRunId !== null }, true, at.getTime()));
     else groups = (await this.repos.workflows.manager.transaction((manager) => switchOff(manager, id, null, at))) ?? [];
     await this.engine.switched(workflow, groups);
     return this.get(organizationId, id);

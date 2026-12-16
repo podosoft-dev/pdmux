@@ -107,7 +107,7 @@ import {
   readableOutput,
   stepHookNote,
 } from "@pdmux/core";
-import type { DispatchKey, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
+import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
@@ -456,7 +456,7 @@ export interface EngineDependencies {
     /** When the server received the host's stored heartbeat, in ms; null when it does not know. */
     heartbeatReceivedAt(hostId: string): number | null;
   };
-  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string }): Promise<ExecResult> };
+  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext }): Promise<ExecResult> };
   /** Asks a host what a session did (`AgentCheckService`); absent, a `session.check` step fails saying so. */
   checks?: { run(hostId: string, request: SessionCheckRequest): Promise<SessionCheckResult & { sent: boolean }> };
   settings: Pick<FleetSettingsService, "resolve">;
@@ -2535,8 +2535,9 @@ export class WorkflowEngine {
     const subject = run.subjectKey !== null && run.subjectKey !== undefined
       ? { key: run.subjectKey, url: run.subjectUrl ?? null }
       : await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true, subjectUrl: true } }).then((row) => (row?.subjectKey ? { key: row.subjectKey, url: row.subjectUrl ?? null } : null));
+    const own = { id: run.id, workflowId: run.workflowId, dryRun: run.dryRun };
     const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
-    if (groups.length === 0) return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
+    if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
     const { definition } = await this.runDefinition(run);
     const repeat: NonNullable<TemplateContext["repeat"]> = {};
     const loose: string[] = [];
@@ -2548,7 +2549,7 @@ export class WorkflowEngine {
       // what ran before it), so its steps that have not run yet read as empty, not as missing.
       if (ACTIVE_STEP.includes(group.status)) loose.push(...inside);
     }
-    return { inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
+    return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), repeat, ...(loose.length > 0 ? { loose } : {}), ...(subject ? { subject } : {}) };
   }
 
   private async render(run: WorkflowRun, text: string, missing: "error" | "empty" = "error", extra: Pick<TemplateContext, "task" | "notify"> = {}, encode?: (value: string) => string, own?: { nodeId: string; output: Record<string, unknown> }, empty?: EmptySetting): Promise<{ ok: true; value: string; emptyParts: number } | { ok: false; result: StepResult }> {
@@ -3347,7 +3348,7 @@ export class WorkflowEngine {
       return fail("STEP_CONFLICT", "Another loop changed this step");
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
-    void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}) })
+    void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId } })
       .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";

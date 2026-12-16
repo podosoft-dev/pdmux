@@ -316,6 +316,40 @@ describe("a workflow that pauses itself", () => {
   });
 });
 
+describe("when a workflow that was off counts as switched on", () => {
+  /** A run that fails, which switches the workflow off. */
+  const failOnce = async (h: EngineFixture, id: string): Promise<void> => {
+    await go(h, id);
+    await h.answer("ship", { exitCode: 1 });
+    expect((await row(h, id)).pausedByRunId).not.toBeNull();
+    h.clock.now += MINUTE;
+  };
+
+  it("[TC-PDFLOW-961] switched on again after it paused itself, it keeps the time; after a person switched it off, it starts anew", async () => {
+    const h = await engineFixture();
+    const id = await made(h, running("Deploy", "ship", FAILED));
+    const on = (await h.service.get(ORG, id)).enabledAt;
+    expect(on).toBe(new Date(h.clock.now).toISOString());
+    await failOnce(h, id);
+    expect((await h.service.get(ORG, id)).enabledAt).toBe(on);
+    expect((await h.service.setEnabled(ORG, id, OWNER, true)).enabledAt).toBe(on);
+    await h.service.setEnabled(ORG, id, OWNER, false);
+    h.clock.now += MINUTE;
+    expect((await h.service.setEnabled(ORG, id, OWNER, true)).enabledAt).toBe(new Date(h.clock.now).toISOString());
+  });
+
+  it("[TC-PDFLOW-961] one that was on without a kept time keeps its last change before the pause", async () => {
+    const h = await engineFixture();
+    const id = await made(h, running("Deploy", "ship", FAILED));
+    const workflows = h.db.getRepository(Workflow);
+    const changed = new Date(h.clock.now);
+    await workflows.update({ id }, { enabledAt: null, updatedAt: changed });
+    await failOnce(h, id);
+    expect((await workflows.findOneOrFail({ where: { id } })).updatedAt).not.toEqual(changed);
+    expect((await h.service.setEnabled(ORG, id, OWNER, true)).enabledAt).toBe(changed.toISOString());
+  });
+});
+
 describe("a workflow a person switched off", () => {
   it("[TC-PDFLOW-941] [TC-PDFLOW-942] a run that waited stays queued when the one before it ends, and goes on when the workflow is switched on", async () => {
     const h = await engineFixture();

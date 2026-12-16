@@ -901,6 +901,9 @@
           "format": "uuid",
           "type": "string"
         },
+        "context": {
+          "$ref": "#/$defs/execContext"
+        },
         "cwd": {
           "anyOf": [
             {
@@ -2233,6 +2236,30 @@
     "epochSeconds": {
       "minimum": 0,
       "type": "integer"
+    },
+    "execContext": {
+      "additionalProperties": true,
+      "properties": {
+        "nodeId": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "runId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "workflowId": {
+          "format": "uuid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "runId",
+        "workflowId",
+        "nodeId"
+      ],
+      "type": "object"
     },
     "execResult": {
       "additionalProperties": true,

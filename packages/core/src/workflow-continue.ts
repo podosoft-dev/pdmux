@@ -261,7 +261,8 @@ export function planRunContinue(
 		}
 	}
 	const loose = first.group !== undefined ? definition.nodes.filter((node) => node.group === first.group).map((node) => node.id) : [];
-	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, ...(run.subject ? { subject: run.subject } : {}), ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
+	// The new run has values of its own for `run.*`, whatever they are: given here so that a step that reads them can be started from.
+	const context: TemplateContext = { inputs: run.inputs, trigger: run.trigger ?? {}, nodes, run: { id: '', workflowId: '', dryRun: false }, ...(run.subject ? { subject: run.subject } : {}), ...(Object.keys(repeat).length > 0 ? { repeat } : {}), ...(loose.length > 0 ? { loose } : {}) };
 	const path = unresolved(first, context, options.checkTrigger !== false);
 	if (path !== null) return { ok: false, code: 'REFERENCE_UNRESOLVED', message: `${first.id} reads ${path}, which this run does not have`, path };
 

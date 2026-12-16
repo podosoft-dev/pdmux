@@ -92,6 +92,7 @@ const EXPECTED_DEFS = [
 	'diffFile',
 	'dispatchResult',
 	'epochSeconds',
+	'execContext',
 	'execResult',
 	'fsChunk',
 	'fsDir',

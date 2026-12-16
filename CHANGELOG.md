@@ -188,6 +188,8 @@
   write, and no run starts until a person turns it on again. The list and the workflow's page say why
   and link the run, the run's notice says that the workflow was paused, and the audit log has
   `workflow.pause`. The API and the MCP tools answer `paused` and `heldRuns`. Adds columns to `workflows`.
+  Switched on again after such a pause, a workflow with `skip.createdBefore: "enabled"` still finds the
+  issues made while it was stopped.
 - Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
   the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.
@@ -208,6 +210,11 @@
   When the host did not keep a value whole, or the call was recorded before the update, the check
   takes `no-record` instead of passing. Needs agent 0.1.51 on the host; an older one is not asked and
   the step says which version it needs.
+- A step can say which run it belongs to: `{{ run.id }}`, `{{ run.workflowId }}` and `{{ run.dryRun }}`
+  work in every field that takes a template, the clean-up and repeat groups included. The commands a
+  run starts (`host.exec` and `agent.judge`) also get `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and
+  `PDMUX_NODE_ID` in their environment, so a lock file or a log line can name its run. The variables
+  need agent 0.1.51 on the host; an older one runs the command without them.
 
 ## 0.23.0
 

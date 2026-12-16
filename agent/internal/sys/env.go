@@ -41,19 +41,22 @@ const EnvSessionID = "PDMUX_SESSION_ID"
 func ChildEnv() []string { return WithoutAgentEnv(os.Environ()) }
 
 // WithoutAgentEnv returns environ without the AgentEnv entries.
-func WithoutAgentEnv(environ []string) []string {
+func WithoutAgentEnv(environ []string) []string { return EnvWithout(environ, AgentEnv...) }
+
+// EnvWithout returns environ without the entries of names, the others in order.
+func EnvWithout(environ []string, names ...string) []string {
 	out := make([]string, 0, len(environ))
 	for _, entry := range environ {
 		name, _, _ := strings.Cut(entry, "=")
-		if !isAgentEnv(name) {
+		if !isNamed(name, names) {
 			out = append(out, entry)
 		}
 	}
 	return out
 }
 
-func isAgentEnv(name string) bool {
-	for _, control := range AgentEnv {
+func isNamed(name string, names []string) bool {
+	for _, control := range names {
 		// Windows names are case-insensitive, and so is the agent's own lookup there.
 		if name == control || runtime.GOOS == "windows" && strings.EqualFold(name, control) {
 			return true

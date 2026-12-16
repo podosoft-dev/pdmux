@@ -90,7 +90,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
   is not there. A definition with any problem is not saved, and the API answers 400
   `WORKFLOW_INVALID` with the list in `details.issues`.
 - **Templates are path substitution, nothing else**: `{{ inputs.x }}`, `{{ trigger.body.x }}`,
-  `{{ nodes.<id>.output.y }}`, `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` (§5.5), and in a
+  `{{ nodes.<id>.output.y }}`, `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` (§5.5), `{{ run.id }}`,
+  `{{ run.workflowId }}` and `{{ run.dryRun }}` (§3.18), and in a
   clean-up step `{{ end.status }}` and the rest of §5.3. No expressions, no functions, no code. A path that does not resolve
   is an error and the step does nothing.
 - **An input left empty** is one of two things, and the definition says which. An optional `string` or `text` input with a
@@ -214,7 +215,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
-| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `outcomes` makes the command choose a branch by its own result (§3.16) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected` |
+| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `outcomes` makes the command choose a branch by its own result (§3.16). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected` |
 | `agent.judge` | runs the Claude Code CLI once on a host (`hostId` or the session's host) and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
@@ -1569,6 +1570,9 @@ starts with the ones made from then on. The time it goes by is the workflow's `e
 - Switching the workflow off and on again is a new start: what was made while it was off is passed
   over. Switching on a workflow that is on, and saving a new definition, change nothing. A run
   started by hand while the workflow is off goes by the last time it was on.
+- A workflow that **paused itself** (`pauseOn`, §5.9) and is switched on again goes on where it was: its
+  `enabledAt` stays, so the issues made while it was stopped are found. After a person switched it off,
+  switching it on is a new start as above.
 - A workflow that **was never switched on** finds nothing, and the step's `enabledAt` is `null`: the
   run page says why. A run started about one issue still takes that issue, however old it is.
 - On GitHub the newest issues are read first whatever `order` says, up to the bound below, so old
@@ -2014,6 +2018,36 @@ already typed stays typed. The run still holds the session afterwards: `lease.re
 the step, because the run has given its sessions back by then; to end the CLI after a failure too, lead the failure edge of
 the step before to an `agent.stop`. A trace goes on from it by `success` and sends nothing, and a dry run
 does end the CLI (§5.6).
+
+### 3.18 What a step knows of its own run
+
+A script that a workflow calls can be told which run called it, so that what it leaves behind (a lock file, a log line,
+a folder) names the run it belongs to.
+
+- **In a template**: `{{ run.id }}`, `{{ run.workflowId }}` and `{{ run.dryRun }}` (`true` in a dry run, `false` in any
+  other), in every field that takes a template. They are the same in every step of a run: in a repeat group each pass
+  reads the same values, and so does the clean-up. Any other name under `run` is refused when the workflow is saved
+  (`TEMPLATE_SYNTAX`). A trace has no run, so it makes none of them up: it lists them as not filled in and says that they
+  are settled when the run starts, and a condition on one is not decided there.
+- **In the environment of a command**: every command a run starts (`host.exec` and `agent.judge`, in the clean-up and in a
+  dry run too) gets `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`. A command started any other way, such as
+  MCP's `run_command`, has none of the three, even if the agent's own environment has them.
+
+```json
+{ "id": "lock", "type": "host.exec", "config": {
+    "session": "pick", "command": "/opt/tools/take-lock", "args": ["release", "--run", "{{ run.id }}"] } }
+```
+
+⚠ Four things a script has to allow for:
+
+- **The variables need agent 0.1.51 on the host.** An older agent runs the command without them, and the step does not
+  say so. A script should do something sensible when they are missing; an argument (`{{ run.id }}`) works with any agent.
+- **They are a label, not a proof.** Any program on the host can set the same names. Do not decide from them alone that a
+  caller may do something.
+- **A server the command starts keeps them.** A tmux server started by a run's command holds that run's values in its
+  global environment, and every later session of that server inherits them, long after the run has ended.
+- **A coding CLI in a session does not have them.** It runs in the session's shell, which no run started; give it the id
+  in its prompt.
 
 ## 4. Choosing a session
 

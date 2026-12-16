@@ -223,6 +223,8 @@ export function unfilledSentence(item: Pick<TraceUnfilled, "code"> & Partial<Pic
   const words = copy.trace.unfilledWhy as Record<string, string>;
   // Known to be missing or empty, which a person settles in the inputs and not in an earlier step.
   if (item.fails && item.code === "TEMPLATE_MISSING" && item.expression?.startsWith("{{ inputs.")) return copy.trace.unfilledWhy.INPUT_MISSING;
+  // Nothing is missing or misspelt: a run's own values exist once it starts.
+  if (item.code === "TEMPLATE_MISSING" && item.expression?.startsWith("{{ run.")) return words["run-value"] ?? "";
   return words[item.code] ?? words.TEMPLATE_MISSING ?? "";
 }
 

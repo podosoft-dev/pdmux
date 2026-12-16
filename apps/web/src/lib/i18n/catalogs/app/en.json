@@ -2162,7 +2162,7 @@
       "constraintNumber": "A whole number from {min} to {max}",
       "constraintText": "Up to {max} characters",
       "constraintChoice": "One of the listed choices",
-      "templateHint": "Fields that take text can use values from the run:\n{{ inputs.name }} — an input\n{{ trigger.body.field }} — the webhook body\n{{ trigger.event.field }} — the event\n{{ nodes.ID.output.field }} — an earlier step",
+      "templateHint": "Fields that take text can use values from the run:\n{{ inputs.name }} — an input\n{{ trigger.body.field }} — the webhook body\n{{ trigger.event.field }} — the event\n{{ nodes.ID.output.field }} — an earlier step\n{{ run.id }} — this run's id\n{{ run.workflowId }} — this workflow's id\n{{ run.dryRun }} — true in a dry run, false otherwise",
       "programPlaceholder": "Choose a program",
       "programSearch": "Search, or type a new program id",
       "programDefine": "Define “{program}” as a new program…",
@@ -3621,6 +3621,7 @@
         "INPUT_MISSING": "This input has no value, or is empty, when the run starts. Give it a value or a default.",
         "TEMPLATE_MISSING": "There is nothing at that place yet. No earlier step gives it, or the name is wrong.",
         "MARKED": "There is no value on this path. The text goes out with — in its place.",
+        "run-value": "The value is settled when the run starts, so there is none here.",
         "TEMPLATE_SYNTAX": "This template cannot be read.",
         "TEXT_TOO_LONG": "The text is too long."
       },

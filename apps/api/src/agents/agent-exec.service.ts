@@ -1,7 +1,7 @@
 import { ProductLogger } from "../logging/product-logger";
 import { randomUUID } from "node:crypto";
 
-import type { ExecResult } from "@pdmux/protocol";
+import type { ExecContext, ExecResult } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
 import { HostsService } from "../hosts/hosts.service";
@@ -51,7 +51,7 @@ export class AgentExecService {
   async run(
     organizationId: string,
     hostId: string,
-    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string },
+    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext },
   ): Promise<ExecResult> {
     // Through the scope gate, so this cannot reach a host outside the key's scope.
     const host = await this.hosts.get(organizationId, hostId);
@@ -81,6 +81,8 @@ export class AgentExecService {
         timeoutMs,
         // ⚠ NEVER LOGGED, here or below: it can carry a prompt.
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
+        // The workflow run the command is for; a command asked for by a person or an MCP key has none.
+        ...(input.context ? { context: input.context } : {}),
       },
     };
 

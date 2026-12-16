@@ -1362,6 +1362,24 @@ export const EXEC_OUTPUT_MAX = 64_000;
 export const EXEC_STDIN_MAX = 64_000;
 
 /**
+ * Which workflow run a command belongs to. The agent gives it to the command as `PDMUX_RUN_ID`,
+ * `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`, and removes those three names from what the command
+ * would inherit when there is no context.
+ *
+ * ⚠ THREE FIXED NAMES, NOT AN ENVIRONMENT. A frame that carried names of its own could set the
+ * loader's or the shell's variables for a command its author never saw.
+ *
+ * ⚠ A LABEL, NOT A PROOF. Anything on the host can set the same variables; a script that has to
+ * know asks the server. An agent older than 0.1.51 ignores this and runs the command as before.
+ */
+export const execContextSchema = z.object({
+	runId: z.guid(),
+	workflowId: z.guid(),
+	nodeId: z.string().min(1).max(64),
+});
+export type ExecContext = z.infer<typeof execContextSchema>;
+
+/**
  * Run one command on the host and report how it went.
  *
  * WHY THIS EXISTS RATHER THAN DRIVING A TERMINAL: a PTY session hands back a
@@ -1391,6 +1409,8 @@ export const agentExecSchema = z.object({
 	 * standard input, as before. ⚠ NEVER LOGGED: it can carry a prompt.
 	 */
 	stdin: z.string().max(EXEC_STDIN_MAX).optional(),
+	/** The run and the step this command is for (`execContextSchema`). Absent for a command no workflow runs. */
+	context: execContextSchema.optional(),
 });
 export type AgentExec = z.infer<typeof agentExecSchema>;
 

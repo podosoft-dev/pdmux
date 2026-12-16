@@ -2162,7 +2162,7 @@
       "constraintNumber": "{min}~{max} 사이의 정수",
       "constraintText": "최대 {max}자",
       "constraintChoice": "목록에 있는 값 중 하나",
-      "templateHint": "글을 넣는 칸에는 실행의 값을 쓸 수 있습니다:\n{{ inputs.name }} — 입력\n{{ trigger.body.field }} — 웹훅 본문\n{{ trigger.event.field }} — 이벤트\n{{ nodes.ID.output.field }} — 앞 단계의 결과",
+      "templateHint": "글을 넣는 칸에는 실행의 값을 쓸 수 있습니다:\n{{ inputs.name }} — 입력\n{{ trigger.body.field }} — 웹훅 본문\n{{ trigger.event.field }} — 이벤트\n{{ nodes.ID.output.field }} — 앞 단계의 결과\n{{ run.id }} — 이 실행의 번호\n{{ run.workflowId }} — 이 워크플로의 번호\n{{ run.dryRun }} — 시험 실행이면 true, 아니면 false",
       "programPlaceholder": "프로그램 선택",
       "programSearch": "검색하거나 새 프로그램 ID 입력",
       "programDefine": "“{program}”을(를) 새 프로그램으로 정의…",
@@ -3621,6 +3621,7 @@
         "INPUT_MISSING": "실행이 시작될 때 이 입력에 값이 없거나 비어 있습니다. 값을 주거나 기본값을 정하세요.",
         "TEMPLATE_MISSING": "그 자리에 아직 값이 없습니다. 앞선 단계가 값을 주지 않거나 이름이 틀렸습니다.",
         "MARKED": "이 경로에서는 값이 없습니다. 글은 그 자리에 —를 적고 나갑니다.",
+        "run-value": "실행을 시작할 때 정해지는 값이라 여기에는 없습니다.",
         "TEMPLATE_SYNTAX": "이 템플릿을 읽을 수 없습니다.",
         "TEXT_TOO_LONG": "글이 너무 깁니다."
       },

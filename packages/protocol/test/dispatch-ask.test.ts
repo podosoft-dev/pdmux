@@ -91,6 +91,20 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 		expect(agentExecSchema.safeParse({ commandId, command: 'cat', stdin: 'x'.repeat(EXEC_STDIN_MAX + 1) }).success).toBe(false);
 	});
 
+	it('[TC-PDPROTO-061] an exec may name its run, its workflow and its step, and nothing else', () => {
+		const context = { runId: commandId, workflowId: '00000000-0000-4000-8000-0000000000b1', nodeId: 'build' };
+		const exec = (value: unknown) => agentExecSchema.safeParse({ commandId, command: 'true', context: value });
+		expect(exec(context).data?.context).toEqual(context);
+		// Not for a workflow: no context at all, not an empty one.
+		expect(agentExecSchema.parse({ commandId, command: 'true' })).not.toHaveProperty('context');
+		for (const bad of [{ ...context, runId: 'run-1' }, { ...context, workflowId: '' }, { ...context, nodeId: '' }, { ...context, nodeId: 'n'.repeat(65) }, { runId: commandId }, {}]) {
+			expect(exec(bad).success, JSON.stringify(bad)).toBe(false);
+		}
+		expect(exec({ ...context, nodeId: 'n'.repeat(64) }).success).toBe(true);
+		// A name of the sender's own is dropped: the frame carries no environment.
+		expect(exec({ ...context, env: { LD_PRELOAD: '/x' }, PATH: '/x' }).data?.context).toEqual(context);
+	});
+
 	it('[TC-PDPROTO-021] refuses an unknown key name and an unknown action', () => {
 		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'keys', keys: ['f13'] }).success).toBe(false);
 		expect(agentDispatchSchema.safeParse({ commandId, backend: 'tmux', action: 'keys', keys: ['Enter'] }).success).toBe(false);

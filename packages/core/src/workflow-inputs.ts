@@ -13,7 +13,7 @@ import type { PatternAsk } from './workflow-match.js';
 import { execOutcomeBranches } from './workflow-exec.js';
 import { emptyInputMessage, emptySetting } from './workflow-empty-inputs.js';
 import { missingRule } from './workflow-person-text.js';
-import { PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
+import { nothingAt, PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
 import { edgeConditions, HANDOFF_TYPE, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 /** The most bytes of text one prompt, one answer or one reminder may carry once its templates are filled in. */
@@ -178,7 +178,7 @@ export function renderNodeFields(node: Pick<WorkflowNode, 'type' | 'config'> & {
 				const filled = partialJson(value, ctx, missing, syntax, options.budget);
 				fields.push({ field: name, value: JSON.stringify(filled) });
 				for (const item of syntax) problems.push({ field: name, expression: `{{ ${item.path} }}`, code: 'TEMPLATE_SYNTAX', message: item.message });
-				for (const path of missing) problems.push({ field: name, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: `Nothing at ${path}` });
+				for (const path of missing) problems.push({ field: name, expression: `{{ ${path} }}`, code: 'TEMPLATE_MISSING', message: nothingAt(path) });
 			}
 		} else if (kind === 'save') {
 			// `issue.get`'s `save` block: the folder on the host is a template (the other settings of the block are not).

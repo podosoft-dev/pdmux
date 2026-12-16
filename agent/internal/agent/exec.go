@@ -84,12 +84,7 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 		Dir:       cwd,
 		MaxOutput: execOutputMax,
 		KeepTail:  true,
-	}
-	if loginPath != "" {
-		// ⚠ THE SERVICE'S ENVIRONMENT WITH ONLY PATH REPLACED. A CLI whose shebang is
-		// `#!/usr/bin/env node` finds its interpreter through the child's PATH, and the
-		// service's is the distro's. No shell is involved: this is an environment entry.
-		options.Env = sys.EnvWithPath(os.Environ(), loginPath)
+		Env:       commandEnv(os.Environ(), loginPath, command.Context),
 	}
 	if command.Stdin != nil {
 		// Written to the process's standard input, which is then closed. ⚠ NEVER

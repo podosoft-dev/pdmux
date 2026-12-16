@@ -393,7 +393,8 @@ is not a measurement** — it changes the machine — so its limits live in the 
 rather than in the agent's good intentions.
 
 ```
-server -> agent   { type: 'exec', exec: { commandId, command, args[], cwd|null, timeoutMs, stdin? } }
+server -> agent   { type: 'exec', exec: { commandId, command, args[], cwd|null, timeoutMs, stdin?,
+                                         context?: { runId, workflowId, nodeId } } }
 agent  -> server  { type: 'execResult', result: { commandId, exitCode, stdout, stderr,
                                                   truncated, timedOut, code|null, message } }
 ```
@@ -410,6 +411,14 @@ as before. It is how a caller hands a command a long text (a prompt, a patch) wi
 in an argument. ⚠ **It is never logged**, since it can carry a prompt, and it does not bring a
 shell back: `command` and `args` are still executed directly. A command that never reads its
 input still finishes; the agent stops writing when the process exits or the timeout fires.
+
+`context`, when present, is the workflow run the command is for: two GUIDs and a node id of 1 to
+64 characters. The agent gives them to the command as `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and
+`PDMUX_NODE_ID`. It removes those three names from what the command would inherit whether or not
+there is a context, so a command asked for by a person or through MCP has none of them. ⚠ **The
+names are fixed and the frame carries no others**: a frame with an environment of its own could set
+the loader's or the shell's variables. An agent older than 0.1.51 ignores `context` and runs the
+command as before, without the variables.
 
 ⚠ **The executable is RESOLVED, not merely looked up on `PATH`.** A service manager's
 environment is not a person's: launchd passes neither homebrew prefix and systemd omits
