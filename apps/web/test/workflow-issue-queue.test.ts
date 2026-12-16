@@ -65,7 +65,7 @@ describe("[TC-PDWEB-190] what issue.find passed over is said in a sentence, in b
   it("reads stored output defensively: a malformed skipped block is nothing, not an error", () => {
     expect(skippedOf({ found: true })).toBeNull();
     expect(skippedOf({ skipped: "x" })).toBeNull();
-    expect(skippedOf({ skipped: { total: 1, reasons: { held: 1 }, keys: [{ key: "A-1", reason: "held" }, { key: 5, reason: "held" }, { key: "B-1", reason: "nope" }] } })).toEqual({ total: 1, reasons: { held: 1, attempts: 0, cooldown: 0, subject: 0 }, keys: [{ key: "A-1", reason: "held" }], leftOut: 0 });
+    expect(skippedOf({ skipped: { total: 1, reasons: { held: 1 }, keys: [{ key: "A-1", reason: "held" }, { key: 5, reason: "held" }, { key: "B-1", reason: "nope" }] } })).toEqual({ total: 1, reasons: { held: 1, attempts: 0, cooldown: 0, subject: 0, created: 0 }, keys: [{ key: "A-1", reason: "held" }], leftOut: 0 });
   });
 });
 

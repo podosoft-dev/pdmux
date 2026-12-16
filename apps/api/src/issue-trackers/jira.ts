@@ -4,6 +4,8 @@
  * - Search: Cloud's `/rest/api/3/search` was removed; `/rest/api/3/search/jql` replaces it
  *   (token paging, no total). Data Center keeps `/rest/api/2/search`.
  *   https://confluence.atlassian.com/display/JIRAKB/Run+JQL+search+query+using+Jira+Cloud+REST+API
+ * - `issue.find` with a `skip` block asks for the matches' keys and times first, then reads the issue it
+ *   takes: what to pass over is decided here, never written into the query (`CandidateOptions.passOver`).
  * - A Cloud comment or description is an Atlassian Document; Data Center takes wiki text
  *   (`jira-document.ts`).
  * - A status is changed by a transition, whose id depends on the issue's workflow and its
@@ -24,24 +26,35 @@
  * - Labels are added and removed with `update` verbs, without reading them first; Jira
  *   refuses a label holding a space.
  */
-import { ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { bodyOf, capAttachments, capComments, descriptionOf, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
+import { ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_PATTERN, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, ISSUE_SKIP_LIMITS, JIRA_ISSUE_KEY_PATTERN, type JiraDeployment, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { bodyOf, capAttachments, capComments, descriptionOf, isoTime, ISSUE_FIELD_MAX, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { adfFromText, textFromAdf, wikiFromText } from "./jira-document";
-import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
 
 const PROJECT_KEY = /^[A-Z][A-Z0-9_]{0,254}$/;
-const FIELDS = ["summary", "description", "labels", "status", "reporter"];
+const FIELDS = ["summary", "description", "labels", "status", "reporter", "created", "updated"];
 /** Atlassian's API gateway, which a scoped token must use; it is not a page a person opens. */
 const GATEWAY_ORIGIN = "https://api.atlassian.com";
+
+/** Keys asked for in one page of the list. */
+const LIST_PAGE = 100;
 
 /** A JQL string literal. */
 function quoted(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 }
 
+/**
+ * A time so many minutes ago, as JQL writes it: relative, so it means the same in whatever time zone Jira reads the query.
+ * Past a day it is in days, and always the next whole one: the caller looks at each issue's own time after it.
+ */
+function ago(minutes: number): string {
+  return minutes <= 1_440 ? `"-${minutes}m"` : `"-${Math.ceil(minutes / 1_440) + 1}d"`;
+}
+
 /** The JQL `issue.find` sends: every condition joined with AND, open issues only, in the node's order. */
-export function jiraQuery(query: IssueQuery, exclude: readonly string[] = []): string {
+export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null): string {
   const clauses: string[] = [];
   if (query.project) {
     if (!PROJECT_KEY.test(query.project)) throw new TrackerFailure("ISSUE_PROJECT_INVALID", "A Jira project is its key, such as OPS", "never");
@@ -54,8 +67,8 @@ export function jiraQuery(query: IssueQuery, exclude: readonly string[] = []): s
   if (query.author) clauses.push(`reporter = ${quoted(query.author)}`);
   clauses.push("statusCategory != Done");
   if (query.jql && query.jql.trim() !== "") clauses.push(`(${query.jql.trim()})`);
-  // Keys are matched against the key pattern, so nothing but a key reaches the query.
-  if (exclude.length > 0) clauses.push(`key NOT IN (${exclude.join(", ")})`);
+  if (query.createdAfter) clauses.push(`created >= ${ago(query.createdAfter.minutesAgo)}`);
+  if (recent) clauses.push(`(created >= "-${recent.minutes}m" OR status CHANGED AFTER "-${recent.minutes}m")`);
   return `${clauses.join(" AND ")} ORDER BY created ${query.order === "newest" ? "DESC" : "ASC"}, key ${query.order === "newest" ? "DESC" : "ASC"}`;
 }
 
@@ -81,6 +94,8 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
       labels: Array.isArray(fields.labels) ? fields.labels.slice(0, ISSUE_FIELD_MAX.labels).filter((label): label is string => typeof label === "string").map((label) => short(label, ISSUE_FIELD_MAX.label)) : [],
       state: isRecord(fields.status) ? short(stringOf(fields.status.name), ISSUE_FIELD_MAX.state) : "",
       author: isRecord(fields.reporter) ? shortOrNull(stringOf(fields.reporter.displayName), ISSUE_FIELD_MAX.person) : null,
+      createdAt: isoTime(fields.created),
+      updatedAt: isoTime(fields.updated),
     };
   };
 
@@ -110,15 +125,56 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     };
   };
 
-  async function search(query: IssueQuery, limit: number, exclude: readonly string[]): Promise<TrackedIssue[]> {
-    const jql = jiraQuery(query, exclude);
+  async function search(jql: string, limit: number, fields: readonly string[], page: Record<string, string | number> = {}): Promise<{ issues: Record<string, unknown>[]; answer: Record<string, unknown> }> {
+    const more = Object.entries(page).map(([name, value]) => `&${name}=${encodeURIComponent(value)}`).join("");
     const answer = cloud
-      ? await request({ method: "POST", path: `${api}/search/jql`, body: { jql, maxResults: limit, fields: FIELDS } })
-      : await request({ method: "GET", path: `${api}/search?jql=${encodeURIComponent(jql)}&maxResults=${limit}&fields=${FIELDS.join(",")}` });
+      ? await request({ method: "POST", path: `${api}/search/jql`, body: { jql, maxResults: limit, fields, ...page } })
+      : await request({ method: "GET", path: `${api}/search?jql=${encodeURIComponent(jql)}&maxResults=${limit}&fields=${fields.join(",")}${more}` });
     if (!isRecord(answer.json) || !Array.isArray(answer.json.issues)) {
       throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "Jira did not answer with a list of issues", "never", answer.status);
     }
-    return answer.json.issues.filter(isRecord).map(issueOf);
+    return { issues: answer.json.issues.filter(isRecord), answer: answer.json };
+  }
+
+  /** Leaves the issue with no assignee, and reads it back. Not `-1`: that is the project's default assignee, not nobody. */
+  async function clearAssignee(issuePath: string, key: string): Promise<void> {
+    const allowed = "check that its project allows issues without an assignee";
+    const answer = await request({ method: "PUT", path: `${issuePath}/assignee`, body: cloud ? { accountId: null } : { name: null }, accept: [400] });
+    if (answer.status === 400) throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `Jira refused to clear the assignee of ${key}; ${allowed}${refusal(answer.json) ? `: ${refusal(answer.json)}` : ""}`, "never", 400);
+    const read = await request({ method: "GET", path: `${issuePath}?fields=assignee` });
+    const now = isRecord(read.json) && isRecord(read.json.fields) ? read.json.fields.assignee : undefined;
+    if (now === null) return;
+    // ⚠ NOT SAID IS NOT NOBODY: only a null is an issue without an assignee.
+    if (!isRecord(now)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", `Jira did not say who ${key} is assigned to now`, "never", read.status);
+    throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `Jira did not clear the assignee of ${key}; ${allowed}`, "never", read.status);
+  }
+
+  /** Lists the matches' keys and times, and reads each issue the caller does not pass over when it comes to it. */
+  async function* candidates(query: IssueQuery, options: CandidateOptions, ended: (bound: boolean) => void): AsyncGenerator<TrackedIssue> {
+    const jql = jiraQuery(query);
+    let offered = 0;
+    let listed = 0;
+    let page: Record<string, string | number> | null = {};
+    while (page !== null && listed < ISSUE_SKIP_LIMITS.listedKeys) {
+      const { issues, answer } = await search(jql, LIST_PAGE, ["created", "updated"], page);
+      for (const item of issues) {
+        listed += 1;
+        const key = stringOf(item.key);
+        const fields = isRecord(item.fields) ? item.fields : {};
+        if (!JIRA_ISSUE_KEY_PATTERN.test(key) || options.passOver({ key, createdAt: isoTime(fields.created), updatedAt: isoTime(fields.updated) })) continue;
+        const read = await request({ method: "GET", path: `${api}/issue/${encodeURIComponent(key)}?fields=${FIELDS.join(",")}`, accept: [404] });
+        // Deleted since it was listed.
+        if (read.status === 404 || !isRecord(read.json)) continue;
+        yield issueOf({ ...read.json, key });
+        if (++offered >= options.limit) return ended(true);
+      }
+      // Cloud hands out a token while there is more; Data Center counts from a start. Either may answer with fewer than asked.
+      const token = stringOf(answer.nextPageToken);
+      if (issues.length === 0) page = null;
+      else if (cloud) page = token === "" ? null : { nextPageToken: token };
+      else page = typeof answer.total === "number" && listed < answer.total ? { startAt: listed } : null;
+    }
+    ended(page !== null);
   }
 
   return {
@@ -164,18 +220,18 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
     },
 
     async find(query: IssueQuery): Promise<TrackedIssue | null> {
-      return (await search(query, 1, []))[0] ?? null;
+      const found = (await search(jiraQuery(query), 1, FIELDS)).issues[0];
+      return found ? issueOf(found) : null;
     },
 
-    candidates(query: IssueQuery, options: { limit: number; exclude: readonly string[] }): IssueCandidates {
-      // ⚠ Left out of the query, not read and skipped: a long list of held issues must not use up the few candidates looked at.
-      const exclude = options.exclude.filter((key) => JIRA_ISSUE_KEY_PATTERN.test(key)).slice(0, ISSUE_SKIP_LIMITS.excludedKeys);
-      return {
-        issues: (async function* (): AsyncGenerator<TrackedIssue> {
-          yield* await search(query, options.limit, exclude);
-        })(),
-        leftOut: exclude.length,
-      };
+    async recent(query: IssueQuery, window: RecentWindow): Promise<TrackedIssue | null> {
+      const found = (await search(jiraQuery(query, window), 1, FIELDS)).issues[0];
+      return found ? issueOf(found) : null;
+    },
+
+    candidates(query: IssueQuery, options: CandidateOptions): IssueCandidates {
+      let bound = false;
+      return { issues: candidates(query, options, (reached) => (bound = reached)), bounded: () => bound };
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {
@@ -189,7 +245,9 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         await request({ method: "PUT", path: issuePath, body: { update: { labels } } });
       }
       let assignee: string | null = null;
-      if (change.assignee != null) {
+      if (change.assignee === ISSUE_ASSIGNEE_NONE) {
+        await clearAssignee(issuePath, key);
+      } else if (change.assignee != null) {
         let who = change.assignee;
         if (who === ISSUE_ASSIGNEE_SELF) {
           const me = await request({ method: "GET", path: `${api}/myself` });
@@ -239,7 +297,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
         const page = browse(key);
         comment = { id, url: page && id ? `${page}?focusedCommentId=${encodeURIComponent(id)}` : null };
       }
-      return { key, url: browse(key), added: [...change.addLabels], removed: [...change.removeLabels], assignee, status, comment };
+      return { key, url: browse(key), added: [...change.addLabels], removed: [...change.removeLabels], assignee, ...(change.assignee === ISSUE_ASSIGNEE_NONE ? { unassigned: true as const } : {}), status, comment };
     },
   };
 }

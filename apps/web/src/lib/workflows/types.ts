@@ -14,6 +14,8 @@ export interface WorkflowSummary {
   name: string;
   description: string | null;
   enabled: boolean;
+  /** When it was last switched on, kept while it is off; null when it never was, absent on an older API. */
+  enabledAt?: string | null;
   triggerType: string;
   currentVersion: number;
   ownerId: string;

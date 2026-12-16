@@ -185,7 +185,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
-| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, and `skipped` when it passed issues over (§3.10) |
+| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
 | `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `session`, the issue and its files written to that session's host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `claim.set` | says what the run's session works on: `repo`, `issue`, `branch`, `paths`, `stage` (§3.11); branch `overlap` or `clear`, and the claim is set either way | `claimId`, the claim's fields, `created`, `changed`, `adopted`, `overlaps` (at most 10), `overlapCount` |
@@ -401,9 +401,33 @@ against either tracker by changing only the connection.
   (`https://<site>.atlassian.net`) as well, so issue links point where people open them.
   `project` is a project key and an issue key is `PROJ-12`. The search adds the labels, the
   reporter (`author`, an account id) and `statusCategory != Done` to the node's `jql`, which may
-  not hold its own `ORDER BY` (`ISSUE_QUERY_ORDER`; `order` sets it). A label cannot hold a space.
+  not hold its own `ORDER BY` (`ISSUE_QUERY_ORDER`; `order` sets it). `jql` is the query itself, not
+  a template: one that holds `{{` is refused when the workflow is saved (a workflow saved with one
+  before still runs as it did). A label cannot hold a space.
   `status` is the name of a transition or of the status it leads to; an issue already in that
   status is left alone, and a status no transition reaches fails with `ISSUE_TRANSITION_NOT_FOUND`.
+- **Looking without taking (`peek`).** A find makes the issue it finds the run's subject (§3.10), so
+  other runs pass it over. With `peek: true` it only looks: the branch and the output are the same,
+  but the issue does not become the run's, nothing holds it, and a run that only looked stays a
+  check-only run (§3.15). `peek` and `skip` exclude each other (`FIELD_INVALID`): `skip` chooses which
+  issue to take.
+- **Is there anything new? (`recentMinutes`).** With `peek`, 5 to 1440: only an issue that became
+  something to do that many minutes ago or later is found. `none` then means "nothing new", and the
+  output repeats `recentMinutes`.
+  - On GitHub: an open issue made since, opened again since, or given one of the node's `labels`
+    since. An old issue somebody only commented on is not new. It reads at most 300 issues, 300
+    events and 10 older issues; when that does not reach back to the start of the time and nothing
+    was found, the step fails with `ISSUE_RECENT_UNKNOWN` (its retry setting applies), never `none`.
+  - On Jira: `(created >= "-30m" OR status CHANGED AFTER "-30m")` joined to the rest of the query.
+  - A tracker's search may show a change late. Ask about a longer time than the schedule's interval,
+    such as 30 minutes on a schedule of 10.
+
+  ```text
+  every 10 minutes
+    └─ look (issue.find, peek, recentMinutes 30)
+         ├─ none  → tidy up, or start the work that waits for a quiet time
+         └─ found → nothing: the workflow whose issue it is takes it
+  ```
 - **Reading an issue in full (`issue.get`).** `issue.find` passes only the description, cut at 8,000
   characters; `issue.get` reads up to 32,000. `issue.get` also reads the latest `comments` (default 10, at most 50; 0 reads none),
   oldest first, each with its `author` (a GitHub login, or a Jira display name), `createdAt` and
@@ -493,6 +517,11 @@ against either tracker by changing only the connection.
   (read from `/user`, or Jira's `/myself`). It is plain text, not a template. A tracker that will
   not assign that account fails the step with `ISSUE_ASSIGNEE_REFUSED` and is not retried (GitHub
   answers 200 and silently drops a login that cannot be assigned, so the answer is read back).
+  **`@none` leaves the issue with no assignee**: on GitHub every assignee is taken off, however many
+  there are. The output then has `assignee: null` and `unassigned: true`; an issue that had none
+  already is a success too. It is read back in the same way, and a Jira project that does not allow
+  an issue without an assignee fails the step with `ISSUE_ASSIGNEE_REFUSED`. `null` is not a value
+  for it: to leave the assignee alone, leave the field out.
   `ISSUE_ASSIGNEE_INVALID` is an identifier the server would not send.
 - **Order of an update.** Labels, then the assignee, then the status, then the comment, because the
   comment is the only change that is not safe to repeat. An update that changes nothing is refused when the
@@ -1424,13 +1453,51 @@ leaves dry runs out unless `includeDry=true` (`includeDry` on the tool) asks for
 |---|---|
 | `held` | `workflow`: pass over an issue an open run of **this workflow** is about. `any`: an open run of **any workflow** of the organisation. `off`: do not look at open runs |
 | `maxAttempts` | 1 to 20. Pass over an issue this workflow has already run that many times. Empty is no limit |
+| `countStatuses` | The endings that count as an attempt: one or more of `succeeded`, `failed`, `cancelled`, `handed-over`, each once. Absent, all four. Only beside `maxAttempts` |
+| `resetOnChange` | `true`: count the attempts from the start again once the issue changed after this workflow's last run about it ended. Only beside `maxAttempts` |
 | `cooldownMinutes` | 0 to 1440. Pass over an issue whose last run of this workflow ended less than this long ago. 0 is no wait |
+| `createdBefore` | `"enabled"`, its only value: pass over an issue made before the workflow was last switched on. Absent, an issue's age does not matter |
 
-Every **ended run of this workflow** about the issue counts as an attempt, however it ended
-(succeeded, failed, cancelled or handed over), and the runs are remembered for 30 days. A **dry
+Without `countStatuses` every **ended run of this workflow** about the issue counts as an attempt,
+however it ended (succeeded, failed, cancelled or handed over), and the runs are remembered for 30
+days. A queue whose runs often end well without taking the issue on (a check that decides "not for
+me") names `["failed", "cancelled"]`, so that only the runs that broke use up the limit. The
+cool-down does not read `countStatuses`: it follows **every** ended run, or an issue the query
+still returns would be started again at once.
+
+With `resetOnChange` an issue at its limit comes back by itself when somebody changes it: a
+comment, an edit, a label or a status, whatever the tracker counts as an update (`updated_at` on
+GitHub, `updated` on Jira).
+
+- The change has to be later than the end of this workflow's last run about the issue, its
+  clean-up included, by more than a minute: what the run wrote to the issue itself, and an
+  automation that answered it at once, are not a change. While a clean-up still runs nothing counts.
+- The find that takes such an issue answers `attemptsReset: true`, and from that run on the attempts
+  are counted again up to `maxAttempts`.
+- A **bot's** comment is a change too: the trackers do not say who. Keep `cooldownMinutes` at 10 or
+  more, so that a bot that writes after every run cannot start the issue again without a pause. The
+  editor says so when the wait is shorter. The cool-down holds for a changed issue as for any other.
+- A tracker that does not say when the issue changed is read as "not changed".
+
+With `createdBefore: "enabled"` a workflow switched on over a project that already has many issues
+starts with the ones made from then on. The time it goes by is the workflow's `enabledAt`
+(`GET /workflows/:id`, `workflow_get`; the editor shows it beside the switch).
+
+- Switching the workflow off and on again is a new start: what was made while it was off is passed
+  over. Switching on a workflow that is on, and saving a new definition, change nothing. A run
+  started by hand while the workflow is off goes by the last time it was on.
+- A workflow that **was never switched on** finds nothing, and the step's `enabledAt` is `null`: the
+  run page says why. A run started about one issue still takes that issue, however old it is.
+- On GitHub the newest issues are read first whatever `order` says, up to the bound below, so old
+  open issues cannot hide new ones; `oldest` then takes the oldest of those read. On Jira the query
+  has `created >= "-…m"` (in days past one day) and each issue's own time decides.
+- For a workflow that was on before the server kept this time, the time of its last change stands in.
+  Switch it off and on to set it.
+
+A **dry
 run** (§5.6) counts for none of the three: it holds no issue while it is open, is no attempt and
 starts no cool-down. An issue is
-passed over for the first reason that applies, in this order: `held`, `attempts`, `cooldown`. An
+passed over for the first reason that applies, in this order: `created`, `held`, `attempts`, `cooldown`. An
 issue that is **the run's own subject is never passed over**, which is how a person gets another
 try: continue the run (§5.2), or start a run by hand with that issue as its subject.
 
@@ -1438,14 +1505,16 @@ A stored definition **without** a `skip` block behaves exactly as before: it tak
 matching issue, whatever other runs did. The editor gives a **new** `issue.find` node the block
 `held: workflow`, 3 attempts and 30 minutes.
 
-- **How far it looks.** It looks past the issues it passes over, but at a bounded number of
-  candidates: **90 on GitHub** (three pages of 30, read as it goes) and **10 on Jira**. On Jira the
-  issues to pass over (at most 100 keys) are left out of the JQL itself (`key NOT IN (…)`), so a long
-  list of held issues does not use up the 10; `leftOut` says how many. Past the bound the answer is
-  `none`.
-- **What it says.** When it passed issues over, or left some out, the output has
-  `skipped: { total, reasons: { held, attempts, cooldown }, keys: [{ key, reason }], leftOut }`, the
-  keys being the first 20. When the search stopped at its bound and passed over everything it looked
+- **How far it looks.** It looks past the issues it passes over, but at a bounded number of them:
+  **90 on GitHub** (three pages of 30, read as it goes) and **500 on Jira**, where it first asks for
+  the keys and times of the matching issues only (100 to a page) and reads the issue it takes in
+  full. On Jira it tries at most 10 issues that another run then takes first. No key the runs
+  remember is ever written into the JQL, so an issue that was deleted or moved since cannot
+  make Jira refuse the query. Past the bound the answer is `none`.
+- **What it says.** When it passed issues over, the output has
+  `skipped: { total, reasons: { held, attempts, cooldown, subject, created }, keys: [{ key, reason }], leftOut }`,
+  the keys being the first 20; `leftOut` is 0 (a run recorded by an earlier version may have a number
+  there: the issues kept out of a Jira query). When the search stopped at its bound and passed over everything it looked
   at, `skipped.boundReached` is `true`: `none` then means "none among the first ones", not "nothing
   to do". The run's page says it in a sentence.
 - **Taking an issue is atomic.** The find takes the issue by writing the run's subject in **one
@@ -1464,7 +1533,7 @@ find (issue.find, skip: held workflow)
   └─ found → take (issue.update: status "In progress", assignee "@me") → work … → done
 
 clean-up (cleanup.start, when: both)
-  └─ back (issue.update: issue "{{ subject.key }}", status "To do")
+  └─ back (issue.update: issue "{{ subject.key }}", status "To do", assignee "@none")
 ```
 
 - **Counting how runs ended.** `GET /workflows` (and the MCP tool `workflow_list`) carries
@@ -2337,7 +2406,7 @@ webhook body that says `dryRun` is a body, not an option).
   what it would have sent, rendered, cut on whole characters at the size a real answer is kept to.
   `wouldSend` never holds a connection's address, its stored headers or a request's query string:
   an `http.request` keeps `method`, `path` and `body`; an `issue.update` keeps `key`, `addLabels`,
-  `removeLabels`, `assignee` (as the step names it, `@me` included; null when the step leaves the
+  `removeLabels`, `assignee` (as the step names it, `@me` and `@none` included; null when the step leaves the
   assignee alone), `status` and `comment`; a `notify` keeps `title`, `message` and `level`; a save
   keeps `folder`, `files` (each `path`, relative to the folder, and `size` in bytes) and `skipped`
   (`name` and `reason`, as a real save reports them); a claim keeps `action` (`set` or `release`),

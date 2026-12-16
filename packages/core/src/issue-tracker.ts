@@ -115,9 +115,11 @@ export const ISSUE_BODY_MAX = 8_000;
 
 /**
  * `issue.update`'s `assignee`: a GitHub login, a Jira Cloud account id or a Jira Data Center
- * user name, or `@me` for the account the connection's credentials belong to.
+ * user name, `@me` for the account the connection's credentials belong to, or `@none` to leave
+ * the issue with no assignee (on GitHub, which may have several, every one is taken off).
  */
 export const ISSUE_ASSIGNEE_SELF = '@me';
+export const ISSUE_ASSIGNEE_NONE = '@none';
 export const ISSUE_ASSIGNEE_PATTERN = /^(?:@me|[A-Za-z0-9:_.@\[\]-]{1,128})$/;
 
 /**
@@ -146,21 +148,36 @@ export const ISSUE_GET_LIMITS = {
  * `held`: an issue that is the subject of an open run of this workflow (`workflow`), of any
  * workflow of the organization (`any`), or is not looked at (`off`). `maxAttempts` skips an
  * issue this workflow already ran that many times; `cooldownMinutes` one whose last run ended
- * less than that ago. Every ended run with the issue as its subject counts, whatever its ending.
+ * less than that ago. Every ended run with the issue as its subject counts, whatever its ending,
+ * unless `countStatuses` names the endings that count. With `resetOnChange`, an issue that changed
+ * after this workflow's last run about it ended is counted from the start again.
  */
 export const ISSUE_SKIP_HELD = ['workflow', 'any', 'off'] as const;
 export type IssueSkipHeld = (typeof ISSUE_SKIP_HELD)[number];
+/** How a run may end, for `skip.countStatuses`: which endings `maxAttempts` counts. Absent, all of them. */
+export const ISSUE_SKIP_COUNT_STATUSES = ['succeeded', 'failed', 'cancelled', 'handed-over'] as const;
+export type IssueSkipCountStatus = (typeof ISSUE_SKIP_COUNT_STATUSES)[number];
+/**
+ * `issue.find`'s `recentMinutes`: only what became something to do this recently (made, opened again, given a label the node
+ * asks for). Not under 5, for a tracker's search shows a change late; not over a day, for it is a question about "lately".
+ */
+export const ISSUE_RECENT_MINUTES = { min: 5, max: 1_440 } as const;
+
+/** The one value of `skip.createdBefore`: pass over the issues made before the workflow was last switched on. */
+export const ISSUE_CREATED_BEFORE_ENABLED = 'enabled';
 export const ISSUE_SKIP_LIMITS = {
 	maxAttempts: { min: 1, max: 20 },
 	cooldownMinutes: { min: 0, max: 1_440 },
 	/**
-	 * Candidates one `issue.find` looks at before it gives up, per tracker. GitHub has no way to leave
-	 * keys out of a query, so it reads up to three pages of 30 and skips in the server; Jira leaves
-	 * the skipped keys out of the query and looks at the first few that remain.
+	 * Candidates one `issue.find` looks at before it gives up, per tracker. Neither is told which issues
+	 * to leave out: GitHub has no way to, and a deleted issue's key can make Jira refuse the whole query.
+	 * GitHub is read up to three pages of 30. Of a Jira the matches' keys and times are listed first (at
+	 * most `listedKeys`), and the first few that are not passed over are read.
 	 */
 	candidates: { github: 90, jira: 10 },
-	/** Most keys a Jira query leaves out. A longer list leaves out the most recently held first. */
-	excludedKeys: 100,
+	listedKeys: 500,
+	/** With `resetOnChange`, a shorter cool-down than this lets a tracker's own bots start the same issue over and over: the editor says so. */
+	resetCooldownAdvised: 10,
 	/** Skipped keys named in the output; the counts cover all of them. */
 	reportedKeys: 20,
 } as const;
@@ -205,8 +222,8 @@ export interface IssueSaveSkipped {
 /** What a new `issue.find` node in the editor starts with. */
 export const ISSUE_SKIP_DEFAULT = { held: 'workflow', maxAttempts: 3, cooldownMinutes: 30 } as const;
 
-/** Why an issue was skipped. `held`: another run holds it (or took it a moment ago). `subject`: nobody holds it, but it is not this run's own subject, which a run with a hold rule works on alone. */
-export const ISSUE_SKIP_REASONS = ['held', 'attempts', 'cooldown', 'subject'] as const;
+/** Why an issue was skipped. `held`: another run holds it (or took it a moment ago). `subject`: nobody holds it, but it is not this run's own subject, which a run with a hold rule works on alone. `created`: it was made before the workflow was last switched on (`createdBefore`). */
+export const ISSUE_SKIP_REASONS = ['held', 'attempts', 'cooldown', 'subject', 'created'] as const;
 export type IssueSkipReason = (typeof ISSUE_SKIP_REASONS)[number];
 
 /** What `issue.find` says it passed over. Absent from the output when nothing was. */
@@ -215,7 +232,7 @@ export interface IssueSkipped {
 	reasons: Record<IssueSkipReason, number>;
 	/** At most `ISSUE_SKIP_LIMITS.reportedKeys`, in the order they were met. */
 	keys: Array<{ key: string; reason: IssueSkipReason }>;
-	/** Keys a Jira query left out, which are not counted above: they may not have matched it anyway. */
+	/** Keys left out of the query itself, which are not counted above. 0 since every issue passed over is counted; a run from before that has its number. */
 	leftOut: number;
 	/** Set when `issue.find` stopped at its bound with every issue it looked at passed over: there may be more it did not look at. */
 	boundReached?: boolean;
@@ -254,6 +271,9 @@ export interface TrackedIssue {
 	state: string;
 	/** The GitHub login, or the Jira reporter's display name. */
 	author: string | null;
+	/** When the issue was made and last changed, ISO 8601 in UTC; null when the tracker did not say it in a way that can be read. */
+	createdAt: string | null;
+	updatedAt: string | null;
 }
 
 /** One comment `issue.get` returns, oldest of the chosen ones first. */

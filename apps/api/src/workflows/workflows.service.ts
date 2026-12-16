@@ -11,6 +11,7 @@ import { assertTraceCaller } from "./trace-input";
 import { runForReadKey } from "./run-redaction";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
+import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { mayAnswerApproval } from "./approval-access";
 import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
@@ -69,6 +70,8 @@ export interface WorkflowSummary {
   name: string;
   description: string | null;
   enabled: boolean;
+  /** When it was last switched on, kept while it is off; null when it never was. */
+  enabledAt: string | null;
   triggerType: string;
   currentVersion: number;
   ownerId: string;
@@ -426,6 +429,7 @@ export class WorkflowsService {
       name: definition.name,
       description: definition.description ?? null,
       enabled: options.enabled ?? true,
+      enabledAt: enabledAtAfter(null, options.enabled ?? true, this.now()),
       triggerType: trigger?.type ?? "trigger.manual",
       currentVersion: 1,
       webhookTokenHash: null,
@@ -466,7 +470,7 @@ export class WorkflowsService {
     this.assertMay(workflow, actor);
     const { definition } = await this.current(workflow);
     await this.schedule({ ...workflow, enabled }, definition);
-    await this.repos.workflows.update({ id }, { enabled, updatedAt: new Date(this.now()) });
+    await this.repos.workflows.update({ id }, { enabled, enabledAt: enabledAtAfter(workflow, enabled, this.now()), updatedAt: new Date(this.now()) });
     return this.get(organizationId, id);
   }
 
@@ -1109,6 +1113,7 @@ export class WorkflowsService {
         name: row.name,
         description: row.description,
         enabled: row.enabled,
+        enabledAt: switchedOnAt(row)?.toISOString() ?? null,
         triggerType: row.triggerType,
         currentVersion: row.currentVersion,
         ownerId: row.ownerId,

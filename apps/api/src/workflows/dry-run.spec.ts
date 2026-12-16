@@ -65,6 +65,9 @@ describe("[TC-PDFLOW-269] a dry run's way out sends what reads and records what 
     const found: unknown[] = [];
     const real: IssueTrackerClient = {
       find: async (query) => (found.push(query), null),
+      recent: async () => {
+        throw new Error("not read here");
+      },
       get: async () => {
         throw new Error("not read here");
       },

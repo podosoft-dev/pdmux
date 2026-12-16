@@ -43,6 +43,7 @@ import {
   WORKFLOW_NODE_TYPES,
   type WorkflowDefinition,
   type WorkflowField,
+  findOnlyLooks,
   type WorkflowIssue,
   type WorkflowNode,
   workflowLanguage,
@@ -51,6 +52,7 @@ import { DISPATCH_KEYS } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { issueField } from "./graph";
+import { assigneeSummary } from "./queue-text";
 import { scheduleSummary } from "./schedule-text";
 
 export type FieldWidget = "text" | "textarea" | "number" | "switch" | "select" | "lines" | "tags" | "keys" | "options" | "judgeChoices" | "checkRules" | "since" | "session" | "program" | "model" | "effort" | "permission" | "schedule" | "hosts" | "host" | "connection" | "json" | "localized" | "choices" | "outcomes" | "execOutcomes" | "skip" | "save" | "facts" | "approvers" | "questions";
@@ -147,6 +149,9 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
     if (name === "field") return format !== "json";
     return format === null && (TASK_RESULT_FIELDS as readonly string[]).includes(name);
   }
+  // `skip` chooses an issue to take, and a find that only looks takes none; "lately" is asked only of such a look.
+  if (type === "issue.find" && name === "skip") return findOnlyLooks(config);
+  if (type === "issue.find" && name === "recentMinutes") return !findOnlyLooks(config);
   // The session an issue is saved to means nothing to a node that does not save.
   if (type === "issue.get" && name === "session" && config.save === undefined) return true;
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
@@ -661,11 +666,11 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "http.request":
       return [text(config.method), `${text(config.connection)}${text(config.path)}`].filter(Boolean).join(" ");
     case "issue.find":
-      return [text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
+      return [findOnlyLooks(config) ? copy.sheet.findLooks : "", text(config.connection), text(config.project), labelList(config.labels)].filter(Boolean).join(" · ");
     case "issue.get":
       return [text(config.connection), text(config.issue)].filter(Boolean).join(" · ");
     case "issue.update":
-      return [labelList(config.addLabels, "+"), labelList(config.removeLabels, "−"), text(config.assignee) ? `@${text(config.assignee).replace(/^@/, "")}` : "", text(config.status) ? `→ ${text(config.status)}` : ""].filter(Boolean).join(" ");
+      return [labelList(config.addLabels, "+"), labelList(config.removeLabels, "−"), assigneeSummary(text(config.assignee), copy), text(config.status) ? `→ ${text(config.status)}` : ""].filter(Boolean).join(" ");
     case "claim.set":
       return [text(config.repo), text(config.issue), (copy.values.stage as Record<string, string>)[text(config.stage)] ?? ""].filter(Boolean).join(" · ");
     case "claim.check":
@@ -696,14 +701,27 @@ export function paletteGroup(type: string): "triggers" | "session" | "agent" | "
   return "flow";
 }
 
-/** A node's `skip` block as the form draws it, or null when the node has none (it looks at every issue). */
-export function skipOf(value: unknown): { held: string; maxAttempts?: number; cooldownMinutes?: number } | null {
+/** A node's `skip` block as the form draws it; null when the node has none (it looks at every issue). */
+export interface SkipForm {
+  held: string;
+  maxAttempts?: number;
+  cooldownMinutes?: number;
+  countStatuses?: string[];
+  resetOnChange?: boolean;
+  createdBefore?: string;
+}
+
+/** ⚠ A KEY LEFT OUT HERE IS LOST: the form writes the block back from this, so one a tool set goes with the next edit by hand. */
+export function skipOf(value: unknown): SkipForm | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const block = value as Record<string, unknown>;
   return {
     held: typeof block.held === "string" ? block.held : "off",
     ...(typeof block.maxAttempts === "number" ? { maxAttempts: block.maxAttempts } : {}),
     ...(typeof block.cooldownMinutes === "number" ? { cooldownMinutes: block.cooldownMinutes } : {}),
+    ...(Array.isArray(block.countStatuses) ? { countStatuses: block.countStatuses.filter((status): status is string => typeof status === "string") } : {}),
+    ...(typeof block.resetOnChange === "boolean" ? { resetOnChange: block.resetOnChange } : {}),
+    ...(typeof block.createdBefore === "string" ? { createdBefore: block.createdBefore } : {}),
   };
 }
 
@@ -725,10 +743,16 @@ export function withSave(block: NonNullable<ReturnType<typeof saveOf>>, key: "fo
   return value === undefined || value === "" || value === false ? rest : { ...rest, [key]: value };
 }
 
-/** The block with one number set, or taken out when the box is empty (an empty box is "no limit", not zero). */
-export function withSkip(rule: NonNullable<ReturnType<typeof skipOf>>, key: "maxAttempts" | "cooldownMinutes", value: number | undefined): Record<string, unknown> {
+/**
+ * The block with one number set, or taken out when the box is empty (an empty box is "no limit", not zero). The settings
+ * about what counts as a try go with the limit they are about: without it the definition is refused.
+ */
+export function withSkip(rule: SkipForm, key: "maxAttempts" | "cooldownMinutes", value: number | undefined): Record<string, unknown> {
   const { [key]: _removed, ...rest } = rule;
-  return value === undefined ? rest : { ...rest, [key]: value };
+  if (value !== undefined) return { ...rest, [key]: value };
+  if (key !== "maxAttempts") return rest;
+  const { countStatuses: _count, resetOnChange: _reset, ...limitless } = rest as SkipForm;
+  return { ...limitless };
 }
 
 /** A node's `questions` block as the form draws it, or null when a person answers what the CLI asks. */

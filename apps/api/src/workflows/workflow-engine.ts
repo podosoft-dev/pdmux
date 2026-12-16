@@ -73,10 +73,10 @@ import {
   WORKFLOW_EVENT_SEVERITIES,
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
+  findOnlyLooks,
   ISSUE_GET_LIMITS,
   ISSUE_SKIP_LIMITS,
   type IssueSkipHeld,
-  type IssueSkipReason,
   type RunSubject,
   ISSUE_RATE_LIMIT_WAIT_MAX_MS,
   CLAIM_STEP_OVERLAPS,
@@ -142,7 +142,9 @@ import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, NotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
-import { cleanSubject, skipIsActive, skipReasons, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
+import { peekAt } from "./issue-peek";
+import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
+import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
@@ -1275,7 +1277,7 @@ export class WorkflowEngine {
       continuedFromNodeId: input.nodeId,
       // A dry run continues dry: its earlier steps sent nothing, and the rest must not either.
       dryRun: from.dryRun,
-      // The same issue: a continued run is another try at it, and its find does not skip it (`skipReasons`).
+      // The same issue: a continued run is another try at it, and its find does not skip it (`QueueMemory`).
       subjectKey: from.subjectKey,
       subjectUrl: from.subjectUrl,
       createdAt: this.date(),
@@ -3710,6 +3712,7 @@ export class WorkflowEngine {
       const rule = skipRuleOf(node.config.skip);
       const limit = ISSUE_SKIP_LIMITS.candidates[connection.kind === "jira" ? "jira" : "github"];
       operation = async () => {
+        if (findOnlyLooks(node.config)) return peekAt(client, query, node.config.recentMinutes, this.now());
         if (!rule) {
           const issue = await client.find(query);
           if (issue) await this.setSubject(run, issue);
@@ -3853,48 +3856,54 @@ export class WorkflowEngine {
 
   /**
    * `issue.find` with a `skip` block: the issues a query matches, in order, passing over those
-   * `skipReasons` names, until one can be taken. A candidate that cannot be taken because
+   * `QueueMemory` names, until one can be taken. A candidate that cannot be taken because
    * another run took it a moment ago is passed over as `held`, and the next one is tried.
    * It looks at no more than `limit` candidates and says what it passed over (`SkipReport`).
    */
   private async findPassingOver(run: WorkflowRun, client: IssueTrackerClient, query: IssueQuery, rule: SkipRule, limit: number): Promise<Record<string, unknown>> {
     const own = (await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } }))?.subjectKey ?? null;
-    const reasons = skipIsActive(rule) ? await this.skipMemory(run, rule, own) : new Map();
-    const { issues, leftOut } = client.candidates(query, { limit, exclude: [...reasons.keys()] });
-    const report = new SkipReport(leftOut);
-    let looked = 0;
-    for await (const issue of issues) {
-      looked += 1;
-      const reason = reasons.get(issue.key);
-      if (reason) {
-        report.add(issue.key, reason);
-        continue;
-      }
-      const taken = await this.takeSubject(run, issue, rule.held);
+    const enabled = rule.createdAfterEnabled ? enabledWindow(await this.repos.workflows.findOne({ where: { id: run.workflowId } }), this.now()) : null;
+    const since = enabled ? { enabledAt: enabled.after === null ? null : new Date(enabled.after).toISOString() } : {};
+    // Never switched on, so nothing was made after it: the tracker is not asked. A run started about an issue takes that one.
+    if (enabled?.after === null && own === null) return { found: false, ...since };
+    const memory = await this.skipMemory(run, rule, own, enabled);
+    const report = new SkipReport();
+    const search = client.candidates({ ...query, createdAfter: own === null ? enabled?.query ?? null : null }, {
+      limit,
+      passOver: (issue) => {
+        const { reason } = memory.judge(issue);
+        if (reason !== null) report.add(issue.key, reason);
+        return reason !== null;
+      },
+    });
+    for await (const issue of search.issues) {
+      const verdict = memory.judge(issue);
+      const reset = verdict.reason === null && verdict.reset;
+      const taken = await this.takeSubject(run, issue, rule.held, reset);
       if (taken !== true) {
         report.add(issue.key, taken);
         continue;
       }
-      return { found: true, ...issue, ...report.toOutput() };
+      return { found: true, ...issue, ...(reset ? { attemptsReset: true } : {}), ...report.toOutput() };
     }
     // ⚠ "NONE" AFTER A SEARCH THAT STOPPED AT ITS BOUND IS NOT "NOTHING TO DO": say the bound was reached.
-    if (looked >= limit) report.reachedBound();
-    return { found: false, ...report.toOutput() };
+    if (search.bounded()) report.reachedBound();
+    return { found: false, ...since, ...report.toOutput() };
   }
 
   /** The runs that decide what `rule` skips: those still open anywhere in the organization, and this workflow's ended ones. */
-  private async skipMemory(run: WorkflowRun, rule: SkipRule, ownKey: string | null): Promise<Map<string, IssueSkipReason>> {
-    const rows = await this.repos.runs.find({
+  private async skipMemory(run: WorkflowRun, rule: SkipRule, ownKey: string | null, enabled: EnabledWindow | null): Promise<QueueMemory> {
+    const rows = !skipIsActive(rule) ? [] : await this.repos.runs.find({
       where: [
         // ⚠ NOT A DRY RUN'S: a dry run changes nothing outside itself, so it holds nothing, is no try and starts no cool-down.
         { organizationId: run.organizationId, subjectKey: Not(IsNull()), status: In(OPEN_RUN), dryRun: false },
         { organizationId: run.organizationId, workflowId: run.workflowId, subjectKey: Not(IsNull()), status: In(FINAL_RUN), dryRun: false },
       ],
-      select: { id: true, workflowId: true, subjectKey: true, status: true, finishedAt: true },
+      select: { id: true, workflowId: true, subjectKey: true, subjectReset: true, status: true, finishedAt: true, updatedAt: true, cleanupStatus: true },
       order: { createdAt: "DESC" },
       take: SUBJECT_MEMORY_ROWS,
     });
-    return skipReasons(rows, rule, { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now() });
+    return new QueueMemory(rows, rule, { workflowId: run.workflowId, runId: run.id, ownKey, now: this.now(), ...(enabled ? { createdAfter: enabled.after } : {}) });
   }
 
   /** The issue becomes the run's subject unless the run has one (the first wins). */
@@ -3916,7 +3925,7 @@ export class WorkflowEngine {
    * A run that already has a subject keeps it (the first wins). With a hold rule it may then take that issue and no
    * other, for a second issue would be held by nobody: a plain run could take it too.
    */
-  private async takeSubject(run: WorkflowRun, issue: { key: string; url: string | null }, held: IssueSkipHeld): Promise<true | "held" | "subject"> {
+  private async takeSubject(run: WorkflowRun, issue: { key: string; url: string | null }, held: IssueSkipHeld, reset = false): Promise<true | "held" | "subject"> {
     const subject = cleanSubject(issue);
     if (!subject) return true;
     const current = await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true } });
@@ -3927,7 +3936,7 @@ export class WorkflowEngine {
     }
     const write = async (manager: Repository<WorkflowRun>["manager"]): Promise<number> => {
       const builder = manager.createQueryBuilder().update(this.repos.runs.target)
-        .set({ subjectKey: subject.key, subjectUrl: subject.url })
+        .set({ subjectKey: subject.key, subjectUrl: subject.url, ...(reset ? { subjectReset: true } : {}) })
         .where('"id" = :id AND "subjectKey" IS NULL', { id: run.id });
       if (held !== "off") {
         builder.andWhere(

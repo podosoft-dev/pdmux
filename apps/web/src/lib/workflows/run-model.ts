@@ -185,6 +185,9 @@ export function hiddenOutputKeys(nodeType: string): readonly string[] {
   if (nodeType === HANDOFF_TYPE) return ["message"];
   // A check's verdicts are said as one sentence per rule (`checkLines`), not as raw JSON.
   if (nodeType === "session.check") return ["verdicts", "passed"];
+  // Said as a sentence (`issueStepSentence`).
+  if (nodeType === "issue.find") return ["attemptsReset", "enabledAt", "recentMinutes"];
+  if (nodeType === "issue.update") return ["unassigned"];
   return [];
 }
 

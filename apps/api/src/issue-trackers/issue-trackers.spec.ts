@@ -59,11 +59,11 @@ const LIST = "/repos/acme/app/issues?state=open&labels=ready,good%20first%20issu
 describe("[TC-PDFLOW-034] GitHub: the next issue, labels, status and a comment through the connection", () => {
   it("skips pull requests, takes the oldest issue and says it the same way as every tracker", async () => {
     const pr = { number: 3, title: "A pull request", pull_request: { url: "x" } };
-    const issue = { number: 5, title: "Crash on save", body: "Steps", html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" } };
+    const issue = { number: 5, title: "Crash on save", body: "Steps", html_url: "https://github.com/acme/app/issues/5", labels: [{ name: "ready" }], state: "open", user: { login: "octo" }, created_at: "2026-12-01T08:00:00Z", updated_at: "2026-12-02T09:30:00Z" };
     const { send, sent } = fakeTracker({ [`GET ${LIST}&page=1`]: { status: 200, json: [pr, issue] } });
     const client = issueTrackerClient(tracker("github", "https://api.github.com"), send, 5_000);
     const found = await client?.find({ project: "acme/app", labels: ["ready", "good first issue"], author: "octo", jql: null, order: "oldest" });
-    expect(found).toEqual({ kind: "github", key: "acme/app#5", number: 5, title: "Crash on save", body: "Steps", bodyTruncated: false, url: "https://github.com/acme/app/issues/5", labels: ["ready"], state: "open", author: "octo" });
+    expect(found).toEqual({ kind: "github", key: "acme/app#5", number: 5, title: "Crash on save", body: "Steps", bodyTruncated: false, url: "https://github.com/acme/app/issues/5", labels: ["ready"], state: "open", author: "octo", createdAt: "2026-12-01T08:00:00.000Z", updatedAt: "2026-12-02T09:30:00.000Z" });
     expect(sent[0]?.headers.authorization).toBe("Bearer s3cret");
     // A page of nothing but pull requests is not the end of the queue.
     const full = Array.from({ length: 30 }, (_, index) => ({ ...pr, number: 100 + index }));
@@ -153,14 +153,14 @@ describe("[TC-PDFLOW-035] Jira: JQL, Atlassian documents and transitions by name
 
   it("Cloud searches /search/jql and flattens the description; Data Center searches /search with the JQL in the query", async () => {
     const description = { type: "doc", version: 1, content: [{ type: "paragraph", content: [{ type: "text", text: "Line one" }, { type: "hardBreak" }, { type: "text", text: "line two" }] }, { type: "codeBlock", content: [{ type: "text", text: "npm test" }] }] };
-    const item = (body: unknown) => ({ key: "OPS-7", fields: { summary: "Fix login", description: body, labels: ["pdmux-auto"], status: { name: "To Do" }, reporter: { displayName: "Ana" } } });
+    const item = (body: unknown) => ({ key: "OPS-7", fields: { summary: "Fix login", description: body, labels: ["pdmux-auto"], status: { name: "To Do" }, reporter: { displayName: "Ana" }, created: "2026-12-10T19:00:00.000+0900", updated: "2026-12-11T10:00:00.000+0000" } });
     const cloud = fakeTracker({ "POST /rest/api/3/search/jql": { status: 200, json: { issues: [item(description)], isLast: true } } });
     const found = await issueTrackerClient(tracker("jira", "https://acme.atlassian.net"), cloud.send, 5_000)?.find({ project: "OPS", labels: ["pdmux-auto"], author: null, jql: null, order: "oldest" });
-    expect(cloud.sent[0]?.body).toEqual({ jql: 'project = "OPS" AND labels = "pdmux-auto" AND statusCategory != Done ORDER BY created ASC, key ASC', maxResults: 1, fields: ["summary", "description", "labels", "status", "reporter"] });
-    expect(found).toEqual({ kind: "jira", key: "OPS-7", number: null, title: "Fix login", body: "Line one\nline two\nnpm test", bodyTruncated: false, url: "https://acme.atlassian.net/browse/OPS-7", labels: ["pdmux-auto"], state: "To Do", author: "Ana" });
+    expect(cloud.sent[0]?.body).toEqual({ jql: 'project = "OPS" AND labels = "pdmux-auto" AND statusCategory != Done ORDER BY created ASC, key ASC', maxResults: 1, fields: ["summary", "description", "labels", "status", "reporter", "created", "updated"] });
+    expect(found).toEqual({ kind: "jira", key: "OPS-7", number: null, title: "Fix login", body: "Line one\nline two\nnpm test", bodyTruncated: false, url: "https://acme.atlassian.net/browse/OPS-7", labels: ["pdmux-auto"], state: "To Do", author: "Ana", createdAt: "2026-12-10T10:00:00.000Z", updatedAt: "2026-12-11T10:00:00.000Z" });
 
     const jql = encodeURIComponent('project = "OPS" AND statusCategory != Done ORDER BY created ASC, key ASC');
-    const server = fakeTracker({ [`GET /jira/rest/api/2/search?jql=${jql}&maxResults=1&fields=summary,description,labels,status,reporter`]: { status: 200, json: { issues: [item("Plain text")] } } });
+    const server = fakeTracker({ [`GET /jira/rest/api/2/search?jql=${jql}&maxResults=1&fields=summary,description,labels,status,reporter,created,updated`]: { status: 200, json: { issues: [item("Plain text")] } } });
     const dc = issueTrackerClient(tracker("jira", "https://jira.example/jira", { deployment: "datacenter" }), server.send, 5_000);
     expect(await dc?.find({ project: "OPS", labels: [], author: null, jql: null, order: "oldest" })).toMatchObject({ key: "OPS-7", body: "Plain text", url: "https://jira.example/jira/browse/OPS-7" });
     // Through Atlassian's gateway the link comes from the site the connection names, or is absent.

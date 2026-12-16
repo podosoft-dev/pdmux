@@ -7185,8 +7185,8 @@ describe("[TC-PDFLOW-167] the issue queue: a run's subject and what issue.find p
     const holder = await started(h, queue({ held: "workflow" }));
     await settle(h);
     const workflow = { id: holder.workflowId };
-    const engine = h.engine as unknown as { skipMemory: () => Promise<Map<string, string>>; repos: { runs: { findOne: (...args: unknown[]) => Promise<unknown>; update: (...args: unknown[]) => Promise<unknown> } } };
-    const memory = spyOn(engine, "skipMemory").mockResolvedValue(new Map());
+    const engine = h.engine as unknown as { skipMemory: () => Promise<unknown>; repos: { runs: { findOne: (...args: unknown[]) => Promise<unknown>; update: (...args: unknown[]) => Promise<unknown> } } };
+    const memory = spyOn(engine, "skipMemory").mockResolvedValue({ judge: () => ({ reason: null, reset: false }) });
     const runs = engine.repos.runs;
     const original = runs.findOne.bind(runs);
     let reads = 0;
@@ -9423,7 +9423,7 @@ function finishedRun(workflowId: string, version: WorkflowVersion, at0: number, 
     id: randomUUID(), organizationId: ORG, workflowId, versionId: version.id, version: version.version, ownerId: "owner", ownerName: "Owner", ownerTier: null,
     trigger: "schedule", deliveryId: null, status: "succeeded", revision: 3, inputs: {}, definition: null, changes: null, triggerData: null, code: null, message: null,
     startedById: null, startedByName: null, startedViaKeyId: null, continuedFromRunId: null, continuedFromNodeId: null, subjectKey: null, subjectUrl: null,
-    cleanupStatus: "none", cleanupDeadlineAt: null, dryRun: false, checkOnly: false,
+    cleanupStatus: "none", cleanupDeadlineAt: null, dryRun: false, checkOnly: false, subjectReset: false,
     createdAt: new Date(at0), startedAt: new Date(at0), finishedAt: new Date(at0 + 1_000), updatedAt: new Date(at0),
   }, overrides) as WorkflowRun;
 }

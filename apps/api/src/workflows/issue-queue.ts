@@ -7,7 +7,10 @@
  * about those rows. They live 30 days, which is how long a workflow remembers an issue.
  */
 import {
+  ISSUE_CREATED_BEFORE_ENABLED,
+  ISSUE_SKIP_COUNT_STATUSES,
   ISSUE_SKIP_LIMITS,
+  type IssueSkipCountStatus,
   type IssueSkipHeld,
   type IssueSkipped,
   type IssueSkipReason,
@@ -17,7 +20,7 @@ import {
   textLength,
 } from "@pdmux/core";
 
-import type { WorkflowRunStatus } from "./workflow.entity";
+import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
 
@@ -25,79 +28,134 @@ const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "pau
 export interface SkipRule {
   held: IssueSkipHeld;
   maxAttempts: number | null;
+  /** The endings `maxAttempts` counts. */
+  countStatuses: readonly IssueSkipCountStatus[];
+  /** Count from the start again once the issue changed after the last run about it ended. */
+  resetOnChange: boolean;
   cooldownMinutes: number;
+  /** Pass over the issues made before the workflow was last switched on. */
+  createdAfterEnabled: boolean;
 }
 
 export function skipRuleOf(config: unknown): SkipRule | null {
   if (typeof config !== "object" || config === null || Array.isArray(config)) return null;
   const block = config as Record<string, unknown>;
+  const named = Array.isArray(block.countStatuses) ? ISSUE_SKIP_COUNT_STATUSES.filter((status) => (block.countStatuses as unknown[]).includes(status)) : [];
   return {
     held: block.held === "workflow" || block.held === "any" ? block.held : "off",
     maxAttempts: typeof block.maxAttempts === "number" ? block.maxAttempts : null,
+    countStatuses: named.length > 0 ? named : ISSUE_SKIP_COUNT_STATUSES,
+    resetOnChange: block.resetOnChange === true,
     cooldownMinutes: typeof block.cooldownMinutes === "number" ? block.cooldownMinutes : 0,
+    createdAfterEnabled: block.createdBefore === ISSUE_CREATED_BEFORE_ENABLED,
   };
 }
 
-/** Whether the rule can skip anything: with `held: off`, no attempts and no cool-down it is a node that looks at nothing. */
+/** Whether the rule can skip anything: with `held: off`, no attempts, no cool-down and no age it is a node that passes nothing over. */
 export function skipIsActive(rule: SkipRule): boolean {
-  return rule.held !== "off" || rule.maxAttempts !== null || rule.cooldownMinutes > 0;
+  return rule.held !== "off" || rule.maxAttempts !== null || rule.cooldownMinutes > 0 || rule.createdAfterEnabled;
 }
 
-/** The part of a run `skipReasons` reads. */
-export interface RunMemory {
-  id: string;
-  workflowId: string;
-  subjectKey: string | null;
-  status: WorkflowRunStatus;
-  finishedAt: Date | null;
-}
+/** The part of a run `QueueMemory` reads. */
+export type RunMemory = Pick<WorkflowRun, "id" | "workflowId" | "subjectKey" | "subjectReset" | "status" | "finishedAt" | "updatedAt" | "cleanupStatus">;
 
 /**
- * Why each issue the runs remember is to be skipped by `run`, by key: `held` first, then
- * `attempts`, then `cooldown`. An issue that is the run's own subject is never in it: a run
- * started by hand with the subject, or continued, is somebody's decision to try it again.
+ * How long after a run's end (its clean-up's, when it had one) a change to the issue is still the run's own: its last write,
+ * a tracker's rule answering that write, and two servers' clocks that differ. Chosen, not measured.
  */
-export function skipReasons(
-  memory: readonly RunMemory[],
-  rule: SkipRule,
-  context: { workflowId: string; runId: string; ownKey: string | null; now: number },
-): Map<string, IssueSkipReason> {
-  const byKey = new Map<string, { held: boolean; attempts: number; lastEnd: number }>();
-  for (const row of memory) {
-    const key = row.subjectKey;
-    if (key === null || key === context.ownKey || row.id === context.runId) continue;
-    const entry = byKey.get(key) ?? { held: false, attempts: 0, lastEnd: 0 };
-    byKey.set(key, entry);
-    if (OPEN.includes(row.status)) {
-      if (rule.held === "any" || (rule.held === "workflow" && row.workflowId === context.workflowId)) entry.held = true;
-    } else if (row.workflowId === context.workflowId) {
-      entry.attempts += 1;
-      entry.lastEnd = Math.max(entry.lastEnd, row.finishedAt?.getTime() ?? 0);
+export const RESET_GRACE_MS = 60_000;
+
+/** What the runs say about one issue. */
+interface Remembered {
+  held: boolean;
+  /** Runs that count, from the newest back to the one that started the count again. */
+  attempts: number;
+  /** The run that started the count again was met: what is older no longer counts. */
+  counted: boolean;
+  /** When this workflow's last run about the issue ended: the cool-down's start. 0 when none did. */
+  lastEnd: number;
+  /** The same, with the clean-up that followed it: a change after this is somebody else's. */
+  lastWrite: number;
+  /** A clean-up about the issue still runs, and may change it at any moment. */
+  cleaning: boolean;
+}
+
+/** Passed over for a reason, or free to take; `reset`: taking it starts the count of tries again. */
+export type SkipVerdict = { reason: IssueSkipReason } | { reason: null; reset: boolean };
+
+/**
+ * What the organization's runs remember of the issues they were about, and what `rule` makes of it for `run`: `created` first
+ * (it stays true however long one waits), then `held`, `attempts` and `cooldown`. An issue that is the run's own subject is never in it: a run started by hand with the
+ * subject, or continued, is somebody's decision to try it again.
+ *
+ * `memory` is newest first: a run that started the count again ends it for everything older.
+ */
+export class QueueMemory {
+  private readonly byKey = new Map<string, Remembered>();
+
+  constructor(
+    memory: readonly RunMemory[],
+    private readonly rule: SkipRule,
+    private readonly context: { workflowId: string; runId: string; ownKey: string | null; now: number; /** With `createdAfterEnabled`: when the workflow was switched on; null when it never was. */ createdAfter?: number | null },
+  ) {
+    for (const row of memory) {
+      const key = row.subjectKey;
+      if (key === null || key === context.ownKey || row.id === context.runId) continue;
+      const entry = this.byKey.get(key) ?? { held: false, attempts: 0, counted: false, lastEnd: 0, lastWrite: 0, cleaning: false };
+      this.byKey.set(key, entry);
+      const own = row.workflowId === context.workflowId;
+      if (OPEN.includes(row.status)) {
+        if (rule.held === "any" || (rule.held === "workflow" && own)) entry.held = true;
+      } else if (own) {
+        if (!entry.counted && (rule.countStatuses as readonly string[]).includes(row.status)) entry.attempts += 1;
+        const end = row.finishedAt?.getTime() ?? 0;
+        entry.lastEnd = Math.max(entry.lastEnd, end);
+        entry.lastWrite = Math.max(entry.lastWrite, end, row.cleanupStatus === "none" ? 0 : row.updatedAt.getTime());
+        if (row.cleanupStatus === "running") entry.cleaning = true;
+      }
+      if (own && row.subjectReset) entry.counted = true;
     }
   }
-  const reasons = new Map<string, IssueSkipReason>();
-  for (const [key, entry] of byKey) {
-    if (entry.held) reasons.set(key, "held");
-    else if (rule.maxAttempts !== null && entry.attempts >= rule.maxAttempts) reasons.set(key, "attempts");
-    else if (rule.cooldownMinutes > 0 && entry.attempts > 0 && context.now - entry.lastEnd < rule.cooldownMinutes * 60_000) reasons.set(key, "cooldown");
+
+  /** The times are the tracker's. One it did not say (null) reads as not changed, and as made before the workflow was switched on. */
+  judge(issue: { key: string; createdAt: string | null; updatedAt: string | null }): SkipVerdict {
+    if (this.tooOld(issue)) return { reason: "created" };
+    const entry = this.byKey.get(issue.key);
+    if (entry?.held) return { reason: "held" };
+    const reset = entry !== undefined && entry.attempts > 0 && this.changed(entry, issue.updatedAt);
+    if (entry && !reset && this.rule.maxAttempts !== null && entry.attempts >= this.rule.maxAttempts) return { reason: "attempts" };
+    // ⚠ AFTER EVERY RUN THAT ENDED, counted as a try or not: a run that does not count would otherwise be followed by another at once.
+    if (entry && entry.lastEnd > 0 && this.context.now - entry.lastEnd < this.rule.cooldownMinutes * 60_000) return { reason: "cooldown" };
+    // With a hold rule the run works on its own subject and no other (`takeSubject`), so another is not read either.
+    if (this.context.ownKey !== null && this.rule.held !== "off" && issue.key !== this.context.ownKey) return { reason: "subject" };
+    return { reason: null, reset };
   }
-  return reasons;
+
+  private tooOld(issue: { key: string; createdAt: string | null }): boolean {
+    const { createdAfter, ownKey } = this.context;
+    if (createdAfter === undefined || issue.key === ownKey) return false;
+    return createdAfter === null || issue.createdAt === null || Date.parse(issue.createdAt) < createdAfter;
+  }
+
+  /** Whether the issue changed after the last run about it ended, so that the count starts again. */
+  private changed(entry: Remembered, updatedAt: string | null): boolean {
+    if (!this.rule.resetOnChange || entry.lastWrite === 0 || entry.cleaning || updatedAt === null) return false;
+    return Date.parse(updatedAt) > entry.lastWrite + RESET_GRACE_MS;
+  }
 }
 
 /** What `issue.find` says it passed over, counted and with up to `reportedKeys` keys. */
 export class SkipReport {
-  private readonly counts: Record<IssueSkipReason, number> = { held: 0, attempts: 0, cooldown: 0, subject: 0 };
+  private readonly counts: Record<IssueSkipReason, number> = { held: 0, attempts: 0, cooldown: 0, subject: 0, created: 0 };
   private readonly named: Array<{ key: string; reason: IssueSkipReason }> = [];
   private total = 0;
 
   private bound = false;
 
-  constructor(private readonly leftOut: number) {}
-
   /** The search ended at its bound, not because there was no more to look at. */
   reachedBound(): void {
     // Passing over issues that are not the run's own subject says nothing about the search's bound: the run was never looking.
-    if (this.counts.held + this.counts.attempts + this.counts.cooldown > 0) this.bound = true;
+    if (this.counts.held + this.counts.attempts + this.counts.cooldown + this.counts.created > 0) this.bound = true;
   }
 
   add(key: string, reason: IssueSkipReason): void {
@@ -106,10 +164,10 @@ export class SkipReport {
     if (this.named.length < ISSUE_SKIP_LIMITS.reportedKeys) this.named.push({ key, reason });
   }
 
-  /** The output's `skipped`, or nothing when nothing was passed over or left out. */
+  /** The output's `skipped`, or nothing when nothing was passed over. */
   toOutput(): { skipped: IssueSkipped } | Record<string, never> {
-    if (this.total === 0 && this.leftOut === 0 && !this.bound) return {};
-    return { skipped: { total: this.total, reasons: { ...this.counts }, keys: [...this.named], leftOut: this.leftOut, ...(this.bound ? { boundReached: true } : {}) } };
+    if (this.total === 0 && !this.bound) return {};
+    return { skipped: { total: this.total, reasons: { ...this.counts }, keys: [...this.named], leftOut: 0, ...(this.bound ? { boundReached: true } : {}) } };
   }
 }
 

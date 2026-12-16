@@ -32,6 +32,7 @@ import {
 	type WorkflowNode,
 } from './workflow-definition.js';
 import { answerKeys, edgeConditions } from './workflow-definition.js';
+import { findOnlyLooks } from './issue-find.js';
 import { execOutcomes } from './workflow-exec.js';
 import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type FieldProblem } from './workflow-inputs.js';
 import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
@@ -581,8 +582,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		if (source !== 'assumed') known.add(node.id);
 		else known.delete(node.id);
 		visitedThisPass.add(node.id);
-		// A search that finds an issue makes it the run's subject, the first one only (the engine's `takeSubject`).
-		if (node.type === 'issue.find' && status === 'succeeded' && branch === 'found' && context.subject === undefined && typeof visit.output.key === 'string' && visit.output.key.trim() !== '') {
+		// A search that finds an issue makes it the run's subject, the first one only (the engine's `takeSubject`); one that only looks does not.
+		if (node.type === 'issue.find' && !findOnlyLooks(node.config) && status === 'succeeded' && branch === 'found' && context.subject === undefined && typeof visit.output.key === 'string' && visit.output.key.trim() !== '') {
 			context.subject = { key: visit.output.key.trim(), url: typeof visit.output.url === 'string' ? visit.output.url : null };
 		}
 		if (node.type !== REPEAT_TYPE) {

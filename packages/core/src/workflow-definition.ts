@@ -22,9 +22,12 @@ import {
 	ISSUE_LABEL_PATTERN,
 	ISSUE_PROJECT_PATTERN,
 	ISSUE_SKIP_HELD,
+	ISSUE_RECENT_MINUTES,
 	ISSUE_SKIP_LIMITS,
 	ISSUE_STATUS_PATTERN,
 } from './issue-tracker.js';
+import { issueFindProblems } from './issue-find.js';
+import { ISSUE_SKIP_CHECKED_KEYS, issueSkipProblems } from './issue-skip.js';
 import { CHECK_LIMITS, SESSION_CHECK_BRANCHES, checkRuleFields, checkRuleProblems, ruleLooksAtRun, ruleReadsRecord } from './session-check.js';
 import { RUN_TAG_LIMITS } from './run-tags.js';
 import { CLAIM_LIMITS, CLAIM_STAGES, claimNameProblem, claimPathProblem, claimPathsProblem, claimRepoProblem } from './work-claims.js';
@@ -193,7 +196,7 @@ export type WorkflowFieldKind =
 	| 'execOutcomes'
 	/** `session.check`: 1 to `maxLength` rules (`checkRuleProblems`); each id once. */
 	| 'checkRules'
-	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes? }` (`ISSUE_SKIP_LIMITS`). */
+	/** `issue.find`'s `skip` block: `{ held?, maxAttempts?, cooldownMinutes?, countStatuses?, resetOnChange? }` (`ISSUE_SKIP_LIMITS`, `issue-skip.ts`). */
 	| 'skip'
 	/** `issue.get`'s `save` block: `{ folder?, attachments?, maxFileMiB?, maxFiles? }` (`ISSUE_SAVE_LIMITS`). */
 	| 'save'
@@ -676,6 +679,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
 			/** Which issues to pass over (see `ISSUE_SKIP_LIMITS`); absent, none. */
 			skip: { kind: 'skip' },
+			/** Look without taking: what is found does not become the run's issue (`findOnlyLooks`). Default: no. */
+			peek: { kind: 'boolean' },
+			/** With `peek`: only what became something to do this many minutes ago or later. */
+			recentMinutes: { kind: 'number', min: ISSUE_RECENT_MINUTES.min, max: ISSUE_RECENT_MINUTES.max },
 		},
 		// `success` is followed either way; `found` and `none` tell the two apart.
 		branches: () => ['found', 'none'],
@@ -1430,7 +1437,8 @@ function parseField(
 				issues.add(fieldPath, 'FIELD_INVALID', `${name} is { held, maxAttempts, cooldownMinutes }`, at);
 				return;
 			}
-			unknownKeys(value, ['held', 'maxAttempts', 'cooldownMinutes'], fieldPath, issues, at);
+			unknownKeys(value, ['held', 'maxAttempts', 'cooldownMinutes', ...ISSUE_SKIP_CHECKED_KEYS], fieldPath, issues, at);
+			for (const problem of issueSkipProblems(value)) issues.add(`${fieldPath}.${problem.field}`, 'FIELD_INVALID', problem.message, at);
 			if (value.held !== undefined && !(ISSUE_SKIP_HELD as readonly unknown[]).includes(value.held)) {
 				issues.add(`${fieldPath}.held`, 'FIELD_INVALID', `held must be one of ${ISSUE_SKIP_HELD.join(', ')}`, at);
 			}
@@ -2131,6 +2139,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type.startsWith('claim.')) claimIssues(node, path, at, issues);
 		if (node.type === 'issue.update') issueUpdateIssues(node.config, path, at, issues);
+		if (node.type === 'issue.find') for (const problem of issueFindProblems(node.config, issues.stored)) issues.add(`${path}.${problem.field}`, 'FIELD_INVALID', problem.message, at);
 		if (node.type === 'issue.find' && typeof node.config.jql === 'string' && /\border\s+by\b/i.test(node.config.jql)) {
 			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
 		}

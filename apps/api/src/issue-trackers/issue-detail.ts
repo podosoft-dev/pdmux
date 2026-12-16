@@ -158,3 +158,13 @@ export function capAttachments(list: TrackedAttachment[]): { attachments: Tracke
     omitted: unusable + Math.max(0, unique.length - ISSUE_GET_LIMITS.attachments),
   };
 }
+
+/**
+ * A tracker's time as ISO 8601 in UTC, or null when it is not one: what the issue queue compares.
+ * Jira writes its offset without a colon (`2026-12-10T10:00:00.000+0000`), which not every parser reads.
+ */
+export function isoTime(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const at = Date.parse(value.replace(/([+-]\d{2})(\d{2})$/, "$1:$2"));
+  return Number.isFinite(at) ? new Date(at).toISOString() : null;
+}

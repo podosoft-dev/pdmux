@@ -422,6 +422,7 @@
         hosts={data.hosts}
         {editable}
         canManage={data.canManage}
+        enabledAt={detail.enabledAt}
         placement={phone.current ? "bottom" : "side"}
         onDeleteNode={(id) => remove([id], [])}
         onCancel={cancelPanel}

@@ -272,7 +272,7 @@ const answer = (body: string, type = "application/json"): EgressResponse => ({
 });
 
 /** A GitHub tracker listing `numbers` (30 to a page) of `project`; `gate` holds every list request until it resolves. */
-function tracker(project: string, numbers: number[], options: { gate?: () => Promise<void>; title?: (number: number) => string } = {}): EgressSender {
+function tracker(project: string, numbers: number[], options: { gate?: () => Promise<void>; title?: (number: number) => string; updated?: (number: number) => number } = {}): EgressSender {
   return async (request) => {
     await options.gate?.();
     const page = Number(request.url.searchParams.get("page") ?? "1");
@@ -284,6 +284,7 @@ function tracker(project: string, numbers: number[], options: { gate?: () => Pro
       labels: [],
       state: "open",
       user: { login: "octo" },
+      ...(options.updated ? { updated_at: new Date(options.updated(number)).toISOString() } : {}),
     }));
     return answer(JSON.stringify(slice));
   };
@@ -332,6 +333,49 @@ describe("[TC-PDFLOW-424] two runs racing for one issue under a hold rule, on Po
     // The one that lost says why it passed the first issue over.
     expect(outputs.find((output) => output.key === `${repo}#2`)).toMatchObject({ skipped: { reasons: { held: 1 } } });
     expect([(await h.run(first.id)).subjectKey, (await h.run(second.id)).subjectKey].sort()).toEqual([`${repo}#1`, `${repo}#2`]);
+  });
+});
+
+describe("[TC-PDFLOW-800] two runs racing for an issue whose tries are counted again, on PostgreSQL", () => {
+  it("[TC-PDFLOW-800] gives the issue to one run, and the mark that starts the count again to that run alone", async () => {
+    const repo = project();
+    let asked = 0;
+    let updated = 0;
+    let open!: () => void;
+    const both = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const h = await harness(tracker(repo, [1], {
+      updated: () => updated,
+      // The first run asks alone; the two after it wait for each other, then take the issue at the same moment.
+      gate: async () => {
+        asked += 1;
+        if (asked === 1) return;
+        if (asked === 3) open();
+        await both;
+      },
+    }));
+    const workflow = await h.service.create(ORG, OWNER, queue(repo, { held: "workflow", maxAttempts: 1, resetOnChange: true }));
+    const tried = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.settle();
+    expect(await findOf(h, tried.id)).toMatchObject({ found: true, key: `${repo}#1` });
+    await h.service.cancelRun(ORG, tried.id, OWNER);
+    await h.settle();
+    h.clock.now += 10 * 60_000;
+    updated = h.clock.now;
+    h.clock.now += 60_000;
+
+    const first = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    const second = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    await h.settle();
+    const outputs = [await findOf(h, first.id), await findOf(h, second.id)];
+    const taken = outputs.filter((output) => output.found === true);
+    expect(taken, JSON.stringify(outputs)).toHaveLength(1);
+    expect(taken[0]).toMatchObject({ key: `${repo}#1`, attemptsReset: true });
+    expect(outputs.find((output) => output.found === false)).toMatchObject({ skipped: { reasons: { held: 1 } } });
+    const runs = [await h.run(first.id), await h.run(second.id)];
+    expect(runs.map((run) => [run.subjectKey, run.subjectReset]).sort()).toEqual([[null, false], [`${repo}#1`, true]].sort());
   });
 });
 
@@ -446,7 +490,7 @@ describe("[TC-PDFLOW-622] the median duration is worked out in PostgreSQL as by 
     id: randomUUID(), organizationId: ORG, workflowId, versionId: version.id, version: version.version, ownerId: OWNER.id, ownerName: "Owner", ownerTier: null,
     trigger: "schedule", deliveryId: null, status: "succeeded", revision: 3, inputs: {}, definition: null, changes: null, triggerData: null, code: null, message: null,
     startedById: null, startedByName: null, startedViaKeyId: null, continuedFromRunId: null, continuedFromNodeId: null, subjectKey: null, subjectUrl: null,
-    cleanupStatus: "none", cleanupDeadlineAt: null, dryRun: false, checkOnly: false,
+    cleanupStatus: "none", cleanupDeadlineAt: null, dryRun: false, checkOnly: false, subjectReset: false,
     createdAt: new Date(startedAt), startedAt: new Date(startedAt), finishedAt: new Date(startedAt + ms), updatedAt: new Date(startedAt + ms),
   }, extra) as WorkflowRun;
 

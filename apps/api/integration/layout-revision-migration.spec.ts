@@ -31,8 +31,13 @@ describe("[TC-PDWEB-403] the layout revision migration on a filled database", ()
     expect(up1.code, up1.tail).toBe(0);
     const db = new DataSource({ ...base, database: name, entities: [], migrations: [] } as DataSourceOptions);
     await db.initialize();
-    const last = (await db.query(`SELECT name FROM migrations ORDER BY id DESC LIMIT 1`)) as Array<{ name: string }>;
-    expect(last[0]?.name).toBe("AddUserLayoutRevision1792980000000");
+    const last = async (): Promise<string | undefined> => ((await db.query(`SELECT name FROM migrations ORDER BY id DESC LIMIT 1`)) as Array<{ name: string }>)[0]?.name;
+    // The migrations made since go down first, newest first: a revert takes the last one applied.
+    for (let newer = 0; newer < 50 && (await last()) !== "AddUserLayoutRevision1792980000000"; newer++) {
+      const undone = await run(["src/database/migrate.ts", "--revert"], name);
+      expect(undone.code, undone.tail).toBe(0);
+    }
+    expect(await last()).toBe("AddUserLayoutRevision1792980000000");
     for (let i = 0; i < 40; i++) {
       await db.query(`INSERT INTO user_layouts ("userId", name, "isDefault", payload, revision) VALUES ($1, $2, $3, $4, $5)`, [
         `u${i % 5}`, `layout-${String(i).padStart(2, "0")}`, i < 5,

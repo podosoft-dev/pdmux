@@ -3,12 +3,12 @@ import { SkipReport, subjectLockKey } from "./issue-queue";
 
 describe("[TC-PDFLOW-244] the report of what issue.find passed over", () => {
   it("says the bound was reached only when something was passed over for a reason that is about the issue, not the run's own subject", () => {
-    const subjectOnly = new SkipReport(0);
+    const subjectOnly = new SkipReport();
     subjectOnly.add("acme/app#2", "subject");
     subjectOnly.reachedBound();
     expect(subjectOnly.toOutput()).toMatchObject({ skipped: { total: 1, reasons: { subject: 1, held: 0 } } });
     expect((subjectOnly.toOutput() as unknown as { skipped: Record<string, unknown> }).skipped).not.toHaveProperty("boundReached");
-    const mixed = new SkipReport(0);
+    const mixed = new SkipReport();
     mixed.add("acme/app#2", "subject");
     mixed.add("acme/app#3", "held");
     mixed.reachedBound();

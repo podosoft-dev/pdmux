@@ -8,7 +8,7 @@
    * pushing the session buttons off the screen.
    */
   import type { WorkflowNode } from "@pdmux/core";
-  import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { formatFlowDateTime } from "#lib/workflows/time.js";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
@@ -21,7 +21,7 @@
   import { commentUrlOf, issueLinkOf } from "../run-end";
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, wouldSendCut, wouldSendOf, wouldSendRows } from "../dry-run-view";
-  import { savedOf, savedSentence, skippedOf, skippedSentence } from "../queue-text";
+  import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
@@ -95,11 +95,8 @@
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
   const verdicts = $derived(step?.nodeType === "session.check" ? checkLines(node?.config ?? {}, step.output ?? null, copy) : []);
-  /** What `issue.find` passed over, in a sentence: the keys, with their reasons, are in the output below. */
-  const passedOver = $derived.by(() => {
-    const skipped = skippedOf(step?.output ?? null);
-    return skipped ? skippedSentence(skipped, copy) : null;
-  });
+  /** What an issue step did besides its issue, in a sentence: what it passed over (the keys are in the output below), an assignee cleared. */
+  const passedOver = $derived(issueStepSentence(step?.output ?? null, copy, formatDateTime));
   /** What `issue.get` saved to the host, in a sentence; the folder is the run's, the names are in the output below. */
   const savedWords = $derived.by(() => {
     const saved = savedOf(step?.output ?? null);

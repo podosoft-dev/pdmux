@@ -110,6 +110,25 @@
   default, fleet administrators only, audited): off tells every agent not to install and to take
   its own hooks out. The workflow step note no longer prints a command; it links to the card.
   The MCP `host_detail` hooks report adds `by`, `reason`, `seenAt` and `needsPerson` per program.
+- The issue queue can say which endings are a try: `skip.countStatuses` on `issue.find` (such as
+  `["failed", "cancelled"]`), so runs that ended well no longer use up `maxAttempts`. With
+  `skip.resetOnChange` an issue at its limit comes back, its tries counted from the start again, once
+  somebody changed it after the last run about it. A definition without them counts as before.
+- On Jira the issue queue reads the keys and times of the matching issues and decides itself which to
+  pass over, as on GitHub. The run page now says which Jira issues were passed over and why, the
+  limit of 100 issues kept out of the query is gone, and an issue deleted in Jira cannot make the
+  query fail.
+- `issue.update` can leave an issue with no assignee: `assignee: "@none"` (on GitHub every assignee is
+  taken off). The answer is read back, and a tracker that does not do it fails the step with
+  `ISSUE_ASSIGNEE_REFUSED`.
+- `skip.createdBefore: "enabled"` on `issue.find` takes only the issues made after the workflow was
+  last switched on, so switching one on over a project with many open issues does not start them
+  all. A workflow that is on at the update goes by its last change; switch it off and on to set the
+  exact time. A `jql` that holds `{{` is refused when the workflow is saved: it never was a template.
+- `issue.find` with `peek: true` only looks: the issue it finds does not become the run's, so the
+  workflow whose work it is can still take it. With `recentMinutes` it asks whether anything became
+  something to do lately (made, opened again, given the label, or a changed status on Jira), for a
+  flow that starts when nothing is new.
 
 ## 0.23.0
 

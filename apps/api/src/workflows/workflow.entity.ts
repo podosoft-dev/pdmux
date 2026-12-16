@@ -36,6 +36,10 @@ export class Workflow {
   @Column({ type: "boolean", default: true })
   enabled!: boolean;
 
+  /** When it was last switched on (`enabledAtAfter`); kept while it is off, null when it never was on. */
+  @Column({ type: "timestamptz", nullable: true })
+  enabledAt!: Date | null;
+
   @Column({ type: "varchar", length: 24 })
   triggerType!: string;
 
@@ -252,6 +256,14 @@ export class WorkflowRun {
 
   @Column({ type: "varchar", length: 2048, nullable: true, transformer: WELL_FORMED_TEXT })
   subjectUrl!: string | null;
+
+  /**
+   * Taking the issue started this workflow's count of tries at it again, because it had changed since
+   * the last run about it ended (`issue.find`'s `skip.resetOnChange`): no older run counts. Written in
+   * the one statement that writes `subjectKey`.
+   */
+  @Column({ type: "boolean", default: false })
+  subjectReset!: boolean;
 
   /**
    * The clean-up that runs after the run ended failed or cancelled. The run's `status` is its

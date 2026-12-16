@@ -15,9 +15,10 @@
  *   uploaded files are links in the text (`attachmentsIn`).
  */
 import { cutText } from "../common/text-cut";
-import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
-import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
-import { isRecord, refusal, stringOf, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
+import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, isoTime, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
+import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { githubRecent } from "./github-recent";
 
 /** Pages of the list read before deciding there is no issue, only pull requests. */
 const PAGES = 3;
@@ -39,6 +40,8 @@ function issueOf(owner: string, repo: string, item: Record<string, unknown>): Tr
     labels,
     state: short(stringOf(item.state), ISSUE_FIELD_MAX.state),
     author: isRecord(item.user) ? shortOrNull(stringOf(item.user.login), ISSUE_FIELD_MAX.person) : null,
+    createdAt: isoTime(item.created_at),
+    updatedAt: isoTime(item.updated_at),
   };
 }
 
@@ -155,6 +158,13 @@ export function githubWebOrigin(target: { origin: string }): string {
   return webOriginOf(target.origin);
 }
 
+/** Reads to the end, then gives the last first. */
+async function reversed(issues: AsyncIterable<TrackedIssue>): Promise<TrackedIssue[]> {
+  const read: TrackedIssue[] = [];
+  for await (const issue of issues) read.push(issue);
+  return read.reverse();
+}
+
 export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnswer>, webOrigin: string | null = null): IssueTrackerClient {
   /** The login the connection's credentials belong to. */
   async function ownLogin(): Promise<string> {
@@ -190,32 +200,71 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     return collected.slice(-wanted);
   }
 
-  /** Open issues in the order asked, pull requests left out, a page at a time and no more than `limit`. */
-  async function* candidates(query: IssueQuery, limit: number): AsyncGenerator<TrackedIssue> {
+  /**
+   * Takes every assignee off the issue and returns its page's URL. ⚠ GITHUB ANSWERS 200 AND CHANGES NOTHING when the
+   * credentials may not: the answer's own list is what says it is done.
+   */
+  async function clearAssignees(issuePath: string, key: string): Promise<string | null> {
+    const answer = await request({ method: "PATCH", path: issuePath, body: { assignees: [] }, accept: [422] });
+    if (answer.status === 422) throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `GitHub refused to clear the assignees of ${key}${refusal(answer.json) ? `: ${refusal(answer.json)}` : ""}`, "never", 422);
+    if (!isRecord(answer.json) || !Array.isArray(answer.json.assignees)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", `GitHub did not say who ${key} is assigned to now`, "never", answer.status);
+    if (answer.json.assignees.length > 0) {
+      throw new TrackerFailure("ISSUE_ASSIGNEE_REFUSED", `GitHub did not clear the assignees of ${key}: check that the connection's account may change them`, "never", answer.status);
+    }
+    return stringOf(answer.json.html_url) || null;
+  }
+
+  /** The repository a query is about and its conditions on the list of issues, or what is wrong with it. */
+  function listOf(query: IssueQuery): { owner: string; repo: string; base: string; filters: string[] } {
     if (!query.project || !GITHUB_REPO_PATTERN.test(query.project)) {
       throw new TrackerFailure("ISSUE_PROJECT_REQUIRED", "A GitHub connection needs project as owner/repo", "never");
     }
     if (query.jql) throw new TrackerFailure("ISSUE_QUERY_UNSUPPORTED", "jql is for a Jira connection; GitHub filters by project, labels and author", "never");
     const [owner = "", repo = ""] = query.project.split("/");
-    const params = [
+    const filters = [
       "state=open",
       ...(query.labels.length > 0 ? [`labels=${query.labels.map(encodeURIComponent).join(",")}`] : []),
       ...(query.author ? [`creator=${encodeURIComponent(query.author)}`] : []),
-      "sort=created",
-      `direction=${query.order === "newest" ? "desc" : "asc"}`,
-      `per_page=${PER_PAGE}`,
     ];
-    let yielded = 0;
+    return { owner, repo, base: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, filters };
+  }
+
+  /** The issues to take, in the order asked, without those passed over. */
+  async function* candidates(query: IssueQuery, { limit, passOver }: CandidateOptions, ended: (bound: boolean) => void = () => undefined): AsyncGenerator<TrackedIssue> {
+    const listed = open(query, limit, ended);
+    for await (const issue of query.createdAfter && query.order !== "newest" ? await reversed(listed) : listed) if (!passOver(issue)) yield issue;
+  }
+
+  /**
+   * Open issues, pull requests left out, a page at a time and no more than `limit`, in the order asked. ⚠ WITH `createdAfter` THE
+   * NEWEST COME FIRST, whatever the order: GitHub cannot ask by when an issue was made, and with the oldest first 90 open issues
+   * from before would hide every later one for good. `since` is about the last change, so it leaves out no later issue; the pages
+   * end with the first one that holds an issue from before.
+   */
+  async function* open(query: IssueQuery, limit: number, ended: (bound: boolean) => void): AsyncGenerator<TrackedIssue> {
+    const { owner, repo, base, filters } = listOf(query);
+    const params = [
+      ...filters,
+      "sort=created",
+      `direction=${query.order === "newest" || query.createdAfter ? "desc" : "asc"}`,
+      `per_page=${PER_PAGE}`,
+      ...(query.createdAfter ? [`since=${encodeURIComponent(query.createdAfter.at.toISOString())}`] : []),
+    ];
+    let looked = 0;
     for (let page = 1; page <= PAGES; page++) {
-      const answer = await request({ method: "GET", path: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/issues?${params.join("&")}&page=${page}` });
+      const answer = await request({ method: "GET", path: `${base}/issues?${params.join("&")}&page=${page}` });
       if (!Array.isArray(answer.json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "GitHub did not answer with a list of issues", "never", answer.status);
+      let before = false;
       for (const item of answer.json) {
         if (!isRecord(item) || "pull_request" in item) continue;
-        yield issueOf(owner, repo, item);
-        if (++yielded >= limit) return;
+        const issue = issueOf(owner, repo, item);
+        before ||= query.createdAfter != null && issue.createdAt !== null && Date.parse(issue.createdAt) < query.createdAfter.at.getTime();
+        yield issue;
+        if (++looked >= limit) return ended(true);
       }
-      if (answer.json.length < PER_PAGE) return;
+      if (before || answer.json.length < PER_PAGE) return;
     }
+    ended(true);
   }
 
   return {
@@ -252,12 +301,18 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     },
 
     async find(query: IssueQuery): Promise<TrackedIssue | null> {
-      for await (const issue of candidates(query, 1)) return issue;
+      for await (const issue of candidates(query, { limit: 1, passOver: () => false })) return issue;
       return null;
     },
 
-    candidates(query: IssueQuery, options: { limit: number; exclude: readonly string[] }): IssueCandidates {
-      return { issues: candidates(query, options.limit), leftOut: 0 };
+    async recent(query: IssueQuery, window: RecentWindow): Promise<TrackedIssue | null> {
+      const { owner, repo, base, filters } = listOf(query);
+      return githubRecent({ request, base, filters, issueOf: (item) => issueOf(owner, repo, item) }, query, window);
+    },
+
+    candidates(query: IssueQuery, options: CandidateOptions): IssueCandidates {
+      let bound = false;
+      return { issues: candidates(query, options, (reached) => (bound = reached)), bounded: () => bound };
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {
@@ -284,7 +339,9 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
         removed.push(label);
       }
       let assignee: string | null = null;
-      if (change.assignee != null) {
+      if (change.assignee === ISSUE_ASSIGNEE_NONE) {
+        url = (await clearAssignees(issuePath, key)) ?? url;
+      } else if (change.assignee != null) {
         const login = change.assignee === ISSUE_ASSIGNEE_SELF ? await ownLogin() : change.assignee;
         if (!ISSUE_ASSIGNEE_PATTERN.test(login)) throw new TrackerFailure("ISSUE_ASSIGNEE_INVALID", "An assignee is a GitHub login or @me", "never");
         const answer = await request({ method: "PATCH", path: issuePath, body: { assignees: [login] }, accept: [422] });
@@ -313,7 +370,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
         comment = { id: String(record.id ?? ""), url: stringOf(record.html_url) || null };
         url = url ?? (comment.url ? comment.url.split("#")[0] ?? null : null);
       }
-      return { key, url, added: [...change.addLabels], removed, assignee, status, comment };
+      return { key, url, added: [...change.addLabels], removed, assignee, ...(change.assignee === ISSUE_ASSIGNEE_NONE ? { unassigned: true as const } : {}), status, comment };
     },
   };
 }

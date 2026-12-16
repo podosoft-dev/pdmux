@@ -2,7 +2,7 @@
  * The words of the issue queue: what `issue.find` passed over, how last week's runs ended, and a
  * subject's link. Pure, so the sentence a person reads is tested without a browser.
  */
-import { ISSUE_SAVE_SKIP_REASONS, ISSUE_SKIP_REASONS, type IssueSaveSkipReason, type IssueSkipped, type IssueSkipReason } from "@pdmux/core";
+import { ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, ISSUE_SKIP_REASONS, type IssueSaveSkipReason, type IssueSkipped, type IssueSkipReason } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import { runStatusLabel } from "./wording";
@@ -26,7 +26,7 @@ export function skippedOf(output: Record<string, unknown> | null): IssueSkipped 
     : [];
   return {
     total: typeof value.total === "number" ? value.total : 0,
-    reasons: { held: count("held"), attempts: count("attempts"), cooldown: count("cooldown"), subject: count("subject") },
+    reasons: { held: count("held"), attempts: count("attempts"), cooldown: count("cooldown"), subject: count("subject"), created: count("created") },
     keys,
     leftOut: typeof value.leftOut === "number" ? value.leftOut : 0,
     ...(value.boundReached === true ? { boundReached: true } : {}),
@@ -40,6 +40,18 @@ export function skippedSentence(skipped: IssueSkipped, copy: Copy): string | nul
   const left = skipped.leftOut > 0 ? fmt(copy.skipped.leftOut, { count: skipped.leftOut }) : "";
   const bound = skipped.boundReached ? fmt(copy.skipped.boundReached, { count: skipped.total }) : "";
   return [passed, left, bound].filter(Boolean).join(" ") || null;
+}
+
+/** What an issue step says besides its issue: that tries are counted again, what was passed over, that the assignee was cleared. Null when nothing. */
+export function issueStepSentence(output: Record<string, unknown> | null, copy: Copy, timeText: (iso: string) => string = (iso) => iso): string | null {
+  const skipped = skippedOf(output);
+  return [
+    output?.attemptsReset === true ? copy.skipped.attemptsReset : null,
+    output?.enabledAt === null ? copy.skipped.neverEnabled : typeof output?.enabledAt === "string" ? fmt(copy.skipped.sinceEnabled, { time: timeText(output.enabledAt) }) : null,
+    skipped ? skippedSentence(skipped, copy) : null,
+    output?.found === false && typeof output.recentMinutes === "number" ? fmt(copy.skipped.nothingNew, { minutes: output.recentMinutes }) : null,
+    output?.unassigned === true ? copy.runView.unassigned : null,
+  ].filter(Boolean).join(" ") || null;
 }
 
 /**
@@ -101,4 +113,10 @@ export function subjectHref(url: string | null | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+/** An `issue.update` node's assignee, in its card's one line: the account as `@name`, or that the step clears it. */
+export function assigneeSummary(assignee: string, copy: Copy): string {
+  if (assignee === ISSUE_ASSIGNEE_NONE) return copy.sheet.assigneeCleared;
+  return assignee === "" ? "" : `@${assignee.replace(/^@/, "")}`;
 }

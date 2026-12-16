@@ -94,6 +94,7 @@ export function drySender(send: EgressSender, options: DryRunOptions): EgressSen
 export function dryTracker(client: IssueTrackerClient, options: DryRunOptions): IssueTrackerClient {
   return {
     find: (query) => client.find(query),
+    recent: (query, window) => client.recent(query, window),
     // Reading an issue in full changes nothing on the tracker, so a dry run reads it as a real run does.
     get: (key, read) => client.get(key, read),
     // The issues a find looks through before it picks one are read the same way.

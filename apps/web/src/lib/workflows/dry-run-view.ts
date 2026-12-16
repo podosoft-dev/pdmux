@@ -6,7 +6,7 @@
  * `wouldSend` (the engine's `dry-run.ts`). Every field is checked for its shape before it is
  * read, as for any output: a step that does not have this shape is drawn as it always was.
  */
-import { humanSize, ISSUE_SAVE_SKIP_REASONS, type IssueSaveSkipReason } from "@pdmux/core";
+import { humanSize, ISSUE_ASSIGNEE_NONE, ISSUE_SAVE_SKIP_REASONS, type IssueSaveSkipReason } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 
@@ -125,7 +125,7 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       add("issue", words.issue, view.key);
       add("addLabels", words.addLabels, view.addLabels.join(", "));
       add("removeLabels", words.removeLabels, view.removeLabels.join(", "));
-      add("assignee", words.assignee, view.assignee);
+      add("assignee", words.assignee, view.assignee === ISSUE_ASSIGNEE_NONE ? copy.dryRun.clearsAssignee : view.assignee);
       add("status", words.status, view.status);
       add("comment", words.comment, view.comment, true);
       break;

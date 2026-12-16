@@ -76,6 +76,8 @@
   import { catalogOf, modelChoices } from "../programs";
   import CheckRulesField from "./check-rules-field.svelte";
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
+  import IssueAgeField from "./issue-age-field.svelte";
+  import IssueTriesField from "./issue-tries-field.svelte";
   import OutcomeLabelsField from "./outcome-labels-field.svelte";
   import ModelPicker from "./model-picker.svelte";
   import ProgramPicker from "./program-picker.svelte";
@@ -96,6 +98,7 @@
     onApply,
     apply,
     notice,
+    enabledAt,
   }: {
     editor: WorkflowEditor;
     nodeId: string | null;
@@ -117,6 +120,8 @@
     apply?: { label: string; busy: boolean };
     /** A line above the form saying what the change applies to. */
     notice?: string;
+    /** When the workflow was last switched on, for the queue's "only issues made since"; undefined where the page does not know. */
+    enabledAt?: string | null;
   } = $props();
 
   const i18n = getI18n();
@@ -721,11 +726,13 @@
             oninput={(event) => setField(spec.name, withSkip(rule, "maxAttempts", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-attempts" />
           <p class="text-muted-foreground text-xs">{copy.sheet.skipAttemptsHint}</p>
         </div>
+        {#if rule.maxAttempts !== undefined}<IssueTriesField {id} {rule} {editable} onChange={(next) => setField(spec.name, next)} />{/if}
         <div class="grid gap-1.5">
           <Label for={`${id}-cooldown`}>{copy.sheet.skipCooldown}</Label>
           <Input class="tap-target" id={`${id}-cooldown`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.cooldownMinutes.min} max={ISSUE_SKIP_LIMITS.cooldownMinutes.max} value={rule.cooldownMinutes === undefined ? "" : String(rule.cooldownMinutes)} disabled={!editable}
             oninput={(event) => setField(spec.name, withSkip(rule, "cooldownMinutes", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-cooldown" />
         </div>
+        <IssueAgeField {id} {rule} {editable} {enabledAt} onChange={(next) => setField(spec.name, next)} />
       {:else}
         <p class="text-muted-foreground text-xs">{copy.sheet.skipOff}</p>
       {/if}

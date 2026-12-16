@@ -287,7 +287,7 @@ const jiraComments = (wrap: (text: string) => unknown) => ({
 describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the issue's attachment entries", () => {
   it("Cloud flattens documents, puts the newest-first list oldest first, and lists attachments with size and type", async () => {
     const { send, sent } = fakeTracker({
-      "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,assignee,attachment": { status: 200, json: jiraIssue(adf("Cannot log in"), files) },
+      "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee,attachment": { status: 200, json: jiraIssue(adf("Cannot log in"), files) },
       "GET /rest/api/3/issue/OPS-7/comment?orderBy=-created&maxResults=2": { status: 200, json: jiraComments(adf) },
     });
     const detail = await jira(send).get("OPS-7", { comments: 2, attachments: true });
@@ -301,12 +301,12 @@ describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the i
   });
 
   it("does not ask for attachments or comments that were not wanted, and Data Center reads text on v2", async () => {
-    const { send, sent } = fakeTracker({ "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,assignee": { status: 200, json: jiraIssue(adf("x"), files) } });
+    const { send, sent } = fakeTracker({ "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee": { status: 200, json: jiraIssue(adf("x"), files) } });
     const detail = await jira(send).get("OPS-7", { comments: 0, attachments: false });
     expect([detail.attachments, detail.comments, detail.commentCount]).toEqual([null, [], null]);
     expect(sent).toHaveLength(1);
     const dc = fakeTracker({
-      "GET /jira/rest/api/2/issue/OPS-7?fields=summary,description,labels,status,reporter,assignee,attachment": { status: 200, json: jiraIssue("Plain *text*", []) },
+      "GET /jira/rest/api/2/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee,attachment": { status: 200, json: jiraIssue("Plain *text*", []) },
       "GET /jira/rest/api/2/issue/OPS-7/comment?orderBy=-created&maxResults=2": { status: 200, json: jiraComments((text) => `wiki ${text}`) },
     });
     const server = await jira(dc.send, "datacenter", "https://jira.example/jira").get("OPS-7", { comments: 2, attachments: true });
@@ -334,7 +334,7 @@ describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the i
       comments: Array.from({ length: to - from + 1 }, (_, index) => ({ id: String(100 - from - index), author: { displayName: "Bo" }, body: adf(`n${from + index}`), created: `2026-12-10T10:${String(59 - from - index).padStart(2, "0")}:00.000+0000` })),
     });
     const { send, sent } = fakeTracker({
-      "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,assignee": { status: 200, json: jiraIssue(adf("x")) },
+      "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee": { status: 200, json: jiraIssue(adf("x")) },
       "GET /rest/api/3/issue/OPS-7/comment?orderBy=-created&maxResults=20": { status: 200, json: page(0, 19) },
       "GET /rest/api/3/issue/OPS-7/comment?orderBy=-created&maxResults=20&startAt=20": { status: 200, json: page(20, 29) },
     });
@@ -346,7 +346,7 @@ describe("[TC-PDFLOW-112] Jira issue.get: description, latest comments and the i
   it("applies the same caps as GitHub", async () => {
     const attachments = Array.from({ length: 55 }, (_, index) => ({ id: String(index), filename: `f${index}`, size: 1, mimeType: "text/plain", content: `https://acme.atlassian.net/rest/api/3/attachment/content/${index}` }));
     const { send } = fakeTracker({
-      "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,assignee,attachment": { status: 200, json: jiraIssue(adf("d".repeat(33_000)), attachments) },
+      "GET /rest/api/3/issue/OPS-7?fields=summary,description,labels,status,reporter,created,updated,assignee,attachment": { status: 200, json: jiraIssue(adf("d".repeat(33_000)), attachments) },
     });
     const detail = await jira(send).get("OPS-7", { comments: 0, attachments: true });
     expect([detail.body.length, detail.bodyTruncated, detail.attachments?.length, detail.attachmentsOmitted]).toEqual([32_000, true, 50, 5]);
@@ -571,7 +571,7 @@ describe("[TC-PDFLOW-220] every string a tracker supplies is capped, not only th
 
   it("[TC-PDFLOW-221] Jira: summary, labels, status, reporter, assignee and comment fields", async () => {
     const { send } = fakeTracker({
-      "GET /rest/api/3/issue/OPS-1?fields=summary,description,labels,status,reporter,assignee": {
+      "GET /rest/api/3/issue/OPS-1?fields=summary,description,labels,status,reporter,created,updated,assignee": {
         status: 200,
         json: { key: "OPS-1", fields: { summary: HUGE, description: null, labels: [HUGE, HUGE], status: { name: HUGE }, reporter: { displayName: HUGE }, assignee: { displayName: HUGE } } },
       },
@@ -635,7 +635,7 @@ describe("[TC-PDFLOW-222] an attachment reference is an https address of the con
 
   it("[TC-PDFLOW-225] Jira keeps an attachment only when its address is on the connection's own origin", async () => {
     const { send } = fakeTracker({
-      "GET /rest/api/3/issue/OPS-1?fields=summary,description,labels,status,reporter,assignee,attachment": {
+      "GET /rest/api/3/issue/OPS-1?fields=summary,description,labels,status,reporter,created,updated,assignee,attachment": {
         status: 200,
         json: { key: "OPS-1", fields: { summary: "s", description: null, attachment: [
           { filename: "a.png", content: "https://acme.atlassian.net/rest/api/3/attachment/content/1" },

@@ -264,8 +264,10 @@ describe('event triggers and HTTP requests', () => {
 		expect(codes(find({ connection: 'github', labels: ['say "hi"'] }))).toEqual(['FIELD_INVALID nodes[1].config.labels[0]']);
 		expect(codes(find({ connection: 'github', labels: [' padded '] }))).toEqual(['FIELD_INVALID nodes[1].config.labels[0]']);
 		expect(codes(find({ connection: 'jira', jql: 'project = OPS ORDER BY created DESC' }))).toEqual(['ISSUE_QUERY_ORDER nodes[1].config.jql']);
-		// JQL is text the author wrote, never a template a webhook fills in.
-		expect(parseWorkflow(find({ connection: 'jira', jql: 'summary ~ "{{ trigger.body.x }}"' })).ok).toBe(true);
+		// JQL is text the author wrote, never a template a webhook fills in: one that reads like a template is refused, and one saved before still loads.
+		const braces = find({ connection: 'jira', jql: 'summary ~ "{{ trigger.body.x }}"' });
+		expect(codes(braces)).toEqual(['FIELD_INVALID nodes[1].config.jql']);
+		expect(parseWorkflow(braces, { stored: true }).ok).toBe(true);
 
 		const update = (config: Record<string, unknown>) => flow({ type: 'trigger.manual', config: {} }, [{ id: 'up', type: 'issue.update', config }]);
 		expect(codes(update({ connection: 'github', issue: 'acme/app#1' }))).toEqual(['ISSUE_UPDATE_EMPTY nodes[1].config']);

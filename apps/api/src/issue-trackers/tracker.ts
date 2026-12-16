@@ -18,6 +18,11 @@ export interface IssueQuery {
   author: string | null;
   jql: string | null;
   order: IssueFindOrder;
+  /**
+   * Issues made at this time or later; null or absent, however old. Read by `candidates` alone, and coarse: a tracker may
+   * answer with an issue from a little before, so the caller looks at `createdAt` too.
+   */
+  createdAfter?: { at: Date; minutesAgo: number } | null;
 }
 
 /** What `issue.get` reads. */
@@ -31,7 +36,7 @@ export interface IssueRead {
 export interface IssueChange {
   addLabels: string[];
   removeLabels: string[];
-  /** An account identifier, or `@me`; null leaves the assignee alone. */
+  /** An account identifier, `@me`, or `@none` to clear it; null leaves the assignee alone. */
   assignee?: string | null;
   status: string | null;
   /** Empty or absent: no comment. */
@@ -43,27 +48,56 @@ export interface IssueUpdateResult {
   url: string | null;
   added: string[];
   removed: string[];
-  /** The account the issue is now assigned to, as the tracker knows it; null when not asked. */
+  /** The account the issue is now assigned to, as the tracker knows it; null when not asked, or cleared. */
   assignee: string | null;
+  /** The assignee was cleared, which the tracker's own answer showed. Absent when nobody asked for that. */
+  unassigned?: true;
   status: { from: string | null; to: string; transition: string | null } | null;
   comment: { id: string; url: string | null } | null;
 }
 
+/** What is known of an issue before it is read in full. */
+export type ListedIssue = Pick<TrackedIssue, "key" | "createdAt" | "updatedAt">;
+
+/** What a caller that passes issues over asks of `candidates`. */
+export interface CandidateOptions {
+  /** The most issues looked at (GitHub), or read in full (Jira, which lists them first). */
+  limit: number;
+  /**
+   * Whether the caller passes this issue over; it is then not yielded, nor read. Asked once for each, in order.
+   * ⚠ THE TRACKER IS NOT TOLD THE KEYS. Jira refuses a query that names the key of an issue that is gone (400 for
+   * `key = X`; for a list of keys it is not measured), and the keys are those of runs remembered for 30 days: one
+   * deleted issue could fail every find of its workflow for as long.
+   */
+  passOver(issue: ListedIssue): boolean;
+}
+
 /**
  * The issues a query matches, in the order `find` would take them, for a caller that may pass
- * some over (`issue.find`'s `skip`). `issues` reads lazily: GitHub asks for the next page only
- * when the caller has used the last, and neither tracker yields more than `limit`.
- * `leftOut` is how many of `exclude` the tracker was asked to leave out of the query itself (Jira);
- * a tracker that cannot leave keys out (GitHub) says 0 and yields them for the caller to skip.
+ * some over (`issue.find`'s `skip`). `issues` reads lazily: the next page is asked for only when
+ * the caller has used the last.
  */
 export interface IssueCandidates {
   issues: AsyncIterable<TrackedIssue>;
-  leftOut: number;
+  /** Whether `issues` ended at its own bound and not because there was no more; asked after it ended. */
+  bounded(): boolean;
+}
+
+/** A stretch of time that ends now, as a tracker that takes times and one that takes "so long ago" need it. */
+export interface RecentWindow {
+  since: Date;
+  minutes: number;
 }
 
 export interface IssueTrackerClient {
   find(query: IssueQuery): Promise<TrackedIssue | null>;
-  candidates(query: IssueQuery, options: { limit: number; exclude: readonly string[] }): IssueCandidates;
+  /**
+   * An open issue of the query that became something to do inside the window: made, opened again, or (GitHub) given a label the
+   * query asks for; on Jira, whose status changed. Null only when there is none. ⚠ A TRACKER THAT COULD NOT BE READ BACK TO THE
+   * WINDOW'S START IS `ISSUE_RECENT_UNKNOWN`, NOT NULL: the caller does something because nothing happened.
+   */
+  recent(query: IssueQuery, window: RecentWindow): Promise<TrackedIssue | null>;
+  candidates(query: IssueQuery, options: CandidateOptions): IssueCandidates;
   get(key: string, read: IssueRead): Promise<TrackedIssueDetail>;
   update(key: string, change: IssueChange): Promise<IssueUpdateResult>;
 }

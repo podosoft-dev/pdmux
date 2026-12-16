@@ -8,7 +8,7 @@ import { githubClient, githubWebOrigin } from "./github";
 import { jiraClient } from "./jira";
 import { systemClock, trackerRequester, type IssueTrackerClient, type TrackerClock } from "./tracker";
 
-export { systemClock, TrackerFailure, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type TrackerClock, type IssueTrackerClient, type IssueUpdateResult } from "./tracker";
+export { systemClock, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type TrackerClock, type IssueTrackerClient, type IssueUpdateResult } from "./tracker";
 
 export function issueTrackerClient(connection: ResolvedConnection, send: EgressSender, timeoutMs: number, clock: TrackerClock = systemClock, deadlineAt: number | null = null): IssueTrackerClient | null {
   const request = trackerRequester(connection, send, timeoutMs, clock, deadlineAt);
