@@ -106,7 +106,8 @@ Options:
                   for a system install and ~/.local/bin for --user. On an upgrade
                   the default is whatever path the installed service actually
                   starts.
-  --no-service    Write the files but do not register or start a service.
+  --no-service    Write the files but do not register or start a service. One that
+                  runs here already goes on, with the new agent.
   --no-hooks      The agent installs no AI CLI hooks by itself on this host. Without
                   this it adds its own folder to Claude Code's skills and a plugin to
                   opencode, changes no settings of yours, and says so once.
@@ -481,6 +482,23 @@ service_stop() {
   esac
 }
 
+# Starts the service that service_stop stopped, as it is registered. Names it and
+# the command that does the same by hand.
+service_start() {
+  case "$service_manager" in
+    systemd)
+      service_name="$UNIT_NAME"
+      start_command="systemctl$([ "$user_install" -eq 0 ] || printf ' --user') start $UNIT_NAME"
+      systemctl_run start "$UNIT_NAME"
+      ;;
+    launchd)
+      service_name="$LAUNCHD_LABEL"
+      start_command="launchctl bootstrap $launchd_domain $plist_path"
+      launchctl bootstrap "$launchd_domain" "$plist_path" >/dev/null 2>&1
+      ;;
+  esac
+}
+
 # The agent that ran here is running again after a failure. Without this a refused
 # code, the everyday failure, took a host that worked offline until somebody came
 # to it. Until the new enrollment holds, that is the previous binary; after it the
@@ -493,20 +511,7 @@ service_restore() {
       warn "could not put $backup back as $target"
     fi
   fi
-  started=0
-  case "$service_manager" in
-    systemd)
-      service_name="$UNIT_NAME"
-      start_command="systemctl$([ "$user_install" -eq 0 ] || printf ' --user') start $UNIT_NAME"
-      if systemctl_run start "$UNIT_NAME"; then started=1; fi
-      ;;
-    launchd)
-      service_name="$LAUNCHD_LABEL"
-      start_command="launchctl bootstrap $launchd_domain $plist_path"
-      if launchctl bootstrap "$launchd_domain" "$plist_path" >/dev/null 2>&1; then started=1; fi
-      ;;
-  esac
-  if [ "$started" -eq 1 ]; then
+  if service_start; then
     warn "the installation did not finish; $service_name, which ran before, was started again"
   else
     warn "the installation did not finish and $service_name, which ran before, could not be started again; start it with: $start_command"
@@ -600,9 +605,16 @@ if [ "$with_service" -eq 1 ]; then
       ;;
   esac
 else
-  # Asked for: whoever supervises the agent here starts it.
-  stopped=0
   note "Skipped service registration (--no-service)"
+  # Nothing is registered and nothing new is started: whoever supervises the agent
+  # here does that. A service this script stopped ran before, and goes on.
+  if [ "$stopped" -eq 1 ]; then
+    stopped=0
+    if ! service_start; then
+      die "$EX_SERVICE" "$BINARY_NAME is installed, and $service_name, which ran before, could not be started again; start it with: $start_command"
+    fi
+    step "Started $service_name again"
+  fi
 fi
 
 # ---------------------------------------------------------------------------

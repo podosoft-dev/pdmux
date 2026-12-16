@@ -93,7 +93,8 @@
   `"tempFiles": false` and every other setting were dropped, which turned automated input and the
   viewer's temporary files back on without a word. **If you installed a host again and had turned
   something off there, look at its `agent.json`.** An `agent.json` that is not valid JSON now stops
-  the install before the code is used.
+  the install before the code is used. With `--no-service` a service that ran before the script goes on
+  with the new agent; it was left stopped.
 - A program that runs out of memory in a terminal no longer takes the agent, and with it every
   terminal of the host, down. New services are installed with `OOMPolicy=continue`.
   - **The agent changes its own systemd service on existing hosts.** On its first start after the

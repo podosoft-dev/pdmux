@@ -179,7 +179,7 @@ describe("[TC-PDWEB-005] rendered install script", () => {
    * The whole script against a home of its own: every program it would reach for that does something outside that
    * folder (the download, the service manager) is a stub that comes first on PATH, and the agents are small scripts.
    */
-  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean } = {}) {
+  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean; idle?: boolean } = {}) {
     const home = mkdtempSync(join(tmpdir(), "pdmux-reinstall-"));
     const bin = join(home, "stubs");
     const log = join(home, "log");
@@ -194,7 +194,7 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     writeFileSync(join(home, ".config/pdmux/agent.json"), "{}");
     stub(join(bin, "uname"), `[ "$1" = -s ] && echo ${manager === "systemd" ? "Linux" : "Darwin"} || echo x86_64`);
     stub(join(bin, "curl"), `while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "${fresh}" "$2"; shift; done`);
-    const answers = `case " $* " in ${over.startFails ? `*" start "*|*" bootstrap "*) exit 1 ;;` : ""} ${over.registerFails ? `*" enable "*|*" kickstart "*) exit 1 ;;` : ""} esac; exit 0`;
+    const answers = `case " $* " in ${over.idle ? `*" is-active "*|*" print "*) exit 3 ;;` : ""} ${over.startFails ? `*" start "*|*" bootstrap "*) exit 1 ;;` : ""} ${over.registerFails ? `*" enable "*|*" kickstart "*) exit 1 ;;` : ""} esac; exit 0`;
     stub(join(bin, manager === "systemd" ? "systemctl" : "launchctl"), `echo "$*" >> "${log}"; ${answers}`);
     const sha256 = createHash("sha256").update(readFileSync(fresh)).digest("hex");
     const path = `/agent/${VERSION}/pdmux-agent-test`;
@@ -228,11 +228,32 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     expect(stuck.said).not.toContain("was started again");
   });
 
-  it("[TC-PDAGENT-477] with --no-service an install that works starts nothing: whoever asked for it does", () => {
-    const run = reinstall("systemd", 0, { noService: true });
-    expect([run.status, run.binary], run.said).toEqual([0, "new"]);
-    expect(run.calls.filter((call) => /start|enable/.test(call))).toEqual([]);
-    expect(run.said).toBe("");
+  it("[TC-PDAGENT-478] with --no-service a service that ran goes on with the new agent, and none is registered", () => {
+    for (const code of [true, false]) {
+      const run = reinstall("systemd", 0, { noService: true, code });
+      expect([run.status, run.binary], run.said).toEqual([0, "new"]);
+      expect(run.calls).toEqual(["--user is-active --quiet pdmux-agent.service", "--user stop pdmux-agent.service", ...(code ? ["new install"] : []), "--user start pdmux-agent.service"]);
+      expect(run.said).toBe("");
+    }
+    const mac = reinstall("launchd", 0, { noService: true });
+    expect([mac.status, mac.binary, mac.calls.at(-1)], mac.said).toEqual([0, "new", "bootstrap gui ~/Library/LaunchAgents/dev.pdmux.agent.plist"]);
+    expect(mac.calls.some((call) => call.startsWith("kickstart"))).toBe(false);
+  });
+
+  it("[TC-PDAGENT-478] with --no-service nothing is started where nothing ran", () => {
+    for (const manager of ["systemd", "launchd"] as const) {
+      const run = reinstall(manager, 0, { noService: true, idle: true });
+      expect([run.status, run.binary], run.said).toEqual([0, "new"]);
+      expect(run.calls.filter((call) => /\bstart\b|stop|enable|bootstrap|bootout|kickstart/.test(call))).toEqual([]);
+      expect(run.said).toBe("");
+    }
+  });
+
+  it("[TC-PDAGENT-478] with --no-service a service that does not start again is said, with the command that starts it", () => {
+    const run = reinstall("systemd", 0, { noService: true, startFails: true });
+    expect([run.status, run.binary], run.said).toEqual([6, "new"]);
+    expect(run.said).toContain("pdmux-agent.service, which ran before, could not be started again; start it with: systemctl --user start pdmux-agent.service");
+    expect(run.calls.filter((call) => / start /.test(` ${call} `))).toHaveLength(1);
   });
 
   it("[TC-PDAGENT-477] an install that works starts the new one once and says nothing of the old", () => {
