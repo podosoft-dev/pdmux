@@ -23,7 +23,6 @@ export { default as TerminalGrid } from './components/TerminalGrid.svelte';
 export { default as TerminalPane } from './components/TerminalPane.svelte';
 export { default as TerminalKeyBar } from './components/TerminalKeyBar.svelte';
 export { default as TerminalHistory } from './components/TerminalHistory.svelte';
-export { default as TerminalComposer } from './components/TerminalComposer.svelte';
 export { default as TerminalTargetPicker } from './components/TerminalTargetPicker.svelte';
 export { default as EmptyCell } from './components/EmptyCell.svelte';
 export { default as GitGraph } from './components/GitGraph.svelte';

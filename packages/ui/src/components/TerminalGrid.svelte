@@ -165,7 +165,7 @@
 	/**
 	 * Exactly one cell on screen: a phone (whose shell projects `soloLayout`, i.e. `tab`
 	 * mode), a `tab` split, or a zoom. The panes need to know, because a touch pane that is
-	 * the ONLY pane on screen must show its composer without waiting for a tap — nothing is
+	 * the ONLY pane on screen must show its key row without waiting for a tap — nothing is
 	 * focused on a phone until a finger lands. See `TerminalPane`'s `touchBar`.
 	 */
 	const solo = $derived(cells.length === 1);

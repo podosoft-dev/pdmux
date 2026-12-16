@@ -139,11 +139,11 @@ test("[TC-PDUI-269] the phone terminal's body takes 75% of the screen at 390×84
     .toBeGreaterThanOrEqual(0.65);
 });
 
-/** The drawn boxes of the terminal's input row and key row, for a finger. */
-async function inputRows(page: Page): Promise<{ id: string; w: number; h: number }[]> {
+/** The drawn boxes of the key row under the terminal, for a finger. */
+async function keyRow(page: Page): Promise<{ id: string; w: number; h: number }[]> {
   const pane = page.locator("[data-pdmux-pane]:not([hidden])");
-  await expect(pane.getByTestId("terminal-composer-input")).toBeVisible();
-  return pane.locator(".pdmux-composer-input, .pdmux-composer-put, .pdmux-composer-send, .pdmux-key").evaluateAll((nodes) =>
+  await expect(pane.getByTestId("terminal-keys")).toBeVisible();
+  return pane.locator(".pdmux-key").evaluateAll((nodes) =>
     nodes
       .filter((node) => node.getClientRects().length > 0)
       .map((node) => {
@@ -154,28 +154,24 @@ async function inputRows(page: Page): Promise<{ id: string; w: number; h: number
 }
 
 /**
- * The input row and the key row under the phone's terminal (2026-12-14). They were 40px: the
- * composer's field and its two buttons, and every helper key. Measured before (390x844, touch):
- * field, keys and send 40px tall, the put button 38x40. They are 44px now, and the terminal still
- * takes its share ([TC-PDUI-269], 77.5% before, 76.5% after at 390x844; 66.5% and 65.1% at 320x568).
+ * The key row under the phone's terminal (2026-12-14): every helper key was 40px tall, measured at
+ * 390x844 with touch, and is 44px now.
  *
  * The keys' width is the row's: eight cells share it, 35.5px each at 320px, so only their height is
  * asserted. Those are the seven keys of a page and the page button.
  */
-test("[TC-PDUI-283] the phone terminal's input row and key row are 44px tall on touch", async ({ page }) => {
+test("[TC-PDUI-283] the phone terminal's key row is 44px tall on touch", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockWorkflowsSwitch(page, false);
   await ready(page, "/terminals");
   await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-view", "terminal");
   for (const [width, height] of [[390, 844], [320, 568]] as const) {
     await page.setViewportSize({ width, height });
-    const rows = await inputRows(page);
-    await page.screenshot({ path: test.info().outputPath(`input-rows-${width}.png`) });
+    const rows = await keyRow(page);
+    await page.screenshot({ path: test.info().outputPath(`key-row-${width}.png`) });
     expect(rows.filter((row) => row.id.includes("key")).length, "the key row is drawn").toBeGreaterThanOrEqual(5);
     const short = rows.filter((row) => row.h < TOUCH_TARGET_MIN).map((row) => `${row.id} ${Math.round(row.w)}x${Math.round(row.h)}`);
     expect(short, `under 44px tall at ${width}x${height}`).toEqual([]);
-    const narrow = rows.filter((row) => /composer-(put|send)/.test(row.id) && row.w < TOUCH_TARGET_MIN).map((row) => `${row.id} ${Math.round(row.w)}px wide`);
-    expect(narrow, `a composer button under 44px wide at ${width}x${height}`).toEqual([]);
   }
 });
 

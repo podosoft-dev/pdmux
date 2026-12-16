@@ -287,12 +287,6 @@
       "nothingToPull": "이 칸 뒤에 패널이 없습니다",
       "terminal": "터미널"
     },
-    "composer": {
-      "label": "터미널 입력줄",
-      "placeholder": "여기에 입력하고 보내기",
-      "put": "줄바꿈 없이 보내기",
-      "send": "보내기"
-    },
     "detail": {
       "collecting": "변경 내용을 아직 수집 중",
       "droppedFiles": "개 파일이 용량 상한으로 생략됨",

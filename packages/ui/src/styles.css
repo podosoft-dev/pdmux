@@ -533,65 +533,6 @@
 	}
 }
 
-/* --- composer (phones) ---------------------------------------------------- */
-
-/* A normal input, deliberately: this is the one place on the screen where the platform's
-   IME behaves — candidates, jamo assembly, autocorrect off. 16px so iOS does not zoom. */
-.pdmux-composer {
-	flex: none;
-	border-top: 1px solid var(--pdmux-line);
-	background: var(--pdmux-card);
-	padding: 4px;
-}
-
-.pdmux-composer-form {
-	display: flex;
-	gap: 4px;
-	align-items: stretch;
-}
-
-.pdmux-composer-input {
-	flex: 1;
-	min-width: 0;
-	/* 44px: the composer and the key row render only where there is a finger (`keyBar`). */
-	min-height: 44px;
-	padding: 0 8px;
-	border: 1px solid var(--pdmux-line);
-	border-radius: 6px;
-	background: var(--pdmux-bg);
-	color: var(--pdmux-fg);
-	font: inherit;
-	font-size: var(--pdmux-text-base);
-}
-
-.pdmux-composer-put,
-.pdmux-composer-send {
-	flex: none;
-	min-width: 44px;
-	min-height: 44px;
-	/* Centred by flex like the keys below: the put button's icon is a block (3px off centre). */
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	padding: 0 10px;
-	border: 1px solid var(--pdmux-line);
-	border-radius: 6px;
-	background: var(--pdmux-bg);
-	color: var(--pdmux-fg);
-	font: inherit;
-	font-size: var(--pdmux-text-ui);
-	cursor: pointer;
-	touch-action: manipulation;
-	-webkit-tap-highlight-color: transparent;
-}
-
-.pdmux-composer-send {
-	background: var(--pdmux-accent);
-	border-color: var(--pdmux-accent);
-	color: var(--pdmux-card);
-	font-weight: 500;
-}
-
 /* --- soft-keyboard helper row --------------------------------------------- */
 
 /* Sits inside the pane, under the terminal, so it is the last thing above the software
@@ -603,12 +544,6 @@
 	padding: 4px;
 	border-top: 1px solid var(--pdmux-line);
 	background: var(--pdmux-card);
-}
-
-/* Under the composer the two rows are one input area: one line above both, not one each. */
-.pdmux-composer + .pdmux-keys {
-	border-top: 0;
-	padding-top: 0;
 }
 
 .pdmux-key {
@@ -1993,8 +1928,7 @@ button.pdmux-card-pane:focus-visible {
 	min-width: 0;
 }
 
-.pdmux-key > svg,
-.pdmux-composer-put > svg {
+.pdmux-key > svg {
 	width: 16px;
 	height: 16px;
 	vertical-align: middle;
@@ -2387,8 +2321,8 @@ button.pdmux-card-pane:focus-visible {
 }
 
 /* A phone shows one pane, so there is no "which pane gets the keys" to mark: the focus outline
-   only drew a dark frame inset around the composer and the key row (2026-12 review, h). The
-   input sits flush on the page with one soft line above it. */
+   only drew a dark frame inset around the key row (2026-12 review, h). The row
+   sits flush on the page with one soft line above it. */
 @media (max-width: 599px), (max-width: 899px) and (max-height: 480px) {
 	.pdmux-pane.pdmux-focused {
 		outline: none;

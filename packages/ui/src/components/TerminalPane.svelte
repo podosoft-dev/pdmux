@@ -53,7 +53,6 @@
 	import { type Translate, translator } from '../i18n.js';
 	import type { TerminalPaneActionContext } from '../types.js';
 	import { writeClipboard } from '../adapters/terminal-surface.js';
-	import TerminalComposer from './TerminalComposer.svelte';
 	import TerminalKeyBar from './TerminalKeyBar.svelte';
 	import TerminalHistory from './TerminalHistory.svelte';
 	import type { TerminalAdapter, TerminalConnection, TerminalSize } from '../adapters/terminal-adapter.js';
@@ -741,28 +740,20 @@
 
 	// --- soft keyboard helpers -------------------------------------------------
 	/**
-	 * Whether this pane carries the touch bars: the composer and the helper key row.
+	 * Whether this pane carries the helper key row.
 	 *
 	 * `keyBar` is the DEVICE gate — the app passes `(pointer: coarse)` — so a desktop pane
-	 * never grows these however visible it is. `visible && onScreen` is the same pair the
-	 * re-fit effect above uses, i.e. "this pane's box is the one on the glass"; it also keeps
-	 * exactly ONE composer in the document, because a pane that scrolled off the page stays
-	 * mounted and would otherwise contribute a second hidden input field.
+	 * never grows it however visible it is. `visible && onScreen` is the same pair the
+	 * re-fit effect above uses, i.e. "this pane's box is the one on the glass": a pane that
+	 * scrolled off the page stays mounted.
 	 *
-	 * ⚠ ONE TERMINAL ON SCREEN, OR NO BARS (`solo`: one cell, or a zoomed pane). A split drew them on
+	 * ⚠ ONE TERMINAL ON SCREEN, OR NO ROW (`solo`: one cell, or a zoomed pane). A split drew it on
 	 * the focused pane until 2026-12, and an unfolded foldable phone showed why that is wrong: the
-	 * pane tapped in the single view kept both rows after the switch to four, over half of a pane a
-	 * quarter the size. Zooming a pane brings them back, with the line that was being written.
+	 * pane tapped in the single view kept it after the switch to four, over a pane a quarter the
+	 * size. Typing needs no row: a tap on any pane of a split opens the keyboard there.
 	 *
-	 * ⚠ IT MUST NOT REQUIRE FOCUS. This read `keyBar && active && onScreen`, and on a phone
-	 * nothing is focused until a finger lands — so the composer, which is the ONLY way to
-	 * type Korean/Japanese/Chinese at a terminal here (`pdmux-work/docs/IME_INPUT.md`), was absent until
-	 * the user tapped a pane they had no reason to believe was inert. Reported from an iPhone;
-	 * Chrome's device emulation hid it because its pane came up focused.
-	 *
-	 * `solo` is also what makes "no focus" safe rather than merely convenient: with one cell on
-	 * screen the pane on screen IS the pane being used, so there is nothing for focus to
-	 * disambiguate — and neither bar ever needed it, since both send on THIS pane's
+	 * ⚠ IT MUST NOT REQUIRE FOCUS. On a phone nothing is focused until a finger lands, and `solo`
+	 * makes that safe: the pane on screen IS the pane being used, and the row sends on THIS pane's
 	 * `connection` rather than to whatever holds the keyboard.
 	 *
 	 * REJECTED — focusing the on-screen pane instead of relaxing this test. It fights both
@@ -772,12 +763,10 @@
 	 * would move the focus ring on their desktop. (2) `active` drops the click guard, and the
 	 * guard's `pointerup` is the one place `surface.focus()` runs inside a user gesture, which
 	 * is the only kind of focus a mobile browser answers by raising the software keyboard.
-	 * Auto-focus would trade a missing composer for a missing keyboard, and take the
-	 * drag-versus-tap classification (i.e. text selection) with it.
+	 * Auto-focus would trade that keyboard away, and take the drag-versus-tap classification
+	 * (i.e. text selection) with it.
 	 */
 	const touchBar = $derived(keyBar && visible && onScreen && solo);
-	/** The line being written in the composer: held here because the composer goes away in a split. */
-	let composerDraft = $state('');
 
 	/**
 	 * Refuse a keystroke while the pane is cut off, and say so.
@@ -862,17 +851,6 @@
 		if (!ctrlLatch) return data;
 		ctrlLatch = false;
 		return ctrlChord(data) ?? data;
-	}
-
-	/**
-	 * A line composed in a real input field.
-	 *
-	 * The IME needs a normal text field to work in — a terminal's hidden textarea is not one,
-	 * which is how Korean arrived as separate jamo on a phone. The finished line is sent as
-	 * one write, with the carriage return the shell expects.
-	 */
-	function composerSubmit(text: string, submit: boolean): void {
-		if (text) sendInput(submit ? `${text}\r` : text);
 	}
 
 	function helperKey(id: HelperKeyId): void {
@@ -1516,9 +1494,6 @@
 	<!-- Under the terminal, above the keyboard: the keys a phone does not have. Only while this is
 	     the one terminal on screen, focused or not — see `touchBar`. -->
 	{#if touchBar}
-		<!-- The composer is above the key row because that is the order they are used in:
-		     compose a line, then reach for a control key. Both only exist on a touch screen. -->
-		<TerminalComposer {t} bind:value={composerDraft} onSubmit={composerSubmit} />
 		<!-- ⚠ NO POPOVER. The page button on this row turns it to the next keys IN PLACE; the
 		     panel that used to open here was a thing on top of the terminal it types into,
 		     which is exactly what was reported. See `TerminalKeyBar`. -->

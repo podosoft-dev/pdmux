@@ -4,7 +4,7 @@ This records how composed characters reach the terminal, and **what is not suppo
 It keeps the evidence (event logs from a real device), the alternatives that were rejected, and why —
 so nobody re-derives the conclusion from the symptom.
 
-Related: TC-PDTERM-127, TC-PDTERM-128 and TC-PDTERM-223 to TC-PDTERM-231.
+Related: TC-PDTERM-127 and TC-PDTERM-223 to TC-PDTERM-234.
 
 ---
 
@@ -15,11 +15,13 @@ Related: TC-PDTERM-127, TC-PDTERM-128 and TC-PDTERM-223 to TC-PDTERM-231.
 | Desktop, typing into the terminal | **Supported** — the browser announces composition and only finished characters are sent | Supported, the same way | Supported |
 | iPhone, typing into the terminal | **Supported** with the two-set keyboard (§3), in a split as well, and in a full-screen program | **Not measured** (§6) | Supported |
 | Android, typing into the terminal | Supported where the keyboard announces composition; otherwise the iPhone's path takes it. **Not measured on a device** (§6) | Not measured | Supported |
-| Phone or tablet, the **composer** under the terminal (one terminal on screen, or a zoomed pane) | Supported. A finished line is sent in one go | Supported, the same way | Supported |
 
 Every finished character is sent as soon as the next key starts another one. The last one stays in the
 browser, **underlined at the cursor**, until it is finished: by the next character, a space, Enter, any
 other key, a paste, or leaving the terminal.
+
+There is no separate input line any more. A phone had one under the terminal until 2026-12, because
+Korean typed into the terminal came apart into letters; §3 says what that was.
 
 ---
 
@@ -57,7 +59,7 @@ What follows from it:
 
 1. **The phone composes correctly, in xterm's own hidden field.** The text in the field is right after
    every key. An earlier version of this page said that a phone's keyboard cannot be trusted inside that
-   field; the recordings show otherwise.
+   field, and the input line was built on that; the recordings show otherwise.
 2. **The letters came from `keypress`.** xterm sends what a `keypress` carries, and this keyboard fires one
    per letter (`keyCode` 0 on the `keydown`, the letter on the `keypress`). The shell got `ㅎㅏㄴ` while the
    field held `한`.
@@ -112,6 +114,7 @@ for (const type of ["compositionstart", "compositionupdate", "compositionend", "
 
 | Alternative | Why not |
 |---|---|
+| **A separate input line** under the terminal, sent as a whole | It was the product's answer until 2026-12. It took about 50px of a phone's terminal, was not there in a split, and could not feed a full-screen program that reads every key |
 | **Mirroring every edit of the field** as `n` DELs and the new text, with nothing held back | Each letter would draw and erase in the shell. In **a shell without line editing** (`sh`, `dash`) or in **a full-screen program** the erases are not harmless. Holding the one character that can still change leaves nothing to erase while typing; DELs are sent only for an edit of text that was already sent |
 | **Implementing the Hangul automaton ourselves** — take letters and assemble syllables | The phone already does it, in the field. A second one would have to agree with every Korean keyboard layout, and would do nothing for Japanese or Chinese |
 | **Waiting for an upstream xterm fix** | Adding `&& !e.isComposing` to `_inputEvent` only fixes engines that announce composition. iOS sends no such signal |
@@ -123,24 +126,26 @@ for (const type of ["compositionstart", "compositionupdate", "compositionend", "
 
 > Tap the terminal and type. Korean is sent character by character: the underlined one at the cursor is
 > still being written, and goes out with your next key. Esc, Tab, Ctrl and the arrows are on the key row
-> below. To write a whole line before anything is sent, use the **input line** and press **Send** (`↦`
-> sends it without a newline).
+> below.
 
 ---
 
-## 6. What was not measured
+## 6. What was checked by hand, and what was not measured
 
-Nothing here is known to fail. It has not been seen on a device, and the tests say only what the code does
+Checked by a person on a real iPhone with the two-set Korean keyboard (2026-12-16): whole sentences with
+Enter, typing on after a key of the key row, Backspace in the middle of a character, dictation, and typing
+into one pane of a four-way split on an unfolded phone.
+
+Nothing in the rest is known to fail. It has not been seen on a device, and the tests say only what the code does
 with the events we assume:
 
 - an **iPad**, and Safari on an iPhone (the recordings are from Chrome, which is the same engine there);
 - a **ten-key Korean keyboard** (its dots are held with the letter they belong to), a **hardware keyboard**
-  attached to a phone or tablet, **dictation**, and a tap on a **suggestion**;
-- what **Backspace** takes out of the field on the phone, one letter or the whole character. Both work;
-- **typing after a key of the key row**: the field is emptied then, and the recordings show a keyboard
-  carrying on correctly only after Enter;
+  attached to a phone or tablet, and a tap on a **suggestion**;
+- what **Backspace** takes out of the field on the phone, one letter or the whole character. Both are handled;
 - **Japanese and Chinese on iOS**, which keep their own candidate list. If they announce composition they
-  take the desktop's path; if they rewrite the field in silence, unfinished text can reach the shell;
-- **Android** keyboards.
+  take the desktop's path; if they rewrite the field in silence, unfinished text can reach the shell. The
+  input line that used to take them is gone, so this is the first thing to record;
+- **Android** keyboards, for the same reason.
 
 To add one, record it with §3's snippet and put the recording next to the five in the fixture.

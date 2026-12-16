@@ -320,31 +320,11 @@ it. Navigation is now app code: the rail on a wide screen and the phone's bottom
 workflows, hosts), which keep the package's `pdmux-tabs` styles and the shell's `tabs` region. Git and
 Files are switches in the terminal screen's header, not tabs.
 
-### `TerminalComposer` (the phone's composition input line)
+### `TerminalComposer` — removed
 
-| prop | type | description |
-|---|---|---|
-| `value` | `string` (bindable) | the line being written. `TerminalPane` binds it, so a line half written is still there when the composer comes back |
-| `onSubmit` | `(text: string, submit: boolean) => void` | a finished line. With `submit=true` the caller appends `\r` (`↦` passes false) |
-| `t` | `Translate` | placeholder and labels |
-
-For writing a whole line before any of it is sent. Composition happens in a normal `input` and only
-the finished line goes out. (Korean can also be typed into the terminal itself.) ⚠ **The Enter that ends a composition belongs to the IME**, so
-`isComposing`/`compositionend` are consulted and that Enter is not used as a submit (otherwise half a
-word disappears). The font must be 16 px (below that, iOS zooms the entire shell). Support and limits:
-[`IME_INPUT.md`](IME_INPUT.md).
-
-⚠ **When it renders — one terminal on screen, whatever has the focus.** `TerminalPane` draws the composer
-and the helper key row when `keyBar && visible && onScreen && solo`: `keyBar` is the device gate (the app
-passes `(pointer: coarse)` → desktop never gets it however visible), `visible && onScreen` means this
-pane's box is on screen (a pane left mounted off-page does not create a second input field), and `solo`
-means the grid is showing **one** cell (phone, `tab`, zoom). **Requiring `active` (focus) would be
-wrong** — a phone focuses nothing until you tap, so the only path for entering composed characters
-would hide behind a tap (reported from an iPhone; Chrome device emulation did not reproduce it because
-the pane came up focused). Both rows send to **their own pane's `connection`**, so keyboard focus was
-never needed anyway. **A split of two, four or nine draws neither row, on the focused pane either**: they
-would take half of a small pane. Zooming a pane or going back to one terminal brings them back.
-Contract = TC-PDTERM-131, TC-PDTERM-220.
+Removed in the 2026-12 redesign. It was an input line under the terminal, for composed text a phone
+could not type into the terminal itself. Korean on an iPhone now goes straight into the terminal, and
+the line's height belongs to the terminal: [`IME_INPUT.md`](IME_INPUT.md).
 
 ### `TerminalKeyBar` (soft-keyboard helpers)
 
@@ -384,6 +364,17 @@ the row would be removing its own reason to exist. `TerminalPane` renders it via
 **never calls `focus()` after a key**: the press took no focus, and focusing the terminal opens a keyboard
 the person had closed (on Android also when the terminal has the focus already). The row has no scroll
 buttons; a finger drag on the terminal is the wheel.
+
+⚠ **When it renders — one terminal on screen, whatever has the focus.** `TerminalPane` draws the row
+when `keyBar && visible && onScreen && solo`: `keyBar` is the device gate (the app passes
+`(pointer: coarse)` → desktop never gets it however visible), `visible && onScreen` means this pane's box
+is on screen, and `solo` means the grid is showing **one** cell (phone, `tab`, zoom). **Requiring
+`active` (focus) would be wrong** — a phone focuses nothing until you tap, so the row would hide behind a
+tap (reported from an iPhone; Chrome device emulation did not reproduce it because the pane came up
+focused). It sends to **its own pane's `connection`**, so keyboard focus was never needed anyway. **A
+split of two, four or nine draws no row, on the focused pane either**: it would take too much of a small
+pane. Zooming a pane or going back to one terminal brings it back. Typing needs no row: a tap on any pane
+opens the keyboard there. Contract = TC-PDTERM-131, TC-PDTERM-220.
 
 ### Reaching earlier output — the gesture and the sheet
 

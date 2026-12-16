@@ -21,15 +21,16 @@
   step's result file is the one exception, named with its path) and the turn goes on. At most twice
   per step, then it is a person's. Needs an agent that reports such a write as `ANSWER_OUTSIDE`; with
   an older one a person answers, as before.
-- On a touch screen the input line and the key row under a terminal are drawn only while one terminal
-  is on screen (the single view, or a zoomed pane). A split of two, four or nine no longer keeps them
-  on the focused pane, which an unfolded foldable phone showed; a line half written is still there
-  when they come back.
+- On a touch screen the key row under a terminal is drawn only while one terminal is on screen (the
+  single view, or a zoomed pane). A split of two, four or nine no longer keeps it on the focused pane,
+  which an unfolded foldable phone showed.
+- The input line under a terminal on a touch screen is gone. Tap the terminal and type; its height goes
+  to the terminal. `@pdmux/ui` no longer exports `TerminalComposer`.
 - Korean can be typed straight into a terminal on an iPhone, also in a split: the shell gets finished
   characters instead of separate letters. The character still being written is underlined at the cursor
   and goes out with the next key, a key of the key row, a paste, or on leaving the terminal. When the
-  connection is lost it stays there and goes out first once the terminal is back. Japanese, Chinese,
-  dictation and ten-key Korean keyboards were not measured (`docs/IME_INPUT.md`).
+  connection is lost it stays there and goes out first once the terminal is back. Japanese, Chinese
+  and ten-key Korean keyboards were not measured (`docs/IME_INPUT.md`).
 
 ## 0.23.0
 

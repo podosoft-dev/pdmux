@@ -2,6 +2,7 @@ import type { APIRequestContext, Page } from "@playwright/test";
 import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { readLayout, seedSoloPane, writeLayout } from "../helpers/pdmux-layout";
+import { typeLine } from "../helpers/terminal-typing";
 
 /**
  * Reaching the output that scrolled off the top of a pane, from a phone.
@@ -142,10 +143,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       expect(await viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight)).toBe(0);
 
       // 500 lines of real output, typed the way a phone types.
-      const composer = page.locator("[data-testid='terminal-composer-input']");
-      await expect(composer).toBeVisible();
-      await composer.fill("seq 1 500");
-      await composer.press("Enter");
+      await typeLine(page, surface, "seq 1 500");
       await expect
         .poll(async () => viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), {
           timeout: 25_000,
@@ -207,8 +205,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
-      await page.locator("[data-testid='terminal-composer-input']").fill("seq 1 500");
-      await page.locator("[data-testid='terminal-composer-input']").press("Enter");
+      await typeLine(page, surface, "seq 1 500");
       await expect
         .poll(async () => viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), { timeout: 25_000 })
         .toBeGreaterThan(0);
@@ -352,8 +349,6 @@ test.describe("reaching a pane's scrollback from a phone", () => {
         })
         .toBeGreaterThan(0);
 
-      const composer = page.locator("[data-testid='terminal-composer-input']");
-      await expect(composer).toBeVisible();
       /**
        * ⚠ THE STARTING STATE IS NOT ASSERTED, AND THAT IS DELIBERATE. `mouse` is a SESSION option
        * that outlives the run which set it, so the obvious guard — "it is off before we arm it" —
@@ -367,8 +362,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
        * this pane. Nothing else in this file uses this session, so nothing else can be misled by
        * what it leaves behind.
        */
-      await composer.fill("tmux set mouse on");
-      await composer.press("Enter");
+      await typeLine(page, surface, "tmux set mouse on");
       // xterm's own signal that the program asked for the pointer: `areMouseEventsActive` puts
       // this class on the element. Waiting for the state rather than for a delay is what keeps
       // this from passing for the wrong reason on a slow relay.
@@ -392,10 +386,12 @@ test.describe("reaching a pane's scrollback from a phone", () => {
     } finally {
       // Leave the session as it was found — and CONFIRM it, because typing into a pane that is
       // about to be torn down is not a guarantee. The start of the test repairs what this misses.
-      const composer = page.locator("[data-testid='terminal-composer-input']");
-      if (await composer.isVisible().catch(() => false)) {
-        await composer.fill("tmux set mouse off").catch(() => undefined);
-        await composer.press("Enter").catch(() => undefined);
+      // Focused without a tap: a tap on a pane that holds the mouse is a click in its program.
+      const field = page.locator("[data-pdmux-surface] .xterm-helper-textarea").first();
+      if ((await field.count().catch(() => 0)) > 0) {
+        await field.focus().catch(() => undefined);
+        await page.keyboard.type("tmux set mouse off").catch(() => undefined);
+        await page.keyboard.press("Enter").catch(() => undefined);
         await expect(page.locator("[data-pdmux-surface]").first().locator(".xterm.enable-mouse-events"))
           .toHaveCount(0, { timeout: 10_000 })
           .catch(() => undefined);
@@ -433,9 +429,7 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       const surface = page.locator("[data-pdmux-surface]").first();
       await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 30_000 });
       const viewport = surface.locator(".xterm-viewport");
-      const composer = page.locator("[data-testid='terminal-composer-input']");
-      await composer.fill("seq 1 500");
-      await composer.press("Enter");
+      await typeLine(page, surface, "seq 1 500");
       await expect
         .poll(async () => viewport.evaluate((el: HTMLElement) => el.scrollHeight - el.clientHeight), { timeout: 25_000 })
         .toBeGreaterThan(0);

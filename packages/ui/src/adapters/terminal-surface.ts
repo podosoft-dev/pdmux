@@ -652,7 +652,7 @@ export const createXtermSurface: TerminalSurfaceFactory = async (host: HTMLEleme
 	 *  - `preventDefault` happens ONLY on a move this actually consumed. A tap never reaches
 	 *    the threshold, so click synthesis (tap-to-focus, which raises the keyboard) is intact,
 	 *    and the page's `overscroll-behavior: none` still owns everything this declines.
-	 *  - the pane header (drag-to-reorder), the key bar and the composer are all OUTSIDE this
+	 *  - the pane header (drag-to-reorder) and the key bar are both OUTSIDE this
 	 *    element, so none of their `pointerdown` handling is touched.
 	 *
 	 * ⚠ ONE THING IS DELIBERATELY LOST. On a mouse-capturing pane a drag past the axis lock used

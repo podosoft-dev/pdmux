@@ -192,6 +192,41 @@ test.describe('typing Korean into the terminal', () => {
 		expect([await wire(page, 'p1'), (await wire(page, 'p2')).join(''), await wire(page, 'p3')]).toEqual([[], '한글 테스트', ['한']]);
 	});
 
+	test('[TC-PDTERM-233] a key of the row keeps the keyboard up and goes out after the held character', async ({ page }) => {
+		await open(page, 'panes=1', { width: 390, height: 664 });
+		await tap(page, 'p1');
+		await play(page, HAN);
+		const blurs = await page.evaluateHandle(() => {
+			const seen: string[] = [];
+			document.addEventListener('focusout', () => seen.push('left'), true);
+			return seen;
+		});
+		await page.locator('[data-pdmux-key="esc"]').tap();
+		expect(await wire(page, 'p1')).toEqual(['한', '\u001b']);
+		await play(page, HAN);
+		await page.evaluate(() => (document.activeElement as HTMLElement).blur());
+		expect(await wire(page, 'p1'), 'typing goes on in the terminal').toEqual(['한', '\u001b', '한']);
+		expect(await blurs.jsonValue(), 'the field lost the keyboard only at the end').toEqual(['left']);
+	});
+
+	test('[TC-PDTERM-234] a tap is enough to type a line, and the terminal has all the height above the key row', async ({ page }) => {
+		for (const [width, height] of [[320, 568], [390, 664], [834, 700]] as const) {
+			await open(page, 'panes=1', { width, height });
+			await tap(page, 'p1');
+			await play(page, rows('enter'));
+			expect((await wire(page, 'p1')).join('')).toBe('확인\r');
+			const box = await page.locator('[data-pdmux-pane="p1"]').evaluate((pane) => {
+				const [all, surface, keys] = [pane, pane.querySelector('[data-pdmux-surface]')!, pane.querySelector('[data-pdmux-keys]')!].map((node) => node.getBoundingClientRect()) as [DOMRect, DOMRect, DOMRect];
+				return { gap: Math.round(keys.top - surface.bottom), below: Math.round(all.bottom - surface.bottom), fields: pane.querySelectorAll('input, form').length, font: parseFloat(getComputedStyle(pane.querySelector('.xterm-helper-textarea')!).fontSize) };
+			});
+			expect(box.fields, 'no input line').toBe(0);
+			expect(box.font, 'under 16px an iPhone zooms the page when the field gets the keyboard').toBeGreaterThanOrEqual(16);
+			expect(box.gap, `nothing between the terminal and the key row at ${width}x${height}`).toBe(0);
+			// One row of 44px keys, its padding and the lines around it.
+			expect(box.below).toBeLessThanOrEqual(56);
+		}
+	});
+
 	test('pictures of a held character', async ({ page }) => {
 		for (const [name, query, width, height] of [
 			['320-light', 'panes=1&theme=light', 320, 568],

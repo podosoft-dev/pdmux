@@ -3,6 +3,7 @@ import { expect, test, workerSession } from "../helpers/pdmux-test";
 import { expectOnScreen, expectViewportBound } from "../helpers/geometry";
 import { ready } from "../helpers/pdmux-hydration";
 import { showPhoneView } from "../helpers/shell";
+import { typeLine } from "../helpers/terminal-typing";
 
 /**
  * Typing at a terminal from a phone.
@@ -447,7 +448,7 @@ test.describe("pdmux terminal on a phone", () => {
     await writeLayout(request, saved);
   });
 
-  test("[TC-PDTERM-128] a line composed in the input field reaches the shell once", async ({ page, request }) => {
+  test("[TC-PDTERM-234] a line typed after a tap reaches the shell once, and only the key row is under the terminal", async ({ page, request }) => {
     const host = await onlineHost(request);
     test.skip(!host, "no online host — start an agent to exercise the terminal relay");
     if (!host) return;
@@ -469,43 +470,31 @@ test.describe("pdmux terminal on a phone", () => {
     const pane = page.locator("[data-pdmux-pane]:not([hidden])").first();
     const surface = pane.locator("[data-pdmux-surface]");
     await expect(surface.locator(".xterm-rows")).toBeVisible({ timeout: 20_000 });
-    // The guard is keyboard-only now; a finger lands on the terminal itself.
-    const guard = pane.locator("[data-pdmux-surface]");
-    if ((await guard.count()) > 0) await guard.tap();
+    // 16px or an iPhone zooms the whole shell when the terminal's own field is focused.
+    expect(await surface.locator(".xterm-helper-textarea").evaluate((el) => Math.round(parseFloat(getComputedStyle(el).fontSize)))).toBeGreaterThanOrEqual(16);
 
     /**
-     * WHY A FIELD AND NOT THE TERMINAL: a mobile IME needs a real input to compose in. In a
-     * terminal's hidden textarea, iOS delivered each Korean jamo as finished text, so `한글`
-     * arrived as `ㅎ ㅏ ㄴ` (reported, twice). Composing here is the platform's own path;
-     * this spec locks the seam between that field and the PTY.
-     */
-    const composer = page.locator("[data-testid='terminal-composer-input']");
-    await expect(composer).toBeVisible();
-    await expectOnScreen(composer, "composer input");
-    // 16px or the phone zooms the whole shell when this is focused.
-    expect(await composer.evaluate((el) => Math.round(parseFloat(getComputedStyle(el).fontSize)))).toBeGreaterThanOrEqual(16);
-
-    /**
-     * Flush on the page, edge to edge, one soft line above the input and the keys, and no frame:
-     * the focused pane's outline used to draw a dark 1px line inset around both rows (2026-12
-     * review, h), and the key row drew a second line of its own.
+     * Flush on the page, edge to edge, one soft line above the keys, and no frame: the focused pane's
+     * outline used to draw a dark 1px line inset around the row (2026-12 review, h). The terminal ends
+     * where the keys begin: no input line between them.
      */
     const frame = await page.evaluate(() => {
-      const area = document.querySelector<HTMLElement>("[data-pdmux-composer]")!;
       const keys = document.querySelector<HTMLElement>("[data-pdmux-keys]")!;
-      const pane = area.closest<HTMLElement>("[data-pdmux-pane]")!;
-      const box = area.getBoundingClientRect();
+      const pane = keys.closest<HTMLElement>("[data-pdmux-pane]")!;
+      const box = keys.getBoundingClientRect();
       const style = (el: HTMLElement): CSSStyleDeclaration => getComputedStyle(el);
       return {
         left: Math.round(box.left),
         right: Math.round(innerWidth - box.right),
         paneOutline: style(pane).outlineStyle === "none" ? 0 : parseFloat(style(pane).outlineWidth),
         paneBorder: [style(pane).borderLeftWidth, style(pane).borderRightWidth, style(pane).borderBottomWidth].map(parseFloat),
-        lines: [area, keys].map((el) => parseFloat(style(el).borderTopWidth)),
-        sides: [area, keys].flatMap((el) => [style(el).borderLeftWidth, style(el).borderRightWidth].map(parseFloat)),
+        line: parseFloat(style(keys).borderTopWidth),
+        sides: [style(keys).borderLeftWidth, style(keys).borderRightWidth].map(parseFloat),
+        above: Math.round(box.top - pane.querySelector("[data-pdmux-surface]")!.getBoundingClientRect().bottom),
+        fields: pane.querySelectorAll("form, input").length,
       };
     });
-    expect(frame, "the composer is drawn inside a frame").toEqual({ left: 0, right: 0, paneOutline: 0, paneBorder: [0, 0, 0], lines: [1, 0], sides: [0, 0, 0, 0] });
+    expect(frame, "the key row is drawn inside a frame, or something is above it").toEqual({ left: 0, right: 0, paneOutline: 0, paneBorder: [0, 0, 0], line: 1, sides: [0, 0], above: 0, fields: 0 });
 
     const sentInputs = async (): Promise<string[]> =>
       page.evaluate(() => {
@@ -523,15 +512,12 @@ test.describe("pdmux terminal on a phone", () => {
       });
 
     const before = (await sentInputs()).length;
-    await composer.fill("echo 한글");
-    await composer.press("Enter");
+    await typeLine(page, surface, "echo 한글");
 
-    // One frame, the whole line, with the carriage return a shell needs — and the field is
-    // cleared so the next line starts empty.
+    // Every character once, in order, with the carriage return a shell needs at the end.
     await expect.poll(async () => (await sentInputs()).length, { timeout: 10_000 }).toBeGreaterThan(before);
     await page.waitForTimeout(400);
-    expect((await sentInputs()).slice(before)).toEqual(["echo 한글\r"]);
-    await expect(composer).toHaveValue("");
+    expect((await sentInputs()).slice(before).join("")).toBe("echo 한글\r");
 
     // …and the shell ran it: the syllables survive the round trip intact.
     await expect
@@ -541,7 +527,7 @@ test.describe("pdmux terminal on a phone", () => {
     await writeLayout(request, saved);
   });
 
-  test("[TC-PDTERM-131] the composer is there before the first tap, and never on a desktop pane", async ({
+  test("[TC-PDTERM-131] the key row is there before the first tap, and never on a desktop pane", async ({
     page,
     browser,
     request,
@@ -556,7 +542,7 @@ test.describe("pdmux terminal on a phone", () => {
      * The state a phone actually opens in: one terminal in the first cell and NOTHING
      * focused. Seeded through the API rather than by driving the picker, because the claim is
      * about a screen nobody has touched — every tap the setup spends is a tap that could be
-     * the thing making the composer appear. `workerSession()` is this worker's own session,
+     * the thing making the key row appear. `workerSession()` is this worker's own session,
      * so nothing here can land in somebody's work.
      */
     await writeLayout(request, {
@@ -577,26 +563,22 @@ test.describe("pdmux terminal on a phone", () => {
     const pane = page.locator("[data-pdmux-pane]:not([hidden])");
     await expect(pane).toHaveCount(1);
     /**
-     * …and that pane is NOT focused. That is the state the defect was reported in: the
-     * composer required `focused || zoomed`, nothing is focused on a phone until a finger
-     * lands, so the ONLY way to type Korean/Japanese/Chinese (pdmux-work/docs/IME_INPUT.md) was hidden
-     * behind a tap on a pane the user had no reason to think was inert. Chrome's device
-     * emulation never showed it, because its pane came up focused.
+     * …and that pane is NOT focused. That is the state the defect was reported in: the row
+     * required `focused || zoomed`, and nothing is focused on a phone until a finger lands.
+     * Chrome's device emulation never showed it, because its pane came up focused.
      */
     await expect(pane).toHaveAttribute("data-pdmux-focused", "false");
     await expect(pane.locator("[data-pdmux-guard]")).toHaveCount(1);
 
-    const composer = page.locator("[data-testid='terminal-composer-input']");
-    await expect(composer).toBeVisible();
-    await expectOnScreen(composer, "composer input before any tap");
-    await expect(page.locator("[data-testid='terminal-keys']")).toBeVisible();
-    // ONE field, not one per mounted pane: a pane that scrolled off the page stays mounted
-    // (that is what keeps its session), and a hidden second input field is still a field.
-    await expect(page.locator("[data-testid='terminal-composer']")).toHaveCount(1);
+    // ONE row, not one per mounted pane: a pane that scrolled off the page stays mounted.
+    const keys = page.locator("[data-testid='terminal-keys']");
+    await expect(keys).toHaveCount(1);
+    await expect(keys).toBeVisible();
+    await expectOnScreen(keys, "the key row before any tap");
 
     /**
      * The guard is still there and still the thing a finger lands on (asserted above): the
-     * composer appearing early must not cost the tap that hands the terminal its focus, which
+     * row appearing early must not cost the tap that hands the terminal its focus, which
      * is the only way a software keyboard opens. The live gesture — tap, xterm textarea
      * focused, keys reaching the PTY — is TC-PDTERM-126, and `surface.focus()` inside that
      * gesture is locked without a browser by TC-PDTERM-131 in packages/ui. It cannot be
@@ -606,7 +588,7 @@ test.describe("pdmux terminal on a phone", () => {
 
     /**
      * The SAME layout on a desktop: a pointer-fine screen with a pane merely visible must not
-     * grow a composer. `keyBar` is `(pointer: coarse)` and that is the whole gate, which is
+     * grow a key row. `keyBar` is `(pointer: coarse)` and that is the whole gate, which is
      * why relaxing the focus test above cannot leak onto a desktop. A fresh context rather
      * than a resize: the media query is the device's, not the viewport's.
      */
@@ -621,11 +603,7 @@ test.describe("pdmux terminal on a phone", () => {
       const cells = wide.locator("[data-pdmux-cell]:not([hidden])");
       expect(await cells.count(), "a desktop shows the user's split, not one cell").toBeGreaterThan(1);
       await expect(wide.locator("[data-pdmux-pane]:not([hidden])")).toHaveCount(1);
-      expect(
-        await wide.locator("[data-testid='terminal-composer']").count(),
-        "a desktop pane that is merely visible grew a composer",
-      ).toBe(0);
-      expect(await wide.locator("[data-testid='terminal-keys']").count()).toBe(0);
+      expect(await wide.locator("[data-testid='terminal-keys']").count(), "a desktop pane that is merely visible grew a key row").toBe(0);
     } finally {
       await desktop.close();
     }

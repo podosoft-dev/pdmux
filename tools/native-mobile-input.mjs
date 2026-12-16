@@ -87,17 +87,11 @@ export async function verifyNativeMobileInput(options) {
       for(const tab of ['hosts','home','terminal']) await page.getByTestId(`shell-tab-${tab}`).tap();
       assert.equal(await surface.getAttribute('data-native-mobile-probe'),'preserved');
       await page.screenshot({path:join(output,`${platform}-dashboard-tabs.png`)});
-      const composer=page.getByTestId('terminal-composer-input');
-      assert.ok(await composer.isVisible());
-      const composedCommand="printf '%s%s\\n' 'MOBILE_COMPOSER_' '한글🙂'";
-      await application.evaluate(({clipboard},value)=>clipboard.writeText(value),composedCommand);
-      await page.evaluate(()=>{window.composerPasteProbe=[];document.addEventListener('paste',event=>window.composerPasteProbe.push({target:event.target?.getAttribute('data-testid'),text:event.clipboardData?.getData('text/plain')}),{capture:true});});
-      await composer.tap(); await page.keyboard.press('Meta+V');
-      await new Promise(resolve=>setTimeout(resolve,300));
-      await writeFile(join(output,`${platform}-composer-debug.json`),JSON.stringify(await page.evaluate(()=>({events:window.composerPasteProbe,active:{tag:document.activeElement?.tagName,id:document.activeElement?.getAttribute('data-testid'),value:document.activeElement?.value},visibility:document.visibilityState,focused:document.hasFocus()})),null,2));
-      await until(()=>composer.inputValue(),value=>value===composedCommand,`${platform} clipboard reaches composer`);
-      await page.getByTestId('terminal-composer-send').tap();
-      await until(()=>text(page),value=>value.includes('MOBILE_COMPOSER_한글🙂'),`${platform} composer clipboard command executes`);
+      // A command pasted at the prompt, then Enter: the terminal is the only place to type.
+      const pastedCommand="printf '%s%s\\n' 'MOBILE_PASTE_' '한글🙂'";
+      await application.evaluate(({clipboard},value)=>clipboard.writeText(value),pastedCommand);
+      await surface.tap(); await page.keyboard.press('Meta+V'); await page.keyboard.press('Enter');
+      await until(()=>text(page),value=>value.includes('MOBILE_PASTE_한글🙂'),`${platform} pasted command executes`);
       await command(page, `for i in $(seq 1 140); do printf 'MOBILE_ROW_%03d\\n' "$i"; done`);
       await until(()=>text(page),value=>value.includes('MOBILE_ROW_140'),`${platform} shell output`);
       await touchDrag(page,surface,1,isChromium);
@@ -173,15 +167,8 @@ export async function verifyNativeMobileInput(options) {
           await until(()=>state.sent.slice(pasteStart).filter(frame=>frame.type==='input').map(frame=>frame.data).join(''),value=>value.includes(payload.replaceAll('\n','\r')),`${platform} ${cli} multiline paste input`);
           await until(()=>text(page),value=>value.includes(`${cli.toUpperCase()}_MOBILE`),`${platform} ${cli} pasted prompt`);
           await page.screenshot({path:join(output,`${platform}-${cli}-paste.png`)});
-          const composed=` COMPOSER_${cli.toUpperCase()} 한글🙂`, composerStart=state.sent.length;
-          await application.evaluate(({clipboard},value)=>clipboard.writeText(value),composed);
-          await composer.tap(); await page.keyboard.press('Meta+V');
-          await until(()=>composer.inputValue(),value=>value===composed,`${platform} ${cli} clipboard reaches composer`);
-          await page.getByTestId('terminal-composer-put').tap();
-          await until(()=>state.sent.slice(composerStart).filter(frame=>frame.type==='input'),frames=>frames.some(frame=>frame.data===composed),`${platform} ${cli} composer sends without submitting`);
           // Clear the draft before exiting; never submit a validation prompt.
-          // The mobile Esc helper both clears application-owned selection and
-          // returns focus from the composer without selecting another word.
+          // The mobile Esc helper clears an application-owned selection without selecting another word.
           await page.getByTestId('terminal-key-esc').tap();
           const exitStart=state.sent.length;
           await page.keyboard.press('Control+C'); await new Promise(resolve=>setTimeout(resolve,600));
@@ -195,10 +182,10 @@ export async function verifyNativeMobileInput(options) {
           await command(page,`printf '%s%s\\n' 'AFTER_${cli.toUpperCase()}_' 'MOBILE_OK'`);
           await until(()=>text(page),value=>value.includes(`AFTER_${cli.toUpperCase()}_MOBILE_OK`),`${platform} ${cli} shell input`);
           assert.ok(!(await text(page)).includes('^[[B')&&!(await text(page)).includes('^[[I'));
-          coding.push({cli,touchInput:true,scrollChangesScreen:after!==before,historyCopy:true,multilinePaste:true,composerPaste:true,exitClean:true});
+          coding.push({cli,touchInput:true,scrollChangesScreen:after!==before,historyCopy:true,multilinePaste:true,exitClean:true});
         }
       }
-      results.push({platform,emulated:true,touch:isChromium?'trusted CDP':'synthetic JS routing',deviceState,tabsBox,dashboardTabs:true,tabSwitchPreservesTerminal:true,shellHistory:true,historyCopy:true,multilinePaste:true,composerPaste:true,geometry,coding,physicalSelection:'requires device'});
+      results.push({platform,emulated:true,touch:isChromium?'trusted CDP':'synthetic JS routing',deviceState,tabsBox,dashboardTabs:true,tabSwitchPreservesTerminal:true,shellHistory:true,historyCopy:true,multilinePaste:true,commandPaste:true,geometry,coding,physicalSelection:'requires device'});
       await writeFile(join(output,`${platform}-result.json`),JSON.stringify(results.at(-1),null,2));
       await page.goto('about:blank');
       await save(saved.payload);

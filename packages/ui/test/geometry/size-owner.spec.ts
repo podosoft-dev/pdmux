@@ -230,7 +230,6 @@ test.describe('size owner', () => {
 				// The cursor sits after the last prompt the echo session printed (`$ `): that row is the cursor's.
 				const prompt = [...root.querySelectorAll<HTMLElement>('.xterm-rows > div')].filter((row) => row.textContent?.startsWith('$')).pop();
 				const cursorBox = prompt?.getBoundingClientRect() ?? null;
-				const composer = root.querySelector<HTMLElement>('[data-pdmux-composer]');
 				const keys = root.querySelector<HTMLElement>('[data-pdmux-keys]');
 				const hit = (node: HTMLElement | null): boolean => {
 					if (!node) return false;
@@ -247,7 +246,6 @@ test.describe('size owner', () => {
 					promptInside: prompt ? prompt.getBoundingClientRect().top >= box.top - 0.5 && prompt.getBoundingClientRect().bottom <= box.bottom + 0.5 : false,
 					// The terminal ends inside the screen that is left above the keyboard.
 					surfaceInside: box.bottom <= root.getBoundingClientRect().bottom + 0.5,
-					composerReached: hit(composer),
 					keysReached: hit(keys),
 				};
 			});
@@ -288,10 +286,7 @@ test.describe('size owner', () => {
 			expect(open.cursor!.bottom, 'the cursor row is inside the box (bottom)').toBeLessThanOrEqual(open.box.bottom + 0.5);
 			expect(open.promptInside, 'the prompt row is on screen').toBe(true);
 			expect(open.surfaceInside, 'the terminal ends above the keyboard').toBe(true);
-			if (where === 'shell') {
-				expect(open.composerReached, 'the input row is not covered by the terminal').toBe(true);
-				expect(open.keysReached, 'the key row is not covered by the terminal').toBe(true);
-			}
+			if (where === 'shell') expect(open.keysReached, 'the key row is not covered by the terminal').toBe(true);
 
 			// Typing moves the cursor down a row: the crop follows it.
 			await page.locator('[data-harness="keyboard"] .xterm-helper-textarea').focus();

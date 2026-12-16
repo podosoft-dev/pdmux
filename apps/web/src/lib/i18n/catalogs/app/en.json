@@ -287,12 +287,6 @@
       "nothingToPull": "No pane after this cell",
       "terminal": "terminal"
     },
-    "composer": {
-      "label": "Terminal input line",
-      "placeholder": "Type here, then send",
-      "put": "Send without newline",
-      "send": "Send"
-    },
     "detail": {
       "collecting": "Changes are still being collected",
       "droppedFiles": "files omitted by the size cap",

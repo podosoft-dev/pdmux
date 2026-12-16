@@ -338,7 +338,7 @@ async function pickMode(page: Page, mode: "tab" | "split4"): Promise<void> {
   await expect(page.locator("[data-pdmux-grid]")).toHaveAttribute("data-pdmux-mode", mode);
 }
 
-/** How far under each drawn terminal its pane ends: what the input line and the key row take. */
+/** How far under each drawn terminal its pane ends: what the key row takes. */
 async function underTerminals(page: Page): Promise<number[]> {
   return page.locator("[data-pdmux-grid] [data-pdmux-pane]:not([hidden])").evaluateAll((panes) =>
     panes.filter((pane) => pane.getClientRects().length > 0).map((pane) => {
@@ -349,27 +349,26 @@ async function underTerminals(page: Page): Promise<number[]> {
 }
 
 /**
- * The input line and the key row on an unfolded foldable phone (2026-12). It splits like a desktop
- * and is pressed by a finger, so the pane focused in the single view kept both rows after the switch
- * to four. They belong to the one terminal on screen.
+ * The key row on an unfolded foldable phone (2026-12). It splits like a desktop and is pressed by a
+ * finger, so the pane focused in the single view kept the row after the switch to four. It belongs to
+ * the one terminal on screen.
  */
-test.describe("[TC-PDTERM-222] the touch rows in a split", () => {
+test.describe("[TC-PDTERM-222] the key row in a split", () => {
   test.use({ hasTouch: true, userAgent: PHONE_UA });
 
   for (const [width, height] of [[890, 626], [626, 890]] as const) {
-    test(`[TC-PDTERM-222] four terminals have no input line or keys, one or a zoomed one has, at ${width}x${height}`, async ({ page, request }) => {
+    test(`[TC-PDTERM-222] four terminals have no key row, one or a zoomed one has, at ${width}x${height}`, async ({ page, request }) => {
       test.setTimeout(60_000);
-      const line = page.getByTestId("terminal-composer-input");
       const keys = page.getByTestId("terminal-keys");
       const first = page.locator("[data-pdmux-pane='tablet-head-0']");
       const shot = (name: string) => page.screenshot({ path: test.info().outputPath(`${width}x${height}-${name}.png`) });
 
       await openGrid(page, request, width, height);
       await pickMode(page, "tab");
-      await expect(line).toBeVisible();
       await expect(keys).toBeVisible();
-      expect((await underTerminals(page))[0], "the two rows are under the one terminal").toBeGreaterThanOrEqual(88);
-      await line.fill("half a line");
+      const under = (await underTerminals(page))[0];
+      expect(under, "the key row is under the one terminal").toBeGreaterThanOrEqual(44);
+      expect(under, "and nothing else is").toBeLessThan(88);
       // A tap on a connected terminal focuses its pane. This host is a stand-in, so the pane's own button does it.
       await first.locator("[data-pdmux-guard]").press("Enter");
       await expect(first).toHaveAttribute("data-pdmux-focused", "true");
@@ -378,20 +377,18 @@ test.describe("[TC-PDTERM-222] the touch rows in a split", () => {
       await pickMode(page, "split4");
       await expect(first, "the pane is still the chosen one").toHaveAttribute("data-pdmux-focused", "true");
       await shot("four");
-      await expect(line).toHaveCount(0);
       await expect(keys).toHaveCount(0);
       await expect.poll(() => underTerminals(page), { message: "every terminal reaches the end of its pane" }).toHaveLength(4);
       for (const gap of await underTerminals(page)) expect(gap).toBeLessThanOrEqual(8);
 
       await first.locator("[data-pdmux-zoom]").click();
-      await expect(line).toHaveValue("half a line");
       await expect(keys).toBeVisible();
       await shot("zoomed");
       await first.locator("[data-pdmux-zoom]").click();
-      await expect(line).toHaveCount(0);
+      await expect(keys).toHaveCount(0);
 
       await pickMode(page, "tab");
-      await expect(line).toHaveValue("half a line");
+      await expect(keys).toBeVisible();
     });
   }
 });

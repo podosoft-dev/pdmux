@@ -13,6 +13,7 @@ import { EchoTerminalAdapter, type TerminalOpenTarget } from '../src/adapters/te
 import type { GestureInfo, TerminalSurface } from '../src/adapters/terminal-surface.js';
 import EmptyCell from '../src/components/EmptyCell.svelte';
 import TerminalGrid from '../src/components/TerminalGrid.svelte';
+import TerminalKeyBar from '../src/components/TerminalKeyBar.svelte';
 import TerminalPane from '../src/components/TerminalPane.svelte';
 import TerminalTargetPicker from '../src/components/TerminalTargetPicker.svelte';
 import WarningHarness from './WarningHarness.svelte';
@@ -970,13 +971,11 @@ describe('[TC-PDUI-013] a pane speaks to an injected adapter, not to a transport
 });
 
 /**
- * The composer is the only way to type Korean/Japanese/Chinese at a terminal (a mobile IME
- * cannot be trusted in xterm's hidden textarea — pdmux-work/docs/IME_INPUT.md), so "when is it there"
- * is a product contract and not a detail. It used to require `focused || zoomed`; on a phone
- * nothing is focused until a finger lands, so the one path that works was hidden behind a
- * tap. The matrix below is the rule: device gate x on-screen x a single cell.
+ * The keys a phone's keyboard does not have. The row used to require `focused || zoomed`; on a phone
+ * nothing is focused until a finger lands, so it was hidden behind a tap. The matrix below is the
+ * rule: device gate x on-screen x a single cell.
  */
-describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focus', () => {
+describe('[TC-PDTERM-131] the key row follows the pane ON SCREEN, not the focus', () => {
 	const paneProps = (over: Record<string, unknown> = {}) => ({
 		slot: { id: 's1', hostId: 'h1', kind: 'attach' as const, session: 'main' },
 		index: 0,
@@ -990,15 +989,12 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		...over,
 	});
 
-	const bars = (container: HTMLElement): { composer: boolean; keys: boolean } => ({
-		composer: container.querySelector('[data-pdmux-composer]') !== null,
-		keys: container.querySelector('[data-pdmux-keys]') !== null,
-	});
+	const keyRow = (container: HTMLElement): boolean => container.querySelector('[data-pdmux-keys]') !== null;
 
 	it('renders on an UNFOCUSED single pane — a phone focuses nothing until a tap', () => {
 		const { container } = render(TerminalPane, { props: paneProps() });
-		expect(bars(container)).toEqual({ composer: true, keys: true });
-		// Both send on the pane's own connection, so neither ever needed the keyboard focus…
+		expect(keyRow(container)).toBe(true);
+		// It sends on the pane's own connection, so it never needed the keyboard focus…
 		// and the tap-to-focus guard is untouched, because that gesture is what raises the
 		// software keyboard.
 		expect(container.querySelector('[data-pdmux-guard]')).not.toBeNull();
@@ -1006,29 +1002,22 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 
 	it('stays off a desktop pane that is merely visible', () => {
 		const { container } = render(TerminalPane, { props: paneProps({ keyBar: false, focused: true }) });
-		expect(bars(container)).toEqual({ composer: false, keys: false });
+		expect(keyRow(container)).toBe(false);
 	});
 
 	it('[TC-PDTERM-220] draws none where several panes share the screen, on the chosen pane either', () => {
 		// Reported from an unfolded foldable phone: the pane tapped in the single view kept the
-		// bars after the switch to four, over half of a pane a quarter the size.
+		// row after the switch to four, over half of a pane a quarter the size.
 		for (const focused of [false, true]) {
 			const split = render(TerminalPane, { props: paneProps({ solo: false, focused }) });
-			expect(bars(split.container), `focused ${focused}`).toEqual({ composer: false, keys: false });
+			expect(keyRow(split.container), `focused ${focused}`).toBe(false);
 		}
 	});
 
 	it('renders none on a pane that is off the page or behind another tab', () => {
-		// A paged-away pane stays MOUNTED so its session survives; a second (hidden) input
-		// field is still an input field.
-		expect(bars(render(TerminalPane, { props: paneProps({ visible: false }) }).container)).toEqual({
-			composer: false,
-			keys: false,
-		});
-		expect(bars(render(TerminalPane, { props: paneProps({ onScreen: false }) }).container)).toEqual({
-			composer: false,
-			keys: false,
-		});
+		// A paged-away pane stays MOUNTED so its session survives.
+		expect(keyRow(render(TerminalPane, { props: paneProps({ visible: false }) }).container)).toBe(false);
+		expect(keyRow(render(TerminalPane, { props: paneProps({ onScreen: false }) }).container)).toBe(false);
 	});
 
 	it('leaves the tap-to-focus guard doing its job — that gesture is what opens a keyboard', async () => {
@@ -1038,10 +1027,10 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		const { container } = render(TerminalPane, {
 			props: paneProps({ createSurface: () => ({ ...base.factory(), focus }), onZoom }),
 		});
-		// The bars are up, and the pane is still guarded: showing them early must not cost the
+		// The row is up, and the pane is still guarded: showing it early must not cost the
 		// tap that hands the terminal its focus.
 		await vi.waitFor(() => expect(base.written.join('')).toContain('pdmux echo terminal'));
-		expect(bars(container)).toEqual({ composer: true, keys: true });
+		expect(keyRow(container)).toBe(true);
 		const guard = container.querySelector('[data-pdmux-guard]') as HTMLElement;
 		guard.dispatchEvent(pointer('pointerdown', 40, 40));
 		guard.dispatchEvent(pointer('pointerup', 41, 40));
@@ -1051,7 +1040,7 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		expect(onZoom).toHaveBeenCalledWith('s1');
 	});
 
-	it('takes "single cell" from the grid window, so one composer exists at a time', async () => {
+	it('takes "single cell" from the grid window, so one key row exists at a time', async () => {
 		const gridProps = (layout: TerminalLayout) => ({
 			layout,
 			hosts: HOSTS,
@@ -1063,11 +1052,10 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		// `tab` is what a phone's shell projects (`soloLayout`): one cell, so no tap needed.
 		const solo = render(TerminalGrid, { props: gridProps(layoutWith({ mode: 'tab' })) });
 		await tick();
-		expect(solo.container.querySelectorAll('[data-pdmux-composer]')).toHaveLength(1);
-
+		expect(solo.container.querySelectorAll('[data-pdmux-keys]')).toHaveLength(1);
 	});
 
-	it('[TC-PDTERM-220] every split takes the bars off the grid, and a zoomed pane has them again', async () => {
+	it('[TC-PDTERM-220] every split takes the row off the grid, and a zoomed pane has it again', async () => {
 		// The pane a single view shows first, and the one a tap there focused.
 		const focusId = buildDefaultSlots(HOSTS, { pad: 2 })[0]?.id ?? '';
 		const props = (over: Partial<TerminalLayout>) => ({
@@ -1080,11 +1068,11 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		});
 		const { container, rerender } = render(TerminalGrid, { props: props({ mode: 'tab' }) });
 		const marked = (): (string | null | undefined)[] =>
-			[...container.querySelectorAll('[data-pdmux-composer], [data-pdmux-keys]')].map((node) =>
+			[...container.querySelectorAll('[data-pdmux-keys]')].map((node) =>
 				node.closest('[data-pdmux-pane]')?.getAttribute('data-pdmux-pane'),
 			);
 		await tick();
-		expect(marked(), 'one terminal').toEqual([focusId, focusId]);
+		expect(marked(), 'one terminal').toEqual([focusId]);
 		for (const mode of ['split2', 'split4', 'split9'] as const) {
 			await rerender(props({ mode }));
 			await tick();
@@ -1092,24 +1080,17 @@ describe('[TC-PDTERM-131] the touch bars follow the pane ON SCREEN, not the focu
 		}
 		await rerender(props({ mode: 'split4', zoomId: focusId }));
 		await tick();
-		expect(marked(), 'zoomed').toEqual([focusId, focusId]);
+		expect(marked(), 'zoomed').toEqual([focusId]);
 	});
 
-	it('[TC-PDTERM-221] keeps the line being written while the bars are away, for its own pane only', async () => {
-		const { container, rerender } = render(TerminalPane, { props: paneProps() });
-		const field = (root: HTMLElement): HTMLInputElement | null => root.querySelector('[data-testid="terminal-composer-input"]');
-		const input = field(container) as HTMLInputElement;
-		input.value = 'half a line 🚧';
-		input.dispatchEvent(new Event('input', { bubbles: true }));
-		await tick();
-
-		await rerender(paneProps({ solo: false, focused: true }));
-		expect(field(container)).toBeNull();
-		await rerender(paneProps({ solo: true, focused: true }));
-		expect(field(container)?.value).toBe('half a line 🚧');
-
-		const other = render(TerminalPane, { props: paneProps({ slot: { id: 's2', hostId: 'h1', kind: 'attach' as const, session: 'other' } }) });
-		expect(field(other.container)?.value).toBe('');
+	it('[TC-PDTERM-232] has no input line, and the key row offers every key it has', () => {
+		const { container } = render(TerminalPane, { props: paneProps() });
+		const keys = (root: HTMLElement): (string | null)[] => [...root.querySelectorAll('[data-pdmux-keys] [data-pdmux-key]')].map((key) => key.getAttribute('data-pdmux-key'));
+		const alone = render(TerminalKeyBar, { props: { onKey: () => undefined } });
+		// The terminal's own hidden field is the only place to type; the search line opens on demand.
+		expect(container.querySelectorAll('form, input, textarea:not(.xterm-helper-textarea)')).toHaveLength(0);
+		expect(keys(container).length).toBeGreaterThan(0);
+		expect(keys(container)).toEqual(keys(alone.container));
 	});
 });
 
