@@ -475,15 +475,17 @@ test.describe("reaching a pane's scrollback from a phone", () => {
       await expect(page.locator("[data-pdmux-keys]")).toBeVisible();
       expect(await page.locator("[data-testid='terminal-scroll-up'], [data-testid='terminal-scroll-down'], [data-pdmux-scroll]").count(), "a scroll button is back on the row").toBe(0);
 
-      const before = (await sentInputs(page)).length;
+      // The terminal's own answers are not the drag's: tmux asks for them as its client attaches, and on 2026-12-17
+      // they arrived between the count below and the drag, twice (`typedInputs` leaves them out).
+      const before = (await typedInputs(page)).length;
       await dragDown(page);
       await expect
-        .poll(async () => (await sentInputs(page)).slice(before).length, {
+        .poll(async () => (await typedInputs(page)).slice(before).length, {
           timeout: 5_000,
           message: "the finger no longer reaches earlier output on a multiplexer pane",
         })
         .toBeGreaterThan(0);
-      const sent = (await sentInputs(page)).slice(before).join("");
+      const sent = (await typedInputs(page)).slice(before).join("");
       expect(sent, `frames the drag produced: ${JSON.stringify(sent)}`).toMatch(/^(\u001b(\[|O)A)+$/);
     } finally {
       await writeLayout(request, saved);

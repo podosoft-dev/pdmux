@@ -59,19 +59,40 @@
          the same state reads the same everywhere (2026-12 review). -->
     {@const failed = updateFailure(row.view, i18n.t.dash.agent)}
     {@const hooks = hostHookChip(row.view, i18n.t)}
-    <li class="flex items-center" data-pdmux-home-host={row.host.name} data-pdmux-issue={issue?.kind ?? "none"}>
-      <a href={`/hosts/${encodeURIComponent(row.host.id)}`} class={["hover:bg-state-hover focus-visible:ring-ring/50 min-w-0 flex-1 rounded-md outline-none focus-visible:ring-2", ROW]} data-testid="home-host-link">
+    {@const href = `/hosts/${encodeURIComponent(row.host.id)}`}
+    {@const nameClass = ["block truncate", phone ? "text-sm font-medium" : "text-ui font-medium", row.host.state === "offline" ? "text-muted-foreground" : ""]}
+    <!-- On a phone the row is pressed through its name's link, stretched over the whole row, so the
+         hooks chip (a link itself) can sit on the second line: never in the host name's room, and
+         never a link inside a link. What sits on top of the stretched link is `relative`. -->
+    <li class={["flex items-center", phone ? "relative" : ""]} data-pdmux-home-host={row.host.name} data-pdmux-issue={issue?.kind ?? "none"}>
+      <svelte:element
+        this={phone ? "div" : "a"}
+        href={phone ? undefined : href}
+        class={[
+          "min-w-0 flex-1 rounded-md",
+          phone
+            ? "ring-ring/50 has-[[data-pdmux-row-link]:hover]:bg-state-hover has-[[data-pdmux-row-link]:focus-visible]:ring-2"
+            : "hover:bg-state-hover focus-visible:ring-ring/50 outline-none focus-visible:ring-2",
+          ROW,
+        ]}
+        data-testid={phone ? undefined : "home-host-link"}
+      >
         <ReachDot state={row.host.state ?? "unknown"} label={standingWords(row)} class="size-3.5 shrink-0" />
         <span class="min-w-0 flex-1">
-          <span class={["block truncate", phone ? "text-sm font-medium" : "text-ui font-medium", row.host.state === "offline" ? "text-muted-foreground" : ""]}>{row.host.name}</span>
-          {#if phone && (failed || issue)}
-            <!-- The phone's second line: the sentence about the host, never the host name's room. -->
+          {#if phone}
+            <a {href} class="block min-w-0 outline-none after:absolute after:inset-0" data-testid="home-host-link" data-pdmux-row-link><span class={nameClass}>{row.host.name}</span></a>
+          {:else}
+            <span class={nameClass}>{row.host.name}</span>
+          {/if}
+          {#if phone && (failed || issue || hooks)}
+            <!-- The phone's second line: the sentence about the host and the hook chip, never the host name's room. -->
             <span class="flex min-w-0 items-center gap-2">
               {#if failed}
                 <span class="text-muted-foreground min-w-0 truncate text-xs">{failed.sentence}</span>
               {:else if issue}
                 <span class="text-muted-foreground min-w-0 truncate text-xs">{issue.kind === "offline" ? standingWords(row) : issue.label}</span>
               {/if}
+              {#if hooks}<HostHooksChip chip={hooks} testId="home-host-hooks" />{/if}
             </span>
           {/if}
         </span>
@@ -97,17 +118,17 @@
           {/if}
           <span class="text-muted-foreground min-w-14 shrink-0 text-end text-xs whitespace-nowrap tabular-nums">{fmt(copy.sessionCount, { n: sessions })}</span>
         {/if}
-      </a>
+      </svelte:element>
       {#if failed}
         <!-- A failure is not optional information: the phone shows it too. -->
-        <span class="me-2 shrink-0"><UpdateFailureChip word={failed.word} sentence={failed.sentence} testId="home-host-update-failed" /></span>
+        <span class={["me-2 shrink-0", phone ? "relative" : ""]}><UpdateFailureChip word={failed.word} sentence={failed.sentence} testId="home-host-update-failed" /></span>
       {/if}
-      {#if hooks}
+      {#if hooks && !phone}
         <!-- Quiet: one chip, after the link like the failure chip (it is a link itself, to the hooks card), and only for a connected host where a person has something to do. -->
         <span class="me-2"><HostHooksChip chip={hooks} testId="home-host-hooks" /></span>
       {/if}
       {#if failed || issue?.kind === "update"}
-        <Button size="sm" variant="outline" class={["h-7 shrink-0 pointer-coarse:h-11", phone ? "me-4" : "me-2"]} href={`/hosts/${encodeURIComponent(row.host.id)}`} data-testid="home-host-action">{copy.update}</Button>
+        <Button size="sm" variant="outline" class={["h-7 shrink-0 pointer-coarse:h-11", phone ? "relative me-4" : "me-2"]} {href} data-testid="home-host-action">{copy.update}</Button>
       {/if}
     </li>
   {/each}

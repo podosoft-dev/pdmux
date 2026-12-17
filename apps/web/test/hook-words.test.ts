@@ -78,12 +78,25 @@ describe("[TC-PDWEB-167] one function chooses the word for a hook state", () => 
 });
 
 describe("[TC-PDWEB-172] the home row's chip keeps out of the host name's room on a phone", () => {
-  it("[TC-PDWEB-172] draws the chip after the row link, on a phone as well", () => {
+  it("[TC-PDWEB-172] on a phone puts the chip on the second line, outside the name's stretched link", () => {
     const source = readFileSync(new URL("../src/lib/dashboard/overview/home-hosts.svelte", import.meta.url), "utf8");
-    // The chip is a link now, and a link inside the row's link is not allowed: on a phone too it sits after the row's link.
-    expect(source).toContain("{#if hooks}");
-    expect(source).not.toMatch(/\{#if phone && \([^)]*hooks[^)]*\)\}/);
-    expect(source.indexOf("<HostHooksChip")).toBeGreaterThan(source.indexOf("</a>"));
+    // The chip is a link, and a link inside the row's link is not allowed. Beside the row's link it took the
+    // host name's room (52px of a 320px screen). So on a phone the row is not a link: its name's link is
+    // stretched over the row, and the chip follows that link on the second line.
+    expect(source).toContain('this={phone ? "div" : "a"}');
+    const nameLink = source.indexOf("data-pdmux-row-link>");
+    expect(nameLink).toBeGreaterThan(0);
+    expect(source.slice(source.lastIndexOf("<a", nameLink), nameLink)).toContain("after:absolute after:inset-0");
+    const chip = source.indexOf("<HostHooksChip");
+    expect(chip).toBeGreaterThan(source.indexOf("</a>", nameLink));
+    expect(source.slice(source.lastIndexOf("{#if phone", chip), chip)).toMatch(/\{#if phone && \([^)]*hooks[^)]*\)\}/);
+    // On a PC the chip stays after the row's link.
+    expect(source).toContain("{#if hooks && !phone}");
+  });
+
+  it("[TC-PDWEB-172] keeps the chip above a stretched row link", () => {
+    const source = readFileSync(new URL("../src/lib/dashboard/components/host-hooks-chip.svelte", import.meta.url), "utf8");
+    expect(source).toMatch(/<a[^>]*class="[^"]*\brelative\b/);
   });
 });
 

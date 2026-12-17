@@ -132,7 +132,7 @@ test.describe("[TC-PDWEB-172] the home host card chip", () => {
     await expect(page.getByTestId("home-host-hooks")).toContainText("Hooks: Not installed");
   });
 
-  test("[TC-PDWEB-172] on a phone the chip sits after the row's link, whole, and leads to the hooks card", async ({ page }) => {
+  test("[TC-PDWEB-172] on a phone the chip is on the row's second line, whole, on top, and leads to the hooks card", async ({ page }) => {
     for (const width of [390, 320]) {
       await page.setViewportSize({ width, height: 800 });
       await fleet(page, [behind, installed]);
@@ -140,14 +140,24 @@ test.describe("[TC-PDWEB-172] the home host card chip", () => {
       const rows = page.locator("[data-pdmux-home-host]");
       const chip = page.getByTestId("home-host-hooks");
       await expect(chip).toHaveCount(1);
-      const name = rows.filter({ has: chip }).locator("span.truncate").first();
-      const plain = rows.filter({ hasNot: chip }).locator("span.truncate").first();
+      // The name is the link's first line: on a PC (and in the layout before) the link also holds the sentence.
+      const name = rows.filter({ has: chip }).getByTestId("home-host-link").locator("span.truncate").first();
+      const plain = rows.filter({ hasNot: chip }).getByTestId("home-host-link").locator("span.truncate").first();
       const [nameBox, chipBox, plainBox] = [await name.boundingBox(), await chip.boundingBox(), await plain.boundingBox()];
-      // A link inside the row's link is not allowed, so the chip is beside the row's link: it is whole, inside the screen,
-      // and the name still has room to show something.
+      await page.screenshot({ path: test.info().outputPath(`home-chip-${width}.png`) });
+      // A link inside the row's link is not allowed. Beside the row's link the chip left the name 52px of 320 (2026-12-17),
+      // so it is on the second line, below the name, and the name is as wide as in a row without a chip.
       expect(chipBox!.width).toBeGreaterThan(0);
-      expect(chipBox!.x + chipBox!.width).toBeLessThanOrEqual(width + 0.5);
-      expect(nameBox!.width).toBeGreaterThan(plainBox!.width * 0.4);
+      expect(chipBox!.x + chipBox!.width, `${width}: the chip is inside the screen`).toBeLessThanOrEqual(width + 0.5);
+      expect(chipBox!.y, `${width}: the chip is below the name`).toBeGreaterThanOrEqual(nameBox!.y + nameBox!.height - 1);
+      expect(nameBox!.width, `${width}: the name keeps its room`).toBeGreaterThanOrEqual(plainBox!.width - 1);
+      // The row's link is stretched over the row: a press on the chip must land on the chip, not on the row.
+      const onTop = await chip.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit !== null && element.contains(hit);
+      });
+      expect(onTop, `${width}: a press on the chip lands on the row's link`).toBe(true);
       await expect(chip).toHaveAttribute("href", /#host-hooks$/);
       await expectViewportBound(page);
     }

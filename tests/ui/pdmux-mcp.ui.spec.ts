@@ -1,5 +1,6 @@
 import { expect, test } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { mockHost } from "../helpers/fleet";
 
 /**
  * Connecting a coding CLI to a host.
@@ -56,7 +57,12 @@ test.describe.serial("pdmux agent connection", () => {
     await api.dispose();
   });
 
-  const feedRow = () => ({
+  /**
+   * The feed row as the API sends it: every field a host view has (`mockHost`), then what this file is about.
+   * ⚠ A row written field by field went stale: it had no `diagnostics`, which the API always sends, and the
+   * host page that now reads them stopped with a 500 (2026-12-17).
+   */
+  const feedRow = () => mockHost(label, {
     id: hostId,
     label,
     address: null,

@@ -215,12 +215,33 @@ test("[TC-PDWEB-139] the workflow list and the node panel on touch: search, tabs
   await withWorkflow(request, async (id) => {
     await ready(page, "/workflows");
     await expect(page.locator(`[data-testid='workflow-row-name'][href='/workflows/${id}']`)).toBeVisible();
+    // Workflows are off on a new server, and then the list says so with a link to the settings: measured too (it was 20px tall).
+    const flags = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+    if (flags.appFlags?.workflowsEnabled !== true) await expect(page.getByTestId("workflows-disabled-settings")).toBeVisible();
     await expectFingertips(page, page.getByTestId("workflows-page"), "workflow list", 6);
 
     await ready(page, `/workflows/${id}`);
     await page.locator(".svelte-flow__node[data-id='ask']").click();
     await expectFingertips(page, page.getByTestId("workflow-node-panel"), "node panel", 8);
   });
+});
+
+/**
+ * ⚠ EXCLUSIVE: workflows are off on a new server, and then the list says so with a link to the settings, which was
+ * 20px tall on touch (2026-12-17). The test above sees it only while the flag is off, and another file's run may have
+ * left it on, so this one turns it off itself and puts it back.
+ */
+test("[TC-PDWEB-139] with workflows off, the notice's link to the settings is 44px on touch", { tag: "@exclusive" }, async ({ page, request }) => {
+  const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
+  const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
+  try {
+    expect((await request.put("/api/account/settings", { data: { workflowsEnabled: false } })).ok()).toBe(true);
+    await ready(page, "/workflows");
+    await expect(page.getByTestId("workflows-disabled-settings")).toBeVisible();
+    await expectFingertips(page, page.getByTestId("workflows-disabled"), "workflows off notice", 1);
+  } finally {
+    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+  }
 });
 
 test("[TC-PDFLOW-070] the editor's tabs stay 34px drawn and are pressed in 44px that cross no other control's", async ({ page, request }) => {

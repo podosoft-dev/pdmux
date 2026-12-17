@@ -275,7 +275,8 @@
             <InfoIcon aria-hidden="true" />
             <Alert.Description class="flex flex-wrap items-center gap-2">
               <span>{copy.disabledNotice}</span>
-              {#if isAdmin}<a class="underline underline-offset-4" href="/admin/settings">{copy.disabledLink}</a>{/if}
+              <!-- Its own line in the notice, so a finger aims at it: 44px to press on touch, drawn as the words. -->
+              {#if isAdmin}<a class="tap-area underline underline-offset-4" href="/admin/settings" data-testid="workflows-disabled-settings">{copy.disabledLink}</a>{/if}
             </Alert.Description>
           </Alert.Root>
         {/if}

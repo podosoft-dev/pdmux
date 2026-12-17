@@ -6,6 +6,10 @@
    * that is where "not installed" leads, so the way to the answer is one tap. It is placed beside
    * a row's own link, never inside it (a link inside a link is not allowed). The sentence is its
    * accessible name and its tooltip text.
+   *
+   * ⚠ `relative`: on touch a row's link is stretched over its whole row (`after:absolute`), and a
+   * chip that is not positioned is drawn under it, so a finger on the chip opened the host instead
+   * of its hooks card. Positioned and later in the row, the chip is on top.
    */
   import StatusChip from "#lib/components/status-chip.svelte";
   import type { HookChip } from "#lib/hosts/hook-words.js";
@@ -15,7 +19,7 @@
 
 <a
   href={chip.href}
-  class="focus-visible:ring-ring/50 inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 pointer-coarse:min-h-11 pointer-coarse:items-center"
+  class="focus-visible:ring-ring/50 relative inline-flex shrink-0 rounded-md outline-none focus-visible:ring-2 pointer-coarse:min-h-11 pointer-coarse:items-center"
   title={chip.sentence}
   aria-label={`${chip.word}. ${chip.sentence}`}
   onclick={(event) => event.stopPropagation()}
