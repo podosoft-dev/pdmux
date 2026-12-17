@@ -429,7 +429,9 @@ esac`;
       const none = reinstall("systemd", 0, { service: { ...service, processes: [agent] } });
       expect([none.binary, none.said.includes("sessions")], name).toEqual(["new", false]);
     }
-  });
+    // Eight cases, four installer runs each. Measured: 2.6-2.9 s alone, 6.7 s while the whole workspace suite ran beside it
+    // (past the 5 s default). The limit leaves room for a busier machine; it does not mean the runs may hang.
+  }, 30_000);
 
   it("[TC-PDAGENT-494] takes a tmux server and an engine with a program for an open session, and nothing else", () => {
     const files = { "pdmux-agent.service": `${oldUnit}KillMode=mixed\n` };

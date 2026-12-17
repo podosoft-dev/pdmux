@@ -78,8 +78,8 @@ test("[TC-PDWEB-425] [TC-PDWEB-426] a host and removing the files are kept by a 
   const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
   let workflowId = "";
   const stored = async (): Promise<Record<string, unknown> | undefined> => {
-    const view = (await (await request.get(`/api/workflows/${workflowId}`)).json()) as { definition?: { nodes: Array<{ id: string; config: Record<string, unknown> }> } };
-    return view.definition?.nodes.find((node) => node.id === "get")?.config;
+    const view = (await (await request.get(`/api/workflows/${workflowId}`)).json()) as { workflow?: { definition?: { nodes: Array<{ id: string; config: Record<string, unknown> }> } } };
+    return view.workflow?.definition?.nodes.find((node) => node.id === "get")?.config;
   };
   try {
     expect((await request.put("/api/account/settings", { data: { workflowsEnabled: true } })).ok()).toBe(true);

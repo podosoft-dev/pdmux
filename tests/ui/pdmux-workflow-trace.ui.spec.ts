@@ -151,19 +151,21 @@ for (const scenario of [
 
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toHaveCount(1);
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toContainText("nodes.n1.output.owner");
-      await expect(page.getByTestId("workflow-trace-visit")).toHaveCount(names.length);
-      // The past run itself failed at that step (its dry run met the same template), so the trace takes that failure from the
-      // run. The template is marked as not given, not as the cause: the trace never made this failure up.
+      // The start and all twelve steps. A notification is a text for a person: the past run sent that step's text with a mark
+      // where the output it reads was missing, and went on to the end (docs/WORKFLOWS.md §2). The trace
+      // takes that from the run and lists the template as not given and marked, not as a cause of failure.
+      const catalogue = scenario.locale === "en" ? english : korean;
+      await expect(page.getByTestId("workflow-trace-visit")).toHaveCount(names.length + 1);
       await expect(page.getByTestId("workflow-trace-unfilled-item")).toHaveAttribute("data-fails", "false");
-      await expect(page.getByTestId("workflow-trace-end")).toHaveAttribute("data-kind", "failed");
+      await expect(page.getByTestId("workflow-trace-unfilled-item")).toContainText(catalogue.workflows.trace.unfilledWhy.MARKED);
+      await expect(page.getByTestId("workflow-trace-end")).toHaveAttribute("data-kind", "succeeded");
+      await expect(page.getByTestId("workflow-trace-end")).toHaveText(catalogue.workflows.trace.end.succeeded);
       // A person reads the step's name where the trace says a step, never its id.
       await expect(page.getByTestId("workflow-trace-unfilled-name")).toContainText("Close");
       await expect(page.getByTestId("workflow-trace-unfilled-name")).not.toContainText("n11");
-      await expect(page.getByTestId("workflow-trace-end")).toContainText("Close");
-      await expect(page.getByTestId("workflow-trace-end")).not.toContainText("n11");
       // The path is drawn on the canvas: visited cards carry a status and say where the output came from.
       await expect(page.locator('[data-testid="workflow-node"][data-status="succeeded"]').first()).toBeVisible();
-      await expect(page.locator('[data-testid="workflow-node"][data-status="failed"]')).toHaveCount(1);
+      await expect(page.locator('[data-testid="workflow-node"][data-status="failed"]')).toHaveCount(0);
       // A long text is folded, and showing all of it keeps whole characters.
       const fold = page.getByTestId("workflow-trace-fold").first();
       await fold.scrollIntoViewIfNeeded();
@@ -175,12 +177,29 @@ for (const scenario of [
       await page.screenshot({ path: test.info().outputPath(`trace-${scenario.width}-${scenario.scheme}-${scenario.locale}.png`) });
 
       if (scenario.width < 900) {
-        // Everything a finger presses in the panel is 44 px: buttons and select triggers and fields.
-        const small = await page.getByTestId("workflow-trace-panel").evaluate((panel) =>
-          [...panel.querySelectorAll<HTMLElement>("button, [role=combobox], textarea, input, a")]
-            .map((element) => ({ id: element.dataset.testid ?? element.tagName, height: element.getBoundingClientRect().height, width: element.getBoundingClientRect().width }))
-            .filter((item) => item.height > 0 && item.height < 43.5),
-        );
+        // Everything a finger presses in the panel is 44 px: buttons and select triggers and fields. A control drawn smaller (a
+        // switch) is pressed through a 44 px area around it (`tap-area`, a pseudo-element its box does not include), so for one
+        // under 44 px the browser is asked what a finger 21.5 px above and below its centre would press.
+        const small = await page.getByTestId("workflow-trace-panel").evaluate((panel) => {
+          const pressedAround = (element: HTMLElement): boolean => {
+            const body = element.closest<HTMLElement>('[data-testid="workflow-trace-body"]');
+            const kept = { body: body?.scrollTop ?? 0, x: window.scrollX, y: window.scrollY };
+            element.scrollIntoView({ block: "center" });
+            const box = element.getBoundingClientRect();
+            const hits = (dy: number): boolean => {
+              const point = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + dy);
+              return point !== null && (point === element || element.contains(point));
+            };
+            const pressed = hits(-21.5) && hits(21.5);
+            if (body) body.scrollTop = kept.body;
+            window.scrollTo(kept.x, kept.y);
+            return pressed;
+          };
+          return [...panel.querySelectorAll<HTMLElement>("button, [role=combobox], textarea, input, a")]
+            .map((element) => ({ element, id: element.dataset.testid ?? element.tagName, height: element.getBoundingClientRect().height, width: element.getBoundingClientRect().width }))
+            .filter((item) => item.height > 0 && item.height < 43.5 && !pressedAround(item.element))
+            .map(({ id, height, width }) => ({ id, height, width }));
+        });
         expect(small, "something a finger presses is under 44 px").toEqual([]);
       }
       const box = await rects(page, SELECTORS);
@@ -210,6 +229,7 @@ for (const scenario of [
       // panel, the same words. Looked at with the eye; the counts below only keep the sentence from being the id.
       const states: Array<[string, (trace: Record<string, unknown>) => Record<string, unknown>, string, string]> = [
         ["withheld", (trace) => ({ ...trace, notes: [{ kind: "withheld", code: "TRIGGER_WITHHELD", nodeId: "n11", pass: null, message: "x" }] }), "workflow-trace-notes", ""],
+        ["failed", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 12), end: { kind: "failed", nodeId: "n11", code: "TEMPLATE_MISSING", message: "x" } }), "workflow-trace-end", "Close"],
         ["cannot-tell", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 3), unfilled: [], end: { kind: "cannot-tell", nodeId: "n3", code: "PATTERN_NOT_RUN", message: "x" } }), "workflow-trace-end", "Build"],
         ["answer-needed", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 3), unfilled: [], end: { kind: "cannot-tell", nodeId: "n3", code: "ANSWER_NEEDED", message: "x" } }), "workflow-trace-end", "Build"],
         ["premise", (trace) => ({ ...trace, unfilled: [], end: { kind: "succeeded", nodeId: "n12", code: null, message: "x" }, visits: (trace.visits as Array<Record<string, unknown>>).map((visit, index) => (index === 2 ? { ...visit, source: "assumed" } : visit)) }), "workflow-trace-premise", ""],

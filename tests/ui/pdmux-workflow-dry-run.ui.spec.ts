@@ -230,7 +230,8 @@ test("[TC-PDWEB-427] [TC-PDWEB-428] a workflow that saves an issue offers its fi
       await page.getByTestId("workflow-run-dry-switch").click();
       await page.getByTestId("workflow-run-dry-files-switch").click();
       await page.getByTestId("workflow-run-submit").click();
-      await expect.poll(() => sent).toEqual({ inputs: {}, dryRun: true, dryRunFiles: true });
+      // The dialog starts from the workflow's input defaults and sends them with the two switches.
+      await expect.poll(() => sent).toEqual({ inputs: { build: "v2" }, dryRun: true, dryRunFiles: true });
     } finally {
       await request.delete(`/api/workflows/${workflowId}`);
     }
