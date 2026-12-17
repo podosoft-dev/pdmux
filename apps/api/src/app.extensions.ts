@@ -1,11 +1,13 @@
 import { desktopModule } from "./desktop/desktop.module";
 import { initializeDesktopRuntime } from "./desktop/local-auth";
 import { SETTINGS } from "./auth/auth.module";
+import { postgresPool } from "./auth/db";
 import { registerPersonOnlyRoutes } from "./auth/person-only-routes";
 import { RATE_LIMIT_ROUTES } from "@podosoft/podokit-runtime";
 import { FILE_RESOLVE_BUDGET } from "./agents/file-resolve-budget";
 import { CLAIMS_BUDGET } from "./claims/claims.contract";
-import { API_KEY_SCOPES, REQUEST_GUARDS, type PodokitModule, type ServiceRegistry } from "./core/services";
+import { API_KEY_SCOPES, LOGGER, REQUEST_GUARDS, type PodokitModule, type ServiceRegistry } from "./core/services";
+import { surviveConnectionLoss } from "./database/connection-loss";
 import { FILE_TRANSFER_BUDGET } from "./file-transfers/file-transfer-budget";
 import { registerPdmuxKeyScopes } from "./mcp/podokit-key-identity";
 import { pdmuxModule } from "./pdmux/pdmux.module";
@@ -18,6 +20,13 @@ import { workflowModule } from "./workflows/workflow.module";
 // service resolution never occurs on the request hot path.
 
 export function configureServices(services: ServiceRegistry): void {
+  // Better Auth's pool has no error listener of its own, and without one the API ends with PostgreSQL.
+  // The logger is resolved on use: the logging module replaces it after this runs.
+  if (postgresPool) {
+    surviveConnectionLoss(postgresPool, (failure) => {
+      services.tryResolve(LOGGER)?.warn({ dependency: "auth-db", ...failure }, "Database connection lost");
+    });
+  }
   services.onStart(() => initializeDesktopRuntime(async () => {
     await services.resolve(SETTINGS).setMany({ require2fa: false });
   }));

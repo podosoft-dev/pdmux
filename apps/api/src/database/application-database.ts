@@ -4,6 +4,7 @@ import { databaseUnavailable } from "../auth/database-outage";
 import { AuthPostgresPool } from "../auth/postgres-pool";
 import type { AppEnv } from "../config/env.validation";
 import { READINESS, type ServiceKey, type ServiceRegistry } from "../core/services";
+import { withoutConnectionDetails } from "./connection-loss";
 import { isDatabaseUnavailable } from "./database";
 import {
   assertMigrationsApplied,
@@ -144,8 +145,10 @@ export class ApplicationDatabase {
       this.started = true;
     } catch (error: unknown) {
       if (error instanceof SchemaNotCurrentError) this.refusal = error;
-      this.failure = reasonOf(error);
-      throw error;
+      // The supervisor and the readiness check write this reason to the log.
+      const failure = withoutConnectionDetails(error);
+      this.failure = reasonOf(failure);
+      throw failure;
     }
   }
 }

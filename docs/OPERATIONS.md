@@ -695,6 +695,12 @@ the database returns. Nothing needs restarting.
   to start (§1-2). If the database only becomes reachable later and its schema is behind,
   `pdmux-schema` stays down and the API keeps retrying, so running the migrations recovers it.
 
+- When PostgreSQL stops or restarts under a running API or worker, or cuts a connection that nothing
+  is using, the process goes on and opens new connections when it needs them. For each connection of
+  Better Auth's pool that ended, the log has one line, `Database connection lost`, with the code
+  (`57P01` for a server that was stopped, `ECONNRESET` for a connection that was cut) and a short
+  sentence. Log lines about a failed database connection hold that code and sentence only.
+
 The worker still needs PostgreSQL to start.
 
 ### 4-2. While Redis is unavailable

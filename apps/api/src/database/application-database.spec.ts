@@ -103,11 +103,13 @@ describe("[TC-PDHOST-032] pdmux database connects in the background", () => {
     expect(database.ready).toBe(false);
   });
 
-  it("reports the reason the database is not ready on the readiness check", async () => {
+  it("[TC-PDHOST-074] reports the reason the database is not ready without the address of the server", async () => {
     const { dataSource } = fakeDataSource(false);
     const database = new ApplicationDatabase(dataSource, hooks());
-    await expect(database.connect()).rejects.toThrow("ECONNREFUSED");
-    await expect(database.check()).rejects.toThrow("connect ECONNREFUSED 127.0.0.1:5432");
+    const reason = "The connection could not be opened, or it was closed (ECONNREFUSED)";
+    // The supervisor logs the first reason, the readiness check the second.
+    await expect(database.connect()).rejects.toThrow(new Error(reason));
+    await expect(database.check()).rejects.toThrow(new Error(reason));
   });
 
   it("runs the start hook to completion once, retrying it after a failure", async () => {

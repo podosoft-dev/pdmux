@@ -423,6 +423,10 @@
   `hostScope.hostIds` already did: a step that names a host without any of these tags fails with
   `HOST_OUT_OF_SCOPE` and sends nothing. **A workflow that ran such a step until now starts to fail**: add
   a tag of the host to the scope, or the tag to the host.
+- The API and the worker keep running when PostgreSQL stops or restarts, or cuts a connection nothing was using. The
+  API ended before, and everybody's terminals waited for its restart; now they go on and requests that need the database
+  answer 503 until it is back. The log has one line for each lost connection, and log lines about a failed database
+  connection hold its code and a short sentence (`docs/OPERATIONS.md` §4-1).
 
 ## 0.23.0
 

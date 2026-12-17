@@ -2,9 +2,10 @@ import { Queue } from "bullmq";
 import { DataSource } from "typeorm";
 import { auditEnabled } from "./audit/audit-enabled";
 import { AuditService } from "./audit/audit.service";
-import { configureAuthQueryDatabase } from "./auth/db";
+import { configureAuthQueryDatabase, postgresPool } from "./auth/db";
 import { validateEnv } from "./config/env.validation";
 import { createDataSourceOptions } from "./database/app-data-source";
+import { connectionFailureText, surviveConnectionLoss, withoutConnectionDetails } from "./database/connection-loss";
 import { Database } from "./database/database";
 import { initializeApplicationDataSource } from "./database/schema-readiness";
 import { FleetSetting } from "./fleet/fleet-setting.entity";
@@ -22,12 +23,27 @@ import { MetricsService } from "./metrics/metrics.service";
 import { removeLegacyMaintenanceRepeats } from "./pdmux/legacy-maintenance-repeats";
 import { redisConnection } from "./jobs/queue";
 
+/** Runs `work`; its errors reach the log of the worker, whole when they end the process. */
+async function withSafeErrors<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error: unknown) {
+    throw withoutConnectionDetails(error);
+  }
+}
+
 // This owned file is never overwritten by `podo update`. The BullMQ worker
 // process (`main-worker.ts`) consumes pdmux's maintenance queues next to
 // PodoKit's; what the processors open is released after the workers stop.
 export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefinition[]> {
+  // The worker imports Better Auth's pool with auth/db, and a pool without an error listener ends its process with PostgreSQL.
+  if (postgresPool) {
+    surviveConnectionLoss(postgresPool, (failure) => {
+      process.stderr.write(`Database connection lost: ${connectionFailureText(failure)}\n`);
+    });
+  }
   const dataSource = new DataSource(createDataSourceOptions());
-  await initializeApplicationDataSource(dataSource);
+  await withSafeErrors(() => initializeApplicationDataSource(dataSource));
   setup.onClose(() => dataSource.destroy());
   const settings = new FleetSettingsService(dataSource.getRepository(FleetSetting));
   const metrics = new MetricsService(dataSource.getRepository(HostMetricSample));
@@ -56,7 +72,7 @@ export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefini
   );
 
   return [
-    { queue: STALE_HOSTS_QUEUE, processor: () => stale.process() },
-    { queue: METRICS_QUEUE, processor: () => retention.process() },
+    { queue: STALE_HOSTS_QUEUE, processor: () => withSafeErrors(() => stale.process()) },
+    { queue: METRICS_QUEUE, processor: () => withSafeErrors(() => retention.process()) },
   ];
 }

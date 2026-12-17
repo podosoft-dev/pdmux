@@ -49,7 +49,7 @@ async function until<T>(label: string, probe: () => Promise<T>, done: (value: T)
   }
 }
 
-describe("[TC-PDHOST-034] API against a PostgreSQL that stops, pauses and returns", () => {
+describe("[TC-PDHOST-034] [TC-PDHOST-073] [TC-PDHOST-074] API against a PostgreSQL that stops, pauses and returns", () => {
   it("listens without PostgreSQL, becomes ready when it starts, and answers 503 during outages", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "pdmux-recovery-"));
     const spool = join(scratch, "file-transfers");
@@ -91,6 +91,12 @@ describe("[TC-PDHOST-034] API against a PostgreSQL that stops, pauses and return
       method: "POST",
       headers: { "content-type": "application/json" },
       body: enrollment,
+    });
+    // Better Auth looks the address up through its own pool, which then keeps an idle connection.
+    const signIn = (): Promise<Answer> => call("/auth/sign-in/email", {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "https://localhost" },
+      body: JSON.stringify({ email: "nobody@example.com", password: "not-a-password" }),
     });
     const upgrade = (): Promise<Answer> => call(AGENT_WS_PATH, {
       headers: {
@@ -163,6 +169,8 @@ describe("[TC-PDHOST-034] API against a PostgreSQL that stops, pauses and return
       await until("recovery after unpause", enroll, (answer) => answer.status === 401, 30_000);
       measured.recoveredAfterUnpauseMs = Math.round(performance.now() - unpausedAt);
 
+      // [TC-PDHOST-073] PostgreSQL says 57P01 to that idle connection too.
+      expect((await signIn()).status).toBe(401);
       docker("stop", container);
       const stopped = await enroll();
       measured.stoppedRequestMs = stopped.elapsedMs;
@@ -173,6 +181,13 @@ describe("[TC-PDHOST-034] API against a PostgreSQL that stops, pauses and return
       await until("recovery after restart", enroll, (answer) => answer.status === 401, 30_000);
       measured.recoveredAfterRestartMs = Math.round(performance.now() - restartedAt);
       await until("readiness after restart", () => call("/health/ready"), (answer) => answer.status === 200, 30_000);
+      await until("a sign-in after restart", signIn, (answer) => answer.status === 401, 30_000);
+      expect(exitCode).toBeUndefined();
+      // [TC-PDHOST-074] Not printed on a failure, so compared before the assertion.
+      const password = process.env.POSTGRES_PASSWORD;
+      expect(password).toBeTruthy();
+      expect(output.includes(String(password))).toBe(false);
+      expect(output).toContain('"code":"57P01"');
 
       const stoppingAt = performance.now();
       api.kill("SIGTERM");
