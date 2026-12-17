@@ -12,20 +12,33 @@ const { FleetFeed } = await import("../src/lib/dashboard/fleet-feed.svelte");
 
 let serverUp = true;
 
-/** As Chromium: a stream that ends, or an answer other than 200, is an `error`. */
+/**
+ * As Chromium: a stream that ends, or an answer other than 200, is an `error`.
+ * As the API: an open stream says `ready`, then a heartbeat every 5 seconds.
+ *
+ * ⚠ THE HEARTBEAT IS NOT DECORATION. Without it the page's silence watchdog closes a
+ * healthy stream 20 seconds after it opened and dials again half a second to a second
+ * later, so whether the last look below found an open stream depended on the reconnect
+ * jitter: 8 runs in 200 failed.
+ */
 class Source {
   static opened: Source[] = [];
   onmessage: ((event: MessageEvent<string>) => void) | null = null;
   onerror: (() => void) | null = null;
   closed = false;
+  private beat: ReturnType<typeof setInterval> | undefined;
   constructor(readonly url: string) {
     Source.opened.push(this);
     setTimeout(() => {
-      if (serverUp) this.onmessage?.({ data: '{"type":"ready"}' } as MessageEvent<string>);
-      else this.onerror?.();
+      if (!serverUp) return this.onerror?.();
+      this.onmessage?.({ data: '{"type":"ready"}' } as MessageEvent<string>);
+      this.beat = setInterval(() => this.onmessage?.({ data: '{"type":"heartbeat"}' } as MessageEvent<string>), 5_000);
     }, 1);
   }
-  close(): void { this.closed = true; }
+  close(): void {
+    this.closed = true;
+    clearInterval(this.beat);
+  }
 }
 
 class Page extends EventTarget { visibilityState = "visible"; }
@@ -39,6 +52,7 @@ beforeEach((): void => {
 });
 afterEach((): void => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.mocked(hostsApi.list).mockReset();
   Source.opened = [];
@@ -46,7 +60,11 @@ afterEach((): void => {
 });
 
 describe("[TC-PDWEB-485] an open page goes on when the web server has come back", () => {
-  it("dials its stream again through the refusals and reads the fleet again, without a page load", async () => {
+  // The reconnect delay is jittered with `Math.random`, so it is pinned: the two ends of the
+  // range, and 0.53, which without the heartbeat puts the last look between a watchdog close
+  // and the next dial.
+  it.each([0, 0.53, 0.999])("dials its stream again through the refusals and reads the fleet again, without a page load (jitter %s)", async (jitter) => {
+    vi.spyOn(Math, "random").mockReturnValue(jitter);
     vi.mocked(hostsApi.list).mockResolvedValue([host("h1", "before")]);
     const feed = new FleetFeed({ initialHosts: [host("h1", "before")], includeHistory: false, heartbeatSec: 15 });
     feed.start();
@@ -68,7 +86,13 @@ describe("[TC-PDWEB-485] an open page goes on when the web server has come back"
     await vi.advanceTimersByTimeAsync(30_010);
     expect(feed.connection.state).toBe("online");
     expect(feed.hosts.map((row) => row.label)).toEqual(["after"]);
-    expect(Source.opened.at(-1)?.closed).toBe(false);
+    const stream = Source.opened.at(-1);
+    expect(stream?.closed).toBe(false);
+
+    // A stream that beats is kept: the page does not dial again while the server is up.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(Source.opened.at(-1)).toBe(stream);
+    expect(stream?.closed).toBe(false);
     feed.stop();
   });
 });
