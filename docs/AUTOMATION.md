@@ -367,7 +367,11 @@ a workflow run holds, and `claude -p`, do not show it.
 | the account | `pdmux-agent hooks uninstall`, which also takes them out; `hooks install` switches it on again. It is `{"mode":"off"}` in `~/.config/pdmux/hooks.json`, which may be written before the agent is updated | the account |
 | the organization | the setting **Install hooks automatically** in the dashboard. It can only refuse: it turns on nothing a host or an account has off | an organization admin |
 
-Switched off by the host or the organization, the agent takes out what it put in, once.
+Switched off by the host or the organization, the agent takes out what it put in, once: Claude Code's
+folder when it wrote it last or the agent that did is no longer set up on the host (its config file is
+gone), and opencode's plugin when it calls no other agent file that is there. Hooks another agent of the
+same account put in stay as they are, so an agent installed with `--no-hooks` beside one with hooks
+leaves that one's hooks and the account's record alone.
 
 **What a person did stays.** The agent remembers what it wrote in `~/.config/pdmux/hooks.json`. Hooks a
 person deleted, and entries a person took out of `settings.json`, do not come back, not after a restart

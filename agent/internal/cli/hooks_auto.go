@@ -266,10 +266,15 @@ func without(list []string, item string) []string {
 }
 
 // planOff takes the agent's own hooks out, once per agent (ledgerPlace.Out), when they are
-// still as the agent wrote them.
+// still as the agent wrote them. Hooks of another agent of the account that is still set up
+// here stay as they are, and so does the ledger, unless the account switched them off: that
+// agent may have them on, and would only put them back.
 func (r *HookReporter) planOff(provider, root, off string, place ledgerPlace) hookPlan {
 	plan := hookPlan{reason: off, place: place}
 	if off != reasonOffAccount && slices.Contains(place.Out, r.writer()) || isLink(root) || isLink(hookParent(provider, root)) {
+		return plan
+	}
+	if off != reasonOffAccount && r.othersHooks(provider, root) {
 		return plan
 	}
 	if !r.untouched(provider, root, place) || place.By == "person" && off != reasonOffAccount {
@@ -281,6 +286,21 @@ func (r *HookReporter) planOff(provider, root, off string, place ledgerPlace) ho
 		plan.place.Out = append(slices.Clone(place.Out), r.writer())
 	}
 	return plan
+}
+
+// othersHooks is whether the hooks at root are another agent's that is still set up here:
+// a Claude Code folder another agent wrote last whose config file is there (mayRaise), or an
+// opencode plugin, which keeps no writer, that calls another agent's file that is there.
+func (r *HookReporter) othersHooks(provider, root string) bool {
+	path := hookTarget(provider, root)
+	if provider == "opencode" {
+		file := readOpencode(path, ledgerPlace{})
+		return file.ours && slices.ContainsFunc(file.binaries, func(binary string) bool {
+			return binary != r.Executable && isProgram(binary)
+		})
+	}
+	folder, err := readClaudeFolder(path)
+	return err == nil && folder.ours && !r.mayRaise(folder.marker.Writer)
 }
 
 // untouched is whether hooks of the agent are there and nobody changed them since.

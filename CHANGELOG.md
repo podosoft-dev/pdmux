@@ -27,7 +27,8 @@
     `mkdir -p ~/.config/pdmux && echo '{"mode":"off"}' > ~/.config/pdmux/hooks.json`. Later,
     `pdmux-agent hooks uninstall` takes them out for good. `install.sh --no-hooks` installs a host
     without them, and the organization setting **Install hooks automatically** (on by default, for
-    fleet administrators) turns them off on every host and takes out what the agents put in.
+    fleet administrators) turns them off on every host and takes out what the agents put in. An
+    agent with them off leaves the hooks another agent of the same account put in.
   - **A host where somebody once ran `hooks uninstall` gets them once more**: earlier agents kept no
     record of it. Run it again, or write the line above first, and it stays that way. Hooks you
     delete or change from now on are not put back or overwritten.
