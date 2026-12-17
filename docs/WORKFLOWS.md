@@ -753,7 +753,9 @@ or as many times as `votes` says.
   change the outcome: here one `hold` is enough. `timeoutSec` is for each answer, so the step may take
   `votes` times as long. A paused run or a paused fleet asks for no further answer until it goes on,
   and a server that starts again goes on from the answers it has. An answer that fails fails the
-  step; it is not left out of the count, and a retry asks for all of them again.
+  step; it is not left out of the count, and a retry asks for all of them again. A question that did not
+  reach the host (offline, or busy with other commands) is no such answer: it alone is asked again by
+  itself, as often as §5 says for a step, and the answers before it stay.
   ⚠ **Agreement is not a safeguard.** It steadies an answer that wavers. Text that misleads the
   model, such as an issue somebody else wrote, misleads it every time. **Every answer costs what one
   does.**
@@ -2528,7 +2530,9 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   - another branch the old run did not finish would run as well (`CONTINUE_BRANCH_OPEN`,
     `details.nodeIds`): continue from a step before it;
   - a carried `issue.get` saved files with `keep: untilSucceeded` and the old run succeeded, so they are removed
-    or about to be (`CONTINUE_SAVED_GONE`, `details.nodeId`): continue from that step, which saves them again;
+    or about to be (`CONTINUE_SAVED_GONE`, `details.nodeId`): continue from that step, which saves them again.
+    Files the old run left because another run was continued from it are still there, and the new run goes on with
+    them; files left because another run saved to the same folder since are that run's, and it is refused;
   - a carried `issue.get` saved files for a dry run only (§5.6), and they went when it ended (`CONTINUE_FILES_GONE`,
     `details.nodeId`): continue from that step;
   - the step reads something neither the inputs, the trigger data nor a carried output has, or
@@ -3121,7 +3125,7 @@ in the editor, saved or not, and shows the choice, the reason, the time and the 
   workflow's last run. A step whose value was put in says where it came from in `carriedFromRunId`: the past run, or this run
   itself for a value given by hand.
 - **One at a time for a workflow** (`NODE_RUN_BUSY`, 409, with the open run in `details.runId`) and ten a minute for a person.
-- Afterwards the node can be tried again; the run cannot be continued (`CONTINUE_NOT_ALLOWED`, 409), changed or skipped past.
+- Afterwards the node can be tried again, and no other step; the run cannot be continued (`CONTINUE_NOT_ALLOWED`, 409), changed or skipped past.
 
 ## 6. Safety
 

@@ -7,6 +7,10 @@
   until the page was loaded again: the server opened it a moment before the agent could take it. The server now
   waits for that moment, for every agent version, and the page asks again a few times before it believes that
   answer. A host that really has no native sessions says so as before.
+- A run that succeeded and left the files it saved, because another run was continued from it, can be continued
+  with them. It was refused with the files called removed (`CONTINUE_SAVED_GONE`), though they were still on the
+  host. Files that were removed, are about to be, or were another run's since are refused as before, in words that
+  fit each case.
 - Changing or inserting a step in a running workflow no longer fails for a step inside a repeat group. A changed step
   stays in its group, a step put before or after a step inside a group joins that group (also before
   the first and after the last), and a step put around the group itself stays outside. `group` in an
@@ -277,7 +281,8 @@
   another and takes the most frequent answer; a choice with `unanimous` is taken only when every
   answer is that one; `undecided` names the choice for when nothing is decided. It stops when the rest
   cannot change the outcome. The step shows every answer with its reason, and its cost and time are
-  the sums: three answers cost three times as much. A decision without `votes` is asked once, as before.
+  the sums: three answers cost three times as much. When the host is offline or busy for a moment, only
+  the missing answers are asked for again. A decision without `votes` is asked once, as before.
 - Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
   the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
   ended, whatever the switch said. A run started by hand while the workflow is off starts as before.

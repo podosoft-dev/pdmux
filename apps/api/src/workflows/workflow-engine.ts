@@ -156,7 +156,7 @@ import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, 
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
-import { removedWithRun, removeSavedOf, removesSaved, SavedFilesLook } from "./saved-files";
+import { removeSavedOf, removesSaved, savedGone, SavedFilesLook } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
 import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine, waitingSince } from "./run-groups";
@@ -172,7 +172,7 @@ import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
-import { countVote, keptVotes } from "./judge-votes";
+import { askOnOutput, countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
@@ -1484,8 +1484,8 @@ export class WorkflowEngine {
     const node = definition.nodes.find((candidate) => candidate.id === nodeId);
     // The rows taken over: the run's own the plan carries, and each kept pass of a repeat group.
     const kept = steps.filter((step) => !step.cleanup && continueCarriesStep(definition, plan, step));
-    const gone = removedWithRun(from, kept);
-    if (gone) throw new AppException("CONTINUE_SAVED_GONE", `The files ${gone.nodeId} saved were removed when this run succeeded; continue from ${gone.nodeId} to save them again`, 409, { nodeId: gone.nodeId });
+    const gone = await savedGone(this.repos, from, kept);
+    if (gone) throw new AppException("CONTINUE_SAVED_GONE", `The files ${gone.nodeId} saved were removed, or are about to be; continue from ${gone.nodeId} to save them again`, 409, { nodeId: gone.nodeId });
     const temporary = temporaryStep(kept);
     if (temporary) throw this.filesGone(temporary);
     return {
@@ -2371,6 +2371,10 @@ export class WorkflowEngine {
     // go on from a state the clean-up has taken away. A continue starts a new run instead.
     if (run.cleanupStatus !== "none") {
       throw new AppException("CLEANUP_RAN", "This run's clean-up ran after it ended; continue the run from this step instead", 409, { revision: run.revision });
+    }
+    // ⚠ A FAILED STEP MAY BE A VALUE THAT WAS PUT IN: it never ran in this run, and trying it would run its command now.
+    if (run.onlyNodeId && step.nodeId !== run.onlyNodeId) {
+      throw new AppException("STEP_NOT_RETRYABLE", "This run runs one node by itself; the values of its other steps were put in, so only that node can be tried again", 409, { revision: run.revision });
     }
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
@@ -3680,7 +3684,8 @@ export class WorkflowEngine {
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
     const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId, updatedAt: this.date() });
     if (!recorded.affected) {
-      await this.deps.slots.release(step.id);
+      // ⚠ THE PLACE TAKEN HERE, NOT THE STEP'S: the step holds the place of the command that the other loop has just sent.
+      await this.wakeSlotWaiters(await this.deps.slots.releaseClaim(commandId));
       return fail("STEP_CONFLICT", "Another loop changed this step");
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
@@ -5171,7 +5176,8 @@ export class WorkflowEngine {
             targetId: run.workflowId,
             metadata: { runId: run.id, nodeId: node.id, code: result.code },
           });
-          this.event((events) => events.run(run, "needs-attention", result.code));
+          // As of its failure and its end: the person who pressed the button is looking at a run of one node.
+          if (!run.onlyNodeId) this.event((events) => events.run(run, "needs-attention", result.code));
         }
         this.changed(run.organizationId);
         break;
@@ -5193,13 +5199,16 @@ export class WorkflowEngine {
     if (step.attempt >= attempts) return false;
     const base = node.retry?.delayMs ?? AUTO_RETRY_DELAY_MS;
     const delayMs = Math.min(10 * 60_000, Math.max(1_000, base * 2 ** step.attempt));
+    const output = result.output ?? step.output;
+    const end = { at: this.date(), code: result.code, message: result.message };
     const moved = await this.repos.steps.update(
       { id: step.id, status: "running" },
       stepPatch({
         status: "queued",
         attempt: step.attempt + 1,
         dispatchId: null,
-        output: nextOutput(node.type, result.output ?? step.output, { at: this.date(), code: result.code, message: result.message }),
+        // ⚠ "auto" SAYS NOTHING REACHED THE HOST: no answer was bad, and those a judge has got so far (`votes`) were paid for.
+        output: (policy === "auto" ? askOnOutput(output, end) : null) ?? nextOutput(node.type, output, end),
         code: result.code ?? null,
         message: result.message ? cutText(result.message, 512) : null,
         wakeKind: null,

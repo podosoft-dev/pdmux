@@ -1895,7 +1895,7 @@
       "CONTINUE_FROM_CLEANUP": "A run is not continued from a clean-up step.",
       "CONTINUE_SUBJECT_HELD": "Another run is working on this issue. Continue once it has ended.",
       "CONTINUE_FILES_GONE": "This run's temporary files were removed when it ended. Continue from the step that saves them.",
-      "CONTINUE_SAVED_GONE": "The files this run saved were removed when it succeeded. Continue from the step that saved them.",
+      "CONTINUE_SAVED_GONE": "The files this run saved were removed, or are about to be. Continue from the step that saved them.",
       "RUN_NOT_FOUND": "This run no longer exists.",
       "HOST_NOT_FOUND": "The host this step uses was removed.",
       "DRY_RUN_MANUAL_ONLY": "Only a workflow you start by hand can be tried out.",
@@ -3465,7 +3465,7 @@
         "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took {branch}."
       },
       "continueHeld": "Another run is working on {subject}. Continue once it has ended.",
-      "continueSavedGone": "The files this run saved were removed when it succeeded. Continue from “{step}”, which saves them again.",
+      "continueSavedGone": "The files this run saved were removed, or are about to be. Continue from “{step}”, which saves them again.",
       "continueFilesGone": "This run's temporary files were removed when it ended. Continue from “{step}”.",
       "continueHeldRun": "Open that run"
     },

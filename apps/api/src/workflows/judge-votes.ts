@@ -1,5 +1,5 @@
 import { judgeLeader, judgeOutcome, judgeSettled, judgeVoteRule, type JudgeVote } from "@pdmux/core";
-import { keptAttempts } from "./judge-attempts";
+import { keptAttempts, nextAttemptOutput, type AttemptEnd } from "./judge-attempts";
 
 /**
  * A judge step that asks more than once (`config.votes`), one answer after another on the same step.
@@ -31,6 +31,16 @@ const total = (...parts: unknown[]): number | null => {
 export function keptVotes(output: Output | null | undefined): { votes?: JudgeVote[]; costUsd?: number | null; durationMs?: number | null } {
   const votes = votesOf(output);
   return votes.length > 0 ? { votes, costUsd: total(output?.costUsd), durationMs: total(output?.durationMs) } : {};
+}
+
+/**
+ * What a judge step goes on with when its next question never reached the host and the server asks it again by itself: the
+ * answers it has and what they cost stay, so only the ones it lacks are asked for. The question that was not sent is an
+ * earlier attempt with its code and its sentence. Null when there is no answer yet: the step starts over, as any other does.
+ */
+export function askOnOutput(output: Output | null | undefined, unsent: AttemptEnd): Output | null {
+  const kept = keptVotes(output);
+  return kept.votes ? { ...nextAttemptOutput(keptAttempts(output), unsent), ...kept } : null;
 }
 
 /**

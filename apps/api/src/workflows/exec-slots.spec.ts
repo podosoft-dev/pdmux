@@ -15,6 +15,8 @@ const result = (stdout = ""): ExecResult => ({ commandId: "c", exitCode: 0, stdo
 const verdict = result(JSON.stringify({ ...realJudgeResult, result: "{}", structured_output: { choice: "ready", reason: "Done" } }));
 const command = (name: string) => flow([{ id: "run", type: "host.exec", config: { hostId: HOST, command: name } }], [["start", "run"]]);
 const judge = flow([{ id: "run", type: "agent.judge", config: { hostId: HOST, prompt: "Is it ready?", timeoutSec: 30, choices: [{ id: "ready", description: "Go on" }, { id: "hold", description: "Stop" }] } }], [["start", "run"]]);
+/** A judge that asks three times. */
+const votes = flow([{ id: "run", type: "agent.judge", config: { hostId: HOST, prompt: "Is it ready?", votes: 3, undecided: "hold", choices: [{ id: "ready", description: "Go on", unanimous: true }, { id: "hold", description: "Stop" }] } }], [["start", "run"]]);
 
 interface Busy {
   f: EngineRun;
@@ -79,7 +81,6 @@ describe("the places of a host's commands", () => {
   });
 
   it("[TC-PDAUTO-240] a judge that asks several times holds one place, also when another loop is at its step meanwhile", async () => {
-    const votes = flow([{ id: "run", type: "agent.judge", config: { hostId: HOST, prompt: "Is it ready?", votes: 3, undecided: "hold", choices: [{ id: "ready", description: "Go on", unanimous: true }, { id: "hold", description: "Stop" }] } }], [["start", "run"]]);
     const one = [`host:${HOST}:exec#0`];
     // An answer's place is given back by whoever recorded it (the first time), then by whoever counts it (the second): in turn,
     // another loop counts the answer and asks the next question just before.
@@ -107,5 +108,36 @@ describe("the places of a host's commands", () => {
       await h.answer(2, verdict);
       expect([(await h.step(run)).status, h.sent.length, await h.places()]).toEqual(["succeeded", 3, []]);
     }
+  });
+
+  it("[TC-PDAUTO-263] a loop that comes too late to ask gives back the place it took, not that of the question another has sent", async () => {
+    const h = await busy();
+    const run = await h.f.start(votes);
+    const stepId = (await h.f.steps(run.id)).get("run")!.id;
+    const full = Array.from({ length: HOST_EXEC_CAPACITY }, (_, index) => `host:${HOST}:exec#${index}`);
+    const real = h.f.slots.claimOne.bind(h.f.slots);
+    let second: WorkflowRun | undefined;
+    const meanwhile: unknown[] = [];
+    h.f.slots.claimOne = async (...wanted) => {
+      const place = await real(...wanted);
+      if (meanwhile.length > 0) return place;
+      meanwhile.push(place);
+      // Held up here for so long that its step looks abandoned: the sweep hands it on, and the other loop asks.
+      h.f.clock.now += 121_000;
+      await h.f.engine.sweep();
+      await h.f.engine.step({ stepId });
+      second = await h.f.start(command("second"));
+      meanwhile.push(h.sent.length, await h.places(), (await h.step(second)).status);
+      return place;
+    };
+    await h.answer(0, verdict);
+    expect(meanwhile).toEqual([full[0], 2, full, "queued"]);
+    // The one in line takes the place that came back, and the next one waits: the host runs as many as it has places for.
+    const third = await h.f.start(command("third"));
+    expect([h.sent, await h.places()]).toEqual([["claude", "claude", "second"], full]);
+    expect([(await h.step(run)).status, (await h.step(second!)).status, (await h.step(third)).status]).toEqual(["waiting", "waiting", "queued"]);
+    await h.answer(1, verdict);
+    await h.answer(2, result());
+    expect([(await h.step(second!)).status, h.sent.slice(3).sort()]).toEqual(["succeeded", ["claude", "third"]]);
   });
 });

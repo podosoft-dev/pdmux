@@ -38,17 +38,29 @@ export function removesSaved(status: WorkflowRun["status"], steps: readonly Work
   return status === "succeeded" && steps.some((step) => goesOnSuccess(step) !== null);
 }
 
-/** The carried step whose files a run that succeeded has removed, or is about to: nothing may be continued on top of it. */
-export function removedWithRun(from: Pick<WorkflowRun, "status">, kept: readonly WorkflowStep[]): WorkflowStep | null {
-  return from.status === "succeeded" ? (kept.find((step) => goesOnSuccess(step) !== null) ?? null) : null;
-}
-
 /**
  * Whether another run was continued from this one: its carried steps name this run's files, and it may be tried again or
  * continued itself, however it ended.
  */
 const isContinued = (runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "id" | "workflowId">): Promise<boolean> =>
   runs.exists({ where: { workflowId: run.workflowId, continuedFromRunId: run.id } });
+
+/** The first save another run made to that host after this step's that is `wanted`. */
+async function laterSave(steps: Repository<WorkflowStep>, step: WorkflowStep, hostId: string, wanted: (saved: IssueSaved) => boolean): Promise<boolean> {
+  const later = await steps.find({
+    where: { ...othersOn(step, hostId), status: "succeeded", finishedAt: MoreThanOrEqual(step.finishedAt ?? new Date(0)) },
+    select: { id: true },
+  });
+  for (const { id } of later) {
+    // One at a time: an output holds the whole issue.
+    const saved = await steps.findOne({ where: { id } }).then((found) => found && savedOf(found));
+    if (saved && wanted(saved)) return true;
+  }
+  return false;
+}
+
+/** The saves other runs made, or are making, to a host. */
+const othersOn = (step: Pick<WorkflowStep, "runId">, hostId: string) => ({ nodeType: "issue.get", hostId, runId: Not(step.runId), carriedFromRunId: IsNull() });
 
 /**
  * Whether the folder is another run's since: `used` when one saved there after this step did, `unknown` while one saves to
@@ -57,14 +69,31 @@ const isContinued = (runs: Repository<WorkflowRun>, run: Pick<WorkflowRun, "id" 
  * ⚠ THE FILES THEMSELVES DO NOT SAY IT: the same issue saved again has the same names and the same sizes.
  */
 async function savedSince(steps: Repository<WorkflowStep>, step: WorkflowStep, hostId: string, folder: string): Promise<"used" | "unknown" | "free"> {
-  const other = { nodeType: "issue.get", hostId, runId: Not(step.runId), carriedFromRunId: IsNull() };
-  const later = await steps.find({ where: { ...other, status: "succeeded", finishedAt: MoreThanOrEqual(step.finishedAt ?? new Date(0)) }, select: { id: true } });
-  for (const { id } of later) {
-    // One at a time: an output holds the whole issue.
-    const saved = await steps.findOne({ where: { id } }).then((found) => found && savedOf(found));
-    if (saved && !saved.removed && saved.folder === folder) return "used";
+  if (await laterSave(steps, step, hostId, (saved) => !saved.removed && saved.folder === folder)) return "used";
+  return (await steps.exists({ where: { ...othersOn(step, hostId), status: In(["running", "waiting"]) } })) ? "unknown" : "free";
+}
+
+/**
+ * The carried step whose files a run that succeeded no longer has: they were removed, or are about to be. Nothing may be
+ * continued on top of it.
+ *
+ * ⚠ THE FILES OF A RUN THAT ANOTHER WAS CONTINUED FROM ARE THERE: no try removes them, however often it is asked for, and no
+ * save replaces a file. Only when another run could save to that folder since had they gone before: what is there is that run's.
+ */
+export async function savedGone(
+  { runs, steps }: { runs: Repository<WorkflowRun>; steps: Repository<WorkflowStep> },
+  from: Pick<WorkflowRun, "id" | "workflowId" | "status">,
+  kept: readonly WorkflowStep[],
+): Promise<WorkflowStep | null> {
+  if (from.status !== "succeeded") return null;
+  for (const step of kept) {
+    const saved = goesOnSuccess(step);
+    if (!saved) continue;
+    const there = !saved.removed && step.hostId !== null && (await isContinued(runs, from))
+      && !(await laterSave(steps, step, step.hostId, (other) => other.folder === saved.folder));
+    if (!there) return step;
   }
-  return (await steps.exists({ where: { ...other, status: In(["running", "waiting"]) } })) ? "unknown" : "free";
+  return null;
 }
 
 /**

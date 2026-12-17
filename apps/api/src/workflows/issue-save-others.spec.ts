@@ -6,6 +6,7 @@ import type { IssueSaved } from "@pdmux/core";
 import { removeSavedFiles } from "../issue-trackers/issue-save-remove";
 import { cleanEngineRuns, flow, HOST, ORG, OWNER, type Json } from "./engine-run.fixture";
 import { attached, BUILD, command, KEEP, saveFlow, saving, told, type SaveFlow } from "./issue-save.fixture";
+import { FLOW_SAVED_JOB } from "./workflow-engine";
 import { WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 afterEach(cleanEngineRuns);
@@ -13,24 +14,24 @@ afterEach(cleanEngineRuns);
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-describe("[TC-PDAUTO-252] a run that another run was continued from", () => {
-  /** A run that failed at `work` after its save, and one continued from there. */
-  async function continued(e: SaveFlow) {
-    e.answers.set("work", { exitCode: 1 });
-    const first = await e.start(saving(KEEP, [command("work")]));
-    expect(first.status).toBe("failed");
-    const next = await e.service.continueRun(ORG, first.id, OWNER, { nodeId: "work" });
-    await e.settle();
-    return { first, next };
-  }
-  async function tryAgain(e: SaveFlow, runId: string): Promise<void> {
-    e.answers.set("work", { exitCode: 0 });
-    const step = (await e.steps(runId)).get("work");
-    await e.service.retryStep(ORG, runId, step!.id, OWNER, (await e.run(runId)).revision);
-    await e.settle();
-    expect((await e.run(runId)).status).toBe("succeeded");
-  }
+/** A run that failed at `work` after its save, and one continued from there. */
+async function continued(e: SaveFlow) {
+  e.answers.set("work", { exitCode: 1 });
+  const first = await e.start(saving(KEEP, [command("work")]));
+  expect(first.status).toBe("failed");
+  const next = await e.service.continueRun(ORG, first.id, OWNER, { nodeId: "work" });
+  await e.settle();
+  return { first, next };
+}
+async function tryAgain(e: SaveFlow, runId: string): Promise<void> {
+  e.answers.set("work", { exitCode: 0 });
+  const step = (await e.steps(runId)).get("work");
+  await e.service.retryStep(ORG, runId, step!.id, OWNER, (await e.run(runId)).revision);
+  await e.settle();
+  expect((await e.run(runId)).status).toBe("succeeded");
+}
 
+describe("[TC-PDAUTO-252] a run that another run was continued from", () => {
   it("[TC-PDAUTO-252] leaves its files when it is tried again and succeeds, and says why", async () => {
     const e = await attached();
     const { first, next } = await continued(e);
@@ -77,24 +78,30 @@ describe("[TC-PDAUTO-252] a run that another run was continued from", () => {
   });
 });
 
-describe("[TC-PDAUTO-253] a folder another run saved to since", () => {
-  const later: Json = { id: "later", type: "delay", config: { ms: 48 * HOUR } };
-  /** A run that succeeded while its host was away, whose folder a person cleared meanwhile. */
-  async function waiting(e: SaveFlow) {
-    e.answers.get = () => {
-      e.host.online = false;
-      return undefined;
-    };
-    const first = await e.start(saving(KEEP, [command("look")]));
-    expect([first.status, e.host.files().length]).toEqual(["succeeded", 3]);
-    for (const name of [...e.host.tree.keys()]) if (name === "work/one" || name.startsWith("work/one/")) e.host.tree.delete(name);
-    e.host.online = true;
-    e.answers.get = () => undefined;
-    // Two saves to one folder are never at the same moment.
-    e.clock.now += 1;
-    return first;
-  }
+const later: Json = { id: "later", type: "delay", config: { ms: 48 * HOUR } };
 
+/** A person clears the folder: a save replaces no file that is there. */
+function clear(e: SaveFlow): void {
+  for (const name of [...e.host.tree.keys()]) if (name === "work/one" || name.startsWith("work/one/")) e.host.tree.delete(name);
+  // Two saves to one folder are never at the same moment.
+  e.clock.now += 1;
+}
+
+/** A run that succeeded while its host was away, whose folder a person cleared meanwhile. */
+async function waiting(e: SaveFlow, step = "look") {
+  e.answers.get = () => {
+    e.host.online = false;
+    return undefined;
+  };
+  const first = await e.start(saving(KEEP, [command(step)]));
+  expect([first.status, e.host.files().length]).toEqual(["succeeded", 3]);
+  e.host.online = true;
+  e.answers.get = () => undefined;
+  clear(e);
+  return first;
+}
+
+describe("[TC-PDAUTO-253] a folder another run saved to since", () => {
   it("[TC-PDAUTO-253] keeps the files of that run, the same names and sizes as its own", async () => {
     for (const keep of ["always", "untilSucceeded"]) {
       const e = await attached();
@@ -148,6 +155,79 @@ describe("[TC-PDAUTO-253] a folder another run saved to since", () => {
     await steps.update({ id: save.id }, { status: "succeeded", finishedAt: save.finishedAt, output: save.output } as never);
     await e.pass(10 * MIN);
     expect([e.host.files().length, await e.saved(first.id)]).toEqual([3, expect.objectContaining({ left: true, inUse: true })]);
+  });
+});
+
+describe("[TC-PDAUTO-257] continuing a run that succeeded and left its files for another run", () => {
+  const refusal = (e: SaveFlow, runId: string): Promise<unknown> =>
+    e.service.continuePreview(ORG, runId, OWNER, "work").then(({ carried }) => carried, (error: { code: string; details: unknown }) => [error.code, error.details]);
+  const gone = ["CONTINUE_SAVED_GONE", { nodeId: "read" }];
+
+  it("[TC-PDAUTO-257] goes on with the files that are there, which stay after it too", async () => {
+    const e = await attached();
+    const { first } = await continued(e);
+    await tryAgain(e, first.id);
+    expect(await e.saved(first.id)).toMatchObject({ left: true, inUse: true });
+    const files = e.host.files();
+    const seen: string[][] = [];
+    e.answers.get = () => {
+      seen.push(e.host.files());
+      return undefined;
+    };
+    expect(await refusal(e, first.id)).toContain("read");
+    const again = await e.service.continueRun(ORG, first.id, OWNER, { nodeId: "work" });
+    await e.settle();
+    await e.pass(48 * HOUR);
+    expect([(await e.run(again.id)).status, files.length, seen, e.host.files(), e.host.removed]).toEqual(["succeeded", 3, [files], files, []]);
+    expect((await e.steps(again.id)).get("read")).toMatchObject({ carriedFromRunId: first.id, output: { saved: { folder: "work/one" } } });
+  });
+
+  it("[TC-PDAUTO-257] also before the run has said that it leaves them", async () => {
+    const e = await saveFlow();
+    const { first } = await continued(e);
+    e.lost.job = FLOW_SAVED_JOB;
+    await tryAgain(e, first.id);
+    expect(await e.saved(first.id)).not.toHaveProperty("left");
+    expect(await refusal(e, first.id)).toContain("read");
+  });
+
+  it("[TC-PDAUTO-257] is refused when another run has saved to that folder since: those files are its own", async () => {
+    const e = await attached();
+    const first = await waiting(e, "work");
+    const next = await e.start(saving({ ...KEEP, keep: "always" }, [later]));
+    await e.pass(1 * MIN);
+    expect([await e.saved(first.id), (await e.saved(next.id)).folder]).toEqual([expect.objectContaining({ left: true, inUse: true }), "work/one"]);
+    expect(await refusal(e, first.id)).toEqual(gone);
+
+    // As much so once that run has removed them again, also for a run that another was continued from.
+    const both = await attached();
+    const { first: old } = await continued(both);
+    await tryAgain(both, old.id);
+    clear(both);
+    const last = await both.start(saving(KEEP));
+    expect([await both.saved(old.id), await both.saved(last.id)]).toEqual([expect.objectContaining({ left: true, inUse: true }), expect.objectContaining({ removed: true })]);
+    expect(await refusal(both, old.id)).toEqual(gone);
+  });
+
+  it("[TC-PDAUTO-257] is refused still for files that were removed, after a continue that saved them again elsewhere", async () => {
+    const e = await attached();
+    const run = await e.start(saving({ keep: "untilSucceeded" }, [command("work")]));
+    expect(await e.saved(run.id)).toMatchObject({ removed: true });
+    const again = await e.service.continueRun(ORG, run.id, OWNER, { nodeId: "read" });
+    await e.settle();
+    expect((await e.saved(again.id)).folder).not.toBe((await e.saved(run.id)).folder);
+    expect(await refusal(e, run.id)).toEqual(gone);
+  });
+
+  it("[TC-PDAUTO-257] is not refused for what another run saved elsewhere, or before", async () => {
+    const e = await attached();
+    await e.start(saving({ ...KEEP, keep: "always" }));
+    clear(e);
+    const { first } = await continued(e);
+    await tryAgain(e, first.id);
+    const other = await e.start(saving({ ...KEEP, folder: "work/two", keep: "always" }));
+    expect((await e.saved(other.id)).folder).toBe("work/two");
+    expect(await refusal(e, first.id)).toContain("read");
   });
 });
 
