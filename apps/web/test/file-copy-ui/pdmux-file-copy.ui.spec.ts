@@ -41,7 +41,7 @@ for (const where of BOTH) {
       await page.request.get("/__downloads?reset=1");
     });
 
-    test(`[TC-PDFILE-${where === "dock" ? "087" : "088"}] the ${where} copies the text of a file, without line numbers`, async ({ page }) => {
+    test(`[TC-PDFILE-087] [TC-PDFILE-088] the ${where} copies the text of a file, without line numbers`, async ({ page }) => {
       await open(page, where, "plain.txt");
       await page.getByTestId(ID[where]).click();
       expect(await clipboard(page)).toBe(FIXTURES["plain.txt"]!.disk);

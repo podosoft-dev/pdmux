@@ -387,7 +387,8 @@ still has to be one that server actually holds, which on a container deployment 
   the new binary cannot change the service that does it, the new binary fails its trial and the old
   agent goes on. Agents of every version report that as `VERIFY_FAILED`, with a `message` that ends in
   `(service.<reason>). <why>. <unit> needs [OOMPolicy=continue and ]KillMode=process.` Automatic updates do not count it as a
-  failure of the version ([`OPERATIONS.md`](OPERATIONS.md) §2-3).
+  failure of the version ([`OPERATIONS.md`](OPERATIONS.md) §2-3), and neither do they count
+  `DOWNLOAD_FAILED`, which they send again later ([`VERSIONING.md`](VERSIONING.md) §7, step 5).
 
 **The verification dial**: a candidate binary, and `pdmux-agent doctor`, connect to
 `/agent/ws?mode=verify` (at most 15 times in ten minutes for a host). Authentication

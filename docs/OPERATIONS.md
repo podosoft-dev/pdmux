@@ -251,6 +251,12 @@ Two things make that one line possible, and both are properties to protect.
   or fails** (a spent code, a disabled host, a binary that does not run), the script puts the previous
   binary back, starts the service again and says so; when it cannot start it, it names the command
   that does.
+- **Stopping that agent leaves the host's open sessions.** Where its systemd unit lacks
+  `KillMode=process`, which a unit written before agent 0.1.26 does, the script first writes the drop-in
+  that the agent writes (§2-3), by the same rules. Where a file of the service says otherwise,
+  `"serviceRepair"` is `false` or the file cannot be written, and sessions are open, it
+  **installs nothing, says why and exits 8**. Give the service `KillMode=process` and run the same
+  command again, or add `--end-sessions` to end them: `… | sh -s -- --code … --end-sessions`.
 
 **An enrollment code (`pdmxe_…`) and a host token (`pdmux_…`) are different things.** The code is
 **single-use, 15 minutes, one per host**, and that one line gets pasted into chat, lands in shell
@@ -341,7 +347,8 @@ Five operational consequences follow:
 - **A restart kills shell panes.** Sessions survive and reattach; `shell`-target panes and
   whatever was running in them end. That is why the confirmation dialog shows both numbers up front.
   ⚠ The first half holds only where the tmux server is outside the agent's cgroup or the unit has
-  `KillMode=process`. An update from 0.1.51 on sees to that first (below).
+  `KillMode=process`. An update from 0.1.51 on sees to that first (below), and so does `/install.sh`
+  when it is run again (§2-1).
 
 ⚠ **An update does not rewrite the unit, so the agent adds what an older one lacks.** Under a systemd
 unit that does not have one of these two settings, it writes one drop-in,

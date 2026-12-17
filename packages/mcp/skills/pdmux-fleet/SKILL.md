@@ -65,7 +65,9 @@ command — that is what single-use and fifteen minutes are for. Do not claim mo
 
 Exit codes: `0` ok · `1` permission · `2` usage · `3` platform or tool missing ·
 `4` checksum · `5` enrollment refused · `6` service registration · `7` running but
-`doctor` failed.
+`doctor` failed · `8` sessions are open on that host and stopping its agent would end
+them: nothing was installed and the code is unspent. Its message says how to keep them.
+`--end-sessions` ends them: ask the person first.
 
 **3. Verify over MCP.** `host_detail { hostId }` until `online: true` — a few
 seconds. **Exit code 0 does not mean connected**: the installer exits before the

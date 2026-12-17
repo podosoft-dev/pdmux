@@ -9,7 +9,7 @@ import { HostsService } from "../hosts/hosts.service";
 import { fakeAgentReleases } from "../testing/fake-agent-releases";
 import { fakeDataSource } from "../testing/fake-data-source";
 import { FakeRepository } from "../testing/fake-repository";
-import { AUTO_UPDATE_TIMEOUT_MS, AgentAutoUpdateService } from "./agent-auto-update.service";
+import { AUTO_UPDATE_TIMEOUT_MS, DOWNLOAD_RETRY_MS, AgentAutoUpdateService } from "./agent-auto-update.service";
 import { AgentRegistryService, type AgentSocket } from "./agent-registry.service";
 import type { PublishedRelease } from "./agent-release.service";
 import { AgentUpdateService } from "./agent-update.service";
@@ -180,7 +180,7 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     expect(sent(third)).toEqual([]);
   });
 
-  it("[TC-PDAGENT-485] hosts that kept their sessions do not hold the version back from the others, and are not sent it again", async () => {
+  it("[TC-PDAGENT-485][TC-PDHOST-072] hosts that kept their sessions do not hold the version back from the others, and are not sent it again", async () => {
     const line =
       "the new binary failed its connection check (exit 1): This update would end the sessions that are open on this host (service.sudo_refused). " +
       "The agent cannot change that itself: sudo asks for a password or does not allow it. pdmux-agent.service needs OOMPolicy=continue and KillMode=process.";
@@ -206,6 +206,91 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     const fourth = more.find((id) => sent(id).length > 0) as string;
     await report(fourth, "failed", undefined, { code: "VERIFY_FAILED", message: "the new binary failed its connection check (exit 1): verify failed: no connection within 8000ms" });
     expect(more.filter((id) => sent(id).length > 0)).toEqual([fourth]);
+  });
+
+  // What an agent says of a download that failed (its internal/update/download.go).
+  const badGateway = { code: "DOWNLOAD_FAILED", message: "the server answered 502 Bad Gateway for the artifact" };
+  const brokenOff = { code: "DOWNLOAD_FAILED", message: "unexpected EOF" };
+  const refused = { code: "DOWNLOAD_FAILED", message: 'Get "https://pdmux.example.com/agent/1.2.0/pdmux-agent-linux-amd64": dial tcp 192.0.2.1:443: connect: connection refused' };
+
+  it("[TC-PDHOST-070] hosts that could not download a version do not hold it back from the others, and get it later", async () => {
+    const ids = await Promise.all(["a", "b", "c", "d"].map((label) => host(label, "1.1.0")));
+    for (const id of ids) await hello(id);
+    const failed: string[] = [];
+    for (const why of [badGateway, brokenOff, refused]) {
+      const next = ids.find((id) => !failed.includes(id) && sent(id).length > 0) as string;
+      expect(next).toBeDefined();
+      failed.push(next);
+      await report(next, "downloading");
+      await report(next, "failed", undefined, why);
+    }
+    const last = ids.find((id) => !failed.includes(id)) as string;
+    expect(sent(last)).toEqual([LATEST]);
+    await report(last, "done", LATEST);
+    for (const id of failed) await hello(id);
+    expect(failed.map((id) => sent(id).length)).toEqual([1, 1, 1]);
+    ctx.clock.now += DOWNLOAD_RETRY_MS[0]!;
+    for (const id of failed) await hello(id);
+    expect(failed.map((id) => sent(id).length)).toEqual([2, 2, 2]);
+  });
+
+  it("[TC-PDHOST-070] waits longer before each further try, and stops after the last", async () => {
+    const old = await host("old", "1.1.0");
+    await hello(old);
+    for (const [index, pause] of DOWNLOAD_RETRY_MS.entries()) {
+      expect(pause).toBeGreaterThan(DOWNLOAD_RETRY_MS[index - 1] ?? 0);
+      await report(old, "failed", undefined, index % 2 === 0 ? badGateway : { code: "RATE_LIMITED", message: "3 attempts at 1.2.0 in the last 30m0s; not trying again until 2026-12-17T03:30:00Z" });
+      ctx.clock.now += pause - 1;
+      await hello(old);
+      expect(sent(old)).toHaveLength(index + 1);
+      ctx.clock.now += 1;
+      await hello(old);
+      expect(sent(old)).toHaveLength(index + 2);
+      // Until the agent answers, the row still holds the failure before: it is not this update's.
+      await hello(old);
+      await hello(old);
+      expect(sent(old)).toHaveLength(index + 2);
+    }
+    await report(old, "failed", undefined, badGateway);
+    ctx.clock.now += 24 * 60 * 60_000;
+    await hello(old);
+    expect(sent(old)).toHaveLength(DOWNLOAD_RETRY_MS.length + 1);
+    // All of it was one host's way to the server, so another host is still sent the version.
+    const other = await host("other", "1.1.0");
+    await hello(other);
+    expect(sent(other)).toEqual([LATEST]);
+  });
+
+  it("[TC-PDHOST-070] a server that starts again takes up a host whose download failed before", async () => {
+    const old = await host("old", "1.1.0");
+    await report(old, "failed", undefined, badGateway);
+    expect(sent(old)).toEqual([]);
+    ctx.clock.now += DOWNLOAD_RETRY_MS[0]!;
+    await hello(old);
+    expect(sent(old)).toEqual([LATEST]);
+  });
+
+  it("[TC-PDHOST-071] a wrong file and a build that does not start still hold the version back, and are not sent again", async () => {
+    const cases = [
+      ["failed", { code: "SHA_MISMATCH", message: "the artifact hashes to 00, the update promised aa" }],
+      ["failed", { code: "SIZE_MISMATCH", message: "the artifact is 512 bytes, the update promised 9000000" }],
+      ["failed", { code: "VERIFY_FAILED", message: "the new binary failed its connection check (exit 2): not found" }],
+      ["rolledBack", { code: "PROBATION_EXPIRED", message: "no connection within 300s" }],
+      // The agent's own limit, where no download failed before it: something else was tried too often.
+      ["failed", { code: "RATE_LIMITED", message: "3 attempts at 1.2.0 in the last 30m0s" }],
+    ] as const;
+    for (const [phase, why] of cases) {
+      ctx = await build();
+      const ids = await Promise.all(["a", "b", "c"].map((label) => host(label, "1.1.0")));
+      for (const id of ids) await hello(id);
+      for (let round = 0; round < 2; round += 1) {
+        const next = ids.find((id) => sent(id).length > 0 && !ctx.hostRepo.rows.find((row) => row.id === id)?.lastUpdate) as string;
+        await report(next, phase, undefined, why);
+      }
+      ctx.clock.now += 24 * 60 * 60_000;
+      for (const id of ids) await hello(id);
+      expect(ids.map((id) => sent(id).length).sort(), why.code).toEqual([0, 1, 1]);
+    }
   });
 
   it("frees the slot of an update that never reported back", async () => {

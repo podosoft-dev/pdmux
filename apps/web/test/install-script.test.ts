@@ -11,7 +11,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -179,7 +179,7 @@ describe("[TC-PDWEB-005] rendered install script", () => {
    * The whole script against a home of its own: every program it would reach for that does something outside that
    * folder (the download, the service manager) is a stub that comes first on PATH, and the agents are small scripts.
    */
-  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean; idle?: boolean; unit?: boolean; doctor?: number } = {}) {
+  function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean; idle?: boolean; unit?: boolean; doctor?: number; service?: Service } = {}) {
     const home = mkdtempSync(join(tmpdir(), "pdmux-reinstall-"));
     const bin = join(home, "stubs");
     const log = join(home, "log");
@@ -196,18 +196,64 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     mkdirSync(join(home, ".local/bin"), { recursive: true });
     stub(target, "echo old");
     mkdirSync(join(home, ".config/pdmux"), { recursive: true });
-    writeFileSync(join(home, ".config/pdmux/agent.json"), "{}");
+    writeFileSync(join(home, ".config/pdmux/agent.json"), over.service?.config ?? "{}");
     stub(join(bin, "uname"), `[ "$1" = -s ] && echo ${manager === "systemd" ? "Linux" : "Darwin"} || echo x86_64`);
     stub(join(bin, "curl"), `while [ $# -gt 0 ]; do [ "$1" = -o ] && cp "${fresh}" "$2"; shift; done`);
     const answers = `case " $* " in ${over.idle ? `*" is-active "*|*" print "*) exit 3 ;;` : ""} ${over.startFails ? `*" start "*|*" bootstrap "*) exit 1 ;;` : ""} ${over.registerFails ? `*" enable "*|*" kickstart "*) exit 1 ;;` : ""} esac; exit 0`;
-    stub(join(bin, manager === "systemd" ? "systemctl" : "launchctl"), `echo "$*" >> "${log}"; ${answers}`);
+    stub(join(bin, manager === "systemd" ? "systemctl" : "launchctl"), `${manager === "systemd" ? systemd(home, over.service) : ""}\necho "$*" >> "${log}"; ${answers}`);
     const sha256 = createHash("sha256").update(readFileSync(fresh)).digest("hex");
     const path = `/agent/${VERSION}/pdmux-agent-test`;
-    const text = script({ artifacts: [{ os: "linux", arch: "amd64", path, sha256 }, { os: "darwin", arch: "amd64", path, sha256 }] });
-    const ran = spawnSync("sh", [toFile(text), "--user", ...(over.code === false ? [] : ["--code", "pdmxe_TEST"]), ...(over.noService ? ["--no-service"] : [])], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: home } });
+    const text = script({ artifacts: [{ os: "linux", arch: "amd64", path, sha256 }, { os: "darwin", arch: "amd64", path, sha256 }] }).replace("PROC_DIR='/proc'", `PROC_DIR='${home}/proc'`);
+    const ran = spawnSync("sh", [toFile(text), "--user", ...(over.code === false ? [] : ["--code", "pdmxe_TEST"]), ...(over.noService ? ["--no-service"] : []), ...(over.service?.options ?? [])], { encoding: "utf8", env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, TMPDIR: home } });
     const calls = readFileSync(log, "utf8").trim().split("\n").map((line) => line.replace(/gui\/\d+/, "gui").replace(home, "~"));
     const told = ran.stdout.replaceAll(home, "~").replace(/gui\/\d+/, "gui");
-    return { status: ran.status, said: ran.stderr, told, calls, binary: readFileSync(target, "utf8").includes("echo old") ? "old" : "new" };
+    return { status: ran.status, said: ran.stderr.replaceAll(home, "~"), told, calls, home, binary: readFileSync(target, "utf8").includes("echo old") ? "old" : "new" };
+  }
+
+  /** The user service of a host: its files by name, what runs in it, and how its systemd fails. */
+  interface Service {
+    /** Under ~/.config/systemd/user. The unit itself is `pdmux-agent.service`. */
+    files: Record<string, string>;
+    processes?: Process[];
+    config?: string;
+    options?: string[];
+    reloadFails?: boolean;
+    /** A setting from a place that is in none of the files. */
+    inForce?: string;
+  }
+  interface Process { pid: number; name: string; parent: number; argv: string[]; state?: string; unit?: string }
+
+  /**
+   * What the script uses of systemd, as systemd does it: `show` prints what was loaded and only the properties asked
+   * for, files count from `daemon-reload` on, the last value wins with the drop-ins in the order of their names, and a
+   * stop ends everything in the unit's cgroup unless KillMode=process is in force. Reading is not in the log.
+   */
+  function systemd(home: string, service: Service = { files: {}, inForce: "KillMode=process" }): string {
+    const folder = join(home, ".config/systemd/user");
+    for (const [name, text] of Object.entries(service.files)) {
+      mkdirSync(dirname(join(folder, name)), { recursive: true });
+      writeFileSync(join(folder, name), text);
+    }
+    const group = "/user.slice/user-1000.slice/user@1000.service/app.slice/pdmux-agent.service";
+    for (const { pid, name, parent, argv, state, unit } of service.processes ?? []) {
+      mkdirSync(join(home, "proc", `${pid}`), { recursive: true });
+      writeFileSync(join(home, "proc", `${pid}`, "cgroup"), `0::${unit ?? group}\n`);
+      writeFileSync(join(home, "proc", `${pid}`, "stat"), `${pid} (${name}) ${state ?? "S"} ${parent} ${pid} ${pid} 0 -1 4194560\n`);
+      writeFileSync(join(home, "proc", `${pid}`, "cmdline"), argv.map((word) => `${word}\0`).join(""));
+    }
+    const load = `load() {
+  set -- "${folder}/pdmux-agent.service"; for f in "${folder}"/pdmux-agent.service.d/*.conf; do [ -f "$f" ] && set -- "$@" "$f"; done
+  last() { key=$1; shift; { cat "$@" 2>/dev/null; echo "${service.inForce ?? ""}"; } | sed -n "s/^$key=//p" | tail -n 1; }
+  kill=$(last KillMode "$@"); oom=$(last OOMPolicy "$@"); unit=$1; shift
+  printf '%s\\n' "OOMPolicy=\${oom:-stop}" "KillMode=\${kill:-control-group}" "ControlGroup=${group}" "FragmentPath=$unit" "DropInPaths=$*" > "${home}/loaded"
+}
+[ -e "${home}/loaded" ] || load`;
+    return `${load}
+case "$2" in
+  show) for p; do grep "^$p=" "${home}/loaded"; done; exit 0 ;;
+  daemon-reload) ${service.reloadFails ? `echo "$*" >> "${home}/log"; exit 1` : "load"} ;;
+  stop) grep -qx KillMode=process "${home}/loaded" || echo "sessions ended" >> "${home}/log" ;;
+esac`;
   }
 
   it("[TC-PDAGENT-477] starts the agent that ran before when the install is refused, and says so", () => {
@@ -300,6 +346,101 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     }
     const failed = reinstall("systemd", 0, { doctor: 1 });
     expect([failed.status, failed.said]).toEqual([7, "install.sh: pdmux-agent is installed and the service was started, but 'doctor' reported a problem (above)\n"]);
+  });
+
+  const oldUnit = "[Unit]\nDescription=pdmux host agent\n\n[Service]\nExecStart=%h/.local/bin/pdmux-agent run\nRestart=always\n";
+  const agent: Process = { pid: 100, name: "pdmux-agent", parent: 1, argv: ["/opt/pdmux/bin/pdmux-agent", "run"] };
+  const tmuxServer: Process = { pid: 200, name: "tmux: server", parent: 1, argv: ["tmux", "new", "-A", "-s", "work"] };
+  const engine: Process = { pid: 300, name: "pdmux-agent-0.1", parent: 1, argv: ["/opt/pdmux/engines/pdmux-agent-0.1.49", "session", "serve", "--root", "/var/lib/pdmux"] };
+  const program: Process = { pid: 301, name: "a) S 1 (b", parent: 300, argv: ["bash"] };
+  const ownFile = "pdmux-agent.service.d/50-pdmux-agent.conf";
+  const inService = (home: string, name: string): string => join(home, ".config/systemd/user", name);
+  /** The drop-in the agent writes, read out of the agent. */
+  const agentText = (...settings: string[]): string => {
+    const source = readFileSync(join(import.meta.dirname, "../../../agent/internal/cli/service_repair.go"), "utf8");
+    const head = /const serviceDropInHead = `([^`]+)`/.exec(source)?.[1];
+    expect(head).toContain("[Service]\n");
+    expect(source).toContain(`const serviceDropIn = "${ownFile.split("/")[1]}"`);
+    return head + settings.map((setting) => `${setting}\n`).join("");
+  };
+
+  it("[TC-PDAGENT-493] gives an old unit KillMode=process before it stops the service, so that the open sessions go on", () => {
+    for (const over of [{}, { code: false }, { noService: true }]) {
+      const run = reinstall("systemd", 0, { ...over, service: { files: { "pdmux-agent.service": oldUnit }, processes: [agent, tmuxServer, engine, program] } });
+      expect([run.status, run.binary, run.said]).toEqual([0, "new", ""]);
+      expect(run.calls.slice(0, 3)).toEqual(["--user is-active --quiet pdmux-agent.service", "--user daemon-reload", "--user stop pdmux-agent.service"]);
+      expect(run.calls).not.toContain("sessions ended");
+      expect(run.told).toContain(`Gave pdmux-agent.service KillMode=process, so that a stop leaves the sessions that are open here\n    ~/.config/systemd/user/${ownFile}\n`);
+      expect(readFileSync(inService(run.home, ownFile), "utf8")).toBe(agentText("OOMPolicy=continue", "KillMode=process"));
+      // The script's own umask would leave them to root alone, and systemd and `doctor` read them.
+      expect([inService(run.home, dirname(ownFile)), inService(run.home, ownFile)].map((path) => statSync(path).mode & 0o777)).toEqual([0o755, 0o644]);
+      expect(readFileSync(inService(run.home, "pdmux-agent.service"), "utf8")).toBe(oldUnit);
+    }
+  });
+
+  it("[TC-PDAGENT-493] writes only what is missing, and nothing where the service keeps its sessions", () => {
+    const cases: Array<[string, Record<string, string>, string | null]> = [
+      ["an operator's OOMPolicy", { "pdmux-agent.service": `${oldUnit}OOMPolicy=stop\n` }, agentText("KillMode=process")],
+      ["an operator's OOMPolicy that was ours before", { "pdmux-agent.service": oldUnit, [ownFile]: agentText("OOMPolicy=continue"), "pdmux-agent.service.d/60-own.conf": "[Service]\n OOMPolicy = kill\n" }, agentText("KillMode=process")],
+      ["half of ours", { "pdmux-agent.service": oldUnit, [ownFile]: agentText("OOMPolicy=continue") }, agentText("OOMPolicy=continue", "KillMode=process")],
+      ["a comment, another section and a continued line", { "pdmux-agent.service": `[Install]\nKillMode=mixed\n${oldUnit}#KillMode=mixed\nEnvironment=A=1 \\\nKillMode=mixed\n` }, agentText("OOMPolicy=continue", "KillMode=process")],
+      ["a unit that has it", { "pdmux-agent.service": `${oldUnit}KillMode=process\n` }, null],
+    ];
+    for (const [name, files, text] of cases) {
+      const run = reinstall("systemd", 0, { service: { files, processes: [agent, tmuxServer] } });
+      expect([run.status, run.said], name).toEqual([0, ""]);
+      expect(run.calls, name).not.toContain("sessions ended");
+      expect(existsSync(inService(run.home, ownFile)) ? readFileSync(inService(run.home, ownFile), "utf8") : null, name).toBe(text);
+      expect(run.calls.slice(0, 3).includes("--user daemon-reload"), name).toBe(text !== null);
+    }
+  });
+
+  it("[TC-PDAGENT-494] installs nothing where the open sessions would end, says why, and goes on only with --end-sessions", () => {
+    const own = "[Service]\nKillMode=mixed\n";
+    const files = { "pdmux-agent.service": oldUnit };
+    const cases: Array<[string, Service, string]> = [
+      ["the unit", { files: { "pdmux-agent.service": `${oldUnit}KillMode=control-group\n` } }, "KillMode=control-group is written in a file of the service"],
+      ["a drop-in before ours", { files: { ...files, "pdmux-agent.service.d/10-own.conf": own } }, "KillMode=mixed is written in a file of the service"],
+      ["our file, edited", { files: { ...files, [ownFile]: agentText("KillMode=mixed") } }, "KillMode=mixed is written in a file of the service"],
+      ["the agent's configuration", { files, config: '{\n  "server": "wss://pdmux.example.com/agent/ws",\n  "serviceRepair" : false\n}\n' }, '"serviceRepair" in ~/.config/pdmux/agent.json says to leave the service alone'],
+      ["a folder that cannot be made", { files: { ...files, "pdmux-agent.service.d": "" } }, "~/.config/systemd/user/pdmux-agent.service.d/50-pdmux-agent.conf cannot be written"],
+      ["a reload that fails", { files, reloadFails: true }, "systemctl daemon-reload failed"],
+      ["a value from elsewhere", { files, inForce: "KillMode=control-group" }, "KillMode=control-group is still in force for it"],
+      ["our file, edited elsewhere", { files: { ...files, [ownFile]: agentText("OOMPolicy=continue").replace("serviceRepair", "x") } }, "KillMode=control-group is still in force for it"],
+    ];
+    for (const [name, service, why] of cases) {
+      const processes = [agent, tmuxServer];
+      const before = service.files[ownFile];
+      for (const code of [true, false]) {
+        const run = reinstall("systemd", 0, { code, service: { ...service, processes } });
+        expect([run.status, run.binary], `${name}: ${run.said}`).toEqual([8, "old"]);
+        expect(run.calls.filter((call) => !call.endsWith("daemon-reload")), name).toEqual(["--user is-active --quiet pdmux-agent.service"]);
+        expect(run.said, name).toContain(`stopping pdmux-agent.service would end the sessions that are open on this host, with the programs in them: ${why}\n`);
+        expect(run.said).toContain("systemctl --user edit pdmux-agent.service");
+        expect(run.said).toContain("run the same command again with --end-sessions");
+        expect(run.said).toContain("nothing was installed and no code was used");
+        expect(run.said).not.toContain("pdmxe_");
+        if (before !== undefined) expect(readFileSync(inService(run.home, ownFile), "utf8")).toBe(before);
+      }
+      const told = reinstall("systemd", 0, { service: { ...service, processes, options: ["--end-sessions"] } });
+      expect([told.binary, told.calls.includes("sessions ended")], `${name}: ${told.said}`).toEqual(["new", true]);
+      expect(told.said, name).toContain(`the sessions that are open on this host end now, with the programs in them (${why})`);
+      // Nothing is asked where nothing would end.
+      const none = reinstall("systemd", 0, { service: { ...service, processes: [agent] } });
+      expect([none.binary, none.said.includes("sessions")], name).toEqual(["new", false]);
+    }
+  });
+
+  it("[TC-PDAGENT-494] takes a tmux server and an engine with a program for an open session, and nothing else", () => {
+    const files = { "pdmux-agent.service": `${oldUnit}KillMode=mixed\n` };
+    const status = (...processes: Process[]): number | null => reinstall("systemd", 0, { service: { files, processes: [agent, ...processes] } }).status;
+    expect(status(engine, program)).toBe(8);
+    expect(status({ ...tmuxServer, name: "tmux" })).toBe(8);
+    expect(status(engine)).toBe(0);
+    expect(status({ ...tmuxServer, name: "tmux", parent: agent.pid })).toBe(0);
+    expect(status({ ...tmuxServer, state: "Z" })).toBe(0);
+    expect(status({ ...tmuxServer, unit: "/user.slice/user-1000.slice/session-3.scope" })).toBe(0);
+    expect(status({ pid: 400, name: "bash", parent: agent.pid, argv: ["bash"] })).toBe(0);
   });
 
   it("[TC-PDWEB-005] uses no bash-only syntax", () => {

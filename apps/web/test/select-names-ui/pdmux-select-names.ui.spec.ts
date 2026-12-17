@@ -63,7 +63,7 @@ for (const width of WIDTHS) {
     });
   }
 
-  test(`[TC-PDWEB-${width === 260 ? 458 : 459}] the header buttons stay inside the panel at ${width}px with long names`, async ({ page }) => {
+  test(`[TC-PDWEB-458] [TC-PDWEB-459] the header buttons stay inside the panel at ${width}px with long names`, async ({ page }) => {
     await open(page, "long", width);
     for (const id of ["dock-rescan", "dock-remote", "dock-refs", "dock-detach"]) {
       const box = await page.getByTestId(id).boundingBox();

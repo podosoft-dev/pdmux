@@ -206,7 +206,10 @@ archive every installer embeds and the release attaches), by the `agent-binaries
    server sends it the update (`AgentAutoUpdateService`). It keeps the canary rule: one host at a
    time until one runs the new version, then up to three at once. Two hosts reporting `failed`
    or `rolledBack` stop that version, and a host is not sent again a version it failed or that
-   never reported back within 15 minutes. Panes on a host whose agent is updating are covered by
+   never reported back within 15 minutes. A download that failed (`DOWNLOAD_FAILED`: no
+   connection, one that broke off, or an answer other than 200, as while the web server of a
+   deploy still starts) is not such a failure: it does not count against the version, and the
+   host is sent it again after about 2, 10, 30 and 60 minutes, then no more. Panes on a host whose agent is updating are covered by
    a notice naming the target version until the agent reports back.
    With the setting off, roll out by hand **canary first** — a fleet batch update is refused with
    `NO_CANARY` (409) if not one host is already running that version.

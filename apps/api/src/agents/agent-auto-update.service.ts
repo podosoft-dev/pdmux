@@ -27,10 +27,39 @@ function keptSessions(status: UpdateStatus | null): boolean {
   return status?.phase === "failed" && status.code === "VERIFY_FAILED" && SESSIONS_KEPT.test(status.message ?? "");
 }
 
+/**
+ * How long a host whose download failed waits for the next try; after the last there is none. The
+ * sweep makes the try, so each wait is up to `AUTO_UPDATE_SWEEP_MS` longer. An agent starts a
+ * version at most three times in 30 minutes (its internal/update/attempts.go), and these keep
+ * within that.
+ */
+export const DOWNLOAD_RETRY_MS = [2, 10, 30, 60].map((minutes) => minutes * 60_000);
+
+/**
+ * The agent did not get the build: no connection, one that broke off, or an answer other than 200,
+ * which is what a proxy gives while the web server behind it starts. Bytes that arrived and are the
+ * wrong ones have codes of their own (`SHA_MISMATCH`, `SIZE_MISMATCH`). Nothing was replaced and no
+ * terminal ended, and it says nothing about the build.
+ */
+const NOT_DOWNLOADED = "DOWNLOAD_FAILED";
+/** The agent's own limit. Tries by hand, or before this process started, count there too. */
+const TRIED_TOO_OFTEN = "RATE_LIMITED";
+
 interface InFlight {
   organizationId: string;
   version: string;
   startedAt: number;
+  /** The update whose status the row held when this one was sent. It stays there until the agent answers. */
+  before: string | null;
+}
+
+/** The failed downloads of one version on one host. */
+interface Undelivered {
+  /** The update that failed last, so that its status is counted once. */
+  commandId: string;
+  tries: number;
+  /** When the host may be sent the version again; Infinity after the last try. */
+  next: number;
 }
 
 /**
@@ -52,6 +81,9 @@ interface InFlight {
  * - A HOST THAT FAILED A VERSION IS NOT SENT IT AGAIN, and neither is one whose update never
  *   reported back within `AUTO_UPDATE_TIMEOUT_MS`. Retrying on every reconnect would restart
  *   its terminals over and over for the same result. Updating it by hand still works.
+ * - A DOWNLOAD THAT FAILED IS NEITHER. It is not counted against the version, and the host is
+ *   sent it again after `DOWNLOAD_RETRY_MS`. Two hosts that asked while the web server was still
+ *   starting held the version back from every host before.
  *
  * The slots live in this process, which is the one holding the host's socket: a replica
  * acts only for hosts connected to it (`registry.isConnected`).
@@ -64,6 +96,8 @@ export class AgentAutoUpdateService {
   private readonly failures = new Map<string, number>();
   /** Hosts whose update of a version never reported back, keyed `${hostId} ${version}`. */
   private readonly silent = new Set<string>();
+  /** Keyed `${hostId} ${version}`. */
+  private readonly undelivered = new Map<string, Undelivered>();
   private chain: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setInterval> | null = null;
 
@@ -118,7 +152,7 @@ export class AgentAutoUpdateService {
     const host = await this.hosts.getById(hostId);
     const running = this.inFlight.get(hostId);
     if (running) {
-      const status = host?.lastUpdate ?? null;
+      const status = host?.lastUpdate && host.lastUpdate.commandId !== running.before ? host.lastUpdate : null;
       const finished = !host || host.agentVersion === running.version || (status !== null && FAILED.has(status.phase));
       const expired = this.now() - running.startedAt > AUTO_UPDATE_TIMEOUT_MS;
       if (!finished && !expired) return;
@@ -127,7 +161,7 @@ export class AgentAutoUpdateService {
       if (failed) {
         if (expired && !(status !== null && FAILED.has(status.phase))) this.silent.add(`${hostId} ${running.version}`);
         const key = `${running.organizationId} ${running.version}`;
-        const count = (this.failures.get(key) ?? 0) + (keptSessions(status) ? 0 : 1);
+        const count = (this.failures.get(key) ?? 0) + (keptSessions(status) || this.notDownloaded(hostId, status) ? 0 : 1);
         this.failures.set(key, count);
         this.logger.warn(
           `Automatic agent update did not finish host=${hostId} version=${running.version} ` +
@@ -156,7 +190,10 @@ export class AgentAutoUpdateService {
     const status = host.lastUpdate ?? null;
     // Somebody's update is already on its way, by hand or from an earlier check.
     if (status !== null && RUNNING.has(status.phase) && !this.inFlight.has(hostId)) return;
-    if (status !== null && FAILED.has(status.phase) && status.targetVersion === latest) return;
+    if (status !== null && FAILED.has(status.phase) && status.targetVersion === latest) {
+      const failed = this.notDownloaded(hostId, status);
+      if (!failed || this.now() < failed.next) return;
+    }
     if (this.silent.has(`${hostId} ${latest}`)) return;
     if ((this.failures.get(`${host.organizationId} ${latest}`) ?? 0) >= MAX_FAILURES) return;
 
@@ -171,7 +208,7 @@ export class AgentAutoUpdateService {
       return;
     }
 
-    this.inFlight.set(hostId, { organizationId: host.organizationId, version: latest, startedAt: this.now() });
+    this.inFlight.set(hostId, { organizationId: host.organizationId, version: latest, startedAt: this.now(), before: status?.commandId ?? null });
     try {
       await this.updates.updateHost(host.organizationId, hostId, { version: latest });
       this.logger.log(`Started automatic agent update host=${hostId} from=${host.agentVersion} to=${latest}`);
@@ -179,5 +216,23 @@ export class AgentAutoUpdateService {
       this.inFlight.delete(hostId);
       this.logger.warn(`Start automatic agent update failed host=${hostId} version=${latest}: ${String(error)}`);
     }
+  }
+
+  /** What is known of a failed download, with a new one counted; null for any other outcome. */
+  private notDownloaded(hostId: string, status: UpdateStatus | null): Undelivered | null {
+    if (status?.phase !== "failed" || !status.targetVersion) return null;
+    const key = `${hostId} ${status.targetVersion}`;
+    const before = this.undelivered.get(key);
+    if (status.code !== NOT_DOWNLOADED && !(status.code === TRIED_TOO_OFTEN && before)) return null;
+    if (before?.commandId === status.commandId) return before;
+    const tries = (before?.tries ?? 0) + 1;
+    const pause = DOWNLOAD_RETRY_MS[tries - 1];
+    const failed: Undelivered = { commandId: status.commandId, tries, next: pause === undefined ? Infinity : this.now() + pause };
+    this.undelivered.set(key, failed);
+    this.logger.warn(
+      `Agent did not download its update host=${hostId} version=${status.targetVersion} tries=${tries} ` +
+        `${pause === undefined ? "not sent again automatically" : `sent again in ${pause / 60_000} min`}: ${status.message}`,
+    );
+    return failed;
   }
 }

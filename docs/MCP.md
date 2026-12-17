@@ -358,7 +358,8 @@ Everything else arrives later, on the host, and is read with
 `SWAP_FAILED`, `STATE_UNWRITABLE`, `PROBATION_EXPIRED`, `PROBATION_ATTEMPTS`,
 `SWAP_INCOMPLETE`, `ROLLBACK_FAILED`. Poll and correlate on `commandId`. A `VERIFY_FAILED` whose
 message ends in `KillMode=process.` is an update that was given up because it would have ended
-the sessions open on that host. The host page has the command a person runs there first.
+the sessions open on that host. The host page has the command a person runs there first. After a
+`DOWNLOAD_FAILED` an automatic update is sent again by itself, a few times.
 
 `NO_CANARY` is not an obstacle to route around: a fleet-wide push of a build nobody has
 run is the one action here with no natural limit on the damage, so update one host first.
@@ -366,7 +367,9 @@ That single update *is* the canary.
 
 Installer exit codes, for step 2 above: `0` ok · `1` permission · `2` usage · `3`
 platform or tool missing · `4` checksum · `5` enrollment refused · `6` service
-registration · `7` running but `doctor` failed.
+registration · `7` running but `doctor` failed · `8` sessions are open on that host and
+stopping its agent would end them: nothing was installed and the code is unspent. Its
+message says how to keep them. `--end-sessions` ends them, so ask the person first.
 
 ---
 

@@ -102,7 +102,7 @@ describe("[TC-PDFLOW-740] an optional input whose default is empty reads as empt
   });
 });
 
-describe("[TC-PDFLOW-751] an empty input never leaves a command, a folder, a path or an address cut short", () => {
+describe("[TC-PDFLOW-751] [TC-PDFLOW-752] [TC-PDFLOW-753] [TC-PDFLOW-754] an empty input never leaves a command, a folder, a path or an address cut short", () => {
   const session = { id: "pick", type: "session.pick", config: { want: "shell" } };
   const save = (folder: string): Json => ({ type: "issue.get", config: { connection: "tracker", issue: "acme/app#5", session: "pick", save: { folder } } });
   /** Each setting that names one: the step, as it would go out with the empty input in it. */

@@ -145,6 +145,17 @@
 - The install script no longer ends with exit code 7 although the host is connected. Its check and the
   agent it had just started took each other's place at the server. `pdmux-agent doctor` now checks the
   connection beside the running agent, so running it no longer cuts that agent's terminals off.
+- **Running the install script again on a host no longer ends its open sessions.** The script stops the
+  agent that is there, and where the service lacks `KillMode=process` that stop ended every session on the
+  host. The script now adds the setting first, in the file the agent itself would write. Where it may not
+  (a value of your own, `"serviceRepair": false`, a file it cannot write) and sessions are open, it
+  installs nothing, uses no code, says what to do and ends with the new exit code 8. **A script of yours
+  that installs over such hosts** can say `--end-sessions` to go on and end them, as it did before.
+- An automatic agent update that could not be downloaded is tried again, after about 2, 10, 30 and 60
+  minutes, and no longer counts as a failure of that version. While a deploy's web server was still
+  starting, two hosts that asked too early kept the new version from every host, and were not sent it
+  again themselves. A file that does not match its checksum and a version that does not start count as
+  before.
 - Looking at which coding CLIs a host has no longer changes opencode's settings. `opencode models` adds a
   line to a settings file, writes a `.gitignore` and has npm fetch a package; the agent now asks it with
   copies of the settings files in its own folder, which it deletes afterwards. Your providers and models
@@ -308,8 +319,9 @@
   exit command and succeeds only when the host reports the session back at its shell. A session
   already at its shell succeeds with nothing typed. It never answers a question, before or after the
   exit command, and leaves a person's text in the input box alone; a CLI at work is waited for, or
-  its turn is stopped first with `interrupt`. A question that opens just before that stop key keeps
-  the key back; an agent older than 0.1.51 presses it, which refuses the question. An AI program's
+  its turn is stopped first with `interrupt`. A question that opens before that stop key keeps the key
+  back, except in the last tenth of a second or so, when the key refuses it; with an agent older than
+  0.1.51 that gap is longer. An AI program's
   definition takes an exit command (`exitText`, in AI program settings); Claude Code, Codex, opencode
   and Gemini CLI have one built in.
 - A session check can ask what a tool was given, not only that it ran: a `ran` or `didNot` rule of a
