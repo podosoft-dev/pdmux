@@ -218,15 +218,27 @@ test("[TC-PDFLOW-730] [TC-PDFLOW-731] over REST an approve key neither edits its
       return started.status;
     }, { timeout: 10_000, intervals: [500] }).toBe(202);
 
-    const revisionOf = async (): Promise<number> => ((await (await account.get(`/api/workflows/runs/${runId}`)).json()) as { run: { revision: number } }).run.revision;
-    const reworded = async (): Promise<unknown> => ({ revision: await revisionOf(), action: "update", nodeId: "ask", node: { type: "approval", config: { title: "Anything?", options: [{ id: "ship", label: "Ship" }, { id: "hold", label: "Hold" }] } } });
-    const edit = await byKey("POST", `/workflows/runs/${runId}/edits`, await reworded());
+    // ⚠ THE REVISION IS READ ONCE THE RUN WAITS. Each step's first start moves it, so read while
+    // the run was still starting its first steps it was gone by the time the key's edit arrived
+    // (409 instead of the refusal). A step is `waiting` only after its start moved the revision,
+    // and nothing moves it again until the 60 s wait ends.
+    const runNow = async (): Promise<{ revision: number; steps: Array<{ nodeId: string; status: string }> }> =>
+      ((await (await account.get(`/api/workflows/runs/${runId}`)).json()) as { run: { revision: number; steps: Array<{ nodeId: string; status: string }> } }).run;
+    let revision = -1;
+    await expect.poll(async () => {
+      const run = await runNow();
+      revision = run.revision;
+      return run.steps.some((step) => step.nodeId === "wait" && step.status === "waiting");
+    }, { timeout: 10_000, intervals: [100] }).toBe(true);
+    const reworded = { revision, action: "update", nodeId: "ask", node: { type: "approval", config: { title: "Anything?", options: [{ id: "ship", label: "Ship" }, { id: "hold", label: "Hold" }] } } };
+    const edit = await byKey("POST", `/workflows/runs/${runId}/edits`, reworded);
     expect([edit.status, edit.body.error?.code]).toEqual([403, "APPROVAL_NEEDS_PERSON"]);
     const save = await byKey("PUT", `/workflows/${workflowId}`, { definition: gatedLater(name, "Anything?") });
     expect([save.status, save.body.error?.code]).toEqual([403, "APPROVAL_NEEDS_PERSON"]);
 
-    // The same edit by a person signed in goes through.
-    const byPerson = await account.post(`/api/workflows/runs/${runId}/edits`, { data: await reworded() });
+    // The same edit by a person signed in goes through, at the revision the key was refused at:
+    // neither the waiting run nor the refusals moved it.
+    const byPerson = await account.post(`/api/workflows/runs/${runId}/edits`, { data: reworded });
     expect(byPerson.status(), await byPerson.text()).toBe(200);
   } finally {
     if (runId) await account.post(`/api/workflows/runs/${runId}/cancel`, { data: {} });
