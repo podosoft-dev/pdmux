@@ -2,434 +2,396 @@
 
 ## Unreleased
 
-- An open native terminal comes back by itself after its host's agent, or the server, restarts, as an update of
-  either does. It could stay on "reconnecting" with `NATIVE_SESSIONS_UNSUPPORTED`, its session still running,
-  until the page was loaded again: the server opened it a moment before the agent could take it. The server now
-  waits for that moment, for every agent version, and the page asks again a few times before it believes that
-  answer. A host that really has no native sessions says so as before.
-- A run that succeeded and left the files it saved, because another run was continued from it, can be continued
-  with them. It was refused with the files called removed (`CONTINUE_SAVED_GONE`), though they were still on the
-  host. Files that were removed, are about to be, or were another run's since are refused as before, in words that
-  fit each case.
-- Changing or inserting a step in a running workflow no longer fails for a step inside a repeat group. A changed step
-  stays in its group, a step put before or after a step inside a group joins that group (also before
-  the first and after the last), and a step put around the group itself stays outside. `group` in an
-  edit is refused with a sentence saying the group cannot be changed. The run page could not save
-  such a step at all, because it sent the group along; it now sends only what an edit may set.
-- The key row under a terminal on a phone now shows what a coding CLI's questions need on its first
-  page: esc, Shift+Tab, the four arrows and Enter, without turning a page or opening the phone's
-  keyboard. The other two pages hold tab and the Ctrl chords, and home, end, page up and down and
-  `/`, `|`, `~`. A wide pane (an unfolded foldable) shows as many whole pages side by side as leave
-  every key 44px wide, with no page button when all fit. Arrows, delete and the page keys repeat
-  while held. The two scroll buttons and the Backspace key are gone from the row (dragging a finger
-  on the terminal scrolls as before), and pressing a key no longer opens the phone's keyboard when
-  it was closed.
-- **A script that administers with a write API key needs an admin key now.** Over the REST API a key
-  acts with its own tier, as it always did over MCP: a write key is refused (403
-  `API_KEY_FORBIDDEN`, reason `admin-tier`) where a member who is not an administrator is. That is
-  deleting, moving, ordering or switching off a host, its services, exposures, Git folders and MCP
-  keys, revoking its tokens, updating every agent at once, the fleet's settings, AI programs, HTTP
-  connections, Cloudflare, VM providers and machines, and releasing somebody's claim by force. It
-  cannot start a CLI that asks before nothing, or save a workflow that does. Other people's
-  workflows, runs and approvals are out of its reach. Making and editing a host, its install code
-  and token, and updating its agent work as before, and so does everything a member may do. To keep
-  such a script working, a server administrator makes an admin key on the account page and gives it
-  that one. Somebody who is not an administrator cannot make one: they manage their own hosts signed
-  in, or over MCP with an account token of the admin tier (`docs/MCP.md` §1). No key of any tier
-  chooses who is in an organization's teams; a person signed in does.
-- An open terminal ends when its person may no longer use it. Taking somebody out of an organization,
-  or deleting the organization, ends their terminals on its hosts within seconds; signing out, being
-  banned, or revoking the API key a terminal was opened with ends it within half a minute. Their
-  terminals elsewhere stay open, the sessions on the host go on, and nothing ends while the database
-  is away. The pane says that access ended and stops reconnecting.
-- A terminal opens for pdmux's own pages only: a signed-in browser's request from a page of another
-  address is refused. Its own are the address the request went to and every address in `CORS_ORIGIN`.
-  If terminals stay on "reconnecting" after this update, the log names the refused address; add it
-  to `CORS_ORIGIN` (docs/OPERATIONS.md §1). Without `CORS_ORIGIN` nothing changes. API keys, the
-  desktop app and the iPhone app connect as before.
-- Linking or unlinking a Telegram account and pressing a notification's button are for a signed-in
-  person only: an API key of any tier is refused (403 `API_KEY_FORBIDDEN`). Buttons pressed in
-  Telegram work as before.
-- PodoKit 1.15.0: only an owner, admin or manager of an organization can add a person to it. When
-  a person is removed from an organization or leaves it, or the organization is deleted, every one
-  of their logins leaves it at once and shows their own hosts.
-  The audit log records changes to organizations, invitations, members and teams. The API keys table
-  has an Organization column; a key made outside an organization works on your own hosts only, and
-  the table says so. After accepting an invitation a person who is not an administrator is taken to
-  a page they can open. `/teams` exists while the Teams setting is on. **Upgrading:** one migration
-  keeps a single row for a person listed twice in an organization (the highest role), and another
-  clears the open organization of a login whose person is not a member of it.
-- PodoKit 1.13.2: several writes into a new local storage folder at once no longer fail, and Better
-  Auth moves to 1.7.30 (web, desktop and the Electron plugin together).
-- The session check counts the run's own commits (`own`) from the reflog of its own worktree only,
-  so a commit made in another worktree or the main checkout while the run works no longer lets an
-  issue queue close an issue the run did not commit for; a commit made only in a worktree the run
-  created goes to a person.
-- When the AI allows a write outside the session's working folder, the run no longer waits for a
-  person: the write is still not made, pdmux refuses it in its own words (write inside the folder; the
-  step's result file is the one exception, named with its path) and the turn goes on. At most twice
-  per step, then it is a person's. Needs an agent that reports such a write as `ANSWER_OUTSIDE`; with
-  an older one a person answers, as before.
-- On a touch screen the key row under a terminal is drawn only while one terminal is on screen (the
-  single view, or a zoomed pane). A split of two, four or nine no longer keeps it on the focused pane,
-  which an unfolded foldable phone showed.
-- The input line under a terminal on a touch screen is gone. Tap the terminal and type; its height goes
-  to the terminal. `@pdmux/ui` no longer exports `TerminalComposer`.
-- Korean can be typed straight into a terminal on an iPhone, also in a split: the shell gets finished
-  characters instead of separate letters. The character still being written is underlined at the cursor
-  and goes out with the next key, a key of the key row, a paste, or on leaving the terminal. When the
-  connection is lost it stays there and goes out first once the terminal is back. Japanese, Chinese
-  and ten-key Korean keyboards were not measured (`docs/IME_INPUT.md`).
-- A workflow that sends prompts to one session more than ten minutes apart no longer fails with
-  `LEASE_INTERVENED` while nobody typed. The host's agent reported the earlier prompt as a person's
-  input once the next one went out; the server now recognises the prompts it sent itself, whatever
-  version the agent is. A person's prompts and typed keys stop the run as before.
-- The agent no longer takes a prompt pdmux submitted for a person's once ten minutes have passed, so
-  the time of a person's last prompt is no longer replaced by one of pdmux's. Two requests that
-  overlapped in one session could also leave it taking every later prompt of a person for pdmux's own.
-- A long name no longer runs under the arrow of a select. The host and repository selects of the git
-  panel, and every other select that shows a name someone typed (hosts, repositories, connections,
-  VM providers, workflow steps and sessions), end the name in an ellipsis, carry the whole name as a
-  tooltip and show it in full, wrapped, in the open list. The selects of two shared screens follow
-  with PodoKit: a notification rule's target and the filters above a table. The git panel's
-  host select also takes a share of the room the header has left, up to 10rem.
-- The file preview, in the files panel and in the viewer a terminal link opens, has a "Copy all"
-  button beside the download button. It copies the whole file as its text, without line numbers and
-  the same for a rendered Markdown file: what the preview holds when that is all of the file, and
-  otherwise the raw file fetched from the host (a file the preview cut by lines, line length or size,
-  and a file with Windows line ends, which is copied with them). The button shows that it is working,
-  a second tap sends no second request, and opening another file or closing the panel drops the copy
-  and leaves the clipboard alone. A file that cannot be read whole (an error, a host that drops half
-  way) copies nothing and says so. A file over 20 MB is not copied and the sentence says its size and
-  to download it. Where the browser accepts a copy only in the tap itself (Safari) the text is handed
-  over as a promise inside the tap; where it still refuses, the whole file is kept ready and one more
-  tap copies it. It has no button for a picture, a PDF, sound, video, a binary file or a file that
-  could not be read, and it works on a plain-http address too.
-- `pdmux-agent hooks install` and `uninstall` leave every other byte of your settings file as it was,
-  indentation and characters such as `&&` included. They keep a copy of the file from before the
-  command (`settings.json.pdmux-backup`), start over when another program changed the file meanwhile,
-  and no longer change a read-only file or a file a link outside the CLI's folder points to: they say
-  why and fail. If your `settings.json` is such a link, make the change in the linked file yourself.
-- The agent installs the Claude Code and opencode hooks by itself, on new hosts and, when it is
+## 0.24.0
+
+### Upgrade notes
+
+- **Hosts update their agent to 0.1.51 by themselves** when they reconnect to the updated server,
+  unless an organization turned automatic agent updates off. Everything below that happens on a host
+  needs it.
+  - **A host may keep its old agent to save its sessions.** Where the agent's service lacks
+    `KillMode=process`, as older install scripts wrote it, an update used to end every session of
+    the host. The new version adds the setting before it is put in place, also under an older agent.
+    Where it may not and sessions are open, the update is given up, the old agent and the sessions
+    go on, and the host page shows one command to run there before you update that host again. Such
+    a host does not hold the update back from the others.
+- **The agent installs the Claude Code and opencode hooks by itself**, on new hosts and, when it is
   updated, on existing ones. For Claude Code it adds one folder of its own,
-  `~/.claude/skills/pdmux-agent`; your `settings.json` is not changed. Codex and Claude's status line
-  stay a command you run (`pdmux-agent hooks install`). Details: `docs/AUTOMATION.md` §2.2.
-  The host page says so while it is still to come (`pending`), and where the CLI is too old it names the
-  version needed and that CLI's own command (`claude update`, `opencode upgrade`).
-  - **More leaves such a host.** One that had no hooks now sends pdmux when a turn ended and why, what
-    the CLI asks (a question can hold anything you work on), the model and effort, and the conversation's
-    id and the path of its transcript. The text of your prompts is not sent.
+  `~/.claude/skills/pdmux-agent`; your `settings.json` is not changed. Codex and Claude's status
+  line stay a command you run (`pdmux-agent hooks install`). Details: `docs/AUTOMATION.md` §2.2.
+  - **More leaves such a host.** One that had no hooks now sends pdmux when a turn ended and why,
+    what the CLI asks (a question can hold anything you work on), the model and effort, how many
+    background tasks are left, and the conversation's id and the path of its transcript. The text of
+    your prompts is not sent.
   - **To keep a host without them**, run this as the agent's account before you update:
     `mkdir -p ~/.config/pdmux && echo '{"mode":"off"}' > ~/.config/pdmux/hooks.json`. Later,
     `pdmux-agent hooks uninstall` takes them out for good. `install.sh --no-hooks` installs a host
-    without them.
+    without them, and the organization setting **Install hooks automatically** (on by default, for
+    fleet administrators) turns them off on every host and takes out what the agents put in.
   - **A host where somebody once ran `hooks uninstall` gets them once more**: earlier agents kept no
-    record of it. Run it again, or write the line above first, and it stays that way.
-  - Claude Code sessions that are already open need a restart, or `/reload-plugins` in them. The first
-    session you open afterwards says once what was added and how to undo it.
-  - Hooks you delete or change are not put back or overwritten.
-  - A project where you ran `hooks install --project` runs Claude Code's hooks twice from then on. Take
-    the project's out with `pdmux-agent hooks uninstall --provider claude --project <dir>`.
-- `pdmux-agent uninstall` takes an agent off a host: its hooks, its config and its service files. It
-  prints the commands that stop the service.
-- Installing an agent again on a host that has one, with a new enrollment code or token, keeps what
-  `agent.json` says besides the server and the token. When such an install is refused or fails after it
-  stopped the agent that was there, the script puts that agent back and starts it, or names the command
-  that does. Until now `"dispatch": false`,
-  `"tempFiles": false` and every other setting were dropped, which turned automated input and the
-  viewer's temporary files back on without a word. **If you installed a host again and had turned
-  something off there, look at its `agent.json`.** An `agent.json` that is not valid JSON now stops
-  the install before the code is used. With `--no-service` a service that ran before the script goes on
-  with the new agent; it was left stopped. Where nothing ran, the script says that the agent is not
-  running yet and how to start it, not that it is connected.
-- The install script no longer ends with exit code 7 although the host is connected. Its check and the
-  agent it had just started took each other's place at the server. `pdmux-agent doctor` now checks the
-  connection beside the running agent, so running it no longer cuts that agent's terminals off.
-- **Running the install script again on a host no longer ends its open sessions.** The script stops the
-  agent that is there, and where the service lacks `KillMode=process` that stop ended every session on the
-  host. The script now adds the setting first, in the file the agent itself would write. Where it may not
-  (a value of your own, `"serviceRepair": false`, a file it cannot write) and sessions are open, it
-  installs nothing, uses no code, says what to do and ends with the new exit code 8. **A script of yours
-  that installs over such hosts** can say `--end-sessions` to go on and end them, as it did before.
-- An automatic agent update that could not be downloaded is tried again, after about 2, 10, 30 and 60
-  minutes, and no longer counts as a failure of that version. While a deploy's web server was still
-  starting, two hosts that asked too early kept the new version from every host, and were not sent it
-  again themselves. A file that does not match its checksum and a version that does not start count as
-  before.
-- Looking at which coding CLIs a host has no longer changes opencode's settings. `opencode models` adds a
-  line to a settings file, writes a `.gitignore` and has npm fetch a package; the agent now asks it with
-  copies of the settings files in its own folder, which it deletes afterwards. Your providers and models
-  are listed as before. Where `OPENCODE_CONFIG` or `OPENCODE_CONFIG_DIR` is set for the agent, the
-  models are not listed, and a start takes any model name.
-- A program that runs out of memory in a terminal no longer takes the agent, and with it every
-  terminal of the host, down. New services are installed with `OOMPolicy=continue`.
-  - **The agent changes its own systemd service on existing hosts.** On its first start after the
-    update it adds one file, `pdmux-agent.service.d/50-pdmux-agent.conf`, when the service lacks this
-    setting or `KillMode=process` (which keeps the terminals through a restart of the agent), and has
-    systemd read it. Nothing is restarted.
-  - **An update no longer ends the sessions of a host whose service lacks `KillMode=process`**, also
-    when the agent there is an older one. The new version adds the setting before it is put in place.
-    Where it may not and sessions are open, **the update is given up**: the old agent and the sessions
-    go on, and the host page shows one command to run before you update that host again. Such a host
-    does not stop the automatic update of the others.
-  - **It uses sudo for that** where the service is a system service and the agent's account is not
-    root, but is in the group `sudo`, `wheel` or `admin` and may use sudo without a password. It is the
-    first and only command the agent runs as root: it is fixed in the program, the server cannot ask
-    for it, and the host's sudo log shows it. Where sudo says no, the host page and
-    `pdmux-agent doctor` show one command to run.
+    record of it. Run it again, or write the line above first, and it stays that way. Hooks you
+    delete or change from now on are not put back or overwritten.
+  - Claude Code sessions that are already open need a restart, or `/reload-plugins` in them. The
+    first session you open afterwards says once what was added and how to undo it.
+  - A project where you ran `hooks install --project` runs Claude Code's hooks twice from then on.
+    Take the project's out with `pdmux-agent hooks uninstall --provider claude --project <dir>`.
+- **The agent adds two settings to its own systemd service, with sudo where it needs it.** On its
+  first start after the update it writes one file, `pdmux-agent.service.d/50-pdmux-agent.conf`, when
+  the service lacks `KillMode=process` (terminals live through a restart of the agent) or
+  `OOMPolicy=continue` (a program that runs out of memory in a terminal no longer takes the agent,
+  and every terminal of the host, down). Nothing is restarted.
+  - It uses sudo where the service is a system service and the agent's account is not root, but is
+    in the group `sudo`, `wheel` or `admin` and may use sudo without a password. The command is
+    fixed in the program, the server cannot ask for it, and the host's sudo log shows it: one line
+    at the first start of a version and one in each update, at most. Where sudo says no, the host
+    page and `pdmux-agent doctor` show one command to run.
   - **To keep the agent away from the service**, put `"serviceRepair": false` in the host's
-    `agent.json` before you update. A value of your own in the service or a drop-in is never changed.
-  - `pdmux-agent doctor` has a line about the service, and marks with `WARN` what works and still needs
-    a person. A warning does not change its exit code.
-- `pdmux-agent hooks status` and the host page count hooks that call another pdmux-agent of the host,
-  as long as that file is there.
-- Hooks: the host page says in its first lines what hooks are, then for each coding CLI one
-  sentence about its state and at most one command to copy, with the full path of the agent's
-  file. The chip in the host lists links to that card and shows only where a person has something
-  to do (not where hooks were turned off or removed on purpose). An agent older than 0.1.51 is told
-  to update, since the agent now installs hooks itself; the card's old claim that the agent only
-  reads the settings is gone. New organization setting **Install hooks automatically** (on by
-  default, fleet administrators only, audited): off tells every agent not to install and to take
-  its own hooks out. The workflow step note no longer prints a command; it links to the card.
-  The MCP `host_detail` hooks report adds `by`, `reason`, `seenAt` and `needsPerson` per program.
-- The issue queue can say which endings are a try: `skip.countStatuses` on `issue.find` (such as
-  `["failed", "cancelled"]`), so runs that ended well no longer use up `maxAttempts`. With
-  `skip.resetOnChange` an issue at its limit comes back, its tries counted from the start again, once
-  somebody changed it after the last run about it. A definition without them counts as before.
-- On Jira the issue queue reads the keys and times of the matching issues and decides itself which to
-  pass over, as on GitHub. The run page now says which Jira issues were passed over and why, the
-  limit of 100 issues kept out of the query is gone, and an issue deleted in Jira cannot make the
-  query fail.
-- `issue.update` can leave an issue with no assignee: `assignee: "@none"` (on GitHub every assignee is
-  taken off). The answer is read back, and a tracker that does not do it fails the step with
-  `ISSUE_ASSIGNEE_REFUSED`.
-- `skip.createdBefore: "enabled"` on `issue.find` takes only the issues made after the workflow was
-  last switched on, so switching one on over a project with many open issues does not start them
-  all. A workflow that is on at the update goes by its last change; switch it off and on to set the
-  exact time. A `jql` that holds `{{` is refused when the workflow is saved: it never was a template.
-- `issue.find` with `peek: true` only looks: the issue it finds does not become the run's, so the
-  workflow whose work it is can still take it. With `recentMinutes` it asks whether anything became
-  something to do lately (made, opened again, given the label, or a changed status on Jira), for a
-  flow that starts when nothing is new.
-- An optional text input of a workflow whose default is empty (`"default": ""`) reads as empty text when it is left out, so a
-  condition on it answers instead of failing the run; the editor has a switch for it under the default, the run dialog sends
-  a cleared field that has a default as empty text, and the run page shows what a run was started with, empty text and no
-  value each in words. **What changes for a
-  saved workflow**: one that already had an empty default, or is given `""` for an optional text that has a default, used to
-  see no value or the default there and now sees empty text. An empty input that would cut a command's argument, a folder, a
-  path or an address short still fails the step with nothing sent (docs/WORKFLOWS.md §2), and so does one with no default. A
-  required input given `""` is refused as before; a number, a yes/no or a choice given `""` takes its default. A schedule, a
-  webhook or an event workflow with a required input whose default is empty is no longer saved, and a tick or an event the
-  inputs refuse leaves one warning in the server log. A run that failed on such an input can be continued.
-- A trace says beforehand where a run would fail on an input. `inputs`, even `{}`, is now the whole of what the run would
-  start with: a step that reads a missing one fails in the trace as it would in the run (it used to be "cannot tell", or a
-  false branch for `""`), and inputs a start refuses are refused with the same `400 WORKFLOW_INVALID`. **This changes calls
-  that give some of the inputs, or one the workflow does not declare.** A workflow started by a schedule, a webhook or an
-  event is followed with that start's inputs when none are given, and a note says so. The trace panel no longer says that
-  none of the listed values is a failure when one of them is: it marks the value that fails the step. A step that reads
-  the output of one the trace itself failed now fails in the trace too, and a hand-over inside a repeat group ends the trace, as
-  both do in a run: the steps after them were shown as sent.
-- A trace can work out conditions that match a pattern: `evaluatePatterns: true` on
-  `POST /workflows/:workflowId/trace` and `workflow_trace`, and a switch in the trace panel. At most 20 patterns and 3
-  seconds, under a budget of its own that runs do not share; off by default, and refused for a read-only key.
-- A workflow refused for `BYPASS_NOT_ALLOWED` says at once that only an administrator can save `allowBypass`, and
-  `FLEET_ADMIN_REQUIRED` says which setting it is about (`details.setting`: `allowBypass` or `requireStartApproval`). The
-  import dialog lists what is wrong with the document, step by step, up to eight problems. In a workflow's settings someone
-  who is not an administrator can no longer turn bypass on, or a webhook's start approval off, only to have the save
-  refused; turning bypass off still works for them. Who may save what has not changed.
-- An `agent.judge` step that fails says why: its exit code, the CLI's own words for how it ended, the model server's error
-  number, its turns and whether it had answered, on the run page and in `output.failure`. An answer that came with an error
-  is shown as not used, and the run still takes the failure's way; no template, condition, notification or audit row can
-  read it. A retry keeps the attempts before it (the ten newest, `output.previousAttempts`), and the failed step's message
-  is the CLI's list of errors or its standard error when it gave no text. **What changes**: a run's AI decision cost now
-  counts every attempt, an answer that came too late to be used, and what the AI's answers to a CLI's questions cost in an
-  `agent.wait` as in an `agent.task`, also before the step was tried again, so it can be higher than before; a judge's
-  `reason` is kept to 600 characters; a read-tier key no
-  longer gets the sentence of a failed judge, on the step or the run, only its code.
-- Fixed: an `agent.wait` after an `agent.task` in the same session did not see the task's prompt as the run's last request, so
-  a person's typing since then did not take its `intervened` branch.
-- When the program that judges a CLI's question fails, the record's `reason` is pdmux's own sentence with the exit code, and
-  the program's words are in `detail`, which a read-tier key does not get.
-- A notification, a hand-over, an approval or an issue comment that reads a step which did not run goes out with `—` in
-  that place, instead of failing: the notification that tells you about a failure used to fail because of it, and the run
-  ended with nobody told. Only the output of a step is written so; a missing input, and any missing value in a command, a
-  folder, a prompt, a condition or a request, fails the step as before with nothing sent. A trace now says the run fails
-  when such a step reads one the path went past, and such a run can be continued from that notification.
-- **A saved workflow may now fail where it did not**: a command inside a repeat group that reads a step of the group which
-  has not run yet, as in the first pass, fails `TEMPLATE_MISSING` and nothing is sent to the host. The value used to be
-  filled in as nothing, so `work/{{ nodes.check.output.stdout }}` went out as `work/`. It holds for a command's
-  arguments and folder, the other paths and addresses a step fills in, a value an outcome sets, and a prompt line that
-  starts with `!`. The message says which setting and which value, and how to send the first pass another way: a condition
-  on `{{ repeat.<group>.pass }}` before the command. Other prompts, messages and conditions read such a value as empty, as
-  before, and from the second pass on the command gets what the step left. A trace says so beforehand
-  (docs/WORKFLOWS.md §5.5).
-- Changed: a workflow's `concurrency.maxRuns` holds in every case. A paused run keeps its place, so
-  with `maxRuns: 1` a new run waits until the paused one has ended instead of starting beside it, and
-  a schedule tick is skipped meanwhile; resuming is always allowed. Trying a step of a failed run
-  again, or skipping it, is refused while the workflow has no place free (409 `RUN_LIMIT_REACHED`,
-  naming the open runs). Two starts at the same moment no longer both take the last place.
-- Added: lock groups, for workflows that may not run beside each other. `concurrency.group` names the
-  group and `mode` says how a workflow's runs use it: `exclusive` alone, `shared` beside other shared
-  runs. A run holds the group until it and its clean-up have ended; the others wait in the order they
-  came (`waitMinutes`, a day by default, counted while the run stands in the line), and somebody is told once when a run waits long
-  (`noticeMinutes`, four hours). The run's page names the runs ahead, and its owner or a fleet
-  administrator can start it without waiting. Routes: `GET /workflows/groups`,
-  `POST /workflows/runs/:runId/start-now`. Adds columns to `workflow_runs`.
-- Added: a person can let a run go on after somebody typed into its session. The run's page names the
-  session, what the typing was and when; the workflow's owner or a fleet administrator, signed in, lets the
-  run type there again, and a wait or a task under way then does not take `intervened` for that typing. No
-  API key and no MCP key can do it. The terminal pane of such a session now points to the run's page: letting
-  go of the hold does not help a run. Route: `POST /workflows/runs/:runId/leases/:leaseId/acknowledge`. A
-  run's detail has `stopped`.
-- Fixed: continuing a run, trying a step of it again and skipping one no longer type into a session a person has
-  used since the run took it, during the run or after it ended, however the run ended. All three ask the same
-  question now. With an API key or over MCP each is refused (409 `LEASE_INTERVENED`) and nothing is sent. On the
-  run's page the dialog names the session and when the person typed, and a person who typed again meanwhile is
-  asked about again. Typing a person already let the run go on after does not count, and neither does what pdmux
-  sent itself. A run's detail has `typedSinceEnd` for every run that has ended; the three routes take `typed`,
-  which is read from a person signed in only.
-- Added: a workflow can pause itself. `pauseOn` in its definition lists ends of a run (`failed`,
-  `cancelled`, `handed-over`, `succeeded`); after one of them the workflow turns itself off in the same
-  write, and no run starts until a person turns it on again. The list and the workflow's page say why
-  and link the run, the run's notice says that the workflow was paused, and the audit log has
-  `workflow.pause`. The API and the MCP tools answer `paused` and `heldRuns`. Adds columns to `workflows`.
-  Switched on again after such a pause, a workflow with `skip.createdBefore: "enabled"` still finds the
-  issues made while it was stopped.
-- Added: one AI decision (`agent.judge`) of a workflow can be run by itself. *Run only this node* in its
-  settings asks the AI with the prompt as it is in the editor, saved or not, with the values of the
-  steps before it taken from a past run or typed in, and shows the choice, the reason and the cost
-  there. No other step runs. Only a person signed in who may start the workflow can, one at a time
-  and ten a minute; no API key and no MCP tool does. Route: `POST /workflows/:workflowId/node-runs`.
-  Adds a column to `workflow_runs`.
-- Added: an AI decision (`agent.judge`) can ask more than once and go by what the answers agree on, for
-  a question that gets a different answer from one day to the next. `votes` (up to 5) asks one after
-  another and takes the most frequent answer; a choice with `unanimous` is taken only when every
-  answer is that one; `undecided` names the choice for when nothing is decided. It stops when the rest
-  cannot change the outcome. The step shows every answer with its reason, and its cost and time are
-  the sums: three answers cost three times as much. When the host is offline or busy for a moment, only
-  the missing answers are asked for again. A decision without `votes` is asked once, as before.
-- Changed: a run that waits (`queued`) does not start while its workflow is turned off. It starts when
-  the workflow is turned on again, or can be cancelled. It used to start as soon as the run before it
-  ended, whatever the switch said. A run started by hand while the workflow is off starts as before.
-  The page of a run that waits for this says so and leads to the switch, and an open workflow page
-  and the lists of workflows show a pause as it happens. `GET /workflows/runs/:runId` answers `held`.
-- Added: `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list`: every run that has
-  not ended, and every run whose clean-up still runs, in one question, with `total`, how many there are.
-- A workflow can end the coding CLI in a session: the new step `agent.stop` types the program's own
-  exit command and succeeds only when the host reports the session back at its shell. A session
-  already at its shell succeeds with nothing typed. It never answers a question, before or after the
-  exit command, and leaves a person's text in the input box alone; a CLI at work is waited for, or
-  its turn is stopped first with `interrupt`. A question that opens before that stop key keeps the key
-  back, except in the last tenth of a second or so, when the key refuses it; with an agent older than
-  0.1.51 that gap is longer. An AI program's
-  definition takes an exit command (`exitText`, in AI program settings); Claude Code, Codex, opencode
-  and Gemini CLI have one built in.
-- A session check can ask what a tool was given, not only that it ran: a `ran` or `didNot` rule of a
-  tool other than `Bash` takes up to four `input` conditions (a field of the tool's input and a
+    `agent.json` before you update. A value of your own in the service or a drop-in is never
+    changed.
+- **Running `install.sh` again on a host may stop with the new exit code 8.** It no longer ends the
+  open sessions of a host whose service lacks `KillMode=process`: it adds the setting first. Where
+  it may not and sessions are open, it installs nothing, uses no code and says what to do. A script
+  of yours that installs over such hosts can say `--end-sessions` to go on and end them, as before.
+- **If you installed a host again and had turned something off there, look at its `agent.json`.**
+  Until now installing again dropped `"dispatch": false`, `"tempFiles": false` and every other
+  setting, which turned automated input and the viewer's temporary files back on. It now keeps all
+  of them besides the server and the token. A file that is not valid JSON stops the install before
+  the code is used.
+- **A script that administers with a write API key needs an admin key now.** Over the REST API a key
+  acts with its own tier, as over MCP, and never with more than its person may do. A write key is
+  refused (403 `API_KEY_FORBIDDEN`, reason `admin-tier`): deleting, moving, ordering or switching
+  off a host; its services, exposures, Git folders and MCP keys; revoking its tokens; updating every
+  agent at once; the fleet's settings, AI programs, HTTP connections, Cloudflare, VM providers and
+  machines; releasing somebody's claim by force; starting a CLI that asks before nothing, or saving
+  a workflow that does; and other people's workflows, runs and approvals. Making and editing a host,
+  its install code and token, updating its agent and everything a member may do work as before. A
+  server administrator makes an admin key on the account page. Somebody who is not one manages their
+  own hosts signed in, or over MCP with an account token of the admin tier (`docs/MCP.md` §1).
+- **Some things need a person signed in, whatever the key's tier**: linking or unlinking a Telegram
+  account, pressing a notification's button, and choosing who is in an organization's teams. Buttons
+  pressed in Telegram work as before.
+- **If terminals stay on "reconnecting" after the update, look at `CORS_ORIGIN`.** A browser opens
+  terminals for pdmux's own pages only: the address the request went to and every address in
+  `CORS_ORIGIN`. A request from another page is refused and the log names its address once; add it
+  there if it is yours (`docs/OPERATIONS.md` §1). The check needs `CORS_ORIGIN` to be set. API keys,
+  the desktop app and the iPhone app connect as before.
+- **Commands that pdmux runs on a host get none of the agent's own `PDMUX_*` settings**, such as
+  `PDMUX_CONFIG` and `PDMUX_STATE_DIR` (a workflow's `host.exec` and `agent.judge`, and MCP's
+  `run_command`). A script that read one has to be given the value another way, such as an argument.
+  Every other variable, `PATH` included, is as before.
+- **Saved workflows that may now fail, wait longer or not start:**
+  - A command in a repeat group that reads a step of the group which has not run yet, as in the
+    first pass, fails `TEMPLATE_MISSING` and nothing is sent. The value used to be filled in as
+    nothing, so `work/{{ nodes.check.output.stdout }}` went out as `work/`. It holds for a command's
+    arguments and folder, the other paths and addresses a step fills in, a value an outcome sets,
+    and a prompt line that starts with `!`. The message says which setting and value. Send the first
+    pass another way with a condition on `{{ repeat.<group>.pass }}` (`docs/WORKFLOWS.md` §5.5).
+    Other prompts, messages and conditions read such a value as empty, as before.
+  - An optional text input with an empty default (`"default": ""`), or one with a default that is
+    given `""`, reads as empty text; it had no value, or the default, before. Where it would leave a
+    command's folder (`cwd`), a path or an address empty or cut one or an argument short, the step
+    fails with nothing sent. A schedule, a webhook or an event workflow with a required input whose
+    default is empty can no longer be saved.
+  - `hostScope.tags` holds for a host that a `host.exec` or `agent.judge` step names itself, as
+    `hostScope.hostIds` did: on a host without any of the tags the step fails with
+    `HOST_OUT_OF_SCOPE` and sends nothing. Add a tag of the host to the scope, or the tag to the
+    host.
+  - A wait or task step no longer takes a coding CLI for finished while its subagents still work, so
+    it waits until the last one has ended. `waitBackground: none` ends it at the first idle, as
+    before, and `all` waits for commands too. It needs Claude Code 2.1.145 or newer with pdmux's
+    hooks; steps for other CLIs end as before. The run page says how many tasks a step waits for.
+  - A run that waits (`queued`) does not start while its workflow is turned off. It starts when the
+    workflow is turned on again, or can be cancelled; its page says so. A run started by hand while
+    the workflow is off starts as before.
+  - `concurrency.maxRuns` holds in every case. A paused run keeps its place, so with `maxRuns: 1` a
+    new run waits for it and a schedule tick is skipped. Trying a step of a failed run again, or
+    skipping it, is refused while no place is free (409 `RUN_LIMIT_REACHED`, naming the open runs).
+    Resuming is always allowed.
+- **The cost of AI decisions may look higher.** A run now counts every attempt, an answer that came
+  too late to be used, and what the AI's answers to a CLI's questions cost.
+- 10 database migrations run when the server starts. They add columns, indexes and one table. Three
+  change rows: a workflow that is on gets its last change as the time it was turned on, somebody
+  listed twice in one organization keeps one row with the highest role, and a login whose open
+  organization its person is not a member of leaves it.
+- **Going back to 0.23.0**: leave the database as it is and go back with the images only. First
+  cancel every open run that "Run only this node" started: 0.23.0 takes one for a whole run and goes
+  on to the next steps. Workflows that use settings of this version (lock groups, `votes`,
+  `agent.stop`, `pauseOn`) neither start nor save there, and their open runs stand still until you
+  cancel them or update again.
+
+### New
+
+- **Workflows can keep out of each other's way** with a lock group: `concurrency.group` names it,
+  and `mode` says how a workflow's runs use it, `exclusive` alone or `shared` beside other shared
+  runs. A run holds the group until it and its clean-up have ended. The others wait in the order
+  they came. A run that stood in line longer than `waitMinutes` (a day) is cancelled, and somebody
+  is told once when it waits longer than `noticeMinutes` (four hours). The run's page names the runs
+  ahead, and its owner or a fleet administrator, signed in, can start it without waiting. Routes:
+  `GET /workflows/groups`, `POST /workflows/runs/:runId/start-now`.
+- **A workflow can pause itself.** `pauseOn` lists ends of a run (`failed`, `cancelled`,
+  `handed-over`, `succeeded`); after one of them the workflow turns itself off, and no run starts
+  until a person turns it on again. The lists and the workflow's page say why and link the run, also
+  while they are open, the run's notice says it too, and the audit log has `workflow.pause`. The API
+  and the MCP tools answer `paused` and `heldRuns`.
+- **A person can let a run go on after somebody typed into its session.** The run's page names the
+  session, what the typing was and when; the workflow's owner or a fleet administrator, signed in,
+  lets the run type there again, and a wait or a task under way does not take `intervened` for that
+  typing. The terminal pane of such a session points to the run's page. Route:
+  `POST /workflows/runs/:runId/leases/:leaseId/acknowledge`. A run's detail has `stopped`.
+- **One AI decision (`agent.judge`) can be run by itself.** *Run only this node* in its settings
+  asks the AI with the prompt as it is in the editor, saved or not, with the values of the steps
+  before it taken from a past run or typed in, and shows the choice, the reason and the cost there.
+  No other step runs. Only a person signed in who may start the workflow can, one at a time and ten
+  a minute. Route: `POST /workflows/:workflowId/node-runs`.
+- **An AI decision can ask more than once.** `votes` (up to 5) asks one after another and takes the
+  most frequent answer; a choice with `unanimous` is taken only when every answer is that one;
+  `undecided` names the choice for when nothing is decided. It stops when the rest cannot change the
+  outcome. The step shows every answer with its reason, and three answers cost three times as much.
+  When the host is offline or busy for a moment, only the missing answers are asked for again. A
+  decision without `votes` is asked once, as before.
+- **A workflow can end the coding CLI in a session.** The new step `agent.stop` types the program's
+  own exit command and succeeds only when the host reports the session back at its shell; one
+  already there succeeds with nothing typed. It never answers a question, before or after the exit
+  command, and leaves a person's text in the input box alone; a CLI at work is waited for, or its
+  turn is stopped first with `interrupt`. A question that opens before that stop key keeps the key
+  back, except in the last tenth of a second or so, when the key refuses it. Claude Code, Codex,
+  opencode and Gemini CLI have an exit command built in; another program's definition takes one
+  (`exitText`, in AI program settings).
+- **Gemini CLI can be used in a workflow** like the other coding CLIs: the agent starts it with a
+  model and a permission mode, reads off its screen whether it waits for a prompt, works or asks
+  something, and sends it prompts. A question it asks, its first start's screens among them, is left
+  for a person.
+- **A session check can ask what a tool was given**, not only that it ran: a `ran` or `didNot` rule
+  of a tool other than `Bash` takes up to four `input` conditions (a field of the tool's input and a
   pattern), such as a code review run at medium or above after the last file change. For it the
   host's agent keeps the short fields of every tool's input (500 characters each) in the session's
   record, readable only by its account and for a day, as it keeps command lines; what a tool writes
   into a file and fields named as credentials are never kept, and only the verdict leaves the host.
-  When the host did not keep a value whole, or the call was recorded before the update, the check
-  takes `no-record` instead of passing. Needs agent 0.1.51 on the host; an older one is not asked and
-  the step says which version it needs.
-- A step can say which run it belongs to: `{{ run.id }}`, `{{ run.workflowId }}` and `{{ run.dryRun }}`
-  work in every field that takes a template, the clean-up and repeat groups included. The commands a
-  run starts (`host.exec` and `agent.judge`) also get `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and
-  `PDMUX_NODE_ID` in their environment, so a lock file or a log line can name its run. The variables
-  need agent 0.1.51 on the host; an older one runs the command without them.
-- Gemini CLI can be used in a workflow like the other coding CLIs: the agent starts it with a model
-  and a permission mode, reads off its screen whether it waits for a prompt, works or asks something,
-  and sends it a prompt of several lines in one piece. Until now it was only known by name. A
-  question it asks, its first start's screens among them, is left for a person. Needs the agent that
-  ships with this version.
+  A call whose value was not kept whole, or that was recorded before the update, takes `no-record`
+  instead of passing.
+- **A workflow can save an issue to a host it names** (`issue.get` with `save` and `hostId`),
+  without picking a session first, and `saved.path` gives the folder's absolute path for a command's
+  working folder. So an AI can judge an issue from its files before a session is taken.
+  `save.keep: untilSucceeded` removes the files once the run succeeds: only what the step wrote, and
+  the folder when it is empty. They stay after a run that failed, was cancelled or was handed over,
+  after one that another run was continued from, and where another run saved to the same folder
+  since. A run whose files were removed is continued from the save, not from a step after it.
+- **A dry run can save its issue files**, so that a step that asks an AI to read them reads what it
+  would read in a run. It is a second switch in the run dialog (`dryRunFiles: true` beside
+  `dryRun: true` in the API and in MCP's `workflow_run_start`), off unless asked for. The folder is
+  `pdmux-issues/dry-run-<run id>/` in the host account's home, never the one the workflow names, and
+  goes when the run ends, or once the host is back. Such a run is continued, or a step of it tried
+  again, only from the step that saves.
+- **A step can say which run it belongs to**: `{{ run.id }}`, `{{ run.workflowId }}` and
+  `{{ run.dryRun }}` work in every field that takes a template. The commands a run starts
+  (`host.exec` and `agent.judge`) also get `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`
+  in their environment, so a lock file or a log line can name its run.
+- **The issue queue takes more exactly what you mean** (`issue.find`). A definition without these
+  settings works as before.
+  - `skip.countStatuses` says which endings are a try (such as `["failed", "cancelled"]`), so runs
+    that ended well no longer use up `maxAttempts`. With `skip.resetOnChange` an issue at its limit
+    comes back, its tries counted from the start again, once somebody changed it after the last run
+    about it.
+  - `skip.createdBefore: "enabled"` takes only the issues made after the workflow was last switched
+    on, so switching one on over a project with many open issues does not start them all. A workflow
+    that is on at the update goes by its last change; switch it off and on to set the exact time.
+    One that paused itself still finds the issues made while it was stopped.
+  - `peek: true` only looks: the issue it finds does not become the run's, so the workflow whose
+    work it is can still take it. With `recentMinutes` it asks whether anything became something to
+    do lately (made, opened again, given the label, or a changed status on Jira), for a flow that
+    starts when nothing is new.
+- `issue.update` can leave an issue with no assignee: `assignee: "@none"` (on GitHub every assignee
+  is taken off). The answer is read back, and a tracker that does not do it fails the step with
+  `ISSUE_ASSIGNEE_REFUSED`.
+- `status=open` in `GET /workflows/runs` and the MCP tool `workflow_runs_list` answer every run that
+  has not ended or whose clean-up still runs, with `total`, how many there are.
+- A trace can work out conditions that match a pattern: `evaluatePatterns: true` on
+  `POST /workflows/:workflowId/trace` and `workflow_trace`, and a switch in the trace panel. At most
+  20 patterns and 3 seconds, under a budget of its own that runs do not share; off by default, and
+  refused for a read-only key.
 - The agent reports what Claude Code left running when its turn ended: how many subagents and how
-  many other background tasks such as commands (`background` on a session's activity). Only numbers
-  leave the host. It needs pdmux's hooks and Claude Code 2.1.145 or newer; without them nothing is
-  reported, and nothing is assumed.
-- A turn that had ended is no longer reported as interrupted when a subagent it left behind ran a
-  command longer than 90 seconds, or when somebody answered a question that subagent asked. A
-  workflow's wait step could fail with `AGENT_TURN_INTERRUPTED` there.
-- ⚠ A workflow's wait and task steps no longer take a coding CLI for finished while its subagents still
-  work, **also in workflows saved before this version**: such a step now waits longer, until the last
-  subagent has ended. It used to end at the first idle, and the next prompt was refused a moment later
-  with `NOT_READY` because a subagent was busy. The new setting `waitBackground` turns it off with `none`,
-  and `all` waits for commands too. The run page says how many background tasks a step waits for, and a
-  step that runs out of time says how many were left. Where the host does not say what is left (a CLI
-  other than Claude Code, an agent older than 0.1.51), steps end as before.
+  many other background tasks such as commands (`background` on a session's activity). Without
+  pdmux's hooks or with a Claude Code before 2.1.145 nothing is reported, and nothing is assumed.
+- The file preview, in the files panel and in the viewer a terminal link opens, has a "Copy all"
+  button beside the download button. It copies the whole file as its text, without line numbers,
+  also for a rendered Markdown file and for one the preview cut: that one is fetched from the host.
+  A file that cannot be read whole copies nothing and says so, and a file over 20 MB is not copied;
+  the sentence says its size and to download it. Where a browser refuses a copy that took a while,
+  one more tap copies it. It works on a plain-http address too. A picture, a PDF, sound, video and a
+  binary file have no button.
+- The host page says what hooks are, then for each coding CLI one sentence about its state and at
+  most one command to copy, with the full path of the agent's file; a CLI that is too old is named
+  with the version needed and its own update command. The chip in the host lists links there and
+  shows only where a person has something to do. MCP `host_detail` adds `by`, `reason`, `seenAt` and
+  `needsPerson` for each program.
+- `pdmux-agent uninstall` takes an agent off a host: its hooks, its config and its service files. It
+  prints the commands that stop the service. `pdmux-agent doctor` has a line about the service, and
+  marks with `WARN` what works and still needs a person; a warning does not change its exit code.
+- Organizations can have teams, on the page `/teams`, while the Teams setting is on (PodoKit
+  1.15.0). The audit log records changes to organizations, invitations, members and teams. The API
+  keys table has an Organization column; a key made outside an organization works on your own hosts
+  only, and the table says so.
+
+### Changed
+
+- An open terminal ends when its person may no longer use it. Taking somebody out of an
+  organization, or deleting the organization, ends their terminals on its hosts within seconds;
+  signing out, being banned, or revoking the API key a terminal was opened with ends it within half
+  a minute. Their terminals elsewhere stay open, the sessions on the host go on, and nothing ends
+  while the database is away. The pane says that access ended and stops reconnecting.
+- Only an owner, admin or manager of an organization can add a person to it. When a person is
+  removed from an organization or leaves it, or the organization is deleted, every one of their
+  logins leaves it at once and shows their own hosts. After accepting an invitation a person who is
+  not an administrator is taken to a page they can open.
+- Approvals are for people. Every personal API key is refused a save or a run edit that would take
+  out, change or route around an approval, over the REST API and MCP (`APPROVAL_NEEDS_PERSON`, with
+  an audit row). An approval inside a repeat group guards the steps after the group as well, and
+  skipping a group that holds one needs a key with the `workflow:approve` scope. Such a key answers
+  approvals, turns workflows on and continues runs; a person signed in edits as before.
+- Continuing a run, trying a step of it again and skipping one ask the same question first: did a
+  person type into one of its sessions since the run took it, during the run or after it ended. On
+  the run's page the dialog names the session and when the person typed, and asks again when they
+  typed meanwhile. An API key and MCP are refused (409 `LEASE_INTERVENED`) and nothing is sent.
+  Typing a person already let the run go on after does not count, and neither does what pdmux sent
+  itself. A run's detail has `typedSinceEnd` for every run that has ended; the three routes take
+  `typed`, which is read from a person signed in only.
+- A read-tier key reads the code of a failed `agent.judge` and not its sentence, how many files an
+  `issue.get` had written when it stopped partway and not their names, and a host's hook state but
+  not the path of the agent's file (`hookState.bin`; MCP's `fixCommand` is `null`). `needsPerson`
+  still says that there is something to do. For everybody else the sentence of such an `issue.get`
+  has the names and the count (`3 of 4 files`).
+- A notification, a hand-over, an approval or an issue comment that reads a step which did not run
+  goes out with `—` in that place, instead of failing: the notification that tells you about a
+  failure used to fail because of it, and the run ended with nobody told. A missing input still
+  fails it. Such a run can be continued from that notification.
+- A trace takes a run's inputs as the run does. `inputs`, even `{}`, is the whole of what the run
+  would start with: a step that reads a missing one fails in the trace as it would in the run, and
+  inputs a start refuses are refused with the same `400 WORKFLOW_INVALID`. **This changes calls that
+  give some of the inputs, or one the workflow does not declare.** A workflow started by a schedule,
+  a webhook or an event is followed with that start's inputs when none are given, and a note says
+  so. The trace panel marks the value that fails a step.
+- The editor has a switch for an empty default under an optional text input, the run dialog sends a
+  cleared field that has a default as empty text, and the run page shows what a run was started
+  with, empty text and no value each in words. A tick or an event the inputs refuse leaves one
+  warning in the server log. A run that failed on an empty input can be continued.
+- An `agent.judge` step that fails says why: its exit code, the CLI's own words for how it ended,
+  the model server's error number, its turns and whether it had answered, on the run page and in
+  `output.failure`. An answer that came with an error is shown as not used, and no template,
+  condition, notification or audit row can read it. A retry keeps the ten newest attempts before it
+  (`output.previousAttempts`). A judge's `reason` is kept to 600 characters.
+- When the program that judges a CLI's question fails, the record's `reason` is pdmux's own sentence
+  with the exit code, and the program's words are in `detail`, which a read-tier key does not get.
+- On Jira the issue queue reads the keys and times of the matching issues and decides itself which
+  to pass over, as on GitHub. The run page says which were passed over and why, the limit of 100
+  issues kept out of the query is gone, and an issue deleted in Jira cannot make the query fail. A
+  `jql` that holds `{{` is refused when the workflow is saved: it never was a template.
+- A workflow refused for `BYPASS_NOT_ALLOWED` says at once that only an administrator can save
+  `allowBypass`, and `FLEET_ADMIN_REQUIRED` says which setting it is about (`details.setting`). The
+  import dialog lists up to eight problems of a document, step by step. In a workflow's settings
+  someone who is not an administrator can no longer turn bypass on, or a webhook's start approval
+  off, only to have the save refused; turning bypass off still works for them.
+- When the AI allows a write outside the session's working folder, the run no longer waits for a
+  person: the write is still not made, pdmux refuses it in its own words (write inside the folder;
+  the step's result file is the one exception, named with its path) and the turn goes on. At most
+  twice per step, then it is a person's.
 - An idle session whose subagents still work is no longer picked by `session.pick` or listed by
   `session_find_free`, and "work finished" is sent once, when the last of them has ended.
-- A prompt that the agent refuses with `NOT_READY` because the CLI began to work again by itself, right
-  after the run waited for its turn to end, no longer fails the step. Nothing was typed, so the step
-  waits for the CLI to be idle again within its own time limit and sends the prompt once more. This
-  also covers hosts whose agent does not report background work yet. A session the run did not wait
-  for, an open question, a draft and a person's typing fail as before.
-- A workflow can save an issue to a host it names (`issue.get` with `save` and `hostId`), without picking
-  a session first, and `saved.path` gives the folder's absolute path for a command's working folder. So an AI can
-  judge an issue from its files before a session is taken. `save.keep: untilSucceeded` removes the files
-  once the run succeeds: only what the step wrote, and the folder when it is empty; a run that failed, was
-  cancelled or was handed over keeps them, and so does one that another run was continued from. Files that
-  another run saved to the same folder since stay, and nothing is removed through a link somebody put in the
-  folder's place. A run that succeeded is then not continued from a step after the save, but from the save
-  itself. Workflows from before behave as they did.
-- A dry run can save its issue files to a temporary folder, so that a step that asks an AI to read them reads what
-  it would read in a run. It is a second switch in the run dialog (`dryRunFiles: true` beside `dryRun: true` in the API and in
-  MCP's `workflow_run_start`), off unless asked for. The folder is `pdmux-issues/dry-run-<run id>/` in the host account's home, never the
-  one the workflow names, and goes when the run ends, or once the host is back. Such a run is not continued, and no step of it is tried
-  again, past the save: continue from the step that saves.
-- A notification longer than the limit now ends with a sentence saying that it was cut, and, when it
-  has the run's link, that the rest is behind it, instead of ending without a word. A message inside
-  the limit is sent as it was. A notify step keeps the message it sent in its output, shown folded on
-  the run's page (up to 16,384 characters); a read-tier key does not see it and it is in no audit entry
-  or log line. The channels still cut by their own limits: the fix for those comes with the notifier's
-  next release.
-- `POST /desktop/sync` with an empty body, or with a body that is not a sync batch, now answers 400 with
-  a sentence saying what is wrong with it, not a server error.
-- A run that ended because a person typed into its session is no longer tried again or skipped past
-  by an API key or MCP, even when nobody typed after it ended: the typing that stopped it counts. A
-  signed-in person is asked first, as for typing after the end.
-- Continuing a run no longer takes a prompt that pdmux sent itself for a person's typing in the
-  sessions it held.
-- The audit page names the two actions it showed as codes: a person typing into a session a run held,
-  and starting a run without waiting for its lock group.
-- Fixed: a step that failed after its prompt had gone out, or that a person passed over, was forgotten
-  by the steps after it in the same session. `agent.stop` could read the host's report from before that
-  prompt as the CLI's state and type the exit command into a CLI at work; an `agent.wait` could end on
-  it. Both now wait for the host's next report.
-- Fixed: the answer to a host command that came after its step had given it up, and after a person had
-  tried the step again, gave back the place of the command that ran then. One command more than a host
-  has places for could start.
-- Agent 0.1.51: everything in this list that runs on the host. Hosts receive it when they reconnect
-  to an updated server.
-- The REST API refuses every personal API key a save or a run edit that would take out, change or
-  route around an approval, as MCP does (`APPROVAL_NEEDS_PERSON`, with an audit row), also a key with
-  the `workflow:approve` scope. That key still answers approvals, turns workflows on and continues
-  runs; a person signed in edits as before.
-- Changed: an approval inside a repeat group guards the steps after the group as it does those inside it. A save or a
-  run edit by a key, over the REST API or MCP, that would let one of them run without it is refused
-  (`APPROVAL_NEEDS_PERSON`). A key without the `workflow:approve` scope no longer skips a repeat group that holds an
-  approval; a group without one, a key with the scope and a person signed in are as before.
-- Changed: a read-tier key reads how many files an `issue.get` had written when it stopped partway, and no longer their
-  names. The sentence of such a step now has both for everybody else (`3 of 4 files`).
-- Changed: a read-tier key reads the hook state of a host without the path of the agent's file (`hookState.bin` of
-  `GET /hosts` and `GET /hosts/:id`), and MCP `host_detail` gives it `fixCommand: null`. `needsPerson` still says that there
-  is something to do. A person signed in and a key that operates the fleet get both as before.
-- A command that pdmux runs on a host (a workflow's `host.exec` and `agent.judge`, MCP's
-  `run_command`) no longer gets the variables that configure the agent itself: `PDMUX_TOKEN`,
-  `PDMUX_CONFIG`, `PDMUX_STATE_DIR`, `PDMUX_SERVER` and the rest of that list, as terminals and git
-  already did not. A script that read one of them has to be given the value another way, such as an
-  argument. Every other variable, `PATH` included, is as before. From agent 0.1.51.
-- ⚠ A workflow's `hostScope.tags` now holds for a host that a `host.exec` or `agent.judge` names itself, as
-  `hostScope.hostIds` already did: a step that names a host without any of these tags fails with
-  `HOST_OUT_OF_SCOPE` and sends nothing. **A workflow that ran such a step until now starts to fail**: add
-  a tag of the host to the scope, or the tag to the host.
-- The API and the worker keep running when PostgreSQL stops or restarts, or cuts a connection nothing was using. The
-  API ended before, and everybody's terminals waited for its restart; now they go on and requests that need the database
-  answer 503 until it is back. The log has one line for each lost connection, and log lines about a failed database
-  connection hold its code and a short sentence (`docs/OPERATIONS.md` §4-1).
-- The web server ends within moments of being told to stop, whichever pages are open. Once it had rendered a page of the
-  dashboard it went on until it was killed, so a deployment waited for its whole stop limit and the pages answered
-  502 that long. The pages that were open go on by themselves when the next server answers.
+- A notification longer than 4,000 characters ends with a sentence saying that it was cut and, when
+  it has the run's link, that the rest is behind it. The channels still cut by their own limits. A
+  notify step keeps the message it sent in its output, shown folded on the run's page (up to 16,384
+  characters); a read-tier key does not see it and it is in no audit entry or log line.
+- `pdmux-agent hooks install` and `uninstall` leave every other byte of your settings file as it
+  was, keep a copy of it from before the command (`settings.json.pdmux-backup`) and start over when
+  another program changed the file meanwhile. They do not change a read-only file, or a file outside
+  the CLI's folder that a link points to: they say why and fail. If your `settings.json` is such a
+  link, make the change in the linked file yourself.
+- On a touch screen the input line under a terminal is gone: tap the terminal and type. Korean can
+  be typed straight into it on an iPhone, also in a split: the shell gets finished characters
+  instead of separate letters. The character still being written is underlined at the cursor and
+  goes out with the next key, a paste, or on leaving the terminal; when the connection is lost it
+  goes out first once the terminal is back. Japanese, Chinese and ten-key Korean keyboards were not
+  measured (`docs/IME_INPUT.md`). `@pdmux/ui` no longer exports `TerminalComposer`.
+- The key row under a terminal on a touch screen shows what a coding CLI's questions need on its
+  first page: esc, Shift+Tab, the four arrows and Enter, without opening the phone's keyboard. The
+  other two pages hold tab and the Ctrl chords, and home, end, page up and down and `/`, `|`, `~`. A
+  wide pane shows as many whole pages side by side as leave every key 44px wide. Arrows, delete and
+  the page keys repeat while held. The two scroll buttons and the Backspace key are gone from the
+  row (dragging a finger scrolls as before). The row is drawn only while one terminal is on screen,
+  not in a split.
+
+### Fixed
+
+- A workflow that sends prompts to one session more than ten minutes apart no longer fails with
+  `LEASE_INTERVENED` while nobody typed. The host's agent reported the earlier prompt as a person's
+  once the next one went out; the server now recognises the prompts it sent itself, whatever version
+  the agent is. The time of a person's last prompt is no longer replaced by one of pdmux's.
+- A prompt that the agent refuses with `NOT_READY` because the CLI began to work again by itself,
+  right after the run waited for its turn to end, no longer fails the step: nothing was typed, so
+  the step waits for the CLI to be idle again within its own time limit and sends the prompt once
+  more. A session the run did not wait for, an open question, a draft and a person's typing fail as
+  before.
+- A turn that had ended is no longer reported as interrupted when a subagent it left behind ran a
+  command longer than 90 seconds, or when somebody answered a question that subagent asked. A wait
+  step could fail with `AGENT_TURN_INTERRUPTED` there.
+- A step no longer goes by what the host said before the session's last prompt. An `agent.wait`
+  after an `agent.task` did not count the task's prompt as the run's last request, so a person's
+  typing since then did not take its `intervened` branch; and a step that failed after its prompt
+  had gone out, or that a person passed over, was forgotten by the wait after it, which could end at
+  once.
+- A host no longer gets one command more than it has places for, when an answer came after its step
+  had given the command up.
+- Changing or inserting a step in a running workflow no longer fails for a step inside a repeat
+  group, on the run page, the API and MCP. A changed step stays in its group, a step put before or
+  after a step inside a group joins that group, and a step put around the group itself stays
+  outside. `group` in an edit is refused with a sentence saying the group cannot be changed.
+- A trace ends at a hand-over inside a repeat group, and a step that reads the output of one the
+  trace itself failed fails too, as both do in a run: the steps after them were shown as sent.
+- The session check counts the run's own commits (`own`) from the reflog of its own worktree only,
+  so an issue queue does not close an issue for a commit made elsewhere while the run worked; a
+  commit made only in a worktree the run created goes to a person.
+- An open native terminal comes back by itself after its host's agent, or the server, restarts. It
+  could stay on "reconnecting" with `NATIVE_SESSIONS_UNSUPPORTED`, its session still running, until
+  the page was loaded again.
+- The API and the worker keep running when PostgreSQL stops or restarts, or cuts a connection
+  nothing was using. The API ended before, and everybody's terminals waited for its restart; now
+  they go on, and requests that need the database answer 503 until it is back. The log has one line
+  for each lost connection, and log lines about a failed database connection hold its code and a
+  short sentence; the migration step still prints the driver's error, with the address
+  (`docs/OPERATIONS.md` §4-1).
+- The web server ends within moments of being told to stop, whichever pages are open. Once it had
+  rendered a page of the dashboard it went on until it was killed, so a deployment waited for its
+  whole stop limit and the pages answered 502 that long. The pages that were open go on by
+  themselves when the next server answers.
+- A long name no longer runs under the arrow of a select. Every select that shows a name someone
+  typed (hosts, repositories, connections, VM providers, workflow steps and sessions) ends it in an
+  ellipsis, carries the whole name as a tooltip and wraps it in the open list. Two shared ones
+  follow with PodoKit: a notification rule's target and the filters above a table.
+- While workflows are off, the workflow list's link to the settings is pressed in 44px on a touch
+  screen; it was 20px tall.
+- An automatic agent update that could not be downloaded is tried again, after about 2, 10, 30 and
+  60 minutes, and no longer counts as a failure of that version. While a deploy's web server was
+  still starting, two hosts that asked too early kept the new version from every host. A file that
+  does not match its checksum and a version that does not start count as before.
+- When installing an agent over one that is there is refused or fails after that agent was stopped,
+  the script puts the old one back and starts it, or names the command that does. With
+  `--no-service` a service that ran before the script goes on with the new agent; where nothing ran,
+  the script says that the agent is not running yet and how to start it. The script no longer ends
+  with exit code 7 although the host is connected.
+- `pdmux-agent doctor` checks the connection beside the running agent, so running it no longer cuts
+  that agent's terminals off.
+- Looking at which coding CLIs a host has no longer changes opencode's settings. `opencode models`
+  adds a line to a settings file, writes a `.gitignore` and has npm fetch a package; the agent now
+  asks it with copies of the settings files in its own folder, which it deletes afterwards. Where
+  `OPENCODE_CONFIG` or `OPENCODE_CONFIG_DIR` is set for the agent, the models are not listed, and a
+  start takes any model name.
+- `pdmux-agent hooks status` and the host page count hooks that call another pdmux-agent of the
+  host, as long as that file is there.
+- `POST /desktop/sync` with an empty body, or one that is not a sync batch, answers 400 with a
+  sentence saying what is wrong with it, not a server error.
+- The audit page shows two actions in words instead of codes: a person typing into a session a run
+  held, and starting a run without waiting for its lock group.
+- Several writes into a new local storage folder at once no longer fail. Better Auth moves to 1.7.30
+  in web, desktop and the Electron plugin together.
 
 ## 0.23.0
 
