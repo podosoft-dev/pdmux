@@ -125,7 +125,9 @@ describe("an answer that came with an error is shown and never used", () => {
       f.answers.set("claude", cli({ ...answer("maybe", UNUSED), structured_output: undefined, is_error }));
       expect(JSON.stringify(await judgeOf(f, await f.start(judging())))).not.toContain(UNUSED);
     }
-  });
+    // Four runs through the engine. Measured: 0.3-0.7 s alone, 6.4 s while the API suite ran in three shards beside
+    // lint and the web tests (past the 5 s default). The limit leaves room for a busier machine; it does not mean the runs may hang.
+  }, 30_000);
 });
 
 describe("the sentence of a failed judge", () => {

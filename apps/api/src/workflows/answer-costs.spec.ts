@@ -314,5 +314,7 @@ describe("a judge that was tried more often than its step keeps", () => {
     expect([step.attempt, (step.output?.previousAttempts as unknown[]).length]).toEqual([12, 10]);
     expect(await cost(f, run)).toBe(0.13);
     expect(runForReadKey({ inputs: {}, steps: [{ ...step } as unknown as StepView] }).steps[0]?.output).toBeNull();
-  });
+    // A run and twelve retries through the engine. Measured: 0.9-1.3 s alone, 5.1 s while the API suite ran in three shards
+    // beside lint and the web tests (past the 5 s default). The limit leaves room for a busier machine; it does not mean the runs may hang.
+  }, 30_000);
 });

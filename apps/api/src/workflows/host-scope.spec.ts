@@ -74,5 +74,7 @@ describe("a host that a node names, against the workflow's host scope", () => {
     // Another organization's host is no host here, whatever it carries.
     const other = (await e.steps((await e.start(scoped(command(OTHER_ORG_HOST), { tags: ["build"] }))).id)).get("run")!;
     expect([other.status, other.code, other.organizationId]).toEqual(["failed", "HOST_NOT_FOUND", ORG]);
-  });
+    // Seventeen runs through the engine. Measured: 1.2-1.8 s alone, 5.2 s while the API suite ran in three shards beside
+    // lint and the web tests (past the 5 s default). The limit leaves room for a busier machine; it does not mean the runs may hang.
+  }, 30_000);
 });
