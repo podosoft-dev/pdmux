@@ -427,6 +427,9 @@
   API ended before, and everybody's terminals waited for its restart; now they go on and requests that need the database
   answer 503 until it is back. The log has one line for each lost connection, and log lines about a failed database
   connection hold its code and a short sentence (`docs/OPERATIONS.md` §4-1).
+- The web server ends within moments of being told to stop, whichever pages are open. Once it had rendered a page of the
+  dashboard it went on until it was killed, so a deployment waited for its whole stop limit and the pages answered
+  502 that long. The pages that were open go on by themselves when the next server answers.
 
 ## 0.23.0
 

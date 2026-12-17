@@ -6,6 +6,7 @@
  */
 
 import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,6 +14,8 @@ import { pathToFileURL } from "node:url";
 const buildRoot = new URL("../apps/web/build/", import.meta.url).pathname;
 const requiredSources = ["src/lib/dashboard/terminal-relay.ts", "src/lib/dashboard/file-transfers/controller.svelte.ts"];
 const importedSources = new Set();
+// A container gets 10 seconds between SIGTERM and SIGKILL unless it is told otherwise.
+const STOP_LIMIT_MS = 10_000;
 
 async function importLazyRelayChunks(directory) {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -112,21 +115,166 @@ try {
   child.kill("SIGTERM");
 }
 
-const exited = await Promise.race([child.exited, Bun.sleep(5_000).then(() => null)]);
+const stopStarted = performance.now();
+const exited = await Promise.race([child.exited, Bun.sleep(STOP_LIMIT_MS).then(() => null)]);
+const stopped = { "nothing open": Math.round(performance.now() - stopStarted) };
 if (exited === null) {
   child.kill("SIGKILL");
   await child.exited;
+  failure ??= new Error(`web build did not end within ${STOP_LIMIT_MS} ms of SIGTERM with nothing open`);
 }
 const stderr = await stderrPromise;
-await rm(cwd, { recursive: true, force: true });
 
 if (failure) {
+  await rm(cwd, { recursive: true, force: true });
   console.error(stdout.trim());
   console.error(stderr.trim());
   throw failure;
+}
+
+/**
+ * [TC-PDWEB-484] [TC-PDWEB-485] Stop the server as a deployment does, with a page open.
+ *
+ * The page is what the browser keeps after loading it: the document, rendered by the
+ * server, and for a page of the shell its event stream, which is dialled again whenever
+ * it ends. What the server renders must not keep it running, and the same page must get
+ * its stream back from the next server on the same address.
+ */
+const json = (body, status = 200) => Response.json(body, { status });
+// The two lookups behind every page, as the API answers them to a person signed in.
+const SITE = {
+  name: null, description: null, supportEmail: null, footerText: null, brandColor: null, themePreset: null, themeRadius: null,
+  themeOverrides: null, termsUrl: null, privacyUrl: null, locale: null, timezone: null, maintenanceMode: null, allowSignup: null,
+  hasFavicon: false, faviconVersion: null,
+};
+const now = new Date().toISOString();
+const SESSION = {
+  session: {
+    id: "s".repeat(32), token: "t".repeat(32), userId: "u".repeat(32), createdAt: now, updatedAt: now,
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(), ipAddress: "127.0.0.1", userAgent: "smoke",
+    activeOrganizationId: null, activeTeamId: null, impersonatedBy: null,
+  },
+  user: {
+    id: "u".repeat(32), name: "Admin", email: "admin@example.com", emailVerified: true, image: null, createdAt: now, updatedAt: now,
+    twoFactorEnabled: false, username: null, displayUsername: null, phoneNumber: null, phoneNumberVerified: null, role: "admin",
+    banned: false, banReason: null, banExpires: null, signupApproved: true, locale: null,
+  },
+};
+const api = Bun.serve({
+  port: 0,
+  hostname: "127.0.0.1",
+  idleTimeout: 0,
+  fetch(request) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/site/settings") return json(SITE);
+    if (pathname === "/api/auth/get-session") return json(SESSION);
+    if (pathname === "/fleet/events") {
+      const first = new TextEncoder().encode('data: {"type":"ready"}\n\n');
+      return new Response(new ReadableStream({ start(controller) { controller.enqueue(first); } }), {
+        headers: { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform" },
+      });
+    }
+    // The shell draws itself without the rest, as it does when a read fails.
+    return json({ success: false, error: { code: "NOT_FOUND", message: "NOT_FOUND", statusCode: 404, path: pathname, timestamp: now } }, 404);
+  },
+});
+
+const port = await new Promise((resolve, reject) => {
+  const probe = createServer();
+  probe.once("error", reject);
+  probe.listen(0, "127.0.0.1", () => {
+    const { port: free } = probe.address();
+    probe.close(() => resolve(free));
+  });
+});
+const origin = `http://127.0.0.1:${port}`;
+
+async function startWeb() {
+  const web = Bun.spawn(["bun", "--no-install", "./build"], {
+    cwd,
+    env: { ...process.env, NODE_ENV: "production", PORT: String(port), HOST: "127.0.0.1", BACKEND_INTERNAL_URL: `http://127.0.0.1:${api.port}` },
+    stdout: "ignore",
+    stderr: "inherit",
+  });
+  const deadline = Date.now() + 15_000;
+  while (!(await fetch(`${origin}/healthz`).then((answer) => answer.ok, () => false))) {
+    if (web.exitCode !== null || Date.now() > deadline) throw new Error("web build did not answer /healthz within 15 seconds");
+    await Bun.sleep(50);
+  }
+  return web;
+}
+
+/** Ends the server with SIGTERM and returns how long that took. */
+async function stopWeb(web, what) {
+  const started = performance.now();
+  web.kill("SIGTERM");
+  const code = await Promise.race([web.exited, Bun.sleep(STOP_LIMIT_MS).then(() => null)]);
+  if (code === null) {
+    web.kill("SIGKILL");
+    await web.exited;
+    throw new Error(`web build did not end within ${STOP_LIMIT_MS} ms of SIGTERM with ${what} open`);
+  }
+  if (code !== 0) throw new Error(`web build ended with ${code} after SIGTERM with ${what} open`);
+  return Math.round(performance.now() - started);
+}
+
+async function open(path) {
+  const page = await fetch(origin + path, { headers: { accept: "text/html" }, redirect: "manual" });
+  const body = await page.text();
+  if (page.status !== 200 || !body.includes("data-sveltekit")) throw new Error(`${path} returned ${page.status}: ${body.slice(0, 200)}`);
+}
+
+/** A page's event stream: dialled again a second after it ended or was refused, until `close`. */
+function eventStream() {
+  const closing = new AbortController();
+  const stream = { ready: 0, close: () => closing.abort() };
+  void (async () => {
+    while (!closing.signal.aborted) {
+      try {
+        const answer = await fetch(`${origin}/api/fleet/events`, { headers: { accept: "text/event-stream" }, signal: closing.signal });
+        for await (const chunk of answer.body) if (new TextDecoder().decode(chunk).includes('"ready"')) stream.ready += 1;
+      } catch { /* refused while no server listens, or closed below */ }
+      await Bun.sleep(1_000);
+    }
+  })();
+  return stream;
+}
+
+async function until(what, done) {
+  const deadline = Date.now() + 10_000;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error(`The open page did not get ${what} within 10 seconds`);
+    await Bun.sleep(50);
+  }
+}
+
+let web;
+let stream;
+try {
+  web = await startWeb();
+  await open("/terminal");
+  stopped["/terminal"] = await stopWeb(web, "a terminal's page");
+
+  web = await startWeb();
+  await open("/terminals");
+  stream = eventStream();
+  await until("its event stream", () => stream.ready === 1);
+  stopped["/terminals"] = await stopWeb(web, "/terminals");
+
+  web = await startWeb();
+  await until("its event stream back from the next server", () => stream.ready === 2);
+} finally {
+  stream?.close();
+  if (web && web.exitCode === null) {
+    web.kill("SIGKILL");
+    await web.exited;
+  }
+  await api.stop(true);
+  await rm(cwd, { recursive: true, force: true });
 }
 
 console.log(
   "web production smoke passed: GET /install.sh returned an executable script, " +
     "/healthz answered 200 without the API, and /hosts without the API answered 503 with src/error.html",
 );
+console.log(`web production smoke: ended after SIGTERM in ms ${JSON.stringify(stopped)}, and an open page got its event stream back`);
