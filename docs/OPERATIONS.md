@@ -699,7 +699,9 @@ the database returns. Nothing needs restarting.
   is using, the process goes on and opens new connections when it needs them. For each connection of
   Better Auth's pool that ended, the log has one line, `Database connection lost`, with the code
   (`57P01` for a server that was stopped, `ECONNRESET` for a connection that was cut) and a short
-  sentence. Log lines about a failed database connection hold that code and sentence only.
+  sentence. What the API and the worker log about a failed database connection holds that code and
+  sentence only. The migration step prints the driver's error, which names the address and port it
+  could not reach.
 
 The worker still needs PostgreSQL to start.
 
