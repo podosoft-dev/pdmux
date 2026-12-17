@@ -93,6 +93,31 @@ async function counted(ids: string[]): Promise<number> {
   return a.db.getRepository(WorkflowRun).count({ where: { id: In(ids), status: "running" } });
 }
 
+/** The commands of that name that were sent and wait for their answer, in either process. */
+function sent(command: string): number {
+  return [a, b].reduce((all, side) => all + side.execs.filter((exec) => exec.command === command).length, 0);
+}
+
+/**
+ * Answers a round's commands until none is left: the one of the run that took the place, then the one of the
+ * run that waited for it.
+ *
+ * ⚠ EVERY ROUND SENDS ITS COMMANDS TO THE ONE HOST, which has two places for them (`HOST_EXEC_CAPACITY`), and the
+ * fixture's clock stands still, so a place is never given up by time. A command left without its answer holds
+ * its place for good: the commands of two rounds that the retry won held both, the next round's first command
+ * waited for a place, rightly, and the round failed with `No command make-11`.
+ */
+async function answerAll(command: string): Promise<void> {
+  for (let left = 4; left > 0; left--) {
+    await a.drain();
+    await b.drain();
+    const side = [a, b].find((one) => one.execs.some((exec) => exec.command === command));
+    if (!side) return;
+    await side.answer(command);
+  }
+  throw new Error(`${command} was still being sent`);
+}
+
 describe.skipIf(server === null)("two workflow starters on PostgreSQL", () => {
   it("[TC-PDAUTO-134] four starts at once for a workflow of one run start exactly one", async () => {
     for (let round = 0; round < ROUNDS; round++) {
@@ -116,6 +141,11 @@ describe.skipIf(server === null)("two workflow starters on PostgreSQL", () => {
       const { revision } = await a.run(first);
       await Promise.all([refusalOf(a.service.retryStep(ORG, first, step.id, owner, revision)), b.engine.start({ runId: second })]);
       expect(await counted([first, second]), `round ${round}`).toBe(1);
+      // Only the run that holds the place sends its command.
+      await a.drain();
+      await b.drain();
+      expect(sent(`make-${round}`), `round ${round}, commands sent`).toBe(1);
+      await answerAll(`make-${round}`);
     }
   });
 
