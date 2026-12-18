@@ -840,6 +840,7 @@ if [ "$guarded" -eq 1 ]; then
   rm -rf "$stage_dir" || die "$EX_WRITE" "cannot remove $stage_dir"
   (umask 077 && mkdir "$stage_dir") || die "$EX_WRITE" "cannot create $stage_dir"
   staged=1
+  # shellcheck disable=SC2012 # one known folder, numeric ids; stat and find -printf differ between GNU and BSD
   service_owner=$(ls -ldn "$install_dir" | awk '{ print $3 ":" $4 }')
   if ! cp "$root_copy" "$stage_dir/$BINARY_NAME" || ! chmod 755 "$stage_dir/$BINARY_NAME" \
     || ! chown "$service_owner" "$stage_dir/$BINARY_NAME"; then
