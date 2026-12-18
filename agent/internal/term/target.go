@@ -50,6 +50,10 @@ type Resolved struct {
 // sentence states the fact and the alternative, and stops there.
 const MissingMultiplexerMessage = "This host has no terminal multiplexer, so a session cannot be opened. A shell terminal works, but it ends when the connection does."
 
+// SessionNotFoundMessage is the refusal of a passive open whose session has ended: the
+// same code the native helper gives, which the browser already turns into a sentence.
+const SessionNotFoundMessage = "SESSION_NOT_FOUND"
+
 // InvalidTargetError is a target the agent refuses to start.
 type InvalidTargetError struct {
 	// Name is the offending session name, already truncated: it is echoed to the
@@ -114,6 +118,12 @@ func ResolveTarget(target protocol.TerminalTarget, getenv func(string) string) (
 	}
 	if !SessionNamePattern.MatchString(name) {
 		return Resolved{}, &InvalidTargetError{Name: truncate(name, 64)}
+	}
+	if passiveTarget(target) {
+		// A passive pane (a view of the session) joins the session that is there and never
+		// starts one: its name came from the host's last report, and the session may have
+		// ended since. `=` matches the name exactly, as the Manager's lookup does.
+		return Resolved{File: sys.ResolveBinary(muxBinary, ""), Args: []string{"attach-session", "-t", "=" + name}, Label: "session:" + name, Session: name}, nil
 	}
 	// `new -A` = attach if the session exists, create otherwise — one command for
 	// both intents, so the browser never has to ask which case it is in. How the

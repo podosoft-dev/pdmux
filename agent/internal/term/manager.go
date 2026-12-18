@@ -410,6 +410,12 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 		return
 	}
 	if m.savedTmuxTarget(target) == tmuxTargetGone {
+		if passiveTarget(target) {
+			// A passive pane only joins what is there. Reopening the session would start a
+			// shell for a pane nobody types in, on a host that may be somebody else's.
+			m.fail(termID, SessionNotFoundMessage)
+			return
+		}
 		// The tmux session this pane was saved with no longer exists — after a
 		// reboot there is no tmux server at all. Starting tmux again would give
 		// an empty session that only looks like the old one, and the next
@@ -466,6 +472,13 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 				}
 			}
 		}
+	}
+	if passiveTarget(target) && target.Kind != protocol.TerminalShell && target.TmuxID == nil && m.tmux != nil {
+		// The lookup found no session of that name: it ended after the host's last report.
+		// A passive pane does not create it (ResolveTarget gives it an attach only), and the
+		// browser is told the session is gone rather than shown tmux's own refusal.
+		m.fail(termID, SessionNotFoundMessage)
+		return
 	}
 	resolved, err := ResolveTarget(target, nil)
 	if err != nil {
