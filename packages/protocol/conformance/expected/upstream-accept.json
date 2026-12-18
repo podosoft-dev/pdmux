@@ -537,6 +537,14 @@
 			},
 			"type": "terminal"
 		},
+		"terminal-clipboard": {
+			"frame": {
+				"termId": "native",
+				"text": "two\nlines é 😀",
+				"type": "clipboard"
+			},
+			"type": "terminal"
+		},
 		"local-claim-set": {
 			"local": {
 				"claimSet": {

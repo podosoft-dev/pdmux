@@ -123,6 +123,7 @@ var unionBranches = map[string]map[string]string{
 		"screen":         "TerminalScreen",
 		"session-result": "TerminalSessionResult",
 		"size":           "TerminalSize",
+		"clipboard":      "TerminalClipboard",
 		"ready":          "TerminalReady",
 		"output":         "TerminalOutput",
 		"exit":           "TerminalExit",

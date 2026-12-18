@@ -390,6 +390,20 @@
 			}
 		},
 		{
+			"id": "terminal-clipboard",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Text a program copied with OSC 52 goes to one viewer as its own frame. An empty one would wipe a person's clipboard, so it is not a frame.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "clipboard",
+					"termId": "native",
+					"text": "two\nlines \u00e9 \ud83d\ude00"
+				}
+			}
+		},
+		{
 			"id": "local-claim-set",
 			"direction": "upstream",
 			"expect": "accept",

@@ -207,9 +207,22 @@ type terminal struct {
 	// policy restore of a session sized as before (retainWindow).
 	windowCounted bool
 
+	// copies takes text a program copies (OSC 52) out of a plain shell's output;
+	// nil for tmux, which reads the sequence itself. A native session's copies
+	// come from its engine (native.go).
+	copies *session.CopyFilter
+	// usedAt is when a person last used this pane, for copies; nil for never. It
+	// is written by Handle and read by the pump.
+	usedAt atomic.Pointer[time.Time]
+	// passive is a pane no person sits at, so nothing is copied for it.
+	passive bool
+
 	buffer  [][]byte
 	pending int
 	dropped int
+	// copied is the newest text to send with the next flush. It is apart from
+	// buffer, whose oldest bytes may be dropped.
+	copied string
 }
 
 // NewManager builds a Manager.
@@ -350,6 +363,10 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 			source := ""
 			if f.Source != nil {
 				source = *f.Source
+			}
+			if t.copies != nil && !t.passive && session.Use(f.Data, source) {
+				now := time.Now()
+				t.usedAt.Store(&now)
 			}
 			if session.Typing(f.Data, source) {
 				m.tmuxTyped(t, f.TermID)
@@ -495,7 +512,10 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 	// are pinned before the client attaches, so attaching resizes nothing.
 	size, passive := tmuxSize{target.Cols, target.Rows}, passiveTarget(target)
 	owners := resolved.Session != "" && m.tmuxOwnersOn()
-	t := &terminal{kind: target.Kind, session: resolved.Session}
+	t := &terminal{kind: target.Kind, session: resolved.Session, passive: passive}
+	if t.kind == protocol.TerminalShell {
+		t.copies = &session.CopyFilter{}
+	}
 	if target.TmuxID != nil {
 		t.typedID = *target.TmuxID
 	}
@@ -656,6 +676,9 @@ func (m *Manager) pump(termID string, t *terminal) {
 				output = nil
 				continue
 			}
+			if chunk = t.takeCopy(chunk); len(chunk) == 0 && t.copied == "" {
+				continue
+			}
 			t.push(chunk, m.BufferBytes())
 			if tick == nil {
 				// Nothing was pending, so this chunk is the start of a burst — or it is
@@ -675,7 +698,7 @@ func (m *Manager) pump(termID string, t *terminal) {
 			// session, which is the part somebody is reading.
 			if output != nil {
 				for chunk := range output {
-					t.push(chunk, m.BufferBytes())
+					t.push(t.takeCopy(chunk), m.BufferBytes())
 				}
 			}
 			m.flush(termID, t)
@@ -729,8 +752,27 @@ func (m *Manager) forget(termID string, t *terminal) {
 	}
 }
 
+// takeCopy returns a shell's output without the text a program copied in it, and
+// keeps that text for the next flush if a person is using this pane: the rule
+// of a native session (session.ClipboardWindow), where the pane is the one
+// screen there is. Other panes' output comes back as it is.
+func (t *terminal) takeCopy(chunk []byte) []byte {
+	if t.copies == nil {
+		return chunk
+	}
+	output, text := t.copies.Filter(chunk)
+	if used := t.usedAt.Load(); text != "" && used != nil && time.Since(*used) <= session.ClipboardWindow {
+		t.copied = text
+	}
+	return output
+}
+
 // push appends a chunk and drops the oldest bytes past the cap.
 func (t *terminal) push(chunk []byte, maxPending int) {
+	if len(chunk) == 0 {
+		// All of it was a copy (takeCopy). As the newest chunk it would push out real output.
+		return
+	}
 	t.buffer = append(t.buffer, chunk)
 	t.pending += len(chunk)
 	// The newest chunk is never dropped: a pane that is over its cap must still
@@ -744,6 +786,10 @@ func (t *terminal) push(chunk []byte, maxPending int) {
 }
 
 func (m *Manager) flush(termID string, t *terminal) {
+	if t.copied != "" {
+		m.emit(&protocol.TerminalClipboard{Type: protocol.TermClipboard, TermID: termID, Text: t.copied})
+		t.copied = ""
+	}
 	if len(t.buffer) == 0 && t.dropped == 0 {
 		return
 	}

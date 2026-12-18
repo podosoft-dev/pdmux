@@ -18,6 +18,7 @@
  * and because the default target is a multiplexer session, coming back reattaches to
  * work that kept running.
  */
+import { isTerminalUse } from "@pdmux/core";
 import { SESSION_NAME_PATTERN, TERMINAL_WS_PATH, parseTerminalServerFrame } from "@pdmux/protocol/terminal";
 import type { TerminalAccess, TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from "@pdmux/ui";
 
@@ -75,6 +76,8 @@ export interface TerminalRelayOptions {
    * wrong pane label: a healthy host's pane must not say it is reconnecting.
    */
   onHostStatus?: (hostId: string, status: RelayStatus) => void;
+  /** A program copied this text, in a pane that was used here within `CLIPBOARD_WINDOW_MS`. */
+  onClipboard?: (text: string) => void;
   /** Backoff base/cap in ms. Exposed so a test does not wait seconds. */
   retryBaseMs?: number;
   retryMaxMs?: number;
@@ -100,6 +103,14 @@ const DEFAULT_MESSAGES: RelayMessages = {
 };
 
 const OPEN = 1;
+/**
+ * How long after input in a pane a program's copy there may reach this browser's clipboard. The host
+ * already picks the one screen a person used within five seconds; this is the same question asked
+ * here, with room for the round trip, so that no host can change the clipboard of an idle screen.
+ * ⚠ A host can make a terminal send (a query it answers, reports of a passing pointer), so only
+ * `isTerminalUse` counts as input.
+ */
+const CLIPBOARD_WINDOW_MS = 10_000;
 /** The browser's liveness probe and the server's answer (`apps/api/src/pdmux/pdmux.ws.ts`). */
 const PING_INTERVAL_MS = 10_000;
 /** Silence after which a socket whose server answers pings is taken for dead. */
@@ -207,6 +218,8 @@ interface PaneEntry {
   waits: number;
   /** Waiting to ask again after such an answer. The server has forgotten the pane, so nothing is sent for it meanwhile. */
   askHandle: unknown;
+  /** When a person last used this pane (`isTerminalUse`), by `now`. */
+  usedAt: number | null;
   closed: boolean;
 }
 
@@ -241,6 +254,7 @@ export class TerminalRelay implements TerminalAdapter {
   private readonly wording: () => Partial<RelayMessages>;
   private readonly onStatus: (status: RelayStatus) => void;
   private readonly onHostStatus: (hostId: string, status: RelayStatus) => void;
+  private readonly onClipboard: ((text: string) => void) | undefined;
   private readonly retryBaseMs: number;
   private readonly retryMaxMs: number;
   private readonly random: () => number;
@@ -262,6 +276,7 @@ export class TerminalRelay implements TerminalAdapter {
     this.wording = typeof messages === "function" ? messages : () => messages ?? {};
     this.onStatus = options.onStatus ?? ((): void => {});
     this.onHostStatus = options.onHostStatus ?? ((): void => {});
+    this.onClipboard = options.onClipboard;
     this.retryBaseMs = options.retryBaseMs ?? 500;
     this.retryMaxMs = options.retryMaxMs ?? 8000;
     this.random = options.random ?? Math.random;
@@ -318,6 +333,7 @@ export class TerminalRelay implements TerminalAdapter {
       refused: 0,
       waits: 0,
       askHandle: null,
+      usedAt: null,
       closed: false,
     };
     connection.panes.set(entry.termId, entry);
@@ -343,6 +359,7 @@ export class TerminalRelay implements TerminalAdapter {
       onAccess: (listener: (access: TerminalAccess) => void): (() => void) => { entry.accessListeners.add(listener); if (entry.access) listener(entry.access); return () => entry.accessListeners.delete(listener); },
       send: (data: string, source?: "wheel"): void => {
         if (entry.closed) return;
+        if (isTerminalUse(data, source)) entry.usedAt = this.now();
         this.sendFor(connection, entry, { type: "input", data, ...(source ? { source } : {}) });
       },
       // This viewer's box. It sizes the session only when this viewer owns the size (the host
@@ -788,6 +805,9 @@ export class TerminalRelay implements TerminalAdapter {
         break;
       case "size":
         this.setSize(pane, { cols: frame.cols, rows: frame.rows, owner: frame.owner });
+        break;
+      case "clipboard":
+        if (pane.usedAt !== null && this.now() - pane.usedAt <= CLIPBOARD_WINDOW_MS) this.onClipboard?.(frame.text);
         break;
       case "output":
         this.attached(connection, pane);

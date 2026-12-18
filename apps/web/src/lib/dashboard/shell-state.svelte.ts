@@ -90,6 +90,8 @@ export interface ShellSeed {
    * locale switch reaches the next notice without re-creating the relay.
    */
   relayMessages: Partial<RelayMessages> | (() => Partial<RelayMessages>);
+  /** A program in a terminal copied this text (`terminal-clipboard.ts`). */
+  onClipboard?: (text: string) => void;
   /** Team sharing is on: the shared sessions are read with every host read. */
   teamSharing?: boolean;
   /** The native sessions a team shares on their own (`GET /shares/sessions`), read with the hosts. */
@@ -294,6 +296,7 @@ export class ShellState {
     this.relay = new TerminalRelay({
       url: browser ? defaultRelayUrl(window.location) : "",
       messages: seed.relayMessages,
+      ...(seed.onClipboard ? { onClipboard: seed.onClipboard } : {}),
       onStatus: (status: RelayStatus) => (this.relayStatus = status),
       onHostStatus: (hostId: string, status: RelayStatus) => {
         this.hostTransports = { ...this.hostTransports, [hostId]: status };

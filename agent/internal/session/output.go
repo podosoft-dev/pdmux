@@ -7,18 +7,20 @@ import "strconv"
 // as ST, leaking the title's suffix into the screen and moving the cursor.
 // Keep only a bounded command prefix; even an unterminated title uses no buffer.
 //
-// Notifications (OSC 9, 99 and 777) are taken out here for the same reason, and
-// their payloads are kept, up to maxCapturedOSC bytes, for the engine to read
-// (captured). Nothing a viewer draws comes from them: the emulator never
+// Notifications (OSC 9, 99 and 777) and copied text (OSC 52, clipboard.go) are
+// taken out here for the same reason, and their payloads are kept, up to
+// captureLimit bytes, for the engine to read (captured). Nothing a viewer draws comes from them: the emulator never
 // handled them, so the screen is what it was, minus the suffix a Korean
 // notification used to leak through the same 0x9c.
 type windowTitleFilter struct {
+	// copies makes it take out OSC 52 alone and pass every other byte on (CopyFilter).
+	copies  bool
 	state   byte
 	utf8    int
 	prefix  []byte
 	command int
-	// capture holds the payload of the notification being read; over is set
-	// once it outgrew maxCapturedOSC, and the notification is then ignored.
+	// capture holds the payload of the sequence being read; over is set once it
+	// outgrew its captureLimit, and the sequence is then ignored.
 	capture []byte
 	over    bool
 	// captured is what filter completed, for the caller to take.
@@ -40,7 +42,19 @@ const maxCapturedOSC = 8 << 10
 // noticeCommand is whether an OSC command is a notification this filter keeps.
 func noticeCommand(command int) bool { return command == 9 || command == 99 || command == 777 }
 
-// take returns and forgets the notifications completed so far.
+// captureLimit is how many payload bytes of a command are kept, 0 for one that
+// is not taken out.
+func captureLimit(command int) int {
+	switch {
+	case noticeCommand(command):
+		return maxCapturedOSC
+	case command == clipboardCommand:
+		return maxCapturedClipboard
+	}
+	return 0
+}
+
+// take returns and forgets the sequences completed so far.
 func (f *windowTitleFilter) take() []capturedOSC {
 	captured := f.captured
 	f.captured = nil
@@ -51,7 +65,16 @@ func (f *windowTitleFilter) complete() {
 	if !f.over {
 		f.captured = append(f.captured, capturedOSC{command: f.command, payload: append([]byte(nil), f.capture...)})
 	}
+	f.reset()
+}
+
+// reset forgets the sequence being read. A copy's buffer is let go, so one large
+// copy does not cost the session that memory for as long as it lives.
+func (f *windowTitleFilter) reset() {
 	f.capture, f.over = f.capture[:0], false
+	if cap(f.capture) > 2*maxCapturedOSC {
+		f.capture = nil
+	}
 }
 
 const (
@@ -98,6 +121,9 @@ func (f *windowTitleFilter) filter(input []byte) []byte {
 				f.prefix, f.command, f.state = []byte{0x1b, b}, 2, outputOSCCommand
 			} else if b == 0x1b {
 				// Consecutive ESC bytes restart the same escape introducer.
+				if f.copies {
+					output = append(output, b)
+				}
 			} else {
 				output = append(output, 0x1b, b)
 				f.state = outputText
@@ -107,10 +133,11 @@ func (f *windowTitleFilter) filter(input []byte) []byte {
 			if b == ';' {
 				command, err := strconv.Atoi(string(f.prefix[f.command : len(f.prefix)-1]))
 				f.state = outputOSCDrop
-				if err == nil && noticeCommand(command) {
-					f.command, f.capture, f.over = command, f.capture[:0], false
+				if err == nil && captureLimit(command) > 0 && (!f.copies || command == clipboardCommand) {
+					f.command = command
+					f.reset()
 					f.state = outputOSCCapture
-				} else if err != nil || command < 0 || command > 2 {
+				} else if f.copies || err != nil || command < 0 || command > 2 {
 					output = append(output, f.prefix...)
 					f.state = outputOSCPass
 				}
@@ -147,11 +174,13 @@ func (f *windowTitleFilter) filter(input []byte) []byte {
 				f.state = outputText
 			case terminator:
 				// CAN and SUB cancel the sequence.
-				f.capture, f.over = f.capture[:0], false
+				f.reset()
 				f.state = outputText
 			case b == 0x1b:
 				f.state = outputOSCCaptureEscape
-			case len(f.capture) >= maxCapturedOSC:
+			case f.over:
+			case len(f.capture) >= captureLimit(f.command):
+				f.reset()
 				f.over = true
 			default:
 				f.capture = append(f.capture, b)
@@ -163,14 +192,14 @@ func (f *windowTitleFilter) filter(input []byte) []byte {
 				f.complete()
 				f.state = outputText
 			case b == ']':
-				f.capture, f.over = f.capture[:0], false
+				f.reset()
 				f.prefix, f.command, f.state = []byte{0x1b, b}, 2, outputOSCCommand
 			case b == 0x1b:
 				// ESC ESC: the second one may still start ST.
 				f.state = outputOSCCaptureEscape
 			default:
-				// Any other escape cancels the notification and starts its own sequence.
-				f.capture, f.over = f.capture[:0], false
+				// Any other escape cancels the sequence and starts its own.
+				f.reset()
 				output = append(output, 0x1b, b)
 				f.state = outputText
 			}

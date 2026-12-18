@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import type { AgentDownstream, TerminalClientFrame, TerminalServerFrame } from "@pdmux/protocol";
 import { AgentRegistryService, type AgentSocket } from "../agents/agent-registry.service";
 import { setAuditRecorder, type AuditEntry } from "../audit/audit-events";
@@ -226,6 +226,52 @@ describe("TerminalRelayService", () => {
     relay.handleAgentFrame(HOST, { type: "ready", termId: `${id}:pane`, pid: 4242 });
     relay.handleAgentFrame(HOST, { type: "size", termId: `${id}:pane`, cols: 132, rows: 40, owner: false });
     expect(browser.frames.at(-1)).toEqual({ type: "size", termId: "pane", cols: 132, rows: 40, owner: false });
+  });
+
+  it("[TC-PDTERM-256] hands a copied text to the one pane it was sent to, and to no pane that only views", () => {
+    const [user, other, viewer] = [new FakeBrowser(), new FakeBrowser(), new FakeBrowser()];
+    const userId = connect(user);
+    const otherId = connect(other, "user-2");
+    relay.handleClientFrame(userId, openFrame("pane"));
+    relay.handleClientFrame(userId, openFrame("second"));
+    relay.handleClientFrame(otherId, openFrame("pane"));
+    const viewerId = relay.openConnection({ socket: viewer, hostId: HOST, hostLabel: "build-01", principal: principal("viewer"), bufferBytes: 65_536, team: true });
+    const grant = { readOnly: true, sessionId: "", via: { teamId: "t1", level: "view" as const, homeScope: "personal:owner" } };
+    relay.handleClientFrame(viewerId, openFrame("pane"), grant);
+
+    const text = "copied \u{1F389}\n".repeat(20_000); // larger than the output buffer, which does not apply to it
+    for (const id of [userId, viewerId]) relay.handleAgentFrame(HOST, { type: "clipboard", termId: `${id}:pane`, text });
+    relay.handleAgentFrame(OTHER_HOST, { type: "clipboard", termId: `${otherId}:pane`, text: "from another host" });
+    // The viewer's pane is open and is sent what it may see.
+    relay.handleAgentFrame(HOST, { type: "output", termId: `${viewerId}:pane`, data: "seen", dropped: 0 });
+
+    expect(user.frames).toEqual([{ type: "clipboard", termId: "pane", text }]);
+    expect(other.frames).toEqual([]);
+    expect(viewer.frames).toEqual([{ type: "output", termId: "pane", data: "seen", dropped: 0 }]);
+    expect([user.closed, other.closed, viewer.closed]).toEqual([null, null, null]);
+  });
+
+  it("[TC-PDTERM-255] writes a copied text to no log and no audit record, also when the browser cannot be reached", () => {
+    const written: string[] = [];
+    const spies = (["log", "info", "warn", "error", "debug"] as const).map((name) => spyOn(console, name).mockImplementation((...line: unknown[]) => { written.push(line.map(String).join(" ")); }));
+    const streams = [process.stdout, process.stderr].map((stream) => spyOn(stream, "write").mockImplementation((line: unknown) => { written.push(String(line)); return true; }));
+    try {
+      const browser = new FakeBrowser();
+      const id = connect(browser);
+      relay.handleClientFrame(id, openFrame("pane"));
+      relay.handleAgentFrame(HOST, { type: "clipboard", termId: `${id}:pane`, text: "copied-secret" });
+      expect(browser.types()).toEqual(["clipboard"]);
+      browser.send = () => { throw new Error("gone"); };
+      relay.handleAgentFrame(HOST, { type: "clipboard", termId: `${id}:pane`, text: "copied-secret" });
+      relay.handleClientFrame(id, { type: "close", termId: "pane" });
+    } finally {
+      for (const spy of [...spies, ...streams]) spy.mockRestore();
+    }
+    // The failed send is logged, which shows that the log was being read.
+    expect(written.join("\n")).toContain("Send to browser failed");
+    expect(written.join("\n")).not.toContain("copied-secret");
+    expect(audits.map((entry) => entry.action)).toContain("terminal.close");
+    expect(JSON.stringify(audits)).not.toContain("copied-secret");
   });
 
   it("[TC-PDTERM-053] errors instead of hanging: offline host, unknown pane, duplicate open, bad frame", () => {

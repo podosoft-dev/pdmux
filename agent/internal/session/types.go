@@ -206,4 +206,8 @@ type Reply struct {
 	NoticeSeq      uint64   `json:"noticeSeq,omitempty"`
 	NoticeEpoch    string   `json:"noticeEpoch,omitempty"`
 	NoticesDropped uint64   `json:"noticesDropped,omitempty"`
+	// Clipboard is what a program copied (OSC 52), in a reply of type
+	// ReplyClipboard to the viewer a person is using. Older agents pass over a
+	// reply of a type they do not know.
+	Clipboard string `json:"clipboard,omitempty"`
 }

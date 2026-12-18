@@ -246,6 +246,33 @@
 			}
 		},
 		{
+			"id": "terminal-clipboard-empty",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "Text a program copied with OSC 52 goes to one viewer as its own frame. An empty one would wipe a person's clipboard, so it is not a frame.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "clipboard",
+					"termId": "native",
+					"text": ""
+				}
+			}
+		},
+		{
+			"id": "terminal-clipboard-without-text",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "Text a program copied with OSC 52 goes to one viewer as its own frame. An empty one would wipe a person's clipboard, so it is not a frame.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "clipboard",
+					"termId": "native"
+				}
+			}
+		},
+		{
 			"id": "local-without-session",
 			"direction": "upstream",
 			"expect": "reject",

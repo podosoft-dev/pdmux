@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { terminalClientFrameSchema, terminalServerFrameSchema, agentTerminalAbilitySchema } from '../src/index.js';
-import { parseTerminalServerFrame } from '../src/terminal.js';
+import { TERMINAL_CLIPBOARD_MAX, parseTerminalServerFrame } from '../src/terminal.js';
 
 const validFrames: unknown[] = [
 	{ type: 'ready', termId: 'term-1' },
@@ -12,6 +12,8 @@ const validFrames: unknown[] = [
 	{ type: 'session-result', termId: 'control-1', lines: [], error: 'SESSION_NOT_FOUND', screenOnly: true },
 	{ type: 'size', termId: 'term-1', cols: 120, rows: 40, owner: true },
 	{ type: 'size', termId: 'term-1', cols: 1, rows: 1, owner: false },
+	{ type: 'clipboard', termId: 'term-1', text: 'x' },
+	{ type: 'clipboard', termId: 'term-1', text: 'two\nlines \u{1F389}' },
 	{ type: 'output', termId: 'term-1', data: 'hello' },
 	{ type: 'output', termId: 'term-1', data: 'hello', dropped: 4096 },
 	{ type: 'exit', termId: 'term-1' },
@@ -36,6 +38,9 @@ const invalidFrames: unknown[] = [
 	{ type: 'size', termId: 'term-1', cols: 0, rows: 40, owner: true },
 	{ type: 'size', termId: 'term-1', cols: 120, rows: 501, owner: true },
 	{ type: 'size', termId: 'term-1', cols: 1.5, rows: 40, owner: true },
+	{ type: 'clipboard', termId: 'term-1' },
+	{ type: 'clipboard', termId: 'term-1', text: '' },
+	{ type: 'clipboard', termId: 'term-1', text: 5 },
 	{ type: 'output', termId: 'term-1' },
 	{ type: 'output', termId: 'term-1', data: 'hello', dropped: -1 },
 	{ type: 'exit', termId: 'term-1', code: 1.5 },
@@ -149,5 +154,28 @@ describe('one size owner per session', () => {
 		// Extra keys are dropped by both, so a later addition cannot fail an older reader.
 		expect(parseTerminalServerFrame({ ...frame, later: 1 })).toEqual({ ok: true, data: canonical });
 		expect(terminalServerFrameSchema.parse({ ...frame, later: 1 })).toEqual(canonical);
+	});
+});
+
+describe('text a program copied', () => {
+	it('[TC-PDPROTO-064] the clipboard frame reads the same in both parsers, up to its limit', () => {
+		// 256 KiB is what the agent counts in bytes; a text of that many ASCII characters is the longest there is.
+		expect(TERMINAL_CLIPBOARD_MAX).toBe(256 * 1024);
+		for (const text of ['x', 'two\nlines \u{1F389}', 'x'.repeat(TERMINAL_CLIPBOARD_MAX)]) {
+			const frame = { type: 'clipboard', termId: 't', text };
+			expect(terminalServerFrameSchema.parse({ ...frame, later: 1 })).toEqual(frame);
+			expect(parseTerminalServerFrame({ ...frame, later: 1 })).toEqual({ ok: true, data: frame });
+		}
+	});
+
+	it('[TC-PDPROTO-064] both parsers refuse a frame without text or past the limit, and no answer repeats the text', () => {
+		const long = 'copied'.repeat(TERMINAL_CLIPBOARD_MAX);
+		for (const frame of [{ type: 'clipboard', termId: 't' }, { type: 'clipboard', termId: 't', text: '' }, { type: 'clipboard', termId: 't', text: ['a'] }, { type: 'clipboard', termId: 't', text: long }, { type: 'clipboard', text: 'a' }]) {
+			const canonical = terminalServerFrameSchema.safeParse(frame);
+			const browser = parseTerminalServerFrame(frame);
+			expect(canonical.success).toBe(false);
+			expect(browser.ok).toBe(false);
+			expect(JSON.stringify([canonical.error?.issues, browser])).not.toContain('copied');
+		}
 	});
 });

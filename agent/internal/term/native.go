@@ -109,6 +109,9 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 			if reply.Screen != nil {
 				m.emitScreen(id, *reply.Screen, &told)
 			}
+			if reply.Type == session.ReplyClipboard && reply.Clipboard != "" {
+				m.emit(&protocol.TerminalClipboard{Type: protocol.TermClipboard, TermID: id, Text: reply.Clipboard})
+			}
 			if reply.Type == "exit" {
 				m.emit(&protocol.TerminalExit{Type: protocol.TermExit, TermID: id, Code: reply.Code})
 				return

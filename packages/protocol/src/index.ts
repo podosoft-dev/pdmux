@@ -12,7 +12,7 @@
  * breaking change bumps PROTOCOL_VERSION and the server keeps the old reader.
  */
 import { z } from 'zod';
-import { SESSION_NAME_PATTERN } from './terminal.js';
+import { SESSION_NAME_PATTERN, TERMINAL_CLIPBOARD_MAX } from './terminal.js';
 import { fsTransferRequestSchema, fsTransferResultSchema } from './file-transfer.js';
 import { aiProfileSchema } from './ai-profiles.js';
 import { DISPATCH_KEYS } from './dispatch-keys.js';
@@ -1137,7 +1137,7 @@ export type RepoSnapshot = z.infer<typeof repoSnapshotSchema>;
  * binary has to narrow it the same way, and a second copy of the pattern is a second
  * copy that eventually disagrees with this one.
  */
-export { SESSION_NAME_PATTERN } from './terminal.js';
+export { SESSION_NAME_PATTERN, TERMINAL_CLIPBOARD_MAX } from './terminal.js';
 
 /**
  * What a terminal attaches to.
@@ -1221,6 +1221,12 @@ export const terminalServerFrameSchema = z.discriminatedUnion('type', [
 	 * per session; absent from older ones, which size the session as before.
 	 */
 	z.object({ type: z.literal('size'), termId: z.string(), cols: z.number().int().positive().max(1000), rows: z.number().int().positive().max(500), owner: z.boolean() }),
+	/**
+	 * Text a program copied with OSC 52. Sent once, to the one viewer a person has just
+	 * used, by native sessions and plain shells; never for a tmux session.
+	 * ⚠ It is a person's copied text: never log it, store it or put it in an audit record.
+	 */
+	z.object({ type: z.literal('clipboard'), termId: z.string(), text: z.string().min(1).max(TERMINAL_CLIPBOARD_MAX) }),
 	z.object({ type: z.literal('exit'), termId: z.string(), code: z.number().int().nullable().default(null) }),
 	z.object({ type: z.literal('error'), termId: z.string(), message: z.string().max(512) }),
 ]);
