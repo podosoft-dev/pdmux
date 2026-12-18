@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
+import { HOOK_FINDER } from "@pdmux/core";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { hookRows, hookStateWord, hostHookChip } from "../src/lib/hosts/hook-words.js";
@@ -188,9 +189,38 @@ describe("[TC-PDWEB-463] the card says what hooks are, and per state one sentenc
     expect(hookRows({ agentVersion: "0.1.50", hookState: { checkedAt: 1, programs: [{ id: "claude", state: "absent", version: "2.1.346" }] } as never, aiPrograms: null }, tKo)?.[0]?.sentence).toBe(ko.dash.hooks.note["old-agent"].replace("{minimum}", "0.1.51"));
   });
 
-  it("[TC-PDWEB-463] shows no host path in a command when the agent's path is not plain", () => {
-    const rows = hookRows({ agentVersion: "0.1.51", hookState: newState([{ id: "claude", state: "absent", reason: "edited", version: "1" }], "/tmp/a b;rm -rf /"), aiPrograms: null }, t);
-    expect(rows?.[0]?.command).toBe("pdmux-agent hooks install");
+  it("[TC-PDWEB-463][TC-PDAGENT-505] quotes a path a shell would read more of, and puts no path that cannot be quoted", () => {
+    const row = (bin: string) => hookRows({ agentVersion: "0.1.51", os: "linux", hookState: newState([{ id: "claude", state: "absent", reason: "edited", version: "1" }], bin), aiPrograms: null }, t)?.[0]?.command;
+    expect(row("/tmp/a b;rm -rf /")).toBe("'/tmp/a b;rm -rf /' hooks install");
+    expect(row("/tmp/a\nb")).toBe(`${HOOK_FINDER} hooks install`);
+  });
+});
+
+describe("the hook card's command runs as is, as the agent's account", () => {
+  const DESKTOP = "/Users/someone/Library/Application Support/pdmux-desktop/runtime/local-agent/abc/pdmux-link-desk-0123";
+  const codex = [{ id: "codex", state: "absent", reason: "needs-trust", version: "0.1" }];
+  const rows = (hookState: unknown, os: string | null, words: Messages = t) => hookRows({ agentVersion: "0.1.52", os, hookState: hookState as never, aiPrograms: null }, words);
+
+  it("[TC-PDAGENT-502] the desktop app's agent path is one quoted command", () => {
+    expect(rows(newState(codex, DESKTOP), "darwin")?.[0]?.command).toBe(`'${DESKTOP}' hooks install --provider codex`);
+  });
+
+  it("[TC-PDAGENT-503] an agent that does not say its path gets the line that finds it, never the bare name", () => {
+    for (const os of ["darwin", "linux", null]) {
+      const command = rows({ checkedAt: 1, programs: codex }, os)?.[0]?.command;
+      expect(command).toBe(`${HOOK_FINDER} hooks install --provider codex`);
+      expect(command?.startsWith("pdmux-agent")).toBe(false);
+    }
+  });
+
+  it("[TC-PDAGENT-504] says which account runs it, without sudo, in both languages", () => {
+    const named = { checkedAt: 1, bin: DESKTOP, user: "someone", programs: codex };
+    expect(rows(named, "darwin")?.[0]?.runAs).toBe("Run it on this host as someone, without sudo.");
+    expect(rows(named, "darwin", tKo)?.[0]?.runAs).toBe(ko.dash.hooks.runAs.replace("{account}", "someone"));
+    expect(rows({ ...named, user: undefined }, "darwin")?.[0]?.runAs).toBe("Run it on this host as the same account as the agent, without sudo.");
+    expect(rows({ ...named, user: "a\u202eb" }, "darwin", tKo)?.[0]?.runAs).toBe(ko.dash.hooks.runAsAgent);
+    // No command, no sentence about running one.
+    expect(rows({ ...named, programs: [{ id: "claude", state: "installed", version: "2.1.346", by: "person" }] }, "darwin")?.[0]).toMatchObject({ command: null, runAs: null });
   });
 });
 

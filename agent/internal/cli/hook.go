@@ -59,13 +59,22 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	dir := activity.DefaultHookDir()
 	store := &activity.HookStore{Dir: dir}
 	store.MarkSeen(adapter, now)
+	pid, ok := hookCLIProcess(adapter)
+	if ok && hookCLIDetached(pid) {
+		// ⚠ A HOOK OF A PROCESS IN NO TERMINAL SPEAKS FOR NONE. Its key is the
+		// terminal whoever started that process ran in, which may now run another
+		// CLI: its record, its end and its tool calls are not that terminal's.
+		// The hook ran all the same (MarkSeen), which is what says it is trusted.
+		// That it ran from there is what lets the agent call the CLI's hooks unheard.
+		store.MarkDetached(adapter, now)
+		return exitOK
+	}
 	if parsed && update.End {
 		// The CLI ended, not the terminal: the tool record stays for a check that
 		// asks about it afterwards, and goes when the terminal does.
 		_ = store.Remove(key)
 		return exitOK
 	}
-	pid, ok := hookCLIProcess(adapter)
 	if ok {
 		if called {
 			_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
@@ -90,6 +99,10 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 
 // hookCLIProcess is cliProcess; a test replaces it, since a test may itself run under a CLI.
 var hookCLIProcess = cliProcess
+
+// hookCLIDetached is activity.Detached; a test replaces it, since a test cannot
+// make the process it runs in a daemon.
+var hookCLIDetached = activity.Detached
 
 // cliProcess is the AI CLI that ran this hook: the nearest ancestor its profile
 // knows. A hook runs under a shell the CLI started, or directly under it.

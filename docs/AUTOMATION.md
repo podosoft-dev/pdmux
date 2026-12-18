@@ -396,6 +396,21 @@ In doubt nothing is written, and the host's report carries the reason (`reason`)
 | `pending` | nothing stands in the way: the agent has not looked yet, or the CLI has not run for this account or not said its version |
 | `needs-trust` | Codex: a person has to trust the hooks |
 | `failed` | it could not be written, or the account's own record of the hooks cannot be read |
+| `no-signal` | on hooks that are `installed`: they run, but no signal of theirs reaches a session (below) |
+
+**Installed is not the same as heard.** When a CLI's session ends two turns on screen and no hook of that
+session arrived during either, a hook of that CLI ran from a process with no terminal of its own within the
+last day, and no hook of it reached any session for ten minutes, the agent adds `no-signal` to that CLI's
+installed hooks. Unheard turns alone are not enough: a session opened before the hooks were installed
+never runs them while other sessions do, and that must not mark the CLI. The ten minutes keep one session
+that is heard and one that is not from turning the state over every two turns. The host screen
+then says "No signal" instead of "Installed", reads that CLI's turns from the screen (which can be late),
+and asks nobody to act. The reason goes away by itself once a hook of the CLI reaches a session again.
+Codex 0.178.0 is the case seen (measured 2026-12-17): its first session starts a shared background
+process (`codex app-server`) with no terminal of its own, and that process runs the hooks of every
+session. Each hook inherits the first session's `TMUX_PANE`, so the agent ignores a hook whose process
+leads its own session and has no terminal: it would otherwise change the state of whatever runs in that
+pane now.
 
 Several agents of one account share the hooks. Whichever agent file a hook finds first serves all of
 them; on a home several machines share, each machine's path is added, up to four. An agent does not
@@ -413,6 +428,9 @@ before 2.1.157, or one it finds no version of, and with `--project`, it writes `
 project's `settings.local.json`) instead of the folder. There an event the CLI does not know shows a
 blocking warning at every start, so run it again after updating such a Claude Code. An agent older than
 0.1.51 installs no hooks by itself: there `hooks install` is run again after each agent update, too.
+
+On Windows the agent installs no hooks by itself, and the host screen gives no command to run: the hooks
+`hooks install` writes call the agent through a POSIX shell, and they have not been seen to run there.
 
 A project that has Claude Code's hooks from `hooks install --project` runs them twice once the agent's
 own folder is there: two processes for each event. What pdmux reports of the session stays right, and a

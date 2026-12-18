@@ -743,10 +743,39 @@ const seenEvery = time.Minute
 
 // MarkSeen records that a hook of adapter ran. It never fails the hook.
 func (s *HookStore) MarkSeen(adapter string, now time.Time) {
+	s.touchMark(seenPrefix, adapter, now)
+}
+
+// SeenAt is when a hook of adapter last ran here (Unix seconds, to the minute), 0 when
+// none has.
+func (s *HookStore) SeenAt(adapter string) int64 {
+	return s.markAt(seenPrefix, adapter)
+}
+
+// detachedPrefix names the empty file per program whose modification time is when a
+// hook of it last ran from a process that leads a session of its own with no terminal
+// (Detached): a shared daemon whose hooks reach no session (hook_signal.go).
+const detachedPrefix = "detached-"
+
+// MarkDetached records that a hook of adapter ran from such a process. It never fails
+// the hook.
+func (s *HookStore) MarkDetached(adapter string, now time.Time) {
+	s.touchMark(detachedPrefix, adapter, now)
+}
+
+// DetachedAt is when a hook of adapter last ran from a process in no terminal (Unix
+// seconds, to the minute), 0 when none has.
+func (s *HookStore) DetachedAt(adapter string) int64 {
+	return s.markAt(detachedPrefix, adapter)
+}
+
+// touchMark sets the modification time of the empty file prefix+adapter to now, at most
+// once a seenEvery.
+func (s *HookStore) touchMark(prefix, adapter string, now time.Time) {
 	if !validKey(adapter) || s.ensure() != nil {
 		return
 	}
-	path := filepath.Join(s.Dir, seenPrefix+adapter)
+	path := filepath.Join(s.Dir, prefix+adapter)
 	info, err := os.Lstat(path)
 	if err == nil && (!info.Mode().IsRegular() || now.Sub(info.ModTime()) < seenEvery && now.After(info.ModTime())) {
 		return
@@ -761,10 +790,12 @@ func (s *HookStore) MarkSeen(adapter string, now time.Time) {
 	_ = os.Chtimes(path, now, now)
 }
 
-// SeenAt is when a hook of adapter last ran here (Unix seconds, to the minute), 0 when
-// none has.
-func (s *HookStore) SeenAt(adapter string) int64 {
-	info, err := os.Lstat(filepath.Join(s.Dir, seenPrefix+adapter))
+// markAt is the modification time of the file prefix+adapter, 0 when there is none.
+func (s *HookStore) markAt(prefix, adapter string) int64 {
+	if !validKey(adapter) {
+		return 0
+	}
+	info, err := os.Lstat(filepath.Join(s.Dir, prefix+adapter))
 	if err != nil || !info.Mode().IsRegular() {
 		return 0
 	}

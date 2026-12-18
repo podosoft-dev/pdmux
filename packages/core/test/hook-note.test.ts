@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hookBinary, hookNote, hookReadings, hookStateHasNewFields, versionAtLeast, type HookNoteContext, type HookNoteId } from '../src/index.js';
+import { HOOK_FINDER, hookBinary, hookNote, hookReadings, hookStateHasNewFields, versionAtLeast, type HookNoteContext, type HookNoteId } from '../src/index.js';
 
 const BIN = '/opt/pdmux/bin/pdmux-agent';
 const NEW: HookNoteContext = { bin: BIN, agentVersion: '0.1.51' };
@@ -95,14 +95,19 @@ describe('[TC-PDWEB-464] a command is built only from a path that cannot hurt a 
 	it('[TC-PDWEB-464] takes an absolute path of plain characters and nothing else', () => {
 		expect(hookBinary('/usr/local/bin/pdmux-agent')).toBe('/usr/local/bin/pdmux-agent');
 		expect(hookBinary('/home/a.b/c+d@e/x_y-z')).toBe('/home/a.b/c+d@e/x_y-z');
-		for (const bad of ['pdmux-agent', '/a b', '/a;rm -rf /', '/a$(x)', '/a`x`', '/a\nb', "/a'b", '/a"b', '/a|b', '/a&b', '/a>b', '', null, 5, '/' + 'x'.repeat(256)]) {
+		for (const bad of ['pdmux-agent', '/a\nb', '/a\u001bb', '', null, 5, '/' + 'x'.repeat(256)]) {
 			expect(hookBinary(bad), String(bad)).toBeNull();
+		}
+		// A path a shell would read more of is kept, and the command quotes it (TC-PDAGENT-505).
+		for (const odd of ['/a b', '/a;rm -rf /', '/a$(x)', '/a`x`', "/a'b", '/a"b', '/a|b', '/a&b', '/a>b']) {
+			expect(hookBinary(odd), odd).toBe(odd);
 		}
 	});
 
-	it('[TC-PDWEB-464] falls back to the bare name, never to the odd path', () => {
+	it('[TC-PDWEB-464] quotes the odd path, and finds the agent without one', () => {
 		const result = hookNote(reading({ state: 'absent', reason: 'edited' }), { bin: '/a;rm -rf /', agentVersion: '0.1.51' });
-		expect(result.command).toBe('pdmux-agent hooks install');
+		expect(result.command).toBe(`'/a;rm -rf /' hooks install`);
+		expect(hookNote(reading({ state: 'absent', reason: 'edited' }), { bin: '/a\nb', agentVersion: '0.1.51' }).command).toBe(`${HOOK_FINDER} hooks install`);
 	});
 
 	it('[TC-PDWEB-464] compares versions by number', () => {

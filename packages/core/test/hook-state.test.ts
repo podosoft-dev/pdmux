@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hookInstallCommand, hookKind, hookReadings, hooksBehind, worstHookReading } from '../src/index.js';
+import { HOOK_FINDER, hookInstallCommand, hookKind, hookReadings, hooksBehind, worstHookReading } from '../src/index.js';
 
 const reported = {
 	checkedAt: 1,
@@ -55,7 +55,7 @@ describe('[TC-PDHOST-053] the hook state a host reported, read in one place', ()
 	});
 
 	it('[TC-PDHOST-053] gives the command a person runs on the host', () => {
-		expect(hookInstallCommand()).toBe('pdmux-agent hooks install');
+		expect(hookInstallCommand()).toBe(`${HOOK_FINDER} hooks install`);
 		expect(hookInstallCommand('/opt/pdmux/bin/pdmux-agent')).toBe('/opt/pdmux/bin/pdmux-agent hooks install');
 	});
 });

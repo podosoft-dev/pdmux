@@ -15,6 +15,7 @@ import {
   aiProgramName,
   hookNote,
   hookReadings,
+  hookStateAccount,
   hookStateBinary,
   hookStateHasNewFields,
   installedPrograms,
@@ -28,11 +29,14 @@ import { fmt, formatDateTime } from "#lib/i18n/index.js";
 import type { HostView } from "#lib/dashboard/types.js";
 import type { Messages } from "#lib/i18n/messages.js";
 
-type HookHost = Pick<HostView, "id" | "hookState" | "aiPrograms" | "lastSeenAt" | "enabled" | "online"> & { agentVersion?: string | null };
+type HookHost = Pick<HostView, "id" | "hookState" | "aiPrograms" | "lastSeenAt" | "enabled" | "online"> & { agentVersion?: string | null; os?: string | null };
 
-/** THE word for a state. Nothing else in the app writes one. */
-export function hookStateWord(kind: HookKind, t: Messages): string {
-  return t.dash.hooks.state[kind];
+/**
+ * THE word for a state. Nothing else in the app writes one. `unheard` is the host's word that the hooks are installed
+ * but their signals reach no session (`HookNote.unheard`): then they are not "installed" as far as a person can tell.
+ */
+export function hookStateWord(kind: HookKind, t: Messages, unheard = false): string {
+  return unheard && kind === "installed" ? t.dash.hooks.state.noSignal : t.dash.hooks.state[kind];
 }
 
 /** "8 of 10 events", or null where the agent had nothing to count. */
@@ -76,16 +80,27 @@ export interface HookRow {
   sentence: string;
   /** The one thing to run on the host, or null. */
   command: string | null;
+  /** Who runs that command: the agent's account, without sudo. Null where there is no command. */
+  runAs: string | null;
   /** Said under the sentence when the hooks are there but nothing has called them yet. */
   noSignal: string | null;
   /** The sentence of a person's to-do, which is when its word is coloured. */
   needsPerson: boolean;
 }
 
-type RowHost = Pick<HookHost, "hookState" | "aiPrograms"> & { agentVersion?: string | null };
+type RowHost = Pick<HookHost, "hookState" | "aiPrograms"> & { agentVersion?: string | null; os?: string | null };
 
 function noteContext(host: RowHost) {
-  return { bin: hookStateBinary(host.hookState ?? null), agentVersion: host.agentVersion ?? null, newFields: hookStateHasNewFields(host.hookState ?? null) };
+  return { bin: hookStateBinary(host.hookState ?? null), agentVersion: host.agentVersion ?? null, newFields: hookStateHasNewFields(host.hookState ?? null), os: host.os ?? null };
+}
+
+/**
+ * The sentence under a command: run it as the agent's account, without sudo. The hooks the card reads are in that
+ * account's home, so the command run as anyone else (or with sudo, as root) changes nothing the card can see.
+ */
+export function hookRunAs(host: RowHost, t: Messages): string {
+  const account = hookStateAccount(host.hookState ?? null);
+  return account ? fmt(t.dash.hooks.runAs, { account }) : t.dash.hooks.runAsAgent;
 }
 
 /** The host screen's rows, or null when the agent never said (unknown, not "absent"). */
@@ -93,6 +108,7 @@ export function hookRows(host: RowHost, t: Messages): HookRow[] | null {
   const readings = hookReadings(host.hookState ?? null, installedPrograms(host.aiPrograms ?? null));
   if (readings === null) return null;
   const context = noteContext(host);
+  const runAs = hookRunAs(host, t);
   return readings.map((reading) => {
     const note = hookNote(reading, context);
     const behind = reading.cliFound && (reading.kind === "partial" || reading.kind === "absent");
@@ -100,7 +116,7 @@ export function hookRows(host: RowHost, t: Messages): HookRow[] | null {
       id: reading.id,
       name: aiProgramName(reading.id),
       kind: reading.kind,
-      word: hookStateWord(reading.kind, t),
+      word: hookStateWord(reading.kind, t, note.unheard),
       events: hookEventsWords(reading, t),
       version: reading.version,
       noCli: !reading.cliFound,
@@ -108,6 +124,7 @@ export function hookRows(host: RowHost, t: Messages): HookRow[] | null {
       // A program with no CLI on the host is a fact, not a task: no sentence about installing.
       sentence: reading.cliFound || reading.kind === "installed" ? hookSentence(note, t) : "",
       command: reading.cliFound || reading.kind === "installed" ? note.command : null,
+      runAs: (reading.cliFound || reading.kind === "installed") && note.command ? runAs : null,
       noSignal: note.noSignal ? t.dash.hooks.noSignal : null,
       needsPerson: reading.cliFound && note.needsPerson,
     };

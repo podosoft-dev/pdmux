@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/user"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -44,6 +44,9 @@ type HookReporter struct {
 	Off bool
 	// ConfigPath names this agent among the account's agents, and Version its build.
 	ConfigPath, Version string
+	// Account is the name of the account this process runs as, which the card shows
+	// beside the command: the hooks are in that account's home. "" when not known.
+	Account string
 	// Managed are the folders an administrator's Claude Code settings are in; nil is this
 	// platform's own.
 	Managed []string
@@ -64,7 +67,22 @@ type HookReporter struct {
 func NewHookReporter() *HookReporter {
 	executable, _ := os.Executable()
 	home, _ := os.UserHomeDir()
-	return &HookReporter{Executable: executable, Home: home, Version: AgentVersion}
+	return &HookReporter{Executable: executable, Home: home, Version: AgentVersion, Account: accountName(user.Current, os.Getenv)}
+}
+
+// accountName is the name of the account this process runs as: the system's
+// answer, else what the service manager put in USER or LOGNAME (a static Linux
+// build reads only /etc/passwd, so a directory account is not found there).
+func accountName(current func() (*user.User, error), getenv func(string) string) string {
+	if found, err := current(); err == nil && found.Username != "" {
+		return found.Username
+	}
+	for _, name := range []string{"USER", "LOGNAME"} {
+		if value := getenv(name); value != "" {
+			return value
+		}
+	}
+	return ""
 }
 
 func (r *HookReporter) getenv(name string) string {
@@ -147,8 +165,11 @@ func (r *HookReporter) Look(ctx context.Context, programs *protocol.AiPrograms) 
 	versions := programVersions(programs)
 	state := protocol.NewHookState()
 	state.CheckedAt = time.Now().Unix()
-	if plainPath(r.Executable) {
+	if protocol.HookBinOK(r.Executable) {
 		state.Bin = &r.Executable
+	}
+	if protocol.HookUserOK(r.Account) {
+		state.User = &r.Account
 	}
 	ledger, err := readLedger(r.Home)
 	if err != nil {
@@ -235,10 +256,3 @@ func putBy(provider string, reading hookReading, place ledgerPlace) string {
 	}
 	return ""
 }
-
-// plainPath is whether path may be shown as a command to paste into a shell: absolute, at
-// most 256 characters, and only ones no shell reads as anything else. One that is not is
-// not sent: the server would refuse the heartbeat that carries it.
-func plainPath(path string) bool { return len(path) <= 256 && plainPathPattern.MatchString(path) }
-
-var plainPathPattern = regexp.MustCompile(`^/[A-Za-z0-9._/+@-]+$`)

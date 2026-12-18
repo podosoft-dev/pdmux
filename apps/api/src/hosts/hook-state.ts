@@ -1,3 +1,4 @@
+import { hookAccount, hookBinary } from "@pdmux/core";
 import type { HookState } from "@pdmux/protocol";
 
 /**
@@ -7,9 +8,6 @@ import type { HookState } from "@pdmux/protocol";
  * from this agent's code.
  */
 const HOOK_WORD = /^[A-Za-z0-9._+-]+$/;
-
-/** The agent's own file for the command a person is shown. The contract bounds the length; this bounds the characters. */
-const HOOK_BIN = /^\/[A-Za-z0-9._/+@-]+$/;
 
 /** A `by` or `reason` code: lower-case words and hyphens. */
 const HOOK_CODE = /^[a-z][a-z0-9-]*$/;
@@ -21,11 +19,13 @@ const HOOK_CODE = /^[a-z][a-z0-9-]*$/;
  * an automation client's context, so they are not taken on trust.
  */
 export function sanitizeHookState(reading: HookState): HookState {
-  const { bin, ...rest } = reading;
+  const { bin, user, ...rest } = reading;
   return {
     ...rest,
-    // ⚠ A person pastes `bin` into a shell: only an absolute path of plain characters is kept.
-    ...(bin !== undefined && HOOK_BIN.test(bin) ? { bin } : {}),
+    // ⚠ A person pastes `bin` into a shell: only an absolute path with no control or format character is kept,
+    // and the command quotes it (`@pdmux/core` hookCommandLine). `user` is shown beside it, never run.
+    ...(hookBinary(bin) !== null ? { bin } : {}),
+    ...(hookAccount(user) !== null ? { user } : {}),
     programs: reading.programs
       .filter((program) => HOOK_WORD.test(program.id) && (program.version === null || HOOK_WORD.test(program.version)))
       .map(({ by, reason, ...program }) => ({

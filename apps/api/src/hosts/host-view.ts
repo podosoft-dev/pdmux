@@ -384,10 +384,10 @@ export function hostViewForBrowser<T>(given: T, options: HostPathsShown = {}): T
   return changed ? { ...view, sessions: cut } : view;
 }
 
-/** A host view whose hook state does not say where the agent's file is; the same object when it does not say. */
+/** A host view whose hook state does not say where the agent's file is or which account runs it; the same object when it does not say. */
 function withoutHookBinary<T extends object>(view: T): T {
   const state = (view as { hookState?: unknown }).hookState;
-  if (!state || typeof state !== "object" || !("bin" in state)) return view;
-  const { bin: _path, ...rest } = state as Record<string, unknown>;
+  if (!state || typeof state !== "object" || !("bin" in state || "user" in state)) return view;
+  const { bin: _path, user: _account, ...rest } = state as Record<string, unknown>;
   return { ...view, hookState: rest };
 }

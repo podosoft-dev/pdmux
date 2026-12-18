@@ -3420,6 +3420,11 @@
           },
           "maxItems": 8,
           "type": "array"
+        },
+        "user": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
         }
       },
       "required": [

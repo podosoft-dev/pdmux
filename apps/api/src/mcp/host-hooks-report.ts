@@ -10,11 +10,11 @@ import type { McpTier } from "./mcp-tier";
  *
  * ⚠ `reason` is a code a host sent: it is passed on as data and only ever selects what `fixCommand` is.
  */
-export function hostHooksReport(row: (Pick<HostView, "hookState" | "aiPrograms"> & { agentVersion?: string | null }) | undefined): HostHooksReport {
+export function hostHooksReport(row: (Pick<HostView, "hookState" | "aiPrograms"> & { agentVersion?: string | null; os?: string | null }) | undefined): HostHooksReport {
   const readings = hookReadings(row?.hookState ?? null, installedPrograms(row?.aiPrograms ?? null));
   if (readings === null) return { reported: false, checkedAt: null, programs: [], behind: [], fixCommand: null };
   const behind = hooksBehind(readings).map((reading) => reading.id);
-  const context = { bin: hookStateBinary(row?.hookState ?? null), agentVersion: row?.agentVersion ?? null, newFields: hookStateHasNewFields(row?.hookState ?? null) };
+  const context = { bin: hookStateBinary(row?.hookState ?? null), agentVersion: row?.agentVersion ?? null, newFields: hookStateHasNewFields(row?.hookState ?? null), os: row?.os ?? null };
   const notes = readings.map((reading) => ({ reading, note: hookNote(reading, context) }));
   return {
     reported: true,

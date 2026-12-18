@@ -1110,12 +1110,15 @@
         "installed": "설치됨",
         "partial": "일부만 설치됨",
         "absent": "설치 안 됨",
-        "unknown": "알 수 없음"
+        "unknown": "알 수 없음",
+        "noSignal": "신호 없음"
       },
       "events": "이벤트 {expected}개 중 {found}개",
       "noCli": "CLI 없음",
       "copy": "명령 복사",
       "copied": "복사함",
+      "runAs": "이 호스트에서 sudo 없이 {account} 계정으로 실행하세요.",
+      "runAsAgent": "이 호스트에서 sudo 없이 에이전트와 같은 계정으로 실행하세요.",
       "chip": "훅: {state}",
       "chipCheck": "훅: 확인 필요",
       "chipSentence": "{programs}. 호스트 화면에서 할 일을 확인하세요.",
@@ -1140,6 +1143,9 @@
         "failed": "설치하지 못했습니다. 호스트에서 직접 실행하면 자세한 까닭이 나옵니다.",
         "codex-needs-trust": "Codex는 사람이 한 번 신뢰한 훅만 실행합니다. 호스트에서 실행한 다음, Codex를 열고 「2. Trust all and continue」를 고르세요. 다른 훅도 함께 신뢰하니 먼저 목록을 보세요.",
         "codex-no-signal": "파일은 있지만 Codex가 아직 신호를 보내지 않았습니다. Codex를 열어 훅을 신뢰했는지 보세요.",
+        "no-signal": "{program}가 훅을 실행하지만 그 신호가 이 호스트의 어느 세션에도 닿지 않습니다. 그래서 pdmux가 화면을 읽어 차례가 끝난 것을 알아내며, 조금 늦을 수 있습니다. 신호가 세션에 닿으면 저절로 사라집니다.",
+        "codex-shared": "Codex는 모든 세션의 훅을 공유된 백그라운드 프로세스 하나에서 실행해서, 그 신호가 어느 세션에도 닿지 않습니다. 그래서 pdmux가 화면을 읽어 Codex의 차례가 끝난 것을 알아내며, 조금 늦을 수 있습니다. 이 호스트에서 할 일은 없습니다.",
+        "windows": "Windows에서는 에이전트가 훅을 설치하지 않고, 여기서 실행할 명령도 없습니다. pdmux가 화면을 읽어 이 CLI의 상태를 알아냅니다.",
         "old-agent": "에이전트를 {minimum} 이상으로 업데이트하면 저절로 설치됩니다.",
         "other": "에이전트가 여기에 설치하지 않았습니다. 호스트에서 실행하면 까닭이 나옵니다.",
         "not-checked": "에이전트가 아직 확인하지 않았습니다."

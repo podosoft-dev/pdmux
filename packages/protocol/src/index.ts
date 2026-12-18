@@ -471,7 +471,9 @@ export const hookProgramSchema = z.object({
 	/**
 	 * Why the agent did not install or repair them: a code such as `off-host`, `removed` or
 	 * `read-only` (docs/AUTOMATION.md). A reader shows a general sentence for one it does not
-	 * know. Never a path or text from the user's files.
+	 * know. Never a path or text from the user's files. On hooks that are `installed` it can be
+	 * `no-signal`: they run, but none of their signals reached a session while the screen saw
+	 * that CLI end turns, so its sessions are read from the screen. It goes away once one does.
 	 */
 	reason: z.string().min(1).max(24).optional(),
 	/** When a hook of this CLI last ran; left out when none has. */
@@ -493,11 +495,18 @@ export const hookStateSchema = z.object({
 	programs: z.array(hookProgramSchema).max(8).default([]),
 	/**
 	 * The agent's own file, for the one command a person is shown (`<bin> hooks install`).
-	 * ⚠ A person pastes it into a shell. The agent sends it only when it is an absolute path of
-	 * plain characters, and a reader checks that again before it shows it; a path that fails
-	 * costs the command, never the heartbeat.
+	 * ⚠ A person pastes it into a shell. The agent sends it only when it is an absolute path with
+	 * no control or format character (spaces and quotes are allowed: the desktop app's agent lives
+	 * under `Application Support`), a reader checks that again, and the command quotes it. A path
+	 * that fails costs the command, never the heartbeat.
 	 */
 	bin: z.string().min(1).max(256).optional(),
+	/**
+	 * The account the agent runs as: the hooks it reads and installs are in that account's home, so
+	 * a person runs the command as that account. Shown only, never put in a command; a reader drops
+	 * one with a control or format character. Left out by an agent older than the field.
+	 */
+	user: z.string().min(1).max(64).optional(),
 });
 export type HookState = z.infer<typeof hookStateSchema>;
 

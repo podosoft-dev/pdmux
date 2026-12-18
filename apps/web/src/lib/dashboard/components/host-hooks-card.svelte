@@ -29,10 +29,11 @@
     hookState = null,
     aiPrograms = null,
     agentVersion = null,
-  }: { hookState?: HookState | null; aiPrograms?: AiPrograms | null; agentVersion?: string | null } = $props();
+    os = null,
+  }: { hookState?: HookState | null; aiPrograms?: AiPrograms | null; agentVersion?: string | null; os?: string | null } = $props();
 
   const i18n = getI18n();
-  const rows = $derived(hookRows({ hookState, aiPrograms, agentVersion }, i18n.t));
+  const rows = $derived(hookRows({ hookState, aiPrograms, agentVersion, os }, i18n.t));
   let copied = $state<string | null>(null);
   let root = $state<HTMLElement | null>(null);
 
@@ -83,6 +84,7 @@
                   {#if copied === row.id}<CheckIcon class="size-4" aria-hidden="true" />{:else}<CopyIcon class="size-4" aria-hidden="true" />{/if}
                 </Button>
               </div>
+              {#if row.runAs}<p class="text-muted-foreground text-xs wrap-anywhere" data-testid="host-hooks-run-as">{row.runAs}</p>{/if}
             {/if}
             {#if row.noSignal}<p class="text-muted-foreground text-xs" data-testid="host-hook-no-signal">{row.noSignal}</p>{/if}
           </li>

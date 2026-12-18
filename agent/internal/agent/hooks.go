@@ -3,8 +3,9 @@ package agent
 import (
 	"context"
 	"reflect"
-	"regexp"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -57,11 +58,7 @@ const (
 	maxHookEvents   = 64
 	maxHookBy       = 16
 	maxHookReason   = 24
-	maxHookBin      = 256
 )
-
-// hookBin is the form a path must have to be shown as a command to paste.
-var hookBin = regexp.MustCompile(`^/[A-Za-z0-9._/+@-]+$`)
 
 // clampHookState keeps a reading inside the contract. A state word longer than
 // the contract allows is said as unknown, a program with no usable id is left
@@ -101,8 +98,11 @@ func clampHookState(found protocol.HookState) protocol.HookState {
 		programs = append(programs, program)
 	}
 	found.Programs = programs
-	if found.Bin != nil && (len(*found.Bin) > maxHookBin || !hookBin.MatchString(*found.Bin)) {
+	if found.Bin != nil && !protocol.HookBinOK(*found.Bin) {
 		found.Bin = nil
+	}
+	if found.User != nil && !protocol.HookUserOK(*found.User) {
+		found.User = nil
 	}
 	return found
 }
@@ -113,7 +113,7 @@ func (h *hookReport) store(found protocol.HookState) bool {
 	found = clampHookState(found)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	changed := h.current == nil || !reflect.DeepEqual(h.current.Programs, found.Programs) || !reflect.DeepEqual(h.current.Bin, found.Bin)
+	changed := h.current == nil || !reflect.DeepEqual(h.current.Programs, found.Programs) || !reflect.DeepEqual(h.current.Bin, found.Bin) || !reflect.DeepEqual(h.current.User, found.User)
 	if changed {
 		h.generation++
 	}
@@ -192,13 +192,15 @@ func (a *Agent) lookHooks(ctx context.Context, look func(context.Context, *proto
 		if stamp != nil {
 			now += stamp()
 		}
+		unheard := a.unheardHooks()
+		now += "|" + strings.Join(unheard, ",")
 		if lastAt.IsZero() || now != last || time.Since(lastAt) >= interval {
 			// The stamp is taken first: a file that changes during the look
 			// changes the next stamp and is read again.
 			if allowed != hooksUnsaid {
 				a.installHooks(ctx, programs, allowed == hooksRefused)
 			}
-			found := look(ctx, programs)
+			found := withUnheard(look(ctx, programs), unheard)
 			if ctx.Err() != nil {
 				return
 			}
@@ -235,4 +237,39 @@ func describeHooks(found protocol.HookState) string {
 		return "none"
 	}
 	return out
+}
+
+// unheardHooks is Options.HooksUnheard, or what the observer found: the CLIs
+// whose installed hooks reach no session.
+func (a *Agent) unheardHooks() []string {
+	if a.hooksUnheard != nil {
+		return a.hooksUnheard()
+	}
+	if a.activity != nil {
+		return a.activity.Unheard()
+	}
+	return nil
+}
+
+// reasonNoSignal is the reason of a CLI whose hooks are installed and reach no
+// session: its sessions are read from the screen (docs/AUTOMATION.md §2.2).
+const reasonNoSignal = "no-signal"
+
+// withUnheard gives the reason no-signal to each unheard CLI whose hooks the
+// reading found installed and gave no other reason. A reason the reading gave
+// says more (for Codex, `needs-trust`: no hook has run at all).
+func withUnheard(found protocol.HookState, unheard []string) protocol.HookState {
+	if len(unheard) == 0 {
+		return found
+	}
+	programs := make([]protocol.HookProgram, len(found.Programs))
+	for i, program := range found.Programs {
+		if program.State == "installed" && program.Reason == nil && slices.Contains(unheard, program.ID) {
+			reason := reasonNoSignal
+			program.Reason = &reason
+		}
+		programs[i] = program
+	}
+	found.Programs = programs
+	return found
 }

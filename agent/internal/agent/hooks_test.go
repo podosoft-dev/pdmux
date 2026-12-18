@@ -302,12 +302,13 @@ func TestHookStateReport(t *testing.T) {
 				t.Fatalf("%+v", got.Hooks)
 			}
 		}
-		for _, bad := range []string{"/opt/a b/agent", "/opt/$(x)", "agent", "", "/" + strings.Repeat("a", 256)} {
+		for _, bad := range []string{"/opt/a\nb/agent", "/opt/\u202e", "agent", "", "/" + strings.Repeat("a", 256)} {
 			found := hookLook(1, "installed")
 			long, none, zero := strings.Repeat("r", 25), "", int64(0)
-			found.Bin, found.Programs[0].Reason, found.Programs[0].By, found.Programs[0].SeenAt = &bad, &long, &none, &zero
+			user := " " + bad
+			found.Bin, found.User, found.Programs[0].Reason, found.Programs[0].By, found.Programs[0].SeenAt = &bad, &user, &long, &none, &zero
 			got := clampHookState(found)
-			if got.Bin != nil || got.Programs[0].Reason != nil || got.Programs[0].By != nil || got.Programs[0].SeenAt != nil {
+			if got.Bin != nil || got.User != nil || got.Programs[0].Reason != nil || got.Programs[0].By != nil || got.Programs[0].SeenAt != nil {
 				t.Fatalf("%q: %+v", bad, got)
 			}
 			beat := protocol.NewHeartbeat()

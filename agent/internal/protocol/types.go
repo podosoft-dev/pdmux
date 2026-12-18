@@ -490,8 +490,12 @@ type HookState struct {
 	CheckedAt int64         `json:"checkedAt"`
 	Programs  []HookProgram `json:"programs"`
 	// Bin is the agent's own file, for the one command a person is shown and pastes
-	// into a shell: an absolute path of plain characters, or left out.
+	// into a shell: an absolute path with no control or format character (see
+	// HookTextOK), or left out. The reader quotes it.
 	Bin *string `json:"bin,omitempty"`
+	// User is the account the agent runs as, shown beside that command; left out
+	// when it is not known or not HookTextOK.
+	User *string `json:"user,omitempty"`
 }
 
 // HookProgram is whether one AI CLI has the hooks pdmux relies on. State is an

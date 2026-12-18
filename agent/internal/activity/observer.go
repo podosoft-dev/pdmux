@@ -85,6 +85,9 @@ type Observer struct {
 	transcripts *transcriptChecks
 	rowsMu      sync.Mutex
 	rows        map[string]map[string]rowEntry
+	// heard is when a hook of each CLI last reached a terminal, and unheard
+	// when each CLI was found to reach none (hook_signal.go), under mu.
+	heard, unheard map[string]time.Time
 }
 
 // rowEntry is what a prompt's row says; until is when a pending verdict stops
@@ -112,8 +115,10 @@ type remembered struct {
 	// said a question was open; zero when the last pass did not.
 	boxFrom time.Time
 	aiPID   int
-	model   string
-	effort  string
+	// turns follows the turns the screen shows, for Unheard (hook_signal.go).
+	turns  turnWatch
+	model  string
+	effort string
 	// pressedAt is when a dispatch last pressed keys here: the interrupt key,
 	// or the keys of an answer.
 	pressedAt time.Time
@@ -132,7 +137,7 @@ type personPrompt struct {
 
 // NewObserver builds an Observer.
 func NewObserver(options Options) *Observer {
-	o := &Observer{profiles: options.Profiles, snapshot: options.Snapshot, hooks: options.Hooks, now: options.Now, memory: make(map[string]*remembered)}
+	o := &Observer{profiles: options.Profiles, snapshot: options.Snapshot, hooks: options.Hooks, now: options.Now, memory: make(map[string]*remembered), heard: make(map[string]time.Time), unheard: make(map[string]time.Time)}
 	if o.profiles == nil {
 		o.profiles = Builtin()
 	}
@@ -817,6 +822,7 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	if state == StateWaiting && hook != nil {
 		ask = hook.Ask
 	}
+	p.o.watchTurn(&memory.turns, profile.ID, aiPID, verdict.State, hook, p.at)
 	if memory.aiPID != aiPID {
 		// Another run of the CLI: what the last one showed no longer applies.
 		memory.model, memory.effort, memory.person = "", "", personPrompt{}

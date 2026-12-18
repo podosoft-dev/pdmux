@@ -18,7 +18,7 @@ import { hostPathsFor, hostViewForBrowser } from "./host-view";
 const ID = "11111111-1111-4111-8111-111111111111";
 const BIN = "/opt/pdmux/bin/pdmux-agent";
 const programs = [{ id: "claude", state: "absent", found: 0, expected: 10, reason: "edited", version: "2.1.346" }];
-const row = { id: ID, label: "build-01", enabled: true, online: true, tags: [], capabilities: [], lastSeenAt: null, agentVersion: "0.1.51", aiPrograms: { checkedAt: 1, programs: [{ id: "claude", version: "2.1.346" }] }, sessions: [], hookState: { checkedAt: 1, bin: BIN, programs } };
+const row = { id: ID, label: "build-01", enabled: true, online: true, tags: [], capabilities: [], lastSeenAt: null, agentVersion: "0.1.51", aiPrograms: { checkedAt: 1, programs: [{ id: "claude", version: "2.1.346" }] }, sessions: [], hookState: { checkedAt: 1, bin: BIN, user: "build-user", programs } };
 const hosts = { list: async () => [row], getView: async () => row, get: async () => row };
 
 const person = (role: "admin" | "user"): AuthSession => ({ user: { id: "u", role, name: "U", email: "u@example.com" }, session: { activeOrganizationId: "org-1" } }) as unknown as AuthSession;
@@ -47,7 +47,9 @@ describe("[TC-PDAUTO-250] the hook state a read-tier key gets says nothing of wh
   });
 
   it("[TC-PDAUTO-250] a person signed in, whatever their role, and a key at `operate` see it as before", async () => {
-    for (const as of [person("admin"), person("user"), key("write")]) for (const view of await hostsFor(as)) expect(view.hookState.bin).toBe(BIN);
+    for (const as of [person("admin"), person("user"), key("write")]) {
+      for (const view of await hostsFor(as)) expect(view.hookState).toMatchObject({ bin: BIN, user: "build-user" });
+    }
   });
 
   it("[TC-PDAUTO-250] over MCP a read-tier key gets no command, and is still told that somebody has something to do", async () => {

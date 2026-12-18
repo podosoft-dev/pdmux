@@ -68,10 +68,25 @@ describe("[TC-PDWEB-464] a host's words are checked before a person is shown a c
     expect(beat({ bin: "/opt/pdmux/bin/pdmux-agent" }).bin).toBe("/opt/pdmux/bin/pdmux-agent");
   });
 
-  it("[TC-PDWEB-464] drops a path a shell would read as more than a name, and keeps the heartbeat", () => {
-    for (const bin of ["pdmux-agent", "/a b", "/a;rm -rf /", "/a$(x)", "/a`x`", "/a\nb", "/a'b", "/a|b", ""]) {
+  it("[TC-PDWEB-464][TC-PDAGENT-502] keeps a path with spaces and the characters a command quotes", () => {
+    for (const bin of ["/Users/a/Library/Application Support/pdmux-desktop/runtime/local-agent/x/pdmux-link-desk-1", "/a;rm -rf /", "/a$(x)", "/a`x`", "/a'b", "/a|b"]) {
+      expect(beat({ bin }).bin, bin).toBe(bin);
+    }
+  });
+
+  it("[TC-PDWEB-464][TC-PDAGENT-505] drops what is not an absolute path or holds a control or format character, and keeps the heartbeat", () => {
+    for (const bin of ["pdmux-agent", "/", "/a\nb", "/a\rb", "/a\u001bb", "/a\u202eb", ""]) {
       const state = beat({ bin });
       expect(state.bin, JSON.stringify(bin)).toBeUndefined();
+      expect(state.programs).toHaveLength(1);
+    }
+  });
+
+  it("[TC-PDAGENT-504] keeps the account the agent runs as only as text that can be shown", () => {
+    expect(beat({ user: "some.one" }).user).toBe("some.one");
+    for (const user of ["", " a", "a\nb", "a\u202eb", "x".repeat(65)]) {
+      const state = beat({ user });
+      expect(state.user, JSON.stringify(user)).toBeUndefined();
       expect(state.programs).toHaveLength(1);
     }
   });

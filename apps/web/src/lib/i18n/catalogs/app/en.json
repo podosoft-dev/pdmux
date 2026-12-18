@@ -1110,12 +1110,15 @@
         "installed": "Installed",
         "partial": "Incomplete",
         "absent": "Not installed",
-        "unknown": "Unknown"
+        "unknown": "Unknown",
+        "noSignal": "No signal"
       },
       "events": "{found} of {expected} events",
       "noCli": "CLI not found",
       "copy": "Copy command",
       "copied": "Copied",
+      "runAs": "Run it on this host as {account}, without sudo.",
+      "runAsAgent": "Run it on this host as the same account as the agent, without sudo.",
       "chip": "Hooks: {state}",
       "chipCheck": "Hooks: check",
       "chipSentence": "{programs}. Open the host to see what to do.",
@@ -1140,6 +1143,9 @@
         "failed": "Install failed. Run it on the host to see why:",
         "codex-needs-trust": "Codex runs only hooks a person has trusted once. Run this on the host, then open Codex and choose \"2. Trust all and continue\". That trusts every listed hook, so read the list first.",
         "codex-no-signal": "The file is there, but Codex has sent no signal yet. Open Codex and check that you trusted the hooks.",
+        "no-signal": "{program} runs the hooks, but their signals reach no session on this host. pdmux reads from the screen when a turn ends instead, which can be late. This clears by itself once a signal reaches a session.",
+        "codex-shared": "Codex runs the hooks of every session from one shared background process, so their signals reach no session. pdmux reads from the screen when a Codex turn ends instead, which can be late. There is nothing to do on this host.",
+        "windows": "On Windows the agent does not set up hooks, and there is no command to run here. pdmux reads this CLI from the screen.",
         "old-agent": "Update the agent to {minimum} or newer and it installs them by itself.",
         "other": "The agent did not install them here. Run this on the host to see why:",
         "not-checked": "The agent has not checked yet."

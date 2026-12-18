@@ -205,6 +205,9 @@ type Options struct {
 	// DefaultHooksInterval.
 	Hooks      func(context.Context, *protocol.AiPrograms) protocol.HookState
 	HooksStamp func() string
+	// HooksUnheard names the CLIs whose installed hooks reach no session
+	// (activity.Observer.Unheard); nil asks Activity.
+	HooksUnheard func() []string
 	// InstallHooks puts the agent's own hooks in place or takes them out
 	// (cli.HookReporter.Install); refused is the server's "no". nil installs none.
 	InstallHooks  func(ctx context.Context, programs *protocol.AiPrograms, refused bool)
@@ -305,6 +308,7 @@ type Agent struct {
 	hooks         hookReport
 	findHooks     func(context.Context, *protocol.AiPrograms) protocol.HookState
 	hooksStamp    func() string
+	hooksUnheard  func() []string
 	hooksPoll     time.Duration
 	hooksInterval time.Duration
 
@@ -417,6 +421,7 @@ func New(options Options) *Agent {
 		programsInterval: options.ProgramsInterval,
 		findHooks:        options.Hooks,
 		hooksStamp:       options.HooksStamp,
+		hooksUnheard:     options.HooksUnheard,
 		installHooks:     options.InstallHooks,
 		hooksPoll:        options.HooksPoll,
 		hooksInterval:    options.HooksInterval,
