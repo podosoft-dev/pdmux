@@ -94,9 +94,9 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
     await step(["src/desktop-migrate.ts"]);
     await step(["scripts/bootstrap-admin.mjs"], { ADMIN_BOOTSTRAP_EMAIL: LIVE_ADMIN, ADMIN_BOOTSTRAP_PASSWORD: PASSWORD });
     server = Bun.spawn([process.execPath, "src/testing/live-api.main.ts"], { cwd: API, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-    const errors = new Response(server.stderr).text();
+    const errors = errorOutput(server.stderr);
     const ready = await readyLine(server.stdout);
-    if (!ready) throw new Error(`The API did not start: ${await errors}`);
+    if (!ready) throw new Error(`The API did not start: ${await errors.all}`);
     const origin = `http://127.0.0.1:${ready.port}`;
 
     const request = async (who: Who, method: string, path: string, body?: unknown): Promise<Response> =>
@@ -123,8 +123,13 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
     const known = new Set([LIVE_ADMIN]);
     const signIn: LiveApi["signIn"] = async (email) => {
       if (!known.has(email)) {
+        const said = errors.text().length;
         const made = await ask({}, "POST", "/api/auth/sign-up/email", { email, password: PASSWORD, name: email.split("@")[0] });
-        if (made.status !== 200) throw new Error(`sign-up ${email}: ${made.status} ${JSON.stringify(made.body)}`);
+        if (made.status !== 200) {
+          // The answer is a general one; why is only in what the server writes, and that comes over a pipe of its own.
+          await until(() => errors.text().includes("[Better Auth]", said), 1_000);
+          throw new Error(`sign-up ${email}: ${made.status} ${JSON.stringify(made.body)}\nThe server wrote: ${errors.text().slice(said) || "nothing"}`);
+        }
         known.add(email);
       }
       const response = await request({}, "POST", "/api/auth/sign-in/email", { email, password: PASSWORD });
@@ -176,6 +181,17 @@ function asRecord(value: unknown): Record<string, unknown> {
   let parsed = value;
   if (typeof value === "string") { try { parsed = JSON.parse(value); } catch { return {}; } }
   return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : {};
+}
+
+/** What the server writes to its error output: so far, and once it has ended. */
+function errorOutput(stderr: ReadableStream<Uint8Array>): { text(): string; all: Promise<string> } {
+  let text = "";
+  const all = (async () => {
+    const decoder = new TextDecoder();
+    for await (const chunk of stderr) text += decoder.decode(chunk, { stream: true });
+    return text;
+  })();
+  return { text: () => text, all };
 }
 
 /** The server's one line of JSON. What it prints afterwards is read and dropped, so its pipe never closes or fills. */
