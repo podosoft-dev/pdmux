@@ -16,12 +16,25 @@ const built: MigrationSet = {
   files: [{ file: "1000-FirstMigration.js", name: "FirstMigration1000" }],
 };
 
-function source(pending: boolean): Pick<DataSource, "options" | "migrations" | "showMigrations"> {
+type Source = Pick<DataSource, "options" | "migrations" | "query">;
+
+/** A PostgreSQL ledger: absent (`null`) or the names it lists; every statement is kept. */
+function ledgerSource(ledger: string[] | null, statements: string[] = []): Source {
   return {
     options: { type: "postgres" },
     migrations: [new FirstMigration1000()],
-    showMigrations: (): Promise<boolean> => Promise.resolve(pending),
+    query: <T>(statement: string): Promise<T> => {
+      statements.push(statement);
+      const rows = statement.includes("to_regclass")
+        ? [{ present: ledger !== null }]
+        : (ledger ?? []).map((name) => ({ name }));
+      return Promise.resolve(rows as T);
+    },
   };
+}
+
+function source(pending: boolean): Source {
+  return ledgerSource(pending ? [] : ["FirstMigration1000"]);
 }
 
 describe("[TC-PDHOST-029] migration startup and readiness gate", () => {
@@ -58,7 +71,16 @@ describe("[TC-PDHOST-029] migration startup and readiness gate", () => {
     await assertMigrationsApplied({
       options: { type: "better-sqlite3", database: ":memory:" },
       migrations: [],
-      showMigrations: (): Promise<boolean> => Promise.reject(new Error("Must not query PostgreSQL migrations")),
+      query: (): Promise<never> => Promise.reject(new Error("Must not query PostgreSQL migrations")),
     });
+  });
+});
+
+describe("[TC-PDADMIN-061] readiness on an empty database", () => {
+  it("reports a missing ledger as pending without creating it", async () => {
+    // The API and the worker check this while migrate:all creates the ledger on a first deploy.
+    const statements: string[] = [];
+    await expect(assertMigrationsApplied(ledgerSource(null, statements), built)).rejects.toThrow(SchemaNotCurrentError);
+    expect(statements).toEqual([`SELECT to_regclass('"migrations"') IS NOT NULL AS "present"`]);
   });
 });

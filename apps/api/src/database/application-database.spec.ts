@@ -43,9 +43,10 @@ function fakeDataSource(reachable: boolean): FakeDatabase {
       state.initialized = false;
       state.destroyed += 1;
     },
-    async showMigrations(): Promise<boolean> {
+    async query(statement: string): Promise<unknown[]> {
       if (!state.reachable) throw refused();
-      return state.pending;
+      if (statement.includes("to_regclass")) return [{ present: true }];
+      return state.pending ? [] : migrationSet().files.map(({ file }) => ({ name: file }));
     },
   } as unknown as DataSource;
   return { dataSource, state };
