@@ -132,11 +132,11 @@ func TestPlanInstall(t *testing.T) {
 				dirs = append(dirs, record{path, mode})
 				return nil
 			},
-			WriteFile: func(path, _ string, mode fs.FileMode) error {
+			WriteFile: func(path, _ string, mode fs.FileMode, _ FileOwner) error {
 				writes = append(writes, record{path, mode})
 				return nil
 			},
-			CopyFile: func(_, dest string, _ fs.FileMode) error {
+			CopyFile: func(_, dest string, _ fs.FileMode, _ FileOwner) error {
 				t.Fatalf("nothing should be copied for a writable install dir, got %s", dest)
 				return nil
 			},
@@ -429,7 +429,7 @@ func TestPlanInstallExecStartWritability(t *testing.T) {
 		if err := os.WriteFile(dest, []byte("old"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if err := DefaultInstallIO().CopyFile(source, dest, 0o755); err != nil {
+		if err := DefaultInstallIO().CopyFile(source, dest, 0o755, FileOwner{}); err != nil {
 			t.Fatalf("CopyFile: %v", err)
 		}
 		data, err := os.ReadFile(dest)
@@ -442,6 +442,99 @@ func TestPlanInstallExecStartWritability(t *testing.T) {
 		}
 		if _, err := os.Stat(dest + ".new"); !os.IsNotExist(err) {
 			t.Fatal("the temporary file must not survive a successful copy")
+		}
+	})
+}
+
+// A system install moves the binary to a folder the service account can write, so
+// the agent can update itself. The file root runs from PATH must not follow it
+// there: whoever runs as the service account (anyone who can run a command from the
+// dashboard) could swap that file and be root on the next `sudo pdmux-agent …`.
+func TestInstallLeavesTheFileItRanFrom(t *testing.T) {
+	relocated := func(t *testing.T, user bool, from string) InstallPlan {
+		in := systemInstall()
+		in.User = user
+		in.BinaryPath = from
+		in.ExecDirWritable = func(string, string) bool { return false }
+		return planOrFail(t, in)
+	}
+
+	t.Run("[TC-PDAGENT-510] a system install that moves the binary only reads the file it ran from", func(t *testing.T) {
+		for _, user := range []bool{false, true} {
+			plan := relocated(t, user, "/usr/local/bin/pdmux-agent")
+			if plan.ExecPath == "/usr/local/bin/pdmux-agent" {
+				t.Fatalf("user=%v: the plan did not move the binary", user)
+			}
+			copied := false
+			for _, action := range plan.Actions {
+				switch action.Kind {
+				case ActionMkdir, ActionWrite, ActionCopy:
+				default:
+					t.Fatalf("user=%v: unexpected step %+v", user, action)
+				}
+				if action.Path == "/usr/local/bin/pdmux-agent" {
+					t.Fatalf("user=%v: the plan changes the file it ran from: %+v", user, action)
+				}
+				copied = copied || (action.Kind == ActionCopy && action.Source == "/usr/local/bin/pdmux-agent")
+			}
+			if !copied {
+				t.Fatalf("user=%v: no copy from the file it ran from:\n%s", user, FormatPlan(plan, true))
+			}
+			if text := FormatPlan(plan, true); strings.Contains(text, "link") {
+				t.Fatalf("user=%v: the plan speaks of a link:\n%s", user, text)
+			}
+		}
+		if notes := strings.Join(relocated(t, false, "/usr/local/bin/pdmux-agent").Notes, "\n"); !strings.Contains(notes, "/usr/local/bin/pdmux-agent is left as it is") {
+			t.Fatalf("the note does not say the file on PATH stays: %q", notes)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-510] applied to real files, the file it ran from stays the same regular file", func(t *testing.T) {
+		root := t.TempDir()
+		from := filepath.Join(root, "usr", "local", "bin", "pdmux-agent")
+		if err := os.MkdirAll(filepath.Dir(from), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(from, []byte("agent 0.1.52"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		before, err := os.Lstat(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan := relocated(t, false, from)
+		inRoot := func(path string) string {
+			if strings.HasPrefix(path, root+string(os.PathSeparator)) {
+				return path
+			}
+			return filepath.Join(root, path)
+		}
+		io := InstallIO{
+			Mkdir: func(path string, mode fs.FileMode, enforce bool) error {
+				return mkdirAll(inRoot(path), mode, enforce)
+			},
+			WriteFile: func(path, content string, mode fs.FileMode, _ FileOwner) error {
+				return writeFile(inRoot(path), content, mode, FileOwner{})
+			},
+			CopyFile: func(source, dest string, mode fs.FileMode, _ FileOwner) error {
+				return copyFile(inRoot(source), inRoot(dest), mode, FileOwner{})
+			},
+		}
+		if err := ApplyPlan(plan, io); err != nil {
+			t.Fatal(err)
+		}
+		if moved, err := os.ReadFile(inRoot(plan.ExecPath)); err != nil || string(moved) != "agent 0.1.52" {
+			t.Fatalf("moved copy %q %v", moved, err)
+		}
+		after, err := os.Lstat(from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !after.Mode().IsRegular() || after.Mode() != before.Mode() || !os.SameFile(before, after) || !after.ModTime().Equal(before.ModTime()) {
+			t.Fatalf("the file it ran from changed: %v -> %v", before.Mode(), after.Mode())
+		}
+		if text, _ := os.ReadFile(from); string(text) != "agent 0.1.52" {
+			t.Fatalf("%q", text)
 		}
 	})
 }

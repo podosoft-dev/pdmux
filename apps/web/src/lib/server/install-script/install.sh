@@ -67,6 +67,9 @@ SYSTEM_UNIT='/etc/systemd/system/pdmux-agent.service'
 SYSTEM_PLIST='/Library/LaunchDaemons/dev.pdmux.agent.plist'
 SERVICE_DROP_IN='50-pdmux-agent.conf'
 PROC_DIR='/proc'
+SYSTEM_BIN_DIR='/usr/local/bin'
+# The accounts whose folders count as root's (see root_only). Root, and nobody else.
+TRUSTED_UIDS='0'
 
 EX_WRITE=1
 EX_USAGE=2
@@ -296,7 +299,7 @@ else
   unit_path="$SYSTEM_UNIT"
   plist_path="$SYSTEM_PLIST"
   launchd_domain='system'
-  default_bin_dir='/usr/local/bin'
+  default_bin_dir="$SYSTEM_BIN_DIR"
 fi
 
 upgrade=0
@@ -347,13 +350,80 @@ install_dir=$(dirname "$target")
 
 if [ ! -d "$install_dir" ]; then
   if [ "$dry_run" -eq 0 ]; then
-    mkdir -p "$install_dir" || die "$EX_WRITE" "cannot create $install_dir"
     # umask 077 would leave a fresh bin directory unreadable to everyone else,
     # which for /usr/local/bin is not a security improvement but a broken PATH.
+    # That holds for every folder `mkdir -p` makes on the way (a missing /usr/local
+    # was left 0700), so it runs under 022 in a subshell: what it creates is 0755,
+    # and a folder that was there keeps its mode.
+    (umask 022 && mkdir -p "$install_dir") || die "$EX_WRITE" "cannot create $install_dir"
     chmod 755 "$install_dir" || die "$EX_WRITE" "cannot chmod $install_dir"
   fi
 elif [ ! -w "$install_dir" ]; then
   die "$EX_WRITE" "$install_dir is not writable by this account"
+fi
+
+# ---------------------------------------------------------------------------
+# Whose folder that is.
+#
+# The agent's installer puts the binary where the service's account can replace it,
+# so on an upgrade run as root `target` is usually in a folder another account can
+# change. Root runs nothing from there and writes nothing there by name: the file at
+# that path, or a link put in its place, is that account's choice. Root keeps its
+# own copy in a folder only root can change, checks it and runs `--version`,
+# `install` and `doctor` from it, and gives the service its copy by one rename from
+# a folder of root's beside the service's.
+#
+# A first install and a --user install go on as before: the first put the binary
+# where this script chose, and the second runs as the account that owns it.
+# ---------------------------------------------------------------------------
+
+# True when $1 and every folder above it belong to a trusted account and no other
+# account can rename, add or remove what is in them. A sticky folder (/tmp) counts:
+# only the owner of an entry may rename it there, and the next one up is checked too.
+root_only() {
+  ro_dir=$(cd -P "$1" 2>/dev/null && pwd -P) || return 1
+  while :; do
+    ro_info=$(ls -ldn "$ro_dir" 2>/dev/null) || return 1
+    ro_mode=${ro_info%% *}
+    ro_uid=$(printf '%s\n' "$ro_info" | awk '{ print $3 }')
+    case " $TRUSTED_UIDS " in
+      *" $ro_uid "*) ;;
+      *) return 1 ;;
+    esac
+    case "$ro_mode" in
+      d????????[tT]*) ;;
+      d????w*|d???????w*) return 1 ;;
+      d*) ;;
+      *) return 1 ;;
+    esac
+    if [ "$ro_dir" = '/' ]; then
+      return 0
+    fi
+    ro_dir=$(dirname "$ro_dir")
+  done
+}
+
+guarded=0
+root_copy="$target"
+download_dir="$install_dir"
+stage_dir=''
+if [ "$user_install" -eq 0 ] && { [ "$upgrade" -eq 1 ] || [ -n "$installed_exec" ]; } && ! root_only "$install_dir"; then
+  guarded=1
+  root_dir="$default_bin_dir"
+  if [ ! -d "$root_dir" ] && [ "$dry_run" -eq 0 ]; then
+    (umask 022 && mkdir -p "$root_dir") || die "$EX_WRITE" "cannot create $root_dir"
+    chmod 755 "$root_dir" || die "$EX_WRITE" "cannot chmod $root_dir"
+  fi
+  if ! root_only "$root_dir"; then
+    die "$EX_WRITE" "$install_dir can be changed by an account other than root, and so can $root_dir, so there is no folder to run the new $BINARY_NAME from as root. Make $root_dir and the folders above it root's and not writable by group or others, then run the same command again — nothing was installed"
+  fi
+  stage_parent=$(dirname "$install_dir")
+  if ! root_only "$stage_parent"; then
+    die "$EX_WRITE" "$install_dir can be changed by an account other than root, and so can $stage_parent, so the new $BINARY_NAME cannot be put in place from a folder of root's. Make $stage_parent and the folders above it root's and not writable by group or others, then run the same command again — nothing was installed"
+  fi
+  root_copy="$root_dir/$BINARY_NAME"
+  download_dir="$root_dir"
+  stage_dir="$stage_parent/.$BINARY_NAME.$$.stage"
 fi
 
 # ---------------------------------------------------------------------------
@@ -365,11 +435,16 @@ stopped=0
 enrolled=0
 running=0
 backup=''
+staged=0
 cleanup() {
   # Only ever holds the not-yet-verified download; it is cleared the moment that
   # file becomes the installed binary, so this can never remove a working agent.
   if [ -n "$tmp_file" ]; then
     rm -f "$tmp_file"
+  fi
+  # Root's own folder beside the service's: nobody else can have put anything in it.
+  if [ -n "$stage_dir" ] && [ "$staged" -eq 1 ]; then
+    rm -rf "$stage_dir"
   fi
   if [ "$stopped" -eq 1 ]; then
     stopped=0
@@ -407,8 +482,9 @@ url="$server$artifact_path"
 # The download lands in the DESTINATION directory, not /tmp: the final step is a
 # rename, and rename only works within one filesystem. It is also what makes the
 # replacement atomic and safe against ETXTBSY — the running agent keeps the old
-# inode, and no reader ever sees a half-written executable.
-tmp_file="$install_dir/.$BINARY_NAME.$$.download"
+# inode, and no reader ever sees a half-written executable. On a guarded upgrade
+# (above) that directory is root's own, and the rename makes root's copy.
+tmp_file="$download_dir/.$BINARY_NAME.$$.download"
 
 step "Downloading $BINARY_NAME $PDMUX_AGENT_VERSION ($os-$arch)"
 note "$url"
@@ -748,7 +824,36 @@ service_restore() {
   fi
 }
 
-if [ -e "$target" ]; then
+# The new binary runs, from a folder of root's, before anything that works is stopped.
+# Then it is root's copy, and the copy for the service waits beside the service's folder
+# (on its filesystem, so that putting it in place is one rename) with the owner of that
+# folder, as the agent's installer leaves it, so that a self-update can replace it.
+if [ "$guarded" -eq 1 ]; then
+  if ! "$tmp_file" --version >/dev/null 2>&1; then
+    die "$EX_WRITE" "the downloaded binary did not run on this host ('$BINARY_NAME --version' failed) — nothing was installed"
+  fi
+  step "Installing $root_copy"
+  if ! mv -f "$tmp_file" "$root_copy"; then
+    die "$EX_WRITE" "cannot install $root_copy"
+  fi
+  tmp_file=''
+  rm -rf "$stage_dir" || die "$EX_WRITE" "cannot remove $stage_dir"
+  (umask 077 && mkdir "$stage_dir") || die "$EX_WRITE" "cannot create $stage_dir"
+  staged=1
+  service_owner=$(ls -ldn "$install_dir" | awk '{ print $3 ":" $4 }')
+  if ! cp "$root_copy" "$stage_dir/$BINARY_NAME" || ! chmod 755 "$stage_dir/$BINARY_NAME" \
+    || ! chown "$service_owner" "$stage_dir/$BINARY_NAME"; then
+    die "$EX_WRITE" "cannot prepare the copy for $target in $stage_dir — nothing was installed"
+  fi
+  # A rename cannot cross a filesystem; a move that copies instead writes by name.
+  mount_of() { df -P "$1" 2>/dev/null | awk 'NR == 2 { $2 = $3 = $4 = $5 = ""; print }'; }
+  if [ -z "$(mount_of "$stage_dir")" ] || [ "$(mount_of "$stage_dir")" != "$(mount_of "$install_dir")" ]; then
+    die "$EX_WRITE" "$install_dir is on another filesystem than $stage_parent, so $target cannot be replaced by a rename — nothing was installed"
+  fi
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    service_stop
+  fi
+elif [ -e "$target" ]; then
   service_stop
   backup="$target.bak"
   # A copy, not a move: if anything below fails, the file the service starts is
@@ -760,21 +865,23 @@ if [ -e "$target" ]; then
   step "Kept the previous binary as $backup"
 fi
 
-step "Installing $target"
-if ! mv -f "$tmp_file" "$target"; then
-  die "$EX_WRITE" "cannot install $target"
-fi
-tmp_file=''
-
-if ! "$target" --version >/dev/null 2>&1; then
-  if [ -n "$backup" ]; then
-    mv -f "$backup" "$target" || true
-    backup=''
-    warn "restored the previous binary"
-  else
-    rm -f "$target" || true
+if [ "$guarded" -eq 0 ]; then
+  step "Installing $target"
+  if ! mv -f "$tmp_file" "$target"; then
+    die "$EX_WRITE" "cannot install $target"
   fi
-  die "$EX_WRITE" "the downloaded binary did not run on this host ('$target --version' failed)"
+  tmp_file=''
+
+  if ! "$target" --version >/dev/null 2>&1; then
+    if [ -n "$backup" ]; then
+      mv -f "$backup" "$target" || true
+      backup=''
+      warn "restored the previous binary"
+    else
+      rm -f "$target" || true
+    fi
+    die "$EX_WRITE" "the downloaded binary did not run on this host ('$target --version' failed)"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -791,7 +898,7 @@ if [ -n "$code" ]; then
   if [ "$with_hooks" -eq 0 ]; then
     set -- ${1+"$@"} --no-hooks
   fi
-  "$target" install --server "$server" ${1+"$@"} --code "$code" || install_status=$?
+  "$root_copy" install --server "$server" ${1+"$@"} --code "$code" || install_status=$?
   case "$install_status" in
     0) ;;
     1) die "$EX_WRITE" "'$BINARY_NAME install' could not write its configuration (see above)" ;;
@@ -804,6 +911,19 @@ if [ -n "$code" ]; then
   enrolled=1
 else
   step "Keeping the existing configuration at $config_path"
+fi
+
+# The service's copy, by one rename that replaces whatever has the name — a link
+# included — and never moves the file into a folder a link there points to.
+if [ "$guarded" -eq 1 ]; then
+  step "Installing $target"
+  case "$os" in
+    darwin) set -- -h ;;
+    *) set -- -T ;;
+  esac
+  if ! mv -f "$@" "$stage_dir/$BINARY_NAME" "$target"; then
+    die "$EX_WRITE" "cannot install $target"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -857,7 +977,7 @@ fi
 # agent that was just started alone.
 # ---------------------------------------------------------------------------
 step "Checking the installation"
-if ! "$target" doctor; then
+if ! "$root_copy" doctor; then
   if [ "$running" -eq 1 ]; then
     die "$EX_DOCTOR" "$BINARY_NAME is installed and the service was started, but 'doctor' reported a problem (above)"
   fi

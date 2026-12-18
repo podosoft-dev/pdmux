@@ -639,13 +639,17 @@ func placeExec(in InstallInput, writable func(dir, serviceUser string) bool) exe
 				filepath.Dir(current), who, who, filepath.Dir(current)),
 		}
 	}
-	return execPlacement{
-		Path:     destination,
-		CopyFrom: current,
-		Note: fmt.Sprintf(
-			"%s is not writable by %s, so the binary is installed to %s instead (a self-update replaces the file in place and needs that directory writable).",
-			filepath.Dir(current), who, destination),
+	note := fmt.Sprintf(
+		"%s is not writable by %s, so the binary is installed to %s instead (a self-update replaces the file in place and needs that directory writable).",
+		filepath.Dir(current), who, destination)
+	if !in.User {
+		// ⚠ NOT A LINK TO THE MOVED FILE. The service account can replace that file, and
+		// root runs whatever the name on PATH points at: a link would hand root to anyone
+		// who can run a command as the service account. The copy on PATH may fall behind
+		// a self-update; that is the price.
+		note += fmt.Sprintf(" %s is left as it is: it stays root's and is not updated with the service's copy.", current)
 	}
+	return execPlacement{Path: destination, CopyFrom: current, Note: note}
 }
 
 // PlanInstall decides every path, mode and byte this install would write.

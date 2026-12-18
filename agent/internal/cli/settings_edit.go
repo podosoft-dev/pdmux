@@ -142,6 +142,50 @@ func readForEdit(path string) ([]byte, fs.FileInfo, error) {
 	return data, info, nil
 }
 
+// errIsLink is readNoFollow's answer for a link.
+var errIsLink = errors.New("it is a link, and it is not followed")
+
+// betweenCheckAndOpen runs in readNoFollow after the check of path and before its
+// open; nil outside tests, which change the file there as another account could.
+var betweenCheckAndOpen func(path string)
+
+// readNoFollow is readForEdit for a file in a folder another account owns, read as
+// root: a link at path is refused before anything is opened through it, since what
+// it points to would be read with root's rights. The open itself does not follow
+// one either (oNoFollow), so a link put there after the check is refused too, and
+// the file opened must be the one checked.
+//
+// ⚠ A HARD LINK IS NOT A LINK TO Lstat. The folder's account can link a file it
+// may not read (another account's, root's) into its folder and have root read it
+// here. So, as root, the file opened must have no other name and belong to the
+// account that owns its folder (rootMayRead).
+func readNoFollow(path string) ([]byte, fs.FileInfo, error) {
+	checked, err := os.Lstat(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	if checked.Mode()&fs.ModeSymlink != 0 {
+		return nil, nil, errIsLink
+	}
+	if betweenCheckAndOpen != nil {
+		betweenCheckAndOpen(path)
+	}
+	data, opened, err := readOpened(path, oNoFollow)
+	if err != nil {
+		if again, lerr := os.Lstat(path); lerr == nil && again.Mode()&fs.ModeSymlink != 0 {
+			return nil, nil, errIsLink
+		}
+		return nil, nil, err
+	}
+	if !os.SameFile(checked, opened) {
+		return nil, nil, errors.New("it was replaced while it was read")
+	}
+	if err := rootMayRead(path, opened); err != nil {
+		return nil, nil, err
+	}
+	return data, opened, nil
+}
+
 // writeSibling writes data whole to a new file beside path: 0600, or the mode and owner
 // of the file it will replace. The rename that follows is the only step a reader sees.
 func writeSibling(path string, data []byte, replaces fs.FileInfo) (string, error) {

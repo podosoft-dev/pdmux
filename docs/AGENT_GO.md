@@ -451,6 +451,25 @@ The running agent does call `systemctl`, for one thing: a unit that an older ins
   `no_sudo`, `repair_failed` or `not_applied`. The page builds the command itself from the unit's name
   and the two known settings. While the notice is up the agent reads the unit again every minute.
 
+### Where a system install puts the binary
+
+The service must be able to replace its own file to update itself, so a system install whose binary
+sits in a folder the service account cannot write (`/usr/local/bin`, root's) copies it to
+`/opt/pdmux/bin`, owned by that account, and the unit starts the copy (`placeExec` in
+`internal/cli/install.go`). The file it ran from is left as it is, root's, and is **not** made a link
+to the copy: root runs whatever that name points at, and the service account, which anyone who can
+run a command from the dashboard acts as, can replace the copy. The name on root's `PATH` can
+therefore fall behind a self-update; run the unit's `ExecStart` path to see the version the service
+runs.
+
+Running the one-line installer again as root over such a service runs nothing in the service
+account's folder and writes nothing there by name. It downloads and checks the new build in root's
+folder (`/usr/local/bin`, which brings root's copy up to date), runs `--version`, `install` and
+`doctor` from there, and gives the service its copy, owned by the folder's owner, by one rename from
+a folder of root's beside the service's (`/opt/pdmux`). When either of those can be changed by an
+account other than root, or the service's folder is on another filesystem, it stops before it
+changes anything and says which folder. On that path the previous binary is not kept as `.bak`.
+
 ### The hooks the agent installs, and the hook state it reports
 
 What is written, when, and every reason not to is in [`AUTOMATION.md`](AUTOMATION.md) §2.2. The code is

@@ -11,7 +11,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -153,12 +153,13 @@ describe("[TC-PDWEB-005] rendered install script", () => {
 
   it("[TC-PDAGENT-412] --no-hooks reaches the installer, and is refused where it would be dropped", () => {
     const text = script();
-    // The enrolment block, with the binary replaced by one that prints its arguments.
+    // The enrolment block, with the binary replaced by one that prints its arguments (root's copy is the binary
+    // itself unless the upgrade is guarded).
     const start = text.indexOf("  install_status=0");
     const block = text.slice(start, text.indexOf('case "$install_status"', start));
     expect(block).toContain("--no-hooks");
     const run = (hooks: number, user: number): string =>
-      spawnSync("sh", ["-euc", `target=echo server=s code=c with_hooks=${hooks} user_install=${user}\n${block}`], { encoding: "utf8" }).stdout.trim();
+      spawnSync("sh", ["-euc", `root_copy=echo server=s code=c with_hooks=${hooks} user_install=${user}\n${block}`], { encoding: "utf8" }).stdout.trim();
     expect(run(1, 0)).toBe("install --server s --code c");
     expect(run(1, 1)).toBe("install --server s --user --code c");
     expect(run(0, 0)).toBe("install --server s --no-hooks --code c");
@@ -445,6 +446,26 @@ esac`;
     expect(status({ pid: 400, name: "bash", parent: agent.pid, argv: ["bash"] })).toBe(0);
   });
 
+  it("[TC-PDAGENT-508] under umask 077 every folder it makes for the binary is 0755, and one that was there keeps its mode", () => {
+    const text = script();
+    const start = text.indexOf('if [ ! -d "$install_dir" ]; then');
+    // Up to the guard that decides whose folder it is, which needs the rest of the script.
+    const block = text.slice(start, text.indexOf("# Whose folder that is.", start));
+    expect(block).toContain("mkdir -p");
+    const root = mkdtempSync(join(tmpdir(), "pdmux-install-dirs-"));
+    const kept = join(root, "kept");
+    mkdirSync(kept, { mode: 0o700 });
+    chmodSync(kept, 0o700);
+    const installDir = join(kept, "usr", "local", "bin");
+    const ran = spawnSync("sh", ["-euc", `umask 077\ndie() { echo "$2" >&2; exit "$1"; }\nEX_WRITE=73 dry_run=0 install_dir="$1"\n${block}\numask`, "sh", installDir], { encoding: "utf8" });
+    expect(ran.status, ran.stderr).toBe(0);
+    // The script's own umask is untouched for everything it writes after this.
+    expect(ran.stdout.trim()).toBe("0077");
+    const mode = (path: string): number => statSync(path).mode & 0o777;
+    expect(mode(kept)).toBe(0o700);
+    for (const made of [join(kept, "usr"), join(kept, "usr", "local"), installDir]) expect(mode(made), made).toBe(0o755);
+  });
+
   it("[TC-PDWEB-005] uses no bash-only syntax", () => {
     const text = script();
     const bashisms: Array<[string, RegExp]> = [
@@ -491,7 +512,9 @@ esac`;
     const text = script();
     // A temp file elsewhere would put the rename across a filesystem boundary,
     // where it stops being atomic; writing over a running executable is ETXTBSY.
-    expect(text).toContain('tmp_file="$install_dir/.$BINARY_NAME.$$.download"');
+    // On a guarded upgrade that directory is root's, where root keeps its own copy.
+    expect(text).toContain('download_dir="$install_dir"');
+    expect(text).toContain('tmp_file="$download_dir/.$BINARY_NAME.$$.download"');
     expect(text).toContain('mv -f "$tmp_file" "$target"');
     expect(text).toContain('cp -p "$target" "$backup"');
   });

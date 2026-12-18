@@ -356,9 +356,12 @@ func (u serviceUnit) recordKey() string { return pick(u.user, "user/", "system/"
 
 // readServiceRecords is empty for a file that is not there or does not parse: what matters
 // is that the next try is written down before it is made.
+//
+// ⚠ THE STATE FOLDER IS THE SERVICE ACCOUNT'S, AND `doctor` READS IT AS ROOT: a link
+// there is not followed (readNoFollow), and reads as no record.
 func readServiceRecords(stateDir string) map[string]serviceRecord {
 	records := map[string]serviceRecord{}
-	if data, err := os.ReadFile(serviceRecordPath(stateDir)); err == nil && json.Unmarshal(data, &records) != nil || records == nil {
+	if data, _, err := readNoFollow(serviceRecordPath(stateDir)); err == nil && json.Unmarshal(data, &records) != nil || records == nil {
 		records = map[string]serviceRecord{}
 	}
 	return records
@@ -581,7 +584,7 @@ func putServiceFile(folder, text string) error {
 	if err := mkdirAll(folder, unitDirMode, false); err != nil {
 		return err
 	}
-	return writeFile(path, text, unitMode)
+	return writeFile(path, text, unitMode, FileOwner{})
 }
 
 // accountGroups are the names of the groups the system lists this account in.

@@ -186,7 +186,7 @@ func TestInstallAgain(t *testing.T) {
 		if err := os.Link(path, other); err != nil {
 			t.Skip(err)
 		}
-		if err := writeFile(path, "new", 0o600); err != nil {
+		if err := writeFile(path, "new", 0o600, FileOwner{}); err != nil {
 			t.Fatal(err)
 		}
 		// A write into the file itself would have emptied it first.
@@ -201,7 +201,7 @@ func TestInstallAgain(t *testing.T) {
 		if err := os.Symlink(pipe, masked); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeFile(masked, "new", 0o644); err == nil {
+		if err := writeFile(masked, "new", 0o644, FileOwner{}); err == nil {
 			t.Fatal("replaced something that is not a file")
 		}
 	})
