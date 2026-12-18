@@ -35,7 +35,7 @@ still in a state where writing is safe, and writes nothing otherwise:
   server) or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is
   never typed into a shell prompt.
 - **`start` goes only to an empty shell**, with the model, effort and permission mode given
-  (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto`). The values become words of a
+  (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto`, `cli`). The values become words of a
   command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
   The only questions it may answer itself are the CLI's first-time bypass warning and its question

@@ -1535,7 +1535,12 @@ export const agentDispatchSchema = z.object({
 	program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 	model: z.string().max(128).regex(LAUNCH_VALUE_PATTERN).optional(),
 	effort: z.string().max(32).regex(LAUNCH_VALUE_PATTERN).optional(),
-	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto']).default('default'),
+	/**
+	 * `default` starts the CLI with its flag for the mode that asks (bare where it has none);
+	 * `cli` (agent 0.1.52) starts it with no permission flag, so the CLI's own settings and the
+	 * account's decide. An older agent is sent `default` in its place, which it starts bare.
+	 */
+	permissionMode: z.enum(['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto', 'cli']).default('default'),
 	/** `keys`: the keys to press, in order, before `text`. */
 	keys: z.array(z.enum(DISPATCH_KEYS)).max(32).default([]),
 	/**

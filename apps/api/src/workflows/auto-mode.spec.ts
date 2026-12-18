@@ -35,7 +35,8 @@ describe("[TC-PDFLOW-661] a start's output says which mode the CLI came up in", 
     const kept = profileOfSpec({ ...base, autoArgs: ["--permission-mode", "auto", "--settings", "/tmp/x.json"] }).launch?.permission ?? [];
     expect(kept.map((entry) => [entry.mode, entry.shown !== undefined])).toEqual([["default", true], ["auto", true]]);
     const own = profileOfSpec({ ...base, autoArgs: ["--permission-mode", "auto"], readyPattern: "^> " }).launch?.permission ?? [];
-    expect(own.map((entry) => [entry.mode, entry.shown !== undefined])).toEqual([["auto", false]]);
+    // Ask first keeps the built-in's flag with rules of its own too, without the row (`[TC-PDAUTO-297]`).
+    expect(own.map((entry) => [entry.mode, entry.shown !== undefined])).toEqual([["default", false], ["auto", false]]);
   });
 
   it("says nothing for another mode, or before the CLI is ready", () => {

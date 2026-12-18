@@ -334,7 +334,8 @@
             "plan",
             "bypass",
             "planBypass",
-            "auto"
+            "auto",
+            "cli"
           ],
           "type": "string"
         },

@@ -243,13 +243,14 @@ export interface WorkflowNodeSpec {
 }
 
 /**
- * How `agent.start` lets the CLI act: its own default, accept edits, plan first (it
+ * How `agent.start` lets the CLI act: ask first (`default`), accept edits, plan first (it
  * writes a plan and asks before changing anything), ask before nothing (`bypass`), or
  * plan first with bypass on offer (`planBypass`: approving the plan with the dialog's
- * first choice switches the session to bypass). Mirrors the protocol's
+ * first choice switches the session to bypass), the CLI's auto mode, or the CLI's own settings
+ * (`cli`: no permission flag at all). Mirrors the protocol's
  * `dispatch.permissionMode`.
  */
-export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto'] as const;
+export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto', 'cli'] as const;
 export type WorkflowPermissionMode = (typeof WORKFLOW_PERMISSION_MODES)[number];
 
 /**

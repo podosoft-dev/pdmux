@@ -196,7 +196,7 @@ export interface SessionLeaseInfo {
   intervenedBy: InterventionBasis | null;
 }
 
-export type AgentPermissionMode = "default" | "acceptEdits" | "plan" | "bypass" | "planBypass" | "auto";
+export type AgentPermissionMode = "default" | "acceptEdits" | "plan" | "bypass" | "planBypass" | "auto" | "cli";
 
 export interface AgentBudgetWindow {
   key: string;

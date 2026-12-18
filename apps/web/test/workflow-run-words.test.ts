@@ -77,7 +77,7 @@ describe("[TC-PDWEB-396] each choice of each issue template says what its defini
         if (facts.approvalBeforeStart || facts.approvalBeforePush || facts.closesOnWord) expect(said).not.toMatch(/without an approval|nothing waits for an approval/i);
         // Who answers the CLI.
         if (facts.aiAnswers) expect(words.what).toMatch(/an AI answers/);
-        else expect(words.what).toMatch(/host account’s own mode/);
+        else expect(words.what).toMatch(/starts in Ask first/);
         if (facts.aiAnswers) expect(words.what).toMatch(/waits 30 minutes/);
         expect(said.includes("auto mode")).toBe(facts.auto);
         // What closes the issue, and on whose word.

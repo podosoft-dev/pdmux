@@ -16,7 +16,7 @@ describe("[TC-PDFLOW-063] a host below a step's agent floor fails at once", () =
   it("takes the release, a development build or a release candidate of it, and anything newer", () => {
     for (const floor of floors) {
       const release = AGENT_FLOOR[floor].replace(/-0$/, "");
-      for (const version of [release, `${release}-dev.3+g1a2b3c`, `${release}-rc.1`, "0.1.51", "0.2.0"]) {
+      for (const version of [release, `${release}-dev.3+g1a2b3c`, `${release}-rc.1`, "0.1.52", "0.2.0"]) {
         expect({ floor, version, ok: agentAtLeast(version, floor) }).toEqual({ floor, version, ok: true });
       }
     }

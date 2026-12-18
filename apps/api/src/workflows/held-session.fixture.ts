@@ -34,6 +34,14 @@ export function twoPrompts(nodes: Json[] = [], edges: Array<[string, string, str
   );
 }
 
+/** One dispatch frame's request, as the host receives it. */
+export interface SentDispatch {
+  commandId: string;
+  action: string;
+  text: string;
+  permissionMode?: string;
+}
+
 export interface HeldSession extends EngineRun {
   dispatches: SessionDispatchService;
   /** The prompts the host was sent, in order. */
@@ -42,8 +50,15 @@ export interface HeldSession extends EngineRun {
   stops: LeaseIntervention[];
   /** The texts whose prompt the host refuses: it answers that nothing was submitted. */
   refuses: string[];
-  /** Reading the host fails while `view` is set, as when the database does not answer. */
-  broken: { view: boolean };
+  /**
+   * Reading the host fails while `view` is set, as when the database does not answer. `sending` fails the dispatch
+   * service's own read while a request holds its slots: the read just before a send, and not the gate's before it.
+   */
+  broken: { view: boolean; sending: boolean };
+  /** The version the host's agent reports, to the engine's view and to the dispatch service alike. */
+  agent: { version: string | null };
+  /** Every request the host was sent, as the agent receives it. */
+  sent(): readonly SentDispatch[];
   /** The host reports the session as `activity`; every step that waits on it looks again. */
   beat(activity: Partial<MuxActivity>): Promise<void>;
   /** The CLI is working since a second from now, then idle again a second later, with `activity` on top. */
@@ -70,17 +85,18 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
     return dispatches;
   };
   const session = (): MuxSession => ({ name: "w1", backend: "tmux", tmuxId: SESSION.sessionKey, attached: 1, windows: 1, activity });
-  const broken = { view: false };
+  const broken = { view: false, sending: false };
+  const agent: { version: string | null } = { version: "0.1.50" };
   const view = async (): Promise<HostView> => {
     if (broken.view) throw new Error("The host could not be read");
     const [decorated] = await real().decorate([{
-      id: HOST, label: "build-1", online: true, enabled: true, tags: ["build"], agentVersion: "0.1.50", capabilities: ["files", "files-transfer-v1"],
+      id: HOST, label: "build-1", online: true, enabled: true, tags: ["build"], agentVersion: agent.version, capabilities: ["files", "files-transfer-v1"],
       resource: { cpuPct: 5, memPct: 20, load1: 0.1 }, sessions: [session()],
     } as unknown as HostView]);
     return decorated!;
   };
   const dispatchJobs: unknown[] = [];
-  const frames: Array<{ commandId: string; action: string; text: string }> = [];
+  const frames: SentDispatch[] = [];
   const base = await engineRun({
     dispatch: new Proxy({}, { get: (_target, name) => (real() as unknown as Record<string | symbol, (...args: unknown[]) => unknown>)[name]?.bind(real()) }) as EngineDependencies["dispatch"],
     hosts: { list: async () => [await view()], getView: () => view(), getById: async () => ({ organizationId: ORG }), heartbeatReceivedAt: () => beatAt } as unknown as EngineDependencies["hosts"],
@@ -91,7 +107,12 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
   dispatches = new SessionDispatchService(
     { dispatches: base.db.getRepository(SessionDispatch), automations: base.db.getRepository(SessionAutomation) },
     new AutomationSlots(base.db, base.db.getRepository(AutomationSlot), now),
-    { get: async (_organizationId, id) => ({ id, organizationId: ORG, enabled: true, agentVersion: "0.1.50" }) as Host },
+    {
+      get: async (_organizationId, id) => {
+        if (broken.sending && (await base.db.getRepository(AutomationSlot).count({ where: { kind: "dispatch" } })) > 0) throw new Error("The host could not be read");
+        return { id, organizationId: ORG, enabled: true, agentVersion: agent.version } as Host;
+      },
+    },
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS }) },
     {
       isConnected: () => true,
@@ -136,6 +157,8 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
     stops,
     refuses,
     broken,
+    agent,
+    sent: () => frames,
     prompts: () => frames.flatMap((frame) => (frame.action === "send" ? [frame.text] : [])),
     seconds: () => Math.floor(now() / 1000),
     settleAll,

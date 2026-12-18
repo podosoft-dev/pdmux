@@ -218,9 +218,11 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				// further prompts) for this session` (2.1.346, 2026-12-14). A host that never
 				// accepted bypass shows the bypass warning at start, as `bypass` does.
 				{ mode: 'planBypass', args: ['--permission-mode', 'plan', '--allow-dangerously-skip-permissions'] },
-				// `default` sends no flag. Its row is the manual mode's footer, `⏸ manual mode on · ? for
+				// `default` names the mode that asks: without a flag, 2.1.351 started in auto mode in a fresh
+				// home (2026-12-17). 2.1.351 lists the value as `manual` and still takes `default`, which
+				// older versions list. Its row is the manual mode's footer, `⏸ manual mode on · ? for
 				// shortcuts`, so a start asked for `auto` can tell the CLI came up asking (2.1.347, 2026-12-15).
-				{ mode: 'default', args: [], shown: '^\\s*⏸ manual mode on\\b' },
+				{ mode: 'default', args: ['--permission-mode', 'default'], shown: '^\\s*⏸ manual mode on\\b' },
 				// The CLI's own auto mode: its classifier judges each action, so it shows no permission
 				// dialog for most of them. Its footer reads `⏵⏵ auto mode on (shift+tab to cycle)`, cut
 				// at 50 columns after `· ← for`; where auto is not available the CLI starts in manual
@@ -327,6 +329,10 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			model: ['-m', '{}'],
 			effort: ['-c', 'model_reasoning_effort={}'],
 			permission: [
+				// The mode that asks: commands run in a read-only sandbox, so an edit or any command that
+				// writes is a request for approval. Without flags the CLI takes its config and the folder's
+				// trust, which can be workspace-write or never ask. 0.178.0 lists `on-request` and `never`.
+				{ mode: 'default', args: ['--sandbox', 'read-only', '--ask-for-approval', 'on-request'] },
 				{ mode: 'acceptEdits', args: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'] },
 				{ mode: 'bypass', args: ['--dangerously-bypass-approvals-and-sandbox'] },
 			],
@@ -349,7 +355,9 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 		],
 		prompt: '^\\s*┃  ',
 		// The TUI takes a model and --auto (1.19.6); effort (--variant) is a `run` option only,
-		// and there is no edits-only mode.
+		// and there is no edits-only mode. Nor is there a flag for a mode that asks, so `default`
+		// starts it on its own permission rules, which allow edits and commands unless the person's
+		// config says `ask` (opencode.ai/docs/permissions, read 2026-12-17).
 		launch: {
 			command: 'opencode',
 			model: ['-m', '{}'],
@@ -421,7 +429,9 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 				{ mode: 'acceptEdits', args: ['--approval-mode', 'auto_edit'], shown: '^ auto-accept edits\\b' },
 				{ mode: 'plan', args: ['--approval-mode', 'plan'], shown: '^ plan Shift\\+Tab to ' },
 				{ mode: 'bypass', args: ['--approval-mode', 'yolo'], shown: '^ YOLO Ctrl\\+Y' },
-				{ mode: 'default', args: [], shown: '^ Shift\\+Tab to accept edits' },
+				// Named so a settings default of another mode does not apply (`--approval-mode` choices
+				// `default`, `auto_edit`, `yolo`, `plan`: docs/cli/cli-reference.md, read 2026-12-17).
+				{ mode: 'default', args: ['--approval-mode', 'default'], shown: '^ Shift\\+Tab to accept edits' },
 			],
 			enterDelayMs: 150,
 			paste: true,

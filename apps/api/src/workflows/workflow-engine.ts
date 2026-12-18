@@ -740,9 +740,9 @@ function conversationOutput(activity: MuxActivity | null | undefined): Record<st
   return { conversationId: conversation.id, ...(conversation.transcript !== undefined ? { transcriptPath: conversation.transcript } : {}) };
 }
 
-/** A step's permission mode as the dispatch takes it; anything else is the program's default. */
+/** A step's permission mode as the dispatch takes it; anything else is `default`, the mode that asks. */
 function permissionModeOf(value: unknown): NonNullable<DispatchRequest["permissionMode"]> {
-  return value === "bypass" || value === "acceptEdits" || value === "plan" || value === "planBypass" || value === "auto" ? value : "default";
+  return value === "bypass" || value === "acceptEdits" || value === "plan" || value === "planBypass" || value === "auto" || value === "cli" ? value : "default";
 }
 
 /**
@@ -751,7 +751,8 @@ function permissionModeOf(value: unknown): NonNullable<DispatchRequest["permissi
  * `autoModeOff: true` when the step asked for `auto` and the ready CLI showed another mode. Claude Code
  * starts in its manual mode, without an error, where some models, plans and administrators do not
  * allow auto; its footer then shows `default`. The other way round, `autoModeByDefault: true` when
- * the step sent no mode flag and the ready CLI shows `auto`: that is the program's own default (Claude
+ * the step sent no mode flag (`cli`, or `default` on a program or an agent that has no flag for it) and the
+ * ready CLI shows `auto`: that is the program's own default (Claude
  * Code starts in auto on some accounts), a fact for a person and not a warning. A program without
  * such rows shows none, and then nothing is said: pdmux does not know. The mode is read off the
  * screen, so it informs a person and decides nothing. The run goes on.
@@ -762,7 +763,7 @@ export function startedModeOutput(asked: string | undefined, activity: { state?:
   return {
     ...(shown ? { permissionModeShown: shown } : {}),
     ...(asked === "auto" && shown !== undefined && shown !== "auto" && ready ? { autoModeOff: true as const } : {}),
-    ...((asked === undefined || asked === "default") && shown === "auto" && ready ? { autoModeByDefault: true as const } : {}),
+    ...((asked === undefined || asked === "default" || asked === "cli") && shown === "auto" && ready ? { autoModeByDefault: true as const } : {}),
   };
 }
 

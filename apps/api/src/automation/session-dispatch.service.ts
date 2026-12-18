@@ -10,7 +10,7 @@ import type { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import { answerAskIdOf, answersAsk } from "./person-answer-pass";
 import { ProductLogger } from "../logging/product-logger";
-import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor } from "../workflows/agent-floor";
+import { AGENT_TOO_OLD, agentAtLeast, agentTooOldMessage, dispatchFloor, sentPermissionMode } from "../workflows/agent-floor";
 import type { AutomationEnabled } from "./automation-enabled";
 import type { AutomationSlot } from "./automation-slot.entity";
 import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
@@ -29,6 +29,8 @@ export const DISPATCH_SWEEP_JOB = "pdmux.session.dispatch-sweep";
 const QUEUE_TTL_MS = 10 * 60_000;
 /** A queued row not woken for this long (longer than the longest back-off) is woken by the sweeper. */
 const MISSED_WAKEUP_MS = 45_000;
+/** The host could not be read just before a send: nothing was sent, and the row ends failed. */
+const HOST_READ_FAILED = "HOST_READ_FAILED";
 /** Kept for the history view and the audit trail, then pruned. */
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 /** Past the agent's own deadline, so its answer wins the race. */
@@ -746,7 +748,23 @@ export class SessionDispatchService {
     if (!claimed) return;
     // ⚠ CONSENTS GO ONLY TO AN AGENT THAT LOOKS AT THE FOLDER FIRST, judged by the version
     // the host reports when the start is sent, not when it was asked for.
-    const withheld = await this.consentWithheld(row);
+    // ⚠ READ BEFORE THE ROW IS `sent`. A read that fails after it would leave a row holding the
+    // slots with no frame sent and no timer to settle it; here nothing has gone, so it ends
+    // `refused` with no `sentAt`: a row that certainly typed nothing, which the engine neither
+    // counts as maybe typed nor takes as the run's folder note when the step is retried.
+    let withheld: boolean;
+    let agentVersion: string | null;
+    try {
+      withheld = await this.consentWithheld(row);
+      agentVersion = await this.cliAgentVersion(row);
+    } catch (error: unknown) {
+      this.logger.warn(`Read host before dispatch failed id=${row.id}: ${String(error)}`);
+      const known = error instanceof AppException ? error : null;
+      await this.close(row, "refused", known?.code ?? HOST_READ_FAILED, known?.message ?? "The host could not be read before sending, so nothing was sent");
+      // `close` frees them when it moved the row; a row moved meanwhile by another holds none either.
+      await this.releaseAndWake(row.id);
+      return;
+    }
     const moved = await this.repos.dispatches.update(
       { id: row.id, status: "queued" },
       {
@@ -762,7 +780,7 @@ export class SessionDispatchService {
       return;
     }
     this.changed(row.hostId);
-    const frame = dispatchFrame(row, timeoutMs, withheld);
+    const frame = dispatchFrame(row, timeoutMs, withheld, agentVersion);
     if (!this.transport.sendToHost(row.hostId, frame)) {
       // Never left this process, so sending it later cannot type it twice.
       await this.settle(row.hostId, { commandId: row.id, code: "HOST_OFFLINE", message: "The host's agent is not connected", lines: [] });
@@ -895,6 +913,15 @@ export class SessionDispatchService {
     if (row.action !== "start" || !(request.acceptFolderTrust === true || request.acceptBypassWarning === true || request.judgeStartQuestions === true)) return false;
     const host = await this.hosts.get(row.organizationId, row.hostId, row.backend === "native");
     return !agentAtLeast(host.agentVersion, "folderLookBelow");
+  }
+
+  /**
+   * The version of the host's agent when the row is a start in `cli`, judged when it is sent as the
+   * consents are; null for anything else, which the frame does not read it for (`sentPermissionMode`).
+   */
+  private async cliAgentVersion(row: SessionDispatch): Promise<string | null> {
+    if (row.action !== "start" || row.request?.permissionMode !== "cli") return null;
+    return (await this.hosts.get(row.organizationId, row.hostId, row.backend === "native")).agentVersion;
   }
 
   /** Whether `digest` names the question the session's CLI asks in the server's latest view of it. */
@@ -1078,7 +1105,11 @@ export function toView(row: SessionDispatch): DispatchView {
   };
 }
 
-function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld: boolean): AgentDownstream {
+/**
+ * The frame for a row. `agentVersion` is read only for a start in `cli`: an agent older than the
+ * mode is sent `default` (`sentPermissionMode`).
+ */
+export function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld: boolean, agentVersion: string | null): AgentDownstream {
   const request = row.request ?? {};
   const consents = !withheld && request.judgeStartQuestions !== true;
   return {
@@ -1093,7 +1124,7 @@ function dispatchFrame(row: SessionDispatch, timeoutMs: number, withheld: boolea
       ...(request.program ? { program: request.program } : {}),
       ...(request.model ? { model: request.model } : {}),
       ...(request.effort ? { effort: request.effort } : {}),
-      permissionMode: request.permissionMode ?? "default",
+      permissionMode: sentPermissionMode(request.permissionMode, agentVersion),
       keys: request.keys ?? [],
       ...(request.askId ? { askId: request.askId } : {}),
       ...(request.askId && request.answer ? { answer: request.answer } : {}),

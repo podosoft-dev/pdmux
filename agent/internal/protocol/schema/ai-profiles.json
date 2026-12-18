@@ -105,7 +105,10 @@
             "mode": "planBypass"
           },
           {
-            "args": [],
+            "args": [
+              "--permission-mode",
+              "default"
+            ],
             "mode": "default",
             "shown": "^\\s*⏸ manual mode on\\b"
           },
@@ -170,6 +173,15 @@
         ],
         "paste": true,
         "permission": [
+          {
+            "args": [
+              "--sandbox",
+              "read-only",
+              "--ask-for-approval",
+              "on-request"
+            ],
+            "mode": "default"
+          },
           {
             "args": [
               "--sandbox",
@@ -302,7 +314,10 @@
             "shown": "^ YOLO Ctrl\\+Y"
           },
           {
-            "args": [],
+            "args": [
+              "--approval-mode",
+              "default"
+            ],
             "mode": "default",
             "shown": "^ Shift\\+Tab to accept edits"
           }

@@ -44,6 +44,11 @@ export const AGENT_FLOOR = {
    * An older one sends no id, and a step with `questions` gives its questions to a person.
    */
   askMatch: "0.1.49-0",
+  /**
+   * `dispatch` `permissionMode: "cli"`, a start with no permission flag. An older one is not
+   * refused: it is sent `default`, which it starts with no flag too (`sentPermissionMode`).
+   */
+  cliMode: "0.1.52-0",
 } as const;
 
 export type AgentFloor = keyof typeof AGENT_FLOOR;
@@ -70,6 +75,16 @@ export function agentTooOldMessage(floor: AgentFloor): string {
  * The floor a dispatch needs, or null when every agent that takes dispatches understands it.
  * One rule for the workflow engine and the REST and MCP paths, which all end in the same frame.
  */
+/**
+ * The mode a start's frame carries. `cli` goes only to an agent that knows it; an older one would
+ * drop the frame, so it is sent `default`, which every agent before `cliMode` starts with no
+ * permission flag, as `cli` asks.
+ */
+export function sentPermissionMode<M extends string>(mode: M | undefined, agentVersion: string | null | undefined): M | "default" {
+  if (mode === undefined) return "default";
+  return mode === "cli" && !agentAtLeast(agentVersion, "cliMode") ? "default" : mode;
+}
+
 export function dispatchFloor(action: string, request: { permissionMode?: string }): AgentFloor | null {
   if (action === "keys" || action === "interrupt") return "dispatchKeys";
   if (action === "start" && request.permissionMode === "plan") return "planMode";

@@ -355,7 +355,7 @@ test("[TC-PDFLOW-027] AI programs are added, changed and removed in settings, an
   }
 });
 
-test("[TC-PDFLOW-028] empty model, effort and permission mean the program's defaults, and what a program lacks is refused", async ({ page, request }) => {
+test("[TC-PDFLOW-028][TC-PDAUTO-290][TC-PDAUTO-292] empty model and effort mean the program's defaults, empty permission is Ask first, Follow CLI settings is offered next, and what a program lacks is refused", async ({ page, request }) => {
   const id = await createWorkflow(
     request,
     `defaults-${Date.now()}`,
@@ -377,7 +377,14 @@ test("[TC-PDFLOW-028] empty model, effort and permission mean the program's defa
     await expect(page.getByTestId("workflow-field-model")).toHaveAttribute("placeholder", "Empty: Codex's default model");
     await expect(page.getByTestId("workflow-model-hint")).toContainText("no model flag is sent");
     await expect(page.getByTestId("workflow-field-effort")).toHaveText("Program default");
-    await expect(page.getByTestId("workflow-field-permission")).toHaveText("Program default");
+    await expect(page.getByTestId("workflow-field-permission")).toHaveText("Ask first");
+
+    // Follow CLI settings comes right after Ask first and says no permission flag goes with it.
+    await page.getByTestId("workflow-field-permission").click();
+    const modes = await page.getByRole("option").allTextContents();
+    expect(modes.map((text) => text.trim())).toEqual(["Ask first", "Follow CLI settings", "Accept edits", "Ask before nothing (bypass)"]);
+    await page.getByRole("option", { name: "Follow CLI settings", exact: true }).click();
+    await expect(page.getByTestId("workflow-permission-hint")).toHaveText(/^Starts the program with no permission flag/);
 
     // Effort offers the program's own levels.
     await page.getByTestId("workflow-field-effort").click();
@@ -395,7 +402,7 @@ test("[TC-PDFLOW-028] empty model, effort and permission mean the program's defa
     await expect(page.locator('[data-testid="workflow-field"][data-field="permissionMode"]')).toHaveAttribute("data-invalid", "true");
     await expect(page.getByTestId("workflow-save")).toBeDisabled();
     await choose(page, page.getByTestId("workflow-field-effort"), "Program default");
-    await choose(page, page.getByTestId("workflow-field-permission"), "Program default");
+    await choose(page, page.getByTestId("workflow-field-permission"), "Ask first");
     await expect(effort).toHaveAttribute("data-invalid", "false");
     await expect(page.getByTestId("workflow-effort-hint")).toHaveText("opencode has no effort setting.");
     await closePanel(page);

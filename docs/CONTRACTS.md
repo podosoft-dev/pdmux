@@ -721,8 +721,10 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `busyOnly` (default `false`) keeps an `interrupt` off a question: in `waiting` the agent answers
   `NOT_READY` and presses nothing, because the key would refuse what the CLI asks. The server sets
   it for the `agent.stop` step. An agent before 0.1.51 ignores the field and presses the key.
-- `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass`, `planBypass` or `auto` (agent 0.1.49); `start` adds the
-  arguments the profile lists for that mode and refuses a mode the profile has none for.
+- `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto` (agent 0.1.49) or `cli` (agent 0.1.52);
+  `start` adds the arguments the profile lists for that mode and refuses a mode the profile has none for. `default` with no
+  arguments listed and `cli` add none: `cli` leaves the CLI to its own settings and the account's. The server sends an older
+  agent `default` in place of `cli`, which such an agent starts with no flag too.
 - `acceptBypassWarning` (default `false`) lets a `start` in `bypass` or `planBypass` accept the
   CLI's own first-time warning about the mode, when the screen matches the profile's
   `bypassWarning` as a whole and the accept option is found by its text. The server sets it only

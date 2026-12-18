@@ -242,6 +242,9 @@ const PATTERN_ALLOW = [
 	// The comment that names a pull request must say, in either language, when the quoted
 	// words were written; the spec pins the translated words that say it.
 	{ file: 'apps/web/test/workflow-template-words.test.ts', ids: ['korean'] },
+	// The permission modes are named one way in each language (the default mode, the one that
+	// follows the CLI's settings) and their hints say what they do; the spec pins the Korean words.
+	{ file: 'apps/web/test/workflow-permission-mode.test.ts', ids: ['korean'] },
 	// The activity chip's geometry runs on the Korean catalogue (`?activity=ko`) and
 	// asserts which translated words were left on screen at each width.
 	{ file: 'packages/ui/test/geometry/pane-activity.spec.ts', ids: ['korean'] },

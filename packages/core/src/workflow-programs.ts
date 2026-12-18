@@ -258,7 +258,8 @@ export function agentStartIssues(definition: Pick<WorkflowDefinition, 'nodes'>, 
 			issues.push({ path: `${path}.effort`, code: 'PROGRAM_EFFORT_UNSUPPORTED', message: `${id} takes no effort level`, ...at });
 		}
 		const mode = config.permissionMode;
-		if (typeof mode === 'string' && mode !== 'default' && !(program.permissions as readonly string[]).includes(mode)) {
+		// `default` and `cli` need no argument of the program's: every program takes them.
+		if (typeof mode === 'string' && mode !== 'default' && mode !== 'cli' && !(program.permissions as readonly string[]).includes(mode)) {
 			issues.push({ path: `${path}.permissionMode`, code: 'PROGRAM_PERMISSION_UNSUPPORTED', message: `${id} has no ${mode} mode`, ...at });
 		}
 	});

@@ -17,8 +17,13 @@ type Launch struct {
 	Command string
 	Model   []string
 	Effort  []string
-	// Permission maps a permission mode (acceptEdits, bypass) to its flags;
-	// "default" needs none.
+	// Permission maps a permission mode (acceptEdits, bypass) to its flags.
+	// "default" is pdmux's ask-before-acting mode, named explicitly where the CLI
+	// has a flag for it: a CLI's own default can be a mode that does not ask
+	// (Claude Code 2.1.351 started in auto mode in a fresh home). A profile
+	// without a "default" entry starts the CLI bare, on its own default.
+	// "cli" is never looked up: it starts every CLI bare, so its own settings
+	// and the account's decide.
 	Permission map[string][]string
 	// EnterDelay is the pause between pasting a prompt and pressing Enter. A CLI
 	// that reads a paste in pieces takes an Enter that arrives with the last
@@ -34,7 +39,8 @@ type Launch struct {
 // reads as anything else. The contract (LAUNCH_VALUE_PATTERN) holds the same.
 var LaunchValue = regexp.MustCompile(`^[A-Za-z0-9._:/@-]{1,128}$`)
 
-// Argv is the command line for model, effort and mode; empty values are left out.
+// Argv is the command line for model, effort and mode. An empty model or effort
+// is left out; an empty mode is "default". Mode "cli" adds no flag.
 func (l Launch) Argv(model, effort, mode string) ([]string, error) {
 	argv := []string{l.Command}
 	fill := func(flags []string, value, code string) error {
@@ -58,14 +64,17 @@ func (l Launch) Argv(model, effort, mode string) ([]string, error) {
 	if err := fill(l.Effort, effort, "LAUNCH_EFFORT_UNSUPPORTED"); err != nil {
 		return nil, err
 	}
-	if mode != "" && mode != "default" {
-		flags, ok := l.Permission[mode]
-		if !ok {
-			return nil, fmt.Errorf("LAUNCH_PERMISSION_UNSUPPORTED")
-		}
-		argv = append(argv, flags...)
+	if mode == "" {
+		mode = "default"
 	}
-	return argv, nil
+	if mode == "cli" {
+		return argv, nil
+	}
+	flags, ok := l.Permission[mode]
+	if !ok && mode != "default" {
+		return nil, fmt.Errorf("LAUNCH_PERMISSION_UNSUPPORTED")
+	}
+	return append(argv, flags...), nil
 }
 
 // CommandLine is what is typed into the shell: the argv quoted for a POSIX

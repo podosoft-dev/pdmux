@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Upgrade notes
+
+- **A coding CLI started in the default permission mode now asks first.** The editor calls that
+  mode **Ask first**, and the agent starts the CLI with that CLI's flag for the mode that asks
+  before it edits a file or runs a command, whatever the CLI's or the account's own settings say:
+  Claude Code `--permission-mode default`, Codex a read-only sandbox with
+  `--ask-for-approval on-request`, Gemini CLI `--approval-mode default`. Before, such a start typed
+  the bare command, so a CLI set to run without asking (Claude Code in auto mode, for one) did.
+  Existing workflows change with no edit: their `agent.start` steps in the default mode ask from
+  the first start after the host's agent updates. opencode has no such flag and still starts on its
+  own permission rules.
+  To keep a step from asking, open it and choose a mode that never asks under **Permissions**:
+  **Ask before nothing (bypass)**, offered for every built-in CLI, or, for Claude Code, **The CLI
+  decides for itself (auto)**.
+  To leave it to the CLI, choose **Follow CLI settings**: the agent starts the CLI with no
+  permission flag, so the CLI's and the account's own settings decide whether it asks, as the
+  default mode did before. A host whose agent is older than this release starts it the same way.
+
 ## 0.25.0
 
 ### Upgrade notes

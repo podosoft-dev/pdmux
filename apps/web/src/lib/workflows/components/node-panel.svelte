@@ -62,6 +62,7 @@
     linesOf,
     nodeFields,
     nodeTitle,
+    permissionChoices,
     permissionHint,
     programChoices,
     sessionChoices,
@@ -548,9 +549,9 @@
     <p class="text-muted-foreground text-xs" data-testid="workflow-effort-hint">{supported || !program ? copy.sheet.effortHint : fmt(copy.sheet.effortNotSupported, { program: program.label })}</p>
   {:else if spec.widget === "permission"}
     {@const program = programOf(current)}
-    {@const modes = program?.permissions ?? []}
+    {@const modes = permissionChoices(program)}
     {@const chosen = text(value) === "default" ? "" : text(value)}
-    <Select.Root type="single" value={chosen || UNSET} disabled={!editable || (modes.length === 0 && !chosen)} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+    <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
       <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.permissionDefault}</Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.permissionDefault}</Select.Item>

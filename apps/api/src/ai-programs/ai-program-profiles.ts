@@ -51,14 +51,19 @@ export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
   const ownRules = hasScreenRules(spec);
   // The rows that show which mode the CLI is in are drawn by the CLI, like its screen: kept while
   // the built-in's screen rules are, so a start in `auto` can still tell the CLI did not take it
-  // (the manual mode's row only with arguments for `auto`: that is all it is read for).
+  // (the manual mode's row with its flag, or with arguments for `auto`: what it is read for).
   const shownOf = (mode: string): { shown?: string } => {
     const shown = ownRules ? undefined : builtin?.launch?.permission?.find((entry) => entry.mode === mode)?.shown;
     return shown === undefined ? {} : { shown };
   };
-  const manual = permissionArgsOf(spec, "auto").length > 0 ? shownOf("default") : {};
+  // ⚠ ASK FIRST KEEPS THE BUILT-IN'S FLAG. A definition has no field for the mode that asks, and the
+  // agent starts a profile without a `default` entry bare, on the CLI's own default, which can be a
+  // mode that never asks. An override of a built-in carries the built-in's arguments for it, whatever
+  // its screen rules: a CLI that does not know them fails to start, where a bare start might never ask.
+  const asks = [...(builtin?.launch?.permission?.find((entry) => entry.mode === "default")?.args ?? [])];
+  const manual = asks.length > 0 || permissionArgsOf(spec, "auto").length > 0 ? shownOf("default") : {};
   const permission = [
-    ...(manual.shown === undefined ? [] : [{ mode: "default", args: [], ...manual }]),
+    ...(asks.length === 0 && manual.shown === undefined ? [] : [{ mode: "default", args: asks, ...manual }]),
     ...PROGRAM_PERMISSION_MODES.flatMap((mode) => {
       const args = permissionArgsOf(spec, mode);
       return args.length > 0 ? [{ mode, args, ...shownOf(mode) }] : [];

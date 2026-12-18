@@ -524,15 +524,26 @@ export function constraintText(field: WorkflowField, copy: Copy): string | null 
 }
 
 /**
- * The line under the permission select. A program with no mode says so; plan first with
+ * The modes the permission select offers after Ask first (`default`, its empty value): the CLI's own
+ * settings (`cli`, no flag, so every program takes it), then the modes the program has arguments for.
+ */
+export function permissionChoices(program: { permissions: readonly string[] } | undefined): string[] {
+  return ["cli", ...(program?.permissions ?? [])];
+}
+
+/**
+ * The line under the permission select. Following the CLI's settings says no flag goes with it; a
+ * program with no mode says so; plan first with
  * bypass on offer says what its plan mode does not ask about (Claude Code's own start
  * notice), since "plan" reads as "changes nothing yet" and here it is not held back by
- * prompts; every other choice keeps the general line about the program default.
+ * prompts; the mode that never asks says so; every other choice keeps the line about Ask first.
  */
 export function permissionHint(chosen: string, program: { label: string; permissions: readonly string[] } | undefined, copy: Copy): string {
+  if (chosen === "cli") return copy.sheet.permissionCli;
   if (program && program.permissions.length === 0) return fmt(copy.sheet.permissionLimited, { program: program.label });
   if (chosen === "planBypass") return copy.sheet.permissionPlanBypass;
   if (chosen === "auto") return copy.sheet.permissionAuto;
+  if (chosen === "bypass") return copy.sheet.permissionBypass;
   return copy.sheet.permissionHint;
 }
 

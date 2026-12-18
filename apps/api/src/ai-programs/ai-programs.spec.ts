@@ -68,7 +68,9 @@ describe("[TC-PDFLOW-027] an organization's AI programs reach its agents", () =>
     expect(profile.rules).toEqual(claude?.rules);
     expect(profile.prompt).toBe(claude?.prompt);
     expect(profile.names).toEqual(claude?.names);
-    expect(profile.launch).toMatchObject({ command: "/opt/claude/bin/claude", effort: [], permission: [] });
+    // Its only mode is the built-in's Ask first (`[TC-PDAUTO-297]`): it has no arguments for any other.
+    expect(profile.launch).toMatchObject({ command: "/opt/claude/bin/claude", effort: [] });
+    expect(profile.launch?.permission?.map((entry) => entry.mode)).toEqual(["default"]);
   });
 
   it("[TC-PDFLOW-027] lists the built-ins, replaced in place, then the scope's own", () => {

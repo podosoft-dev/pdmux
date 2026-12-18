@@ -788,7 +788,9 @@ describe("[TC-PDFLOW-073] plan first with bypass on offer is its own mode in the
       expect(hint).toBe(copy.sheet.permissionPlanBypass);
       expect(hint).toContain(catalog === english ? "does not ask before most commands" : "명령과 편집을 실행하기 전에 묻지 않습니다");
       // The other choices keep the general line; a program without modes still says so.
-      for (const chosen of ["", "plan", "bypass"]) expect(permissionHint(chosen, claude, copy)).toBe(copy.sheet.permissionHint);
+      for (const chosen of ["", "plan"]) expect(permissionHint(chosen, claude, copy)).toBe(copy.sheet.permissionHint);
+      // The mode that never asks has its own line ([TC-PDAUTO-291]).
+      expect(permissionHint("bypass", claude, copy)).toBe(copy.sheet.permissionBypass);
       expect(permissionHint("planBypass", { label: "Aider", permissions: [] }, copy)).toContain("Aider");
     }
   });
