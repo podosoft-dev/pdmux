@@ -34,7 +34,7 @@ func newEngineRig(t *testing.T, version string) *engineRig {
 }
 
 func (r *engineRig) factory(int, int, string) (Process, error) {
-	return &namedTestProcess{pid: int(r.pids.Add(1)) + 1000, output: make(chan []byte, 32), exited: make(chan *int, 1)}, nil
+	return &namedTestProcess{pid: NoProcess + int(r.pids.Add(1)), output: make(chan []byte, 32), exited: make(chan *int, 1)}, nil
 }
 
 func (r *engineRig) serve(dir string) {

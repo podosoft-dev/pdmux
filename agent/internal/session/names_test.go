@@ -58,7 +58,7 @@ func legacyNamesFixture(t *testing.T) (*Client, *Engine) {
 	}
 	var created atomic.Int32
 	engine := NewEngine(func(int, int, string) (Process, error) {
-		return &namedTestProcess{pid: int(created.Add(1)) + 100, output: make(chan []byte, 32), exited: make(chan *int, 1)}, nil
+		return &namedTestProcess{pid: NoProcess + int(created.Add(1)), output: make(chan []byte, 32), exited: make(chan *int, 1)}, nil
 	})
 	var workers sync.WaitGroup
 	workers.Go(func() {

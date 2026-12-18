@@ -16,7 +16,7 @@ type screenProcess struct {
 	once    sync.Once
 }
 
-func (p *screenProcess) Pid() *int               { value := 123; return &value }
+func (p *screenProcess) Pid() *int               { value := NoProcess; return &value }
 func (p *screenProcess) Write(data string) error { p.written <- data; return nil }
 func (p *screenProcess) Resize(int, int) error   { return nil }
 func (p *screenProcess) Kill()                   { p.once.Do(func() { close(p.output); code := 0; p.exit <- &code }) }

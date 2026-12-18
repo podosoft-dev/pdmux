@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+// NoProcess is where the fakes of this package start numbering their processes.
+// Linux gives no process a number of 4194304 (PID_MAX_LIMIT) or more, whatever
+// pid_max says, so reading /proc for a fake never finds a program that happens
+// to run on this machine. Exported for the specs in session_test.
+const NoProcess = 1 << 30
+
 // restoreProcess is a PTY that ends only when told to, with the exit status the
 // test chooses — the distinction restore depends on.
 type restoreProcess struct {
@@ -47,7 +53,7 @@ type restoreSpawner struct {
 func (s *restoreSpawner) spawn(_ int, _ int, directory string) (Process, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	process := newRestoreProcess(1000 + len(s.processes))
+	process := newRestoreProcess(NoProcess + len(s.processes))
 	s.directories = append(s.directories, directory)
 	s.processes = append(s.processes, process)
 	s.count.Add(1)
@@ -341,7 +347,7 @@ func TestNativeRebootRestore(t *testing.T) {
 		if _, _, err := engine.Open(Request{Action: "create", Name: "w1", Directory: directory}); err != nil {
 			t.Fatal(err)
 		}
-		// The fake process's pid is not a real process here, so nothing can be
+		// No process can have the fake's number (NoProcess), so nothing can be
 		// read; the refresh must keep the directory it already had.
 		engine.RefreshRestore()
 		entries := readRestore(t, root).Entries
@@ -387,4 +393,35 @@ func TestNativeRebootRestore(t *testing.T) {
 func twoDigits(i int) string {
 	const digits = "0123456789"
 	return string([]byte{digits[i/10%10], digits[i%10]})
+}
+
+func TestNativeFakeProcessNumbers(t *testing.T) {
+	const pidMaxLimit = 4194304 // Linux's PID_MAX_LIMIT on 64-bit, the highest it has
+	engines := map[string]func(*testing.T) *Engine{
+		"restore": func(*testing.T) *Engine { return NewEngine((&restoreSpawner{}).spawn) },
+		"rig":     func(t *testing.T) *Engine { return NewEngine(newEngineRig(t, "0.1.40").factory) },
+		"legacy":  func(t *testing.T) *Engine { _, engine := legacyNamesFixture(t); return engine },
+		"screen": func(*testing.T) *Engine {
+			return NewEngine(func(int, int, string) (Process, error) {
+				return &screenProcess{output: make(chan []byte, 8), exit: make(chan *int, 1), written: make(chan string, 64)}, nil
+			})
+		},
+	}
+	for name, start := range engines {
+		t.Run("[TC-PDTERM-259] no process on this machine can have the number of a fake: "+name, func(t *testing.T) {
+			engine := start(t)
+			t.Cleanup(engine.Close)
+			view, info, err := engine.Open(Request{Action: "create", Name: "fake", Cols: 80, Rows: 24})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer view.Close()
+			if info.PID == nil {
+				t.Fatal("the fake has no number")
+			}
+			if *info.PID < pidMaxLimit {
+				t.Fatalf("the fake's number %d can belong to a real process", *info.PID)
+			}
+		})
+	}
 }

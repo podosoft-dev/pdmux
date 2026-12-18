@@ -29,7 +29,7 @@ func newSendProcess() *sendProcess {
 }
 
 func (p *sendProcess) Pid() *int {
-	pid := 4242
+	pid := session.NoProcess
 	return &pid
 }
 
@@ -107,6 +107,13 @@ func refusedWith(t *testing.T, err error, code string) {
 }
 
 func TestSendGuard(t *testing.T) {
+	t.Run("[TC-PDTERM-259] no process on this machine can have the number of a fake: send", func(t *testing.T) {
+		// 4194304 is Linux's PID_MAX_LIMIT: every real number is below it.
+		if pid := *newSendProcess().Pid(); pid < 4194304 {
+			t.Fatalf("the fake's number %d can belong to a real process", pid)
+		}
+	})
+
 	t.Run("[TC-PDAUTO-013] send writes only while the session is what the caller judged", func(t *testing.T) {
 		process := newSendProcess()
 		engine, view, id := openSend(t, process)
@@ -127,7 +134,7 @@ func TestSendGuard(t *testing.T) {
 		}
 
 		wrong := guard()
-		wrong.Pgid = 4242
+		wrong.Pgid = *process.Pid()
 		_, err = engine.Send(id, "to the shell", wrong)
 		refusedWith(t, err, "SEND_FOREGROUND_CHANGED")
 		unknown := guard()
@@ -198,7 +205,7 @@ func TestSendGuard(t *testing.T) {
 		judged := activityOf(t, engine, id)
 		// The CLI exits while the prompt waits: the shell would run it.
 		err := queued(&session.SendGuard{Paste: true, Pgid: 4300, InputSeq: judged.InputSeq}, func() {
-			process.set(func(p *sendProcess) { p.pgid = 4242 })
+			process.set(func(p *sendProcess) { p.pgid = *p.Pid() })
 			close(hold)
 		})
 		refusedWith(t, err, "SEND_FOREGROUND_CHANGED")
