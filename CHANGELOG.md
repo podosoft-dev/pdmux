@@ -2,8 +2,13 @@
 
 ## Unreleased
 
+## 0.26.0
+
 ### Upgrade notes
 
+- **Hosts update their agent to 0.1.52 by themselves** when they reconnect to the updated server,
+  unless an organization turned automatic agent updates off. Everything below that happens on a host
+  needs it.
 - **A coding CLI started in the default permission mode now asks first.** The editor calls that
   mode **Ask first**, and the agent starts the CLI with that CLI's flag for the mode that asks
   before it edits a file or runs a command: Claude Code `--permission-mode default`, Codex a
@@ -15,8 +20,8 @@
   Existing workflows change with no edit: their `agent.start` steps in the default mode ask from
   the first start after the host's agent updates. The same holds where an organization defines its
   own path for a built-in CLI: such a definition has no field for the mode that asks, and the agent
-  starts it with the built-in's flag for Ask first rather than bare. opencode has no such flag and still starts on its
-  own permission rules.
+  starts it with the built-in's flag for Ask first rather than bare. opencode has no such flag and
+  still starts on its own permission rules.
   To keep a step from asking, open it and choose a mode that never asks under **Permissions**:
   **Ask before nothing (bypass)**, offered for every built-in CLI, or, for Claude Code, **The CLI
   decides for itself (auto)**.
@@ -36,18 +41,59 @@
   with any agent when nobody typed in the session since the run's last request, and with agents
   0.1.52 or later also by the box's text. With agents 0.1.52 or later, a permission question the
   stop key closed is reported as `STOP_QUESTION_REFUSED`, which names the tool the question asked
-  about when the CLI's hook did.
-- **`agent.stop` sees more of what its stop key did.** It now sees a question its stop key closed
-  even when Claude Code reports only an `Interrupt` hook, with no question hook before it, and with
-  agent 0.1.52 or newer it recognises the run's own prompt put back in the input box by its text,
-  not only by the time of a person's last input. As root, the agent no longer reads a service file
-  that has another name or another owner, or that it reaches through a link another account made.
+  about when the CLI's hook did. Such a question is seen even when Claude Code reports only an
+  `Interrupt` hook, with no question hook before it.
+- **The host page's hook card gives a command that runs as pasted.** It quotes the agent's path for
+  POSIX shells, spaces and quotes included, as under Application Support on macOS, and names the
+  account to run it as, without sudo. A path that no quoting reads the same in every common shell
+  (one with a backslash or `!`), or no usable path, is replaced by a line that finds the running
+  agent among the pasting account's own processes. A Windows host is offered no command and nothing
+  that would install hooks, and the card says why: the hooks call the agent through a POSIX shell.
+- **A CLI whose hooks run but reach no session shows No signal instead of Installed.** pdmux then
+  reads that CLI's turns from the screen, which can be late, and asks nobody to act. The mark needs
+  a hook run from a process with no terminal of its own within the last day and no hook reaching a
+  session for ten minutes, and it clears by itself once a hook reaches a session again. Codex is the
+  case seen: it runs the hooks of every session from one shared background process. Such a process
+  no longer changes the state of the terminal that started it.
+- **A queued run says why it waits**: its owner already has as many runs going as one person may
+  have at once, the workflow has as many open as its `maxRuns` allows, or workflows are switched
+  off. The run page, the run list and the status board say it in a sentence with the limit and the
+  number of open runs, and the run's new `queueReason` field, described in the MCP run reads,
+  carries the same. A run waiting in a lock group's line keeps only that wait. A team member who
+  reads the run through a share is told the reason without the owner's limit and open count.
+- As root, the agent no longer reads a service file that has another name or another owner, or that
+  it reaches through a link another account made.
+- As root, the install script and the agent's `install` and `doctor` commands also refuse to write
+  through a link at or beside a destination: each file is written under a new name, given its mode
+  and owner, and renamed into place. They refuse to read a config file through a symbolic or hard
+  link, a file its folder's owner does not own, or a folder on the way that is a link another
+  account made. An upgrade refuses to run, copy from or write through anything in a folder another
+  account can change: the new build is downloaded, checked and run from a folder only root can use,
+  and the upgrade stops before it changes anything when there is no such folder. Folders the install
+  script creates are `0755` whatever the umask. A system install that copies the agent to
+  `/opt/pdmux/bin` says that the copy on root's `PATH` is left as it is and is not updated with the
+  service's.
 
 ### Fixed
 
 - **A start whose host could not be read just before it was sent now fails at once as
   `HOST_READ_FAILED`.** Nothing was sent, the session is freed, and trying the step again starts the
   CLI as a first start would. Before, the request was left waiting while it held the session.
+- **A command step, a judge, or a judge answering a CLI's question keeps its result over a server
+  restart.** The agent keeps the results of commands that ended while it had no connection, at most
+  32 and none older than an hour, and sends them oldest first after it reconnects. A result goes to
+  the step that sent the command, and a second copy of it changes nothing. They are kept in memory,
+  so an agent that restarts in between loses them. A judge whose question never got a result says
+  which question it was and that its cost is not known. Before, the result was lost when the server
+  restarted while the command ran.
+- **A pane that watches a tmux session shows it as missing when the session has ended.** Before, a
+  session that ended just before the open reached the agent was made again under the same name, new
+  and empty, and a pane saved on a tmux session that was gone came back as a new native session.
+  Such an open now only attaches and creates nothing. Other opens still attach or create.
+- **The API and the worker no longer fail at startup on a first deploy that starts them together
+  with `migrate:all`.** Their schema check could create the migrations table at the same moment as
+  the migrator and fail on a duplicate row. It now only reads that table, and only the migrator
+  creates it; while the table is missing, every migration counts as pending.
 
 ## 0.25.0
 
