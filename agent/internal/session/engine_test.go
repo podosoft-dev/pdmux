@@ -2,6 +2,10 @@ package session_test
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +22,93 @@ func factory(cols, rows int, directory string) (session.Process, error) {
 		return nil, err
 	}
 	return term.Spawn(term.Spec{File: resolved.File, Args: resolved.Args, Cols: cols, Rows: rows, Dir: directory})
+}
+
+// shells is factory for a test that Windows runs: the test ends after the shells
+// it started. Engine.Close only asks them to end and returns, so the last test of
+// the package left its shells running on the CI machine. An empty session list does
+// not say that they ended either, so this waits for the processes themselves.
+// Elsewhere the engine reaps its shells, and a second wait here would race with it.
+func shells(t *testing.T) session.Factory {
+	return func(cols, rows int, directory string) (session.Process, error) {
+		process, err := factory(cols, rows, directory)
+		if err != nil || runtime.GOOS != "windows" {
+			return process, err
+		}
+		// The handle is opened now, so it names this shell after its number is reused.
+		shell, err := os.FindProcess(*process.Pid())
+		if err != nil {
+			t.Errorf("cannot watch the shell: %v", err)
+			return process, nil
+		}
+		t.Cleanup(func() {
+			if err := ended(shell, 20*time.Second); err != nil {
+				t.Errorf("shell %d: %v", shell.Pid, err)
+			}
+		})
+		return process, nil
+	}
+}
+
+// prompted waits until each shell of the engine has printed something, its prompt.
+// A test that ends its shells right after it started them defers this after Close,
+// so it runs before. Closing a Windows console while its shell is still starting can
+// leave that shell running for good: a CI run had two of them after 20 s, while every
+// shell whose output a test had read ended at once. That is the agent's to fix, not a test's.
+func prompted(t *testing.T, engine *session.Engine) {
+	t.Helper()
+	if t.Failed() {
+		return
+	}
+	for _, info := range engine.List() {
+		eventually(t, func() bool {
+			_, lines, err := engine.Tail(info.ID)
+			return err != nil || strings.Join(lines, "") != ""
+		})
+	}
+}
+
+// ended waits for a process to end. One that outlives the limit is killed, and
+// that is an error: nothing is left behind, and nobody takes it for a clean end.
+func ended(process *os.Process, limit time.Duration) error {
+	done := make(chan error, 1)
+	go func() { _, err := process.Wait(); done <- err }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(limit):
+	}
+	killed := process.Kill()
+	select {
+	case <-done:
+		return fmt.Errorf("still running after %v, killed", limit)
+	case <-time.After(10 * time.Second):
+		return fmt.Errorf("still running after %v and a kill (%v)", limit, killed)
+	}
+}
+
+func TestNativeShellEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	t.Run("[TC-PDTERM-264] a process that does not end is killed and reported", func(t *testing.T) {
+		command, _ := frozen(ctx, t, "")
+		if err := ended(command.Process, 100*time.Millisecond); err == nil {
+			t.Fatal("a running process passed for one that ended")
+		}
+		// Only a process that was not waited for yet can still be killed.
+		if command.Process.Kill() == nil {
+			t.Fatal("the process was left running")
+		}
+	})
+	t.Run("[TC-PDTERM-264] a process that ended passes", func(t *testing.T) {
+		command := exec.CommandContext(ctx, os.Args[0], "-test.run=^$")
+		if err := command.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := ended(command.Process, 20*time.Second); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // eventually returns as soon as the condition holds, so its deadline costs nothing on
@@ -38,8 +129,9 @@ func eventually(t *testing.T, condition func() bool) {
 
 func TestNativePersistence(t *testing.T) {
 	t.Run("[TC-PDTERM-023] native attachment preserves a shell without tmux", func(t *testing.T) {
-		engine := session.NewEngine(factory)
+		engine := session.NewEngine(shells(t))
 		defer engine.Close()
+		defer prompted(t, engine)
 		large, info, err := engine.Open(session.Request{Action: "create", Name: "native", Cols: 120, Rows: 40})
 		if err != nil {
 			t.Fatal(err)
@@ -75,8 +167,9 @@ func TestNativePersistence(t *testing.T) {
 		eventually(t, func() bool { return len(engine.List()) == 0 })
 	})
 	t.Run("[TC-PDTERM-022] viewers have independent geometry and cursor tracking", func(t *testing.T) {
-		engine := session.NewEngine(factory)
+		engine := session.NewEngine(shells(t))
 		defer engine.Close()
+		defer prompted(t, engine)
 		large, info, err := engine.Open(session.Request{Action: "create", Name: "sizes", Cols: 120, Rows: 40})
 		if err != nil {
 			t.Fatal(err)
@@ -132,7 +225,7 @@ func TestLocalIPC(t *testing.T) {
 		defer cancel()
 		root := t.TempDir()
 		finished := make(chan error, 1)
-		go func() { finished <- session.Serve(ctx, root, "test", factory) }()
+		go func() { finished <- session.Serve(ctx, root, "test", shells(t)) }()
 		client := &session.Client{Root: root}
 		eventually(t, func() bool { _, err := client.Request(ctx, session.Request{Action: "ping"}); return err == nil })
 		attachment, err := client.Attach(ctx, session.Request{Action: "create", Name: "ipc", Cols: 80, Rows: 24})
@@ -145,6 +238,11 @@ func TestLocalIPC(t *testing.T) {
 		if err != nil || len(reply.Sessions) != 1 {
 			t.Fatalf("list: %+v %v", reply, err)
 		}
+		// Its prompt first, for the reason prompted gives.
+		eventually(t, func() bool {
+			reply, err := client.Request(ctx, session.Request{Action: "tail", ID: id})
+			return err == nil && strings.Join(reply.Lines, "") != ""
+		})
 		if _, err := client.Request(ctx, session.Request{Action: "terminate", ID: id}); err != nil {
 			t.Fatal(err)
 		}
@@ -169,8 +267,9 @@ func TestLocalIPC(t *testing.T) {
 
 func TestNativeRename(t *testing.T) {
 	t.Run("[TC-PDUI-237] renaming preserves UUID PTY history viewers and attachment", func(t *testing.T) {
-		engine := session.NewEngine(factory)
+		engine := session.NewEngine(shells(t))
 		defer engine.Close()
+		defer prompted(t, engine)
 		view, original, err := engine.Open(session.Request{Action: "create", Name: "old", Cols: 80, Rows: 24})
 		if err != nil {
 			t.Fatal(err)
@@ -203,7 +302,7 @@ func TestNativeRename(t *testing.T) {
 		if _, _, err := engine.Open(session.Request{Action: "attach", Name: "old"}); err == nil {
 			t.Fatal("old name still resolves")
 		}
-		other, otherInfo, err := engine.Open(session.Request{Action: "create", Name: "taken"})
+		other, otherInfo, err := engine.Open(session.Request{Action: "create", Name: "taken", Cols: 80, Rows: 24})
 		if err != nil {
 			t.Fatal(err)
 		}

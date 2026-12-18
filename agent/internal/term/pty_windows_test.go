@@ -77,12 +77,21 @@ func TestWindowsConPTY(t *testing.T) {
 			t.Fatalf("output: %q", output.String())
 		}
 	})
-	t.Run("[TC-PDDESKTOP-018] closes only its console and reports a killed process", func(t *testing.T) {
+	t.Run("[TC-PDDESKTOP-018][TC-PDTERM-263] closes only its console and reports a killed process", func(t *testing.T) {
 		shell := resolveShell(os.Getenv)
 		process, err := Spawn(Spec{File: shell.File, Args: []string{"-NoLogo", "-NoProfile", "-Command", "Write-Output READY; Start-Sleep 120"}, Cols: 80, Rows: 24})
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Opened while the shell runs, so it still names this one after it ended.
+		running, err := os.FindProcess(*process.Pid())
+		if err != nil {
+			process.Kill()
+			t.Fatal(err)
+		}
+		// A failed check must not leave the shell to its sleep. After a clean end
+		// this does nothing.
+		defer func() { _ = running.Kill() }()
 		chunks, _ := windowsOutput(t, process)
 		timer := time.NewTimer(20 * time.Second)
 		defer timer.Stop()
@@ -109,6 +118,18 @@ func TestWindowsConPTY(t *testing.T) {
 			}
 		case <-timer.C:
 			t.Fatal("console survived Kill")
+		}
+		// Exit tells that the console is closed. The test ends after the shell did,
+		// or the shell outlives the test process.
+		ended := make(chan error, 1)
+		go func() { _, err := running.Wait(); ended <- err }()
+		select {
+		case err := <-ended:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-timer.C:
+			t.Fatal("the shell outlived its console")
 		}
 	})
 }

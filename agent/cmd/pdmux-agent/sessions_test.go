@@ -17,7 +17,7 @@ import (
 )
 
 func TestNativeSessionCLI(t *testing.T) {
-	t.Run("[TC-PDTERM-026] CLI and agent replacement preserve a native program without tmux", func(t *testing.T) {
+	t.Run("[TC-PDTERM-026][TC-PDTERM-263] CLI and agent replacement preserve a native program without tmux", func(t *testing.T) {
 		directory := t.TempDir()
 		binary := filepath.Join(directory, "pdmux-agent")
 		if runtime.GOOS == "windows" {
@@ -43,6 +43,25 @@ func TestNativeSessionCLI(t *testing.T) {
 		defer cancel()
 		var outputMu sync.Mutex
 		var output []byte
+		// On Windows the shell belongs to the detached engine, and neither the empty
+		// session list nor the engine's shutdown says that its process ended. Cleanups
+		// run last first: this one waits after the next one has ended the session.
+		var shell *os.Process
+		t.Cleanup(func() {
+			if shell == nil {
+				return
+			}
+			ended := make(chan error, 1)
+			go func() { _, err := shell.Wait(); ended <- err }()
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Errorf("shell %d: %v", shell.Pid, err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Errorf("shell %d outlived its session; killing it: %v", shell.Pid, shell.Kill())
+			}
+		})
 		t.Cleanup(func() {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
@@ -101,6 +120,12 @@ func TestNativeSessionCLI(t *testing.T) {
 			original = reply.Sessions[0]
 			return true
 		})
+		if runtime.GOOS == "windows" {
+			var err error
+			if shell, err = os.FindProcess(*original.PID); err != nil {
+				t.Fatal(err)
+			}
+		}
 		command := "PDMUX_RETAINED=STATE; printf 'BEFORE_%s\\n' \"$PDMUX_RETAINED\"\r"
 		if runtime.GOOS == "windows" {
 			command = "$env:PDMUX_RETAINED='STATE'; Write-Output ('BEFORE_' + $env:PDMUX_RETAINED)\r"
