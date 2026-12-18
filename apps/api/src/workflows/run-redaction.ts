@@ -72,20 +72,19 @@ export function approvalForReadKey<T extends { title: string; message: string; n
   return { ...rest, title: approval.nodeId, message: "" } as T;
 }
 
-/** Keys of a workflow definition that name one of the owner's folders or hosts. */
-const OWNER_PLACE_KEYS: ReadonlySet<string> = new Set(["cwd", "hostId", "hostIds"]);
+/**
+ * Keys of a workflow definition that name one of the owner's folders or hosts, or other people: an approval's
+ * `approvers` are user ids of the owner's teammates, who need not be in the reader's team.
+ */
+const WITHHELD_DEFINITION_KEYS: ReadonlySet<string> = new Set(["cwd", "hostId", "hostIds", "approvers"]);
 
 /**
  * A workflow's definition as a member reads it through a team share, as `shown` gives them a run: no step's
- * working folder and no host id of the owner's. The steps, their commands and edges stay, to draw. Not the
- * owner-only export, which is the document as saved.
+ * working folder, no host id of the owner's and no approver's user id. The steps, their commands and edges stay,
+ * to draw. Not the owner-only export, which is the document as saved.
  */
 export function definitionForSharedReader<T>(definition: T): T {
-  return withoutOwnerPlaces(definition) as T;
-}
-
-function withoutOwnerPlaces(value: unknown): unknown {
-  return withoutKeys(value, OWNER_PLACE_KEYS);
+  return withoutKeys(definition, WITHHELD_DEFINITION_KEYS) as T;
 }
 
 /**
@@ -109,16 +108,30 @@ function withoutOwnerFields(value: unknown): unknown {
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). What the steps did and said, their states and the session's name stay,
  * to draw the run and say that somebody typed. An answer that holds a run (`{ run }`) is given with its run so.
+ *
+ * ⚠ NOR ANOTHER PERSON'S ID. An approval step's `approvers`, who decided it (`decision.byId`) and with which key
+ * (`decision.via.keyId`), and who changed the run (`changes[].byId`) are user and key ids of the owner's teammates,
+ * who need not be in the reader's team. Their names stay: the page says who, by name.
  */
 export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(value: T): T {
   if (!("steps" in value)) return { ...value, run: runForSharedReader(value.run) };
   return {
     ...value,
     definition: definitionForSharedReader(value.definition),
-    steps: value.steps.map((step) => ({ ...(withoutOwnerFields(step) as StepView), hostId: null })),
+    steps: value.steps.map((step) => withoutPeople({ ...(withoutOwnerFields(step) as StepView), hostId: null })),
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
+    changes: value.changes.map(({ byId: _byId, ...change }) => change),
   } as T;
+}
+
+/** A step without the ids of the people it names: the approvers its approval opened with, and who decided it with which key. */
+function withoutPeople(step: StepView): StepView {
+  const output = step.output && "approvers" in step.output ? Object.fromEntries(Object.entries(step.output).filter(([key]) => key !== "approvers")) : step.output;
+  if (!step.decision) return { ...step, output };
+  const { byId: _byId, via, ...decision } = step.decision;
+  const keyless = via && "keyId" in via ? (({ keyId: _keyId, ...rest }) => rest)(via) : via;
+  return { ...step, output, decision: { ...decision, ...(keyless ? { via: keyless } : {}) } as StepView["decision"] };
 }
 
 function withoutKeys(value: unknown, keys: ReadonlySet<string>): unknown {

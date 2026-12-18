@@ -5,6 +5,7 @@ import {
   SHARE_LEVEL_RANK,
   updateShareInputSchema,
   type ListShare,
+  type ListSharing,
   type ShareLevel,
   type ShareRecord,
   type SharedSession,
@@ -261,6 +262,16 @@ export class SharesService {
    */
   async sharedHosts(session: ScopedSession): Promise<{ hostId: string; homeScope: string; teamId: string; teamName: string; level: ShareLevel }[]> {
     return (await this.sharedTo(session, "host")).map(({ id, ...share }) => ({ hostId: id, ...share }));
+  }
+
+  /**
+   * One entry's `sharing`, as the lists give a team's entry (`ListSharing`), for the share that let the caller in
+   * (`AccessService`): its team by the name the caller knows it by, and its level. A screen reads it to offer only
+   * what that level opens.
+   */
+  async sharingFor(session: ScopedSession, share: { teamId: string; level: ShareLevel }): Promise<ListSharing> {
+    const reach = await this.reach(session);
+    return { origin: "team", share: { teamId: share.teamId, teamName: reach ? teamNameOf(reach.mine, share.teamId) : "", level: share.level } };
   }
 
   /** `sharedHosts` for workflows. */

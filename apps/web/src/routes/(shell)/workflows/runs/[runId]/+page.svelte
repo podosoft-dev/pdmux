@@ -90,6 +90,7 @@
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
   import { subjectHref } from "#lib/workflows/queue-text.js";
+  import { runAccess } from "#lib/workflows/share-access.js";
   import type { PageData } from "./$types";
 
   let { data }: { data: PageData } = $props();
@@ -231,10 +232,15 @@
     }
     return out;
   });
-  /** The API's rule (owner or fleet administrator), mirrored to hide changes that would 403. */
-  const mayCancel = $derived(data.canManage || run.ownerId === data.user.id);
-  const editable = $derived(mayCancel ? editableNodes(run, definition, run.steps) : new Set<string>());
-  const recoverable = $derived(mayCancel ? recoverableStep(run, definition, run.steps) : null);
+  /**
+   * The API's rules (`share-access.ts`), mirrored to hide what would 403: the owner or a fleet administrator changes
+   * the run; through a team share nothing is changed and only a run the member started is cancelled, at `run`.
+   */
+  const access = $derived(runAccess(run, { userId: data.user.id, canManage: data.canManage }));
+  const mayChange = $derived(access.change);
+  const mayCancel = $derived(access.cancel);
+  const editable = $derived(mayChange ? editableNodes(run, definition, run.steps) : new Set<string>());
+  const recoverable = $derived(mayChange ? recoverableStep(run, definition, run.steps) : null);
   const focusEditable = $derived(focusNode !== null && editable.has(focusNode));
   const focusRecoverable = $derived(recoverable !== null && recoverable.nodeId === focusNode ? recoverable : null);
   const focusTitle = $derived(focusDef ? nodeTitle(focusDef, copy) : (focusNode ?? ""));
@@ -246,7 +252,7 @@
    * Continuing an ended run from the step in focus: a new run, this one unchanged. Offered to
    * whoever may change the run; why not, in a sentence, where the plan refuses.
    */
-  const focusContinue = $derived(mayCancel ? continueOffer(run, definition, focusNode) : null);
+  const focusContinue = $derived(mayChange ? continueOffer(run, definition, focusNode) : null);
   const focusContinueOk = $derived(focusContinue?.ok ? focusContinue : null);
   const focusContinueRefusal = $derived(continueRefusalText(focusContinue, titleOf, copy));
   const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy, cleanupStatus) : null);
@@ -524,11 +530,12 @@
     </div>
     {#if active && mayCancel}
       <div class="ms-auto flex shrink-0 items-center gap-2">
-        {#if run.status === "running"}
+        <!-- Through a share only Cancel: pausing a run stays with its owner. -->
+        {#if mayChange && run.status === "running"}
           <Button variant="outline" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.pause} disabled={busy} onclick={() => void change(() => workflowsApi.pauseRun(run.id, run.revision), copy.runView.paused)} data-testid="workflow-run-pause">
             <PauseIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.pause}</span>
           </Button>
-        {:else if run.status === "paused"}
+        {:else if mayChange && run.status === "paused"}
           <Button variant="outline" size="sm" class="pointer-coarse:h-11 max-[899px]:w-11 max-[899px]:px-0" title={copy.runView.resume} disabled={busy} onclick={() => void change(() => workflowsApi.resumeRun(run.id, run.revision), copy.runView.resumed)} data-testid="workflow-run-resume">
             <PlayIcon class="size-4" aria-hidden="true" /><span class="max-[899px]:sr-only">{copy.runView.resume}</span>
           </Button>
@@ -554,7 +561,7 @@
       {#if run.status === "paused"}
         <p class="text-muted-foreground shrink-0 text-sm" data-testid="workflow-run-paused">{copy.runView.pausedNotice}</p>
       {/if}
-      <RunStoppedLease {run} mayChange={mayCancel} onRun={(next) => { if (next.id === run.id) run = next; }} onStale={reload} />
+      <RunStoppedLease {run} {mayChange} onRun={(next) => { if (next.id === run.id) run = next; }} onStale={reload} />
       {#if run.dryRun && !run.onlyNodeId}
         {@const pauses = pauseAtEnd(definition, run.status, copy, true)}
         {#if pauses}<p class="text-muted-foreground shrink-0 text-sm break-words" data-testid="workflow-run-dry-pauses">{pauses}</p>{/if}
@@ -565,7 +572,7 @@
           <Button href={heldNote.href} variant="outline" size="sm" class="pointer-coarse:h-11" data-testid="workflow-run-held-open">{copy.selfPause.openWorkflow}</Button>
         </section>
       {/if}
-      <RunGroupWait {run} {now} {busy} onStart={mayCancel ? () => change(() => workflowsApi.startNow(run.id, run.revision), copy.groupWait.started) : undefined} />
+      <RunGroupWait {run} {now} {busy} onStart={mayChange ? () => change(() => workflowsApi.startNow(run.id, run.revision), copy.groupWait.started) : undefined} />
       {#if continuedFromText && run.continuedFrom}
         <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-continued-from">
           {#if run.continuedFrom.createdAt}
@@ -709,7 +716,7 @@
             <div class="flex min-h-8 min-w-0 items-center gap-2">
               <h2 id="workflow-run-cleanup-title" class="text-muted-foreground shrink-0 text-xs font-medium uppercase">{copy.runView.cleanup.title}</h2>
               <span class={["min-w-0 truncate text-xs", cleanupTone(cleanupStatus) === "bad" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-cleanup-outcome">{copy.runView.cleanup.outcomes[cleanupStatus]}</span>
-              {#if cleanupStatus === "running" && mayCancel}
+              {#if cleanupStatus === "running" && mayChange}
                 <Button variant="outline" size="sm" class="ms-auto shrink-0 pointer-coarse:h-11" disabled={busy} onclick={() => (stopCleanupOpen = true)} data-testid="workflow-run-cleanup-stop">
                   <CircleStopIcon class="size-4" aria-hidden="true" />{copy.runView.cleanup.stop}
                 </Button>

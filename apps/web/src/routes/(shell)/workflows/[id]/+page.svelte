@@ -54,7 +54,10 @@
   import WorkflowSettings from "#lib/workflows/components/workflow-settings.svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
   import { WorkflowEditor } from "#lib/workflows/editor-state.svelte.js";
-  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
+  import { editorAccess, teamLevel, WITHHELD_FROM_TEAM } from "#lib/workflows/share-access.js";
+  import ShareBadge from "#lib/team-shares/share-badge.svelte";
+  import { sharingOf } from "#lib/team-shares/list-origin.js";
+  import { addNode, autoLayout, canAddCleanup, cleanupEntryPosition, connect, indexIssues, insertBetween, kindsAfter, layoutIfCrowded, moveNodes, positionAfter, REPEAT_STEP_TYPES, removeEdges, removeNodes, setEdgeCondition, setEdgeMain, type NodeWords, type Point } from "#lib/workflows/graph.js";
   import { issueText } from "#lib/workflows/node-form.js";
   import type { TraceView, WorkflowDetail } from "#lib/workflows/types.js";
   import TracePanel from "#lib/workflows/components/trace-panel.svelte";
@@ -82,11 +85,20 @@
 
   /** The shell's phone layout: the header wraps and the node panel docks under the graph. */
   const phone = new MediaQuery(`max-width: ${SHELL_STACK_MAX_WIDTH - 1}px`, untrack(() => data.phoneHint));
-  const editable = $derived(detail.ownerId === data.user.id || data.canManage);
+  /**
+   * What this page offers (`share-access.ts`). Through a team share it is the owner's workflow to read: nothing that
+   * changes it, traces it, runs one node or hands out its document, and at `run` the run itself while it is on.
+   */
+  const access = $derived(editorAccess(detail, { userId: data.user.id, canManage: data.canManage }));
+  const team = $derived(teamLevel(detail) !== null);
+  const editable = $derived(access.edit);
+  /** A team's reader is given the definition without the owner's places and people: what that leaves "missing" is no problem of theirs. */
+  const issues = $derived(team ? [] : editor.issues);
+  const shownIndex = $derived(team ? indexIssues([]) : editor.index);
   const arranged = $derived(editor.draft.layout === WORKFLOW_LAYOUT_AUTO);
   // Cards that touch or overlap, for the note beside the canvas controls; a workflow that arranges itself has none to report.
   const crowdedCount = $derived(arranged ? 0 : crowdedCards(editor.draft).length);
-  const problemsLabel = $derived(fmt(copy.editor.problemCount, { count: editor.issues.length }));
+  const problemsLabel = $derived(fmt(copy.editor.problemCount, { count: issues.length }));
   // `?tab=runs` comes back from a run's screen to the list it was opened from.
   const requestedTab = untrack(() => page.url.searchParams.get("tab"));
   let tab = $state(requestedTab === "runs" || requestedTab === "settings" ? requestedTab : "editor");
@@ -346,7 +358,7 @@
       <Tabs.List class="h-full gap-5 rounded-none bg-transparent p-0">
         {@render tabTrigger("editor", PenLineIcon, copy.editor.tabs.editor, false)}
         {@render tabTrigger("runs", HistoryIcon, copy.editor.tabs.runs, false)}
-        {@render tabTrigger("settings", SettingsIcon, copy.editor.tabs.settings, editor.index.general.length > 0)}
+        {@render tabTrigger("settings", SettingsIcon, copy.editor.tabs.settings, shownIndex.general.length > 0)}
       </Tabs.List>
     </div>
     {#if !phone.current}
@@ -355,9 +367,16 @@
       </div>
     {/if}
     <div class="ml-auto flex shrink-0 items-center gap-1 min-[900px]:gap-2">
-      <Button variant="outline" class="max-[899px]:hidden" onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} title={copy.trace.openHint} data-testid="workflow-trace">
-        <RouteIcon class="size-4" aria-hidden="true" />{copy.trace.open}
-      </Button>
+      {#if access.trace}
+        <Button variant="outline" class="max-[899px]:hidden" onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} title={copy.trace.openHint} data-testid="workflow-trace">
+          <RouteIcon class="size-4" aria-hidden="true" />{copy.trace.open}
+        </Button>
+      {/if}
+      {#if access.run && !editable}
+        <Button variant="outline" class="max-[899px]:hidden" onclick={() => (runOpen = true)} data-testid="workflow-start-run">
+          <PlayIcon class="size-4" aria-hidden="true" />{copy.actions.run}
+        </Button>
+      {/if}
       {#if editable}
         <Button variant="outline" class="max-[899px]:hidden" disabled={editor.dirty} title={editor.dirty ? copy.editor.saveFirst : undefined} onclick={() => (runOpen = true)} data-testid="workflow-test-run">
           <PlayIcon class="size-4" aria-hidden="true" />{copy.editor.testRun}
@@ -370,6 +389,7 @@
           {saving ? copy.editor.saving : copy.editor.save}
         </Button>
       {/if}
+      {#if !team || (access.run && phone.current)}
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           {#snippet child({ props })}
@@ -381,13 +401,20 @@
         <DropdownMenu.Content align="end" class="min-w-48">
           <DropdownMenu.Label class="text-muted-foreground flex items-center gap-2 text-xs font-normal"><PopupIcon icon={TagIcon} /><span>{fmt(copy.editor.version, { version: detail.currentVersion })}</span></DropdownMenu.Label>
           <DropdownMenu.Separator />
-          <DropdownMenu.Item class="min-[900px]:hidden" onSelect={() => (traceOpen ? closeTrace() : openTrace())} data-testid="workflow-trace-menu"><PopupIcon icon={RouteIcon} />{copy.trace.open}</DropdownMenu.Item>
+          {#if access.trace}
+            <DropdownMenu.Item class="min-[900px]:hidden" onSelect={() => (traceOpen ? closeTrace() : openTrace())} data-testid="workflow-trace-menu"><PopupIcon icon={RouteIcon} />{copy.trace.open}</DropdownMenu.Item>
+          {/if}
           {#if editable}
             <DropdownMenu.Item class="min-[900px]:hidden" disabled={editor.dirty} onSelect={() => (runOpen = true)} data-testid="workflow-test-run-menu"><PopupIcon icon={PlayIcon} />{copy.editor.testRun}</DropdownMenu.Item>
+          {:else if access.run}
+            <DropdownMenu.Item class="min-[900px]:hidden" onSelect={() => (runOpen = true)} data-testid="workflow-start-run-menu"><PopupIcon icon={PlayIcon} />{copy.actions.run}</DropdownMenu.Item>
           {/if}
-          <DropdownMenu.Item onSelect={() => (jsonOpen = true)} data-testid="workflow-json-open"><PopupIcon icon={BracesIcon} />{copy.editor.json}</DropdownMenu.Item>
+          {#if access.json}
+            <DropdownMenu.Item onSelect={() => (jsonOpen = true)} data-testid="workflow-json-open"><PopupIcon icon={BracesIcon} />{copy.editor.json}</DropdownMenu.Item>
+          {/if}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
+      {/if}
     </div>
   </header>
 
@@ -398,7 +425,7 @@
     <div class="relative min-h-0 min-w-0 flex-1" data-testid="workflow-canvas-frame">
       <WorkflowCanvas
         definition={editor.draft}
-        issues={editor.index}
+        issues={shownIndex}
         {editable}
         {fitKey}
         {reveal}
@@ -432,9 +459,10 @@
         nodeId={panelNode}
         hosts={data.hosts}
         {editable}
-        canManage={data.canManage}
+        canManage={access.manage}
         enabledAt={detail.enabledAt}
-        workflow={{ id: detail.id, onChanged: (listener) => shell.feed.onWorkflowsChanged(listener) }}
+        withheld={team ? WITHHELD_FROM_TEAM : undefined}
+        workflow={access.nodeRun ? { id: detail.id, onChanged: (listener) => shell.feed.onWorkflowsChanged(listener) } : undefined}
         placement={phone.current ? "bottom" : "side"}
         onDeleteNode={(id) => remove([id], [])}
         onCancel={cancelPanel}
@@ -448,7 +476,7 @@
   </Tabs.Content>
 
   <Tabs.Content value="settings" class="min-h-0 flex-1 overflow-y-auto p-4">
-    <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} canManage={data.canManage} onEnabledChange={setEnabled} />
+    <WorkflowSettings {editor} {detail} hosts={data.hosts} {editable} canManage={access.manage} withheld={team ? WITHHELD_FROM_TEAM : undefined} onEnabledChange={setEnabled} />
   </Tabs.Content>
 </Tabs.Root>
 </div>
@@ -471,18 +499,18 @@
 
 <!-- Notices are states, not actions: chips, never a row of their own (2026-12 redesign). -->
 {#snippet notices()}
-  {#if editor.issues.length > 0}
+  {#if issues.length > 0}
     <Popover.Root bind:open={problemsOpen}>
       <Popover.Trigger>
         {#snippet child({ props })}
-          <button {...props} class="rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11" aria-label={problemsLabel} data-testid="workflow-problems" data-count={editor.issues.length}>
+          <button {...props} class="rounded-md focus-visible:ring-ring/50 outline-none focus-visible:ring-3 pointer-coarse:min-h-11" aria-label={problemsLabel} data-testid="workflow-problems" data-count={issues.length}>
             <StatusChip kind="danger" icon={CircleAlertIcon}>{problemsLabel}</StatusChip>
           </button>
         {/snippet}
       </Popover.Trigger>
       <Popover.Content align="start" class="max-h-[min(20rem,var(--bits-popover-content-available-height))] w-80 max-w-[calc(100vw-1rem)] overflow-y-auto p-2" data-testid="workflow-problems-list">
         <ul class="grid gap-1">
-          {#each editor.issues as issue, index (index)}
+          {#each issues as issue, index (index)}
             <li>
               <Button
                 variant="ghost"
@@ -507,6 +535,7 @@
   {/if}
   {#if editor.dirty}<StatusChip kind="warning"><span data-testid="workflow-dirty">{copy.editor.unsaved}</span></StatusChip>{/if}
   {#if !editable}<span title={copy.editor.readOnly} data-testid="workflow-readonly"><StatusChip kind="idle">{copy.editor.readOnlyChip}</StatusChip></span>{/if}
+  {#if team}<ShareBadge sharing={sharingOf(detail)} testId="workflow-share" />{/if}
 {/snippet}
 
 <!-- The graph's own tools: a floating card at the canvas's top-left. -->
@@ -526,7 +555,7 @@
   {/if}
 {/snippet}
 
-<JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />
+{#if access.json}<JsonDialog bind:open={jsonOpen} definition={editor.draft} {editable} onApply={change} />{/if}
 <RunDialog bind:open={runOpen} workflowId={detail.id} name={detail.name} inputs={detail.definition.inputs} definition={detail.definition} onStarted={() => { runsKey++; tab = "runs"; }} />
 <ConfirmDialog
   bind:open={leftApproversOpen}

@@ -104,6 +104,7 @@
     apply,
     notice,
     enabledAt,
+    withheld,
     workflow,
   }: {
     editor: WorkflowEditor;
@@ -130,6 +131,11 @@
     enabledAt?: string | null;
     /** The workflow whose draft this is: a judge can then be run by itself. Left out where the panel edits a step of a run. */
     workflow?: OpenWorkflow;
+    /**
+     * Fields the API leaves out for this reader (a team's: the owner's places and people, `share-access.ts`): not shown,
+     * since an empty one would say the step has none, and no problem is shown either, as none is the reader's to fix.
+     */
+    withheld?: readonly string[];
   } = $props();
 
   const i18n = getI18n();
@@ -137,7 +143,7 @@
   const node = $derived(editor.node(nodeId));
   /** The outcomes of this command that no line leaves: the panel says so under each. */
   const unconnectedOutcomes = $derived(node ? execOutcomeWarnings(editor.draft).filter((warning) => warning.nodeId === node.id).map((warning) => warning.outcome) : []);
-  const problems = $derived(node ? (editor.index.byNode.get(node.id) ?? []) : []);
+  const problems = $derived(node && !withheld ? (editor.index.byNode.get(node.id) ?? []) : []);
   /** Fields drawn outside the spec's list: the node's own name, timeout, retry and onError. */
   const OWN_FIELDS = new Set(["name", "timeoutMs", "retry", "onError"]);
   /** Issues with a control to sit under; the rest are listed at the top. */
@@ -146,7 +152,7 @@
     if (!field || !node) return false;
     return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
-  const fields = $derived(node ? nodeFields(node.type, node.config) : []);
+  const fields = $derived(node ? nodeFields(node.type, node.config).filter((spec) => !withheld?.includes(spec.name)) : []);
   /** The branches it takes from the workflow's defaults: listed here, because the canvas draws no line for them. */
   const inherited = $derived(node ? (inheritedByNode(editor.draft).get(node.id) ?? []) : []);
   function titleOf(id: string): string {

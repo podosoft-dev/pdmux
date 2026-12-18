@@ -164,7 +164,7 @@ export interface WorkflowStepView {
  * button in a Telegram chat or on its link page.
  */
 export type WorkflowDecisionVia =
-  | { kind: "mcp" | "api"; keyId: string; keyName: string }
+  | { kind: "mcp" | "api"; /** Absent for a team's reader, who is told the key's name only. */ keyId?: string; keyName: string }
   | { kind: "telegram" }
   | { kind: "link" };
 
@@ -175,7 +175,8 @@ export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" 
 /** What a person did to a run: ids and setting names, never a value. */
 export interface WorkflowRunChange {
   at: string;
-  byId: string;
+  /** Absent for a team's reader, who is told the person's name only. */
+  byId?: string;
   byName: string;
   action: "update" | "delete" | "insert" | "pause" | "resume" | "retry" | "skip" | "continue" | "cancel" | "start-now" | "acknowledge";
   revision: number;
@@ -221,6 +222,10 @@ export interface WorkflowStoppedLease {
 }
 
 export interface WorkflowRunDetail extends WorkflowRunView {
+  /** Read through a team share: the team and level that let the reader in (`share-access.ts`). Absent otherwise. */
+  sharing?: ListSharing;
+  /** Read through a team share: whether the reader started this run, which is all a member may cancel. Absent otherwise. */
+  startedByYou?: boolean;
   inputs: Record<string, string | number | boolean>;
   steps: WorkflowStepView[];
   /** The run's own definition once a person changed it; null means its version's. */

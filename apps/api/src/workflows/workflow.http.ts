@@ -209,7 +209,9 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const reach = await reachRun(pdmux.access, service, session, params.runId, "GET /workflows/runs/:runId");
       const run = shown(session, await service.getRun(reach.scope, params.runId, asMember(actorOf(session), reach)), reach);
-      return { run: isReadKey(session) ? runForReadKey(run) : run };
+      const read = isReadKey(session) ? runForReadKey(run) : run;
+      // Through a share the page is told the team and the level that let the caller in, to offer only what that level opens.
+      return { run: reach.shared ? { ...read, sharing: await sharesFor(context, pdmux).sharingFor(session, reach.shared) } : read };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
@@ -377,7 +379,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId");
       const found = await service.get(reach.scope, params.workflowId);
-      const workflow = reach.shared ? { ...found, definition: definitionForSharedReader(found.definition) } : found;
+      // Through a share: the definition without the owner's places and people, and the team and level that let the caller in.
+      const workflow = reach.shared ? { ...found, definition: definitionForSharedReader(found.definition), sharing: await sharesFor(context, pdmux).sharingFor(session, reach.shared) } : found;
       return { workflow: isReadKey(session) ? workflowForReadKey(workflow) : workflow };
     })
     .put("/workflows/:workflowId", async ({ request, params, body }) => {
@@ -406,7 +409,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const scope = await ownWorkflowScope(pdmux.access, session, params.workflowId);
       const shares = sharesFor(context, pdmux);
-      const ending = await shares.ofWorkflow(params.workflowId);
+      // Read only for a workflow in that scope: the shares of one this request cannot delete are not its to read.
+      const ending = (await service.placeOfWorkflow(params.workflowId)) === scope ? await shares.ofWorkflow(params.workflowId) : [];
       return audit(pdmux, request, session, "workflow.delete",
         async () => {
           const removed = await service.remove(scope, params.workflowId, actorOf(session));

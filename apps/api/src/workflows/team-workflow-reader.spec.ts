@@ -145,3 +145,88 @@ describe("the owner's own personal workflow while an organization is active", ()
     expect((await f.request("DELETE", `/workflows/${id}`)).status).toBe(200);
   });
 });
+
+describe("what a shared reader is told of their own reach", () => {
+  it("[TC-PDTEAM-187] the workflow names the team it came through and the level; the owner's has no such field", async () => {
+    const f = await teamFixture();
+    const id = await f.save();
+    await f.share(id, "view");
+    f.as("member");
+    const read = async (): Promise<Record<string, unknown>> => ((await (await f.request("GET", `/workflows/${id}`)).json()) as { workflow: Record<string, unknown> }).workflow;
+    expect((await read()).sharing).toEqual({ origin: "team", share: { teamId: "t1", teamName: "t1", level: "view" } });
+    await f.unshare(id);
+    await f.share(id, "run");
+    expect((await read()).sharing).toEqual({ origin: "team", share: { teamId: "t1", teamName: "t1", level: "run" } });
+    f.as("owner");
+    expect("sharing" in (await read())).toBe(false);
+  });
+
+  it("[TC-PDTEAM-188] a run names the team, the level and whether the reader started it; the owner's has neither", async () => {
+    const f = await teamFixture();
+    const id = await f.save();
+    await f.share(id, "run");
+    const startAs = async (who: string): Promise<string> => {
+      f.as(who);
+      return ((await (await f.start(id)).json()) as { run: { id: string } }).run.id;
+    };
+    const mine = await startAs("member");
+    const owners = await startAs("owner");
+    const read = async (runId: string): Promise<Record<string, unknown>> => ((await (await f.request("GET", `/workflows/runs/${runId}`)).json()) as { run: Record<string, unknown> }).run;
+    f.as("member");
+    const share = { origin: "team", share: { teamId: "t1", teamName: "t1", level: "run" } };
+    expect([(await read(mine)).sharing, (await read(mine)).startedByYou]).toEqual([share, true]);
+    expect([(await read(owners)).sharing, (await read(owners)).startedByYou]).toEqual([share, false]);
+    // Another member of the team did not start the member's run.
+    f.as("other");
+    expect((await read(mine)).startedByYou).toBe(false);
+    f.as("owner");
+    for (const runId of [mine, owners]) {
+      const run = await read(runId);
+      expect(["sharing" in run, "startedByYou" in run]).toEqual([false, false]);
+    }
+  });
+});
+
+describe("other people's ids, for a shared reader", () => {
+  const gate = (approvers: string[]): Record<string, unknown> => plainFlow({
+    nodes: [
+      { id: "start", type: "trigger.manual", config: {}, position: at },
+      { id: "gate", type: "approval", config: { title: "Ship?", options: [{ id: "go", label: "Go" }], approvers }, position: at },
+    ],
+    edges: [{ id: "e1", from: "start", to: "gate", when: "success" }],
+  });
+
+  it("[TC-PDTEAM-193] no approver id, nobody's id who decided or changed a run, and no key id reach the reader; the names stay; the owner reads all", async () => {
+    const f = await teamFixture();
+    const id = await f.save(gate(["other"]));
+    await f.share(id, "view");
+    const runId = ((await (await f.start(id)).json()) as { run: { id: string } }).run.id;
+    const stepId = await f.waitingApproval(runId, ["other"]);
+    await f.db.getRepository(WorkflowStep).update({ id: stepId }, {
+      status: "succeeded",
+      decision: { option: "go", byId: "other", byName: "Name of other", at: "2026-12-18T00:00:00.000Z", via: { kind: "api", keyId: "key-of-other-77", keyName: "Laptop" } },
+    });
+    await f.db.getRepository(WorkflowRun).update({ id: runId }, {
+      definition: JSON.stringify(gate(["other"])),
+      changes: [{ at: "2026-12-18T00:00:00.000Z", byId: "other", byName: "Name of other", action: "pause", revision: 1 }],
+    });
+
+    const ids = (text: string) => ({ other: text.includes('"other"'), key: text.includes("key-of-other-77"), approvers: text.includes('"approvers"'), byId: text.includes('"byId"') });
+    f.as("member");
+    for (const path of [`/workflows/${id}`, `/workflows/${id}/versions/1`, `/workflows/runs/${runId}`]) {
+      const text = await (await f.request("GET", path)).text();
+      expect([path, ids(text)]).toEqual([path, { other: false, key: false, approvers: false, byId: false }]);
+    }
+    const run = ((await (await f.request("GET", `/workflows/runs/${runId}`)).json()) as { run: { steps: Array<{ decision: Record<string, unknown> | null }>; changes: Array<Record<string, unknown>> } }).run;
+    // Who decided and who changed the run are still said, by name, and the key by its name.
+    expect(run.steps[0]?.decision).toMatchObject({ option: "go", byName: "Name of other", via: { kind: "api", keyName: "Laptop" } });
+    expect(run.changes[0]).toMatchObject({ byName: "Name of other", action: "pause" });
+
+    f.as("owner");
+    for (const path of [`/workflows/${id}`, `/workflows/${id}/versions/1`, `/workflows/runs/${runId}`]) {
+      const text = await (await f.request("GET", path)).text();
+      expect([path, ids(text).other, ids(text).approvers]).toEqual([path, true, true]);
+    }
+    expect(ids(await (await f.request("GET", `/workflows/runs/${runId}`)).text())).toEqual({ other: true, key: true, approvers: true, byId: true });
+  });
+});

@@ -240,6 +240,8 @@ export interface RunDetail extends RunView {
   typedSinceEnd: TypedSinceEnd[];
   /** The runs that continue this one, newest first: this run is not changed by them. */
   continuedBy: Array<{ id: string; nodeId: string; status: WorkflowRunStatus; createdAt: string }>;
+  /** Read through a team share only: whether the reader started this run (`startedById`), which is all a member may cancel. */
+  startedByYou?: boolean;
 }
 
 /** What a person may send as a step's settings in a run edit. */
@@ -866,6 +868,8 @@ export class WorkflowsService {
       stopped: await this.engine.stoppedLeases(run),
       typedSinceEnd: await this.engine.typedSinceEnd(run, steps),
       continuedBy: continuations.map((next) => ({ id: next.id, nodeId: next.continuedFromNodeId ?? "", status: next.status, createdAt: next.createdAt.toISOString() })),
+      // A member reading through a share is told whether the run is one they started: only that one is theirs to cancel.
+      ...(reader?.viaTeam ? { startedByYou: run.startedById === reader.id } : {}),
     };
   }
 

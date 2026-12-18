@@ -34,19 +34,23 @@ const OTHER = "00000000-0000-4000-8000-0000000000f1";
 /** What every stand-in answers: one record that names the shared host, workflow, run and step. */
 const RECORD = {
   id: OTHER, hostId: HOST, workflowId: WORKFLOW, runId: RUN, stepId: STEP, organizationId: "personal:owner", sessionKey: SESSION_KEY,
-  status: "waiting", startedBy: "owner", ownerId: "owner", name: "x", label: "x", version: 1, currentVersion: 1,
+  status: "waiting", startedBy: "owner", ownerId: "owner", name: "x", label: "x", version: 1, currentVersion: 1, approvers: [],
 };
 
 /** The member's own scope (`resolveScopeId()`), where nothing of the owner's is: a stand-in asked in it answers 404 as the real services do. */
 const MEMBER_SCOPE = "personal:member";
 
-/** A stand-in whose every property is another stand-in, and whose every call answers `RECORD`, except in the member's own scope. */
-const touched = { calls: 0 };
-function anything(): unknown {
+/**
+ * A stand-in whose every property is another stand-in, and whose every call answers `RECORD`, except in the member's own scope.
+ * Each call is written down by the name it was called by (`placeOfRun`, `fileTransfers.create`), so a test can say which ran.
+ */
+type Call = { name: string; own: boolean };
+const touched: { calls: Call[] } = { calls: [] };
+function anything(name = ""): unknown {
   const target = (): void => undefined;
   return new Proxy(target, {
-    get: (_target, key) => (key === "then" ? undefined : anything()),
-    apply: (_target, _this, args: unknown[]) => (touched.calls += 1) && args.includes(MEMBER_SCOPE)
+    get: (_target, key) => (key === "then" ? undefined : anything(name ? `${name}.${String(key)}` : String(key))),
+    apply: (_target, _this, args: unknown[]) => touched.calls.push({ name, own: args.includes(MEMBER_SCOPE) }) && args.includes(MEMBER_SCOPE)
       ? Promise.reject(new AppException("NOT_FOUND", "Not found", 404))
       : Promise.resolve(RECORD),
   });
@@ -54,7 +58,7 @@ function anything(): unknown {
 
 /** `extra` over a stand-in: the named properties are these, every other one is a stand-in. */
 function standIn<T extends object>(extra: T): T {
-  return new Proxy(extra, { get: (target, key) => (key in target ? target[key as keyof T] : anything()) });
+  return new Proxy(extra, { get: (target, key) => (key in target ? target[key as keyof T] : anything(String(key))) });
 }
 
 type Asked = { method: "host" | "session" | "workflow"; id: string };
@@ -62,6 +66,7 @@ type Asked = { method: "host" | "session" | "workflow"; id: string };
 function application(asked: Asked[]): Elysia {
   const refuse = (method: Asked["method"]) => async (_session: unknown, id: string): Promise<never> => {
     asked.push({ method, id });
+    touched.calls.push({ name: `access.${method}`, own: false });
     throw method === "workflow" ? workflowNotFound() : hostNotFound();
   };
   const access = { host: refuse("host"), session: refuse("session"), workflow: refuse("workflow"), ownScope: async () => false, sharingOn: async () => true };
@@ -73,9 +78,9 @@ function application(asked: Asked[]): Elysia {
     auth: standIn({ requireSession: async () => member, requireAdmin: async () => member, session: async () => member }),
     audit: standIn({ recordRequest: async () => undefined, record: async () => undefined }),
   }) as unknown as PdmuxServices);
-  services.register(SHARES, anything() as never);
-  services.register(VM, anything() as never);
-  services.register(WORKFLOWS, { service: anything(), engine: anything(), enabled: async () => true, isServerAdmin: async () => false } as unknown as WorkflowServices);
+  services.register(SHARES, anything("shares") as never);
+  services.register(VM, anything("vm") as never);
+  services.register(WORKFLOWS, { service: anything("service"), engine: anything("engine"), enabled: async () => true, isServerAdmin: async () => false } as unknown as WorkflowServices);
   const context = { services } as AppContext;
   return new Elysia()
     .onError(({ error, set }) => {
@@ -105,20 +110,56 @@ function resourceOf(route: string): string {
 
 const HTTP_ROUTES = Object.keys(ROUTE_LEVELS).filter((route) => !route.startsWith("WS "));
 
-type Answer = { status: number; body: string; asked: Asked[]; touched: number };
+type Answer = { status: number; body: string; asked: Asked[]; touched: Call[] };
 
-async function ask(route: string, resource: (route: string) => string = pathOf): Promise<Answer> {
+/** What most routes take: a query naming a folder and a session, and a body the routes that ignore it never read. */
+const GENERIC_BODY = { sessionKey: SESSION_KEY, backend: "native", session: "main", inputs: {} };
+const NATIVE = { backend: "native", sessionId: SESSION_KEY };
+
+/**
+ * A body each route accepts, for the routes whose own check refuses `GENERIC_BODY`: with it the request is one a member
+ * could really send, so what answers is the access decision and not the body's check.
+ */
+const BODIES: Readonly<Record<string, object>> = {
+  "POST /hosts/:hostId/file-transfers": { id: OTHER, direction: "upload", basePath: "/", selection: ["notes.txt"] },
+  "POST /hosts/:hostId/file-transfers/:id/manifest": { entries: [{ id: OTHER, path: "notes.txt", kind: "file", size: 1, fingerprint: "f", modified: "2026-12-18T00:00:00Z" }] },
+  "POST /hosts/:hostId/file-transfers/:id/control": { action: "pause" },
+  "POST /hosts/:hostId/file-transfers/:id/entries/:entryId/decision": { action: "skip" },
+  "POST /hosts/:hostId/vm/power": { action: "reboot" },
+  "POST /terminal/:hostId/sessions/screen": NATIVE,
+  "POST /terminal/:hostId/sessions/send": { ...NATIVE, text: "ls" },
+  "POST /terminal/:hostId/sessions/keys": { ...NATIVE, keys: ["enter"] },
+  "POST /terminal/:hostId/sessions/start": { ...NATIVE, program: "claude" },
+  "POST /terminal/:hostId/sessions/lease": NATIVE,
+  "POST /terminal/:hostId/sessions/automation": { ...NATIVE, enabled: true },
+  "POST /workflows/:workflowId/runs": { inputs: {} },
+  "POST /workflows/runs/:runId/cancel": { revision: 0 },
+  "POST /workflows/approvals/:stepId": { option: "go" },
+  "PUT /workflows/:workflowId": { definition: {} },
+  "PATCH /workflows/:workflowId": { enabled: false },
+  "POST /workflows/:workflowId/trace": { version: 1 },
+  "POST /workflows/:workflowId/node-runs": { nodeId: "ask" },
+};
+
+/**
+ * The calls that find where a resource lives: a run's and an approval step's workflow, a workflow's scope. They read no
+ * content and change nothing. Before the decision they are the only calls a route may make; after it refuses, a route
+ * acts only in the caller's own scope (where the stand-ins answer 404, as the real services do for an id they do not have).
+ */
+const FINDS_THE_RESOURCE: ReadonlySet<string> = new Set(["service.placeOfRun", "service.placeOfStep", "service.placeOfWorkflow"]);
+
+async function ask(route: string, resource: (route: string) => string = pathOf, body: object = BODIES[route] ?? GENERIC_BODY): Promise<Answer> {
   const asked: Asked[] = [];
   const app = application(asked);
   const [method] = route.split(" ") as [string];
   const query = `?path=%2F&sessionKey=${SESSION_KEY}&session=${SESSION_KEY}&backend=native`;
-  touched.calls = 0;
+  touched.calls = [];
   const response = await app.handle(new Request(`http://localhost${resource(route)}${query}`, {
     method,
     headers: { "content-type": "application/json", origin: "http://localhost" },
-    ...(method === "GET" || method === "DELETE" ? {} : { body: JSON.stringify({ sessionKey: SESSION_KEY, backend: "native", session: "main", inputs: {} }) }),
+    ...(method === "GET" || method === "DELETE" ? {} : { body: JSON.stringify(body) }),
   }));
-  return { status: response.status, body: await response.text(), asked, touched: touched.calls };
+  return { status: response.status, body: await response.text(), asked, touched: [...touched.calls] };
 }
 
 /** The same route about ids nothing has. */
@@ -128,25 +169,37 @@ const missing = (route: string): string => pathOf(route).replaceAll(HOST, OTHER)
 const DESKTOP_ONLY = ["PUT /hosts/:hostId/desktop-link"];
 
 describe("every route a share can open goes through the access decision", () => {
+  const routes = HTTP_ROUTES.filter((one) => !DESKTOP_ONLY.includes(one));
+
   it("[TC-PDTEAM-019] each asks the decision about its own resource as a shared person, and none opens it any other way", async () => {
     const wrong: string[] = [];
-    const checkedFirst: string[] = [];
-    for (const route of HTTP_ROUTES.filter((one) => !DESKTOP_ONLY.includes(one))) {
+    for (const route of routes) {
       const answer = await ask(route);
       const decided = answer.asked.some((question) => question.id === resourceOf(route));
-      // Nothing past the decision answers: a refusal of the request itself (400, 422) or the decision's 404.
-      if (answer.status < 400 || answer.status >= 500) wrong.push(`${route} -> ${answer.status}, asked ${answer.asked.length}`);
-      else if (!decided) {
-        // A body or query refused before the decision is asked: it must touch no service and answer the same for a resource that does not exist.
-        const none = await ask(route, missing);
-        if (answer.touched !== 0 || ![400, 422].includes(answer.status) || none.status !== answer.status || none.body !== answer.body) wrong.push(`${route} -> ${answer.status} without the decision`);
-        else checkedFirst.push(route);
-      }
+      // The decision refuses, so the route answers its 404; anything else came from past the decision, or from a check before it.
+      if (answer.status !== 404 || !decided) wrong.push(`${route} -> ${answer.status}, asked ${JSON.stringify(answer.asked)}`);
     }
     expect(wrong).toEqual([]);
-    // Most routes reach the decision with this request; the rest refused its body first (listed in the report).
-    expect(checkedFirst.length).toBeLessThan(HTTP_ROUTES.length / 4);
+    // Every body in the list is still needed: a route that takes the generic body again needs no line of its own.
+    const spare: string[] = [];
+    for (const route of Object.keys(BODIES)) if ((await ask(route, pathOf, GENERIC_BODY)).status === 404) spare.push(route);
+    expect(spare).toEqual([]);
     // The terminal socket names its host in a frame, not a path: `team-terminal.spec.ts` drives it through the decision.
     expect(Object.keys(ROUTE_LEVELS).filter((route) => !HTTP_ROUTES.includes(route))).toEqual(["WS /terminal/ws"]);
+  });
+
+  it("[TC-PDTEAM-186] a person outside the share hears the 404 of an id nothing has, and no service runs before the decision but the one that finds the resource", async () => {
+    const wrong: string[] = [];
+    for (const route of routes) {
+      const shared = await ask(route);
+      const none = await ask(route, missing);
+      if (shared.status !== none.status || shared.body !== none.body) wrong.push(`${route}: ${shared.status} ${shared.body} vs ${none.status} ${none.body}`);
+      const decision = shared.touched.findIndex((call) => call.name.startsWith("access."));
+      const before = shared.touched.slice(0, decision).filter((call) => !FINDS_THE_RESOURCE.has(call.name));
+      const after = shared.touched.slice(decision + 1).filter((call) => !call.name.startsWith("access.") && !FINDS_THE_RESOURCE.has(call.name) && !call.own);
+      if (decision < 0 || before.length > 0) wrong.push(`${route} called ${before.map((call) => call.name).join(", ")} before the decision`);
+      if (after.length > 0) wrong.push(`${route} called ${after.map((call) => call.name).join(", ")} outside the caller's own scope after the decision refused`);
+    }
+    expect(wrong).toEqual([]);
   });
 });

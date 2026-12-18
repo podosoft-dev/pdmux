@@ -40,6 +40,7 @@
     hosts,
     editable,
     canManage,
+    withheld,
     onEnabledChange,
   }: {
     editor: WorkflowEditor;
@@ -48,6 +49,8 @@
     editable: boolean;
     /** The reader is a pdmux administrator, who alone turns bypass on or a webhook's approval off. The server checks it on every save. */
     canManage: boolean;
+    /** Fields the API leaves out for this reader (`share-access.ts`): a team's reader is not shown the owner's hosts as unticked. */
+    withheld?: readonly string[];
     onEnabledChange: (enabled: boolean) => Promise<void>;
   } = $props();
 
@@ -272,14 +275,16 @@
       <h2 class="text-sm font-medium">{copy.settings.scope}</h2>
       <p class="text-muted-foreground text-xs">{copy.settings.scopeHelp}</p>
     </div>
-    <div class="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2" data-testid="workflow-settings-hosts">
-      {#each hosts as host (host.id)}
-        <Label class="flex items-center gap-2 font-normal">
-          <Checkbox checked={draft.hostScope?.hostIds?.includes(host.id) ?? false} disabled={!editable} onCheckedChange={(checked) => toggleHost(host.id, checked === true)} />
-          <span class="truncate">{host.label}</span>
-        </Label>
-      {/each}
-    </div>
+    {#if !withheld?.includes("hostIds")}
+      <div class="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2" data-testid="workflow-settings-hosts">
+        {#each hosts as host (host.id)}
+          <Label class="flex items-center gap-2 font-normal">
+            <Checkbox checked={draft.hostScope?.hostIds?.includes(host.id) ?? false} disabled={!editable} onCheckedChange={(checked) => toggleHost(host.id, checked === true)} />
+            <span class="truncate">{host.label}</span>
+          </Label>
+        {/each}
+      </div>
+    {/if}
     <div class="grid gap-1.5">
       <Label for="workflow-scope-tags">{copy.settings.scopeTags}</Label>
       <Input id="workflow-scope-tags" value={(draft.hostScope?.tags ?? []).join(", ")} disabled={!editable} onchange={(event) => setScope({ ...draft.hostScope, tags: tagsOf(event.currentTarget.value) })} />
