@@ -414,6 +414,33 @@ const alive = (pid: number): boolean => {
   }
 };
 
+/**
+ * The CPU time, in ms, of this process's pattern children: the ones there now, and the ones that have ended (the system adds a
+ * child's time to its parent's `cutime` and `cstime` when it is reaped). Without the second part a child that ends while it is
+ * measured reads as less than nothing: matches that were never stopped once came to -4290 ms.
+ */
+async function childrenCpuMs(): Promise<number> {
+  const running = (await childPids()).reduce((sum, pid) => sum + cpuMs(pid), 0);
+  const fields = readFileSync("/proc/self/stat", "utf8").split(") ")[1]!.split(" ");
+  return running + (Number(fields[13]) + Number(fields[14])) * 10;
+}
+/** How many cores this process, and its pattern children, kept busy while `wait` ran: 1 is one core all the time. */
+async function coresDuring(wait: () => Promise<unknown>): Promise<{ own: number; children: number }> {
+  const childrenBefore = await childrenCpuMs();
+  const ownBefore = process.cpuUsage();
+  const started = performance.now();
+  await wait();
+  const took = performance.now() - started;
+  const own = process.cpuUsage(ownBefore);
+  return { own: (own.user + own.system) / 1000 / took, children: ((await childrenCpuMs()) - childrenBefore) / took };
+}
+/**
+ * What separates "a match goes on" from "nothing does": one match that was not stopped keeps a whole core busy (measured: 1.0),
+ * so the line is a third of one. Over three seconds that is 1000 ms. With everything stopped this process used 5 ms alone and
+ * 129 ms once in the whole suite, which shares it, and the children 10 to 30 ms (the `pgrep` that lists them).
+ */
+const RUNNING_CORES = 1 / 3;
+
 /** A child that behaves as the test says; it answers like the real one when it is told nothing odd. */
 const scripted = (body: string): string[] => [
   process.execPath,
@@ -437,28 +464,61 @@ describe("a match that is stopped is stopped", () => {
     expect(await childPids()).not.toContain(pid as number);
   }, 10_000);
 
-  it("[TC-PDFLOW-452] nothing in this process or its children uses CPU in the three idle seconds after five timeouts", async () => {
+  it("[TC-PDFLOW-452] in the three idle seconds after five real timeouts neither this process nor its children use a third of a core", async () => {
     const patterns = evaluator();
-    // What this test process spends when nothing of ours runs (a whole suite shares it), measured first.
-    const idle = process.cpuUsage();
-    await Bun.sleep(1_000);
-    const control = process.cpuUsage(idle);
-    const controlMs = ((control.user + control.system) / 1000) * 3;
-    for (const { pattern, text } of Object.values(slow)) await patterns.matches("w", text, pattern);
-    await patterns.matches("w", slow["a*a*b"].text, "a*a*b");
-    await patterns.matches("w", slow[".*.*x"].text, slow[".*.*x"].pattern);
-    await Bun.sleep(1_500); // a replacement finishing its start is not a match
-    const kids = await childPids();
-    const before = kids.map(cpuMs);
-    const ownBefore = process.cpuUsage();
-    await Bun.sleep(3_000);
-    const own = process.cpuUsage(ownBefore);
-    const children = kids.map((pid, at) => cpuMs(pid) - (before[at] as number));
-    expect((own.user + own.system) / 1000, "this process").toBeLessThan(100 + controlMs);
-    expect(children.reduce((sum, ms) => sum + ms, 0), "its children").toBeLessThan(100);
+    const [a, x, g] = [slow["a*a*b"], slow[".*.*x"], slow["(a+)+$"]];
+    // Five different texts: a text that already timed out is answered from memory, with no child. The one that ends by itself
+    // (0.8 s) is first, so the last ones would still be running if they were not stopped.
+    const five = [g, x, a, { ...x, text: `x${x.text}` }, { ...a, text: `a${a.text}` }];
+    for (const { pattern, text } of five) expect(await patterns.matches("w", text, pattern)).toMatchObject({ code: "PATTERN_TIMEOUT" });
+    expect(patterns.stats().ended, "children stopped").toBe(5);
+    // Measured at once: a match that goes on is ended by its own child 3 s after it began, and waiting first would miss it.
+    const busy = await coresDuring(() => Bun.sleep(3_000));
+    expect(busy.own, "this process").toBeLessThan(RUNNING_CORES);
+    expect(busy.children, "its children").toBeLessThan(RUNNING_CORES);
     await patterns.close();
     // And closing leaves no process behind.
     expect(await childPids()).toEqual([]);
+  }, 30_000);
+
+  // The three below are about the measure of TC-PDFLOW-452: it sees what goes on, and it does not see a little work of the suite.
+  it("[TC-PDAUTO-419] a child whose match is not stopped measures as running, also when it ends itself meanwhile", async () => {
+    const child = Bun.spawn(patternChildCommand(patternChildSource(1_000)), { stdin: "pipe", stdout: "pipe", stderr: "ignore", env: {}, cwd: "/" });
+    const ready = await child.stdout.getReader().read();
+    expect(new TextDecoder().decode(ready.value)).toBe("R\n");
+    const { pattern, text } = slow["a*a*b"];
+    const busy = await coresDuring(async () => {
+      child.stdin.write(`${JSON.stringify({ id: 1, pattern, flags: "", subject: text })}\n`);
+      await child.stdin.flush();
+      await child.exited;
+    });
+    expect(child.signalCode).toBe("SIGKILL");
+    expect(busy.children).toBeGreaterThan(RUNNING_CORES);
+  }, 30_000);
+
+  it("[TC-PDAUTO-420] a thread of this process that goes on measures as running", async () => {
+    // It ends by itself: a thread that did not would keep its core through every spec after this one.
+    const source = `postMessage("on"); const end = Date.now() + 1_200; while (Date.now() < end); postMessage("off");`;
+    const thread = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));
+    const said = (word: string): Promise<void> => new Promise((resolve) => thread.addEventListener("message", (event) => event.data === word && resolve()));
+    const off = said("off");
+    await said("on");
+    const busy = await coresDuring(() => Bun.sleep(1_000));
+    await off;
+    thread.terminate();
+    expect(busy.own).toBeGreaterThan(RUNNING_CORES);
+  }, 30_000);
+
+  it("[TC-PDAUTO-421] 300 ms of this process's own work in three idle seconds does not measure as running", async () => {
+    const busy = await coresDuring(async () => {
+      const rest = Bun.sleep(3_000);
+      const from = process.cpuUsage();
+      for (let used = process.cpuUsage(from); used.user + used.system < 300_000; used = process.cpuUsage(from));
+      await rest;
+    });
+    // The work is in the measure (300 ms of 3 s is 0.1 of a core), and it is under the line.
+    expect(busy.own).toBeGreaterThan(0.05);
+    expect(busy.own).toBeLessThan(RUNNING_CORES);
   }, 30_000);
 
   // What this guards: no thread or child is left behind after 48 stopped matches (a timeout, or busy on a starved host). It does NOT
