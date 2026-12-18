@@ -271,6 +271,9 @@ export class TerminalRelayService {
     if (frame.type === "ready" && frame.backend === "native" && frame.sessionId) {
       pane.open.target = { ...pane.open.target, backend: "native", sessionId: frame.sessionId, intent: "attach", tmuxId: undefined };
     }
+    // What a program copied is for the person who was just using the pane. Someone who may only
+    // watch was not, whatever the agent says. ⚠ Never log the text or put it in the audit record.
+    if (frame.type === "clipboard" && pane.grant?.readOnly) return;
 	if (frame.type === "screen" && connection.socket.bufferedAmount + Buffer.byteLength(frame.data, "utf8") > connection.bufferBytes) {
 		this.retryConnection(connection); return;
 	}

@@ -73,6 +73,11 @@ type running struct {
 	// OSC 99 notifications (notices.go).
 	limiter noticeLimiter
 	kitty   kittyAssembler
+	// user is the viewer a person last typed or pressed a mouse button in, and
+	// usedAt when: what a program copies goes there (clipboard.go). Nil when the
+	// last input was not a person's.
+	user   *View
+	usedAt time.Time
 }
 
 type queuedInput struct {
@@ -122,8 +127,10 @@ type View struct {
 	pasting     bool
 	lastModes   string
 	frames      chan Reply
-	done        chan struct{}
-	once        sync.Once
+	// clipboard is the newest text a program copied for this viewer (clipboard.go).
+	clipboard chan string
+	done      chan struct{}
+	once      sync.Once
 }
 
 func NewEngine(spawn Factory) *Engine { return NewEngineWithSpawn(spawn.spawner()) }
@@ -391,7 +398,7 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 		return nil, Info{}, fmt.Errorf("SESSION_EXISTS")
 	}
 	cols, rows := dimensions(request.Cols, request.Rows)
-	v := &View{engine: e, session: s, cols: cols, rows: rows, follow: true, passive: request.Passive, owners: request.Owners, frames: make(chan Reply, 1), done: make(chan struct{})}
+	v := &View{engine: e, session: s, cols: cols, rows: rows, follow: true, passive: request.Passive, owners: request.Owners, frames: make(chan Reply, 1), clipboard: make(chan string, 1), done: make(chan struct{})}
 	s.views[v] = struct{}{}
 	e.attached(s, v, created, request.Hold)
 	e.render(s, v, true)
@@ -475,7 +482,11 @@ func (e *Engine) pump(s *running) {
 				now := time.Now()
 				e.mu.Lock()
 				for _, osc := range captured {
-					e.noticeOSC(s, osc, now)
+					if osc.command != clipboardCommand {
+						e.noticeOSC(s, osc, now)
+					} else if text, ok := parseClipboard(osc.payload); ok {
+						e.copied(s, text)
+					}
 				}
 				e.mu.Unlock()
 			}
@@ -575,6 +586,35 @@ func (v *View) offer(reply Reply) {
 	}
 }
 
+// replies sends what the viewer is to be told until it ends: its program exits,
+// the viewer closes, stop closes, or send fails.
+func (v *View) replies(stop <-chan struct{}, send func(Reply) bool) {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-v.done:
+			return
+		case text := <-v.clipboard:
+			if !send(Reply{Type: ReplyClipboard, Clipboard: text}) {
+				return
+			}
+		case reply := <-v.frames:
+			// A program may copy and exit at once: its last copy goes first.
+			select {
+			case text := <-v.clipboard:
+				if !send(Reply{Type: ReplyClipboard, Clipboard: text}) {
+					return
+				}
+			default:
+			}
+			if !send(reply) || reply.Type == "exit" || reply.Type == "error" {
+				return
+			}
+		}
+	}
+}
+
 func (v *View) Apply(r Request) error {
 	e := v.engine
 	e.mu.Lock()
@@ -597,7 +637,11 @@ func (v *View) Apply(r Request) error {
 		if !v.session.acceptsInput(input) {
 			return nil
 		}
-		if Typing(r.Data, r.Source) {
+		typed := Typing(r.Data, r.Source)
+		if typed || !literal && r.Source != "wheel" && pointerUse(r.Data) {
+			e.used(v.session, v)
+		}
+		if typed {
 			v.session.inputSeq++
 			v.session.lastInput = time.Now()
 			// Typing makes the typist the owner (R1).
@@ -670,6 +714,9 @@ func (v *View) Close() {
 		e.mu.Lock()
 		delete(v.session.views, v)
 		e.left(v.session, v)
+		if v.session.user == v {
+			v.session.user = nil
+		}
 		e.lastUsed = time.Now()
 		close(v.done)
 		e.mu.Unlock()
@@ -842,6 +889,8 @@ func (e *Engine) Send(id, data string, guard *SendGuard) (Info, error) {
 		e.mu.Unlock()
 		return Info{}, fmt.Errorf("SESSION_INPUT_BUSY")
 	}
+	// What the program copies in answer to this is no person's copy.
+	e.used(s, nil)
 	e.mu.Unlock()
 	select {
 	case err := <-result:

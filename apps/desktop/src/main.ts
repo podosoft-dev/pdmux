@@ -12,6 +12,7 @@ import {
   session,
   shell,
   Tray,
+  type WebContents,
 } from "electron";
 import electronUpdater from "electron-updater";
 import { dirname, join, resolve } from "node:path";
@@ -23,7 +24,7 @@ import { BackupService } from "./backup.js";
 import { desktopStartUrl, loadDesktopConfig, type DesktopConfig } from "./config.js";
 import { desktopMessages } from "./i18n.js";
 import { logError } from "./log.js";
-import { certificateMatches, isAllowedAppNavigation, isAllowedExternalUrl, isAllowedFontPermission } from "./security.js";
+import { certificateMatches, isAllowedAppNavigation, isAllowedClipboardWrite, isAllowedExternalUrl, isAllowedFontPermission } from "./security.js";
 import { StackManager, type RuntimeLayout } from "./stack-manager.js";
 import { UpdateCoordinator } from "./updater.js";
 import { UpdateWindow } from "./update-window.js";
@@ -249,10 +250,13 @@ async function initialize(): Promise<void> {
 
   const window = secureWindow(appUrl);
   mainWindow = window;
-  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
-    isAllowedFontPermission(permission, Boolean(stack), contents === window.webContents, details.isMainFrame, details.requestingUrl, appUrl));
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) =>
-    callback(isAllowedFontPermission(permission, Boolean(stack), contents === window.webContents, details.isMainFrame, details.requestingUrl, appUrl)));
+  const allowed = (contents: WebContents | null, permission: string, details: { isMainFrame: boolean; requestingUrl?: string }): boolean => {
+    const ownWindow = contents === window.webContents;
+    return isAllowedFontPermission(permission, Boolean(stack), ownWindow, details.isMainFrame, details.requestingUrl, appUrl) ||
+      isAllowedClipboardWrite(permission, ownWindow, details.isMainFrame, details.requestingUrl, appUrl);
+  };
+  session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) => allowed(contents, permission, details));
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => callback(allowed(contents, permission, details)));
   fileTransfers = new DesktopFileTransfers(window, session.defaultSession, appUrl, userData);
   await fileTransfers.initialize();
   if (stack && localProfileId) {

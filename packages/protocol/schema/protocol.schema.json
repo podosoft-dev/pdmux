@@ -5273,6 +5273,29 @@
         {
           "additionalProperties": true,
           "properties": {
+            "termId": {
+              "type": "string"
+            },
+            "text": {
+              "maxLength": 262144,
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "const": "clipboard",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "termId",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
             "code": {
               "anyOf": [
                 {

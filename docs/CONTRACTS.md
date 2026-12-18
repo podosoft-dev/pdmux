@@ -282,7 +282,12 @@ Native viewers receive `screen` frames containing rendered ANSI rows, sequence,
 viewport dimensions, canonical dimensions, offsets and cursor-follow state. They send
 `viewport` frames to pan, follow or move through history. Host-scoped `session-control`
 requests retrieve history or explicitly terminate a UUID and receive `session-result`.
-These additive variants are sent only to peers that negotiated screen protocol 1.
+`clipboard(termId, text)` is text a program copied with OSC 52: 1 to 262,144 characters, sent
+once and only to the viewer a person has just used (see [Native sessions](NATIVE-SESSIONS.md)).
+The server does not pass it to a view-only pane, and nothing on the way may log or store it.
+A reader that does not know the frame drops it and keeps the connection, so it is sent for a
+plain shell pane (`kind: "shell"`) as well, whatever the peer negotiated. The other additive
+variants are sent only to peers that negotiated screen protocol 1.
 Reattachment uses the UUID and attach intent; a lost session is an error, not creation —
 except a session recorded in an earlier boot, which the helper reopens under the same UUID.
 A tmux target carries `tmuxId` together with its `session` name, so the agent can tell a

@@ -212,18 +212,8 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 				}
 			}
 		}()
-		for {
-			select {
-			case <-finished:
-				return
-			case <-view.Done():
-				return
-			case reply := <-view.Frames():
-				if sendReply(connection, reply) != nil || (reply.Type == "exit" || reply.Type == "error") {
-					return
-				}
-			}
-		}
+		view.replies(finished, func(reply Reply) bool { return sendReply(connection, reply) == nil })
+		return
 	}
 	reply := Reply{Type: "result", Version: metadata.Version}
 	switch r.Action {

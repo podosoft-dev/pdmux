@@ -93,6 +93,7 @@ const (
 	TermScreen        TerminalServerType = "screen"
 	TermSessionResult TerminalServerType = "session-result"
 	TermSize          TerminalServerType = "size"
+	TermClipboard     TerminalServerType = "clipboard"
 )
 
 // TerminalClientType discriminates browser -> server -> agent terminal frames.
@@ -700,6 +701,19 @@ type TerminalSize struct {
 
 func (f *TerminalSize) stampTerminalServer() TerminalServerType { f.Type = TermSize; return f.Type }
 
+// TerminalClipboard is text a program copied (OSC 52), for the viewer a person
+// has just used. It is never logged.
+type TerminalClipboard struct {
+	Type   TerminalServerType `json:"type"`
+	TermID string             `json:"termId"`
+	Text   string             `json:"text"`
+}
+
+func (f *TerminalClipboard) stampTerminalServer() TerminalServerType {
+	f.Type = TermClipboard
+	return f.Type
+}
+
 type TerminalViewport struct {
 	History int                `json:"history"`
 	Type    TerminalClientType `json:"type"`
@@ -1015,6 +1029,8 @@ func decodeTerminalServer(raw []byte) (TerminalServerFrame, error) {
 		frame = new(TerminalSessionResult)
 	case TermSize:
 		frame = new(TerminalSize)
+	case TermClipboard:
+		frame = new(TerminalClipboard)
 	case TermReady:
 		frame = new(TerminalReady)
 	case TermOutput:

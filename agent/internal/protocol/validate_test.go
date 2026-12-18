@@ -357,4 +357,29 @@ func TestSizeOwnerFrames(t *testing.T) {
 			t.Fatalf("decoded %#v", decoded)
 		}
 	})
+	t.Run("[TC-PDPROTO-064] the clipboard frame goes out as it is declared and reads back", func(t *testing.T) {
+		raw, err := EncodeUpstream(&TerminalUpstream{Frame: &TerminalClipboard{Type: TermClipboard, TermID: "c:t", Text: "a\nb \U0001F389"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "{\"type\":\"terminal\",\"frame\":{\"type\":\"clipboard\",\"termId\":\"c:t\",\"text\":\"a\\nb \U0001F389\"}}"; string(raw) != want {
+			t.Fatalf("encoded %s, want %s", raw, want)
+		}
+		decoded, err := DecodeUpstream(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if copied, ok := decoded.(*TerminalUpstream).Frame.(*TerminalClipboard); !ok || copied.Text != "a\nb \U0001F389" || copied.TermID != "c:t" {
+			t.Fatalf("decoded %#v", decoded)
+		}
+		for name, frame := range map[string]string{
+			"without text": `{"type":"clipboard","termId":"c:t"}`,
+			"empty":        `{"type":"clipboard","termId":"c:t","text":""}`,
+			"too long":     `{"type":"clipboard","termId":"c:t","text":"` + strings.Repeat("x", 262145) + `"}`,
+		} {
+			if err := ValidateUpstream([]byte(`{"type":"terminal","frame":` + frame + `}`)); err == nil {
+				t.Fatalf("%s: accepted", name)
+			}
+		}
+	})
 }

@@ -8,12 +8,15 @@
 
 export const TERMINAL_WS_PATH = '/terminal/ws';
 export const SESSION_NAME_PATTERN = /^[A-Za-z0-9_-]{1,32}$/;
+/** The longest text one `clipboard` frame carries. The agent drops a larger copy whole. */
+export const TERMINAL_CLIPBOARD_MAX = 262_144;
 
 export type TerminalServerFrame =
 	| { type: 'ready'; termId: string; pid: number | null; backend?: 'native' | 'tmux'; sessionId?: string; tmuxId?: string; restored?: { reason: 'reboot' } }
 	| { type: 'screen'; termId: string; data: string; sequence: number; cols: number; rows: number; canvasCols: number; canvasRows: number; x: number; y: number; follow: boolean; alternate?: boolean; history?: number }
 	| { type: 'session-result'; termId: string; lines: string[]; screenOnly: boolean; error: string; name?: string }
 	| { type: 'size'; termId: string; cols: number; rows: number; owner: boolean }
+	| { type: 'clipboard'; termId: string; text: string }
 	| { type: 'output'; termId: string; data: string; dropped: number }
 	| { type: 'exit'; termId: string; code: number | null }
 	| { type: 'error'; termId: string; message: string }
@@ -83,6 +86,10 @@ export function parseTerminalServerFrame(value: unknown): TerminalServerFramePar
 			}
 			return { ok: true, data: { type: 'size', termId: frame.termId, cols: frame.cols as number, rows: frame.rows as number, owner: frame.owner } };
 		}
+		case 'clipboard':
+			// The text stays out of the error: it is what a person copied.
+			if (typeof frame.text !== 'string' || frame.text.length < 1 || frame.text.length > TERMINAL_CLIPBOARD_MAX) return { ok: false, error: 'clipboard.text: invalid text' };
+			return { ok: true, data: { type: 'clipboard', termId: frame.termId, text: frame.text } };
 		case 'output': {
 			if (typeof frame.data !== 'string') return { ok: false, error: 'data: expected string' };
 			const dropped = frame.dropped ?? 0;

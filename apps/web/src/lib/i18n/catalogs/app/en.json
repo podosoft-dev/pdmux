@@ -399,6 +399,8 @@
       "terminateFailed": "Could not terminate the session. Check the host connection and try again.",
       "connectionLost": "Lost connection to the server · reconnecting…",
       "accessEnded": "You can no longer use this terminal. Sign in again or ask an administrator for access, then reload the page.",
+      "programCopyRefused": "The browser did not let the program copy to your clipboard.",
+      "programCopy": "Copy",
       "shareEnded": "Your access to this session ended. The session itself keeps running.",
       "readOnly": "Read only. This terminal is shared with you to view.",
       "readOnlyReopen": "Read only until reopened. You can type here now: reopen this terminal.",

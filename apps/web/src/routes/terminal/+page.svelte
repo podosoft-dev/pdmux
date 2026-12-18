@@ -28,6 +28,7 @@
   import { FleetEvents } from "#lib/dashboard/fleet-events.js";
   import { ServerConnection, TransportLoss, isServerUnreachable } from "#lib/dashboard/server-connection.svelte.js";
   import { relayMessages } from "#lib/dashboard/wording.js";
+  import { programCopy } from "#lib/dashboard/terminal-clipboard.js";
   import { gridHosts } from "#lib/dashboard/map.js";
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import { provideFileLinks } from "#lib/dashboard/file-links.svelte.js";
@@ -69,6 +70,7 @@
   const relay = new TerminalRelay({
     url: browser ? defaultRelayUrl(window.location) : "",
     messages: () => relayMessages(i18n.t),
+    onClipboard: programCopy(() => i18n.t),
     onStatus: (status: RelayStatus) => (relayStatus = status),
     onHostStatus: (hostId: string, status: RelayStatus) => transportLoss.note(hostId, status),
   });

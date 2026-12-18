@@ -56,6 +56,7 @@
   } from "#lib/dashboard/map.js";
   import { cardUpdate, paneSlots } from "#lib/dashboard/agent-update.js";
   import { relayMessages } from "#lib/dashboard/wording.js";
+  import { programCopy } from "#lib/dashboard/terminal-clipboard.js";
   import { agentUpdateApi } from "#lib/dashboard/api.js";
   import { agentUpdateMessage } from "#lib/dashboard/wording.js";
   import AgentUpdateDialog from "#lib/dashboard/components/agent-update-dialog.svelte";
@@ -136,6 +137,7 @@
       fleet: data.fleet,
       // Read per notice: a locale switch must not leave the next notice in the old language.
       relayMessages: () => relayMessages(i18n.t),
+      onClipboard: programCopy(() => i18n.t),
     }),
   );
 

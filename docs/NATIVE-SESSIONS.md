@@ -184,8 +184,9 @@ Main-screen history is bounded by 5,000 lines and an estimated 8 MiB of cell sto
 Alternate-screen applications expose their current screen; their private transcript
 remains the application's responsibility. The engine allows at most 16 programs and
 64 simultaneous viewers. Input and snapshot queues have explicit limits. Image
-protocols and arbitrary OSC side effects are not forwarded; notifications are reported
-separately (see "Program notifications").
+protocols and arbitrary OSC side effects are not forwarded; text a program copies and
+its notifications are reported separately (see "Text a program copies" and "Program
+notifications").
 
 ## Scrolling, colors and selection
 
@@ -200,7 +201,7 @@ returns to live output.
 Drag to select shell text. Hold Shift (or Option on macOS) to select the visible
 screen of a mouse-capturing program, then use the usual copy shortcut. Selection
 copies on release. Multiline paste preserves the application's bracketed-paste
-mode. Application OSC clipboard side effects are not forwarded.
+mode. A program that selects the text itself copies it with OSC 52, described below.
 
 Wheel input carries its origin separately from keyboard input. On return from a
 fullscreen program, momentum is cancelled and mouse/focus reports are accepted
@@ -260,6 +261,37 @@ A session that was already running stays in the helper it started in until it ex
 Going back to an older agent (for example when an automatic update rolls back) lists only
 the sessions of the helper in the state directory itself; sessions in a slot keep running
 and show up again with a newer agent.
+
+## Text a program copies
+
+A program that handles the mouse itself selects text itself too, and hands it to the
+terminal with OSC 52: `ESC ] 52 ; c ; <base64> (BEL | ST)`. In a native
+session, and in a plain shell pane (a shell opened without a session), that text reaches
+the clipboard of the screen a person is using, under these rules:
+
+- **One screen.** It goes to the viewer that last typed, pasted, or pressed, dragged or
+  released a mouse button in the session, and only within 5 seconds of that. Other
+  screens on the same session, including the ones of people it is shared with, are not
+  sent the text. The wheel, a pointer that only passes over, focus reports, automated
+  input, passive viewers and view-only shares do not count as use. The page asks the same
+  of its own pane, within 10 seconds, and does not count what its terminal answers by itself
+  to a host's query, so a host cannot write the clipboard of an idle screen.
+- **Nothing is kept.** A copy while nobody is using the terminal is dropped, not handed to
+  whoever opens it next. The text is in no log, notification or audit record.
+- **Writing only.** A request to read the clipboard (`?`) is never answered.
+- **Plain text, whole.** Up to 256 KiB of UTF-8; a larger copy is dropped rather than cut.
+  Control characters other than tabs and line breaks are removed. An empty or malformed
+  copy, and one for the primary selection only (`p`), leaves the clipboard as it was.
+- **The web and desktop apps only.** The iOS app ignores the text, in native sessions and in
+  plain shells, so a copy made while it is the screen in use reaches no clipboard.
+- **A browser may refuse.** The text arrives outside the gesture that caused it, which Safari
+  does not accept. The page then shows a notice with a Copy button.
+
+In a native session the session helper does this, so a session that was already running when
+the agent was updated keeps ignoring OSC 52 until it is opened anew. A plain shell has one
+screen, its own pane, and the agent takes the sequence out of its output; the rest of that
+output reaches the pane unchanged. In a tmux session tmux reads the
+sequence first and its own `set-clipboard` setting applies; pdmux adds nothing there.
 
 ## Program notifications
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import {
   certificateMatches,
   isAllowedAppNavigation,
+  isAllowedClipboardWrite,
   isAllowedExternalUrl,
   isAllowedFontPermission,
 } from "./security.js";
@@ -17,6 +18,20 @@ describe("[TC-PDDESKTOP-006] desktop navigation and certificate policy", () => {
       ["local-fonts", true, true, true, "https://untrusted.example.test"],
       ["local-fonts", true, true, true, undefined],
     ] as const) expect(isAllowedFontPermission(permission, local, ownWindow, mainFrame, url, appUrl)).toBe(false);
+  });
+
+  it("[TC-PDDESKTOP-067] allows writing the clipboard, not reading it, in the app's own main frame", () => {
+    const remote = "https://pdmux.example.test";
+    expect(isAllowedClipboardWrite("clipboard-sanitized-write", true, true, `${appUrl}/`, appUrl)).toBe(true);
+    expect(isAllowedClipboardWrite("clipboard-sanitized-write", true, true, `${remote}/terminal?hostId=a`, remote)).toBe(true);
+    for (const [permission, ownWindow, mainFrame, url] of [
+      ["clipboard-read", true, true, appUrl], ["local-fonts", true, true, appUrl], ["media", true, true, appUrl],
+      ["clipboard-sanitized-write", false, true, appUrl], ["clipboard-sanitized-write", true, false, appUrl],
+      ["clipboard-sanitized-write", true, true, "https://untrusted.example.test"],
+      ["clipboard-sanitized-write", true, true, undefined], ["clipboard-sanitized-write", true, true, "not a url"],
+    ] as const) expect(isAllowedClipboardWrite(permission, ownWindow, mainFrame, url, appUrl)).toBe(false);
+    // The font rule did not widen with it.
+    expect(isAllowedFontPermission("clipboard-sanitized-write", true, true, true, appUrl, appUrl)).toBe(false);
   });
 
   it("keeps application navigation on its configured origin", () => {

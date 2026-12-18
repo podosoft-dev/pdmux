@@ -26,6 +26,16 @@ export function isAllowedFontPermission(permission: string, local: boolean, ownW
     requestingUrl !== undefined && isAllowedAppNavigation(requestingUrl, appUrl);
 }
 
+/**
+ * Writing the clipboard is available to the app's own main frame, whether its server is local or
+ * remote: a program in a terminal copies after a round trip to the host, where the older
+ * selection-based copy may be refused. Reading the clipboard is a different permission and stays refused.
+ */
+export function isAllowedClipboardWrite(permission: string, ownWindow: boolean, mainFrame: boolean, requestingUrl: string | undefined, appUrl: string): boolean {
+  return permission === "clipboard-sanitized-write" && ownWindow && mainFrame &&
+    requestingUrl !== undefined && isAllowedAppNavigation(requestingUrl, appUrl);
+}
+
 export function isAllowedExternalUrl(target: string, appUrl: string): boolean {
   try {
     const url = new URL(target);
