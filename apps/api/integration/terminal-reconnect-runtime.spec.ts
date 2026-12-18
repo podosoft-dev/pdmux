@@ -52,7 +52,7 @@ class Machine {
   async stop(): Promise<void> {
     await docker("exec", this.name, "/bin/sh", "-c", "pid=$(cat /tmp/agent.pid); kill $pid; while kill -0 $pid 2>/dev/null; do sleep 0.05; done");
   }
-  async remove(): Promise<void> { await docker("rm", "--force", this.name).catch(() => undefined); }
+  async remove(): Promise<void> { await docker("rm", "--force", "--volumes", this.name).catch(() => undefined); }
 }
 
 /** One run of the server. Accounts, the host's row and its configuration are stand-ins; sockets, gateway, ingest and relay are real. */

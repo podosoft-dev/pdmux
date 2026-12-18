@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeContainer } from "../../../tools/disposable-container.mjs";
 
 const container = process.env.PDMUX_REDIS_TEST_CONTAINER;
 const image = process.env.PDMUX_REDIS_TEST_IMAGE;
@@ -95,12 +96,13 @@ function scheduledRepeats(): number[] {
 }
 
 function replaceRedisWithAnEmptyOne(): void {
-  docker("rm", "--force", container as string);
+  const left = removeContainer((args: string[]) => docker(...args), container as string, label as string);
+  expect(left, "volumes of the Redis that was replaced").toEqual([]);
   docker("create", "--name", container as string, "--label", label as string,
     "--publish", `127.0.0.1:${redisPort}:6379`, image as string);
 }
 
-describe("[TC-PDHOST-036][TC-PDWEB-039] API and worker against a Redis that is down, then replaced", () => {
+describe("[TC-PDHOST-036][TC-PDWEB-039][TC-PDHOST-077] API and worker against a Redis that is down, then replaced", () => {
   it("listens without Redis, schedules maintenance once it starts, fails enqueues fast, and resyncs the fleet stream", async () => {
     const scratch = mkdtempSync(join(tmpdir(), "pdmux-redis-recovery-"));
     const port = await freePort();

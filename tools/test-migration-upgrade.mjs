@@ -1,9 +1,11 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { removeContainersOfCheck } from "./disposable-container.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const name = `pdmux-migration-test-${randomUUID()}`;
+const label = "io.pdmux.test=migration-upgrade";
 const password = randomUUID();
 const image = process.argv[2];
 if (image && (image.startsWith("-") || /\s/.test(image))) throw new Error("Invalid API image reference");
@@ -32,7 +34,7 @@ function docker(args) {
 try {
   docker([
     "run", "--detach", "--rm", "--name", name,
-    "--label", "io.pdmux.test=migration-upgrade",
+    "--label", label,
     "--publish", "127.0.0.1::5432",
     "--env", "POSTGRES_USER=podokit", "--env", "POSTGRES_DB=podokit",
     "--env", "POSTGRES_PASSWORD",
@@ -67,18 +69,5 @@ try {
   process.exitCode = failed;
 } finally {
   // This unique container and its data volume are the only disposable data owned by this check.
-  // ⚠ THE IMAGE DECLARES ITS DATA FOLDER A VOLUME, and `rm --force` alone leaves that anonymous
-  // volume behind (50 to 80 MB a run), where no label finds it: `--volumes` removes it with the
-  // container, and the check below fails a run that still left one.
-  const id = docker(["ps", "--all", "--quiet", "--filter", `name=^/${name}$`, "--filter", "label=io.pdmux.test=migration-upgrade"]);
-  if (id) {
-    const volumes = docker(["inspect", id, "--format", '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}'])
-      .split(" ").filter(Boolean);
-    docker(["rm", "--force", "--volumes", id]);
-    const left = volumes.filter((volume) => spawnSync("docker", ["--context", "default", "volume", "inspect", volume], { stdio: "ignore" }).status === 0);
-    if (left.length > 0) {
-      console.error(`The check left its database volume behind: ${left.join(", ")}`);
-      process.exitCode = process.exitCode || 1;
-    }
-  }
+  removeContainersOfCheck(docker, [name], label);
 }

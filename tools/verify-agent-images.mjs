@@ -43,7 +43,7 @@ export async function verifyAgentImages(api, web, agentRoot) {
       const installer=await response.text();
       for(const entry of manifest.artifacts)if(!installer.includes(entry.sha256))throw Error("Installer checksum mismatch");`;
     run(["exec", name, "bun", "-e", http]);
-  } finally { run(["rm", "-f", name]); }
+  } finally { run(["rm", "--force", "--volumes", name]); }
   console.log(JSON.stringify({ stage: "verify-agent-images", version, binaries: manifest.artifacts.length, runtimeUserAndHttp: "passed" }));
 }
 

@@ -2,11 +2,13 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { removeContainersOfCheck } from "./disposable-container.mjs";
 
 // Starts the API from source against a disposable PostgreSQL that the spec
 // stops, pauses and starts again. Only the unique container below is touched.
 const root = fileURLToPath(new URL("../", import.meta.url));
 const name = `pdmux-recovery-test-${randomUUID()}`;
+const label = "io.pdmux.test=database-recovery";
 const password = randomUUID();
 
 function docker(args) {
@@ -48,7 +50,7 @@ const testEnv = {
 try {
   docker([
     "run", "--detach", "--name", name,
-    "--label", "io.pdmux.test=database-recovery",
+    "--label", label,
     "--publish", `127.0.0.1:${databasePort}:5432`,
     "--env", "POSTGRES_USER=podokit", "--env", "POSTGRES_DB=podokit",
     "--env", "POSTGRES_PASSWORD",
@@ -76,6 +78,5 @@ try {
   process.exitCode = result.status ?? 1;
 } finally {
   // The spec may leave it paused; removal works either way.
-  const id = docker(["ps", "--all", "--quiet", "--filter", `name=^/${name}$`, "--filter", "label=io.pdmux.test=database-recovery"]);
-  if (id) docker(["rm", "--force", id]);
+  removeContainersOfCheck(docker, [name], label);
 }

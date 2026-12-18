@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { fileURLToPath } from "node:url";
+import { removeContainersOfCheck } from "./disposable-container.mjs";
 
 // Starts the API and the worker from source against a disposable PostgreSQL and
 // a disposable Redis that the spec stops, replaces and starts again. Only the
@@ -54,13 +55,6 @@ const testEnv = {
   PDMUX_REDIS_TEST_LABEL: label,
 };
 
-function removeContainers() {
-  for (const name of [postgres, redis]) {
-    const found = docker(["ps", "--all", "--quiet", "--filter", `name=^/${name}$`, "--filter", `label=${label}`]);
-    if (found) docker(["rm", "--force", found]);
-  }
-}
-
 try {
   docker([
     "run", "--detach", "--name", postgres, "--label", label,
@@ -92,5 +86,5 @@ try {
   if (result.error) throw result.error;
   process.exitCode = result.status ?? 1;
 } finally {
-  removeContainers();
+  removeContainersOfCheck(docker, [postgres, redis], label);
 }

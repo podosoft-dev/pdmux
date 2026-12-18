@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { StackManager, type RuntimeProcess, type StackAddresses } from "../../apps/desktop/src/stack-manager";
+import { cleanUpReadiness } from "./cleanup";
 
 const repository = resolve(__dirname, "../..");
 const execute = promisify(execFile);
@@ -129,11 +130,14 @@ export const test = base.extend<object, { runtime: ReadinessRuntime }>({
         },
       });
     } finally {
-      await execute("docker", ["rm", "--force", container]).catch(() => undefined);
-      await Promise.all(contexts.map(context => context.dispose()));
-      await stack.stop();
-      if (postgres) await execute("docker", ["rm", "--force", postgresContainer]).catch(() => undefined);
-      await rm(temporary, { recursive: true, force: true });
+      await cleanUpReadiness({
+        execute: (command, args) => execute(command, args),
+        container,
+        postgresContainer: postgres ? postgresContainer : undefined,
+        disposeContexts: () => Promise.all(contexts.map(context => context.dispose())),
+        stopStack: () => stack.stop(),
+        removeFiles: () => rm(temporary, { recursive: true, force: true }),
+      });
     }
   }, { scope: "worker", timeout: 240_000 }],
 });
