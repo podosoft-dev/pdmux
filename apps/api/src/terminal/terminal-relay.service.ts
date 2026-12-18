@@ -353,6 +353,15 @@ export class TerminalRelayService {
           this.closePane(connection, pane, "agent");
           continue;
         }
+        if (pane.grant?.readOnly === true) {
+          // A view pane on a native session asks again too: after a host restart the agent reopens a session it
+          // remembers when it is attached by id, so a viewer attaches only what this agent reported running
+          // (`decideOpen`). The browser asks again once the host reported.
+          this.send(connection, { type: "error", termId: pane.clientTermId, message: VIEW_RECONNECT });
+          this.send(connection, { type: "exit", termId: pane.clientTermId, code: null });
+          this.closePane(connection, pane, "agent");
+          continue;
+        }
         const answer = this.openable(hostId, pane.open.target);
         if (answer === "later") continue;
         if (answer === "never") {

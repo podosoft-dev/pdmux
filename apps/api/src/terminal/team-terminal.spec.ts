@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, jest } from "bun:test";
-import type { AgentDownstream, TerminalClientFrame } from "@pdmux/protocol";
+import type { AgentDownstream, MuxSession, TerminalClientFrame } from "@pdmux/protocol";
 import type { ShareLevel } from "@pdmux/protocol/shares";
 import { API_KEY_PREFIX, AppException } from "@podosoft/podokit-contracts";
 import { AgentRegistryService, type AgentSocket } from "../agents/agent-registry.service";
@@ -54,6 +54,8 @@ function setUp(options: { shares: Share[]; agentVersion?: string | null }) {
     hostScope: "personal:owner",
     /** What the login behind the terminal is now; a throw is a refusal. */
     login: (): AuthSession | null => person("viewer"),
+    /** What the agent connected now reported running: a view pane attaches only these (`decideOpen`). */
+    reported: [S1, S2].map((sessionId) => ({ name: sessionId.slice(-2), backend: "native", sessionId, attached: 0, windows: 1 })) as MuxSession[],
   };
   const access = new AccessService({
     hostScope: async (id) => (id === HOST ? state.hostScope : null),
@@ -77,10 +79,18 @@ function setUp(options: { shares: Share[]; agentVersion?: string | null }) {
   const services = {
     database: { assertReady: (): void => undefined },
     auth: { session: async () => state.login() },
-    hosts: { get: async (scope: string, id: string) => {
-      if (id === HOST && scope === state.hostScope) return host;
-      throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
-    } },
+    hosts: {
+      get: async (scope: string, id: string) => {
+        if (id === HOST && scope === state.hostScope) return host;
+        throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+      },
+      // Its report arrived after the agent connected now.
+      heartbeatReceivedAt: () => Date.now(),
+      getView: async (scope: string, id: string) => {
+        if (id === HOST && scope === state.hostScope) return { ...host, sessions: state.reported };
+        throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+      },
+    },
     fleetSettings: { resolve: async () => ({ terminalBufferBytes: 1 << 20 }) },
     terminalRelay: relay,
     agentRegistry: registry,
@@ -191,10 +201,15 @@ describe("one shared native session", () => {
     registry.noteWelcomed(HOST, back);
     // Its hello says its version: a view pane opens again only on an agent that keeps it passive.
     registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 }, CURRENT_AGENT);
+    // The held view pane is not attached by id again (after a host restart that restores the session): it is told to
+    // ask again, and the browser does once the agent reported the session running. The terminal stays open.
+    expect(back.terminal()).toEqual([]);
+    expect(errorsOf(socket)).toEqual(["TERMINAL_VIEW_RECONNECT"]);
+    expect(socket.closed).toBeNull();
+    await send(attach("a", S1));
     const reopened = back.terminal();
     expect(reopened).toHaveLength(1);
     expect(reopened[0]?.type === "open" && reopened[0].target).toMatchObject({ sessionId: S1, passive: true });
-    expect(socket.closed).toBeNull();
   });
 
   it("[TC-PDTEAM-085] one host shared to one team by a session and to another whole: each team gets its own share", async () => {

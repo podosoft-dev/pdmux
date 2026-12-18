@@ -180,6 +180,21 @@ export async function refusedWithoutHost(
   return reportedTmux(now, target.tmuxId, target.session) ? null : NO_SUCH_SESSION;
 }
 
+/**
+ * Why a view pane may not attach native session `sessionKey`, or null when the agent connected now reported it running.
+ *
+ * ⚠ AN ATTACH BY ID CAN START A SESSION. After the host restarted, the agent reopens a session it remembers under the
+ * same id (`agent/internal/session/engine.go`, restorable), which starts a shell for somebody who may only read. So a
+ * viewer attaches only what the agent connected now reported (a stored report may be from before the restart), and a
+ * session it does not list gets the answer of one that is gone. Left: a session that ends between two reports; closing
+ * that needs the agent to know a viewer's pane. A whole host shared to operate, and the owner, open as before.
+ */
+async function notRunningForViewer(sessionKey: string, reported: () => Promise<readonly MuxSession[] | null>): Promise<string | null> {
+  const now = await reported();
+  if (now === null) return VIEW_RECONNECT;
+  return now.some((session) => session.backend === "native" && session.sessionId === sessionKey) ? null : NO_SUCH_SESSION;
+}
+
 /** Whether the host's last report lists this tmux session, by id and by name. */
 function reportedTmux(reported: readonly MuxSession[], tmuxId: string | undefined, name: string | undefined): boolean {
   if (typeof tmuxId !== "string" || typeof name !== "string") return false;
@@ -199,8 +214,8 @@ export async function decideOpen(
   frame: OpenFrame,
   passiveKnown: boolean,
   /**
-   * The sessions the host reported last (its heartbeat); asked only for a tmux pane that is not the whole host's to
-   * operate. Null when the host is not connected or has not reported since its connection began (`VIEW_RECONNECT`).
+   * The sessions the host reported last (its heartbeat); asked for a view pane and for a tmux pane that is not the whole
+   * host's to operate. Null when the host is not connected or has not reported since its connection began (`VIEW_RECONNECT`).
    */
   reported: () => Promise<readonly MuxSession[] | null> = async () => [],
 ): Promise<OpenDecision> {
@@ -216,6 +231,10 @@ export async function decideOpen(
     if (refused !== null) return { ok: false, message: refused };
   }
   if (view && !passiveKnown) return { ok: false, message: VIEW_NEEDS_NEWER_AGENT };
+  if (view && sessionKey !== "") {
+    const refused = await notRunningForViewer(sessionKey, reported);
+    if (refused !== null) return { ok: false, message: refused };
+  }
   const rewritten: OpenFrame["target"] = { ...target };
   if (sessionKey !== "" && !hostOperate) rewritten.intent = "attach";
   // Whatever the browser said: a viewer never owns or sizes the session.

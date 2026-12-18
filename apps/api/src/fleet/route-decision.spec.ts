@@ -148,9 +148,16 @@ const BODIES: Readonly<Record<string, object>> = {
  */
 const FINDS_THE_RESOURCE: ReadonlySet<string> = new Set(["service.placeOfRun", "service.placeOfStep", "service.placeOfWorkflow"]);
 
+/**
+ * One application for every request of the file: the stand-ins hold no state, and what a request leaves is only what it
+ * asked and called, which `ask` clears first. Built once, not per request: with 300 requests and a build each, the file took
+ * 5 s under a loaded machine's gate (2.6 s alone), past the per-test limit.
+ */
+const asked: Asked[] = [];
+const app = application(asked);
+
 async function ask(route: string, resource: (route: string) => string = pathOf, body: object = BODIES[route] ?? GENERIC_BODY): Promise<Answer> {
-  const asked: Asked[] = [];
-  const app = application(asked);
+  asked.length = 0;
   const [method] = route.split(" ") as [string];
   const query = `?path=%2F&sessionKey=${SESSION_KEY}&session=${SESSION_KEY}&backend=native`;
   touched.calls = [];
@@ -159,7 +166,7 @@ async function ask(route: string, resource: (route: string) => string = pathOf, 
     headers: { "content-type": "application/json", origin: "http://localhost" },
     ...(method === "GET" || method === "DELETE" ? {} : { body: JSON.stringify(body) }),
   }));
-  return { status: response.status, body: await response.text(), asked, touched: [...touched.calls] };
+  return { status: response.status, body: await response.text(), asked: [...asked], touched: [...touched.calls] };
 }
 
 /** The same route about ids nothing has. */
@@ -168,38 +175,33 @@ const missing = (route: string): string => pathOf(route).replaceAll(HOST, OTHER)
 /** Served only with the desktop's services (`DESKTOP`), which these stand-ins leave out; the route is `home`. */
 const DESKTOP_ONLY = ["PUT /hosts/:hostId/desktop-link"];
 
+// One test per route, so each route has the whole per-test limit and a failure names its route.
 describe("every route a share can open goes through the access decision", () => {
   const routes = HTTP_ROUTES.filter((one) => !DESKTOP_ONLY.includes(one));
 
-  it("[TC-PDTEAM-019] each asks the decision about its own resource as a shared person, and none opens it any other way", async () => {
-    const wrong: string[] = [];
-    for (const route of routes) {
-      const answer = await ask(route);
-      const decided = answer.asked.some((question) => question.id === resourceOf(route));
-      // The decision refuses, so the route answers its 404; anything else came from past the decision, or from a check before it.
-      if (answer.status !== 404 || !decided) wrong.push(`${route} -> ${answer.status}, asked ${JSON.stringify(answer.asked)}`);
-    }
-    expect(wrong).toEqual([]);
-    // Every body in the list is still needed: a route that takes the generic body again needs no line of its own.
-    const spare: string[] = [];
-    for (const route of Object.keys(BODIES)) if ((await ask(route, pathOf, GENERIC_BODY)).status === 404) spare.push(route);
-    expect(spare).toEqual([]);
-    // The terminal socket names its host in a frame, not a path: `team-terminal.spec.ts` drives it through the decision.
+  it.each(routes)("[TC-PDTEAM-019] %s asks the decision about its own resource as a shared person, and opens it no other way", async (route) => {
+    const answer = await ask(route);
+    // The decision refuses, so the route answers its 404; anything else came from past the decision, or from a check before it.
+    expect({ status: answer.status, asked: answer.asked.some((question) => question.id === resourceOf(route)) }).toEqual({ status: 404, asked: true });
+  });
+
+  // Every body in the list is still needed: a route that takes the generic body again needs no line of its own.
+  it.each(Object.keys(BODIES))("[TC-PDTEAM-019] %s refuses the generic body before the decision, so it needs its own", async (route) => {
+    expect((await ask(route, pathOf, GENERIC_BODY)).status).not.toBe(404);
+  });
+
+  it("[TC-PDTEAM-019] the terminal socket is the one route without a path: team-terminal.spec.ts drives it through the decision", () => {
     expect(Object.keys(ROUTE_LEVELS).filter((route) => !HTTP_ROUTES.includes(route))).toEqual(["WS /terminal/ws"]);
   });
 
-  it("[TC-PDTEAM-186] a person outside the share hears the 404 of an id nothing has, and no service runs before the decision but the one that finds the resource", async () => {
-    const wrong: string[] = [];
-    for (const route of routes) {
-      const shared = await ask(route);
-      const none = await ask(route, missing);
-      if (shared.status !== none.status || shared.body !== none.body) wrong.push(`${route}: ${shared.status} ${shared.body} vs ${none.status} ${none.body}`);
-      const decision = shared.touched.findIndex((call) => call.name.startsWith("access."));
-      const before = shared.touched.slice(0, decision).filter((call) => !FINDS_THE_RESOURCE.has(call.name));
-      const after = shared.touched.slice(decision + 1).filter((call) => !call.name.startsWith("access.") && !FINDS_THE_RESOURCE.has(call.name) && !call.own);
-      if (decision < 0 || before.length > 0) wrong.push(`${route} called ${before.map((call) => call.name).join(", ")} before the decision`);
-      if (after.length > 0) wrong.push(`${route} called ${after.map((call) => call.name).join(", ")} outside the caller's own scope after the decision refused`);
-    }
-    expect(wrong).toEqual([]);
+  it.each(routes)("[TC-PDTEAM-186] %s: a person outside the share hears the 404 of an id nothing has, and no service runs before the decision but the one that finds the resource", async (route) => {
+    const shared = await ask(route);
+    const none = await ask(route, missing);
+    expect({ status: shared.status, body: shared.body }).toEqual({ status: none.status, body: none.body });
+    const decision = shared.touched.findIndex((call) => call.name.startsWith("access."));
+    expect(decision).toBeGreaterThanOrEqual(0);
+    expect(shared.touched.slice(0, decision).filter((call) => !FINDS_THE_RESOURCE.has(call.name)).map((call) => call.name)).toEqual([]);
+    // After the refusal a route acts only in the caller's own scope.
+    expect(shared.touched.slice(decision + 1).filter((call) => !call.name.startsWith("access.") && !FINDS_THE_RESOURCE.has(call.name) && !call.own).map((call) => call.name)).toEqual([]);
   });
 });

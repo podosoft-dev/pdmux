@@ -49,7 +49,8 @@ const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve,
 
 function setUp(shares: Share[], login: AuthSession = person("viewer")) {
   // `beatAt`: when the stored heartbeat arrived; unset reads as just now, after the connection began.
-  const state = { shares, enabled: true, login, sessions: [] as MuxSession[], beatAt: undefined as number | undefined, version: "0.23.0", reads: { shares: 0, teams: 0, owners: 0, sessions: 0 } };
+  // `sessions`: what the agent connected now reported; a view pane attaches only these (`decideOpen`).
+  const state = { shares, enabled: true, login, sessions: [S1, S2].map((sessionId) => ({ name: sessionId.slice(-2), backend: "native", sessionId, attached: 0, windows: 1 })) as MuxSession[], beatAt: undefined as number | undefined, version: "0.23.0", reads: { shares: 0, teams: 0, owners: 0, sessions: 0 } };
   const access = new AccessService({
     hostScope: async (id) => (id === HOST ? "personal:owner" : null),
     workflowScope: async () => null,
@@ -226,7 +227,7 @@ describe("a pane on a host that went away and came back", () => {
 
   it("[TC-PDTEAM-175] a view pane opens no tmux target from a report older than the host's connection, nor while the host is away", async () => {
     const s = setUp([hostShare("view")]);
-    s.state.sessions = [MAIN];
+    s.state.sessions.push(MAIN);
     s.state.beatAt = 0;
     const { socket, send } = await s.connect();
     await send(tmux("a", "$1", "main"));
@@ -247,9 +248,9 @@ describe("a pane on a host that went away and came back", () => {
     s.gateway.close();
   });
 
-  it("[TC-PDTEAM-175] a waiting view pane is not opened again on its saved tmux target: it ends with the reconnect answer", async () => {
+  it("[TC-PDTEAM-175] a waiting view pane is not opened again on its saved target: it ends with the reconnect answer", async () => {
     const s = setUp([hostShare("view")]);
-    s.state.sessions = [MAIN];
+    s.state.sessions.push(MAIN);
     const { socket, send } = await s.connect();
     await send(tmux("a", "$1", "main"));
     await send(attach("n", S1));
@@ -257,10 +258,10 @@ describe("a pane on a host that went away and came back", () => {
     s.state.beatAt = 0;
     const next = comeBack(s);
     await settle();
-    // The native pane attaches its session again, passive; it starts none.
-    expect(opens(next).map((frame) => frame.type === "open" && frame.target)).toMatchObject([{ backend: "native", sessionId: S1, intent: "attach", passive: true }]);
-    expect(errorsOf(socket)).toEqual([RECONNECT]);
-    expect(socket.frames.filter((frame) => frame.type === "exit").map((frame) => frame.termId)).toEqual(["a"]);
+    // Neither the tmux pane nor the native one: an attach by id would restore a session the restarted host does not run.
+    expect(opens(next)).toEqual([]);
+    expect(errorsOf(socket)).toEqual([RECONNECT, RECONNECT]);
+    expect(socket.frames.filter((frame) => frame.type === "exit").map((frame) => frame.termId)).toEqual(["a", "n"]);
     s.gateway.close();
   });
 
@@ -284,9 +285,9 @@ describe("a pane on a host that went away and came back", () => {
     s.gateway.close();
   });
 
-  it("[TC-PDTEAM-184] gone down to view, a native pane reads on and attaches again; a tmux pane the host did not report ends", async () => {
+  it("[TC-PDTEAM-184] gone down to view, a native pane reads on and asks again when its agent comes back; a tmux pane the host did not report ends", async () => {
     const s = setUp([hostShare("operate")]);
-    s.state.sessions = [MAIN];
+    s.state.sessions.push(MAIN);
     const { socket, send } = await s.connect();
     await send({ type: "open", termId: "n", target: { kind: "session", backend: "native", sessionId: S1, intent: "create", cols: 100, rows: 30 } });
     await send(tmux("t", "$1", "main"));
@@ -302,8 +303,12 @@ describe("a pane on a host that went away and came back", () => {
     expect(paneErrors(socket)).toEqual([["g", ENDED]]);
     const next = comeBack(s);
     await settle();
+    // Both now read only: each asks again once the new agent reported (`decideOpen`), and nothing is attached by id meanwhile.
+    expect(opens(next)).toEqual([]);
+    expect(paneErrors(socket)).toEqual([["g", ENDED], ["n", RECONNECT], ["t", RECONNECT]]);
+    s.state.beatAt = undefined;
+    await send(attach("n", S1));
     expect(opens(next).map((frame) => frame.type === "open" && frame.target)).toMatchObject([{ backend: "native", sessionId: S1, intent: "attach", passive: true }]);
-    expect(paneErrors(socket)).toEqual([["g", ENDED], ["t", RECONNECT]]);
     s.gateway.close();
   });
 
@@ -340,7 +345,8 @@ describe("a pane on a host that went away and came back", () => {
     await settle();
     await send(attach("c", S1));
     expect(opens(newer).map((frame) => frame.type === "open" && frame.termId)).toEqual([expect.stringContaining(":c")]);
-    // A new agent that has not said hello yet: the view pane waits for its version, then opens.
+    // A new agent that has not said hello yet: the view pane waits for its version, then is told to ask again, and
+    // opens when it does (a held view pane is never attached by id on a new agent: TC-PDTEAM-195).
     s.registry.unregister(HOST, newer);
     const quiet = new FakeAgent();
     s.registry.register(HOST, quiet, "token-3");
@@ -349,8 +355,89 @@ describe("a pane on a host that went away and came back", () => {
     expect([opens(quiet), paneErrors(socket).length]).toEqual([[], 2]);
     s.registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 }, "0.23.0");
     await settle();
+    expect([opens(quiet), paneErrors(socket).at(-1)]).toEqual([[], ["c", "TERMINAL_VIEW_RECONNECT"]]);
+    await send(attach("c", S1));
     expect(opens(quiet).map((frame) => frame.type === "open" && frame.target)).toMatchObject([{ sessionId: S1, intent: "attach", passive: true }]);
     s.gateway.close();
+  });
+});
+
+describe("a view pane opens only a session the agent connected now reported", () => {
+  const RECONNECT = "TERMINAL_VIEW_RECONNECT";
+  const live = (sessionId: string): MuxSession => ({ name: `s-${sessionId.slice(-2)}`, backend: "native", sessionId, attached: 0, windows: 1 }) as MuxSession;
+  const opened = (agent: FakeAgent): unknown[] => agent.terminal().flatMap((frame) => (frame.type === "open" ? [frame.target] : []));
+
+  it("[TC-PDTEAM-195] at host view, a native session the report does not list is refused as a gone one, and nothing reaches the agent", async () => {
+    const s = setUp([hostShare("view")]);
+    s.state.sessions = [live(S1)];
+    const { socket, send } = await s.connect();
+    await send(attach("a", S1));
+    await send(attach("b", S2));
+    expect(opened(s.agent)).toMatchObject([{ sessionId: S1, intent: "attach", passive: true }]);
+    expect(errorsOf(socket)).toEqual([NO_SUCH_SESSION]);
+  });
+
+  it("[TC-PDTEAM-195] a session share at view needs its session in the report too", async () => {
+    const s = setUp([sessionShare(S1, "view")]);
+    s.state.sessions = [];
+    const { socket, send } = await s.connect();
+    await send(attach("a", S1));
+    expect(opened(s.agent)).toEqual([]);
+    expect(errorsOf(socket)).toEqual([NO_SUCH_SESSION]);
+  });
+
+  it("[TC-PDTEAM-195] with no report from the agent connected now, the pane is asked to wait for one", async () => {
+    const s = setUp([hostShare("view")]);
+    s.state.sessions = [live(S1)];
+    s.state.beatAt = 0;
+    const { socket, send } = await s.connect();
+    await send(attach("a", S1));
+    expect(opened(s.agent)).toEqual([]);
+    expect(errorsOf(socket)).toEqual([RECONNECT]);
+  });
+
+  it("[TC-PDTEAM-195] after the host restarts, a session the agent could restore but does not run is not opened for a viewer", async () => {
+    const s = setUp([hostShare("view")]);
+    s.state.sessions = [live(S1)];
+    const { socket, send } = await s.connect();
+    await send(attach("a", S1));
+    expect(opened(s.agent)).toHaveLength(1);
+    // The host restarts: the agent comes back and has not reported yet. Its stored report still lists S1.
+    s.registry.unregister(HOST, s.agent);
+    s.state.beatAt = 0;
+    const next = new FakeAgent();
+    s.registry.register(HOST, next, "token-2");
+    s.registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 }, "0.23.0");
+    s.registry.noteWelcomed(HOST, next);
+    await settle();
+    // The held pane is not attached again (an attach by id would restore the session): it asks again after the report.
+    expect(opened(next)).toEqual([]);
+    expect(errorsOf(socket)).toEqual([RECONNECT]);
+    // The first report lists only what runs: S1 is not among it.
+    s.state.sessions = [live(S2)];
+    s.state.beatAt = undefined;
+    await send(attach("a", S1));
+    expect(opened(next)).toEqual([]);
+    expect(errorsOf(socket)).toEqual([RECONNECT, NO_SUCH_SESSION]);
+    // A session it reported opens as before.
+    await send(attach("b", S2));
+    expect(opened(next)).toMatchObject([{ sessionId: S2, passive: true }]);
+    s.gateway.close();
+  });
+
+  it("[TC-PDTEAM-195] an operate share and the owner open a session the report does not list, as before", async () => {
+    const operate = setUp([hostShare("operate")]);
+    operate.state.sessions = [];
+    const a = await operate.connect();
+    await a.send(attach("a", S2));
+    expect(opened(operate.agent)).toMatchObject([{ sessionId: S2 }]);
+    expect(errorsOf(a.socket)).toEqual([]);
+    const own = setUp([], person("owner"));
+    own.state.sessions = [];
+    const b = await own.connect();
+    await b.send(attach("a", S2));
+    expect(opened(own.agent)).toMatchObject([{ sessionId: S2 }]);
+    expect(errorsOf(b.socket)).toEqual([]);
   });
 });
 
