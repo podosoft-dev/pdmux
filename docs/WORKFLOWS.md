@@ -59,6 +59,9 @@ whether a laptop should act on hosts unattended is a decision of its own.
   `interrupted`/`intervened` for `agent.wait`, `true`/`false` for `condition`, an option id for `approval`,
   an outcome or `no-result` for `agent.task`).
 - **Nodes may set** `timeoutMs`, `retry: { attempts, delayMs }` and `onError: "stop" | "continue"`.
+  `attempts` (0 to 10) counts the retries after the first try. `delayMs` (0 to 3600000) is the wait
+  before the **first** retry; each later wait is twice the one before, and none is longer than ten
+  minutes or shorter than a second (§5, Retries).
 - **Default branches** (`defaults`) say where a step goes on a branch it draws no edge for, so one
   "blocked" step can take every failure without an edge from each step:
 
@@ -2424,6 +2427,12 @@ silent while a command ran, a command with no answer past its deadline: each may
 happened, and doing it again is worse than asking. A person reads the step and tries it again,
 skips it, or cancels the run (§5.1).
 
+**How long a retry waits.** The wait before the first retry is `delayMs`, each later one is twice the
+one before, and none is longer than ten minutes, whatever `delayMs` says: `{ "attempts": 10,
+"delayMs": 150000 }` waits 2.5, 5, 10, 10, … minutes, 87.5 minutes in all. The time the next try is
+due is stored with the step, and neither the sweeper nor a pause and resume of the run starts the
+step before it. A wait that ended while the run was paused is over: the step starts on the resume.
+
 **Resources.** Steps claim what they need in `automation_slots`, all or nothing: the session
 dispatch's own slots, a host's command slots (`host:<id>:exec`, two per host), an account. A step
 that cannot claim stays queued, and whoever releases the resource wakes the oldest waiter.
@@ -2434,8 +2443,9 @@ the start, rechecking every 30 seconds, and fails with `HOST_BUSY` after 15 minu
 figure never blocks.
 
 **Restarts.** All state is in the database. A job that was lost is found by the sweeper within a
-minute; a step a dead process held is put back after two minutes, and a step that had already
-sent something goes back to waiting for its answer, never to sending again.
+minute, and a lost retry about a minute after it is due; a step a dead process held is put back after
+two minutes, and a step that had already sent something goes back to waiting for its answer, never to
+sending again.
 
 ### 5.1 A person changes a run
 

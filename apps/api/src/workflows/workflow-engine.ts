@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
-import { In, IsNull, LessThan, MoreThan, Not, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
+import { In, IsNull, LessThan, LessThanOrEqual, MoreThan, Not, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
 import { cliWords } from "./cli-words";
 import { promptAdded, withAdded } from "./prompt-added";
@@ -598,6 +598,14 @@ const EDIT_REFUSALS: Record<string, number> = { NODE_NOT_FOUND: 404, NODE_STARTE
 
 function done(status: "succeeded" | "failed" | "skipped", extra: Omit<Extract<StepResult, { kind: "done" }>, "kind" | "status"> = {}): StepResult {
   return { kind: "done", status, ...extra };
+}
+
+/**
+ * Whether a step is back in line for a retry that is not due yet. ⚠ NOT A STEP THAT WAITS FOR A COMMAND'S PLACE
+ * (`wakeKind` "slot"): its `wakeAt` is left from what it did before, and it starts when the place is free.
+ */
+function waitsForRetry(step: Pick<WorkflowStep, "status" | "wakeKind" | "wakeAt">, now: number): boolean {
+  return step.status === "queued" && step.wakeKind === null && step.wakeAt !== null && step.wakeAt.getTime() > now;
 }
 
 function fail(code: string, message: string, retry: Retry = "never", output?: Record<string, unknown>): StepResult {
@@ -2558,6 +2566,8 @@ export class WorkflowEngine {
       await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
       return;
     }
+    // ⚠ HERE, NOT ONLY IN THE SWEEP: the last attempt's deadline job is still queued, and a resume wakes every step.
+    if (waitsForRetry(step, this.now())) return;
     if (!cleanup && run.status === "pending" && step.output?.start === true) {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) await this.decideStartExpired(run, step);
       return;
@@ -2670,15 +2680,18 @@ export class WorkflowEngine {
 
   private async claim(step: WorkflowStep): Promise<WorkflowStep | null> {
     const startedAt = step.startedAt ?? this.date();
+    // A retry's time is over once it starts: left there, the sweep would wake the new attempt every minute. A step that
+    // waited, or stood in line for a place, keeps its own (a delay reads it).
+    const wakeAt = step.status === "queued" && step.wakeKind === null ? null : step.wakeAt;
     const moved = await this.repos.steps.update(
       { id: step.id, status: step.status, wakes: step.wakes },
-      { status: "running", startedAt, updatedAt: this.date() },
+      { status: "running", startedAt, wakeAt, updatedAt: this.date() },
     );
     if (!moved.affected) {
       // Woken again while this loop read it: that wake's own job looks at it next.
       return null;
     }
-    return { ...step, status: "running", startedAt };
+    return { ...step, status: "running", startedAt, wakeAt };
   }
 
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult | NextVote> {
@@ -5259,6 +5272,9 @@ export class WorkflowEngine {
    * Puts a failed step back in line when that is safe: always for the codes that say
    * nothing reached the host, and for a definite failure (a command's exit code, a
    * refusal) only when the node asks for retries. Never for an unknown outcome.
+   *
+   * `wakeAt` says when the next attempt is due. Nothing starts the step before that (`waitsForRetry`), and the sweep
+   * finds it after that when the delayed job was lost.
    */
   private async retry(node: WorkflowNode, step: WorkflowStep, result: Extract<StepResult, { kind: "done" }>): Promise<boolean> {
     const policy = result.retry ?? "never";
@@ -5282,7 +5298,7 @@ export class WorkflowEngine {
         wakeKind: null,
         wakeKey: null,
         deadlineAt: null,
-        wakeAt: null,
+        wakeAt: this.date(delayMs),
         startedAt: null,
         updatedAt: this.date(),
       }),
@@ -5839,9 +5855,18 @@ export class WorkflowEngine {
   async sweep(): Promise<void> {
     const now = this.now();
     const stale = new Date(now - MISSED_WAKE_MS);
-    for (const step of await this.repos.steps.find({ where: { status: "queued", updatedAt: LessThan(stale) }, order: { createdAt: "ASC" }, take: 500 })) {
-      await this.wake(step.id);
-    }
+    // ⚠ A STEP THAT WAITS FOR ITS RETRY LOST NOTHING (`waitsForRetry`, said in SQL). Left out of the read, not skipped
+    // after it: enough of them would fill the read, and a step that did lose its wake would not be found.
+    const queued = await this.repos.steps.find({
+      where: [
+        { status: "queued", updatedAt: LessThan(stale), wakeAt: IsNull() },
+        { status: "queued", updatedAt: LessThan(stale), wakeAt: LessThanOrEqual(new Date(now)) },
+        { status: "queued", updatedAt: LessThan(stale), wakeKind: Not(IsNull()) },
+      ],
+      order: { createdAt: "ASC" },
+      take: 500,
+    });
+    for (const step of queued) await this.wake(step.id);
     const overdue = new Date(now - 30_000);
     const waiting = await this.repos.steps.find({
       where: [
