@@ -360,7 +360,7 @@
 	$effect(() => {
 		const heading = headingBox;
 		// What the head's content depends on: a change to any of these is a new measurement.
-		void [headChips, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, offer !== null, fitLabel];
+		void [headChips, slot.label, targetName, hostName, zoomed, focused, ephemeral, slab, activityWord, activityMeta, sizeControl !== null, fitLabel];
 		if (!heading) return;
 		const read = (): void => {
 			const measure = heading.querySelector<HTMLElement>('[data-pdmux-measure]');
@@ -597,6 +597,11 @@
 	/** The server closed this pane because the team share that let it open ended (`onAccess`); not `accessEnded`, the whole terminal's end. */
 	let shareEnded = $state(false);
 	const viewOnly = $derived(readOnly || heldReadOnly);
+	/**
+	 * "Fit to this screen" only where it can do something: the host takes no size from a view pane (a viewer
+	 * never owns the size), so the control there would be a button that does nothing.
+	 */
+	const sizeControl = $derived(viewOnly ? null : offer);
 	// Not on a terminal the server ended (`transport` `ended`): a reopen there opens nothing.
 	const reopenToType = $derived(heldReadOnly && !readOnly && !ended && !shareEnded && transport !== 'ended');
 	$effect(() => {
@@ -680,7 +685,9 @@
 			if (target.backend === 'native') created.setRemoteScrollback?.({ alternate: false, history: 0 });
 			const geometry = fitNow(created);
 			ownSize = geometry;
-			const opened = await adapter.open({ ...target, cols: geometry.cols, rows: geometry.rows });
+			// A view pane says so: what the adapter writes into it (a gone session's notice) must not offer what a
+			// viewer cannot do. Only the wording depends on it; the server decides the pane's level.
+			const opened = await adapter.open({ ...target, cols: geometry.cols, rows: geometry.rows, ...(untrack(() => readOnly) ? { readOnly: true } : {}) });
 			if (disposed) {
 				opened.close();
 				return;
@@ -1147,8 +1154,8 @@
 		pan: (dx, dy) => { if (nativeViewport) connection?.viewport?.(Math.max(0, nativeViewport.x+dx), Math.max(0, nativeViewport.y+dy)); },
 		followCursor: () => connection?.viewport?.(0, 0, true),
 		...((resolvedSlot.sessionId || resolvedSlot.tmuxId) && onTerminateSession ? { terminate: () => onTerminateSession?.(resolvedSlot) } : {}),
-		sizeOffer: offer,
-		sizeInHead: offer !== null && (headFit === null || headFit.control !== null),
+		sizeOffer: sizeControl,
+		sizeInHead: sizeControl !== null && (headFit === null || headFit.control !== null),
 		takeSize,
 		slot: resolvedSlot,
 		index,
@@ -1283,7 +1290,7 @@
 					<span class="pdmux-pane-state-label">{tr('pdmux.pane.inputTarget', 'Input target')}</span>
 				</span>
 			{/if}
-			{#if offer}
+			{#if sizeControl}
 				<!--
 					Another screen sets this session's size, and this box would give it another one. Not a
 					warning (nothing is wrong) and not the screen's main action: a quiet button at the end of
@@ -1418,7 +1425,8 @@
 		     opens again: see `missingSession`. -->
 		<p class="pdmux-pane-restored pdmux-pane-missing" data-pdmux-missing role="status">
 			<span>{tr('pdmux.pane.missingSession', "Session '{name}' no longer exists on this host. Programs that were running in it are gone.").replace('{name}', targetName)}</span>
-			{#if missingTarget}
+			<!-- Not on a view pane: a viewer cannot start a session, and the server would refuse the open. -->
+			{#if missingTarget && !viewOnly}
 				<button type="button" class="pdmux-btn pdmux-pane-missing-reopen" data-pdmux-missing-reopen onclick={reopenMissing}>{tr('pdmux.pane.missingReopen', 'Open a new session with the same name')}</button>
 			{/if}
 		</p>
@@ -1517,7 +1525,11 @@
 		<!-- Nor on a pane whose session is gone: nothing is reconnecting, and the line would
 		     sit under the notice that says so for as long as the pane stays open. -->
 		<!-- Nor on a pane whose share ended: the socket going away is that end, not a retry. -->
-		{#if transport !== 'open' && reachable && !cutOff && !missingSession && !updating && !shareEnded}
+		<!-- Nor on a pane that ended (a final answer: the session is gone, or the program exited). The relay
+		     released it, so the host's transport reads `idle` and nothing of this pane is reconnecting; the
+		     pane opens again only when its host comes back (`lostSinceEnd`). The wait for a host's report
+		     (`TERMINAL_VIEW_RECONNECT`) is not an end: the relay keeps that pane and no exit reaches it. -->
+		{#if transport !== 'open' && reachable && !cutOff && !missingSession && !ended && !updating && !shareEnded}
 			<!--
 				⚠ NOT AN ERROR, AND NOT THE UNREACHABLE OVERLAY. The host is fine; this browser's
 				socket is away, which lasts a moment and is worth exactly one line — a full-pane

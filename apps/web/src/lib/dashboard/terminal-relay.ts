@@ -53,6 +53,8 @@ export interface RelayMessages {
   failed: (message: string) => string;
   /** The saved session is gone and the host could not reopen it. */
   sessionMissing: string;
+  /** The same, to a view pane: it cannot open a new session, so it is not told to. */
+  sessionMissingViewer: string;
   /** A team share that let this pane open was taken back or lowered past it; the session goes on. */
   paneAccessEnded: string;
 }
@@ -93,6 +95,7 @@ const DEFAULT_MESSAGES: RelayMessages = {
   dropped: (bytes) => `${bytes} bytes dropped`,
   failed: (message) => message,
   sessionMissing: "this session no longer exists on the host; open a new one with the same name above, or close this panel",
+  sessionMissingViewer: "this session no longer exists on the host; it is shared with you to view, so it cannot be opened again here. Close this panel",
   paneAccessEnded: "your access to this session ended; the session itself keeps running",
 };
 
@@ -166,6 +169,8 @@ interface PaneEntry {
   missingListeners: Set<() => void>;
   /** Set when the host answered `SESSION_NOT_FOUND`; the pane offers a reopen by name. */
   missing?: boolean;
+  /** The page shows this pane read only (`TerminalOpenTarget.readOnly`); only what is written into it depends on it. */
+  readOnly?: boolean;
   accessListeners: Set<(access: TerminalAccess) => void>;
   /** What the server last said about this pane's access; read-only holds until the pane is opened again. */
   access?: TerminalAccess;
@@ -298,6 +303,7 @@ export class TerminalRelay implements TerminalAdapter {
       ...(target.tmuxId ? { tmuxId: target.tmuxId } : {}),
       ...(target.sessionId ? { sessionId: target.sessionId } : {}),
       ...(target.intent ? { intent: target.intent } : {}),
+      ...(target.readOnly ? { readOnly: true } : {}),
       sessionListeners: new Set(), viewListeners: new Set(), restoredListeners: new Set(), missingListeners: new Set(), accessListeners: new Set(), sizeListeners: new Set(),
       ...(target.session ? { session: target.session } : {}),
       cols: target.cols,
@@ -804,7 +810,9 @@ export class TerminalRelay implements TerminalAdapter {
         // A saved session the host no longer has (and could not reopen — no restart, or
         // an agent too old to restore) is the one refusal a person can act on: say what
         // to do instead of the bare code.
-        this.emit(pane, notice(frame.message === "SESSION_NOT_FOUND" ? this.messages.sessionMissing : this.messages.failed(frame.message)));
+        // A view pane (opened read only, or lowered to it since) cannot open a new session: it is not told to.
+        const viewer = pane.readOnly === true || pane.access === "read-only";
+        this.emit(pane, notice(frame.message === "SESSION_NOT_FOUND" ? (viewer ? this.messages.sessionMissingViewer : this.messages.sessionMissing) : this.messages.failed(frame.message)));
         // The pane offers to open a new session under the saved name. It does not reopen by
         // itself: the programs that ran there are gone, and a fresh shell that appears on its
         // own would read as the old session.

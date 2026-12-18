@@ -20,6 +20,12 @@ export interface TerminalOpenTarget {
 	session?: string;
 	cols: number;
 	rows: number;
+	/**
+	 * The app shows this pane read only (a team shares it with this person to view). Wording only: what the
+	 * adapter writes into the pane must not offer what a viewer cannot do. Never sent to the host; the
+	 * server decides the pane's level and refuses a viewer's input whatever this says.
+	 */
+	readOnly?: boolean;
 }
 
 /** A live terminal. Every listener returns its own unsubscribe. */

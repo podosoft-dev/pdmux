@@ -38,11 +38,13 @@
   import { VmPowerController, provideVmPower } from "#lib/vm/power-controller.svelte.js";
   import VmPowerConfirm from "#lib/vm/vm-power-confirm.svelte";
   import VmPaneVeil from "#lib/vm/vm-pane-veil.svelte";
+  import { paneViewOnly } from "#lib/team-shares/list-origin.js";
+  import type { SharedSession } from "@pdmux/protocol/shares";
 
   let {
     data,
   }: {
-    data: { hostId: string; kind: SlotKind; session: string | null; hostLabel: string; host: HostView | null; backend?: "native"; sessionId?: string; tmuxId?: string; canManage?: boolean; presentation?: TerminalPresentation };
+    data: { hostId: string; kind: SlotKind; session: string | null; hostLabel: string; host: HostView | null; backend?: "native"; sessionId?: string; tmuxId?: string; canManage?: boolean; presentation?: TerminalPresentation; listed?: { sharing?: unknown } | null; sharedSessions?: SharedSession[] };
   } = $props();
 
   const i18n = getI18n();
@@ -233,6 +235,7 @@
       onFocus={(slotId: string) => (layout = focusSlot(layout, slotId))}
       onZoom={(slotId: string) => (layout = focusSlot(layout, slotId))}
       transport={relayStatus}
+      readOnlyFor={(slot: TerminalSlot) => paneViewOnly(data.listed ?? undefined, data.sharedSessions ?? [], { hostId: slot.hostId, ...(slot.sessionId ? { sessionId: slot.sessionId } : {}) })}
       connectionLostFor={(hostId: string) => !connection.online || transportLoss.lost[hostId] === true}
     />
   {/if}

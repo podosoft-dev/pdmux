@@ -2,6 +2,7 @@ import { redirect } from "@sveltejs/kit";
 import type { PageServerLoad } from "./$types";
 import { requireBackendAvailable } from "#lib/server/guards.js";
 import type { FleetScopeView, HostView } from "#lib/dashboard/types.js";
+import type { SharedSession } from "@pdmux/protocol/shares";
 import { normalizeTerminalPresentation } from "@pdmux/core";
 
 /**
@@ -32,7 +33,12 @@ export const load: PageServerLoad = async ({ locals, url, fetch }) => {
   let host: HostView | null = null;
   // Fail closed, as the shell does: a window that could not ask draws no administrator's changes.
   let canManage = false;
-  const [hostAnswer, scopeAnswer] = await Promise.allSettled([fetch(`/api/hosts/${hostId}`), fetch("/api/fleet/scope")]);
+  // How this person reaches the host, as the dashboard reads it: the host list's `sharing` (a whole host a team
+  // shares), and the sessions a team shares on their own. `GET /hosts/:id` carries neither. Without them a view
+  // pane here did not know it was one: no read-only line, and it offered "fit to this screen" (`paneViewOnly`).
+  const [hostAnswer, scopeAnswer, listAnswer, sharedAnswer] = await Promise.allSettled([
+    fetch(`/api/hosts/${hostId}`), fetch("/api/fleet/scope"), fetch("/api/hosts"), fetch("/api/shares/sessions"),
+  ]);
   try {
     if (hostAnswer.status === "fulfilled" && hostAnswer.value.ok) {
       host = (await hostAnswer.value.json()) as HostView;
@@ -47,5 +53,26 @@ export const load: PageServerLoad = async ({ locals, url, fetch }) => {
     // Without an answer the window offers what any member may do.
   }
 
-  return { hostId, kind, session, hostLabel, host, backend, sessionId, tmuxId, canManage, presentation };
+  // Unanswered (team sharing off, an older API): nothing is read only, as before. The server refuses a viewer's input either way.
+  let listed: { sharing?: unknown } | null = null;
+  let sharedSessions: SharedSession[] = [];
+  try {
+    if (listAnswer.status === "fulfilled" && listAnswer.value.ok) {
+      const hosts = (await listAnswer.value.json()) as unknown;
+      const entry = Array.isArray(hosts) ? (hosts as Array<{ id?: unknown; sharing?: unknown }>).find((one) => one.id === hostId) : undefined;
+      if (entry) listed = { sharing: entry.sharing };
+    }
+  } catch {
+    // An unreadable list keeps the pane as it was before.
+  }
+  try {
+    if (sharedAnswer.status === "fulfilled" && sharedAnswer.value.ok) {
+      const body = (await sharedAnswer.value.json()) as { sessions?: unknown };
+      if (Array.isArray(body.sessions)) sharedSessions = (body.sessions as SharedSession[]).filter((one) => one.hostId === hostId);
+    }
+  } catch {
+    // As above.
+  }
+
+  return { hostId, kind, session, hostLabel, host, backend, sessionId, tmuxId, canManage, presentation, listed, sharedSessions };
 };
