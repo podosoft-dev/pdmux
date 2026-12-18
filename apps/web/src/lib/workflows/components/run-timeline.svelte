@@ -26,6 +26,7 @@
   import { changeText, timelineEvents } from "../run-changes";
   import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
   import { failureWords, stepSaid } from "../error-words";
+  import { goesOnAfterLost } from "../exec-lost";
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
@@ -104,10 +105,11 @@
 
   /**
    * What a step's line says beside its name, when it has something to say: a clean-up code's sentence, a code the
-   * product knows by its sentence, else the server's message; never the message with its code in it.
+   * product knows by its sentence, else the server's message; never the message with its code in it. Nothing while a command
+   * whose answer was lost is about to run again: the step's detail says what was lost.
    */
   function stepSaidText(step: WorkflowStepView): string | null {
-    if (stepSaid(step, copy.runView.cleanup.codes) === null) return null;
+    if (goesOnAfterLost(step) || stepSaid(step, copy.runView.cleanup.codes) === null) return null;
     return failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
   }
 </script>

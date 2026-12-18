@@ -1,5 +1,7 @@
 import { cutText } from "@pdmux/core";
 
+import { keptLost } from "./exec-lost";
+
 /**
  * The earlier attempts of an `agent.judge` step, on the step's own output. A retry starts the step over, and without these
  * nobody could say afterwards what the attempt before had answered, why that was not used, or what it cost.
@@ -112,10 +114,15 @@ export function withLateAnswer(output: Output | null | undefined, costUsd: numbe
 
 /**
  * What a step begins its next attempt with. A judge keeps its earlier attempts. A task or a wait keeps what the answers to
- * the CLI's questions cost, which the next attempt counts on from, and nothing else. Any other step begins empty.
+ * the CLI's questions cost, which the next attempt counts on from, and nothing else. A command keeps which of its attempts lost
+ * their answer. Any other step begins empty.
  */
 export function nextOutput(nodeType: string, output: Output | null | undefined, end: AttemptEnd): Output | null {
   if (nodeType === "agent.judge") return nextAttemptOutput(output, end);
+  if (nodeType === "host.exec") {
+    const lost = keptLost(output);
+    return lost.lostAnswers ? lost : null;
+  }
   const cost = ANSWERING_STEPS.has(nodeType) ? answersCost(output) : null;
   return cost !== null && cost > 0 ? { desk: { costUsd: cost } } : null;
 }

@@ -171,6 +171,7 @@ import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } fro
 import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
+import { keptLost, lostOutput, type LostReason } from "./exec-lost";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
@@ -553,7 +554,21 @@ type StepResult =
     output?: Record<string, unknown>;
   }
   | { kind: "blocked"; wakeKey: string; hostId: string }
-  | { kind: "attention"; code: string; message: string; output?: Record<string, unknown>; audits?: AuditEntry[] };
+  | Attention;
+
+/**
+ * A step only a person can settle. `lost`: a command's answer was lost, and why. `again`: its author said it may run again, so it
+ * is tried again first, and a person is asked when no attempt is left.
+ */
+interface Attention {
+  kind: "attention";
+  code: string;
+  message: string;
+  output?: Record<string, unknown>;
+  audits?: AuditEntry[];
+  lost?: LostReason;
+  again?: boolean;
+}
 
 /** A judge that asks several times has one more answer: its step starts again for the next one, and is the same attempt. */
 interface NextVote {
@@ -3702,7 +3717,11 @@ export class WorkflowEngine {
   }
 
   private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    if (step.dispatchId) return this.awaitExecOutcomes(run, definition, node, step);
+    if (step.dispatchId) {
+      const result = await this.awaitExecOutcomes(run, definition, node, step);
+      // What the command answered takes the output's place; which attempts lost their answer stays beside it.
+      return "output" in result && result.output ? { ...result, output: { ...keptLost(step.output), ...result.output } } : result;
+    }
     // A stored version is read without the pattern guard (`parseWorkflow` `stored`): a pattern the guard refuses now fails here, before the command is sent.
     for (const outcome of execOutcomes(node.config)) {
       const problem = outcome.when.match === undefined ? null : execPatternIssue(outcome.when.match);
@@ -3808,8 +3827,9 @@ export class WorkflowEngine {
       if (!kept.affected && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict.costUsd);
     } else {
       // A judge's earlier attempts, and the answers it has when it asks several times, stay on its step: this answer is written beside them.
-      const held = judge ? (await this.repos.steps.findOne({ where: { id: stepId } }))?.output : null;
-      const earlier = { ...keptVotes(held), ...keptAttempts(held) };
+      // A command's keeps which attempts before this one lost their answer.
+      const held = (await this.repos.steps.findOne({ where: { id: stepId } }))?.output;
+      const earlier = judge ? { ...keptVotes(held), ...keptAttempts(held) } : keptLost(held);
       const verdict = judge ? readVerdict(result, judge) : null;
       const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, stepPatch({ output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...earlier }, updatedAt: this.date() }));
       if (verdict && !kept.affected) await this.addLateCost(stepId, commandId, verdict.costUsd);
@@ -3874,6 +3894,10 @@ export class WorkflowEngine {
    */
   private async awaitExecOutcomes(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const base = this.awaitExec(step);
+    if (base.kind === "attention" && base.lost && node.config.retryLost === true) {
+      const lost = lostOutput(step.output, { attempt: step.attempt + 1, at: this.date().toISOString(), reason: base.lost });
+      return { ...base, again: true, output: { ...base.output, ...lost } };
+    }
     const outcomes = execOutcomes(node.config);
     if (outcomes.length === 0 || base.kind !== "done" || !base.output) return base;
     const result = isRecord(step.output?.result) ? step.output.result : null;
@@ -3907,16 +3931,17 @@ export class WorkflowEngine {
     const result = isRecord(step.output?.result) ? step.output.result : null;
     const base = { command: step.output?.command ?? null, argCount: step.output?.argCount ?? 0 };
     if (!result) {
-      // ⚠ NO ANSWER PAST THE DEADLINE IS NOT A FAILURE: the command may have run. A person looks.
+      // ⚠ NO ANSWER PAST THE DEADLINE IS NOT A FAILURE: the command may have run. A person looks, unless the node says the
+      // command may run twice (`retryLost`).
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) {
-        return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "No result arrived for the command; it may or may not have run" };
+        return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "No result arrived for the command; it may or may not have run", lost: "no-result" };
       }
       return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: step.deadlineAt };
     }
     const output = { ...base, exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated, timedOut: result.timedOut };
     const code = typeof result.code === "string" ? result.code : null;
     if (result.sent === false) return fail(code ?? "EXEC_NOT_SENT", String(result.message ?? ""), code && RETRYABLE.has(code) ? "auto" : "never", output);
-    if (code === "AGENT_SILENT") return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "The agent went silent while the command ran", output };
+    if (code === "AGENT_SILENT") return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "The agent went silent while the command ran", output, lost: "silent" };
     if (code === "EXEC_BUSY") return fail(code, "The host was already running its maximum of commands", "auto", output);
     if (code) return fail(code, String(result.message ?? code), "never", output);
     if (result.timedOut === true) return fail("EXEC_TIMEOUT", "The command ran past its time limit", "policy", output);
@@ -5144,7 +5169,10 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- applying a result
 
-  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, outcome: StepResult | NextVote): Promise<void> {
+  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote): Promise<void> {
+    // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
+    const outcome = await this.lostAgain(node, step, came);
+    if (!outcome) return;
     // Nobody is asked during a clean-up: what would stop a run for a person fails the step.
     const result: StepResult | NextVote = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
@@ -5269,9 +5297,28 @@ export class WorkflowEngine {
   }
 
   /**
+   * A command that may run again when its answer is lost (`retryLost`): tried again as one that never reached the host is, and
+   * null when it was put back in line. With no attempt left, what a person is asked about.
+   *
+   * ⚠ AN ATTEMPT THAT COULD NOT BE SENT DOES NOT SETTLE THE ONE BEFORE IT. When the host stays away until the attempts are used
+   * up, the command whose answer was lost may still have run: a person is asked, as if that attempt had been the last.
+   */
+  private async lostAgain(node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote): Promise<StepResult | NextVote | null> {
+    if (came.kind === "attention" && came.again) {
+      return (await this.retry(node, step, { kind: "done", status: "failed", code: came.code, message: came.message, retry: "auto", ...(came.output ? { output: came.output } : {}) })) ? null : came;
+    }
+    if (node.type !== "host.exec" || node.config.retryLost !== true || came.kind !== "done" || came.retry !== "auto") return came;
+    const output = came.output ?? step.output ?? {};
+    if (!keptLost(output).lostAnswers) return came;
+    if (await this.retry(node, step, came)) return null;
+    return { kind: "attention", code: "EXEC_UNCONFIRMED", message: `An earlier attempt lost its answer, and the command could not be sent again: ${came.message ?? came.code ?? ""}`, output };
+  }
+
+  /**
    * Puts a failed step back in line when that is safe: always for the codes that say
    * nothing reached the host, and for a definite failure (a command's exit code, a
-   * refusal) only when the node asks for retries. Never for an unknown outcome.
+   * refusal) only when the node asks for retries. Never for an unknown outcome, unless
+   * the node says its command may run twice (`lostAgain`).
    *
    * `wakeAt` says when the next attempt is due. Nothing starts the step before that (`waitsForRetry`), and the sweep
    * finds it after that when the delayed job was lost.

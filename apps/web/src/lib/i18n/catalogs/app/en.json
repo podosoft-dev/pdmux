@@ -2314,6 +2314,7 @@
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. A command may never end: with a dev server left on, “Commands too” waits until the step's time limit. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
       "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
       "readOnly": "Mark a command that only looks: a run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting), and pdmux cannot check the mark.",
+      "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. The command may then run twice, so turn it on only for one that may. Off: the run waits for a person.",
       "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee; on GitHub it takes off every assignee. The step fails if the tracker does not do it.",
       "comments": "Reads this many of the latest comments, oldest first. Empty reads 10; the most is 50. A comment is cut at 8,000 characters and all of them together at 64,000.",
       "attachments": "Lists the names and links of the attached files. Nothing is downloaded unless you also save the issue to a host. GitHub has no list: these are the uploaded files linked in the description and the comments.",
@@ -2356,6 +2357,7 @@
       "command": "Command",
       "args": "Arguments",
       "readOnly": "Only checks",
+      "retryLost": "Run again if its answer is lost",
       "execTimeoutMs": "Command time limit (ms)",
       "title": "Title",
       "message": "Message",
@@ -3495,6 +3497,10 @@
       },
       "noticeHeld": "Not sent: a notification with the same key was sent at {time}. Held since then: {count}.",
       "noticeSentAfterHeld": "Sent. Held since the last one: {count}.",
+      "lostAnswer": {
+        "silent": "Attempt {attempt} lost its answer at {time}: the host's agent stopped answering while the command ran, so it may or may not have finished.",
+        "noResult": "Attempt {attempt} lost its answer at {time}: no result came before the time limit, so the command may or may not have finished."
+      },
       "execOutcome": {
         "taken": "Outcome: {outcome}.",
         "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took {branch}."

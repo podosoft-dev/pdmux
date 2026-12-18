@@ -876,10 +876,12 @@ export function claimLines(nodeType: string, output: WorkflowStepView["output"],
 }
 
 const CLAIM_SAID: ReadonlySet<string> = new Set(["overlaps", "claims", "released"]);
+const LOST_SAID: ReadonlySet<string> = new Set(["lostAnswers"]);
 const NOTHING_SAID: ReadonlySet<string> = new Set();
 
 /** Output keys a step's sentences already say, which its detail does not list again as JSON. */
 export function saidKeys(nodeType: string): ReadonlySet<string> {
   if (nodeType === "agent.stop") return STOP_SAID;
+  if (nodeType === "host.exec") return LOST_SAID;
   return CLAIM_STEP_TYPES.has(nodeType) ? CLAIM_SAID : NOTHING_SAID;
 }

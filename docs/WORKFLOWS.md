@@ -223,7 +223,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
-| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `outcomes` makes the command choose a branch by its own result (§3.16). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected` |
+| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `retryLost`, also `lostAnswers` when an attempt lost its answer |
 | `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`; the output is `title` and the sent `message`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
@@ -2014,6 +2014,8 @@ HTTP `GET`, a judge. Plainly, what that does:
   still notifies), is left out of the lists and counts, and is deleted after one day (the organization setting).
 - **pdmux cannot check a command's or a judge's claim.** It does not know what a command changed or whether a
   judge's own command writes anything; a wrong mark hides a run that did something. Mark only what looks.
+- **It says nothing about running twice.** A command marked `readOnly` whose answer is lost still waits for a person;
+  `retryLost: true` is the setting that lets it run again (§5, Retries).
 - **A judge asked to change something is not a check.** An `agent.judge` that is told to edit, fix or deploy acts,
   whatever the mark says: leave `readOnly` off, or do not use a judge for it.
 - Deleting a workflow deletes its runs, check-only or not (the run rows go with it), and a run's start is written
@@ -2420,12 +2422,27 @@ success edges; otherwise the run fails. A branch's edges include the defaults th
 | a template, validation or authority failure | never |
 | keys an `agent.answer` pressed that changed nothing (`KEYS_NO_EFFECT`), or that answered before its text could be typed (`KEYS_TEXT_UNWRITTEN`) | never, whatever the node's `retry` says: a second press could pick something else |
 | an `agent.stop` that did not see the shell (`STOP_*`), or that had pressed the stop key | never: a second exit command or key could reach something else |
-| **an outcome nobody can confirm** | **never — the step and the run become `needs-attention`** |
+| the answer of a `host.exec` with `retryLost: true` is lost | as if nothing had reached the host; with no attempt left, the step and the run become `needs-attention` |
+| **any other outcome nobody can confirm** | **never — the step and the run become `needs-attention`** |
 
 The last row is the important one. A paste or Enter that was not confirmed, an agent that went
 silent while a command ran, a command with no answer past its deadline: each may or may not have
 happened, and doing it again is worse than asking. A person reads the step and tries it again,
 skips it, or cancels the run (§5.1).
+
+**A command that may run twice.** A check, a poll or a script that finds the job it started before loses nothing by
+running again. `retryLost: true` on a `host.exec` says so, and it is the author's to say: `readOnly` does not imply it.
+When the answer is lost (the agent went silent, as when it restarts for an update, or no result came before the
+deadline), the command is sent again after the retry's wait: as many times as the node's `retry` says, or three times
+from 5 s when it has none (`attempts: 0` never). The earlier command may still be running then, and an answer it gives
+later is not used.
+
+- A definite answer after that is what it says: a non-zero exit follows the node's `retry` and then fails the step.
+- **With no attempt left a person is asked** (`EXEC_UNCONFIRMED`), and the run takes neither the `failure` edges nor
+  `onError`. This is so too when the last attempts could not be sent because the host stayed away: they say nothing
+  about the one whose answer was lost. In a clean-up, where nobody is asked, the step fails with that code.
+- The step keeps which attempts lost their answer: `output.lostAnswers` has the ten newest, oldest first, each with
+  `attempt` (the first is 1), `at` and `reason` (`silent` or `no-result`). The run page says them in sentences.
 
 **How long a retry waits.** The wait before the first retry is `delayMs`, each later one is twice the
 one before, and none is longer than ten minutes, whatever `delayMs` says: `{ "attempts": 10,

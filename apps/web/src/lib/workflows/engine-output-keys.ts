@@ -58,7 +58,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",
   decisions: "shown", durationMs: "shown", effort: "shown", ended: "shown", exitCode: "shown", failure: "shown", headers: "shown", held: "shown", heldCount: "shown",
   hostId: "shown", hostLabel: "shown", humanAnswerAt: "shown", humanInputAt: "shown", humanInputBy: "shown", interrupted: "shown", issue: "shown", json: "shown",
-  kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
+  kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", lostAnswers: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
   options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown", previousAttempts: "shown",
   program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionName: "shown",
   since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",

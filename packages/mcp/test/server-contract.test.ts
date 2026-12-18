@@ -978,6 +978,18 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(JSON.stringify(tools.find((tool) => tool.name === "workflow_update"))).toMatch(/claim\.check \(repo and paths, or neither for the session's own claims\)/);
   });
 
+  it("[TC-PDAUTO-417] tells the model when a command runs again after its answer is lost, and that readOnly does not say so", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const text = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(text).toMatch(/When the answer of a host\.exec is lost .* the run waits for a person \(needs-attention, EXEC_UNCONFIRMED\) whatever retry says/);
+      expect(text).toMatch(/Set retryLost: true only on a command that may run twice: it is then sent again as the node's retry says/);
+      expect(text).toMatch(/output\.lostAnswers lists each attempt that lost its answer/);
+      expect(text).toMatch(/readOnly: true does not imply it/);
+    }
+  });
+
   it("[TC-PDFLOW-963] tells the model to end a CLI with agent.stop, and when that step does not succeed", async () => {
     const { client } = await connectFleet("operate");
     const tools = (await client.listTools()).tools;

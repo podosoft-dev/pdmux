@@ -24,6 +24,7 @@
   import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { stopLines } from "../stop-view";
+  import { goesOnAfterLost, lostAnswerLines } from "../exec-lost";
   import { NOTIFY_BODY_KEPT, outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
   import { hookNoteView } from "../hook-note";
@@ -66,6 +67,8 @@
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
   const claimed = $derived(step ? claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage) : []);
   const stopped = $derived(step ? stopLines(step, copy.stopRun) : []);
+  /** The attempts of a command whose answer was lost, one sentence each. */
+  const lost = $derived(step ? lostAnswerLines(step.nodeType, step.output, copy.runView.lostAnswer, (iso) => formatFlowDateTime(iso, i18n.locale)) : []);
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   /** A start that left the folder-trust question to a person says why, and what a person can do, in the reader's words. */
   const refused = $derived(startWaitingText(step?.output ?? null, copy.runView, true, step?.code ?? null));
@@ -162,8 +165,9 @@
         {#each accepted as sentence, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-accepted">{@render withFolder(sentence)}</p>{/each}
         {#each claimed as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-claim">{line}</p>{/each}
         {#each stopped as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-stopped">{line}</p>{/each}
+        {#each lost as line, index (index)}<p class="break-words" data-testid="workflow-step-lost">{line}</p>{/each}
       </div>
-      {#if step.message || step.code}
+      {#if (step.message || step.code) && !goesOnAfterLost(step)}
         <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->
         <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
           {#if refused}{@render withFolder(refused)}{:else}{failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
