@@ -169,6 +169,8 @@ export async function fixture(): Promise<Fixture> {
       if (!moved.affected) throw new AppException("GROUP_NOT_WAITING", "This run is not waiting for its lock group", 409);
       return { run: await repos.runs.findOneOrFail({ where: { id: run.id } }), ahead: ["run-ahead"] };
     },
+    // No run here waits behind a limit, so none has a reason to show; `queue-reasons` specs read the real one.
+    queueReasons: async () => new Map(),
     // No run here holds a session; `held-session.fixture.ts` has the real leases.
     stoppedLeases: async () => [],
       typedSinceEnd: async () => [],

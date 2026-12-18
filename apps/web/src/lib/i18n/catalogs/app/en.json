@@ -2944,6 +2944,13 @@
       "openRun": "Open run",
       "activeCount": "{count} in progress"
     },
+    "queueReason": {
+      "ownerLimit": "Waiting: its owner already has {open} runs going, and {limit} is the most at once. It starts when one of them ends.",
+      "workflowLimit": "Waiting: this workflow already has {open} runs open, and it allows {limit} at once. It starts when one of them ends.",
+      "ownerLimitShared": "Waiting: its owner already has as many runs going as one person may have at once. It starts when one of them ends.",
+      "workflowLimitShared": "Waiting: this workflow already has as many runs open as it allows at once. It starts when one of them ends.",
+      "workflowsOff": "Waiting: workflows are switched off on this server. It starts when they are switched on."
+    },
     "groupWait": {
       "title": "Waiting for the lock group {group}",
       "ahead": "Ahead of it",

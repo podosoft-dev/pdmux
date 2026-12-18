@@ -13,7 +13,7 @@ import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, s
 import { approvalKeyNotAllowed, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
-import { approvalForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, workflowForReadKey } from "./run-redaction";
+import { approvalForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, runsForSharedReader, workflowForReadKey } from "./run-redaction";
 import { actorOf as shareActorOf, sharesFor } from "../shares/shares.http";
 import { asMember, assertHomeReach, listApprovals, listWorkflows, ownWorkflowScope, reachRun, reachRunList, reachStep, reachWorkflow, sharedVia, type WorkflowReach } from "./team-access";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
@@ -188,17 +188,17 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       }
       const limit = Number(stringOf(query.limit) ?? "50");
       const reach = await reachRunList(pdmux.access, session, stringOf(query.workflowId));
-      return {
-        // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`. `status=open` adds `total`.
-        ...runsForReader(await service.listRunsPage(reach.scope, {
-          ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
-          ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
-          ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
-          ...(status ? { status: status as RunStatusFilter } : {}),
-          limit: Number.isFinite(limit) ? limit : 50,
-          showCheckOnly: stringOf(query.checkOnly) === "show",
-        }), isReadKey(session)),
-      };
+      // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`. `status=open` adds `total`.
+      const page = runsForReader(await service.listRunsPage(reach.scope, {
+        ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
+        ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
+        ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
+        ...(status ? { status: status as RunStatusFilter } : {}),
+        limit: Number.isFinite(limit) ? limit : 50,
+        showCheckOnly: stringOf(query.checkOnly) === "show",
+      }), isReadKey(session));
+      // Through a team share a queued run's reason is its code alone: the numbers are the owner's.
+      return { ...(reach.shared ? runsForSharedReader(page) : page) };
     })
     // The lock groups of the organization: names, states and times, which a read-tier key reads too.
     .get("/workflows/groups", async ({ request }) => {

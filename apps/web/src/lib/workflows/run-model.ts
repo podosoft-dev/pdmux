@@ -190,7 +190,7 @@ export function hiddenOutputKeys(nodeType: string): readonly string[] {
   if (nodeType === "issue.find") return ["attemptsReset", "enabledAt", "recentMinutes"];
   if (nodeType === "issue.update") return ["unassigned"];
   // Why a judge gave no usable answer, its answers when it asks several times, and its earlier attempts have their own part (`judge-attempts.svelte`).
-  if (nodeType === "agent.judge") return ["failure", "previousAttempts", "votes"];
+  if (nodeType === "agent.judge") return ["failure", "previousAttempts", "votes", "unanswered"];
   return [];
 }
 

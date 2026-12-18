@@ -37,6 +37,15 @@ export interface WorkflowSummary {
   updatedAt: string;
 }
 
+/**
+ * Why a queued run waits (the API's `queueReason`). A member reading a run shared with their team gets the code
+ * alone: the limit and the open count are the owner's.
+ */
+export type QueueReasonView =
+  | { code: "WORKFLOWS_OFF" }
+  | { code: "OWNER_LIMIT"; limit?: number; open?: number }
+  | { code: "WORKFLOW_LIMIT"; limit?: number; open?: number };
+
 /** A run in another's way in a lock group. */
 export interface GroupBlocker {
   runId: string;
@@ -114,6 +123,8 @@ export interface WorkflowRunView {
   subject?: { key: string; url: string | null } | null;
   /** The lock group it shares with other workflows' runs, and who is ahead while it waits; absent on an older API. */
   group?: RunGroupView | null;
+  /** Why a queued run is not running; absent when it is not queued, waits in its lock group, or nothing holds it back. */
+  queueReason?: QueueReasonView;
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;

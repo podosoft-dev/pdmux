@@ -18,7 +18,7 @@ import { SHARES } from "../shares/shares.http";
 import { SharesService } from "../shares/shares.service";
 import { TeamWorkflowMembers } from "./approval-named";
 import type { StoppedLease, TypedSinceEnd } from "./run-leases";
-import { approvalDecided, type WorkflowEngine } from "./workflow-engine";
+import { approvalDecided, type QueueReason, type WorkflowEngine } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion, type WorkflowDecisionVia } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
@@ -44,6 +44,8 @@ export interface TeamFixture {
   leases: { stopped: StoppedLease[]; typed: TypedSinceEnd[] };
   /** Each audited request: its action, what it named, and who it was recorded under. */
   audited: Array<{ action: string; target: { type?: string; id?: string; metadata?: Record<string, unknown> }; by: string }>;
+  /** Why a run waits, by its id, as the engine would say (`queueReasons`); empty unless a spec sets one. */
+  queued: Map<string, QueueReason>;
   /** What each run start asked the engine for. */
   starts: Array<{ workflowScope: string; workflowOwner: string; startedBy: string | null }>;
   as(userId: string, extra?: Record<string, unknown>): void;
@@ -90,9 +92,12 @@ export async function teamFixture(): Promise<TeamFixture> {
   const repos = { workflows: db.getRepository(Workflow), versions: db.getRepository(WorkflowVersion), runs: db.getRepository(WorkflowRun), steps: db.getRepository(WorkflowStep), notifyMemory: db.getRepository(WorkflowNotifyMemory) };
   const starts: TeamFixture["starts"] = [];
   const leases: TeamFixture["leases"] = { stopped: [], typed: [] };
+  const queued = new Map<string, QueueReason>();
   const engine = {
     applySchedule: async () => undefined,
     switched: async () => undefined,
+    // No run here waits behind a limit unless a spec says why (`queued`); `run-queued-reason` specs read the real engine.
+    queueReasons: async (rows: ReadonlyArray<{ id: string }>) => new Map(rows.flatMap((row) => (queued.has(row.id) ? [[row.id, queued.get(row.id) as QueueReason] as const] : []))),
     // As the real `createRun` files it: the workflow's scope and owner, and who started it.
     createRun: async (input: Parameters<WorkflowEngine["createRun"]>[0]) => {
       starts.push({ workflowScope: input.workflow.organizationId, workflowOwner: input.workflow.ownerId, startedBy: input.startedBy?.id ?? null });
@@ -156,7 +161,7 @@ export async function teamFixture(): Promise<TeamFixture> {
     .use(workflowHttpPlugin({ services } as AppContext));
 
   const fixture: TeamFixture = {
-    db, service, state, audited, starts, leases,
+    db, service, state, audited, starts, leases, queued,
     as(userId, extra = {}) {
       state.session = { user: { id: userId, name: `Name of ${userId}`, email: `${userId}@example.com`, role: "user" }, session: { activeOrganizationId: null }, ...extra };
     },

@@ -68,6 +68,21 @@ const FOUND_BY_REVIEW: readonly string[] = ["HOST_OFFLINE", "AGENT_BUSY", "SESSI
  */
 const TRACE_NOTES: readonly string[] = ["INPUTS_FROM_TRIGGER", "TRIGGER_WITHHELD"];
 
+/**
+ * Not a step's or a run's code either: why a queued run has not started (`queueReasons` in `workflow-engine.ts`), never
+ * written onto a run, that the read takes for one (`code: "…"`). The run page says each with its own sentence
+ * (`workflows.queueReason`, `run-queue-reason.ts`); the test asks that it does, in both languages.
+ */
+const QUEUE_REASONS: Readonly<Record<string, string>> = { OWNER_LIMIT: "ownerLimit", WORKFLOW_LIMIT: "workflowLimit", WORKFLOWS_OFF: "workflowsOff" };
+
+/** The queue reasons the catalogue says in words, in both languages. */
+function queueReasonsSaid(): Set<string> {
+  const [en, ko] = ["en", "ko"].map((language) => (JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as {
+    workflows: { queueReason: Record<string, string> };
+  }).workflows.queueReason);
+  return new Set(Object.entries(QUEUE_REASONS).filter(([, key]) => Object.hasOwn(en!, key) && Object.hasOwn(ko!, key)).map(([code]) => code));
+}
+
 /** The trace notes the catalogue says in words, in both languages. */
 function traceNotesSaid(): Set<string> {
   const [en, ko] = ["en", "ko"].map((language) => (JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as {
@@ -80,12 +95,13 @@ describe("[TC-PDFLOW-463] every code the engine writes has a sentence, or is a k
   it("a code with no sentence is in the list, and a listed code has none and is still written", () => {
     const written = engineCodes();
     const said = sentenced();
-    const missing = [...written].filter((code) => !said.has(code) && !TRACE_NOTES.includes(code)).sort();
+    const missing = [...written].filter((code) => !said.has(code) && !TRACE_NOTES.includes(code) && !Object.hasOwn(QUEUE_REASONS, code)).sort();
     const debts = new Set(NO_SENTENCE);
     expect(missing.filter((code) => !debts.has(code)), "written by the engine, no sentence in en and ko, not in the list").toEqual([]);
     expect(NO_SENTENCE.filter((code) => said.has(code)), "listed, but a sentence exists now: remove it from the list").toEqual([]);
     expect(FOUND_BY_REVIEW.filter((code) => !said.has(code)), "written from another folder, no sentence in en and ko").toEqual([]);
     expect(NO_SENTENCE.filter((code) => !written.has(code)), "listed, but the engine no longer writes it: remove it from the list").toEqual([]);
     expect(TRACE_NOTES.filter((code) => !traceNotesSaid().has(code) || !written.has(code)), "a trace note the panel does not say, or no longer read: fix the list").toEqual([]);
+    expect(Object.keys(QUEUE_REASONS).filter((code) => !queueReasonsSaid().has(code) || !written.has(code)), "a queue reason the run page does not say, or no longer written: fix the list").toEqual([]);
   });
 });

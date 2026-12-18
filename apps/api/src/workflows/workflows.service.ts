@@ -18,7 +18,7 @@ import type { SeenTyping, StoppedLease, TypedSinceEnd } from "./run-leases";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
 import { RunGroupViews, rowGroup, type LockGroupView, type RunGroupView } from "./run-group-views";
-import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type WorkflowEngine } from "./workflow-engine";
+import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, type QueueReason, type WorkflowEngine } from "./workflow-engine";
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import { heldBack, heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
@@ -121,6 +121,8 @@ export interface WebhookCredentials {
 
 export interface RunView {
   id: string;
+  /** Why a queued run is not running: its owner's limit, its workflow's, or the feature being off. Absent when it is not queued, waits in its lock group (`group`), or nothing holds it back. */
+  queueReason?: QueueReason;
   workflowId: string;
   workflowName: string | null;
   version: number;
@@ -304,7 +306,8 @@ function header(headers: Headers, names: readonly string[]): string | null {
 }
 
 /** Without `groups` (an answer to a change) a waiting run's view does not name the runs ahead. */
-function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: ReadonlyMap<string, RunGroupView>): RunView {
+function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: ReadonlyMap<string, RunGroupView>, reasons?: ReadonlyMap<string, QueueReason>): RunView {
+  const queueReason = reasons?.get(run.id);
   return {
     id: run.id,
     workflowId: run.workflowId,
@@ -322,6 +325,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: 
     subject: run.subjectKey ? { key: run.subjectKey, url: run.subjectUrl ?? null } : null,
     cleanup: { status: run.cleanupStatus ?? "none", deadlineAt: run.cleanupStatus === "running" ? (run.cleanupDeadlineAt?.toISOString() ?? null) : null },
     group: groups?.get(run.id) ?? rowGroup(run),
+    ...(queueReason ? { queueReason } : {}),
     ...(run.dryRun ? { dryRun: true as const } : {}),
     ...(run.dryRunFiles ? { dryRunFiles: run.dryRunFiles } : {}),
     ...(run.onlyNodeId ? { onlyNodeId: run.onlyNodeId } : {}),
@@ -453,7 +457,7 @@ export class WorkflowsService {
 
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "createNodeRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "createNodeRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles" | "queueReasons">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
@@ -699,7 +703,8 @@ export class WorkflowsService {
     });
     const names = await this.names(rows.map((row) => row.workflowId));
     const groups = await this.groups.ofRuns(rows);
-    return rows.map((row) => runView(row, names, groups));
+    const reasons = await this.engine.queueReasons(rows);
+    return rows.map((row) => runView(row, names, groups, reasons));
   }
 
   /** The organization's lock groups: who holds each, who waits, and the workflows that name it. */
@@ -746,7 +751,8 @@ export class WorkflowsService {
     const quietHidden = await this.repos.runs.count({ where: { ...base, checkOnly: true } });
     const names = await this.names(rows.map((row) => row.workflowId));
     const groups = await this.groups.ofRuns(rows);
-    return { runs: rows.map((row) => runView(row, names, groups)), quietHidden };
+    const reasons = await this.engine.queueReasons(rows);
+    return { runs: rows.map((row) => runView(row, names, groups, reasons)), quietHidden };
   }
 
   /**
@@ -853,7 +859,7 @@ export class WorkflowsService {
       take: 20,
     });
     const earlier = run.continuedFromRunId ? await this.repos.runs.findOne({ where: { id: run.continuedFromRunId, organizationId }, select: { id: true, createdAt: true } }) : null;
-    const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []), await this.groups.ofRuns([run]));
+    const view = runView(run, new Map(workflow ? [[workflow.id, workflow.name]] : []), await this.groups.ofRuns([run]), await this.engine.queueReasons([run]));
     const steps = await this.stepsOf(run);
     const read = await this.readRun(run, steps);
     return {

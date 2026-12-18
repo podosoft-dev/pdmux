@@ -9,6 +9,7 @@
   import TracePanel from "../../src/lib/workflows/components/trace-panel.svelte";
   import ListPage from "../../src/routes/(shell)/workflows/+page.svelte";
   import RunPage from "../../src/routes/(shell)/workflows/runs/[runId]/+page.svelte";
+  import WorkflowRuns from "../../src/lib/workflows/components/workflow-runs.svelte";
   import WorkflowPaused from "../../src/lib/workflows/components/workflow-paused.svelte";
   import { getI18n } from "../../src/lib/i18n/index.js";
   import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
@@ -51,6 +52,8 @@
   {#await fetch("/api/test/list").then((answer) => answer.json()) then data}
     <main class="bg-background text-foreground h-dvh min-w-0 overflow-auto" data-testid="part"><ListPage {data} params={{}} form={null} /></main>
   {/await}
+{:else if query.get("part") === "runs"}
+  <main class="bg-background text-foreground h-dvh min-w-0 overflow-auto p-4" data-testid="part"><WorkflowRuns workflowId="w1" /></main>
 {:else if query.get("part") === "list-column"}
   <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><ListColumn current="w2" /></main>
 {:else if query.get("part") === "trace"}

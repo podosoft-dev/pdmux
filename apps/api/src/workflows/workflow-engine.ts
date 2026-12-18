@@ -192,6 +192,12 @@ export const FLOW_SAVED_JOB = "pdmux.flow.saved";
 
 /** Runs one owner may have going at once; more wait in line. */
 export const OWNER_RUN_CAP = 5;
+
+/** Why a queued run waits and does not start (`queueReasons`). The numbers are what a person may be told. */
+export type QueueReason =
+  | { code: "WORKFLOWS_OFF" }
+  | { code: "OWNER_LIMIT"; limit: number; open: number }
+  | { code: "WORKFLOW_LIMIT"; limit: number; open: number };
 /** A host's command slots for workflow steps; at most the agent's own `execSlots`. */
 export const HOST_EXEC_CAPACITY = 2;
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
@@ -1616,8 +1622,45 @@ export class WorkflowEngine {
   /** Whether the run's owner has as many runs going as a person may have. A run of one node is not one of them, and is held back by none. */
   private async ownerFull(run: Pick<WorkflowRun, "ownerId" | "onlyNodeId">): Promise<boolean> {
     if (run.onlyNodeId) return false;
-    const own = { ownerId: run.ownerId, onlyNodeId: IsNull() };
-    return (await this.repos.runs.count({ where: [{ ...own, status: In(["running", "needs-attention"]) }, { ...own, cleanupStatus: "running" }] })) >= OWNER_RUN_CAP;
+    return (await this.ownerOpen(run.ownerId)) >= OWNER_RUN_CAP;
+  }
+
+  /** How many runs of the owner count against a person's limit. */
+  private async ownerOpen(ownerId: string): Promise<number> {
+    const own = { ownerId, onlyNodeId: IsNull() };
+    return this.repos.runs.count({ where: [{ ...own, status: In(["running", "needs-attention"]) }, { ...own, cleanupStatus: "running" }] });
+  }
+
+  /**
+   * Why each queued run among `runs` is not running: the same three checks the start makes, in its order. A run in its lock group's line
+   * is left out (its own wait is shown); so is a queued run nothing holds back, which starts on the next job.
+   */
+  async queueReasons(runs: ReadonlyArray<WorkflowRun>): Promise<Map<string, QueueReason>> {
+    const reasons = new Map<string, QueueReason>();
+    const waiting = runs.filter((run) => run.status === "queued" && !run.lockWaiting);
+    if (waiting.length === 0) return reasons;
+    if (!(await this.deps.flags.workflows())) {
+      for (const run of waiting) reasons.set(run.id, { code: "WORKFLOWS_OFF" });
+      return reasons;
+    }
+    const owners = new Map<string, number>();
+    const placed = new Map<string, number>();
+    for (const run of waiting) {
+      if (!run.onlyNodeId) {
+        if (!owners.has(run.ownerId)) owners.set(run.ownerId, await this.ownerOpen(run.ownerId));
+        const open = owners.get(run.ownerId)!;
+        if (open >= OWNER_RUN_CAP) {
+          reasons.set(run.id, { code: "OWNER_LIMIT", limit: OWNER_RUN_CAP, open });
+          continue;
+        }
+      }
+      const limit = maxRunsFor(run, (await this.runDefinition(run)).definition);
+      if (limit === null) continue;
+      if (!placed.has(run.workflowId)) placed.set(run.workflowId, (await placeHolders(this.repos.runs, run.workflowId, null)).length);
+      const open = placed.get(run.workflowId)!;
+      if (open >= limit) reasons.set(run.id, { code: "WORKFLOW_LIMIT", limit, open });
+    }
+    return reasons;
   }
 
   /** Takes a queued run out of its lock group's line; whoever stood behind it looks again. */

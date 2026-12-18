@@ -68,6 +68,7 @@
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
   import RunGroupWait from "#lib/workflows/components/run-group-wait.svelte";
+  import RunQueueReason from "#lib/workflows/components/run-queue-reason.svelte";
   import RunKindWord from "#lib/workflows/components/run-kind-word.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
@@ -573,6 +574,7 @@
         </section>
       {/if}
       <RunGroupWait {run} {now} {busy} onStart={mayChange ? () => change(() => workflowsApi.startNow(run.id, run.revision), copy.groupWait.started) : undefined} />
+      <RunQueueReason {run} />
       {#if continuedFromText && run.continuedFrom}
         <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-continued-from">
           {#if run.continuedFrom.createdAt}

@@ -1,5 +1,6 @@
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
+import type { QueueReason } from "./workflow-engine";
 import type { PausedView } from "./workflow-pause";
 import type { ApprovalView, RunDetail, StepView } from "./workflows.service";
 
@@ -107,7 +108,8 @@ function withoutOwnerFields(value: unknown): unknown {
  * `definitionForSharedReader` gives it, and no field of the owner's places (`OWNER_FIELD`) in any part of a step
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). What the steps did and said, their states and the session's name stay,
- * to draw the run and say that somebody typed. An answer that holds a run (`{ run }`) is given with its run so.
+ * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`).
+ * An answer that holds a run (`{ run }`) is given with its run so.
  *
  * ⚠ NOR ANOTHER PERSON'S ID. An approval step's `approvers`, who decided it (`decision.byId`) and with which key
  * (`decision.via.keyId`), and who changed the run (`changes[].byId`) are user and key ids of the owner's teammates,
@@ -122,6 +124,7 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),
+    ...(value.queueReason ? { queueReason: queueReasonForSharedReader(value.queueReason) } : {}),
   } as T;
 }
 
@@ -132,6 +135,20 @@ function withoutPeople(step: StepView): StepView {
   const { byId: _byId, via, ...decision } = step.decision;
   const keyless = via && "keyId" in via ? (({ keyId: _keyId, ...rest }) => rest)(via) : via;
   return { ...step, output, decision: { ...decision, ...(keyless ? { via: keyless } : {}) } as StepView["decision"] };
+}
+
+/**
+ * Why a queued run waits, as a member reads it through a team share: the code, and not the numbers that come with it.
+ * `OWNER_LIMIT`'s limit and open count are how many runs the owner has going; `WORKFLOW_LIMIT`'s go the same way, so
+ * one rule covers a reason added later.
+ */
+export function queueReasonForSharedReader(reason: QueueReason): Pick<QueueReason, "code"> {
+  return { code: reason.code };
+}
+
+/** A page of runs as a member reads it through a team share (`GET /workflows/runs?workflowId=`): each queued run's reason by its code alone. */
+export function runsForSharedReader<T extends { runs: Array<{ queueReason?: QueueReason }> }>(page: T): T {
+  return { ...page, runs: page.runs.map((run) => (run.queueReason ? { ...run, queueReason: queueReasonForSharedReader(run.queueReason) } : run)) };
 }
 
 function withoutKeys(value: unknown, keys: ReadonlySet<string>): unknown {

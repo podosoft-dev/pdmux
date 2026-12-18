@@ -26,6 +26,7 @@
   import type { WorkflowRunView } from "../types";
   import { workflowError } from "../wording";
   import RunKindWord from "./run-kind-word.svelte";
+  import RunQueueReason from "./run-queue-reason.svelte";
   import RunStatus from "./run-status.svelte";
   import { onDestroy, onMount } from "svelte";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
@@ -115,6 +116,7 @@
           <RunKindWord {run} at="workflow-run" class="text-xs" />
           {#if run.checkOnly}<span class="text-muted-foreground text-xs whitespace-nowrap" title={copy.runs.quietHint} data-testid="workflow-run-quiet-word">{copy.runs.quietWord}</span>{/if}
         </span>
+        {#if run.queueReason}<div class="mt-1 max-w-80"><RunQueueReason {run} compact /></div>{/if}
         <!-- The subject has no column of its own on a phone, and it is what the list is searched by: it goes under the status there. -->
         {#if run.subject}<span class="text-muted-foreground mt-1 block max-w-48 truncate text-xs sm:hidden" title={run.subject.key} data-testid="workflow-run-subject-inline">{run.subject.key}</span>{/if}
       </Table.Cell>
