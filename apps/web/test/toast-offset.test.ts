@@ -29,4 +29,19 @@ describe("toastOffsets", () => {
     expect(toastOffsets(false, 0, true).offset).toEqual({ bottom: "5rem" });
     expect(toastOffsets(false, 49, true).mobileOffset).toEqual({ bottom: "6rem" });
   });
+
+  it("[TC-PDWEB-492] lifts the toasts by the tab bar and the terminal's key row together", () => {
+    const above = (px: string) => ({ offset: { bottom: `calc(${px} + 1.5rem)` }, mobileOffset: { bottom: `calc(${px} + 1rem)` } });
+    expect(toastOffsets(false, 53, false, 53)).toEqual(above("106px"));
+    expect(toastOffsets(false, 53, false, 0), "no key row: the bar alone, as before").toEqual(above("53px"));
+    expect(toastOffsets(false, 0, false, 53), "no bar: a touch tablet, or a phone's keyboard is up").toEqual(above("53px"));
+    expect(toastOffsets(false, 0, false, 0), "neither: sonner's own place").toEqual({ offset: undefined, mobileOffset: undefined });
+  });
+
+  it("[TC-PDWEB-493] leaves the settings dialog's and the edit panel's offsets alone under a key row", () => {
+    for (const tabBar of [0, 53]) {
+      expect(toastOffsets(true, tabBar, false, 53), `settings, bar ${tabBar}`).toEqual(toastOffsets(true, tabBar));
+      expect(toastOffsets(false, tabBar, true, 53), `edit panel, bar ${tabBar}`).toEqual(toastOffsets(false, tabBar, true));
+    }
+  });
 });

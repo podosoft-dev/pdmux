@@ -600,6 +600,7 @@
     slab={stacked.current ? false : slabTheme}
     onScreen={!stacked.current || shell.view === "terminal"}
     keyBar={coarse.current}
+    onKeyRow={(height: number) => (shell.keyRowHeight = height)}
     keyboard={shell.keyboardOpen}
     hosts={grid}
     adapter={shell.relay}

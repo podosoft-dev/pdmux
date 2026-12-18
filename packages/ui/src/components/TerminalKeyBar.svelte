@@ -46,7 +46,7 @@
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import CornerDownLeftIcon from '@lucide/svelte/icons/corner-down-left';
-	import type { Component } from 'svelte';
+	import { type Component, untrack } from 'svelte';
 	import { type Translate, translator } from '../i18n.js';
 
 	let {
@@ -54,6 +54,7 @@
 		ctrl = false,
 		t,
 		onKey,
+		onHeight,
 	}: {
 		/** The pages the row shows. The first one is what it opens on. */
 		sets?: readonly HelperKeySet[];
@@ -61,6 +62,8 @@
 		ctrl?: boolean;
 		t?: Translate;
 		onKey?: (id: HelperKeyId) => void;
+		/** The row's drawn height in px, border included, at every change of it; 0 when the row goes. */
+		onHeight?: (height: number) => void;
 	} = $props();
 
 	const tr = $derived(translator(t));
@@ -182,13 +185,19 @@
 	$effect(() => {
 		const node = bar;
 		if (!node) return;
-		width = node.clientWidth;
-		if (typeof ResizeObserver === 'undefined') return;
-		const observer = new ResizeObserver(() => {
+		// Held for the row's life, so the 0 goes to whoever was told the height.
+		const tell = untrack(() => onHeight);
+		const measure = (): void => {
 			width = node.clientWidth;
-		});
-		observer.observe(node);
-		return () => observer.disconnect();
+			tell?.(node.getBoundingClientRect().height);
+		};
+		untrack(measure);
+		const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+		observer?.observe(node);
+		return () => {
+			observer?.disconnect();
+			tell?.(0);
+		};
 	});
 
 	/* --- the held key ------------------------------------------------------ */

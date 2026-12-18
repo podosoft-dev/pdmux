@@ -67,6 +67,8 @@
 		onScreen?: boolean;
 		/** Show each live pane's soft-keyboard helper row (a phone). */
 		keyBar?: boolean;
+		/** The drawn height of the key row on screen, in px; 0 when it goes. At most one pane draws one (`solo`). */
+		onKeyRow?: (height: number) => void;
 		/** A software keyboard is open: panes keep their rows. See `TerminalPane`'s `keyboard`. */
 		keyboard?: boolean;
 		t?: Translate;
@@ -133,6 +135,7 @@
 		sweepMs = 30_000,
 		onScreen = true,
 		keyBar = false,
+		onKeyRow,
 		keyboard = false,
 		t,
 		onAssign,
@@ -317,6 +320,7 @@
 			stackAnchor={stackAnchor === null || cellIndexOf(slot.id) === stackAnchor}
 			{onScreen}
 			{keyBar}
+			{onKeyRow}
 			{keyboard}
 			slab={Boolean(slab)}
 			{solo}

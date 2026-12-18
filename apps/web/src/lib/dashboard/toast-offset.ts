@@ -26,13 +26,18 @@ const PANEL_OFFSET: Offset = { bottom: "5rem" };
  * gap is kept above the bar, and both offsets carry it because the bar is still shown
  * between sonner's 600px and the shell's stacking breakpoint.
  *
- * Zero means no bar: sonner's defaults, so desktop placement does not move. An open settings
- * dialog or edit panel lifts the toasts above its footer instead: Save, Cancel and Close stay
- * clickable while a toast is up.
+ * `keyRow` is the drawn height of the terminal's key row, 0 while there is none. The row lies
+ * directly on the tab bar, or on the screen's edge where there is no bar (a touch tablet), so
+ * the two heights add up: before, a toast covered every key of a phone's row (#92).
+ *
+ * Zero for both means neither is there: sonner's defaults, so desktop placement does not move.
+ * An open settings dialog or edit panel lifts the toasts above its footer instead: Save, Cancel
+ * and Close stay clickable while a toast is up.
  */
-export function toastOffsets(settingsOpen: boolean, tabBar: number, panelOpen = false): { offset: Offset; mobileOffset: Offset } {
+export function toastOffsets(settingsOpen: boolean, tabBar: number, panelOpen = false, keyRow = 0): { offset: Offset; mobileOffset: Offset } {
   if (settingsOpen) return { offset: SETTINGS_OFFSET, mobileOffset: SETTINGS_MOBILE_OFFSET };
   if (panelOpen) return { offset: PANEL_OFFSET, mobileOffset: SETTINGS_MOBILE_OFFSET };
-  if (tabBar <= 0) return { offset: undefined, mobileOffset: undefined };
-  return { offset: { bottom: `calc(${tabBar}px + 1.5rem)` }, mobileOffset: { bottom: `calc(${tabBar}px + 1rem)` } };
+  const taken = tabBar + keyRow;
+  if (taken <= 0) return { offset: undefined, mobileOffset: undefined };
+  return { offset: { bottom: `calc(${taken}px + 1.5rem)` }, mobileOffset: { bottom: `calc(${taken}px + 1rem)` } };
 }

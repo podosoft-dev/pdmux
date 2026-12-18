@@ -423,7 +423,7 @@
    */
   const hostEditor = provideHostEditor();
   // An open settings dialog or edit panel keeps the toasts above its footer (`toast-offset.ts`).
-  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode)));
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode), shell.keyRowHeight));
 
 
   /**

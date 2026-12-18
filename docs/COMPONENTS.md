@@ -376,6 +376,12 @@ split of two, four or nine draws no row, on the focused pane either**: it would 
 pane. Zooming a pane or going back to one terminal brings it back. Typing needs no row: a tap on any pane
 opens the keyboard there. Contract = TC-PDTERM-131, TC-PDTERM-220.
 
+**`onKeyRow(height)` says how much of the screen the row takes.** `TerminalPane` and `TerminalGrid` call it
+with the row's drawn height in px whenever that changes, and with 0 when the row goes (a split, another tab,
+a closed pane). An app that floats something over the bottom edge needs it: the dashboard lifts its toasts
+by the tab bar's height plus this one (`toastOffsets` in `apps/web`), because a toast used to cover the keys.
+Contract = TC-PDWEB-494.
+
 ### Reaching earlier output — the gesture and the sheet
 
 **Everything that scrolls a pane is one path: it dispatches a WHEEL EVENT and lets xterm route it.**

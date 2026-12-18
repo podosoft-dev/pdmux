@@ -109,6 +109,11 @@
 		/** Show the soft-keyboard helper row under the terminal. */
 		keyBar?: boolean;
 		/**
+		 * The helper row's drawn height in px while this pane draws it (`touchBar`), 0 when it goes.
+		 * For an app that floats something over the screen's bottom edge, such as a toast.
+		 */
+		onKeyRow?: (height: number) => void;
+		/**
 		 * A software keyboard covers part of the screen (the app's `visualViewport` sensor). While
 		 * it is open the pane keeps the rows its box had with the keyboard closed and shows the part
 		 * of the grid around the cursor (`TerminalSurface.fitHeld`), so opening and closing the
@@ -271,6 +276,7 @@
 		stackAnchor = true,
 		onScreen = true,
 		keyBar = false,
+		onKeyRow,
 		keyboard = false,
 		slab = false,
 		solo = false,
@@ -1571,7 +1577,7 @@
 		<!-- ⚠ NO POPOVER. The page button on this row turns it to the next keys IN PLACE; the
 		     panel that used to open here was a thing on top of the terminal it types into,
 		     which is exactly what was reported. See `TerminalKeyBar`. -->
-		<TerminalKeyBar ctrl={ctrlLatch} {t} onKey={helperKey} />
+		<TerminalKeyBar ctrl={ctrlLatch} {t} onKey={helperKey} onHeight={onKeyRow} />
 	{/if}
 
 	{#if history}

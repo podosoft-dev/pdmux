@@ -213,6 +213,11 @@ export class ShellState {
    * resize a session that other screens are showing too.
    */
   keyboardOpen = $state(false);
+  /**
+   * The drawn height of the terminal's key row, 0 while there is none. The terminal page writes it
+   * from its grid, and the layout keeps its toasts above the row (`toastOffsets`).
+   */
+  keyRowHeight = $state(0);
   layout = $state<TerminalLayout>(defaultLayout());
   relayStatus = $state<RelayStatus>("idle");
   /** Each host's own transport state, for its panes — see `TerminalRelay.onHostStatus`. */
