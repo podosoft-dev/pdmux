@@ -32,6 +32,9 @@ export interface TerminalViewport { x: number; y: number; cols: number; rows: nu
  */
 export interface TerminalSize { cols: number; rows: number; owner: boolean }
 
+/** What the server says about an open pane's access (`TerminalConnection.onAccess`). */
+export type TerminalAccess = 'read-only' | 'ended';
+
 export interface TerminalConnection {
 	/**
 	 * The tmux session this pane is on, as the layout now knows it: its id, and its name
@@ -54,6 +57,12 @@ export interface TerminalConnection {
 	 * session under the same name — only when the person asks, never by itself.
 	 */
 	onMissing?(listener: () => void): () => void;
+	/**
+	 * The server changed what this person may do in this open pane. `read-only`: a team share went down
+	 * to view, and the pane stays read-only until it is opened again (the server never widens an open
+	 * pane). `ended`: the share that let it open is gone; fired before `onExit`, and the session goes on.
+	 */
+	onAccess?(listener: (access: TerminalAccess) => void): () => void;
 	send(data: string, source?: 'wheel'): void;
 	/**
 	 * This pane's box changed. It states how big this viewer is; it sizes the session only when

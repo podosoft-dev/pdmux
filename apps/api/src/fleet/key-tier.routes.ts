@@ -65,6 +65,13 @@ const OWN = lines(`
   GET /account/sessions
   DELETE /account/sessions/:id
   GET /account/teams
+  GET /shares
+  POST /shares
+  GET /shares/mine
+  GET /shares/resources
+  GET /shares/sessions
+  PATCH /shares/:shareId
+  DELETE /shares/:shareId
   GET /account/team-members
   GET /desktop/appearance
   PUT /desktop/appearance

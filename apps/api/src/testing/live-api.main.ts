@@ -15,6 +15,7 @@ import { ClearStaleActiveOrganizations1797400000000 } from "../migrations/179740
 import { CreateTeamManager1797400100000 } from "../migrations/1797400100000-CreateTeamManager";
 import { UniqueOrganizationMembers1797400200000 } from "../migrations/1797400200000-UniqueOrganizationMembers";
 import { PDMUX_GATEWAY } from "../pdmux/pdmux.ws";
+import { membershipChanges } from "../auth/memberships";
 
 async function main(): Promise<void> {
   const source = createAppDataSource();
@@ -27,11 +28,13 @@ async function main(): Promise<void> {
   await runner.release();
   await source.destroy();
 
+  // A lost announcement of a membership change: only the gateway's own interval may end a terminal.
+  if (process.env.LIVE_DROP_MEMBERSHIP_CHANGES === "1") membershipChanges.subscribe = () => () => undefined;
   const env = validateEnv(process.env);
   const services = createCoreServices(env);
   const app = createApp({ env, services });
   await serveApi(app, env, services);
-  // The gateway asks about its open terminals every half minute; a test asks for it (`LiveApi.sweep`).
+  // The gateway asks about its open terminals every few seconds; a test asks for it now (`LiveApi.sweep`).
   process.on("SIGUSR2", () => void services.resolve(PDMUX_GATEWAY).recheckTerminals());
   const routes = app.routes.map(({ method, path }) => ({ method, path }));
   process.stdout.write(`${JSON.stringify({ port: app.server?.port, routes })}\n`);

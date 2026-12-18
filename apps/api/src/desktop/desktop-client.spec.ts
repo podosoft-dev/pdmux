@@ -355,6 +355,30 @@ it("[TC-PDDESKTOP-024] forwards only the validated server settings body", async 
 });
 
 
+it("[TC-PDTEAM-178] the server's host list it forwards keeps the hosts of its one scope and no team share", async () => {
+  const { client } = fixture({ syncIntervalMs: 60_000, createSocket: () => new BridgeSocket() as unknown as WebSocket });
+  const listed = [
+    { id: "plain" },
+    { id: "org", sharing: { origin: "organization" } },
+    { id: "personal", sharing: { origin: "personal" } },
+    { id: "team", sharing: { origin: "team", share: { teamId: "t1", teamName: "Team", level: "view" } } },
+  ];
+  spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0]) => {
+    const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname;
+    if (path === "/api/desktop/context") return Response.json({ version: 1, userId: "remote", scopeId: "org-1", organizations: [{ id: "org-1", name: "Org" }] });
+    if (path === "/api/desktop/sync") return Response.json({ version: 1, userId: "remote", scopeId: "org-1", hostIds: {}, conflicts: [], records: [] });
+    if (path === "/api/hosts") return Response.json(listed);
+    return Response.json({ forwarded: true });
+  }, { preconnect: (): void => {} }));
+  try {
+    await client.attach(session("new"), "local-cookie");
+    await client.connect("https://server.example.test", "cloud-cookie");
+    const response = await client.serverSettingsRequest(session("new"), "GET", "/hosts", undefined, new AbortController().signal);
+    expect(response.status).toBe(200);
+    expect(((await response.json()) as Array<{ id: string }>).map((host) => host.id)).toEqual(["plain", "org"]);
+  } finally { client.disconnect(); }
+});
+
 it("[TC-PDDESKTOP-027] exposes only the authenticated server profile and clears it on sign out", async () => {
   const { client } = reconnectFixture();
   try {

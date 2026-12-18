@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+## 0.25.0
+
+### Upgrade notes
+
+- **Team sharing is off after the update**, and nothing changes until an administrator turns it on.
+  To use it, turn on **Team sharing** on the Application tab of the settings; teams themselves come
+  with the Teams setting. Turning it off again hides every share and keeps them: they come back when
+  it is turned on.
+- **Run the migrations with `migrate:all`**, as the README says. One of this version's migrations
+  reads a column that the sign-in schema step adds to the sessions table, and
+  `bun run --cwd apps/api migrate:all` applies that step first. `migration:run` alone stops at that
+  migration with a message that names `migrate:all`.
+- A team member can only see a terminal shared at view level on a host whose agent is 0.1.49 or
+  newer. On an older agent the pane is refused, and nothing is opened.
+
+### New
+
+- **People can share their own hosts, terminal sessions and workflows with a team they are in.**
+  A team's page has a Sharing tab beside its members: what is shared with the team, and the person's
+  own personal hosts and workflows with a level in each row. The account menu has a Teams item.
+  - A host is shared whole, or one terminal session of it on its own (a native session; a tmux
+    session is shared with its host). A host or a session is shared at **view** (the default) or
+    **operate**; a workflow at **view** or **run**.
+  - **View is read-only.** Members see the host, its services and repositories, and watch its
+    terminals: a view pane sends nothing typed, pasted or pressed, does not change the size of the
+    owner's screen and starts no shell. Paths on the owner's machine, git errors, and the path of a
+    session's AI conversation and its command arguments are left out.
+  - **Operate** also lets members type into the terminals, read and change files, collect and power
+    the host on. Sharing at operate asks for a confirmation every time, because it hands over the
+    shell of that host's account. The host's set-up, its tokens and keys, a forced power-off,
+    editing and deleting stay with the owner.
+  - **Run** lets members read a workflow, its versions and its runs, start it and cancel the runs
+    they started. The run stays the owner's: it is filed with the owner and acts with the owner's
+    authority. Editing the workflow or a run stays with the owner, and the member who started a run
+    never answers its approvals; the owner or a named approver does.
+  - The host and workflow lists show one's own, the organization's and what teams share, marked with
+    the team and the level, and can be filtered by where an entry comes from. A shared host cannot be
+    used in one's own workflows.
+  - **Revoking**: the owner changes the level or stops a share, and a team manager may stop any share
+    of the team. A share also ends when its owner leaves the team or the organization, or moves the
+    host to another scope. Open lists and terminal panes follow within five seconds: a pane turns
+    read-only when the level goes down, and says that access ended when the share does.
+  - **Audit**: the audit log records `share.create`, `share.level`, `share.revoke` and `share.end`,
+    and what a member does through a share, terminals included, names the team, the level and the
+    owner's scope. The rows carry no terminal content.
+  - API keys, MCP tokens, the desktop app and the phone app do not reach shared resources; with an
+    API key, or with the switch off, the share routes answer 404. Routes: `GET /shares?teamId=`,
+    `GET /shares/mine`, `GET /shares/resources`, `POST /shares`, `PATCH /shares/:shareId`,
+    `DELETE /shares/:shareId`.
+
+### Fixed
+
+- **A person taken out of an organization keeps no open terminal on its hosts.** Their terminals end
+  within five seconds, also when the notice of the change is lost on the way. A login that still
+  names the organization they left now reaches only their own hosts: requests, the live updates of
+  the lists and new terminals for that organization's hosts are refused. Changing somebody's role,
+  or somebody else leaving, ends nobody's terminal.
+
 ## 0.24.0
 
 ### Upgrade notes

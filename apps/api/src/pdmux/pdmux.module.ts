@@ -1,7 +1,8 @@
 import { AGENT_WS_PATH, TERMINAL_WS_PATH } from "@pdmux/protocol";
 import { Elysia } from "elysia";
 import { MEMBERSHIPS } from "../auth/memberships";
-import { ACCESS_POLICY, type PodokitModule } from "../core/services";
+import { ACCESS_POLICY, REQUEST_GUARDS, type PodokitModule } from "../core/services";
+import { dropLostOrganization } from "../fleet/member-scope";
 import { automationHttpPlugin } from "../automation/automation.http";
 import { claimsHttpPlugin } from "../claims/claims.http";
 import { notesHttpPlugin } from "../notes/notes.http";
@@ -19,6 +20,14 @@ export const pdmuxModule: PodokitModule = {
     const unsubscribe = memberships?.onChange((change) => gateway.membershipChanged(change));
     services.register(PDMUX_GATEWAY, gateway, () => { unsubscribe?.(); gateway.close(); });
     services.onStart(() => gateway.start());
+    if (memberships) {
+      // Every request's scope comes from its session, read once per request: an organization the
+      // person was taken out of is taken out of it before any route reads it.
+      services.resolve(REQUEST_GUARDS).register(async ({ request }) => {
+        const session = await pdmux.auth.session(request).catch(() => null);
+        await dropLostOrganization(session, async (userId, organizationId) => (await memberships.organizationRoles(userId, organizationId)) !== null);
+      });
+    }
     const access = services.resolve(ACCESS_POLICY);
     access.register("*", "/mcp", "public");
     access.register("POST", "/agent/enroll", "public");

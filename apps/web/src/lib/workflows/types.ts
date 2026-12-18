@@ -3,6 +3,7 @@
  * `workflows.service.ts` views; the definition itself is `@pdmux/core`'s type, so the
  * editor and the server agree on it by construction.
  */
+import type { ListSharing } from "@pdmux/protocol/shares";
 import type { ApprovalFact } from "@pdmux/core";
 import type { TraceResult, WorkflowDefinition, WorkflowGroupMode, WorkflowNode } from "@pdmux/core";
 
@@ -10,6 +11,8 @@ import type { TraceResult, WorkflowDefinition, WorkflowGroupMode, WorkflowNode }
 export type WorkflowRunStatus = "pending" | "queued" | "running" | "paused" | "needs-attention" | "succeeded" | "failed" | "cancelled" | "handed-over";
 
 export interface WorkflowSummary {
+  /** With team sharing on: where it comes from, the team it is shared through, the teams I share mine with (`#lib/team-shares/list-origin.js`). */
+  sharing?: ListSharing;
   id: string;
   name: string;
   description: string | null;

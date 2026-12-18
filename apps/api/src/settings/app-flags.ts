@@ -17,4 +17,10 @@
 // workflowsEnabled lets workflows run: their triggers, steps and webhook. It ships
 // OFF for the same reason, and a workflow's session steps need automationEnabled as
 // well. workflows/workflows-enabled.ts reads it across replicas and fails closed.
-export const APP_FLAG_DEFAULTS = { mcpEnabled: true, automationEnabled: false, workflowsEnabled: false } satisfies Record<string, boolean>;
+//
+// teamSharing lets a person open a host, a terminal session or a workflow of their
+// own to a team they are in (resource_shares, fleet/access.ts). It ships OFF, and
+// off is exactly the behaviour before team sharing: a share row opens nothing and
+// the share routes answer 404. fleet/team-sharing-enabled.ts reads it across
+// replicas and fails closed.
+export const APP_FLAG_DEFAULTS = { mcpEnabled: true, automationEnabled: false, workflowsEnabled: false, teamSharing: false } satisfies Record<string, boolean>;

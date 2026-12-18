@@ -42,6 +42,21 @@ const invalidFrames: unknown[] = [
 	{ type: 'error', termId: 'term-1', message: 'x'.repeat(513) },
 ];
 
+describe('[TC-PDTEAM-181] the access frame is the server\'s word to the browser alone', () => {
+	it('[TC-PDTEAM-181] the browser reads a pane gone read-only; the agent contract does not carry it', () => {
+		const frame = { type: 'access', termId: 'term-1', readOnly: true };
+		expect(parseTerminalServerFrame(frame)).toEqual({ ok: true, data: frame });
+		expect(parseTerminalServerFrame({ ...frame, extra: 1 })).toEqual({ ok: true, data: frame });
+		// Agent -> server frames are unchanged: an agent cannot send it, and the generated schema has no such frame.
+		expect(terminalServerFrameSchema.safeParse(frame).success).toBe(false);
+	});
+
+	it.each([{ type: 'access', termId: 'term-1' }, { type: 'access', termId: 'term-1', readOnly: 'yes' }, { type: 'access', readOnly: true }])(
+		'[TC-PDTEAM-181] refuses a malformed access frame %#',
+		(frame) => { expect(parseTerminalServerFrame(frame).ok).toBe(false); },
+	);
+});
+
 describe('terminal browser parser', () => {
 	it.each(validFrames.map((frame) => [frame] as const))(
 		'matches the canonical Zod schema for valid frame %#',

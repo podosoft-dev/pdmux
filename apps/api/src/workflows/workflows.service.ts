@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-named";
-import { In, MoreThan, type Repository } from "typeorm";
+import { And, In, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
 import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
@@ -22,7 +22,7 @@ import { approvalTimedOut, type ApprovalReminderRecord, type ContinuePreview, ty
 import { enabledAtAfter, switchedOnAt } from "./workflow-enabled";
 import { heldBack, heldRuns, pausedOf, switchOff, switchOn, type PausedView } from "./workflow-pause";
 import type { Workflow, WorkflowCleanupStatus, WorkflowRun, WorkflowRunChange, WorkflowRunStatus, WorkflowStep, WorkflowVersion } from "./workflow.entity";
-import { mayAnswerApproval } from "./approval-access";
+import { mayAnswerApproval, startedThroughShare } from "./approval-access";
 import { assertGrantsKept, NO_WORKFLOW } from "../mcp/approval-gate";
 
 /** The largest webhook body a run keeps; the web proxy refuses more before it gets here. */
@@ -47,6 +47,12 @@ export interface WorkflowActor {
    * may choose an approval's answer that grants a permission to a session. Absent is no.
    */
   person?: boolean;
+  /**
+   * A team member acting on a workflow shared with their team (`team-access.ts`). The run is the
+   * owner's: filed in the owner's scope, acting with the owner's authority. Such an actor starts a run
+   * and cancels one they started, and never manages anything of the owner's (`canManage` is false).
+   */
+  viaTeam?: { teamId: string };
 }
 
 export interface WorkflowRepositories {
@@ -603,11 +609,13 @@ export class WorkflowsService {
   ): Promise<RunView> {
     // Existence and access first: an unknown workflow answers 404 whatever the input holds, and nobody is made to pay for walking it.
     const workflow = await this.find(organizationId, id);
-    this.assertMay(workflow, actor);
+    // A team member reaches the workflow through its share (`team-access.ts`), never by owning it.
+    if (!actor.viaTeam) this.assertMay(workflow, actor);
     // What a person typed into the run dialog or an MCP call. Inputs a program sends (a webhook, a schedule) do not come here: those are cleaned.
     assertStorable({ inputs: given, subject: options.subject?.key, subjectUrl: options.subject?.url });
     if (options.dryRunFiles === true && options.dryRun !== true) throw new AppException("VALIDATION_ERROR", "dryRunFiles is for a dry run: send dryRun as well", 400);
-    if (!workflow.enabled && options.allowDisabled !== true) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
+    // ⚠ Trying a workflow before turning it on is its owner's: a team member hears that it is off.
+    if (!workflow.enabled && (options.allowDisabled !== true || actor.viaTeam)) throw new AppException("WORKFLOW_DISABLED", "This workflow is turned off", 409);
     const { definition } = await this.current(workflow);
     const inputs = resolveInputs(definition.inputs, given);
     if (!inputs.ok) throw invalid(inputs.issues);
@@ -902,7 +910,7 @@ export class WorkflowsService {
 
   /** `interrupt` overrides the workflow's `onCancel` for this cancel (`WorkflowEngine.cancel`). */
   async cancelRun(organizationId: string, runId: string, actor: WorkflowActor, revision?: number, interrupt?: boolean): Promise<RunView> {
-    const run = await this.mayChange(organizationId, runId, actor);
+    const run = actor.viaTeam ? await this.startedBy(organizationId, runId, actor) : await this.mayChange(organizationId, runId, actor);
     if (!OPEN_RUNS.includes(run.status)) throw new AppException("RUN_FINISHED", "This run has already finished", 409, { revision: run.revision });
     return runView(await this.engine.cancel(run, actor, revision, interrupt), new Map());
   }
@@ -980,6 +988,31 @@ export class WorkflowsService {
     const named = actor.person === true && !actor.viaKey ? steps.filter((step) => step.run && namedApproversOf(step.output).includes(actor.id)) : [];
     const member = named.length > 0 && (await this.membersNow(organizationId, [actor.id])).has(actor.id);
     const mine = steps.filter((step) => step.run && step.decision === null && (mayAnswerApproval(step.run.ownerId, actor) || (member && named.includes(step))));
+    return this.approvalViews(mine);
+  }
+
+  /**
+   * With team sharing on, the approvals waiting in personal scopes other than `exceptScope` (the one the
+   * session acts in) that this person answers: their own personal runs' while an organization is active,
+   * and those of a teammate's personal workflow that name them. ⚠ NAMED, NOT ADMINISTRATOR: in somebody
+   * else's scope only the naming counts (`answerRight`, which also asks that they are the owner's teammate
+   * now and did not start the run through a share).
+   */
+  async approvalsElsewhere(exceptScope: string, actor: WorkflowActor): Promise<ApprovalView[]> {
+    if (actor.person !== true || actor.viaKey) return [];
+    const ownScope = `personal:${actor.id}`;
+    // Administering the scope the session acts in is nothing in somebody else's (`asMember`).
+    const elsewhere: WorkflowActor = { ...actor, canManage: false };
+    const steps = await this.repos.steps.find({ where: { organizationId: And(Like("personal:%"), Not(exceptScope)), status: "waiting", wakeKind: "approval" }, relations: { run: true }, order: { createdAt: "ASC" }, take: 500 });
+    const mine: WorkflowStep[] = [];
+    for (const step of steps) {
+      if (!step.run || step.decision !== null) continue;
+      if (step.organizationId === ownScope ? step.run.ownerId === actor.id : namedApproversOf(step.output).includes(actor.id) && (await this.answerRight(step.organizationId, step.run, step.output, elsewhere)) === "named") mine.push(step);
+    }
+    return this.approvalViews(mine);
+  }
+
+  private async approvalViews(mine: WorkflowStep[]): Promise<ApprovalView[]> {
     const names = await this.names(mine.flatMap((step) => (step.run ? [step.run.workflowId] : [])));
     return mine.map((step) => {
       const run = step.run as WorkflowRun;
@@ -1049,6 +1082,11 @@ export class WorkflowsService {
     return { stepId, option, runId: step.run.id, ...(byName ? { namedApprover: true as const } : {}) };
   }
 
+  /** Whether `userId` is one of the people an approval in this scope may name now: a member, or for a personal scope the owner's teammate. */
+  async approverNow(organizationId: string, userId: string): Promise<boolean> {
+    return (await this.membersNow(organizationId, [userId])).has(userId);
+  }
+
   /** Which of `userIds` are members of the organization now; nobody when members cannot be read. */
   private async membersNow(organizationId: string, userIds: readonly string[]): Promise<Set<string>> {
     return this.members ? await this.members.present(organizationId, userIds) : new Set();
@@ -1059,7 +1097,9 @@ export class WorkflowsService {
    * approval names them, or not at all (null). ⚠ ONE RULE FOR THE ANSWER AND THE RUN PAGE: `decide`
    * refuses exactly the readers `withAnswers` shows no buttons to.
    */
-  private async answerRight(organizationId: string, run: Pick<WorkflowRun, "ownerId">, output: Record<string, unknown> | null | undefined, actor: WorkflowActor): Promise<"owner" | "named" | null> {
+  private async answerRight(organizationId: string, run: Pick<WorkflowRun, "ownerId" | "startedById" | "organizationId">, output: Record<string, unknown> | null | undefined, actor: WorkflowActor): Promise<"owner" | "named" | null> {
+    // ⚠ THE MEMBER WHO STARTED A SHARED RUN NEVER ANSWERS ITS APPROVALS, even when an approval names them.
+    if (startedThroughShare(run) && run.startedById === actor.id) return null;
     if (mayAnswerApproval(run.ownerId, actor)) return "owner";
     return (await this.answersByName(organizationId, output, actor)) ? "named" : null;
   }
@@ -1254,6 +1294,37 @@ export class WorkflowsService {
     return { action: "insert", nodeId: input.nodeId, position: input.position, node: { ...node, type: raw.type } };
   }
 
+  /** A run a team member may cancel: one they started (`team-access.ts`). */
+  private async startedBy(organizationId: string, runId: string, actor: WorkflowActor): Promise<WorkflowRun> {
+    const run = await this.findRun(organizationId, runId);
+    if (run.startedById !== actor.id) throw new AppException("WORKFLOW_FORBIDDEN", "Only the run's owner, a fleet administrator or the member who started it can cancel it", 403);
+    return run;
+  }
+
+  /**
+   * Where a run is filed and its workflow, whatever scope asks: what a team share is decided through
+   * (`team-access.ts`). Ids only; null when there is no such run.
+   */
+  async placeOfRun(runId: string): Promise<{ organizationId: string; workflowId: string } | null> {
+    if (!PLACE_ID.test(runId)) return null;
+    const run = await this.repos.runs.findOne({ where: { id: runId }, select: { id: true, organizationId: true, workflowId: true } });
+    return run ? { organizationId: run.organizationId, workflowId: run.workflowId } : null;
+  }
+
+  /** The scope a workflow is filed under, whatever scope asks; null when there is no such workflow. */
+  async placeOfWorkflow(workflowId: string): Promise<string | null> {
+    if (!PLACE_ID.test(workflowId)) return null;
+    return (await this.repos.workflows.findOne({ where: { id: workflowId }, select: { id: true, organizationId: true } }))?.organizationId ?? null;
+  }
+
+  /** Where an approval step's run is filed and its workflow (`placeOfRun`), and the people the step names as its approvers. */
+  async placeOfStep(stepId: string): Promise<{ organizationId: string; workflowId: string; approvers: string[] } | null> {
+    if (!PLACE_ID.test(stepId)) return null;
+    const step = await this.repos.steps.findOne({ where: { id: stepId }, select: { id: true, runId: true, output: true } });
+    const place = step ? await this.placeOfRun(step.runId) : null;
+    return step && place ? { ...place, approvers: namedApproversOf(step.output) } : null;
+  }
+
   private async findRun(organizationId: string, runId: string): Promise<WorkflowRun> {
     const run = await this.repos.runs.findOne({ where: { id: runId, organizationId } });
     if (!run) throw new AppException("RUN_NOT_FOUND", "Run not found", 404);
@@ -1336,3 +1407,5 @@ export class WorkflowsService {
     };
   }
 }
+
+const PLACE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -18,11 +18,11 @@
 
 <div class="flex min-h-svh flex-col">
   <header class="flex h-14 items-center gap-2 border-b px-4">
-    <Button href="/" variant="ghost"><LabelIcon icon={HouseIcon} />{i18n.t.nav.home}</Button>
+    <Button href="/" variant="ghost" class="tap-target"><LabelIcon icon={HouseIcon} />{i18n.t.nav.home}</Button>
     <div class="flex-1"></div>
     <LanguageSwitch />
     <ThemeToggle />
-    <AccountMenu user={data.user} />
+    <AccountMenu user={data.user} class="tap-target" />
   </header>
   <main class="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-6 p-4 sm:p-6">
     {#if data.impersonating && data.user}

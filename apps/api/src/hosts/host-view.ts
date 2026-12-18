@@ -327,13 +327,24 @@ export function hostPathsFor(session: Parameters<typeof readerTierOf>[0]): Requi
   return { hostPaths, hookBinary: hostPaths || !session.apiKey };
 }
 
-/** An activity without the transcript's path; the same object when it has none. */
+/**
+ * An activity without the host's paths in it: the transcript's, and the file of a plan an AI CLI asks about
+ * (`ask.path`; its kind and text stay). The same object when it has neither.
+ */
 export function withoutTranscript<T extends object>(activity: T): T;
 export function withoutTranscript(activity: Record<string, unknown>): Record<string, unknown> {
+  let next = activity;
   const conversation = activity.conversation;
-  if (!conversation || typeof conversation !== "object" || !("transcript" in conversation)) return activity;
-  const { transcript: _path, ...rest } = conversation as Record<string, unknown>;
-  return { ...activity, conversation: rest };
+  if (conversation && typeof conversation === "object" && "transcript" in conversation) {
+    const { transcript: _path, ...rest } = conversation as Record<string, unknown>;
+    next = { ...next, conversation: rest };
+  }
+  const ask = activity.ask;
+  if (ask && typeof ask === "object" && "path" in ask) {
+    const { path: _plan, ...rest } = ask as Record<string, unknown>;
+    next = { ...next, ask: rest };
+  }
+  return next;
 }
 
 /**

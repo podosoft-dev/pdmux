@@ -16,7 +16,18 @@ export type TerminalServerFrame =
 	| { type: 'size'; termId: string; cols: number; rows: number; owner: boolean }
 	| { type: 'output'; termId: string; data: string; dropped: number }
 	| { type: 'exit'; termId: string; code: number | null }
-	| { type: 'error'; termId: string; message: string };
+	| { type: 'error'; termId: string; message: string }
+	| TerminalAccessFrame;
+
+/**
+ * Server -> browser only: what an open pane may do now. Sent when a team share goes down while the pane is
+ * open (operate to view), so the pane shows read-only at once instead of the server dropping its input
+ * unannounced. Only `readOnly: true` is sent today: the server never widens an open pane.
+ *
+ * ⚠ NOT AN AGENT FRAME. `terminalServerFrameSchema` (agent -> server -> browser) and the schema the agent
+ * embeds do not carry it, so an agent cannot send it and the agent's contract does not change.
+ */
+export type TerminalAccessFrame = { type: 'access'; termId: string; readOnly: boolean };
 
 export type TerminalServerFrameParseResult =
 	| { ok: true; data: TerminalServerFrame }
@@ -90,6 +101,9 @@ export function parseTerminalServerFrame(value: unknown): TerminalServerFramePar
 				return { ok: false, error: 'message: expected string of at most 512 characters' };
 			}
 			return { ok: true, data: { type: 'error', termId: frame.termId, message: frame.message } };
+		case 'access':
+			if (typeof frame.readOnly !== 'boolean') return { ok: false, error: 'access.readOnly: expected boolean' };
+			return { ok: true, data: { type: 'access', termId: frame.termId, readOnly: frame.readOnly } };
 		default:
 			return { ok: false, error: 'type: unknown terminal frame' };
 	}

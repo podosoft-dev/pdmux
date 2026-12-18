@@ -55,6 +55,9 @@
   import type { HostView } from "#lib/dashboard/types.js";
   import type { SettingsShellData } from "#lib/settings/types.js";
   import { useHostEditor } from "./host-editor.svelte.js";
+  import OriginFilter from "#lib/team-shares/origin-filter.svelte";
+  import ShareBadge from "#lib/team-shares/share-badge.svelte";
+  import { ALL_ORIGINS, matchesOrigin, mayManage, sharingOf, type OriginChoice } from "#lib/team-shares/list-origin.js";
   import { MediaQuery } from "svelte/reactivity";
   import { goto } from "$app/navigation";
   import UpdateFailureLines from "./update-failure-lines.svelte";
@@ -82,7 +85,14 @@
   const staleRetentionDays = $derived(data.fleet.staleHostRetentionDays ?? 0);
   const counts = $derived(chipCounts(shell.feed.hosts));
   const chips = $derived(shownChips(counts, chip));
-  const rows = $derived(fleetOrder(shell.feed.hosts).filter((host) => matchesChip(host, chip) && matchesSearch(host, search)));
+  /** Team sharing: where each host comes from (null with the switch off), and the filter over it. */
+  const sharing = $derived(new Map(shell.feed.hosts.map((host) => [host.id, sharingOf(host)])));
+  let origin = $state<OriginChoice>(ALL_ORIGINS);
+  const rows = $derived(
+    fleetOrder(shell.feed.hosts).filter((host) => matchesChip(host, chip) && matchesSearch(host, search) && matchesOrigin(sharing.get(host.id) ?? null, origin)),
+  );
+  /** The owner's menu and tick-box: mine always, the organization's by role, a team's never (`mayManage`). */
+  const owned = (host: HostView): boolean => mayManage(sharing.get(host.id) ?? null, data.canManage);
   /** The column's rows carry the live load and AI usage, so the table reads the same numbers. */
   const rowById = $derived(new Map(hostRows().map((row) => [row.host.id, row])));
 
@@ -146,7 +156,7 @@
    * front of the operator (the chip and the search), never on hosts filtered out of sight.
    */
   let selectedIds = $state<string[]>([]);
-  const selected = $derived(rows.filter((host) => selectedIds.includes(host.id)));
+  const selected = $derived(rows.filter((host) => owned(host) && selectedIds.includes(host.id)));
   const allBox = $derived(selectAllState(rows, selectedIds));
   let bulkBusy = $state(false);
 
@@ -362,6 +372,7 @@
         </Button>
       {/each}
     </div>
+    <OriginFilter items={[...sharing.values()]} bind:value={origin} testId="hosts-origin" onchange={() => (page = 1)} />
   </div>
 
   <!-- The actions for a selection, and NOTHING when there is none. A batch is not a phone
@@ -400,12 +411,12 @@
       {#if data.canManage}
         <Table.Cell class="w-8 {NARROW_HIDDEN} {marked}">
           <!-- Never disabled: this box means "I picked this host", not "this host can be updated". -->
-          <Checkbox
+          {#if owned(host)}<Checkbox
             checked={selectedIds.includes(host.id)}
             aria-label={fmt(i18n.t.dash.agent.bulkSelectRow, { label: host.label })}
             onCheckedChange={(on: boolean) => toggleSelected(host, on)}
             data-testid={`host-select-${host.label}`}
-          />
+          />{/if}
         </Table.Cell>
       {/if}
       <!-- A host that never connected is one QUIET row: a muted name, its state in words, and the
@@ -416,6 +427,7 @@
           <!-- On touch the name's link takes its whole cell: the 20px name is not a fingertip, the row is. -->
           <a class={["min-w-0 truncate hover:underline pointer-coarse:after:absolute pointer-coarse:after:inset-0", where === "never" ? "text-muted-foreground" : "font-medium"]} href={`/hosts/${host.id}`} data-testid={`host-open-${host.label}`}>{host.label}</a>
           {#if !host.enabled}<StatusChip>{i18n.t.dash.hosts.disabled}</StatusChip>{/if}
+          <ShareBadge sharing={sharing.get(host.id) ?? null} testId={`host-share-${host.label}`} />
           {#if where === "connected" && live}
             <!-- The phone's bars, at the row's end (`04-host-phone-light.png`). -->
             <span class="ms-auto min-[900px]:hidden">{@render bars(live.resources.cpuPct, live.resources.memPct, "w-24")}</span>
@@ -468,7 +480,7 @@
         <Table.Cell class="text-right tabular-nums {NARROW_HIDDEN} {marked}">{where === "connected" ? (host.sessions?.length ?? 0) : ""}</Table.Cell>
       {/if}
       <Table.Cell class="w-10 text-right {marked}">
-        {#if data.canManage}
+        {#if owned(host)}
           <DropdownMenu.Root>
             <DropdownMenu.Trigger>
               {#snippet child({ props })}

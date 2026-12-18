@@ -147,6 +147,13 @@ const KEYS_PER_CALL = 16;
 const LOCKED_FLAGS: Record<string, string> = {
   mcpEnabled: "Turning it off closes the channel this call came in on; only a person on the admin Settings page changes it.",
 };
+/**
+ * The application switches the MCP tools report and change, named one by one: a switch added to
+ * `APP_FLAG_DEFAULTS` stays out until it is chosen here. `teamSharing` is out on purpose: turning it
+ * on lets team members reach hosts, terminals and workflows they do not own, which a person decides
+ * on the admin Settings page, not a token.
+ */
+const MCP_FLAGS = ["mcpEnabled", "automationEnabled", "workflowsEnabled"] as const satisfies readonly (keyof typeof APP_FLAG_DEFAULTS)[];
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
 /** Who asked, as the panes of the machine show it. A coding CLI's change reads as "MCP". */
@@ -1268,9 +1275,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       this.deps.audit({ tool: "app_flags_set", target: { type: "app-settings", id: "flags" }, metadata: { flags: update, refused: "MCP_FLAG_LOCKED" } });
       throw new AppException("MCP_FLAG_LOCKED", `${locked.join(", ")}: ${locked.map((name) => LOCKED_FLAGS[name]).join(" ")}`, 403, { locked });
     }
-    const unknown = names.filter((name) => !Object.hasOwn(APP_FLAG_DEFAULTS, name));
+    const unknown = names.filter((name) => !(MCP_FLAGS as readonly string[]).includes(name));
     if (unknown.length > 0) {
-      throw new AppException("APP_FLAG_UNKNOWN", `Not a switch this tool changes: ${unknown.join(", ")}. Authentication settings stay with a person on the admin Settings page.`, 400, {
+      throw new AppException("APP_FLAG_UNKNOWN", `Not a switch this tool changes: ${unknown.join(", ")}. Authentication settings and team sharing stay with a person on the admin Settings page.`, 400, {
         unknown,
         settable: settableFlags(),
       });
@@ -1486,13 +1493,13 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
 }
 
 function settableFlags(): string[] {
-  return Object.keys(APP_FLAG_DEFAULTS).filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));
+  return MCP_FLAGS.filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));
 }
 
 /** The application's switches only; PodoKit's authentication settings are not reported or set here. */
 function flagsReport(all: Readonly<Record<string, boolean>>): AppFlagsReport {
   const flags = Object.fromEntries(
-    Object.entries(APP_FLAG_DEFAULTS).map(([name, fallback]) => [name, typeof all[name] === "boolean" ? all[name] : fallback]),
+    MCP_FLAGS.map((name) => [name, typeof all[name] === "boolean" ? all[name] : APP_FLAG_DEFAULTS[name]]),
   );
   return { flags, settable: settableFlags(), locked: Object.entries(LOCKED_FLAGS).map(([name, why]) => ({ name, why })) };
 }

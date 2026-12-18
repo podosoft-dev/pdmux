@@ -8,6 +8,7 @@ import { hostsAddress } from "#lib/settings/settings-state.svelte.js";
 import { FLEET_SETTING_FALLBACK } from "#lib/dashboard/fleet-settings.js";
 import { activeLayoutCookie } from "#lib/dashboard/layout-store.js";
 import type { FleetScopeView, FleetSettingsView, HostView, PrefsView } from "#lib/dashboard/types.js";
+import type { SharedSession } from "@pdmux/protocol/shares";
 
 /**
  * What the product's shell needs, loaded once for every page inside it.
@@ -73,14 +74,17 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     if (mustEnrol) redirect(302, "/setup-2fa");
   }
 
-  const [hosts, prefs, fleet, scope, desktop, capabilities] = await Promise.all([
+  // The shared sessions are asked for alongside: with team sharing off the route answers 404 and is ignored.
+  const [hosts, prefs, fleet, scope, desktop, capabilities, shared] = await Promise.all([
     readJson<HostView[]>(fetch, "/api/hosts", []),
     readJson<PrefsView>(fetch, "/api/prefs", EMPTY_PREFS),
     readJson<FleetSettingsView>(fetch, "/api/fleet/settings", FLEET_FALLBACK),
     readJson<FleetScopeView>(fetch, "/api/fleet/scope", SCOPE_FALLBACK),
     readJson<DesktopStatusView>(fetch, "/api/desktop/status", { local: process.env.PDMUX_DESKTOP_RUNTIME === "1" }),
-    readJson<{ appFlags?: Record<string, boolean> }>(fetch, "/api/account/capabilities", {}),
+    readJson<{ teams?: boolean; appFlags?: Record<string, boolean> }>(fetch, "/api/account/capabilities", {}),
+    readJson<{ sessions?: SharedSession[] }>(fetch, "/api/shares/sessions", {}),
   ]);
+  const teamSharing = capabilities.value.appFlags?.teamSharing === true;
 
   // Any member may look at the fleet — they work on these machines every day. Who may
   // CHANGE it is the API's answer, not ours: an administrator anywhere, and anyone in
@@ -139,5 +143,15 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     canManage: scope.value.canManage,
     /** Whether runs can start on this server: the approval inbox is drawn only then. Unknown is off. */
     workflowsEnabled: capabilities.value.appFlags?.workflowsEnabled === true,
+    /** Whether this server has teams: the account menu and the settings window then lead to them. */
+    teams: capabilities.value.teams === true,
+    /** Whether team sharing is on: those ways in then open a team on its Sharing tab. */
+    teamSharing,
+    /**
+     * The hosts a pane may sit on include those a team reaches me only through a shared session; without
+     * them a reload dropped such panes. Not known when the read failed: then no pane is dropped for it.
+     */
+    sharedSessions: teamSharing && Array.isArray(shared.value.sessions) ? shared.value.sessions : [],
+    sharedSessionsOk: !teamSharing || shared.ok,
   };
 };

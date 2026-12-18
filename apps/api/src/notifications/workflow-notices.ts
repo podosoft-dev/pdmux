@@ -3,6 +3,7 @@ import type { Repository } from "typeorm";
 import type { McpTier } from "../mcp/mcp-tier";
 import { refuseAction, type NotifyActionHandler } from "../notify/notify-service";
 import { AppException } from "../common/app-exception";
+import { startedThroughShare } from "../workflows/approval-access";
 import type { ApprovalReminder, WorkflowEvents, WorkflowNotice, WorkflowNotifier } from "../workflows/workflow-engine";
 import type { Workflow, WorkflowDecisionVia, WorkflowRun, WorkflowRunStatus, WorkflowStep } from "../workflows/workflow.entity";
 import { durationText, fill, NOTICE_COPY, noticeLabels, noticeLocale, noticeText, type NoticeCopy, type NoticeLocale } from "./notice-copy";
@@ -263,6 +264,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
       authorize: async ({ userId, payload }) => {
         const target = await this.approvalOf(payload);
         if (!target) return false;
+        // ⚠ As on the page: the member who started a shared run never answers its approvals (`WorkflowsService.answerRight`).
+        if (startedThroughShare(target.run) && target.run.startedById === userId) return false;
         const ceiling = await this.deps.authority.ceilingFor(userId, target.run.organizationId);
         return ceiling !== null && (target.run.ownerId === userId || ceiling === "admin");
       },

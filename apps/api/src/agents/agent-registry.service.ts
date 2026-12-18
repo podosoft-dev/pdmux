@@ -37,6 +37,8 @@ interface AgentConnection {
   tokenId: string;
   /** The `welcome` went out on this socket. */
   welcomed: boolean;
+  /** When this socket was registered, on the server's clock (`connectedSince`). */
+  since: number;
 }
 
 /**
@@ -51,7 +53,16 @@ export class AgentRegistryService {
   private readonly logger = new ProductLogger(AgentRegistryService.name);
   private readonly connections = new Map<string, AgentConnection>();
 	private readonly terminalAbilities = new Map<string, AgentTerminalAbility>();
-	setTerminalAbility(hostId: string, ability: AgentTerminalAbility): void { this.terminalAbilities.set(hostId, ability); if (this.isWelcomed(hostId)) this.emitConnect(hostId); }
+	/** The version the agent connected now said in its hello: what a pane opened or reopened on it is decided by (`agentVersion`). */
+	private readonly agentVersions = new Map<string, string>();
+	setTerminalAbility(hostId: string, ability: AgentTerminalAbility, agentVersion: string | null = null): void {
+		this.terminalAbilities.set(hostId, ability);
+		if (agentVersion === null) this.agentVersions.delete(hostId);
+		else this.agentVersions.set(hostId, agentVersion);
+		if (this.isWelcomed(hostId)) this.emitConnect(hostId);
+	}
+	/** The connected agent's version from its hello; null while none is connected or it has not said hello. */
+	agentVersion(hostId: string): string | null { return this.isConnected(hostId) ? this.agentVersions.get(hostId) ?? null : null; }
 	hasHello(hostId: string): boolean { return this.terminalAbilities.has(hostId); }
 	terminalAbility(hostId: string): AgentTerminalAbility { return this.isConnected(hostId) ? this.terminalAbilities.get(hostId) ?? { nativeSessions: false, screenProtocol: 0 } : { nativeSessions: false, screenProtocol: 0 }; }
   private readonly terminalHandlers = new Set<TerminalFrameHandler>();
@@ -70,6 +81,7 @@ export class AgentRegistryService {
    */
   register(hostId: string, socket: AgentSocket, tokenId: string): void {
 	this.terminalAbilities.delete(hostId);
+	this.agentVersions.delete(hostId);
     const existing = this.connections.get(hostId);
     if (existing && existing.socket !== socket) {
       this.logger.log(`Replace agent connection host=${hostId}`);
@@ -78,7 +90,7 @@ export class AgentRegistryService {
       // panes are dead even though the host is "connected" again.
       this.emitDisconnect(hostId, "replaced");
     }
-    this.connections.set(hostId, { socket, tokenId, welcomed: false });
+    this.connections.set(hostId, { socket, tokenId, welcomed: false, since: Date.now() });
   }
 
   /**
@@ -206,6 +218,14 @@ export class AgentRegistryService {
 
   isConnected(hostId: string): boolean {
     return this.connections.has(hostId);
+  }
+
+  /**
+   * When the host's current connection began, in milliseconds on the server's clock; null while it has none.
+   * A heartbeat received before it (`HostsService.heartbeatReceivedAt`) describes the agent as it was before.
+   */
+  connectedSince(hostId: string): number | null {
+    return this.connections.get(hostId)?.since ?? null;
   }
 
   connectedHostIds(): string[] {

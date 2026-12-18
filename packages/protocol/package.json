@@ -1,6 +1,6 @@
 {
   "name": "@pdmux/protocol",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "type": "module",
   "description": "Agent<->server contract for pdmux: zod schemas and types shared by api, web and agent.",
   "license": "Apache-2.0",
@@ -24,6 +24,11 @@
       "types": "./dist/transfer-limits.d.ts",
       "import": "./dist/transfer-limits.js",
       "default": "./dist/transfer-limits.js"
+    },
+    "./shares": {
+      "types": "./dist/shares.d.ts",
+      "import": "./dist/shares.js",
+      "default": "./dist/shares.js"
     }
   },
   "main": "./dist/index.js",

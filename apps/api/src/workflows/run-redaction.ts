@@ -1,7 +1,7 @@
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
 import type { PausedView } from "./workflow-pause";
-import type { ApprovalView, StepView } from "./workflows.service";
+import type { ApprovalView, RunDetail, StepView } from "./workflows.service";
 
 /**
  * What a read-tier key gets of a workflow run: its status and nothing that came from a host
@@ -70,4 +70,59 @@ export function approvalForReadKey<T extends { title: string; message: string; n
   // Its facts are filled from step outputs as well.
   const { localized: _dropped, facts: _facts, ...rest } = approval;
   return { ...rest, title: approval.nodeId, message: "" } as T;
+}
+
+/** Keys of a workflow definition that name one of the owner's folders or hosts. */
+const OWNER_PLACE_KEYS: ReadonlySet<string> = new Set(["cwd", "hostId", "hostIds"]);
+
+/**
+ * A workflow's definition as a member reads it through a team share, as `shown` gives them a run: no step's
+ * working folder and no host id of the owner's. The steps, their commands and edges stay, to draw. Not the
+ * owner-only export, which is the document as saved.
+ */
+export function definitionForSharedReader<T>(definition: T): T {
+  return withoutOwnerPlaces(definition) as T;
+}
+
+function withoutOwnerPlaces(value: unknown): unknown {
+  return withoutKeys(value, OWNER_PLACE_KEYS);
+}
+
+/**
+ * A field that says where on the owner's machines something is, by its name: a host (`hostId`, `hostIds`, `hostLabel`), a
+ * session's key, or a folder or a file on a host (`cwd`, `home`, `path`, `folder`, `dir`, and any name ending in one, as
+ * `issuePath`, `transcriptPath`, `trustedFolder`, `workingDir`). ⚠ BY SHAPE, NOT BY NODE: a step part added later is
+ * covered without a list to remember. Only a value that can hold a place goes (text, a list, an object): a flag such as
+ * `noteFolder: true` says nothing of where. Free text under any other name stays, what an agent answered above all.
+ */
+const OWNER_FIELD = /^(?:hostIds?|hostLabel|sessionKey|cwd|home|paths?|folders?|dirs?)$|[a-z0-9](?:Paths?|Folders?|Dirs?|HostIds?)$/;
+
+function withoutOwnerFields(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutOwnerFields);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (OWNER_FIELD.test(key) && item !== null && (typeof item === "string" || typeof item === "object") ? [] : [[key, withoutOwnerFields(item)]])));
+}
+
+/**
+ * A run as a member reads it through a team share (`GET /workflows/runs/:runId`): its definition as
+ * `definitionForSharedReader` gives it, and no field of the owner's places (`OWNER_FIELD`) in any part of a step
+ * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
+ * typed into (`stopped`, `typedSinceEnd`). What the steps did and said, their states and the session's name stay,
+ * to draw the run and say that somebody typed. An answer that holds a run (`{ run }`) is given with its run so.
+ */
+export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(value: T): T {
+  if (!("steps" in value)) return { ...value, run: runForSharedReader(value.run) };
+  return {
+    ...value,
+    definition: definitionForSharedReader(value.definition),
+    steps: value.steps.map((step) => ({ ...(withoutOwnerFields(step) as StepView), hostId: null })),
+    stopped: value.stopped.map(withoutOwnerFields),
+    typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
+  } as T;
+}
+
+function withoutKeys(value: unknown, keys: ReadonlySet<string>): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutKeys(item, keys));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).flatMap(([key, item]) => (keys.has(key) ? [] : [[key, withoutKeys(item, keys)]])));
 }

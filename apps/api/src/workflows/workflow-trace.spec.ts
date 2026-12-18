@@ -20,6 +20,7 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
+import { ownScopeAccess } from "./workflow-http.fixture";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
 import { TRACE_BODY_MAX } from "./trace-input";
@@ -149,7 +150,7 @@ async function fixture(): Promise<Fixture> {
   const audited: string[] = [];
   const state = { session: { user: { id: "owner", name: "Owner", role: "admin" }, session: { activeOrganizationId: ORG } } as Record<string, unknown> };
   const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => { audited.push("record"); throw new Error("AUDITED"); }, recordRequest: async () => { audited.push("recordRequest"); throw new Error("AUDITED"); } }, auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
+  services.register(PDMUX, { access: ownScopeAccess(service), database: { assertReady: () => undefined }, audit: { record: async () => { audited.push("record"); throw new Error("AUDITED"); }, recordRequest: async () => { audited.push("recordRequest"); throw new Error("AUDITED"); } }, auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => true } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {

@@ -19,7 +19,7 @@
  * work that kept running.
  */
 import { SESSION_NAME_PATTERN, TERMINAL_WS_PATH, parseTerminalServerFrame } from "@pdmux/protocol/terminal";
-import type { TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from "@pdmux/ui";
+import type { TerminalAccess, TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from "@pdmux/ui";
 
 /** What the page shows about the relay itself. */
 /** `ended`: the person may no longer use the terminals, and nothing is retried. `closed`: the relay is gone with its page. */
@@ -53,6 +53,8 @@ export interface RelayMessages {
   failed: (message: string) => string;
   /** The saved session is gone and the host could not reopen it. */
   sessionMissing: string;
+  /** A team share that let this pane open was taken back or lowered past it; the session goes on. */
+  paneAccessEnded: string;
 }
 
 export interface TerminalRelayOptions {
@@ -91,6 +93,7 @@ const DEFAULT_MESSAGES: RelayMessages = {
   dropped: (bytes) => `${bytes} bytes dropped`,
   failed: (message) => message,
   sessionMissing: "this session no longer exists on the host; open a new one with the same name above, or close this panel",
+  paneAccessEnded: "your access to this session ended; the session itself keeps running",
 };
 
 const OPEN = 1;
@@ -114,6 +117,14 @@ const ACCESS_ENDED_CLOSE = 4403;
 const NATIVE_UNSUPPORTED = "NATIVE_SESSIONS_UNSUPPORTED";
 /** How often a pane with a native session of its own asks again after that answer before it is taken as the last word. */
 const NATIVE_ASKS = 5;
+/** The API's answer to a pane that may open only once its host has reported (`apps/api/src/terminal/team-terminal.ts`). */
+const VIEW_RECONNECT = "TERMINAL_VIEW_RECONNECT";
+/**
+ * The API's answer when the team share that let a pane open was taken back or lowered past it: the session goes on.
+ * Also sent for each pane before the `ACCESS_ENDED_CLOSE` of a terminal that reaches nothing on its host any more,
+ * so that close's sign-in advice, meant for a login that ended, reaches no pane.
+ */
+const PANE_ACCESS_ENDED = "TERMINAL_ACCESS_ENDED";
 
 /** ANSI-dimmed, on its own lines, so a notice cannot be mistaken for program output. */
 function notice(text: string): string {
@@ -155,6 +166,9 @@ interface PaneEntry {
   missingListeners: Set<() => void>;
   /** Set when the host answered `SESSION_NOT_FOUND`; the pane offers a reopen by name. */
   missing?: boolean;
+  accessListeners: Set<(access: TerminalAccess) => void>;
+  /** What the server last said about this pane's access; read-only holds until the pane is opened again. */
+  access?: TerminalAccess;
   viewListeners: Set<(viewport: NativeViewport) => void>;
   viewport?: NativeViewport;
   /**
@@ -184,6 +198,8 @@ interface PaneEntry {
   ended: boolean;
   /** How often in a row the host said it has no native sessions, while this pane holds one of its. */
   refused: number;
+  /** How often in a row the server said to open this pane again after its host reports (`VIEW_RECONNECT`). */
+  waits: number;
   /** Waiting to ask again after such an answer. The server has forgotten the pane, so nothing is sent for it meanwhile. */
   askHandle: unknown;
   closed: boolean;
@@ -282,7 +298,7 @@ export class TerminalRelay implements TerminalAdapter {
       ...(target.tmuxId ? { tmuxId: target.tmuxId } : {}),
       ...(target.sessionId ? { sessionId: target.sessionId } : {}),
       ...(target.intent ? { intent: target.intent } : {}),
-      sessionListeners: new Set(), viewListeners: new Set(), restoredListeners: new Set(), missingListeners: new Set(), sizeListeners: new Set(),
+      sessionListeners: new Set(), viewListeners: new Set(), restoredListeners: new Set(), missingListeners: new Set(), accessListeners: new Set(), sizeListeners: new Set(),
       ...(target.session ? { session: target.session } : {}),
       cols: target.cols,
       rows: target.rows,
@@ -294,6 +310,7 @@ export class TerminalRelay implements TerminalAdapter {
       offline: false,
       ended: false,
       refused: 0,
+      waits: 0,
       askHandle: null,
       closed: false,
     };
@@ -317,6 +334,7 @@ export class TerminalRelay implements TerminalAdapter {
       onSession: (listener: (id: string) => void): (() => void) => { entry.sessionListeners.add(listener); if (entry.sessionId) listener(entry.sessionId); return () => entry.sessionListeners.delete(listener); },
       onRestored: (listener: (restored: { reason: "reboot" }) => void): (() => void) => { entry.restoredListeners.add(listener); if (entry.restored) listener(entry.restored); return () => entry.restoredListeners.delete(listener); },
       onMissing: (listener: () => void): (() => void) => { entry.missingListeners.add(listener); if (entry.missing) listener(); return () => entry.missingListeners.delete(listener); },
+      onAccess: (listener: (access: TerminalAccess) => void): (() => void) => { entry.accessListeners.add(listener); if (entry.access) listener(entry.access); return () => entry.accessListeners.delete(listener); },
       send: (data: string, source?: "wheel"): void => {
         if (entry.closed) return;
         this.sendFor(connection, entry, { type: "input", data, ...(source ? { source } : {}) });
@@ -410,6 +428,7 @@ export class TerminalRelay implements TerminalAdapter {
       const now = reachable.has(connection.hostId);
       if (now && connection.reachable === false) {
         this.wakeConnection(connection);
+        this.askWaitingNow(connection);
         woke = true;
       }
       connection.reachable = now;
@@ -545,7 +564,7 @@ export class TerminalRelay implements TerminalAdapter {
     if (connection.hostOffline) return "idle";
     if (connection.access === "ended") return "ended";
     if (connection.retryHandle !== null || (connection.hadConnection && !connection.socket)) return "reconnecting";
-    if ([...connection.panes.values()].some((pane) => pane.refused > 0)) return "reconnecting";
+    if ([...connection.panes.values()].some((pane) => pane.refused > 0 || pane.waits > 0)) return "reconnecting";
     if (connection.socket?.readyState === OPEN && [...connection.panes.values()].every((pane) => pane.attached)) return "open";
     if (connection.attempts > 0) return "reconnecting";
     return connection.socket ? "connecting" : "idle";
@@ -634,16 +653,40 @@ export class TerminalRelay implements TerminalAdapter {
    */
   private askAgain(connection: HostConnection, pane: PaneEntry): boolean {
     if (pane.backend !== "native" || !pane.sessionId || pane.refused >= NATIVE_ASKS) return false;
+    this.askLater(connection, pane, pane.refused);
+    pane.refused += 1;
+    this.refreshStatus();
+    return true;
+  }
+
+  /**
+   * Opens the pane again once its host has reported (`VIEW_RECONNECT`), with no one asked to press anything.
+   * Without a count: the host may be away for long, and each ask is one frame the server answers at once.
+   * The backoff is capped (`retryMaxMs`), and the host coming back asks at once (`noteReachable`).
+   */
+  private waitForReport(connection: HostConnection, pane: PaneEntry): void {
+    this.askLater(connection, pane, pane.waits);
+    pane.waits += 1;
+    this.refreshStatus();
+  }
+
+  private askLater(connection: HostConnection, pane: PaneEntry, attempt: number): void {
     if (pane.attached) this.emit(pane, notice(this.messages.reconnecting));
     pane.attached = false;
     this.setSize(pane, undefined);
     pane.askHandle = this.schedule(() => {
       pane.askHandle = null;
       this.sendOpen(connection, pane);
-    }, this.backoff(pane.refused));
-    pane.refused += 1;
-    this.refreshStatus();
-    return true;
+    }, this.backoff(attempt));
+  }
+
+  /** The host is reachable again: a pane waiting for its report asks now rather than after its backoff. */
+  private askWaitingNow(connection: HostConnection): void {
+    for (const pane of connection.panes.values()) {
+      if (pane.waits === 0 || pane.askHandle === null) continue;
+      this.stopAsking(pane);
+      this.sendOpen(connection, pane);
+    }
   }
 
   private stopAsking(pane: PaneEntry): void {
@@ -733,6 +776,10 @@ export class TerminalRelay implements TerminalAdapter {
         this.emit(pane, frame.data);
         break;
       case "session-result": break;
+      case "access":
+        // Never wider: an open pane that went down stays read-only until it is opened again.
+        if (frame.readOnly) this.tellAccess(pane, "read-only");
+        break;
       case "size":
         this.setSize(pane, { cols: frame.cols, rows: frame.rows, owner: frame.owner });
         break;
@@ -746,6 +793,14 @@ export class TerminalRelay implements TerminalAdapter {
         break;
       case "error":
         if (frame.message === NATIVE_UNSUPPORTED && this.askAgain(connection, pane)) break;
+        if (frame.message === VIEW_RECONNECT) { this.waitForReport(connection, pane); break; }
+        // Access ended, not the session: nothing here says the session or its programs are gone.
+        if (frame.message === PANE_ACCESS_ENDED) {
+          this.emit(pane, notice(this.messages.paneAccessEnded));
+          this.tellAccess(pane, "ended");
+          this.release(connection, pane, null);
+          break;
+        }
         // A saved session the host no longer has (and could not reopen — no restart, or
         // an agent too old to restore) is the one refusal a person can act on: say what
         // to do instead of the bare code.
@@ -771,9 +826,16 @@ export class TerminalRelay implements TerminalAdapter {
     pane.offline = false;
     pane.ended = false;
     pane.refused = 0;
+    pane.waits = 0;
     connection.attempts = 0;
     connection.hostOffline = false;
     this.refreshStatus();
+  }
+
+  private tellAccess(pane: PaneEntry, access: TerminalAccess): void {
+    if (pane.access === access || pane.access === "ended") return;
+    pane.access = access;
+    for (const listener of pane.accessListeners) listener(access);
   }
 
   private setSize(pane: PaneEntry, size: TerminalSize | undefined): void {

@@ -18,6 +18,15 @@ const note = {
   hostId: "host-1",
 };
 
+describe("[TC-PDTEAM-183] a shared reader's hook note", () => {
+  it("[TC-PDTEAM-183] keeps the sentence but links no host when the run read carries no host id", () => {
+    const { hostId: _hostId, ...shared } = note;
+    const view = hookNoteView(shared, en.workflows.runView.hookNote);
+    expect(view?.text).toContain("Claude on this host has 9 of 11 hooks.");
+    expect(view?.hostHref).toBeNull();
+  });
+});
+
 describe("[TC-PDWEB-354] a run step's hook note in words", () => {
   it("[TC-PDWEB-354] says n of m, what the missing hooks report, each fallback with its time, the command and the host's page", () => {
     const view = hookNoteView(note, en.workflows.runView.hookNote);

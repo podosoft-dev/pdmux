@@ -3,6 +3,7 @@ import type { BetterAuthPlugin } from "better-auth";
 import { APIError, createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 import { z } from "zod/v4";
+import { SESSION_CLIENT_FIELD } from "./session-client";
 
 const client = z.object({
   client_id: z.literal("pdmux-ios"),
@@ -23,6 +24,10 @@ function grantKey(clientID: string, code: string, state: string, proof: string):
 export function mobileAuth(): BetterAuthPlugin {
   return {
     id: "pdmux-mobile",
+    // ⚠ SET BY THE SERVER ONLY: the exchange below names the app on the session it makes, and nothing a client
+    // sends writes it (`input: false`). Team sharing does not reach such a session (`session-client.ts`).
+    // Better Auth's migration adds the column (`src/migrate.ts`).
+    schema: { session: { fields: { [SESSION_CLIENT_FIELD]: { type: "string", required: false, input: false } } } },
     endpoints: {
       mobileAuthorize: createAuthEndpoint("/mobile/authorize", {
         method: "POST",
@@ -52,7 +57,7 @@ export function mobileAuth(): BetterAuthPlugin {
         if (!grant) throw new APIError("UNAUTHORIZED");
         const user = await ctx.context.internalAdapter.findUserById(grant.value);
         if (!user) throw new APIError("UNAUTHORIZED");
-        const session = await ctx.context.internalAdapter.createSession(user.id);
+        const session = await ctx.context.internalAdapter.createSession(user.id, false, { [SESSION_CLIENT_FIELD]: client_id });
         if (!session) throw new APIError("INTERNAL_SERVER_ERROR");
         ctx.setHeader("Cache-Control", "no-store");
         // Better Auth's bearer plugin exposes the signed session in set-auth-token.

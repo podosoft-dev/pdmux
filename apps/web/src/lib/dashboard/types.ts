@@ -1,3 +1,4 @@
+import type { ListSharing } from "@pdmux/protocol/shares";
 /**
  * The shapes the dashboard reads from the API.
  *
@@ -81,6 +82,9 @@ export interface ServiceExposureView {
 }
 
 /** `GET /hosts` — one row per host, already joined to its last heartbeat. */
+/** The desktop app's word on a host. Team sharing's word is `HostView.sharing`, a field of its own. */
+export type DeviceOrigin = { kind: "local" | "server" | "desktop"; readOnly: boolean; deviceId?: string; direct?: boolean; link?: "none" | "ready" | "blocked" };
+
 export interface HostView {
   terminal?: { nativeSessions: boolean; screenProtocol: number };
   /**
@@ -88,7 +92,9 @@ export interface HostView {
    * is connected to this server right now. `link`: whether the computer holds a credential for that
    * direct connection (`blocked` = somebody at the web cut it off).
    */
-  origin?: { kind: "local" | "server" | "desktop"; readOnly: boolean; deviceId?: string; direct?: boolean; link?: "none" | "ready" | "blocked" };
+  origin?: DeviceOrigin;
+  /** With team sharing on (server lists only): where the host comes from, the team it is shared through, the teams I share mine with. Read through `sharingOf()` (`#lib/team-shares/list-origin.js`). */
+  sharing?: ListSharing;
   id: string;
   label: string;
   address: string | null;

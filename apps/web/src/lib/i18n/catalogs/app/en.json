@@ -398,6 +398,10 @@
       "terminateFailed": "Could not terminate the session. Check the host connection and try again.",
       "connectionLost": "Lost connection to the server · reconnecting…",
       "accessEnded": "You can no longer use this terminal. Sign in again or ask an administrator for access, then reload the page.",
+      "shareEnded": "Your access to this session ended. The session itself keeps running.",
+      "readOnly": "Read only. This terminal is shared with you to view.",
+      "readOnlyReopen": "Read only until reopened. You can type here now: reopen this terminal.",
+      "readOnlyReopenButton": "Reopen",
       "agentUpdating": "Updating the pdmux agent to {version}…",
       "agentUpdatingAny": "Updating the pdmux agent…",
       "agentUpdatingSession": "The terminal reconnects by itself when the update finishes. Programs in this session keep running.",
@@ -1558,7 +1562,9 @@
     "automationEnabled": "Automated input into sessions",
     "automationEnabledDesc": "Lets workflows and coding CLIs type into terminal sessions that a person allowed, one session at a time. Off: nothing is ever typed for them, whatever a session allows.",
     "workflowsEnabled": "Workflows",
-    "workflowsEnabledDesc": "Lets saved workflows start runs: from a button, a schedule or a webhook. Off: workflows can still be read, edited and cancelled, but no run starts and no step runs. Their session steps also need automated input into sessions."
+    "workflowsEnabledDesc": "Lets saved workflows start runs: from a button, a schedule or a webhook. Off: workflows can still be read, edited and cancelled, but no run starts and no step runs. Their session steps also need automated input into sessions.",
+    "teamSharing": "Team sharing",
+    "teamSharingDesc": "Lets people open their own hosts, terminal sessions and workflows to a team they are in, from the Sharing tab of the team. Off: nothing is shared and every share is hidden. The shares are kept and come back when it is turned on again."
   },
   "agentAuth": {
     "title": "Agent refusals",
@@ -4722,5 +4728,56 @@
     "rateLimited": "You left many notes for this session in the last few minutes. Try again later.",
     "peopleFull": "This session already holds {max} notes from people. A note goes when it expires after a day, or when the person who left it leaves a newer one.",
     "sessionGone": "The session is not running. A note is left for a running session."
+  },
+  "teamShares": {
+    "list": {"open": "Open", "filterLabel": "Show entries from", "filters": {"all": "All", "mine": "Mine", "organization": "Organization", "team": "Team"}, "teamLabel": "Team", "allTeams": "All teams", "badge": "{team} · {level}", "badgeTitle": "Shared by team {team} at {level}. Open the team's sharing tab.", "shared": "Shared", "sharedMany": "Shared with {count} teams", "sharedTitle": "You share this with {teams}. Open the team's sharing tab.", "session": "Session {id}", "sharedSession": "Shared session {id}"},
+    "tab": "Sharing",
+    "teamTitle": "Shared with this team",
+    "teamSubtitle": "What members opened to {team}, and at which level.",
+    "managerNote": "As a team manager you can stop any share here. Only its owner changes its level.",
+    "mineTitle": "My resources",
+    "mineSubtitle": "Your own hosts, terminal sessions and workflows. Choose what {team} may do with each.",
+    "columns": {
+      "resource": "Resource",
+      "type": "Type",
+      "level": "Level",
+      "sharedBy": "Shared by"
+    },
+    "types": {
+      "host": "Host",
+      "session": "Terminal session",
+      "workflow": "Workflow"
+    },
+    "levels": {
+      "none": "Not shared",
+      "view": "View",
+      "operate": "Operate",
+      "run": "Run"
+    },
+    "levelFor": "Level for {name}",
+    "sharedCount": "{count} shared",
+    "mineCount": "{count} resources",
+    "emptyTeam": "Nothing is shared with this team yet.",
+    "emptyMine": "You have no hosts or workflows of your own.",
+    "loading": "Loading what is shared…",
+    "loadFailed": "Could not load what is shared with this team.",
+    "retry": "Try again",
+    "saved": "Sharing saved",
+    "revoke": "Stop sharing",
+    "revokeFor": "Stop sharing {name}",
+    "revokeTitle": "Stop sharing {name}?",
+    "revokeWarning": "Members of {team} lose access to it at once. Only its owner can share it again.",
+    "revoked": "Sharing stopped",
+    "operateTitle": "Give {team} the shell of {name}?",
+    "operateWarning": "Operate lets every member of {team} type into {name} as the OS account it runs as. Whatever that account can run, they can run. Choose View to let them only watch.",
+    "operateConfirm": "Share at Operate",
+    "errors": {
+      "confirmationRequired": "Operate needs your confirmation first. Nothing was saved.",
+      "ownerOnly": "Only the owner can change this share.",
+      "levelTooLow": "This share's level does not allow that.",
+      "viewUnsupported": "This host's agent is too old to show a session read-only. Update the agent to 0.23.0 or later, or share at Operate.",
+      "invalid": "That share is not valid. Reload the page and try again.",
+      "failed": "Could not save the sharing. Try again."
+    }
   }
 }

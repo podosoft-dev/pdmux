@@ -20,8 +20,8 @@
   import "@xterm/xterm/css/xterm.css";
   import { onMount, untrack } from "svelte";
   import { page as appPage } from "$app/state";
-  import { SplitHandle, TerminalGrid, TerminalTargetPicker, terminalPalette } from "@pdmux/ui";
-  import type { FsDirView, PickerTarget, TerminalPaneActionContext } from "@pdmux/ui";
+  import { HostNames, SplitHandle, TerminalGrid, TerminalTargetPicker, terminalPalette } from "@pdmux/ui";
+  import type { FsDirView, PickerHost, PickerTarget, TerminalPaneActionContext } from "@pdmux/ui";
   import { MediaQuery } from "svelte/reactivity";
   import {
     SHELL_STACKED_QUERY,
@@ -57,9 +57,11 @@
   } from "@pdmux/core";
   import { toast } from "svelte-sonner";
   import { errorCode, terminalApi } from "#lib/dashboard/api.js";
+  import { phonePaneTitle } from "#lib/dashboard/phone-title.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import CommitDock from "#lib/dashboard/components/commit-dock.svelte";
   import FilesDockPanel from "#lib/dashboard/components/files-dock.svelte";
+  import { FilesDock } from "#lib/dashboard/files-dock.svelte.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import TerminalToolbar from "#lib/dashboard/components/terminal-toolbar.svelte";
   import LayoutPresetMenu from "#lib/dashboard/components/layout-preset-menu.svelte";
@@ -76,7 +78,7 @@
   import SessionRenameDialog from "#lib/dashboard/components/session-rename-dialog.svelte";
   import TerminalPresentationDialog from "#lib/dashboard/components/terminal-presentation-dialog.svelte";
   import VmPaneVeil from "#lib/vm/vm-pane-veil.svelte";
-  import { gridHosts, pickerHosts } from "#lib/dashboard/map.js";
+  import { pickerHosts } from "#lib/dashboard/map.js";
   import { bannerStatus } from "#lib/dashboard/terminal-relay.js";
   import { terminalWindowUrl } from "#lib/dashboard/terminal-window.js";
   import { dismissOnOutside } from "#lib/dashboard/popover-dismiss.svelte.ts";
@@ -86,6 +88,8 @@
   import { readTerminalHistory } from "#lib/dashboard/terminal-history.js";
   import { useFileLinks } from "#lib/dashboard/file-links.svelte.js";
   import type { PageData } from "./$types";
+  import OriginFilter from "#lib/team-shares/origin-filter.svelte";
+  import { ALL_ORIGINS, matchesOrigin, mayOperate, paneViewOnly, sharedSessionLabel, sharingOf, shortTeamName, shownOriginFilters, type OriginChoice, type Sharing } from "#lib/team-shares/list-origin.js";
 
   let { data }: { data: PageData } = $props();
 
@@ -100,8 +104,14 @@
   let renameOpen = $state(false);
   let renaming = $state<TerminalSlot | null>(null);
   const editingSlot = $derived(layout.slots.find(slot => slot?.id === editingSlotId) ?? null);
-  const grid = $derived(gridHosts(shell.feed.hosts));
+  /**
+   * The native sessions a team shares on their own, read with every host read (`ShellState.sharedSessions`),
+   * so a host share taken back while its session stays shared never leaves an operating pane unreachable.
+   */
+  const sharedSessions = $derived(shell.sharedSessions);
   const hostById = $derived(new Map(shell.feed.hosts.map((host) => [host.id, host])));
+  /** With the hosts a team reaches me only through a shared session: named, and not drawn as unreachable. */
+  const grid = $derived(shell.gridHosts);
   // A host that was away and is reachable again is dialled at once, not after the backoff
   // its absence grew to (see `TerminalRelay.noteReachable`).
   // The layout on screen was deleted elsewhere (or a save found it gone): the shell already moved
@@ -179,6 +189,10 @@
   const phoneSlotId = $derived(stacked.current ? (layout.slots[soloAt]?.id ?? null) : null);
   /** The pane a phone shows: its display name and tags go in the header. */
   const phoneSlot = $derived(stacked.current ? (layout.slots[soloAt] ?? null) : null);
+  /** The pane on screen when the session list has no row for it (a session shared on its own): named, not "no terminal". */
+  const phoneHostNames = new HostNames();
+  const phoneHostName = $derived(phoneHostNames.read(grid));
+  const phonePane = $derived(phonePaneTitle(phoneCurrent, phoneSlot, phoneHostName, i18n.t.pdmux.pane.shell));
   /**
    * `?gesture=1` draws the gesture readout over every pane.
    *
@@ -237,7 +251,54 @@
   type Anchor = { x: number; y: number };
   let picker = $state<{ index: number | null; hostId: string | null; anchor: Anchor } | null>(null);
 
+  /**
+   * Team sharing in the picker: each host with where it comes from, a host shared at view offering only
+   * its sessions, and the native sessions a team shares on their own (`GET /shares/sessions`, which leaves
+   * out hosts I reach whole) as one more host each. Asked again every time the picker opens.
+   */
+  let pickerOrigin = $state<OriginChoice>(ALL_ORIGINS);
+  function shareBadge(sharing: Sharing | null): { label: string; title: string } | undefined {
+    if (sharing?.origin !== "team" || !sharing.share) return undefined;
+    const words = i18n.t.teamShares;
+    const level = words.levels[sharing.share.level];
+    return { label: fmt(words.list.badge, { team: shortTeamName(sharing.share.teamName), level }), title: fmt(words.list.badgeTitle, { team: sharing.share.teamName, level }) };
+  }
+  const pickerEntries = $derived.by((): { host: PickerHost; sharing: Sharing | null }[] => {
+    const listed = pickerHosts(shell.feed.hosts).map((host) => {
+      const sharing = sharingOf(hostById.get(host.id) ?? {});
+      const badge = shareBadge(sharing);
+      return { host: { ...host, ...(badge ? { badge } : {}), ...(mayOperate(sharing) ? {} : { attachOnly: true }) }, sharing };
+    });
+    const byHost = new Map<string, { host: PickerHost; sharing: Sharing | null }>();
+    for (const shared of sharedSessions) {
+      if (hostById.has(shared.hostId)) continue;
+      const sharing: Sharing = { origin: "team", share: shared.share };
+      const entry = byHost.get(shared.hostId) ?? { host: { id: shared.hostId, name: shared.hostLabel, online: true, nativeSessions: true, multiplexer: true, attachOnly: true, sessions: [], badge: shareBadge(sharing) }, sharing };
+      const session = { name: sharedSessionLabel(shared, (id) => fmt(i18n.t.teamShares.list.sharedSession, { id })), backend: "native" as const, sessionId: shared.sessionKey, attached: 0, windows: 0 };
+      entry.host = { ...entry.host, sessions: [...(entry.host.sessions ?? []), session] };
+      byHost.set(shared.hostId, entry);
+    }
+    return [...listed, ...byHost.values()];
+  });
+  const pickerOrigins = $derived(pickerEntries.map((entry) => entry.sharing));
+  const pickerShown = $derived(pickerEntries.filter((entry) => matchesOrigin(entry.sharing, pickerOrigin)).map((entry) => entry.host));
+  /** The picker lists the sessions shared now; a failed read keeps the last list. */
+  function loadSharedSessions(): Promise<void> {
+    return shell.refreshSharedSessions();
+  }
+
+  /**
+   * View level (a host or one session a team shares with me to watch): the pane offers no input and the
+   * files dock no host (`paneViewOnly`). The dock keeps its host picker, with only the hosts I may operate,
+   * over an empty dock while the host it holds is view only. Sharing off: nothing here changes anything.
+   */
+  const viewOnlyPane = (slot: { hostId: string; sessionId?: string }): boolean => paneViewOnly(hostById.get(slot.hostId), sharedSessions, slot);
+  const filesHosts = $derived(shell.feed.hosts.filter((host) => mayOperate(sharingOf(host))));
+  const noFiles = new FilesDock();
+  const filesShown = $derived(shell.files.hostId !== null && viewOnlyPane({ hostId: shell.files.hostId }) ? noFiles : shell.files);
+
   function openPicker(index: number | null, element: HTMLElement): void {
+    void loadSharedSessions();
     const slot = index === null ? null : layout.slots[index];
     const rect = element.getBoundingClientRect();
     picker = {
@@ -501,6 +562,7 @@
 {#if stacked.current}
   <PhoneTerminalHead
     current={phoneCurrent}
+    pane={phonePane}
     label={phoneSlot?.label ?? ""}
     tags={phoneSlot?.tags ?? []}
     sessions={phoneSessions}
@@ -572,6 +634,7 @@
     transport={shell.relayStatus}
     transportFor={(hostId: string) => shell.hostTransports[hostId] ?? "idle"}
     connectionLostFor={(hostId: string) => shell.paneCutOff(hostId)}
+    readOnlyFor={viewOnlyPane}
   />
 </div>
 
@@ -636,8 +699,8 @@
       style:display={stacked.current && shell.view !== "files" ? "none" : undefined}
     >
       <FilesDockPanel
-        files={shell.files}
-        hosts={shell.feed.hosts}
+        files={filesShown}
+        hosts={filesHosts}
         {t}
         onHostChange={openFilesHost}
         onOpenDir={openFilesDir}
@@ -660,9 +723,15 @@
   onConfirm={confirmClose}
 />
 
+{#snippet originFilter()}
+  <!-- Chips only: a select's own popup would open outside the picker and close it. -->
+  <OriginFilter items={pickerOrigins} bind:value={pickerOrigin} teamChoice={false} testId="picker-origin" />
+{/snippet}
+
 {#if picker}
   <TerminalTargetPicker
-    hosts={pickerHosts(shell.feed.hosts)}
+    hosts={pickerShown}
+    filter={shownOriginFilters(pickerOrigins, pickerOrigin).length > 0 ? originFilter : undefined}
     index={picker.index}
     hostId={picker.hostId}
     taken={takenSessions}

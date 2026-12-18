@@ -1,3 +1,4 @@
+import { ownScopeAccess } from "../testing/own-scope-access";
 import { describe, expect, it } from "bun:test";
 import { Elysia } from "elysia";
 import { AppException } from "../common/app-exception";
@@ -22,6 +23,7 @@ function app(session: Session): { handle: (method: string, path: string, body?: 
     auth: { requireSession: async () => session },
     database: { assertReady: () => undefined },
     audit: { recordRequest: async () => undefined },
+    access: ownScopeAccess(),
   } as unknown as PdmuxServices);
   const view = { name: "vm-500", provider: { id: "p1", kind: "proxmox", name: "lab" }, location: "n1", externalId: "500" };
   services.register(VM, {

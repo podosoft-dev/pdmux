@@ -2,6 +2,7 @@ import type { ExecResult } from "@pdmux/protocol";
 import { AgentExecService } from "../agents/agent-exec.service";
 import type { AuthSession } from "../auth/auth.service";
 import { AppException } from "../common/app-exception";
+import type { AccessService, NeededLevel } from "../fleet/access";
 import { resolveScopeId } from "../fleet/session-scope";
 import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto, MuxSessionDto } from "./dto/terminal-mux.dto";
 import { AgentRegistryService } from "../agents/agent-registry.service";
@@ -65,12 +66,23 @@ export class TerminalMuxController {
     private readonly hosts?: HostsService,
     /** Told about each tmux rename, so other windows on the session can follow it (`SessionRenames`). */
     private readonly renamed?: (event: SessionRenamedEvent) => void,
+    /** The access decision (`fleet/access.ts`); without it, the caller's own scope as before. */
+    private readonly access?: Pick<AccessService, "session">,
   ) {}
+
+  /**
+   * The scope the host is filed under, when the caller may act on it at `need`: their own, or the owner's
+   * through a team share of the host or of this one native session (`sessionKey`, "" for anything else).
+   */
+  private async scopeFor(session: AuthSession, hostId: string, sessionKey: string, need: NeededLevel): Promise<string> {
+    if (!this.access) return resolveScopeId(session);
+    return (await this.access.session(session, hostId, sessionKey, need)).homeScope;
+  }
 
   async rename(session: AuthSession, hostId: string, dto: MuxRenameDto): Promise<{ name: string; sessionId?: string; tmuxId?: string }> {
     if (dto.backend === "tmux") {
       const id = this.tmuxId(dto.tmuxId);
-      const current = await this.run(session, hostId, ["list-sessions", "-F", "#{session_id}|#{session_name}"]);
+      const current = await this.run(session, hostId, ["list-sessions", "-F", "#{session_id}|#{session_name}"], "operate");
       let from: string | undefined;
       for (const line of current.stdout.split("\n")) {
         const at = line.indexOf("|");
@@ -78,7 +90,7 @@ export class TerminalMuxController {
         if (line.slice(0, at) === id) from = line.slice(at + 1);
         else if (line.slice(at + 1) === dto.name) throw new AppException("SESSION_EXISTS", "A tmux session already has that name", 409);
       }
-      await this.run(session, hostId, ["rename-session", "-t", id, "--", dto.name]);
+      await this.run(session, hostId, ["rename-session", "-t", id, "--", dto.name], "operate");
       if (from && from !== dto.name) this.renamed?.({ type: "host.session-renamed", hostId, tmuxId: id, from, to: dto.name });
       this.registry?.sendToHost(hostId, { type: "collect", what: "heartbeat" });
       return { name: dto.name, tmuxId: id };
@@ -91,7 +103,7 @@ export class TerminalMuxController {
   }
 
   async terminate(session: AuthSession, hostId: string, dto: MuxSessionDto): Promise<{ ok: true }> {
-    if (dto.backend === "tmux") await this.run(session, hostId, ["kill-session", "-t", this.tmuxId(dto.tmuxId)]);
+    if (dto.backend === "tmux") await this.run(session, hostId, ["kill-session", "-t", this.tmuxId(dto.tmuxId)], "operate");
     else await this.nativeAction(session, hostId, dto, "terminate");
     this.registry?.sendToHost(hostId, { type: "collect", what: "heartbeat" });
     return { ok: true };
@@ -108,7 +120,8 @@ export class TerminalMuxController {
     if (!this.hosts || !this.registry || !dto.sessionId || dto.backend !== "native") {
       throw new AppException("NATIVE_SESSIONS_UNSUPPORTED", "Native sessions are unavailable", 409);
     }
-    const host = await this.hosts.get(resolveScopeId(session), hostId);
+    const scope = await this.scopeFor(session, hostId, dto.sessionId, action === "history" ? "view" : "operate");
+    const host = await this.hosts.get(scope, hostId);
     if (!host.enabled) throw new AppException("HOST_DISABLED", "This host is disabled", 409);
     const registry = this.registry;
     const ability = registry.terminalAbility(hostId);
@@ -152,7 +165,7 @@ export class TerminalMuxController {
       dto.action === "enter"
         ? ["copy-mode", "-e", "-t", dto.session]
         : ["send-keys", "-X", "-t", dto.session, "cancel"];
-    await this.run(session, hostId, args);
+    await this.run(session, hostId, args, "operate");
     return { ok: true };
   }
 
@@ -180,7 +193,7 @@ export class TerminalMuxController {
       // A window that still arrives clipped is halved rather than abandoned: one pane
       // full of very long lines should cost extra round trips, not lose its colour.
       for (let attempt = 0; attempt < 4 && span >= 1; attempt += 1) {
-        const result = await this.run(session, hostId, this.captureArgs(dto.session, end + span, end));
+        const result = await this.run(session, hostId, this.captureArgs(dto.session, end + span, end), "view");
         if (!result.truncated) {
           captured = splitLines(result.stdout);
           break;
@@ -257,7 +270,7 @@ export class TerminalMuxController {
     target: string,
   ): Promise<{ historySize: number; alternate: boolean }> {
     const args = ["display-message", "-p", "-t", target, "#{history_size} #{alternate_on}"];
-    const result = await this.run(session, hostId, args);
+    const result = await this.run(session, hostId, args, "view");
     const [size, alternate] = result.stdout.trim().split(/\s+/);
     const parsed = Number.parseInt(size ?? "", 10);
     return {
@@ -289,8 +302,9 @@ export class TerminalMuxController {
     return [...args, "-t", session];
   }
 
-  private async run(session: AuthSession, hostId: string, args: string[]): Promise<ExecResult> {
-    const result = await this.exec.run(resolveScopeId(session), hostId, {
+  /** A tmux command. A tmux session is never shared alone: only a share of the whole host reaches it. */
+  private async run(session: AuthSession, hostId: string, args: string[], need: NeededLevel): Promise<ExecResult> {
+    const result = await this.exec.run(await this.scopeFor(session, hostId, "", need), hostId, {
       command: "tmux",
       args,
       // A multiplexer command is a local ioctl away from instant. Anything slower is a

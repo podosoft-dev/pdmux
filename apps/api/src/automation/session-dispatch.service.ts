@@ -478,6 +478,15 @@ export class SessionDispatchService {
   }
 
   /**
+   * One dispatch by its id alone, whatever scope. Only for the route that then decides, through a team
+   * share, whether its caller may read it in the host's scope (`automation.http.ts`); everything else reads
+   * with `get`, in a scope.
+   */
+  async find(id: string): Promise<SessionDispatch | null> {
+    return this.repos.dispatches.findOne({ where: { id } });
+  }
+
+  /**
    * The starts and prompts sent under a lease that asked the agent to note the folder, oldest
    * first, whatever became of them. A workflow's check of what its run changed names the first:
    * a retried step forgets its earlier request, and the lease does not. Read among the lease's
@@ -549,6 +558,17 @@ export class SessionDispatchService {
     if (slot.runId !== runId || !(await this.slots.setRunTags(leaseId, runId, tags))) return false;
     this.changed(slot.hostId);
     return true;
+  }
+
+  /**
+   * Where a lease stands and who took it, whatever scope, or null when it does not. Only for the routes that
+   * then decide, through a team share, whether their caller may renew or release it in the host's scope.
+   */
+  async leaseOf(leaseId: string): Promise<{ organizationId: string; hostId: string; target: DispatchTarget; ownerId: string | null } | null> {
+    const slot = await this.slots.byHolder(leaseId, "lease");
+    const parsed = slot ? parseSessionResource(slot.resource, "lease") : null;
+    if (!slot || !parsed) return null;
+    return { organizationId: slot.organizationId, hostId: slot.hostId, target: { backend: parsed.backend, sessionKey: parsed.sessionKey }, ownerId: slot.ownerId ?? null };
   }
 
   async renewLease(organizationId: string, leaseId: string, ttlMs = LEASE_DEFAULT_MS): Promise<LeaseView> {

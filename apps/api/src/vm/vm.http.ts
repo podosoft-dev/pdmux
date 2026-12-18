@@ -3,7 +3,7 @@ import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import type { AppPlugin } from "../core/services";
 import { assertCanManageFleet, assertCanOperateHostPower, assertMayReadFleetSetup, resolveScopeId } from "../fleet/session-scope";
 import { dto } from "../common/dto";
-import { audit, sessionFor } from "../pdmux/pdmux.http";
+import { audit, hostAccess, sessionFor, sharedVia } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { CreateVmDto, DeleteVmDto, LinkHostVmDto, PowerVmDto, UpdateVmProviderDto, VmProviderDto } from "./dto/vm.dto";
 import { FORCED_VM_ACTIONS } from "./vm.contract";
@@ -131,27 +131,29 @@ export const vmHttpPlugin: AppPlugin = (context) => {
     })
     .put("/hosts/:hostId/vm", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(pdmux, session, params.hostId, "PUT /hosts/:hostId/vm", { ownGuard: assertCanManageFleet });
       const input = dto(LinkHostVmDto, body);
       return audit(pdmux, request, session, "vm.link",
-        () => vm.machines.link(resolveScopeId(session), params.hostId, input),
+        () => vm.machines.link(access.homeScope, params.hostId, input),
         (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { provider: result.provider.name, location: result.location, externalId: result.externalId } }));
     })
     .delete("/hosts/:hostId/vm", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(pdmux, session, params.hostId, "DELETE /hosts/:hostId/vm", { ownGuard: assertCanManageFleet });
       return audit(pdmux, request, session, "vm.unlink",
-        () => vm.machines.unlink(resolveScopeId(session), params.hostId),
+        () => vm.machines.unlink(access.homeScope, params.hostId),
         (result) => ({ type: "host", id: params.hostId, label: result.name }));
     })
     .post("/hosts/:hostId/vm/power", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const { action } = dto(PowerVmDto, body);
-      if (FORCED_VM_ACTIONS.has(action)) assertCanManageFleet(session);
-      else assertCanOperateHostPower(session);
+      // A forced power-off stays with the host's own scope; the rest is operate through a team share.
+      const forced = FORCED_VM_ACTIONS.has(action);
+      const access = await hostAccess(pdmux, session, params.hostId, "POST /hosts/:hostId/vm/power",
+        forced ? { ownGuard: assertCanManageFleet, need: "home" } : { ownGuard: assertCanOperateHostPower });
       const view = await audit(pdmux, request, session, "vm.power.request",
-        () => vm.operations.power(resolveScopeId(session), params.hostId, action, actorOf(session)),
-        (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { action, provider: result.provider.name } }));
+        () => vm.operations.power(access.homeScope, params.hostId, action, actorOf(session)),
+        (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { action, provider: result.provider.name, ...sharedVia(access) } }));
       // Accepted, not done: the change runs on, and every screen hears of each step.
       set.status = 202;
       return view;
@@ -177,19 +179,19 @@ export const vmHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts/:hostId/vm/delete", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(pdmux, session, params.hostId, "POST /hosts/:hostId/vm/delete", { ownGuard: assertCanManageFleet });
       const { confirmName } = dto(DeleteVmDto, body);
       const view = await audit(pdmux, request, session, "vm.delete.request",
-        () => vm.lifecycle.remove(resolveScopeId(session), params.hostId, confirmName, actorOf(session)),
+        () => vm.lifecycle.remove(access.homeScope, params.hostId, confirmName, actorOf(session)),
         (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { provider: result.provider.name, location: result.location, externalId: result.externalId } }));
       set.status = 202;
       return view;
     })
     .post("/hosts/:hostId/vm/enroll", async ({ request, params, set }) => {
       const session = await sessionFor(pdmux, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(pdmux, session, params.hostId, "POST /hosts/:hostId/vm/enroll", { ownGuard: assertCanManageFleet });
       const view = await audit(pdmux, request, session, "vm.enroll.request",
-        () => vm.lifecycle.reenroll(resolveScopeId(session), params.hostId, actorOf(session)),
+        () => vm.lifecycle.reenroll(access.homeScope, params.hostId, actorOf(session)),
         (result) => ({ type: "host", id: params.hostId, label: result.name, metadata: { provider: result.provider.name } }));
       set.status = 202;
       return view;

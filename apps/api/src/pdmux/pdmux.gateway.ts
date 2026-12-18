@@ -20,7 +20,23 @@ import {
   terminalAccess,
   type TerminalAccess,
 } from "../terminal/terminal-access";
-import { authorizeTerminal, type TerminalPrincipal } from "../terminal/terminal-auth";
+import { authorizeTerminal, type TerminalAuthResult, type TerminalPrincipal } from "../terminal/terminal-auth";
+import { accessWatch } from "../terminal/access-watch";
+import {
+  decideOpen,
+  knowsPassive,
+  paneGrant,
+  refusedWithoutHost,
+  paneLevel,
+  teamReach,
+  teamTerminalDependencies,
+  type TeamReach,
+  type TeamTerminalDependencies,
+} from "../terminal/team-terminal";
+import { safeParse, terminalClientFrameSchema, type MuxSession } from "@pdmux/protocol";
+import { resolveScopeId } from "../fleet/session-scope";
+import { reachesTeamShares } from "../auth/session-client";
+import { dropLostOrganization, type MemberCheck } from "../fleet/member-scope";
 import type { PdmuxServices } from "./pdmux.services";
 
 interface BunSocket {
@@ -52,6 +68,17 @@ export interface TerminalAcceptContext {
   credentials: Headers;
   /** The address the API resolved for the upgrade request; null when it has none. */
   clientAddress: string | null;
+  /** Set when the host is reached through a team share rather than the person's own scope. */
+  team?: TeamTerminal;
+  /** Set when it is the person's own personal host while an organization is active (`authorizeOwnPersonalTerminal`). */
+  ownPersonal?: true;
+}
+
+/** A terminal on a host reached through a team share. */
+interface TeamTerminal {
+  reach: TeamReach;
+  /** The login that opened it, for the decisions of its panes; asked again by the access watch. */
+  session: AuthSession;
 }
 
 interface TerminalConnection {
@@ -61,6 +88,12 @@ interface TerminalConnection {
   credentials: Headers;
   alive: boolean;
   openedAt: number;
+  hostId: string;
+  team: TeamTerminal | null;
+  /** The person's own personal host reached while an organization is active: asked again like a share (`ownPersonalHeld`). */
+  ownPersonal: boolean;
+  /** A team terminal's frames, one after another: an `open` waits for its decision, and what follows it waits too. */
+  queue: Promise<void>;
 }
 
 const PING_INTERVAL_MS = 30_000;
@@ -78,21 +111,32 @@ export class PdmuxGateway {
   private readonly terminalBackpressure = new WeakSet<BunSocket>();
   private readonly verifyBudget = new VerifyDialBudget();
   private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private rechecking = false;
+  private readonly access = accessWatch(() => this.checkTerminals());
+  private readonly isMember: MemberCheck | undefined;
+
+  private teamDependencies: TeamTerminalDependencies | null;
 
   /** `memberships` is absent in the desktop app, which has no organizations. */
   constructor(
     private readonly services: PdmuxServices,
-    private readonly memberships?: Pick<Memberships, "organizationRoles">,
-  ) {}
+    memberships?: Pick<Memberships, "organizationRoles">,
+    team?: TeamTerminalDependencies,
+  ) {
+    this.teamDependencies = team ?? null;
+    this.isMember = memberships
+      ? async (userId, organizationId) => (await memberships.organizationRoles(userId, organizationId)) !== null
+      : undefined;
+  }
 
   start(): void {
     this.pingTimer ??= setInterval(() => this.sweep(), PING_INTERVAL_MS);
+    this.access.start();
   }
 
   close(): void {
     if (this.pingTimer) clearInterval(this.pingTimer);
     this.pingTimer = null;
+    this.access.stop();
     for (const socket of this.agentConnections.keys()) socket.close(1001, "server shutting down");
     for (const [socket, connection] of this.terminalConnections) {
       this.services.terminalRelay.closeConnection(connection.connectionId);
@@ -209,16 +253,30 @@ export class PdmuxGateway {
     let session: AuthSession | null;
     try {
       session = await this.services.auth.session(request);
+      // An organization the person was taken out of is not theirs to open a terminal in again.
+      await dropLostOrganization(session, this.isMember);
     } catch (error) {
       this.logger.warn(`Terminal session lookup failed: ${String(error)}`);
       throw Object.assign(new Error("session unavailable"), { statusCode: 503 });
     }
-    const result = await authorizeTerminal({
+    let result = await authorizeTerminal({
       session,
       hostId: new URL(request.url).searchParams.get("hostId"),
       hosts: this.services.hosts,
     });
-    if (!result.ok) throw Object.assign(new Error(result.reason), { statusCode: result.status });
+    let ownPersonal = false;
+    if (!result.ok && result.status === 404 && session) {
+      const own = await this.authorizeOwnPersonalTerminal(session, new URL(request.url).searchParams.get("hostId"));
+      if (own) {
+        result = own;
+        ownPersonal = own.ok;
+      }
+    }
+    if (!result.ok) {
+      const team = result.status === 404 && session ? await this.authorizeTeamTerminal(session, new URL(request.url).searchParams.get("hostId") ?? "") : null;
+      if (team) return { ...team, credentials: credentialsOf(request.headers), clientAddress: clientAddressOf(request.headers) ?? null };
+      throw Object.assign(new Error(result.reason), { statusCode: result.status });
+    }
     const { terminalBufferBytes } = await this.services.fleetSettings.resolve(result.principal.scopeId);
     return {
       hostId: result.host.id,
@@ -227,6 +285,59 @@ export class PdmuxGateway {
       bufferBytes: terminalBufferBytes,
       credentials: credentialsOf(request.headers),
       clientAddress: clientAddressOf(request.headers) ?? null,
+      ...(ownPersonal ? { ownPersonal: true as const } : {}),
+    };
+  }
+
+  /** The shares' dependencies; built on first use, so a gateway that never sees a share never touches them. */
+  private team(): TeamTerminalDependencies {
+    this.teamDependencies ??= teamTerminalDependencies(this.services.access, this.services.dataSource);
+    return this.teamDependencies;
+  }
+
+  /**
+   * The person's own personal host while an organization is active, with team sharing on (`AccessService.ownScope`):
+   * their own terminal, filed in their personal scope as it is with no organization active. Null otherwise.
+   */
+  private async authorizeOwnPersonalTerminal(session: AuthSession, hostId: string | null): Promise<TerminalAuthResult | null> {
+    if (!reachesTeamShares(session)) return null;
+    const personal = `personal:${String(session.user.id)}`;
+    if (personal === resolveScopeId(session) || !(await this.services.access.ownScope(session, personal))) return null;
+    const result = await authorizeTerminal({ session, hostId, hosts: { get: (_scope, id) => this.services.hosts.get(personal, id) } });
+    if (!result.ok) return result.status === 404 ? null : result;
+    return { ...result, principal: { ...result.principal, scopeId: personal } };
+  }
+
+  /**
+   * A host that is not the person's own, reached through a team share: the share's level is decided
+   * pane by pane. Nothing here says the host exists to somebody it is not shared with: they get the
+   * same 404 as before. A key or the phone app never reaches a share (`reachesTeamShares`).
+   */
+  private async authorizeTeamTerminal(session: AuthSession, hostId: string): Promise<Omit<TerminalAcceptContext, "credentials" | "clientAddress"> | null> {
+    if (!reachesTeamShares(session)) return null;
+    let reach: TeamReach | null;
+    try {
+      reach = await teamReach(this.team(), session, hostId);
+    } catch (error) {
+      this.logger.warn(`Team terminal access check failed: ${String(error)}`);
+      throw Object.assign(new Error("access unavailable"), { statusCode: 503 });
+    }
+    if (!reach) return null;
+    const host = await this.services.hosts.get(reach.homeScope, hostId).catch(() => null);
+    if (!host) return null;
+    if (!host.enabled) throw Object.assign(new Error("host disabled"), { statusCode: 403 });
+    const { terminalBufferBytes } = await this.services.fleetSettings.resolve(reach.homeScope);
+    return {
+      hostId: host.id,
+      hostLabel: host.label,
+      principal: {
+        userId: String(session.user.id),
+        userName: typeof session.user.name === "string" ? session.user.name : null,
+        userEmail: typeof session.user.email === "string" ? session.user.email : null,
+        scopeId: resolveScopeId(session),
+      },
+      bufferBytes: terminalBufferBytes,
+      team: { reach, session },
     };
   }
 
@@ -247,6 +358,7 @@ export class PdmuxGateway {
       principal: context.principal,
       bufferBytes: context.bufferBytes,
       clientAddress: context.clientAddress,
+      team: context.team !== undefined,
     });
     this.terminalConnections.set(socket, {
       connectionId,
@@ -255,8 +367,12 @@ export class PdmuxGateway {
       credentials: context.credentials,
       alive: true,
       openedAt: Date.now(),
+      hostId: context.hostId,
+      team: context.team ?? null,
+      ownPersonal: context.ownPersonal === true,
+      queue: Promise.resolve(),
     });
-    this.logger.log(`Terminal socket open connection=${connectionId} host=${context.hostLabel}`);
+    this.logger.log(`Terminal socket open connection=${connectionId} host=${context.hostLabel}${context.team ? " via=team" : ""}`);
   }
 
   terminalDrain(socket: BunSocket): void {
@@ -271,7 +387,55 @@ export class PdmuxGateway {
       this.logger.warn(`Non-JSON terminal frame connection=${connection.connectionId}`);
       return;
     }
-    this.services.terminalRelay.handleClientFrame(connection.connectionId, parsed);
+    if (!connection.team) {
+      this.services.terminalRelay.handleClientFrame(connection.connectionId, parsed);
+      return;
+    }
+    const team = connection.team;
+    connection.queue = connection.queue
+      .then(() => this.teamFrame(connection.connectionId, connection.hostId, team, parsed))
+      .catch((error: unknown) => this.logger.warn(`Team terminal frame failed connection=${connection.connectionId}: ${String(error)}`));
+  }
+
+  /** One frame of a terminal reached through a share: an `open` is decided first, the rest the relay gates by the pane's grant. */
+  private async teamFrame(connectionId: string, hostId: string, team: TeamTerminal, raw: unknown): Promise<void> {
+    const parsed = safeParse(terminalClientFrameSchema, raw);
+    if (!parsed.ok || parsed.data.type !== "open") {
+      this.services.terminalRelay.handleClientFrame(connectionId, raw);
+      return;
+    }
+    // Whether the agent keeps a viewer passive is asked at each open, of the agent connected now (`agentVersionNow`).
+    const passiveKnown = knowsPassive(await this.agentVersionNow(hostId, team.reach.homeScope));
+    const decision = await decideOpen(this.team(), team.session, hostId, parsed.data, passiveKnown, () => this.reportedNow(hostId, team.reach.homeScope));
+    if (!decision.ok) {
+      this.refusePane(connectionId, parsed.data.termId, decision.message);
+      return;
+    }
+    this.services.terminalRelay.handleClientFrame(connectionId, decision.frame, decision.grant);
+  }
+
+  /** The sessions the host reported, only from the agent connected now: a stored report is served while the host is away or rebooting. */
+  private async reportedNow(hostId: string, homeScope: string): Promise<MuxSession[] | null> {
+    const since = this.services.agentRegistry.connectedSince(hostId);
+    // Read before the view (`heartbeatReceivedAt`): a beat stored in between pairs this time with a newer view.
+    const beat = this.services.hosts.heartbeatReceivedAt(hostId);
+    if (since === null || beat === null || beat < since) return null;
+    return (await this.services.hosts.getView(homeScope, hostId).catch(() => null))?.sessions ?? [];
+  }
+
+  /**
+   * The version of the agent connected now, from its hello. Before one said hello (or with none connected) the host's stored
+   * version: the relay opens a view pane on a session only after the hello, and asks that agent's version again then.
+   */
+  private async agentVersionNow(hostId: string, homeScope: string): Promise<string | null> {
+    return this.services.agentRegistry.agentVersion(hostId) ?? (await this.services.hosts.get(homeScope, hostId).catch(() => null))?.agentVersion ?? null;
+  }
+
+  private refusePane(connectionId: string, termId: string, message: string): void {
+    for (const [socket, connection] of this.terminalConnections) {
+      if (connection.connectionId !== connectionId) continue;
+      try { socket.send(JSON.stringify({ type: "error", termId, message })); } catch { /* the socket is closing */ }
+    }
   }
 
   terminalPong(socket: BunSocket): void {
@@ -281,39 +445,116 @@ export class PdmuxGateway {
 
   /**
    * Ends the terminals of somebody who left an organization, or of everybody in one that is gone, as
-   * soon as it happened. Best effort by its nature (another replica's event can be lost), so
-   * `recheckTerminals` asks for every open terminal as well.
+   * soon as it happened. Best effort by its nature (another replica's event can be lost), so every
+   * open terminal is also asked again at once and every `ACCESS_RECHECK_MS`.
    */
   membershipChanged(change: Pick<MembershipChange, "kind" | "organizationId" | "userId">): void {
-    if (change.kind !== "member-removed" && change.kind !== "organization-deleted") return;
+    // Any change of a team can end a share: terminals reached through one are asked again now.
+    if (change.kind !== "member-removed" && change.kind !== "organization-deleted") {
+      if ([...this.terminalConnections.values()].some((connection) => connection.team)) void this.recheckTerminals();
+      return;
+    }
     for (const [socket, { principal }] of [...this.terminalConnections]) {
       if (principal.scopeId !== change.organizationId) continue;
       if (change.kind === "member-removed" && principal.userId !== change.userId) continue;
       this.endTerminal(socket);
     }
+    void this.recheckTerminals();
   }
 
-  /** Ends every terminal whose person signed out, was banned or lost the organization since it opened. */
-  async recheckTerminals(): Promise<void> {
-    if (this.rechecking) return;
-    this.rechecking = true;
-    try {
-      // A screen of panes on several hosts is several sockets of one login: asked once.
-      const answers = new Map<string, TerminalAccess>();
-      for (const [socket, { principal, credentials }] of [...this.terminalConnections]) {
-        const login = JSON.stringify([principal.userId, principal.scopeId, ...credentials]);
-        const access = answers.get(login) ?? await terminalAccess(
-          principal,
-          () => sessionBehind(this.services.auth, credentials),
-          async (userId, organizationId) => !this.memberships || (await this.memberships.organizationRoles(userId, organizationId)) !== null,
-        );
-        answers.set(login, access);
-        if (access === "ended") this.endTerminal(socket);
+  /** Asks now about every open terminal; the gateway also asks every `ACCESS_RECHECK_MS`. */
+  recheckTerminals(): Promise<void> {
+    return this.access.now().catch((error: unknown) => this.logger.warn(`Terminal access check failed: ${String(error)}`));
+  }
+
+  /**
+   * Ends every terminal whose person signed out, was banned or lost the organization since it opened,
+   * and every pane reached through a team share that no longer holds (`checkTeamTerminal`).
+   */
+  private async checkTerminals(): Promise<void> {
+    // A screen of panes on several hosts is several sockets of one login: asked once.
+    const answers = new Map<string, TerminalAccess>();
+    const sessions = new Map<string, AuthSession | null>();
+    for (const [socket, connection] of [...this.terminalConnections]) {
+      const { principal, credentials } = connection;
+      const login = JSON.stringify([principal.userId, principal.scopeId, ...credentials]);
+      const access = answers.get(login) ?? await terminalAccess(
+        principal,
+        async () => {
+          const now = await sessionBehind(this.services.auth, credentials);
+          sessions.set(login, now);
+          return now;
+        },
+        async (userId, organizationId) => !this.isMember || (await this.isMember(userId, organizationId)),
+      );
+      answers.set(login, access);
+      if (access === "ended") this.endTerminal(socket);
+      else if (access === "held" && connection.team) {
+        const now = sessions.get(login);
+        if (now) await this.checkTeamTerminal(socket, connection, now);
+      } else if (access === "held" && connection.ownPersonal) {
+        const now = sessions.get(login);
+        if (now && !(await this.ownPersonalHeld(now, principal.scopeId))) this.endTerminal(socket);
       }
-      const unknown = [...answers.values()].filter((access) => access === "unknown").length;
-      if (unknown > 0) this.logger.warn(`Terminal access not checked for ${unknown} login(s): no answer. Their terminals stay open`);
-    } finally {
-      this.rechecking = false;
+    }
+    const unknown = [...answers.values()].filter((access) => access === "unknown").length;
+    if (unknown > 0) this.logger.warn(`Terminal access not checked for ${unknown} login(s): no answer. Their terminals stay open`);
+  }
+
+  /**
+   * Asks again what a terminal reached through a team share may do: the share was taken back, the person
+   * or the owner left the team, the team was deleted, the switch was turned off, the host moved. A pane
+   * that lost its share ends; one that went down keeps no more than it reaches now (`narrowPane`); a terminal that
+   * reaches nothing on the host any more tells each pane its access ended, then closes with the access close code. A failed read ends nothing:
+   * the next check asks again.
+   */
+  private async checkTeamTerminal(socket: BunSocket, connection: TerminalConnection, session: AuthSession): Promise<void> {
+    const team = connection.team;
+    if (!team) return;
+    try {
+      const reach = await teamReach(this.team(), session, connection.hostId);
+      if (!reach || reach.homeScope !== team.reach.homeScope) {
+        // Each pane first, with its own answer: the close alone is also what a signed-out login gets, and
+        // the page tells that one to sign in again. The sessions go on.
+        for (const pane of this.services.terminalRelay.teamPanes(connection.connectionId)) this.services.terminalRelay.endPane(connection.connectionId, pane.termId);
+        this.endTerminal(socket);
+        return;
+      }
+      team.reach = reach;
+      team.session = session;
+      for (const pane of this.services.terminalRelay.teamPanes(connection.connectionId)) {
+        const now = await paneLevel(this.team(), session, connection.hostId, pane.sessionKey);
+        if (!now || (pane.sessionKey === "" && now.host === null)) {
+          this.services.terminalRelay.endPane(connection.connectionId, pane.termId);
+          continue;
+        }
+        const grant = paneGrant(now, pane.sessionKey);
+        // Gone down to view: it reads on only what a view pane opens. A shell, or a session it would start, ends now
+        // rather than be started again for a reader when the agent comes back.
+        const wentReadOnly = grant.readOnly && !pane.readOnly;
+        if (wentReadOnly && (await refusedWithoutHost(pane.target, pane.sessionKey, now.host === null, () => this.reportedNow(connection.hostId, reach.homeScope))) !== null) {
+          this.services.terminalRelay.endPane(connection.connectionId, pane.termId);
+          continue;
+        }
+        this.services.terminalRelay.narrowPane(connection.connectionId, pane.termId, grant);
+      }
+    } catch (error) {
+      this.logger.warn(`Team terminal access not checked connection=${connection.connectionId}: ${String(error)}`);
+    }
+  }
+
+  /**
+   * Whether the person's own personal terminal, opened while an organization was active, is still theirs to hold:
+   * with no organization active now it is their own terminal as always; with one, only while team sharing still
+   * opens their personal scope beside it (`AccessService.ownScope`). A failed read ends nothing.
+   */
+  private async ownPersonalHeld(session: AuthSession, personal: string): Promise<boolean> {
+    if (resolveScopeId(session) === personal) return true;
+    try {
+      return reachesTeamShares(session) && (await this.services.access.ownScope(session, personal));
+    } catch (error) {
+      this.logger.warn(`Own personal terminal access not checked: ${String(error)}`);
+      return true;
     }
   }
 
@@ -363,7 +604,6 @@ export class PdmuxGateway {
       connection.alive = false;
       try { socket.ping(); } catch { /* collected on the next pass */ }
     }
-    void this.recheckTerminals();
   }
 
   private ingestFailed(hostId: string, error: unknown): void {

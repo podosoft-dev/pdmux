@@ -23,6 +23,7 @@
    */
   import { RAIL_GAP } from "../rail.js";
   import { goto } from "$app/navigation";
+  import { page } from "$app/state";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import UserMenuItems from "./user-menu-items.svelte";
@@ -107,6 +108,7 @@
       itemClass={ITEM}
       onAccount={() => goto("/account")}
       onAdmin={() => goto("/admin")}
+      onTeams={page.data.teams === true ? () => goto("/teams") : undefined}
       onSignOut={() => void signOut()}
     >
       {#snippet extra()}

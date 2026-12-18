@@ -537,6 +537,7 @@ describe("selection only ever widens", () => {
     "api-hosts-agents": ["apps/api/src/agents/agent-ack.service.ts", [A + "agent-release.api.spec.ts", A + "hosts.api.spec.ts"]],
     "web-dashboard-rest": ["apps/web/src/lib/dashboard/agent-update.ts", [A + "agent-release.api.spec.ts", A + "pdmux-notify.api.spec.ts"]],
     "web-account-and-admin": ["apps/web/Dockerfile", [A + "account-sessions.api.spec.ts"]],
+    "web-team-shares": ["apps/web/src/lib/team-shares/shares.ts", [U + "pdmux-team-shares.ui.spec.ts", U + "pdmux-team-lists.ui.spec.ts"]],
     "api-inherited-modules": ["apps/api/Dockerfile", [A + "account-sessions.api.spec.ts"]],
   };
   for (const [id, [file, specs]] of Object.entries(GROUP_PINS)) {

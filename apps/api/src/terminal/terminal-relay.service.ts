@@ -6,9 +6,11 @@ import {
   type TerminalClientFrame,
   type TerminalServerFrame,
 } from "@pdmux/protocol";
+import type { TerminalAccessFrame } from "@pdmux/protocol/terminal";
 import { recordAudit } from "../common/audit-text";
 import { AgentRegistryService } from "../agents/agent-registry.service";
 import type { TerminalPrincipal } from "./terminal-auth";
+import { knowsPassive, PANE_ACCESS_ENDED, VIEW_NEEDS_NEWER_AGENT, VIEW_RECONNECT, type PaneGrant } from "./team-terminal";
 
 /** What the relay needs from a browser socket. Structural so the whole relay is
  *  testable without a network (and so a future transport can plug in). */
@@ -43,6 +45,8 @@ interface Pane {
   waiting: boolean;
   /** An agent was asked to open it at least once. */
   opened: boolean;
+  /** What a pane opened through a team share may do; null on the person's own host. */
+  grant: PaneGrant | null;
 }
 
 interface Connection {
@@ -57,6 +61,8 @@ interface Connection {
   panes: Map<string, Pane>;
   /** Counting down to giving up on an agent that has not come back. */
   graceHandle: ReturnType<typeof setTimeout> | null;
+  /** Opened through a team share: a pane opens only with the grant the gateway decided for it. */
+  team: boolean;
 }
 
 /**
@@ -114,6 +120,8 @@ export class TerminalRelayService {
     bufferBytes: number;
     /** Resolved by the API for the request that opened the connection; null when unknown. */
     clientAddress?: string | null;
+    /** Opened through a team share (`team-terminal.ts`). */
+    team?: boolean;
   }): string {
     // 6 bytes: short enough to keep `<prefix>:<termId>` inside the protocol's
     // 64-char cap, wide enough that concurrent connections do not collide.
@@ -128,12 +136,18 @@ export class TerminalRelayService {
       bufferBytes: params.bufferBytes,
       panes: new Map(),
       graceHandle: null,
+      team: params.team === true,
     });
     return id;
   }
 
-  /** Frame from the browser. Never throws — a bad frame costs that frame only. */
-  handleClientFrame(connectionId: string, raw: unknown): void {
+  /**
+   * Frame from the browser. Never throws — a bad frame costs that frame only.
+   *
+   * `grant` is what the gateway decided for an `open` on a connection opened through a team share; the
+   * `open` frame it comes with is already rewritten to it. Without one such a connection opens nothing.
+   */
+  handleClientFrame(connectionId: string, raw: unknown, grant?: PaneGrant): void {
     const connection = this.connections.get(connectionId);
     if (!connection) return;
 
@@ -150,7 +164,11 @@ export class TerminalRelayService {
     }
 
     if (frame.type === "open") {
-      this.openPane(connection, frame);
+      if (connection.team && !grant) {
+        this.send(connection, { type: "error", termId: frame.termId, message: "SESSION_NOT_FOUND" });
+        return;
+      }
+      this.openPane(connection, frame, connection.team && grant ? grant : null);
       return;
     }
 
@@ -172,7 +190,59 @@ export class TerminalRelayService {
     // longer exists on any host, and a `resize` for it would be answered by an error frame that
     // ends the pane this hold exists to keep.
     if (pane.waiting) return;
+    if (pane.grant && !allowedThroughShare(pane.grant, frame)) return;
     this.forward(connection, { ...frame, termId: pane.agentTermId });
+  }
+
+  /** The panes of a connection opened through a team share, with the session each names now, its target and whether it reads only. */
+  teamPanes(connectionId: string): { termId: string; sessionKey: string; readOnly: boolean; target: Pane["open"]["target"] }[] {
+    const connection = this.connections.get(connectionId);
+    if (!connection?.team) return [];
+    return [...connection.panes.values()].map((pane) => ({
+      termId: pane.clientTermId,
+      sessionKey: pane.open.target.backend === "native" ? pane.open.target.sessionId ?? "" : "",
+      readOnly: pane.grant?.readOnly === true,
+      target: pane.open.target,
+    }));
+  }
+
+  /**
+   * A pane whose share went down while it was open keeps no more than `now` from then on: at `view` it
+   * reads only, and without the whole host to operate it names its own session alone. Never widens: more
+   * takes opening the pane again.
+   *
+   * A pane gone to `view` is opened passive again if its agent comes back; until then the agent may still
+   * count it as a viewer that sized the session, but nothing it sends reaches the session any more. The
+   * browser is told at once (`access`, read-only), so the pane stops offering input the relay now drops.
+   */
+  narrowPane(connectionId: string, termId: string, now: PaneGrant): void {
+    const connection = this.connections.get(connectionId);
+    const pane = connection?.panes.get(termId);
+    if (!connection || !pane?.grant) return;
+    const wentReadOnly = !pane.grant.readOnly && now.readOnly;
+    const readOnly = pane.grant.readOnly || now.readOnly;
+    const sessionId = pane.grant.sessionId ?? now.sessionId;
+    if (readOnly === pane.grant.readOnly && sessionId === pane.grant.sessionId) return;
+    pane.grant = { readOnly, sessionId, via: readOnly ? { ...now.via, level: "view" } : now.via };
+    const target = { ...pane.open.target };
+    if (readOnly) target.passive = true;
+    // Reopened after its agent comes back, it attaches its session and starts none.
+    if (sessionId !== null && target.backend === "native") target.intent = "attach";
+    pane.open = { ...pane.open, target };
+    if (wentReadOnly) this.send(connection, { type: "access", termId, readOnly: true });
+  }
+
+  /** Ends one pane whose share is gone, as the agent ending it would: the session goes on. */
+  endPane(connectionId: string, termId: string): void {
+    const connection = this.connections.get(connectionId);
+    const pane = connection?.panes.get(termId);
+    if (!connection || !pane) return;
+    this.registry.sendToHost(connection.hostId, { type: "terminal", frame: { type: "close", termId: pane.agentTermId } });
+    // Not `SESSION_NOT_FOUND`: the session goes on, the person's access to it ended.
+    this.send(connection, { type: "error", termId, message: PANE_ACCESS_ENDED });
+    this.send(connection, { type: "exit", termId, code: null });
+    connection.panes.delete(termId);
+    void this.audit(connection, pane, "terminal.close", "access-ended");
   }
 
   /** Frame from the agent, addressed by the namespaced id. */
@@ -267,6 +337,22 @@ export class TerminalRelayService {
       const waiting = [...connection.panes.values()].filter((pane) => pane.waiting);
       let reopened = 0;
       for (const pane of waiting) {
+        if (namesReportedSession(pane)) {
+          // Its saved tmux target came from a report of the agent that went away; opened again, a tmux id
+          // the new agent does not know becomes a new session. The pane asks again once the host reported.
+          this.send(connection, { type: "error", termId: pane.clientTermId, message: VIEW_RECONNECT });
+          this.send(connection, { type: "exit", termId: pane.clientTermId, code: null });
+          this.closePane(connection, pane, "agent");
+          continue;
+        }
+        const passive = this.passiveRefusal(hostId, pane);
+        if (passive === "later") continue;
+        if (passive !== null) {
+          this.send(connection, { type: "error", termId: pane.clientTermId, message: passive });
+          this.send(connection, { type: "exit", termId: pane.clientTermId, code: null });
+          this.closePane(connection, pane, "agent");
+          continue;
+        }
         const answer = this.openable(hostId, pane.open.target);
         if (answer === "later") continue;
         if (answer === "never") {
@@ -291,6 +377,20 @@ export class TerminalRelayService {
    * Whether this host's agent can be asked to open `target`: `later` until it was welcomed and, for a
    * native session, has said what it can do; `never` when what it said rules native sessions out.
    */
+  /**
+   * Why a view pane (passive) may not be opened again on the agent connected now, null when it may, "later" until that
+   * agent said hello. Only a session that exists, attached: opened again, a shell or a new session would be started for
+   * somebody who may only read. And only on an agent that keeps a viewer passive, by the version it said in its hello,
+   * not the one connected when the pane first opened.
+   */
+  private passiveRefusal(hostId: string, pane: Pane): string | "later" | null {
+    const target = pane.open.target;
+    if (target.passive !== true) return null;
+    if (target.kind !== "session" || target.backend !== "native" || target.intent !== "attach" || !target.sessionId) return PANE_ACCESS_ENDED;
+    if (!this.registry.hasHello(hostId)) return "later";
+    return knowsPassive(this.registry.agentVersion(hostId)) ? null : VIEW_NEEDS_NEWER_AGENT;
+  }
+
   private openable(hostId: string, target: Pane["open"]["target"]): "now" | "later" | "never" {
     if (!this.registry.isWelcomed(hostId)) return "later";
     if (target.backend !== "native") return "now";
@@ -320,7 +420,7 @@ export class TerminalRelayService {
     connection.graceHandle = null;
   }
 
-  private openPane(connection: Connection, frame: Extract<TerminalClientFrame, { type: "open" }>): void {
+  private openPane(connection: Connection, frame: Extract<TerminalClientFrame, { type: "open" }>, grant: PaneGrant | null): void {
     if (connection.panes.has(frame.termId)) {
       this.send(connection, { type: "error", termId: frame.termId, message: "terminal already open" });
       return;
@@ -349,6 +449,7 @@ export class TerminalRelayService {
       open: forwarded,
       waiting: true,
       opened: false,
+      grant,
     };
     connection.panes.set(frame.termId, pane);
     // An agent that has just connected: `handleHostConnect` opens it as soon as it can be asked.
@@ -395,7 +496,7 @@ export class TerminalRelayService {
     connection.socket.close(4001, "host offline");
   }
 
-  private send(connection: Connection, frame: TerminalServerFrame): void {
+  private send(connection: Connection, frame: TerminalServerFrame | TerminalAccessFrame): void {
     try {
       connection.socket.send(JSON.stringify(frame));
     } catch (error) {
@@ -421,6 +522,8 @@ export class TerminalRelayService {
         session: pane.session,
         outcome,
         ...(connection.principal.apiKeyId ? { apiKeyId: connection.principal.apiKeyId } : {}),
+        // Opened through a team share: the team and level that let it, as the HTTP routes' rows say (`sharedVia`).
+        ...(pane.grant ? { via: pane.grant.via } : {}),
         ...(action === "terminal.close" ? { durationMs: Date.now() - pane.openedAt } : {}),
       },
     });
@@ -434,4 +537,27 @@ export class TerminalRelayService {
   connectionCount(): number {
     return this.connections.size;
   }
+}
+
+/**
+ * What a pane opened through a share may send on. A view pane reads: its scrolling (`viewport`) and its
+ * history. Typing, pasting, mouse reports (all `input`) and resizes never reach the agent, so the owner's
+ * size never changes. A pane of one shared session may name no other session.
+ */
+function allowedThroughShare(grant: PaneGrant, frame: TerminalClientFrame): boolean {
+  if (frame.type === "session-control") {
+    if (grant.sessionId !== null && frame.sessionId !== grant.sessionId) return false;
+    return !grant.readOnly || frame.action === "history";
+  }
+  if (!grant.readOnly) return true;
+  return frame.type === "viewport" || frame.type === "close";
+}
+
+/**
+ * A pane opened through a share that may name only a tmux session the host reported (`decideOpen`): not the
+ * whole host's to operate, on a tmux target.
+ */
+function namesReportedSession(pane: Pane): boolean {
+  const target = pane.open.target;
+  return pane.grant !== null && pane.grant.sessionId !== null && target.kind === "session" && target.backend !== "native";
 }

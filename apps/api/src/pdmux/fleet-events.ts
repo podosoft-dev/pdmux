@@ -1,7 +1,15 @@
 import type { AuthService } from "../auth/auth.service";
 import type { Unsubscribe } from "@podosoft/podokit-runtime";
-import { resolveScopeId } from "../fleet/session-scope";
+import { In, type DataSource } from "typeorm";
+import type { Memberships } from "../auth/memberships";
+import type { AccessService } from "../fleet/access";
+import { dropLostOrganization, type MemberCheck } from "../fleet/member-scope";
+import { ResourceShare } from "../fleet/resource-share.entity";
+import { resolveScopeId, type ScopedSession } from "../fleet/session-scope";
+import { reachesTeamShares } from "../auth/session-client";
 import type { HostsService } from "../hosts/hosts.service";
+import { accessWatch } from "../terminal/access-watch";
+import { refusesAccess } from "../terminal/terminal-access";
 import type { HostEvents } from "./host-events";
 import type { Shutdown } from "../core/shutdown";
 
@@ -11,6 +19,81 @@ export interface FleetEventDependencies {
   events: Pick<HostEvents, "subscribe" | "onInterruption">;
   /** The stream never finishes on its own, so it ends when the API starts shutting down. */
   shutdown: Pick<Shutdown, "onShutdown">;
+  /** Absent in the desktop app, which has no organizations. */
+  isMember?: MemberCheck;
+  /** The hosts shared to the person through teams. Absent where there are no teams (the desktop app). */
+  team?: FleetTeamReach;
+}
+
+/**
+ * The hosts a person's stream hears about through team shares (`fleet/access.ts`), besides their own.
+ *
+ * Only a share of a whole host counts. A share of one native session opens nothing of its host: no
+ * host change, no metrics, nothing of its other sessions reaches the stream through it.
+ */
+export interface FleetTeamReach {
+  /** The hosts shared whole to this person now. */
+  hosts(session: ScopedSession): Promise<string[]>;
+  /** Whether this host still is, read now. */
+  holds(session: ScopedSession, hostId: string): Promise<boolean>;
+  /**
+   * The person's personal scope while it is theirs besides the scope they act in (team sharing on, an
+   * organization active, a person and not a key), else null: `GET /hosts` lists its hosts then too.
+   */
+  personal(session: ScopedSession): Promise<string | null>;
+}
+
+/** Shared hosts asked about per person and check; past it, the rest are not heard about. */
+const SHARED_HOST_LIMIT = 256;
+
+/** The stream's team reach over the one access decision: a host counts while `view` of it holds through a team. */
+export function fleetTeamReach(access: Pick<AccessService, "host" | "ownScope" | "sharingOn">, candidates: (userId: string) => Promise<string[]>): FleetTeamReach {
+  const holds = async (session: ScopedSession, hostId: string): Promise<boolean> => {
+    try {
+      return (await access.host(session, hostId, "view")).via === "team";
+    } catch (error) {
+      if (refusesAccess(error)) return false;
+      throw error;
+    }
+  };
+  return {
+    holds,
+    hosts: async (session) => {
+      const userId = session.user?.id;
+      // A key or the phone app never reaches a share; the decision says so too, this only saves the reads.
+      if (typeof userId !== "string" || !reachesTeamShares(session)) return [];
+      // With the switch off no host is reached through a team: the check every few seconds reads no share or team.
+      if (!(await access.sharingOn())) return [];
+      const ids = (await candidates(userId)).slice(0, SHARED_HOST_LIMIT);
+      const held = await Promise.all(ids.map(async (id) => ((await holds(session, id)) ? id : null)));
+      return held.filter((id): id is string => id !== null);
+    },
+    personal: async (session) => {
+      const userId = session.user?.id;
+      if (typeof userId !== "string" || userId === "") return null;
+      const scope = `personal:${userId}`;
+      if (scope === resolveScopeId(session)) return null;
+      return (await access.ownScope(session, scope)) ? scope : null;
+    },
+  };
+}
+
+/** The hosts shared whole to a team this person is in, whoever shared them. Which still hold is `fleetTeamReach`'s. */
+export function sharedHostCandidates(dataSource: DataSource, memberships: Pick<Memberships, "teams">): (userId: string) => Promise<string[]> {
+  return async (userId) => {
+    const teams = [...new Set((await memberships.teams(userId)).map((team) => team.teamId))];
+    if (teams.length === 0) return [];
+    const rows = await dataSource.getRepository(ResourceShare).find({
+      where: { resourceType: "host", teamId: In(teams) },
+      select: { id: true, hostId: true },
+      take: SHARED_HOST_LIMIT,
+    });
+    return [...new Set(rows.flatMap((row) => (typeof row.hostId === "string" ? [row.hostId] : [])))];
+  };
+}
+
+function sameMembers(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
+  return left.size === right.size && [...left].every((id) => right.has(id));
 }
 
 interface LayoutNotice { name: string; revision: number; writer: string | null; deleted?: true }
@@ -40,6 +123,12 @@ const PENDING_LIMIT = 256;
  * and matching by id alone dropped exactly the notices that should remove it.
  * When more notices arrive in one flush than it remembers, the stream says
  * `hosts.changed` instead of guessing which ones were someone else's.
+ *
+ * Hosts shared to the person through a team (`team`) are heard about too, and only while the share holds:
+ * a notice of one is checked again when it is sent, and every `ACCESS_RECHECK_MS` the stream asks again
+ * which hosts it reaches, without waiting for a notice or a membership event (best effort, and the bus may
+ * be down). A host that stopped being shared gets one `hosts.changed`, so the screen drops it, and nothing
+ * after. The same check closes the stream once its login is gone (signed out, banned).
  */
 export async function fleetEventResponse(request: Request, dependencies: FleetEventDependencies): Promise<Response> {
   await dependencies.auth.guard(request);
@@ -59,6 +148,13 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
   let busy = false;
   let resync = false;
   let lastHeartbeat = Date.now();
+  /** The hosts shared whole to this person at the last check; null before the first. */
+  let reached: ReadonlySet<string> | null = null;
+  /** The personal scope heard besides the active one at the last check (`FleetTeamReach.personal`); undefined before the first. */
+  let personalReached: string | null | undefined;
+  /** Notices of shared hosts since the last flush, each checked again before it is told. */
+  const sharedPending = new Set<string>();
+  let reachChanged = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let closeStream = (): void => {};
   let stopShutdown = (): void => {};
@@ -98,6 +194,8 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     }
     if (!("hostId" in event)) return;
     if (typeof event.type !== "string" || !event.type.startsWith("host.") || typeof event.hostId !== "string") return;
+    // Scoped or not: a shared host is listed in its owner's scope, never in this person's.
+    if (reached?.has(event.hostId)) sharedPending.add(event.hostId);
     const scopeId = "scopeId" in event && typeof event.scopeId === "string" ? event.scopeId : null;
     if (scopeId !== null) {
       if (pendingScopes.size < PENDING_LIMIT || pendingScopes.has(scopeId)) pendingScopes.add(scopeId);
@@ -106,15 +204,39 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
     else overflowed = true;
   });
   const stopResync = dependencies.events.onInterruption((): void => { resync = true; });
+  const team = dependencies.team;
+  const watch = accessWatch(async (): Promise<void> => {
+    if (closed) return;
+    try {
+      const fresh = new Request(request.url, { headers: request.headers });
+      await dependencies.auth.guard(fresh);
+      const session = await dependencies.auth.requireSession(fresh);
+      await dropLostOrganization(session, dependencies.isMember);
+      if (!team) return;
+      // A failed read reaches nothing until the next check: it opens nothing.
+      const now = new Set(await team.hosts(session).catch((): string[] => []));
+      const personalNow = await team.personal(session).catch((): null => null);
+      if (closed) return;
+      if (reached !== null && !sameMembers(reached, now)) reachChanged = true;
+      // The personal hosts came into the list or left it (the switch, the active organization): the screen reads it again.
+      if (personalReached !== undefined && personalReached !== personalNow) reachChanged = true;
+      reached = now;
+      personalReached = personalNow;
+    } catch {
+      if (!closed) closeStream();
+    }
+  });
   const cleanup = (): void => {
     if (closed) return;
     closed = true;
+    watch.stop();
     clearInterval(timer);
     stopResync();
     stopShutdown();
     void Promise.resolve(unsubscribe()).catch(() => undefined);
     pending.clear();
     pendingScopes.clear();
+    sharedPending.clear();
     workflowScopes.clear();
     noticeScopes.clear();
     claimScopes.clear();
@@ -133,7 +255,8 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       };
       const flush = async (): Promise<void> => {
         const quiet = pending.size === 0 && pendingScopes.size === 0 && workflowScopes.size === 0 && noticeScopes.size === 0
-          && claimScopes.size === 0 && noteScopes.size === 0 && layouts.size === 0 && !overflowed && !layoutsOverflowed;
+          && claimScopes.size === 0 && noteScopes.size === 0 && layouts.size === 0 && !overflowed && !layoutsOverflowed
+          && sharedPending.size === 0 && !reachChanged;
         if (closed || busy || (!resync && quiet && Date.now() - lastHeartbeat < 5_000)) return;
         busy = true;
         const changed = new Set(pending);
@@ -145,6 +268,10 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
         const changedNotes = new Set(noteScopes);
         const changedLayouts = [...layouts.values()];
         const layoutOverflow = layoutsOverflowed;
+        const changedShared = [...sharedPending];
+        const reachMoved = reachChanged;
+        sharedPending.clear();
+        reachChanged = false;
         layouts.clear();
         layoutsOverflowed = false;
         pending.clear();
@@ -159,19 +286,31 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
           const fresh = new Request(request.url, { headers: request.headers });
           await dependencies.auth.guard(fresh);
           const session = await dependencies.auth.requireSession(fresh);
+          await dropLostOrganization(session, dependencies.isMember);
           if (resync) {
             // Kept until a full queue has room: it covers every change since.
             if (send("resync")) resync = false;
           } else {
             const scope = resolveScopeId(session);
-            if (overflow || changedScopes.has(scope)) {
-              send("hosts.changed");
-            } else {
-              const ids = changed.size > 0 ? await dependencies.hosts.listIds(scope) : [];
+            // Read now, like a share below: the switch turned off since the last check is not told about.
+            const personal = team ? await team.personal(session).catch((): null => null) : null;
+            if (closed) return;
+            const mine = personal === null ? [scope] : [scope, personal];
+            let hostsChanged = overflow || mine.some((own) => changedScopes.has(own)) || reachMoved;
+            for (const own of mine) {
+              if (hostsChanged || changed.size === 0) break;
+              const ids = await dependencies.hosts.listIds(own);
               if (closed) return;
-              if (ids.some(id => changed.has(id))) send("hosts.changed");
+              hostsChanged = ids.some(id => changed.has(id));
             }
-            if (changedWorkflows.has(scope)) send("workflows.changed");
+            // Read again now: a share taken back since the last check is not told about.
+            for (const hostId of changedShared) {
+              if (hostsChanged || !team) break;
+              hostsChanged = await team.holds(session, hostId).catch(() => false);
+              if (closed) return;
+            }
+            if (hostsChanged) send("hosts.changed");
+            if (mine.some((own) => changedWorkflows.has(own))) send("workflows.changed");
             if (changedNotices.has(scope)) send("notifications.changed");
             if (changedClaims.has(scope)) send("claims.changed");
             if (changedNotes.has(scope)) send("notes.changed");
@@ -189,6 +328,9 @@ export async function fleetEventResponse(request: Request, dependencies: FleetEv
       };
       send("ready");
       timer = setInterval(() => { void flush(); }, 250);
+      watch.start();
+      // The shared hosts are read at once; the login was just checked.
+      if (team) void watch.now();
       request.signal.addEventListener("abort", closeStream, { once: true });
       stopShutdown = dependencies.shutdown.onShutdown(closeStream);
       if (request.signal.aborted) closeStream();

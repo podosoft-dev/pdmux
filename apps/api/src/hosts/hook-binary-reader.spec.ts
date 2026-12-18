@@ -1,3 +1,4 @@
+import { ownScopeAccess } from "../testing/own-scope-access";
 import "reflect-metadata";
 import { describe, expect, it } from "bun:test";
 import { Elysia } from "elysia";
@@ -25,7 +26,7 @@ const key = (tier: "read" | "write", role: "admin" | "user" = "admin"): AuthSess
 
 async function hostsFor(as: AuthSession): Promise<Array<{ hookState: Record<string, unknown> }>> {
   const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, auth: { requireSession: async () => as, session: async () => as }, audit: { recordRequest: async () => undefined }, hosts } as unknown as PdmuxServices);
+  services.register(PDMUX, { database: { assertReady: () => undefined }, auth: { requireSession: async () => as, session: async () => as }, audit: { recordRequest: async () => undefined }, access: ownScopeAccess(), hosts } as unknown as PdmuxServices);
   const app = new Elysia().use(pdmuxHttpPlugin({ services } as AppContext));
   const [list, one] = await Promise.all(["/hosts", `/hosts/${ID}`].map(async (path) => (await app.handle(new Request(`http://localhost${path}`))).json()));
   return [...(list as Array<{ hookState: Record<string, unknown> }>), one as { hookState: Record<string, unknown> }];

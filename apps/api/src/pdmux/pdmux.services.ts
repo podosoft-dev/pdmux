@@ -1,4 +1,7 @@
 import { In, type DataSource } from "typeorm";
+import { AccessService, accessDependencies } from "../fleet/access";
+import { teamSharingEnabled } from "../fleet/team-sharing-enabled";
+import { MEMBERSHIPS } from "../auth/memberships";
 import { CLAIMS_SWEEP_JOB, ClaimsService } from "../claims/claims.service";
 import { SeenOverlapsService } from "../claims/seen-overlaps.service";
 import { registerClaimOperations } from "../claims/claims-local";
@@ -123,6 +126,8 @@ export interface PdmuxServices {
   auth: AuthService;
   audit: AuditService;
   fleetSettings: FleetSettingsService;
+  /** The one access decision for hosts, terminal sessions and workflows, team shares included. */
+  access: AccessService;
   hosts: HostsService;
   hostServices: HostServicesService;
   hostGitRoots: HostGitRootsService;
@@ -189,6 +194,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   });
 
   const fleetSettings = new FleetSettingsService(dataSource.getRepository(FleetSetting));
+  // Memberships are resolved per decision: PodoKit registers them while the modules configure, and the desktop has none.
+  const access = new AccessService(accessDependencies(dataSource, () => services.tryResolve(MEMBERSHIPS), teamSharingEnabled));
   const releases = new AgentReleaseService(fileSystemAgentReleases);
   const hosts = new HostsService(
     dataSource.getRepository(Host),
@@ -296,7 +303,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const terminalMux = new TerminalMuxController(agentExec, agentRegistry, hosts, (event) => {
     sessionRenames.record(event);
     events.publish(event);
-  });
+  }, access);
 
   // Automated input into sessions. Every request goes through PodoKit's queue and the
   // slots table; the job runs here, in the process that holds the agent sockets.
@@ -496,6 +503,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     auth,
     audit,
     fleetSettings,
+    access,
     hosts,
     hostServices,
     hostGitRoots,

@@ -74,6 +74,7 @@
   import HostGitRootsCard from "#lib/dashboard/components/host-git-roots-card.svelte";
   import { hostLinkSentence, hostStandingWords } from "./standing-words.js";
   import { desktopLink, hostAddress, hostState, serviceUrl } from "#lib/dashboard/map.js";
+  import { isTeamEntry, mayManage, sharingOf } from "#lib/team-shares/list-origin.js";
   import { agentUpdateMessage, causeMessage } from "#lib/dashboard/wording.js";
   import { hostErrorMessage } from "./host-error-words";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
@@ -115,17 +116,28 @@
    * ⚠ A desktop-shared host whose app is away is read-only: the app holds its settings, and
    * a write would be answered 503. The page says so in one line (`host-settings-locked`).
    */
-  const canManage = $derived(data.canManage && host.origin?.readOnly !== true);
-  const settingsLocked = $derived(data.canManage && host.origin?.readOnly === true);
+  const origin = $derived(host.origin);
+  /**
+   * With team sharing on, my own host is mine to manage while an organization is active, the
+   * organization's by role, and a host a team shares with me never (`mayManage`).
+   */
+  const owner = $derived(mayManage(sharingOf(host), data.canManage));
+  /**
+   * Somebody else's host, reached through a team share at any level: the coding CLI section (its keys, the
+   * MCP add command and the host guidance) is the owner's, so it is not drawn.
+   */
+  const teamEntry = $derived(isTeamEntry(sharingOf(host)));
+  const canManage = $derived(owner && origin?.readOnly !== true);
+  const settingsLocked = $derived(owner && origin?.readOnly === true);
   const link = $derived(desktopLink(host));
   const linkSentence = $derived(hostLinkSentence(host, i18n.t));
   /** The direct connection section: its state, and the one action a fleet manager has. */
-  const directState = $derived(host.origin?.direct === true ? "connected" : (host.origin?.link ?? "none") === "none" ? "none" : host.origin?.link === "blocked" ? "blocked" : "ready");
+  const directState = $derived(origin?.direct === true ? "connected" : (origin?.link ?? "none") === "none" ? "none" : origin?.link === "blocked" ? "blocked" : "ready");
   const directSentence = $derived(
     link === "appBlocked" ? i18n.t.hostsPage.link.sectionBlockedApp : { connected: i18n.t.hostsPage.link.sectionConnected, ready: i18n.t.hostsPage.link.sectionReady, none: i18n.t.hostsPage.link.sectionNone, blocked: i18n.t.hostsPage.link.sectionBlocked }[directState],
   );
   /** Absent in the desktop app's own runtime, which has no server-side link to manage. */
-  const linkManaged = $derived(host.origin?.link !== undefined);
+  const linkManaged = $derived(origin?.link !== undefined);
   let blockOpen = $state(false);
   let linkBusy = $state(false);
   async function setDirect(allowed: boolean): Promise<boolean> {
@@ -1068,7 +1080,7 @@
       <Card.Header>
         <Card.Title class="flex items-center gap-2"><NetworkIcon class="size-4" aria-hidden="true" />{i18n.t.hostsPage.link.section}</Card.Title>
         <Card.Description data-testid="host-direct-sentence">{directSentence}</Card.Description>
-        {#if data.canManage && linkManaged && directState !== "none"}
+        {#if owner && linkManaged && directState !== "none"}
           <Card.Action>
             {#if directState === "blocked"}
               <Button class="tap-target" variant="outline" disabled={linkBusy} onclick={() => void setDirect(true)} data-testid="host-direct-allow">{i18n.t.hostsPage.link.allow}</Button>
@@ -1095,35 +1107,37 @@
     `ports-folded-toggle`. The title stays, and the summary says how many keys
     exist, so nothing disappears: it stops shouting.
   -->
-  <Collapsible.Root bind:open={connectionOpen}>
-    <Card.Root class="shrink-0" data-testid="host-connection">
-      <Collapsible.Trigger
-        class="hover:bg-muted/40 w-full cursor-pointer rounded-xl text-left transition-colors pointer-coarse:min-h-11"
-        aria-label={connectionOpen ? i18n.t.dash.mcp.collapse : i18n.t.dash.mcp.expand}
-        data-testid="host-connection-toggle"
-      >
-        <Card.Header>
-          <Card.Title class="flex items-center gap-2">
-            <ChevronRightIcon
-              class={`size-4 transition-transform ${connectionOpen ? "rotate-90" : ""}`}
-              aria-hidden="true"
-            />
-            {i18n.t.dash.mcp.title}
-          </Card.Title>
-          <Card.Action>
-            <span class="text-muted-foreground text-sm" data-testid="host-connection-summary">
-              {connectionSummary}
-            </span>
-          </Card.Action>
-        </Card.Header>
-      </Collapsible.Trigger>
-      <Collapsible.Content>
-        <Card.Content>
-          <HostAgentAccess {host} canManage={canManage && (!host.origin || host.origin.kind === "local")} bind:keyCount />
-        </Card.Content>
-      </Collapsible.Content>
-    </Card.Root>
-  </Collapsible.Root>
+  {#if !teamEntry}
+    <Collapsible.Root bind:open={connectionOpen}>
+      <Card.Root class="shrink-0" data-testid="host-connection">
+        <Collapsible.Trigger
+          class="hover:bg-muted/40 w-full cursor-pointer rounded-xl text-left transition-colors pointer-coarse:min-h-11"
+          aria-label={connectionOpen ? i18n.t.dash.mcp.collapse : i18n.t.dash.mcp.expand}
+          data-testid="host-connection-toggle"
+        >
+          <Card.Header>
+            <Card.Title class="flex items-center gap-2">
+              <ChevronRightIcon
+                class={`size-4 transition-transform ${connectionOpen ? "rotate-90" : ""}`}
+                aria-hidden="true"
+              />
+              {i18n.t.dash.mcp.title}
+            </Card.Title>
+            <Card.Action>
+              <span class="text-muted-foreground text-sm" data-testid="host-connection-summary">
+                {connectionSummary}
+              </span>
+            </Card.Action>
+          </Card.Header>
+        </Collapsible.Trigger>
+        <Collapsible.Content>
+          <Card.Content>
+            <HostAgentAccess {host} canManage={canManage && (!origin || origin.kind === "local")} bind:keyCount />
+          </Card.Content>
+        </Collapsible.Content>
+      </Card.Root>
+    </Collapsible.Root>
+  {/if}
 
   {#if canManage}
     <!--

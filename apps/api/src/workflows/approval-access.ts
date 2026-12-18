@@ -20,3 +20,13 @@ export function approvalReaderOf(session: ScopedSession & { user: { id: string }
 export function mayAnswerApproval(ownerId: string, reader: ApprovalReader): boolean {
   return ownerId === reader.id || reader.canManage;
 }
+
+/**
+ * A run a team member started on a workflow shared with them. In a personal scope only its owner
+ * starts a run, apart from a member through a share (`team-access.ts`); schedules and webhooks start
+ * none (`startedById` null). ⚠ That member never answers the run's approvals, named or not, on the
+ * page or from a notification.
+ */
+export function startedThroughShare(run: { ownerId: string; startedById: string | null; organizationId: string }): boolean {
+  return run.organizationId.startsWith("personal:") && run.startedById !== null && run.startedById !== run.ownerId;
+}

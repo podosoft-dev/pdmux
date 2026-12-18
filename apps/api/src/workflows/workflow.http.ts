@@ -13,7 +13,9 @@ import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, s
 import { approvalKeyNotAllowed, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
-import { approvalForReadKey, isReadKey, runForReadKey, runsForReader, workflowForReadKey } from "./run-redaction";
+import { approvalForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, workflowForReadKey } from "./run-redaction";
+import { actorOf as shareActorOf, sharesFor } from "../shares/shares.http";
+import { asMember, assertHomeReach, listApprovals, listWorkflows, ownWorkflowScope, reachRun, reachRunList, reachStep, reachWorkflow, sharedVia, type WorkflowReach } from "./team-access";
 import { audit, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
@@ -69,8 +71,10 @@ const GATE_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_NEEDS_PERSON", "AP
 const KEY_ANSWER_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_KEY_NOT_ALLOWED", "APPROVAL_STARTED_BY_THIS_KEY"]);
 
 /** A run, or an answer holding one, as this person reads it (`runForReader`). */
-function shown<T extends RunDetail | { run: RunDetail }>(session: AuthSession, value: T): T {
-  return runForReader(value, readsHostPaths(readerTierOf(session)));
+function shown<T extends RunDetail | { run: RunDetail }>(session: AuthSession, value: T, reach?: WorkflowReach): T {
+  // Through a team share no folder, host or session of the owner's machines is shown: a host share keeps those to `operate`.
+  const read = runForReader(value, !reach?.shared && readsHostPaths(readerTierOf(session)));
+  return reach?.shared ? runForSharedReader(read) : read;
 }
 
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {
@@ -141,10 +145,12 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
   return new Elysia({ name: "pdmux.workflows.http" })
     .onBeforeHandle(() => pdmux.database.assertReady())
     .onBeforeHandle(refuseUnstorableInput)
+    // The level table's `home` routes: a team share never gets past here (`team-access.ts`).
+    .onBeforeHandle(({ request, route, params }) => assertHomeReach(pdmux.access, service, () => sessionFor(pdmux, request), request.method, route, params as Record<string, string | undefined>))
     .get("/workflows", async ({ request, query }) => {
       const session = await sessionFor(pdmux, request);
       const workflows = await service.list(resolveScopeId(session), query.period);
-      return { workflows: isReadKey(session) ? workflows.map(workflowForReadKey) : workflows };
+      return { workflows: isReadKey(session) ? workflows.map(workflowForReadKey) : await listWorkflows(sharesFor(context, pdmux), service, session, workflows, query.period) };
     })
     .post("/workflows", async ({ request, body, set }) => {
       const session = await sessionFor(pdmux, request);
@@ -181,9 +187,10 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         throw new AppException("VALIDATION_ERROR", "Unknown run status", 400);
       }
       const limit = Number(stringOf(query.limit) ?? "50");
+      const reach = await reachRunList(pdmux.access, session, stringOf(query.workflowId));
       return {
         // ⚠ ADDS `quietHidden` TO THE ENVELOPE; `runs` is what it was. Runs that only checked are left out unless `checkOnly=show`. `status=open` adds `total`.
-        ...runsForReader(await service.listRunsPage(resolveScopeId(session), {
+        ...runsForReader(await service.listRunsPage(reach.scope, {
           ...(stringOf(query.workflowId) ? { workflowId: stringOf(query.workflowId) } : {}),
           ...(stringOf(query.subject) ? { subject: stringOf(query.subject) } : {}),
           ...(stringOf(query.includeDry) === "true" ? { includeDry: true } : {}),
@@ -200,15 +207,17 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      const run = shown(session, await service.getRun(resolveScopeId(session), params.runId, actorOf(session)));
+      const reach = await reachRun(pdmux.access, service, session, params.runId, "GET /workflows/runs/:runId");
+      const run = shown(session, await service.getRun(reach.scope, params.runId, asMember(actorOf(session), reach)), reach);
       return { run: isReadKey(session) ? runForReadKey(run) : run };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowRunCancelDto, body ?? {});
+      const reach = await reachRun(pdmux.access, service, session, params.runId, "POST /workflows/runs/:runId/cancel");
       return audit(pdmux, request, session, "workflow.run.cancel",
-        async () => ({ run: await service.cancelRun(resolveScopeId(session), params.runId, actorOf(session), input.revision, input.interrupt) }),
-        (result) => ({ type: "workflow", id: result.run.workflowId, metadata: { runId: params.runId } }));
+        async () => ({ run: await service.cancelRun(reach.scope, params.runId, asMember(actorOf(session), reach), input.revision, input.interrupt) }),
+        (result) => ({ type: "workflow", id: result.run.workflowId, metadata: { runId: params.runId, ...sharedVia(reach) } }));
     })
     // A person changing a run as it runs. Each names the revision it saw and is audited
     // with ids and setting names only: a step's settings can hold a prompt.
@@ -324,17 +333,19 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .get("/workflows/approvals", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
       const approvals = await service.pendingApprovals(resolveScopeId(session), actorOf(session));
-      return { approvals: isReadKey(session) ? approvals.map(approvalForReadKey) : approvals };
+      return { approvals: isReadKey(session) ? approvals.map(approvalForReadKey) : await listApprovals(sharesFor(context, pdmux), service, session, actorOf(session), approvals) };
     })
     .post("/workflows/approvals/:stepId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(WorkflowDecisionDto, body);
+      let reach: WorkflowReach | null = null;
       return audit(pdmux, request, session, "workflow.approval.decide",
         async () => {
           try {
             // Asked first, as MCP asks it: a key that may not approve hears so whatever the step is.
             await assertKeyMayApprove(session, isServerAdmin);
-            return await service.decide(resolveScopeId(session), params.stepId, actorOf(session), input.option);
+            reach = await reachStep(pdmux.access, service, session, params.stepId);
+            return await service.decide(reach.scope, params.stepId, asMember(actorOf(session), reach), input.option);
           } catch (error) {
             // As over MCP: a key refused an answer (not allowed, or the run is its own) leaves a row.
             if (error instanceof AppException && KEY_ANSWER_REFUSALS.has(error.code)) {
@@ -343,7 +354,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
             throw error;
           }
         },
-        (result) => ({ type: "workflow-run", id: result.runId, metadata: { stepId: result.stepId, option: result.option, ...(result.namedApprover ? { namedApprover: true } : {}) } }));
+        (result) => ({ type: "workflow-run", id: result.runId, metadata: { stepId: result.stepId, option: result.option, ...(result.namedApprover ? { namedApprover: true } : {}), ...(reach ? sharedVia(reach) : {}) } }));
     })
     .post("/workflows/hooks/:token", async ({ request, params, set }) => {
       const text = await boundedText(request);
@@ -364,7 +375,9 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     }, { parse: "none" })
     .get("/workflows/:workflowId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      const workflow = await service.get(resolveScopeId(session), params.workflowId);
+      const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId");
+      const found = await service.get(reach.scope, params.workflowId);
+      const workflow = reach.shared ? { ...found, definition: definitionForSharedReader(found.definition) } : found;
       return { workflow: isReadKey(session) ? workflowForReadKey(workflow) : workflow };
     })
     .put("/workflows/:workflowId", async ({ request, params, body }) => {
@@ -374,7 +387,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         await heldToGate(request, session, "workflow.update", { type: "workflow", id: params.workflowId }, () => assertSaveKeepsGate(service, resolveScopeId(session), params.workflowId, input.definition));
       }
       return audit(pdmux, request, session, "workflow.update",
-        () => service.update(resolveScopeId(session), params.workflowId, actorOf(session), input.definition),
+        async () => service.update(await ownWorkflowScope(pdmux.access, session, params.workflowId), params.workflowId, actorOf(session), input.definition),
         (updated) => ({ type: "workflow", id: updated.id, label: updated.name, metadata: { version: updated.currentVersion, nodes: updated.definition.nodes.length } }));
     })
     .patch("/workflows/:workflowId", async ({ request, params, body }) => {
@@ -386,28 +399,39 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         });
       }
       return audit(pdmux, request, session, input.enabled ? "workflow.enable" : "workflow.disable",
-        () => service.setEnabled(resolveScopeId(session), params.workflowId, actorOf(session), input.enabled),
+        async () => service.setEnabled(await ownWorkflowScope(pdmux.access, session, params.workflowId), params.workflowId, actorOf(session), input.enabled),
         (updated) => ({ type: "workflow", id: updated.id, label: updated.name }));
     })
     .delete("/workflows/:workflowId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
+      const scope = await ownWorkflowScope(pdmux.access, session, params.workflowId);
+      const shares = sharesFor(context, pdmux);
+      const ending = await shares.ofWorkflow(params.workflowId);
       return audit(pdmux, request, session, "workflow.delete",
-        () => service.remove(resolveScopeId(session), params.workflowId, actorOf(session)),
+        async () => {
+          const removed = await service.remove(scope, params.workflowId, actorOf(session));
+          // PostgreSQL's foreign key has removed the shares with it; SQLite has none, so they are ended here, and logged.
+          await shares.end(ending, "resource-deleted", shareActorOf(session));
+          return removed;
+        },
         (removed) => ({ type: "workflow", id: removed.id, label: removed.name }));
     })
     .get("/workflows/:workflowId/versions", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      return { versions: await service.versions(resolveScopeId(session), params.workflowId) };
+      const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/versions");
+      return { versions: await service.versions(reach.scope, params.workflowId) };
     })
     .get("/workflows/:workflowId/versions/:version", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
       const version = Number(params.version);
       if (!Number.isInteger(version) || version < 1) throw new AppException("VALIDATION_ERROR", "A version is a positive whole number", 400);
-      return { definition: await service.definition(resolveScopeId(session), params.workflowId, version) };
+      const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/versions/:version");
+      const definition = await service.definition(reach.scope, params.workflowId, version);
+      return { definition: reach.shared ? definitionForSharedReader(definition) : definition };
     })
     .get("/workflows/:workflowId/export", async ({ request, params, set }) => {
       const session = await sessionFor(pdmux, request);
-      const definition = await service.definition(resolveScopeId(session), params.workflowId);
+      const definition = await service.definition(await ownWorkflowScope(pdmux.access, session, params.workflowId), params.workflowId);
       set.headers["content-disposition"] = `attachment; filename="workflow-${params.workflowId}.json"`;
       // The document as saved: importing it gives the same workflow.
       return definition;
@@ -456,12 +480,13 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       // ⚠ ONLY A PERSON SIGNED IN TRIES A TURNED-OFF WORKFLOW. A personal API key reaches
       // this route too, and a key is held to what its MCP twin is: a workflow that is off
       // stays off (`WORKFLOW_DISABLED`) until a person turns it on.
+      const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "POST /workflows/:workflowId/runs");
       const allowDisabled = apiKeyOfSession(session) === null;
       const dryRun = input.dryRun === true;
       const dryRunFiles = input.dryRunFiles === true;
       // Input keys are recorded, their values are not: an input can be a prompt.
       return audit(pdmux, request, session, "workflow.run.request",
-        async () => ({ run: await service.runManual(resolveScopeId(session), params.workflowId, actorOf(session), input.inputs ?? {}, { allowDisabled, dryRun, dryRunFiles, subject: input.subject ? { key: input.subject, url: input.subjectUrl ?? null } : null }) }),
-        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32), ...(dryRun ? { dryRun } : {}), ...(dryRunFiles ? { dryRunFiles } : {}) } }));
+        async () => ({ run: await service.runManual(reach.scope, params.workflowId, asMember(actorOf(session), reach), input.inputs ?? {}, { allowDisabled, dryRun, dryRunFiles, subject: input.subject ? { key: input.subject, url: input.subjectUrl ?? null } : null }) }),
+        (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, inputKeys: Object.keys(input.inputs ?? {}).slice(0, 32), ...(dryRun ? { dryRun } : {}), ...(dryRunFiles ? { dryRunFiles } : {}), ...(reach.shared ? { ...sharedVia(reach), ownerId: result.run.ownerId, startedById: session.user.id } : {}) } }));
     });
 };

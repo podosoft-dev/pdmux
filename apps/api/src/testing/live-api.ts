@@ -22,6 +22,8 @@ export interface Answer {
 
 export interface LiveApi {
   port: number;
+  /** The SQLite file the server uses, to put a row in a state no route makes. */
+  databaseFile: string;
   /** Every route the server has, as Elysia lists it. */
   routes: Array<{ method: string; path: string }>;
   /** `body` is sent as JSON, or as it is when it is a form. */
@@ -163,7 +165,7 @@ export async function startLiveApi(more: Record<string, string> = {}): Promise<L
       return terminal;
     };
     const sweep = (): void => { server?.kill("SIGUSR2"); };
-    return { port: ready.port, routes: ready.routes, ask, signIn, connectAgent, openTerminal, sweep, stop };
+    return { port: ready.port, databaseFile: join(dir, "live.sqlite"), routes: ready.routes, ask, signIn, connectAgent, openTerminal, sweep, stop };
   } catch (error) {
     await stop();
     throw error;

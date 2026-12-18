@@ -1,3 +1,4 @@
+import { ownScopeAccess } from "../testing/own-scope-access";
 import { describe, expect, it } from "bun:test";
 import type { Elysia } from "elysia";
 import type { AppContext } from "../core/services";
@@ -10,7 +11,7 @@ import { VM, type VmServices } from "./vm.module-key";
 describe("VM routes", () => {
   it("[TC-PDVM-007] serves exactly the routes its contract lists, in the documented form", () => {
     const services = new ServiceRegistry();
-    services.register(PDMUX, {} as PdmuxServices);
+    services.register(PDMUX, { access: ownScopeAccess() } as unknown as PdmuxServices);
     services.register(VM, {} as VmServices);
     const routes = ((vmHttpPlugin({ services } as AppContext) as Elysia).routes as { method: string; path: string }[])
       .map((route) => `${route.method} ${route.path}`)

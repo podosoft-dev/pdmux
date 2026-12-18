@@ -11,6 +11,7 @@ import { ServiceRegistry } from "../core/services";
 import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { AccessService } from "../fleet/access";
 import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { recordNodeRun } from "./node-run";
@@ -67,10 +68,18 @@ export interface WorkflowDoor {
   auditedBy: unknown[];
 }
 
+/**
+ * The access decision with team sharing off, as these routes had before it: the caller's own scope
+ * alone. The shares themselves are `team-workflow.fixture.ts`'s.
+ */
+export function ownScopeAccess(service: Pick<WorkflowsService, "placeOfWorkflow">): AccessService {
+  return new AccessService({ hostScope: async () => null, workflowScope: (id) => service.placeOfWorkflow(id), reportsSession: async () => false, sharesOf: async () => [], teamMemberIds: async () => new Map(), memberships: () => undefined, enabled: async () => false });
+}
+
 /** The REST routes over `door`, answering a refusal with its status and its code. */
 export function workflowRoutes({ service, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
   const services = new ServiceRegistry();
-  services.register(PDMUX, { database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
+  services.register(PDMUX, { access: ownScopeAccess(service), database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
     auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
   const app = new Elysia()

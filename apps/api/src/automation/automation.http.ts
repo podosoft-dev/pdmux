@@ -1,4 +1,5 @@
 import { asksBeforeNothing } from "@pdmux/core";
+import type { AccessDecision, NeededLevel } from "../fleet/access";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { Elysia } from "elysia";
 
@@ -8,7 +9,8 @@ import { dto } from "../common/dto";
 import type { AppPlugin } from "../core/services";
 import { assertCanManageFleet, resolveScopeId } from "../fleet/session-scope";
 import { readerTierOf, readsHostPaths, withoutTranscript } from "../hosts/host-view";
-import { audit, sessionFor } from "../pdmux/pdmux.http";
+import { refusesAccess } from "../terminal/terminal-access";
+import { asPersonal, audit, ownPersonalBesides, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { isReadKey } from "../workflows/run-redaction";
 import { dispatchForReadKey } from "./dispatch-redaction";
@@ -68,10 +70,14 @@ export const automationHttpPlugin: AppPlugin = (context) => {
     action: DispatchAction,
     input: SessionTargetDto,
     body: DispatchRequest,
+    need: NeededLevel,
     extra: { personAnswer?: boolean } = {},
   ): Promise<{ dispatch: DispatchView }> => {
-    const organizationId = resolveScopeId(session);
     const target = targetOf(input);
+    // The host's own scope, also through a team share: the dispatch is that scope's record.
+    // Starting a CLI opens something new on the host, which only a share of the whole host reaches.
+    const decision = await decisionFor(session, hostId, target, need, action === "start");
+    const organizationId = decision.homeScope;
     const row = await audit(pdmux, request, session, `session.dispatch.${action}`,
       () => dispatches.submit({ organizationId, hostId, target, action, request: body, caller: webCaller(session), leaseId: input.leaseId ?? null, ...extra }),
       (created) => ({
@@ -90,7 +96,96 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       }));
     const settled = await dispatches.waitFor(organizationId, row.id, input.waitMs ?? DEFAULT_WAIT_MS);
     if (!isFinal(settled.status)) set.status = 202;
-    return { dispatch: viewFor(session, settled) };
+    const view = viewFor(session, settled);
+    // Through a view share the person reads the screen, not the host's paths: as `readDispatch` answers later.
+    return { dispatch: decision.via === "team" && decision.level === "view" && view.activity ? { ...view, activity: withoutTranscript(view.activity) } : view };
+  };
+
+  /**
+   * The scope a session route acts in (`fleet/access.ts`): the caller's own, or the host owner's through a
+   * team share of the host or of this one native session (`hostWide`: of the host only). Refused as a host
+   * that does not exist otherwise.
+   */
+  const decisionFor = (session: AuthSession, hostId: string, target: { backend: string; sessionKey: string }, need: NeededLevel, hostWide = false): Promise<AccessDecision> =>
+    pdmux.access.session(session, hostId, !hostWide && target.backend === "native" ? target.sessionKey : "", need);
+  const scopeFor = async (session: AuthSession, hostId: string, target: { backend: string; sessionKey: string }, need: NeededLevel, hostWide = false): Promise<string> =>
+    (await decisionFor(session, hostId, target, need, hostWide)).homeScope;
+
+  /**
+   * ⚠ A CLI THAT ASKS NOTHING IS AN ADMINISTRATOR'S CALL, MADE WHERE THE HOST LIVES. It runs whatever the prompt
+   * says without stopping, including what a prompt injected into it says; `planBypass` gets there with one
+   * answer to the plan question. The guard (`assertCanManageFleet`) is judged in the host's own scope:
+   * - the scope the caller acts in: the guard as it is (an organization's administrators, a key's admin tier);
+   * - their own personal host while an organization is active (team sharing on, a person on the web): the
+   *   personal scope's rule, as if no organization were active. The organization decides nothing about it;
+   * - through a share of any level: never. `start` then asks for `home`, which no share reaches: 403
+   *   SHARE_LEVEL_TOO_LOW for a share of the whole host, the host's 404 for anything less.
+   * Otherwise the guard's refusal, as before, so a host the caller does not reach answers what it always did.
+   */
+  const assertMayStartAskingNothing = async (session: AuthSession, hostId: string): Promise<void> => {
+    try {
+      assertCanManageFleet(session);
+    } catch (refused) {
+      let decided: AccessDecision;
+      try {
+        decided = await pdmux.access.session(session, hostId, "", "home");
+      } catch (error) {
+        if (error instanceof AppException && error.code === "SHARE_LEVEL_TOO_LOW") throw error;
+        if (refusesAccess(error)) throw refused;
+        throw error;
+      }
+      if (!ownPersonalBesides(session, decided)) throw refused;
+      assertCanManageFleet(asPersonal(session));
+    }
+  };
+
+  /**
+   * A dispatch or lease the caller took through a team share, read where it was filed: the host owner's
+   * scope, while the caller's share still reaches its session at `need`. Null for anything else, and the
+   * caller's own scope answers as before: a record of somebody else's stays a record that does not exist.
+   */
+  const sharedRecord = async (
+    session: AuthSession,
+    record: { organizationId: string; hostId: string; target: DispatchTarget; takenBy: string | null },
+    need: NeededLevel,
+    hostWide: boolean,
+  ): Promise<AccessDecision | null> => {
+    if (record.takenBy === null || record.takenBy !== session.user.id || record.organizationId === resolveScopeId(session)) return null;
+    try {
+      const sessionKey = !hostWide && record.target.backend === "native" ? record.target.sessionKey : "";
+      const decision = await pdmux.access.session(session, record.hostId, sessionKey, need);
+      return decision.via === "team" && decision.homeScope === record.organizationId ? decision : null;
+    } catch (error) {
+      if (refusesAccess(error)) return null;
+      throw error;
+    }
+  };
+
+  /** The scope a lease is renewed or released in: the caller's own, or the host's for one they took through a share. */
+  const leaseScope = async (session: AuthSession, leaseId: string): Promise<string> => {
+    const lease = await dispatches.leaseOf(leaseId);
+    const shared = lease ? await sharedRecord(session, { ...lease, takenBy: lease.ownerId }, "operate", false) : null;
+    return shared?.homeScope ?? resolveScopeId(session);
+  };
+
+  /** A dispatch the caller may read: one of their own scope, or one they sent through a share that still holds. */
+  const readDispatch = async (session: AuthSession, dispatchId: string): Promise<DispatchView> => {
+    let row: SessionDispatch;
+    let shared: AccessDecision | null = null;
+    try {
+      row = await dispatches.get(resolveScopeId(session), dispatchId);
+    } catch (error) {
+      if (!(error instanceof AppException) || error.code !== "DISPATCH_NOT_FOUND") throw error;
+      const found = await dispatches.find(dispatchId);
+      shared = found
+        ? await sharedRecord(session, { organizationId: found.organizationId, hostId: found.hostId, target: { backend: found.backend, sessionKey: found.sessionKey }, takenBy: found.requestedById }, found.action === "screen" ? "view" : "operate", found.action === "start")
+        : null;
+      if (!found || !shared) throw error;
+      row = found;
+    }
+    const view = viewFor(session, row);
+    // Through a view share the person reads the screen, not the host's paths.
+    return shared?.level === "view" && view.activity ? { ...view, activity: withoutTranscript(view.activity) } : view;
   };
 
   return new Elysia({ name: "pdmux.automation.http" })
@@ -101,13 +196,13 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       const input = dto(SessionAutomationDto, body);
       const target = targetOf(input);
       return audit(pdmux, request, session, input.enabled ? "session.automation.enable" : "session.automation.disable",
-        () => dispatches.setEnabled(resolveScopeId(session), params.hostId, target, input.enabled, webCaller(session)),
+        async () => dispatches.setEnabled(await scopeFor(session, params.hostId, target, "home"), params.hostId, target, input.enabled, webCaller(session)),
         () => ({ type: "host", id: params.hostId, metadata: { backend: target.backend, sessionKey: target.sessionKey } }));
     })
     .post("/terminal/:hostId/sessions/send", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionSendDto, body);
-      return submit(request, set, session, params.hostId, "send", input, { text: input.text, submit: input.submit ?? true });
+      return submit(request, set, session, params.hostId, "send", input, { text: input.text, submit: input.submit ?? true }, "operate");
     })
     .post("/terminal/:hostId/sessions/keys", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
@@ -121,27 +216,26 @@ export const automationHttpPlugin: AppPlugin = (context) => {
         text: input.text ?? "",
         submit: input.submit ?? false,
         ...(input.askId ? { askId: input.askId } : {}),
-      }, { personAnswer: true });
+      }, "operate", { personAnswer: true });
     })
     .post("/terminal/:hostId/sessions/start", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionStartDto, body);
-      // ⚠ A CLI THAT ASKS NOTHING IS AN ADMINISTRATOR'S CALL. It runs whatever the
-      // prompt says without stopping, including what a prompt injected into it says.
-      // `planBypass` gets there with one answer to the plan question.
-      if (asksBeforeNothing(input.permissionMode)) assertCanManageFleet(session);
+      const asksNothing = asksBeforeNothing(input.permissionMode);
+      // ⚠ A CLI THAT ASKS NOTHING: the host's own administrators only, never a share (`assertMayStartAskingNothing`).
+      if (asksNothing) await assertMayStartAskingNothing(session, params.hostId);
       return submit(request, set, session, params.hostId, "start", input, {
         program: input.program,
         ...(input.model ? { model: input.model } : {}),
         ...(input.effort ? { effort: input.effort } : {}),
         permissionMode: input.permissionMode ?? "default",
         ...(input.cwd ? { cwd: input.cwd } : {}),
-      });
+      }, asksNothing ? "home" : "operate");
     })
     .post("/terminal/:hostId/sessions/screen", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionTargetDto, body);
-      return submit(request, set, session, params.hostId, "screen", input, {});
+      return submit(request, set, session, params.hostId, "screen", input, {}, "view");
     })
     .post("/terminal/:hostId/sessions/lease", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
@@ -149,23 +243,23 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       const target = targetOf(input);
       set.status = 201;
       return audit(pdmux, request, session, "session.lease.take",
-        () => dispatches.lease(resolveScopeId(session), params.hostId, target, webCaller(session), (input.ttlSec ?? 1800) * 1000),
+        async () => dispatches.lease(await scopeFor(session, params.hostId, target, "operate"), params.hostId, target, webCaller(session), (input.ttlSec ?? 1800) * 1000),
         (lease) => ({ type: "host", id: params.hostId, metadata: { leaseId: lease.leaseId, backend: target.backend, sessionKey: target.sessionKey } }));
     })
     .post("/terminal/leases/:leaseId/renew", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(LeaseRenewDto, body ?? {});
-      return dispatches.renewLease(resolveScopeId(session), params.leaseId, (input.ttlSec ?? 1800) * 1000);
+      return dispatches.renewLease(await leaseScope(session, params.leaseId), params.leaseId, (input.ttlSec ?? 1800) * 1000);
     })
     .delete("/terminal/leases/:leaseId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
       return audit(pdmux, request, session, "session.lease.release",
-        () => dispatches.releaseLease(resolveScopeId(session), params.leaseId),
+        async () => dispatches.releaseLease(await leaseScope(session, params.leaseId), params.leaseId),
         () => ({ type: "lease", id: params.leaseId }));
     })
     .get("/terminal/dispatches/:dispatchId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);
-      const view = viewFor(session, await dispatches.get(resolveScopeId(session), params.dispatchId));
+      const view = await readDispatch(session, params.dispatchId);
       return { dispatch: isReadKey(session) ? dispatchForReadKey(view) : view };
     });
 };

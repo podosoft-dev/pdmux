@@ -122,6 +122,16 @@ export interface HostDetail {
 /** A host as the terminal target picker needs it. */
 export interface PickerHost {
 	nativeSessions?: boolean;
+	/**
+	 * One short word the app puts on the host's chip, with the sentence for its tooltip: the team a shared
+	 * host comes through and its level. The picker draws it; the words are the app's.
+	 */
+	badge?: { label: string; title: string };
+	/**
+	 * Only the listed sessions can be opened: a host shared at view, or a host reached through one shared
+	 * session. The picker then offers neither a new session nor a plain shell.
+	 */
+	attachOnly?: boolean;
 	id: string;
 	name: string;
 	online: boolean;

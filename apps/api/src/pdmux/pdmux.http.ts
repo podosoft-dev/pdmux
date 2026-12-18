@@ -1,4 +1,11 @@
+import type { ListSharing } from "@pdmux/protocol/shares";
 import { DESKTOP } from "../desktop/desktop.module";
+import { isDesktopRuntime } from "../desktop/local-auth";
+import type { AccessDecision } from "../fleet/access";
+import { ROUTE_LEVELS } from "../fleet/access-levels";
+import { MEMBERSHIPS } from "../auth/memberships";
+import type { MemberCheck } from "../fleet/member-scope";
+import { actorOf as shareActorOf, sharesFor, sharesHttpPlugin } from "../shares/shares.http";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { approvalReaderOf } from "../workflows/approval-access";
 import { inlineSafe, mimeOf } from "@pdmux/core";
@@ -27,7 +34,7 @@ import {
   resolveScopeId,
 } from "../fleet/session-scope";
 import { CreateHostDto } from "../hosts/dto/create-host.dto";
-import { hostPathsFor, hostViewForBrowser } from "../hosts/host-view";
+import { hostPathsFor, hostViewForBrowser, type HostPathsShown } from "../hosts/host-view";
 import {
   CreateHostGitRootDto,
   UpdateHostGitRootDto,
@@ -56,7 +63,7 @@ import { MuxCopyModeDto, MuxHistoryDto, MuxRenameDto, MuxSessionDto } from "../t
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { AiProgramDto } from "../ai-programs/dto/ai-program.dto";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
-import { fleetEventResponse } from "./fleet-events";
+import { fleetEventResponse, fleetTeamReach, sharedHostCandidates } from "./fleet-events";
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -85,8 +92,86 @@ function layoutWriter(request: Request): string | null {
   return value && /^[\w-]{1,64}$/.test(value) ? value : null;
 }
 
-function transferOwner(session: AuthSession, hostId: string): TransferOwner {
-  return { userId: userId(session), organizationId: resolveScopeId(session), hostId };
+/** A transfer is filed under the host's own scope, also when a team share opens the host to the caller. */
+function transferOwner(session: AuthSession, hostId: string, homeScope: string): TransferOwner {
+  return { userId: userId(session), organizationId: homeScope, hostId };
+}
+
+/**
+ * A host route's decision from the level table (`fleet/access-levels.ts`): the caller's own scope as
+ * before, or the owner's when a team share opens the host at the route's level.
+ *
+ * `ownGuard` is the route's check for the caller's own scope (an organization member who is not an
+ * admin, a key's tier), judged in the scope the host lives in:
+ * - the active scope: the guard as it is;
+ * - the caller's personal scope while an organization is active (team sharing on, a person, not a key):
+ *   the guard under the personal scope's rules, as if no organization were active. The host is theirs, and
+ *   the organization's administrators decide nothing about it;
+ * - through a share: the share's level instead, so a refused guard still lets a share through.
+ * Otherwise it answers as it did before: the guard's refusal first. With the switch off nothing above
+ * the first case can hold. `need` only ever raises the table's level (a forced power-off stays home).
+ */
+export async function hostAccess(
+  services: PdmuxServices,
+  session: AuthSession,
+  hostId: string,
+  route: string,
+  options: { ownGuard?: (session: AuthSession) => void; need?: "home" } = {},
+): Promise<AccessDecision> {
+  const entry = ROUTE_LEVELS[route];
+  if (!entry) throw new Error(`No access level for ${route}`);
+  const need = options.need ?? entry.need;
+  if (options.ownGuard) {
+    try {
+      options.ownGuard(session);
+    } catch (refused) {
+      const decided = await services.access.host(session, hostId, need).catch(() => null);
+      if (decided?.via === "team") return decided;
+      if (decided && ownPersonalBesides(session, decided)) {
+        options.ownGuard(asPersonal(session));
+        return decided;
+      }
+      throw refused;
+    }
+  }
+  return services.access.host(session, hostId, need);
+}
+
+/**
+ * Whether the decision opens the caller's own personal scope while it is not the scope they act in (an
+ * organization is active). `AccessService.ownScope` grants that only to a person with team sharing on.
+ */
+export function ownPersonalBesides(session: AuthSession, decided: AccessDecision): boolean {
+  return decided.via === "own" && decided.homeScope === `personal:${userId(session)}` && decided.homeScope !== resolveScopeId(session);
+}
+
+/** The session as it reads with no organization active: what the guards call the personal scope. */
+export function asPersonal(session: AuthSession): AuthSession {
+  return { ...session, session: { ...session.session, activeOrganizationId: null } } as AuthSession;
+}
+
+/**
+ * The host paths a view of a host shared to the caller shows: at `view`, none (no AI CLI's transcript, no
+ * agent file); from `operate` up, what the caller's own hosts show them.
+ */
+function sharedPaths(level: string, own: Required<HostPathsShown>): Required<HostPathsShown> {
+  return level === "view" ? { hostPaths: false, hookBinary: false } : own;
+}
+
+/** What an action done through a team share adds to its audit row: the team that let it through. Nothing for the caller's own scope. */
+/** Reached through a team share at `view`: the host's paths are kept to `operate`. */
+function atView(access: AccessDecision): boolean {
+  return access.via === "team" && access.level === "view";
+}
+
+/** A repository without its absolute path on the host, or git's error about it (which names paths); its name stays. */
+function withoutRepoPath<T extends { path: string; error?: unknown }>(repo: T): Omit<T, "path" | "error"> {
+  const { path: _path, error: _error, ...rest } = repo;
+  return rest;
+}
+
+export function sharedVia(access: AccessDecision): Record<string, unknown> {
+  return access.via === "team" ? { via: { teamId: access.teamId, level: access.level, homeScope: access.homeScope } } : {};
 }
 
 function assertFilePath(path: string): string {
@@ -185,14 +270,14 @@ export async function contentSessionFor(services: PdmuxServices, request: Reques
 function fileDownload(
   services: PdmuxServices,
   request: Request,
-  session: AuthSession,
+  access: AccessDecision,
   hostId: string,
   path: string,
   inline: boolean,
   temp: boolean,
 ): Promise<Response> {
   return (async () => {
-    const scope = resolveScopeId(session);
+    const scope = access.homeScope;
     const clean = requireFilePath(path);
     const name = clean.split("/").pop() ?? "download";
     const mime = mimeOf(name);
@@ -246,11 +331,12 @@ async function fileUpload(
   services: PdmuxServices,
   request: Request,
   session: AuthSession,
+  access: AccessDecision,
   hostId: string,
   path: string,
 ): Promise<Awaited<ReturnType<PdmuxServices["agentFiles"]["put"]>>> {
   const clean = requireFilePath(path);
-  const scope = resolveScopeId(session);
+  const scope = access.homeScope;
   const reader = request.body?.getReader();
   let pending = Buffer.alloc(0);
   let offset = 0;
@@ -278,14 +364,24 @@ async function fileUpload(
     type: "host",
     id: hostId,
     label: clean,
+    ...(access.via === "team" ? { metadata: sharedVia(access) } : {}),
   });
   return last;
 }
 
 export const pdmuxHttpPlugin: AppPlugin = (context) => {
   const services = context.services.resolve(PDMUX);
+  const memberships = context.services.tryResolve(MEMBERSHIPS);
+  const isMember: MemberCheck | undefined = memberships
+    ? async (userId, organizationId) => (await memberships.organizationRoles(userId, organizationId)) !== null
+    : undefined;
   const desktop = context.services.tryResolve(DESKTOP);
+  const shares = sharesFor(context, services);
+  // Whole hosts shared to the person through a team; none where there are no teams (the desktop app).
+  // Each is heard only while the access decision still grants it (owner still in the team, switch on).
+  const team = memberships ? fleetTeamReach(services.access, sharedHostCandidates(services.dataSource, memberships)) : undefined;
   return new Elysia({ name: "pdmux.http" })
+    .use(sharesHttpPlugin(context))
     // The agent kit is read from the image, so it is served while the database is down.
     .get("/agent-kit/manifest", () => services.agentKit.manifest(), {
       detail: { hide: true },
@@ -303,7 +399,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .get("/fleet/events", ({ request, server }) => {
       server?.timeout(request, 0);
       return fleetEventResponse(request, {
-        auth: services.auth, hosts: services.hosts, events: services.hostEvents, shutdown: context.shutdown,
+        auth: services.auth, hosts: services.hosts, events: services.hostEvents, shutdown: context.shutdown, isMember, team,
       });
     })
     .get("/fleet/scope", async ({ request }) => {
@@ -428,12 +524,40 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     .get("/hosts", async ({ request }) => {
       const session = await sessionFor(services, request);
       const paths = hostPathsFor(session);
-      const hosts = (await services.hosts.list(resolveScopeId(session))).map((view) => hostViewForBrowser(view, paths));
-      return desktop ? desktop.views(session, hosts) : hosts;
+      const scope = resolveScopeId(session);
+      const listedHosts = (await services.hosts.list(scope)).map((view) => hostViewForBrowser(view, paths));
+      // The desktop module is registered on every server, not only in the desktop app: its word on the
+      // active scope's hosts (`origin`) comes first, and team sharing then adds its own field and entries.
+      const hosts = desktop ? ((await desktop.views(session, listedHosts)) as typeof listedHosts) : listedHosts;
+      // The desktop app itself has no teams: its list is its one scope, whatever a share row says.
+      if (isDesktopRuntime()) return hosts;
+      // With team sharing off, or for a key: the one scope the session acts in, exactly as before.
+      const sharedWith = await shares.sharedOut(session, "host");
+      if (sharedWith === null) return hosts;
+      // On, a person's own are their personal scope and the active organization, each entry saying which in
+      // `sharing` (`ListSharing`: one nested field, so it cannot collide with a host view's own fields), and
+      // their own hosts say which teams they are shared with. The desktop's sync list and MCP read
+      // `hosts.list` for one scope and never see the rest.
+      const own = <T extends { id: string }>(views: T[], origin: "personal" | "organization"): (T & { sharing: ListSharing })[] =>
+        views.map((view) => ({ ...view, sharing: { origin, ...(sharedWith.has(view.id) ? { sharedWith: sharedWith.get(view.id) } : {}) } }));
+      const personal = `personal:${userId(session)}`;
+      const listed = scope === personal
+        ? own(hosts, "personal")
+        : [...own(hosts, "organization"), ...own((await services.hosts.list(personal)).map((view) => hostViewForBrowser(view, paths)), "personal")];
+      // Then the hosts a team share opens, read in their owner's scope, once each at the best level.
+      const shared = [];
+      for (const share of await shares.sharedHosts(session)) {
+        const view = await services.hosts.getView(share.homeScope, share.hostId).catch(() => null);
+        if (view) shared.push({ ...hostViewForBrowser(view, sharedPaths(share.level, paths)), sharing: { origin: "team", share: { teamId: share.teamId, teamName: share.teamName, level: share.level } } satisfies ListSharing });
+      }
+      return [...listed, ...shared];
     })
     .get("/hosts/:hostId", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return hostViewForBrowser(await services.hosts.getView(resolveScopeId(session), params.hostId), hostPathsFor(session));
+      // The host's own scope, or the owner's when a team share opens it (fleet/access.ts).
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId");
+      const paths = hostPathsFor(session);
+      return hostViewForBrowser(await services.hosts.getView(access.homeScope, params.hostId), access.via === "team" ? sharedPaths(access.level, paths) : paths);
     })
     .post("/hosts", async ({ request, body, set }) => {
       const session = await sessionFor(services, request);
@@ -454,32 +578,42 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .patch("/hosts/:hostId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanOperateFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId", { ownGuard: assertCanOperateFleet });
       return audit(services, request, session, "host.update", () =>
-        services.hosts.update(resolveScopeId(session), params.hostId, dto(UpdateHostDto, body)),
+        services.hosts.update(access.homeScope, params.hostId, dto(UpdateHostDto, body)),
       (result) => ({ type: "host", id: result.id, label: result.label }));
     })
     .delete("/hosts/:hostId", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
-      return audit(services, request, session, "host.delete", () =>
-        services.hosts.remove(resolveScopeId(session), params.hostId),
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId", { ownGuard: assertCanManageFleet });
+      const ending = await shares.ofHost(params.hostId);
+      return audit(services, request, session, "host.delete", async () => {
+        const removed = await services.hosts.remove(access.homeScope, params.hostId);
+        // The foreign key has removed the host's shares with it; this says so in the audit log.
+        await shares.end(ending, "resource-deleted", shareActorOf(session));
+        return removed;
+      },
       (result) => ({ type: "host", id: result.id, label: result.label }));
     })
     .put("/hosts/:hostId/enabled", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "PUT /hosts/:hostId/enabled", { ownGuard: assertCanManageFleet });
       const input = dto(SetEnabledDto, body);
       return audit(services, request, session, "host.enable", () =>
-        services.hosts.setEnabled(resolveScopeId(session), params.hostId, input.enabled),
+        services.hosts.setEnabled(access.homeScope, params.hostId, input.enabled),
       (result) => ({ type: "host", id: result.id, label: result.label }));
     })
     .post("/hosts/:hostId/move", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/move", { ownGuard: assertCanManageFleet });
       const input = dto(MoveHostDto, body);
-      return audit(services, request, session, "host.move", () =>
-        services.hosts.move(resolveScopeId(session), params.hostId, input.targetEmail),
+      const ending = await shares.ofHost(params.hostId);
+      return audit(services, request, session, "host.move", async () => {
+        const moved = await services.hosts.move(access.homeScope, params.hostId, input.targetEmail);
+        // A share never follows the host to another scope, and moving it back does not bring it back.
+        await shares.end(ending, "host-moved", shareActorOf(session));
+        return moved;
+      },
       (result) => ({
         type: "host",
         id: result.id,
@@ -497,45 +631,47 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/services", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.hostServices.list(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/services");
+      return services.hostServices.list(access.homeScope, params.hostId);
     })
     .post("/hosts/:hostId/services", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/services", { ownGuard: assertCanManageFleet });
       set.status = 201;
       return audit(services, request, session, "host.service.create", () =>
-        services.hostServices.create(resolveScopeId(session), params.hostId, dto(CreateHostServiceDto, body)),
+        services.hostServices.create(access.homeScope, params.hostId, dto(CreateHostServiceDto, body)),
       (result) => ({ type: "host-service", id: result.id, label: result.label }));
     })
     .put("/hosts/:hostId/services/reorder", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "PUT /hosts/:hostId/services/reorder", { ownGuard: assertCanManageFleet });
       const input = dto(ReorderHostServicesDto, body);
       return audit(services, request, session, "host.service.reorder", () =>
-        services.hostServices.reorder(resolveScopeId(session), params.hostId, input.ids),
+        services.hostServices.reorder(access.homeScope, params.hostId, input.ids),
       (result) => ({ type: "host-service", metadata: { order: result.map((service) => service.id) } }));
     })
     .patch("/hosts/:hostId/services/:id", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId/services/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "host.service.update", () =>
-        services.hostServices.update(resolveScopeId(session), params.hostId, params.id, dto(UpdateHostServiceDto, body)),
+        services.hostServices.update(access.homeScope, params.hostId, params.id, dto(UpdateHostServiceDto, body)),
       (result) => ({ type: "host-service", id: result.id, label: result.label }));
     })
     .delete("/hosts/:hostId/services/:id", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/services/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "host.service.delete", () =>
-        services.hostServices.remove(resolveScopeId(session), params.hostId, params.id),
+        services.hostServices.remove(access.homeScope, params.hostId, params.id),
       (result) => ({ type: "host-service", id: result.id, label: result.label }));
     })
     .get("/hosts/:hostId/exposures", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.cloudflare.listForHost(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/exposures");
+      return services.cloudflare.listForHost(access.homeScope, params.hostId);
     })
     .post("/hosts/:hostId/services/:id/exposures", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/services/:id/exposures", { ownGuard: assertCanManageFleet });
       set.status = 201;
       const input = dto(CreateServiceExposureDto, body);
       return audit(
@@ -543,7 +679,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         request,
         session,
         "host.service.exposure.create",
-        () => services.cloudflare.createExposure(resolveScopeId(session), params.hostId, params.id, input),
+        () => services.cloudflare.createExposure(access.homeScope, params.hostId, params.id, input),
         (result) => ({
           type: "service-exposure",
           id: result.id,
@@ -554,7 +690,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .patch("/hosts/:hostId/services/:id/exposures/:exposureId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId/services/:id/exposures/:exposureId", { ownGuard: assertCanManageFleet });
       const input = dto(UpdateServiceExposureDto, body);
       return audit(
         services,
@@ -562,7 +698,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         session,
         "host.service.exposure.update",
         () => services.cloudflare.updateExposure(
-          resolveScopeId(session),
+          access.homeScope,
           params.hostId,
           params.id,
           params.exposureId,
@@ -578,14 +714,14 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .delete("/hosts/:hostId/services/:id/exposures/:exposureId", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/services/:id/exposures/:exposureId", { ownGuard: assertCanManageFleet });
       return audit(
         services,
         request,
         session,
         "host.service.exposure.delete",
         () => services.cloudflare.removeExposure(
-          resolveScopeId(session),
+          access.homeScope,
           params.hostId,
           params.id,
           params.exposureId,
@@ -595,54 +731,63 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/git-roots", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.hostGitRoots.list(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/git-roots");
+      return services.hostGitRoots.list(access.homeScope, params.hostId);
     })
     .post("/hosts/:hostId/git-roots", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/git-roots", { ownGuard: assertCanManageFleet });
       set.status = 201;
       return audit(services, request, session, "host.gitroot.create", () =>
-        services.hostGitRoots.create(resolveScopeId(session), params.hostId, dto(CreateHostGitRootDto, body)),
+        services.hostGitRoots.create(access.homeScope, params.hostId, dto(CreateHostGitRootDto, body)),
       (result) => ({ type: "host-git-root", id: result.id, label: result.path }));
     })
     .patch("/hosts/:hostId/git-roots/:id", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "PATCH /hosts/:hostId/git-roots/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "host.gitroot.update", () =>
-        services.hostGitRoots.update(resolveScopeId(session), params.hostId, params.id, dto(UpdateHostGitRootDto, body)),
+        services.hostGitRoots.update(access.homeScope, params.hostId, params.id, dto(UpdateHostGitRootDto, body)),
       (result) => ({ type: "host-git-root", id: result.id, label: result.path }));
     })
     .delete("/hosts/:hostId/git-roots/:id", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/git-roots/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "host.gitroot.delete", () =>
-        services.hostGitRoots.remove(resolveScopeId(session), params.hostId, params.id),
+        services.hostGitRoots.remove(access.homeScope, params.hostId, params.id),
       (result) => ({ type: "host-git-root", id: result.id, label: result.path }));
     })
     .get("/hosts/:hostId/repos", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.git.listRepos(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/repos");
+      const repos = await services.git.listRepos(access.homeScope, params.hostId);
+      return atView(access) ? repos.map(withoutRepoPath) : repos;
     })
     .get("/hosts/:hostId/repos/:repoId", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.git.graph(resolveScopeId(session), params.hostId, params.repoId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/repos/:repoId");
+      const graph = await services.git.graph(access.homeScope, params.hostId, params.repoId);
+      return atView(access) ? { ...graph, repo: withoutRepoPath(graph.repo) } : graph;
     })
     .get("/hosts/:hostId/repos/:repoId/working-diff", async ({ request, params }) => {
       const session = await contentSessionFor(services, request);
-      return services.git.workingDiff(resolveScopeId(session), params.hostId, params.repoId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/repos/:repoId/working-diff");
+      return services.git.workingDiff(access.homeScope, params.hostId, params.repoId);
     })
     .get("/hosts/:hostId/repos/:repoId/commits/:sha/detail", async ({ request, params }) => {
       const session = await contentSessionFor(services, request);
-      return services.git.commitDetail(resolveScopeId(session), params.hostId, params.repoId, params.sha);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/repos/:repoId/commits/:sha/detail");
+      return services.git.commitDetail(access.homeScope, params.hostId, params.repoId, params.sha);
     })
     .get("/hosts/:hostId/repos/:repoId/commits/:sha/tree", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      return services.git.commitTree(resolveScopeId(session), params.hostId, params.repoId, params.sha);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/repos/:repoId/commits/:sha/tree");
+      return services.git.commitTree(access.homeScope, params.hostId, params.repoId, params.sha);
     })
     .get("/hosts/:hostId/repos/:repoId/commits/:sha/blob", async ({ request, params, query }) => {
       const session = await contentSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/repos/:repoId/commits/:sha/blob");
       return services.git.commitBlob(
-        resolveScopeId(session),
+        access.homeScope,
         params.hostId,
         params.repoId,
         params.sha,
@@ -651,7 +796,8 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/metrics", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
-      const scope = resolveScopeId(session);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/metrics");
+      const scope = access.homeScope;
       const host = await services.hosts.get(scope, params.hostId);
       const settings = await services.fleetSettings.resolve(scope);
       const requested = Number.parseInt(stringValue(query.window, "3600"), 10);
@@ -661,12 +807,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts/:hostId/collect", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/collect", { ownGuard: assertCanManageFleet });
       const what = record(body).what;
       if (what !== "heartbeat" && what !== "repos" && what !== "remote") {
         throw new AppException("VALIDATION_ERROR", "Invalid collection target", 400);
       }
-      const host = await services.hosts.get(resolveScopeId(session), params.hostId);
+      const host = await services.hosts.get(access.homeScope, params.hostId);
       if (!services.agentRegistry.isConnected(host.id)) {
         throw new AppException("HOST_OFFLINE", "No agent is connected to this host", 409);
       }
@@ -676,7 +822,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
       await services.audit.recordRequest("agent.collect", request, session, {
         type: "host",
         id: host.id,
-        metadata: { what },
+        metadata: { what, ...sharedVia(access) },
       });
       return result;
     })
@@ -695,12 +841,12 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/hosts/:hostId/enrollments", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanOperateFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/enrollments", { ownGuard: assertCanOperateFleet });
       const input = dto(CreateAgentEnrollmentDto, body);
       set.status = 201;
       return audit(services, request, session, "agent.enrollment.create", () =>
         services.agentEnrollments.create(
-          resolveScopeId(session),
+          access.homeScope,
           params.hostId,
           userId(session),
           input.tokenExpiresInDays ?? null,
@@ -713,50 +859,50 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/enrollments/current", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertMayReadFleetSetup(session);
-      return services.agentEnrollments.current(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/enrollments/current", { ownGuard: assertMayReadFleetSetup });
+      return services.agentEnrollments.current(access.homeScope, params.hostId);
     })
     .delete("/hosts/:hostId/enrollments/:id", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/enrollments/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "agent.enrollment.revoke", () =>
-        services.agentEnrollments.revoke(resolveScopeId(session), params.hostId, params.id),
+        services.agentEnrollments.revoke(access.homeScope, params.hostId, params.id),
       (result) => ({ type: "agent-enrollment", id: result.id }));
     })
     .get("/hosts/:hostId/tokens", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertMayReadFleetSetup(session);
-      return services.agentTokens.list(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/tokens", { ownGuard: assertMayReadFleetSetup });
+      return services.agentTokens.list(access.homeScope, params.hostId);
     })
     .post("/hosts/:hostId/tokens", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanOperateFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/tokens", { ownGuard: assertCanOperateFleet });
       const input = dto(CreateAgentTokenDto, body);
       set.status = 201;
       return audit(services, request, session, "agent.token.create", () =>
-        services.agentTokens.mint(resolveScopeId(session), params.hostId, input.name, input.expiresInDays ?? null),
+        services.agentTokens.mint(access.homeScope, params.hostId, input.name, input.expiresInDays ?? null),
       (result) => ({ type: "agent-token", id: result.id, label: result.name }));
     })
     .post("/hosts/:hostId/tokens/:id/rotate", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/tokens/:id/rotate", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "agent.token.rotate", () =>
-        services.agentTokens.rotate(resolveScopeId(session), params.hostId, params.id),
+        services.agentTokens.rotate(access.homeScope, params.hostId, params.id),
       (result) => ({ type: "agent-token", id: result.id, label: result.name }));
     })
     .delete("/hosts/:hostId/tokens/:id", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/tokens/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "agent.token.revoke", () =>
-        services.agentTokens.revoke(resolveScopeId(session), params.hostId, params.id),
+        services.agentTokens.revoke(access.homeScope, params.hostId, params.id),
       (result) => ({ type: "agent-token", id: result.id, label: result.name }));
     })
     .post("/hosts/:hostId/agent/update", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
-      assertCanOperateFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/agent/update", { ownGuard: assertCanOperateFleet });
       const input = dto(UpdateAgentDto, body);
       return audit(services, request, session, "agent.update", () =>
-        services.agentUpdates.updateHost(resolveScopeId(session), params.hostId, {
+        services.agentUpdates.updateHost(access.homeScope, params.hostId, {
           version: input.version ?? null,
           force: input.force ?? false,
         }),
@@ -788,54 +934,64 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .get("/hosts/:hostId/file-transfers", async ({ request, params }) => {
       const session = await fileSessionFor(services, request);
-      return services.fileTransfers.list(transferOwner(session, params.hostId));
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/file-transfers");
+      return services.fileTransfers.list(transferOwner(session, params.hostId, access.homeScope));
     })
     .post("/hosts/:hostId/file-transfers", async ({ request, params, body }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/file-transfers");
       return audit(services, request, session, "host.files.transfer.create",
-        () => services.fileTransfers.create(transferOwner(session, params.hostId), body),
+        () => services.fileTransfers.create(transferOwner(session, params.hostId, access.homeScope), body),
         (result) => ({ type: "host", id: params.hostId, metadata: { transferId: result.id, direction: result.direction } }));
     }, { body: createTransferBody })
     .get("/hosts/:hostId/file-transfers/:id", async ({ request, params }) => {
       const session = await fileSessionFor(services, request);
-      return { ...await services.fileTransfers.get(transferOwner(session, params.hostId), params.id) };
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/file-transfers/:id");
+      return { ...await services.fileTransfers.get(transferOwner(session, params.hostId, access.homeScope), params.id) };
     })
     .delete("/hosts/:hostId/file-transfers/:id", async ({ request, params, server }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/file-transfers/:id");
       // Removal waits for the host's transfer lock, which a commit can hold for minutes.
       server?.timeout(request, 0);
       return audit(services, request, session, "host.files.transfer.remove",
-        () => services.fileTransfers.remove(transferOwner(session, params.hostId), params.id),
+        () => services.fileTransfers.remove(transferOwner(session, params.hostId, access.homeScope), params.id),
         () => ({ type: "host", id: params.hostId, metadata: { transferId: params.id } }));
     })
     .get("/hosts/:hostId/file-transfers/:id/entries", async ({ request, params }) => {
       const session = await fileSessionFor(services, request);
-      return services.fileTransfers.entries(transferOwner(session, params.hostId), params.id);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/file-transfers/:id/entries");
+      return services.fileTransfers.entries(transferOwner(session, params.hostId, access.homeScope), params.id);
     })
     .post("/hosts/:hostId/file-transfers/:id/manifest", async ({ request, params, body }) => {
       const session = await fileSessionFor(services, request);
-      return { ...await services.fileTransfers.manifest(transferOwner(session, params.hostId), params.id, body.entries) };
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/file-transfers/:id/manifest");
+      return { ...await services.fileTransfers.manifest(transferOwner(session, params.hostId, access.homeScope), params.id, body.entries) };
     }, { body: manifestBody })
     .post("/hosts/:hostId/file-transfers/:id/control", async ({ request, params, body }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/file-transfers/:id/control");
       return audit(services, request, session, "host.files.transfer.control",
-        () => services.fileTransfers.control(transferOwner(session, params.hostId), params.id, body.action),
+        () => services.fileTransfers.control(transferOwner(session, params.hostId, access.homeScope), params.id, body.action),
         (result) => ({ type: "host", id: params.hostId, metadata: { transferId: result.id, action: body.action } }));
     }, { body: controlBody })
     .post("/hosts/:hostId/file-transfers/:id/entries/:entryId/reconcile", async ({ request, params, server }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/file-transfers/:id/entries/:entryId/reconcile");
       server?.timeout(request, 0);
-      return { ...await services.fileTransfers.reconcile(transferOwner(session, params.hostId), params.id, params.entryId) };
+      return { ...await services.fileTransfers.reconcile(transferOwner(session, params.hostId, access.homeScope), params.id, params.entryId) };
     })
     .post("/hosts/:hostId/file-transfers/:id/entries/:entryId/decision", async ({ request, params, body, server }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/file-transfers/:id/entries/:entryId/decision");
       server?.timeout(request, 0);
-      return { ...await services.fileTransfers.decide(transferOwner(session, params.hostId), params.id, params.entryId, body.action) };
+      return { ...await services.fileTransfers.decide(transferOwner(session, params.hostId, access.homeScope), params.id, params.entryId, body.action) };
     }, { body: decisionBody })
     .put("/hosts/:hostId/file-transfers/:id/entries/:entryId/chunk", async ({ request, params, server }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "PUT /hosts/:hostId/file-transfers/:id/entries/:entryId/chunk");
       server?.timeout(request, 60);
-      const owner = transferOwner(session, params.hostId);
+      const owner = transferOwner(session, params.hostId, access.homeScope);
       await services.fileTransfers.get(owner, params.id);
       const bytes = await transferChunkBody(request);
       server?.timeout(request, 0);
@@ -844,41 +1000,49 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     }, { parse: "none" })
     .post("/hosts/:hostId/file-transfers/:id/entries/:entryId/commit", async ({ request, params, server }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/file-transfers/:id/entries/:entryId/commit");
       server?.timeout(request, 0);
       return audit(services, request, session, "host.files.transfer.commit",
-        () => services.fileTransfers.commit(transferOwner(session, params.hostId), params.id, params.entryId),
+        () => services.fileTransfers.commit(transferOwner(session, params.hostId, access.homeScope), params.id, params.entryId),
         (result) => ({ type: "host", id: params.hostId, metadata: { transferId: params.id, entryId: result.id } }));
     })
     .get("/hosts/:hostId/file-transfers/:id/download", async ({ request, params }) => {
       const session = await fileSessionFor(services, request);
-      return services.fileTransfers.download(transferOwner(session, params.hostId), params.id, request);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/file-transfers/:id/download");
+      return services.fileTransfers.download(transferOwner(session, params.hostId, access.homeScope), params.id, request);
     })
     .get("/hosts/:hostId/files", async ({ request, params, query }) => {
       const session = await fileSessionFor(services, request);
-      return services.agentFiles.list(resolveScopeId(session), params.hostId, assertFilePath(stringValue(query.path)));
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/files");
+      return services.agentFiles.list(access.homeScope, params.hostId, assertFilePath(stringValue(query.path)));
     })
     .get("/hosts/:hostId/files/content", async ({ request, params, query }) => {
       const session = await fileSessionFor(services, request);
-      return services.agentFiles.read(resolveScopeId(session), params.hostId, requireFilePath(stringValue(query.path)), fileRoot(query.root));
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/files/content");
+      return services.agentFiles.read(access.homeScope, params.hostId, requireFilePath(stringValue(query.path)), fileRoot(query.root));
     })
     .get("/hosts/:hostId/files/resolve", async ({ request, params }) => {
       const session = await fileSessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/files/resolve");
       const { sessionRef, paths } = resolveQuery(new URL(request.url).searchParams);
-      return { entries: await services.agentFiles.resolve(resolveScopeId(session), params.hostId, sessionRef, paths) };
+      return { entries: await services.agentFiles.resolve(access.homeScope, params.hostId, sessionRef, paths) };
     })
     .get("/hosts/:hostId/files/download", async ({ request, params, query }) => {
       const session = await fileSessionFor(services, request);
-      return fileDownload(services, request, session, params.hostId, stringValue(query.path), query.inline === "1", fileRoot(query.root));
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/files/download");
+      return fileDownload(services, request, access, params.hostId, stringValue(query.path), query.inline === "1", fileRoot(query.root));
     })
     .post("/hosts/:hostId/files/upload", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
-      return fileUpload(services, request, session, params.hostId, stringValue(query.path));
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/files/upload");
+      return fileUpload(services, request, session, access, params.hostId, stringValue(query.path));
     }, { parse: "none" })
     .delete("/hosts/:hostId/files", async ({ request, params, query }) => {
       const session = await sessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/files");
       const path = requireFilePath(stringValue(query.path));
       const result = await services.agentFiles.remove(
-        resolveScopeId(session),
+        access.homeScope,
         params.hostId,
         path,
         query.recursive === "1",
@@ -887,7 +1051,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
         type: "host",
         id: params.hostId,
         label: path,
-        metadata: { recursive: query.recursive === "1" },
+        metadata: { recursive: query.recursive === "1", ...sharedVia(access) },
       });
       return result;
     })
@@ -916,15 +1080,18 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .put("/prefs/hosts/:hostId", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
+      const access = await hostAccess(services, session, params.hostId, "PUT /prefs/hosts/:hostId");
       const input = dto(PutHostPrefDto, body);
-      return services.prefs.putHostPref(userId(session), resolveScopeId(session), params.hostId, input.widgets);
+      return services.prefs.putHostPref(userId(session), access.homeScope, params.hostId, input.widgets);
     })
     .post("/terminal/:hostId/copy-mode", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
+      await hostAccess(services, session, params.hostId, "POST /terminal/:hostId/copy-mode");
       return services.terminalMux.copyMode(session, params.hostId, dto(MuxCopyModeDto, body));
     })
     .post("/terminal/:hostId/sessions/rename", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
+      await hostAccess(services, session, params.hostId, "POST /terminal/:hostId/sessions/rename");
       const input = dto(MuxRenameDto, body);
       return audit(services, request, session, "terminal.rename",
         () => services.terminalMux.rename(session, params.hostId, input),
@@ -932,6 +1099,7 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/terminal/:hostId/sessions/terminate", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
+      await hostAccess(services, session, params.hostId, "POST /terminal/:hostId/sessions/terminate");
       const input = dto(MuxSessionDto, body);
       return audit(services, request, session, "terminal.terminate",
         () => services.terminalMux.terminate(session, params.hostId, input),
@@ -939,26 +1107,27 @@ export const pdmuxHttpPlugin: AppPlugin = (context) => {
     })
     .post("/terminal/:hostId/history", async ({ request, params, body }) => {
       const session = await sessionFor(services, request);
+      await hostAccess(services, session, params.hostId, "POST /terminal/:hostId/history");
       return services.terminalMux.history(session, params.hostId, dto(MuxHistoryDto, body));
     })
     .get("/hosts/:hostId/mcp-keys", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertMayReadFleetSetup(session);
-      return services.hostMcpKeys.list(resolveScopeId(session), params.hostId);
+      const access = await hostAccess(services, session, params.hostId, "GET /hosts/:hostId/mcp-keys", { ownGuard: assertMayReadFleetSetup });
+      return services.hostMcpKeys.list(access.homeScope, params.hostId);
     })
     .post("/hosts/:hostId/mcp-keys", async ({ request, params, body, set }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "POST /hosts/:hostId/mcp-keys", { ownGuard: assertCanManageFleet });
       set.status = 201;
       return audit(services, request, session, "mcp.key.create", () =>
-        services.hostMcpKeys.mint(resolveScopeId(session), params.hostId, dto(CreateMcpKeyDto, body), userId(session)),
+        services.hostMcpKeys.mint(access.homeScope, params.hostId, dto(CreateMcpKeyDto, body), userId(session)),
       (result) => ({ type: "mcp-key", id: result.id, label: result.label }));
     })
     .delete("/hosts/:hostId/mcp-keys/:id", async ({ request, params }) => {
       const session = await sessionFor(services, request);
-      assertCanManageFleet(session);
+      const access = await hostAccess(services, session, params.hostId, "DELETE /hosts/:hostId/mcp-keys/:id", { ownGuard: assertCanManageFleet });
       return audit(services, request, session, "mcp.key.revoke", () =>
-        services.hostMcpKeys.revoke(resolveScopeId(session), params.hostId, params.id),
+        services.hostMcpKeys.revoke(access.homeScope, params.hostId, params.id),
       (result) => ({ type: "mcp-key", id: result.id, label: result.label }));
     })
     .get("/account/mcp-tokens/policy", async ({ request }) => {

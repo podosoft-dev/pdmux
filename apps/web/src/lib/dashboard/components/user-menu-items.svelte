@@ -13,6 +13,7 @@
   import LogOutIcon from "@lucide/svelte/icons/log-out";
   import ShieldIcon from "@lucide/svelte/icons/shield";
   import UserIcon from "@lucide/svelte/icons/user";
+  import UsersIcon from "@lucide/svelte/icons/users";
   import { getI18n } from "#lib/i18n/index.js";
   import { APP_VERSION } from "#lib/version.js";
   import ProfileIdentity from "./profile-identity.svelte";
@@ -29,6 +30,7 @@
     extra,
     onAccount,
     onAdmin,
+    onTeams,
     onSignOut,
   }: {
     /** `null` in the desktop app before it is connected to a server. */
@@ -44,6 +46,8 @@
     extra?: Snippet;
     onAccount: () => void;
     onAdmin: () => void;
+    /** The person's teams, when the server has teams. Left out, the menu has no Teams item. */
+    onTeams?: () => void;
     onSignOut: () => void;
   } = $props();
 
@@ -69,6 +73,11 @@
   <DropdownMenu.Item class={itemClass} disabled={busy} onSelect={onAccount} data-testid="shell-user-account">
     <UserIcon class="mr-2 size-4" /> {i18n.t.nav.account}
   </DropdownMenu.Item>
+  {#if onTeams}
+    <DropdownMenu.Item class={itemClass} disabled={busy} onSelect={onTeams} data-testid="shell-user-teams">
+      <UsersIcon class="mr-2 size-4" /> {i18n.t.nav.teams}
+    </DropdownMenu.Item>
+  {/if}
   {#if admin}
     <DropdownMenu.Item class={itemClass} disabled={busy} onSelect={onAdmin} data-testid="shell-user-admin">
       <ShieldIcon class="mr-2 size-4" /> {i18n.t.dash.adminConsole}

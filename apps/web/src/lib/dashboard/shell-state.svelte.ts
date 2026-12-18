@@ -46,6 +46,10 @@ import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
 import { FilesDock } from "./files-dock.svelte";
 import { GitDock } from "./git-dock.svelte";
 import { gridHosts } from "./map";
+import type { GridHost } from "@pdmux/core";
+import type { SharedSession } from "@pdmux/protocol/shares";
+import { api } from "#lib/api.js";
+import { sharedSessionHosts } from "#lib/team-shares/list-origin.js";
 import {
   LAYOUT_NAME,
   type LayoutPreset,
@@ -85,6 +89,20 @@ export interface ShellSeed {
    * locale switch reaches the next notice without re-creating the relay.
    */
   relayMessages: Partial<RelayMessages> | (() => Partial<RelayMessages>);
+  /** Team sharing is on: the shared sessions are read with every host read. */
+  teamSharing?: boolean;
+  /** The native sessions a team shares on their own (`GET /shares/sessions`), read with the hosts. */
+  sharedSessions?: SharedSession[];
+  /** False when that read failed: then the panes on hosts it would have named are kept, not dropped. */
+  sharedSessionsOk?: boolean;
+}
+
+/**
+ * The hosts a layout may hold panes on: my host list, and the hosts a team reaches me only through a
+ * session it shares. Without the second, a pane opened through a shared session was dropped on reload.
+ */
+export function layoutHosts(hosts: readonly HostView[], sharedSessions: readonly SharedSession[]): GridHost[] {
+  return [...gridHosts(hosts), ...sharedSessionHosts(sharedSessions, new Set(hosts.map((host) => host.id)))];
 }
 
 /**
@@ -115,7 +133,9 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
    * the first interaction afterwards saves the emptied grid. See `normalizeLayout`.
    */
   const fleetKnown = seed.hostsOk !== false;
-  const hydrated = normalizeLayout(stored ?? defaultLayout(), hosts, { fleetKnown });
+  const hydrated = normalizeLayout(stored ?? defaultLayout(), layoutHosts(seed.hosts, seed.sharedSessions ?? []), {
+    fleetKnown: fleetKnown && seed.sharedSessionsOk !== false,
+  });
   return {
     layout: {
       ...hydrated,
@@ -135,6 +155,39 @@ export function initialLayout(seed: ShellSeed): { layout: TerminalLayout; fresh:
 
 export class ShellState {
   readonly feed: FleetFeed;
+  /**
+   * The native sessions a team shares on their own, read with every host read when team sharing is on
+   * (`FleetFeed` `alongside`): the grid draws hosts reached only through them, and a session shared higher
+   * than its host decides its pane's level. A failed read keeps the last list: it is not a share that ended.
+   */
+  sharedSessions = $state<SharedSession[]>([]);
+  private sharedSessionsOk = true;
+  private readonly teamSharing: boolean;
+
+  /** The hosts the grid and the layout know: my host list and the hosts reached only through shared sessions. */
+  get gridHosts(): GridHost[] {
+    return layoutHosts(this.feed.hosts, this.sharedSessions);
+  }
+
+  /** Read the shared sessions now (the picker opening), outside the feed's own cadence. */
+  async refreshSharedSessions(): Promise<void> {
+    if (!this.teamSharing) return;
+    (await this.readSharedSessions())();
+  }
+
+  private async readSharedSessions(): Promise<() => void> {
+    try {
+      const { sessions } = await api.get<{ sessions: SharedSession[] }>("/shares/sessions");
+      return () => {
+        this.sharedSessions = sessions;
+        this.sharedSessionsOk = true;
+      };
+    } catch {
+      return () => {
+        this.sharedSessionsOk = false;
+      };
+    }
+  }
   /** Unread session notes, for the session rows and menus (`docs/SESSION-NOTES.md`). */
   readonly notes = new NoteCounts();
   private stopNotes: (() => void) | null = null;
@@ -221,7 +274,14 @@ export class ShellState {
   private hostPrefs: Record<string, Record<string, unknown>> | undefined;
 
   constructor(seed: ShellSeed) {
-    this.feed = new FleetFeed({ initialHosts: seed.hosts, heartbeatSec: seed.fleet.heartbeatSec });
+    this.teamSharing = seed.teamSharing === true;
+    this.sharedSessions = seed.sharedSessions ?? [];
+    this.sharedSessionsOk = seed.sharedSessionsOk !== false;
+    this.feed = new FleetFeed({
+      initialHosts: seed.hosts,
+      heartbeatSec: seed.fleet.heartbeatSec,
+      ...(this.teamSharing ? { alongside: () => this.readSharedSessions() } : {}),
+    });
     this.providers = seed.fleet.usageProviders;
     this.relay = new TerminalRelay({
       url: browser ? defaultRelayUrl(window.location) : "",
@@ -328,8 +388,8 @@ export class ShellState {
     // Only prune against a fleet we actually read. `feed.refresh()` keeps the previous
     // list when a poll fails, so an error here means the list may be a stale `[]` from
     // a failed seed — and pruning against that empties the grid permanently.
-    const next = normalizeLayout(this.layout, gridHosts(this.feed.hosts), {
-      fleetKnown: this.feed.error === null,
+    const next = normalizeLayout(this.layout, this.gridHosts, {
+      fleetKnown: this.feed.error === null && this.sharedSessionsOk,
     });
     const shape = (layout: TerminalLayout): string =>
       JSON.stringify([layout.slots, layout.zoomId, layout.focusId, layout.page]);
@@ -474,7 +534,7 @@ export class ShellState {
     this.hostPrefs = prefs.hostPrefs;
     const remote = this.remoteLayout(payload);
     const adoption = ++this.adoptions;
-    if (namesUnknownHost(remote, gridHosts(this.feed.hosts))) void this.pruneAfterHostRead(adoption);
+    if (namesUnknownHost(remote, this.gridHosts)) void this.pruneAfterHostRead(adoption);
     const merged = mergeRemoteLayout(this.layout, remote);
     if (merged !== this.layout) this.layout = merged;
     this.saver.synced(remote, revision);

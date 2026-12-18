@@ -173,8 +173,10 @@
         <!-- Quiet on purpose: the step ran as it would have; this says why it may have taken longer. -->
         <div class="text-muted-foreground grid min-w-0 gap-1 text-xs" data-testid="workflow-step-hook-note">
           <p class="break-words">{hookNote.text}</p>
-          <p class="wrap-anywhere">{copy.runView.hookNote.run}
-            <a class="ms-1 underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center" href={hookNote.hostHref} data-testid="workflow-step-hook-host">{copy.runView.hookNote.host}</a></p>
+          {#if hookNote.hostHref}
+            <p class="wrap-anywhere">{copy.runView.hookNote.run}
+              <a class="ms-1 underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center" href={hookNote.hostHref} data-testid="workflow-step-hook-host">{copy.runView.hookNote.host}</a></p>
+          {/if}
         </div>
       {/if}
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}

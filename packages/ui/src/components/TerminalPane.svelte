@@ -229,6 +229,12 @@
 		 */
 		connectionLost?: boolean;
 		/**
+		 * The person reaches this pane at view level (a team shares the host or the session with them to
+		 * watch): nothing typed or pressed is sent and the soft-keyboard row is not shown. The server refuses
+		 * such input as well; this keeps the pane from offering it.
+		 */
+		readOnly?: boolean;
+		/**
 		 * The host's agent is replacing itself (`GridHost.agentUpdate`). The pane is covered by a
 		 * notice that says so until the agent reports back, because the terminal is about to drop
 		 * and come back — without it the user sees a dead pane and a reconnect with no reason.
@@ -294,6 +300,7 @@
 		diagnostics = false,
 		transport = 'open',
 		connectionLost = false,
+		readOnly = false,
 		agentUpdate = null,
 		activity = null,
 		run: runProp = null,
@@ -580,6 +587,29 @@
 	let lostSinceEnd = $state(false);
 	let reopenTicket = $state(0);
 
+	/**
+	 * Read-only as this pane was opened, or since: the server never widens an open pane. A team share that
+	 * goes up to operate leaves the pane read-only until it is opened again, so input the server would drop
+	 * is not offered; the read-only line then offers the reopen. A share that goes down (`onAccess`, or the
+	 * app's `readOnly` first) holds at once.
+	 */
+	let heldReadOnly = $state(false);
+	/** The server closed this pane because the team share that let it open ended (`onAccess`); not `accessEnded`, the whole terminal's end. */
+	let shareEnded = $state(false);
+	const viewOnly = $derived(readOnly || heldReadOnly);
+	// Not on a terminal the server ended (`transport` `ended`): a reopen there opens nothing.
+	const reopenToType = $derived(heldReadOnly && !readOnly && !ended && !shareEnded && transport !== 'ended');
+	$effect(() => {
+		if (readOnly) heldReadOnly = true;
+	});
+
+	/** The read-only line's button: open this pane again, now at the level its share has. */
+	function reopenPane(): void {
+		ended = false;
+		lostSinceEnd = false;
+		reopenTicket += 1;
+	}
+
 	/** The button on a missing session: open a new one under the saved name, in this pane. */
 	function reopenMissing(): void {
 		if (!missingTarget) return;
@@ -627,6 +657,8 @@
 		// How the last session of this pane ended says nothing about the one that opens here.
 		ended = false;
 		lostSinceEnd = false;
+		shareEnded = false;
+		heldReadOnly = untrack(() => readOnly);
 		let disposed = false;
 		const cleanups: Array<() => void> = [];
 
@@ -662,6 +694,7 @@
 			}));
 			if (opened.onRestored) cleanups.push(opened.onRestored(() => { restoredNotice = true; }));
 			if (opened.onMissing) cleanups.push(opened.onMissing(() => { if (target.backend === 'native') missingSession = true; }));
+			if (opened.onAccess) cleanups.push(opened.onAccess((access) => { if (access === 'ended') shareEnded = true; else heldReadOnly = true; }));
 			if (opened.onViewport) cleanups.push(opened.onViewport(value => { nativeViewport = value; created.setRemoteScrollback?.({ alternate: value.alternate ?? false, history: value.history ?? 0 }); }));
 			cleanups.push(opened.onData((data) => created.write(data)));
 			cleanups.push(
@@ -766,7 +799,7 @@
 	 * Auto-focus would trade that keyboard away, and take the drag-versus-tap classification
 	 * (i.e. text selection) with it.
 	 */
-	const touchBar = $derived(keyBar && visible && onScreen && solo);
+	const touchBar = $derived(keyBar && !viewOnly && visible && onScreen && solo);
 
 	/**
 	 * Refuse a keystroke while the pane is cut off, and say so.
@@ -819,6 +852,7 @@
 			: tr('pdmux.pane.agentUpdatingSession', 'The terminal reconnects by itself when the update finishes. Programs in this session keep running.'),
 	);
 	function refuseInput(): boolean {
+		if (viewOnly) return true;
 		if (!cutOff) return false;
 		refusals += 1;
 		return true;
@@ -907,7 +941,8 @@
 	 * are exactly what scrolls it — they belong to copy-mode, not to the program.
 	 */
 	function askScrollback(): boolean {
-		if (!onScrollback) return false;
+		// copy-mode is an operate action the server refuses at view level; the browser's own scroll still reads the output.
+		if (!onScrollback || viewOnly) return false;
 		const now = Date.now();
 		if (scrollMode && now - lastAsk < SCROLLBACK_ASK_MS) return false;
 		lastAsk = now;
@@ -924,7 +959,7 @@
 			surface?.focus();
 			return;
 		}
-		if (!onScrollback) return;
+		if (!onScrollback || viewOnly) return;
 		lastAsk = Date.now();
 		scrollMode = !scrollMode;
 		onScrollback(slot, scrollMode ? 'enter' : 'exit');
@@ -1119,7 +1154,7 @@
 		index,
 		zoomed,
 		scrollMode: slot.backend === 'native' ? nativeViewport?.follow === false : scrollMode,
-		canScrollback: slot.backend === 'native' || onScrollback !== undefined,
+		canScrollback: slot.backend === 'native' || (onScrollback !== undefined && !viewOnly),
 		retarget: (anchor: HTMLElement) => onAssign?.(index, anchor),
 		toggleScrollback: toggleScrollMode,
 		showOutput: () => void openHistory(),
@@ -1144,14 +1179,15 @@
 
 <div
 	class="pdmux pdmux-pane"
-	class:pdmux-unreachable={!reachable && !cutOff && !updating}
-	class:pdmux-veiled={!reachable && !cutOff && !updating && Boolean(veil)}
+	class:pdmux-unreachable={!reachable && !cutOff && !updating && !shareEnded}
+	class:pdmux-veiled={!reachable && !cutOff && !updating && !shareEnded && Boolean(veil)}
 	class:pdmux-updating={updating}
 	class:pdmux-cut-off={cutOff}
 	class:pdmux-dragging={dragging}
 	class:pdmux-focused={active}
 	class:pdmux-drop={dropTarget}
 	data-pdmux-pane={slot.id}
+	data-pdmux-read-only={viewOnly ? 'true' : undefined}
 	data-pdmux-cell={index}
 	data-pdmux-stack={stackAnchor ? 'anchor' : 'rest'}
 	data-pdmux-focused={active ? 'true' : 'false'}
@@ -1301,7 +1337,7 @@
 				⚠ AND IT IS NOT DRAWN WITHOUT SOMEWHERE TO SEND IT — a button that reports
 				"scroll mode" and changes nothing is the scroll buttons' old bug again.
 			-->
-			{#if onScrollback}
+			{#if onScrollback && !viewOnly}
 				<button
 					class="pdmux-ico"
 					type="button"
@@ -1387,6 +1423,22 @@
 			{/if}
 		</p>
 	{/if}
+	<!-- The share that let this pane open ended: not "the session is gone", and nothing to reopen. Above
+	     the terminal like the restart notice, and in place of the unreachable veil when the host left the grid. -->
+	{#if shareEnded}
+		<p class="pdmux-pane-restored" data-pdmux-access-ended role="status">
+			<span>{tr('pdmux.pane.shareEnded', 'Your access to this session ended. The session itself keeps running.')}</span>
+		</p>
+	{:else if viewOnly}
+		<!-- The visible read-only mark. After a share went up to operate, the one way to type is to open the
+		     pane again: see `heldReadOnly`. -->
+		<p class="pdmux-pane-restored pdmux-pane-read-only" data-pdmux-read-only-mark role="status">
+			<span>{reopenToType ? tr('pdmux.pane.readOnlyReopen', 'Read only until reopened. You can type here now: reopen this terminal.') : tr('pdmux.pane.readOnly', 'Read only. This terminal is shared with you to view.')}</span>
+			{#if reopenToType}
+				<button type="button" class="pdmux-btn pdmux-pane-missing-reopen" data-pdmux-read-only-reopen onclick={reopenPane}>{tr('pdmux.pane.readOnlyReopenButton', 'Reopen')}</button>
+			{/if}
+		</p>
+	{/if}
 	{#if restoredNotice}
 		<p class="pdmux-pane-restored" data-pdmux-restored role="status">
 			<span>{tr('pdmux.pane.restoredReboot', "The host restarted, so session '{name}' was reopened. Programs that were running before were not restored.").replace('{name}', targetName)}</span>
@@ -1428,7 +1480,7 @@
 			></button>
 		{/if}
 		<div class="pdmux-pane-surface" bind:this={surfaceHost} data-pdmux-surface></div>
-		{#if !reachable && veil && !cutOff && !updating}
+		{#if !reachable && veil && !cutOff && !updating && !shareEnded}
 			<div class="pdmux-pane-veil" data-pdmux-veil>{@render veil(actionContext)}</div>
 		{/if}
 		{#if cutOff}
@@ -1464,7 +1516,8 @@
 		     saying the socket is retrying adds nothing but alarm (a machine put to sleep on purpose). -->
 		<!-- Nor on a pane whose session is gone: nothing is reconnecting, and the line would
 		     sit under the notice that says so for as long as the pane stays open. -->
-		{#if transport !== 'open' && reachable && !cutOff && !missingSession && !updating}
+		<!-- Nor on a pane whose share ended: the socket going away is that end, not a retry. -->
+		{#if transport !== 'open' && reachable && !cutOff && !missingSession && !updating && !shareEnded}
 			<!--
 				⚠ NOT AN ERROR, AND NOT THE UNREACHABLE OVERLAY. The host is fine; this browser's
 				socket is away, which lasts a moment and is worth exactly one line — a full-pane

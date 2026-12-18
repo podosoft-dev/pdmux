@@ -32,6 +32,20 @@ const SERVER_SETTINGS_ROUTES = new Map<string, DtoConstructor<object> | null>([
   ["GET /integrations/cloudflare", null], ["PUT /integrations/cloudflare", PutCloudflareIntegrationDto], ["DELETE /integrations/cloudflare", null],
   ["POST /integrations/cloudflare/discover", DiscoverCloudflareDto],
 ]);
+/**
+ * The server's host list as the desktop shows it: the hosts of the one scope it synchronizes and opens. With team
+ * sharing on, the server also lists the person's personal hosts beside an organization and the hosts teams share
+ * with them (`sharing.origin`); the desktop opens none of those, so it lists none.
+ */
+function hostsOfScope(listed: unknown, scopeId: string): unknown {
+  if (!Array.isArray(listed)) return listed;
+  const origin = scopeId.startsWith("personal:") ? "personal" : "organization";
+  return listed.filter((host: unknown) => {
+    const sharing = host && typeof host === "object" ? (host as { sharing?: unknown }).sharing : undefined;
+    if (sharing === undefined) return true;
+    return !!sharing && typeof sharing === "object" && (sharing as { origin?: unknown }).origin === origin;
+  });
+}
 function settingsBody(schema: DtoConstructor<object> | null, body: unknown): string | undefined {
   if (schema) return JSON.stringify(dto(schema, body));
   if (body !== undefined) throw new AppException("VALIDATION_ERROR", "Request validation failed: this operation takes no body", 400);
@@ -182,6 +196,7 @@ export class DesktopClient {
       signal: AbortSignal.any([signal, this.connectionAbort.signal, AbortSignal.timeout(15_000)]), redirect: "error",
     });
     if (epoch !== this.epoch || this.stopped) throw new AppException("DESKTOP_CONNECTION_CANCELLED", "Connection was cancelled", 409);
+    if (method === "GET" && path === "/hosts" && response.ok) return Response.json(hostsOfScope(await response.json(), account.scopeId), { status: response.status });
     return new Response(response.body, { status: response.status, headers: safeHeaders(response.headers) });
   }
   async cloudRequest(input: BridgeRequest, body: ReadableStream<Uint8Array> | null, signal: AbortSignal): Promise<Response> {

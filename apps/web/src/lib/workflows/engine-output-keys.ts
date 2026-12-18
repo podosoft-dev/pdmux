@@ -47,7 +47,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   transcriptPath: "shown", permissionModeShown: "shown", autoModeOff: "shown", autoModeByDefault: "shown", account: "shown", granted: "shown",
   localized: "shown", grantsTo: "shown", timeLimit: "shown",
   // Results: listed as output, unless the page says them another way (`hiddenOutputKeys`, `saidKeys`, `shownOutputKey`).
-  actions: "shown", added: "shown", adopted: "shown", alreadyStopped: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
+  actions: "shown", added: "shown", adopted: "shown", alreadyStopped: "shown", approvers: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
   bytes: "shown", changed: "shown", choice: "shown", claimId: "shown", claims: "shown", code: "shown", command: "shown", comment: "shown",
   continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",
   decisions: "shown", durationMs: "shown", effort: "shown", ended: "shown", exitCode: "shown", failure: "shown", headers: "shown", held: "shown", heldCount: "shown",

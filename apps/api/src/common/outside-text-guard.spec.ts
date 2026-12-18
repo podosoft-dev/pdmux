@@ -28,6 +28,10 @@ const EXCEPTIONS: Record<string, string> = {
   "FileTransferEntry.path": "typed: `transferPath` refuses a NUL",
   // Typed configuration: refused at the service, measured on PostgreSQL (`workflow-postgres.spec.ts`).
   "AiProgram.spec": "typed: AiProgramsService.checked refuses it (`assertStorable`, deep), TC-PDHOST-059",
+  // A team share's ids: none is typed text that is stored as it came.
+  "ResourceShare.teamId": "an id of ours: SharesService.create stores only a team the caller is in now (MEMBERSHIPS), else 404 before any write",
+  "ResourceShare.grantedBy": "an id of ours: the signed-in account's user id",
+  "ResourceShare.ownerTeamMemberId": "an id of ours: PodoKit's teamMember.id, read from the database when the share is made",
   "VmProvider.config": "typed: VmProvidersService.create/update refuse it (`assertStorable`), TC-PDHOST-060",
   "IntegrationConnection.config": "typed base domain refused, answers from Cloudflare cleaned in CloudflareService.put, TC-PDHOST-062",
   "HttpConnection.methods": "closed list: `httpConnectionProblems` refuses any other method, TC-PDFLOW-460",
@@ -80,13 +84,20 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "HostConnector.organizationId", "FileTransfer.userId", "FileTransfer.organizationId",
     "HttpConnection.organizationId", "HostVm.organizationId", "HostVm.operationRequestedById",
     "VmProvider.organizationId", "SessionNote.organizationId", "SessionNoteMute.organizationId",
+    // `personal:` and the signed-in account's id.
+    "ResourceShare.homeScope",
   ],
   "a hash or a prefix of ours": [
     "AgentToken.tokenHash", "AgentEnrollment.codeHash", "HostMcpKey.keyHash",
     "HostMcpKey.keyPrefix", "UserMcpKey.keyHash", "UserMcpKey.keyPrefix",
     "DesktopLink.tokenHash", "Workflow.webhookTokenHash", "SessionNote.dedupeKey",
   ],
+  "a share's session: SharesService.create takes a native session's UUID only (400 otherwise), and the access decision looks up a UUID only": [
+    "ResourceShare.sessionKey",
+  ],
   "a word of ours (a status, a kind, a mode)": [
+    // The share schemas' closed lists (`@pdmux/protocol/shares`), and the migration's check.
+    "ResourceShare.resourceType", "ResourceShare.level",
     "HostService.probe", "AgentAuthFailure.sourceIp", "AgentEnrollment.consumedIp",
     "SessionAutomation.backend", "AutomationSlot.kind", "SessionDispatch.backend",
     "SessionDispatch.action", "SessionDispatch.status", "SessionDispatch.via",

@@ -8,6 +8,7 @@ import { CLIENT_ADDRESS_HEADER } from "../core/client-address";
 import type { AppContext } from "../core/services";
 import { ServiceRegistry } from "../core/services";
 import { pdmuxHttpPlugin } from "./pdmux.http";
+import { resolveScopeId } from "../fleet/session-scope";
 import { PDMUX, type PdmuxServices } from "./pdmux.services";
 import { PersonalFeed } from "../notifications/personal-feed";
 import { viewFor } from "../automation/automation.http";
@@ -31,6 +32,8 @@ function application(overrides: Partial<PdmuxServices>, as: AuthSession = sessio
       session: mock(async () => as),
     },
     audit: { recordRequest: mock(async () => undefined) },
+    // The fake hosts here are all in the caller's own scope: the decision's answer for them.
+    access: { host: mock(async (who: AuthSession) => ({ homeScope: resolveScopeId(who), level: "home", via: "own" })) },
     ...overrides,
   } as unknown as PdmuxServices;
   const services = new ServiceRegistry();

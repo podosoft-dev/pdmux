@@ -36,6 +36,7 @@
 
   let {
     current,
+    pane = null,
     sessions,
     view,
     notice = null,
@@ -48,6 +49,8 @@
   }: {
     /** The session on screen, or null when the grid has none. */
     current: ListedSession | null;
+    /** The pane on screen when `current` is null because the list has no row for it (a session shared on its own). */
+    pane?: { name: string; host: string } | null;
     /** Every session, the ones that need a person first. */
     sessions: readonly ListedSession[];
     view: ShellView;
@@ -118,7 +121,7 @@
     class="h-11 min-w-0 flex-1 justify-start gap-2 px-2 font-normal"
     aria-label={current
       ? [fmt(copy.phone.current, { session: label || current.name, host: current.hostName }), label ? current.name : "", heldRun ? fmt(heldRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([heldRun.label], "") }) : "", heldRun?.tags.length ? fmt(i18n.t.pdmux.pane.runTags, { tags: joinIsolated(heldRun.tags, ", ") }) : "", tags.length ? fmt(i18n.t.pdmux.pane.tags, { tags: tags.map((tag) => tag.name).join(", ") }) : "", notice ?? (phase !== "idle" ? i18n.t.pdmux.pane.phase[phase] : ""), copy.phone.sessions].filter(Boolean).join(" — ")
-      : [notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
+      : [pane ? fmt(copy.phone.current, { session: pane.name, host: pane.host }) : "", notice ?? "", copy.phone.sessions].filter(Boolean).join(" — ")}
     aria-haspopup="dialog"
     data-testid="phone-session-button"
     onclick={() => (open = true)}
@@ -128,11 +131,11 @@
       <!-- With tags or a notice the fit function shares the line: the name keeps its floor, the chips are
            whole or "+N", the notice steps down to a word or its icon. With tags the host is left to the
            accessible name and the session sheet. -->
-      <PhoneHeadLabel name={label || current?.name || copy.phone.noSession} {tags} run={current?.run ?? null} host={current?.hostName ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} />
+      <PhoneHeadLabel name={label || current?.name || pane?.name || copy.phone.noSession} {tags} run={current?.run ?? null} host={current?.hostName ?? pane?.host ?? ""} notice={notice ? { text: notice, word: noticeWord(notice) } : null} />
     {:else}
       <span class="flex h-5 min-w-0 flex-wrap items-baseline gap-x-2 overflow-hidden" data-testid="phone-session-label">
-        <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || copy.phone.noSession}</span>
-        {#if current}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current.hostName}</span>{/if}
+        <span class="text-foreground max-w-full min-w-0 truncate text-sm leading-5 font-medium" data-testid="phone-session-name">{label || current?.name || pane?.name || copy.phone.noSession}</span>
+        {#if current || pane}<span class="text-muted-foreground text-xs leading-5 whitespace-nowrap" data-testid="phone-session-host">{current?.hostName ?? pane?.host}</span>{/if}
       </span>
       <ChevronDownIcon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
     {/if}

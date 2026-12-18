@@ -14,6 +14,7 @@
 	import { activityLabel } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
 	import ActivityIcon from './ActivityIcon.svelte';
+	import type { Snippet } from 'svelte';
 	import type { PickerHost, PickerTarget } from '../types.js';
 
 	interface Props {
@@ -29,9 +30,11 @@
 		t?: Translate;
 		onApply?: (target: PickerTarget, index: number | null) => void;
 		onCancel?: () => void;
+		/** A control the app draws above the hosts, such as where they come from. The app owns controls; the picker places it. */
+		filter?: Snippet;
 	}
 
-	let { hosts = [], index = null, hostId = null, taken = [], anchor = { x: 8, y: 8 }, width = 310, t, onApply, onCancel }: Props =
+	let { hosts = [], index = null, hostId = null, taken = [], anchor = { x: 8, y: 8 }, width = 310, t, onApply, onCancel, filter }: Props =
 		$props();
 
 	const tr = $derived(translator(t));
@@ -120,6 +123,8 @@
 			: `#${index + 1} ${tr('pdmux.picker.cellTitle', 'terminal target')}`}
 	</div>
 
+	{#if filter}<div class="pdmux-picker-filter">{@render filter()}</div>{/if}
+
 	<div class="pdmux-chiprow">
 		{#each hosts as candidate (candidate.id)}
 			<button
@@ -127,9 +132,11 @@
 				type="button"
 				aria-pressed={candidate.id === host?.id}
 				disabled={!candidate.online}
-				title={candidate.online ? candidate.name : tr('pdmux.picker.offline', 'not reachable')}
+				title={candidate.online ? (candidate.badge ? `${candidate.name} · ${candidate.badge.title}` : candidate.name) : tr('pdmux.picker.offline', 'not reachable')}
 				data-pdmux-host={candidate.id}
-				onclick={() => (selectedHost = candidate.id)}>{candidate.name}</button
+				data-pdmux-shared={candidate.badge ? 'true' : undefined}
+				onclick={() => (selectedHost = candidate.id)}
+				>{candidate.name}{#if candidate.badge}<small class="pdmux-chip-badge"> · {candidate.badge.label}</small>{/if}</button
 			>
 		{/each}
 	</div>
@@ -177,6 +184,7 @@
 		</div>
 	{/if}
 
+	{#if !host?.attachOnly}
 	<div class="pdmux-meta">{tr('pdmux.picker.create', 'Create')}</div>
 	<div class="pdmux-row">
 		<button
@@ -209,6 +217,7 @@
 		<span class="pdmux-icon-label"><TerminalIcon aria-hidden="true" />{tr('pdmux.picker.shell', 'Plain shell (no multiplexer)')}</span>
 		<span class="pdmux-meta pdmux-icon-label"><TriangleAlertIcon aria-hidden="true" />{tr('pdmux.picker.shellWarning', 'ends with the connection')}</span>
 	</button>
+	{/if}
 
 	<button class="pdmux-btn" type="button" data-pdmux-action="cancel" onclick={() => onCancel?.()}
 		>{tr('pdmux.picker.cancel', 'Cancel')}</button

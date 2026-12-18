@@ -14,6 +14,7 @@ import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { FileTransfer, FileTransferEntry } from "../file-transfers/file-transfer.entity";
 import { FleetSetting } from "../fleet/fleet-setting.entity";
+import { ResourceShare } from "../fleet/resource-share.entity";
 import { RepoCommit } from "../git/repo-commit.entity";
 import { RepoRef } from "../git/repo-ref.entity";
 import { Repo } from "../git/repo.entity";
@@ -79,4 +80,5 @@ export const APP_ENTITIES = [
   WorkClaim,
   SessionNote,
   SessionNoteMute,
+  ResourceShare,
 ] satisfies AppEntities;

@@ -1,3 +1,4 @@
+import { ownScopeAccess } from "../testing/own-scope-access";
 import { afterEach, describe, expect, it, mock } from "bun:test";
 import { TERMINAL_WS_PATH, type AgentDownstream, type TerminalClientFrame } from "@pdmux/protocol";
 import { AppException } from "@podosoft/podokit-contracts";
@@ -183,6 +184,7 @@ function filesApp(as: AuthSession | null): { handle(request: Request): Response 
       requireAdmin: mock(async () => as), session: mock(async () => as),
     },
     audit: { recordRequest: mock(async () => undefined) },
+    access: ownScopeAccess(),
     agentFiles: {
       list: async (...args: unknown[]) => { reached(...args); return { path: "", entries: [], error: null }; },
       read: async (...args: unknown[]) => { reached(...args); return { path: "a", lines: [], error: null }; },
@@ -301,6 +303,7 @@ function recordingApp(as: AuthSession): { handle(request: Request): Response | P
     database: { assertReady: (): void => undefined },
     auth: { requireSession: async () => as, requireAdmin: async () => as, session: async () => as, requireInteractiveSession: async () => { if (as.apiKey) throw new AppException("API_KEY_FORBIDDEN", "no", 403); return as; } },
     audit: { recordRequest: async () => undefined },
+    access: ownScopeAccess(),
     userMcpKeys: watch("userMcpKeys"), transfers: watch("transfers"), fileTransfers: watch("fileTransfers"), agentFiles: watch("agentFiles"), repos: watch("repos"), git: watch("git"),
   } as unknown as PdmuxServices;
   const services = new ServiceRegistry();

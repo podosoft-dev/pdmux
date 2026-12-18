@@ -8,8 +8,9 @@ type HookNoteCopy = Messages["workflows"]["runView"]["hookNote"];
 export interface HookNoteView {
   /** One sentence: the state, what the missing hooks report, and what the step falls back on. */
   text: string;
-  /** The host screen's hooks card: the agent installs hooks itself, and the card says where they stand and what to run. */
-  hostHref: string;
+  /** The host screen's hooks card: the agent installs hooks itself, and the card says where they stand and what to run.
+   *  Null for a reader the workflow is shared with: the run read carries no host id, and the host is not theirs to fix. */
+  hostHref: string | null;
 }
 
 /**
@@ -17,7 +18,7 @@ export interface HookNoteView {
  * (`hookNote`, docs/AUTOMATION.md section 2.2). Null when the step recorded nothing. The
  * missing events are the ones the agent named; without names the line says the counts only.
  */
-export function hookNoteView(note: (StepHookNote & { hostId: string }) | null | undefined, copy: HookNoteCopy): HookNoteView | null {
+export function hookNoteView(note: (StepHookNote & { hostId?: string | null }) | null | undefined, copy: HookNoteCopy): HookNoteView | null {
   if (!note) return null;
   const program = aiProgramName(note.program);
   const parts: string[] = [];
@@ -29,5 +30,5 @@ export function hookNoteView(note: (StepHookNote & { hostId: string }) | null | 
   const words = note.state === "partial" ? hookEventWords(note.missing) : [];
   if (words.length > 0) parts.push(fmt(copy.missing, { events: words.map((word) => copy.events[word]).join(", ") }));
   for (const fallback of note.fallbacks) parts.push(fmt(copy.fallbacks[fallback.code], { program, seconds: fallback.seconds ?? 0 }));
-  return { text: parts.join(" "), hostHref: hooksCardHref(note.hostId) };
+  return { text: parts.join(" "), hostHref: typeof note.hostId === "string" ? hooksCardHref(note.hostId) : null };
 }

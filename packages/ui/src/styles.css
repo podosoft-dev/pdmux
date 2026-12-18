@@ -1815,6 +1815,23 @@ button.pdmux-card-pane:focus-visible {
 	flex-wrap: wrap;
 }
 
+/* The app's own control above the target picker's hosts (where they come from, with team sharing on). */
+.pdmux-picker-filter {
+	margin-bottom: 6px;
+}
+
+/* The team a shared host comes through, on its chip: quiet, and cut before it widens the chip past the box. */
+.pdmux-chip-badge {
+	color: var(--pdmux-muted);
+	font-size: var(--pdmux-text-2xs);
+	display: inline-block;
+	max-width: 12em;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	vertical-align: bottom;
+}
+
 .pdmux-chip,
 .pdmux-btn,
 .pdmux-ico,
@@ -2119,6 +2136,24 @@ button.pdmux-card-pane:focus-visible {
 	background: var(--pdmux-accent);
 	border-color: var(--pdmux-accent);
 	color: var(--pdmux-accent-fg);
+}
+
+/* The read-only mark (a team shares the pane to view), laid out like a missing session's notice. Its one
+   button opens the pane again after the share went up to operate. */
+.pdmux-pane-read-only {
+	flex-wrap: wrap;
+	align-items: center;
+	row-gap: 4px;
+}
+
+.pdmux-pane-read-only > span {
+	flex-basis: 14em;
+}
+
+@media (pointer: coarse) {
+	.pdmux-pane-read-only .pdmux-pane-missing-reopen {
+		min-height: 44px;
+	}
 }
 
 /*

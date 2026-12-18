@@ -23,6 +23,7 @@
   import InfoIcon from "@lucide/svelte/icons/info";
   import ListIcon from "@lucide/svelte/icons/list";
   import PencilIcon from "@lucide/svelte/icons/pencil";
+  import EyeIcon from "@lucide/svelte/icons/eye";
   import PlayIcon from "@lucide/svelte/icons/play";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
@@ -60,6 +61,9 @@
   import type { WorkflowDetail, WorkflowSummary } from "#lib/workflows/types.js";
   import { downloadJson, exportFileName, workflowError } from "#lib/workflows/wording.js";
   import type { PageData } from "./$types";
+  import OriginFilter from "#lib/team-shares/origin-filter.svelte";
+  import ShareBadge from "#lib/team-shares/share-badge.svelte";
+  import { ALL_ORIGINS, isTeamEntry, matchesOrigin, sharingOf, type OriginChoice } from "#lib/team-shares/list-origin.js";
 
   let { data }: { data: PageData } = $props();
   const i18n = getI18n();
@@ -137,11 +141,23 @@
   let query = $state("");
   const shown = $derived.by(() => {
     const needle = query.trim().toLocaleLowerCase(i18n.locale);
-    return needle ? workflows.filter((row) => row.name.toLocaleLowerCase(i18n.locale).includes(needle)) : workflows;
+    const listed = workflows.filter((row) => matchesOrigin(sharingOf(row), origin));
+    return needle ? listed.filter((row) => row.name.toLocaleLowerCase(i18n.locale).includes(needle)) : listed;
   });
+  /** Team sharing: the filter over where each workflow comes from (absent with the switch off). */
+  let origin = $state<OriginChoice>(ALL_ORIGINS);
+  const origins = $derived(workflows.map((row) => sharingOf(row)));
   /** The API's rule (owner or fleet administrator), mirrored to hide controls that would 403. */
   function mayChange(row: WorkflowSummary): boolean {
-    return row.ownerId === data.user.id || data.canManage;
+    return !isTeamEntry(sharingOf(row)) && (row.ownerId === data.user.id || data.canManage);
+  }
+  /**
+   * A workflow a team shares with me is its owner's to edit, copy, export or delete: a shared one carries
+   * no capability field, so the menu offers only opening it, and running it when shared at run.
+   */
+  function sharedLevel(row: WorkflowSummary): "view" | "run" | null {
+    const sharing = sharingOf(row);
+    return sharing?.origin === "team" ? (sharing.share?.level === "run" ? "run" : "view") : null;
   }
 
   const columns = $derived<DataTableColumn<WorkflowSummary>[]>([
@@ -288,6 +304,7 @@
             <SearchIcon class="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" aria-hidden="true" />
             <Input type="search" bind:value={query} placeholder={copy.search} aria-label={copy.search} class="tap-target pl-8" data-testid="workflows-search" />
           </div>
+          <OriginFilter items={origins} bind:value={origin} testId="workflows-origin" />
           <!-- The numbers this chooses stand in a column that is not drawn below xl, so the control is not either. -->
           <div role="group" aria-label={copy.outcomes.periodLabel} class="hidden items-center gap-1 xl:flex" data-testid="workflows-period">
             {#each OUTCOME_PERIODS as days (days)}
@@ -304,6 +321,7 @@
                   {#if workflow.lastCheckedAt}
                     <span class="text-muted-foreground block truncate text-xs md:hidden" data-testid="workflow-row-last-checked-narrow">{fmt(copy.listColumn.lastChecked, { time: formatFlowDateTime(workflow.lastCheckedAt, i18n.locale) })}</span>
                   {/if}
+                  <ShareBadge sharing={sharingOf(workflow)} testId="workflow-row-share" />
                   <WorkflowPaused {workflow} place="row" />
                   {#if workflow.concurrencyGroup && workflow.concurrencyGroup.waiting > 0}
                     <span class="text-muted-foreground block text-xs font-normal break-words whitespace-normal" data-testid="workflow-row-group-waiting">{fmt(copy.groupWait.listWaiting, { group: workflow.concurrencyGroup.name, count: workflow.concurrencyGroup.waiting })}</span>
@@ -357,12 +375,16 @@
                       {/snippet}
                     </DropdownMenu.Trigger>
                     <DropdownMenu.Content align="end">
-                      {#if mayChange(workflow)}
+                      {#if mayChange(workflow) || sharedLevel(workflow) === "run"}
                         <DropdownMenu.Item onSelect={() => openRun(workflow)} data-testid="workflow-action-run"><PopupIcon icon={PlayIcon} />{copy.actions.run}</DropdownMenu.Item>
                       {/if}
+                      {#if sharedLevel(workflow)}
+                        <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-open"><PopupIcon icon={EyeIcon} />{i18n.t.teamShares.list.open}</DropdownMenu.Item>
+                      {:else}
                       <DropdownMenu.Item onSelect={() => goto(`/workflows/${workflow.id}`)} data-testid="workflow-action-edit"><PopupIcon icon={PencilIcon} />{copy.actions.edit}</DropdownMenu.Item>
                       <DropdownMenu.Item onSelect={() => duplicate(workflow)} data-testid="workflow-action-duplicate"><PopupIcon icon={CopyIcon} />{copy.actions.duplicate}</DropdownMenu.Item>
                       <DropdownMenu.Item onSelect={() => exportOne(workflow)} data-testid="workflow-action-export"><PopupIcon icon={DownloadIcon} />{copy.actions.export}</DropdownMenu.Item>
+                      {/if}
                       {#if mayChange(workflow)}
                         <DropdownMenu.Separator />
                         <DropdownMenu.Item variant="destructive" onSelect={() => { deleting = workflow; deleteOpen = true; }} data-testid="workflow-action-delete"><PopupIcon icon={Trash2Icon} />{copy.actions.delete}</DropdownMenu.Item>

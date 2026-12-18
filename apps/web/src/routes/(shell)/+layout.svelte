@@ -126,6 +126,9 @@
     provideShellState({
       hosts: data.hosts,
       hostsOk: data.hostsOk,
+      teamSharing: data.teamSharing,
+      sharedSessions: data.sharedSessions,
+      sharedSessionsOk: data.sharedSessionsOk,
       prefs: data.prefs,
       prefsOk: data.prefsOk,
       userId: data.user.id,

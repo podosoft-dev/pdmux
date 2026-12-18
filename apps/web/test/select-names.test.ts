@@ -40,6 +40,7 @@ const FIXED_VOCABULARY: Record<string, number> = {
   "lib/settings/general-settings.svelte": 2, // language, theme
   "lib/settings/http-connection-dialog.svelte": 2, // kinds
   "lib/settings/panels/access.svelte": 2, // days, tier
+  "lib/team-shares/team-shares.svelte": 1, // share levels
   "lib/workflows/components/approvers-field.svelte": 1, // a fixed prompt
   "lib/workflows/components/check-rules-field.svelte": 3, // rule kinds
   "lib/workflows/components/concurrency-settings.svelte": 1, // lock group modes

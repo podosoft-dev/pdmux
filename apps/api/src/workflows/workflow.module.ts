@@ -1,5 +1,7 @@
 import { JOBS, RATE_LIMIT_ROUTES, type Unsubscribe } from "@podosoft/podokit-runtime";
-import { SqlWorkflowMembers } from "./approval-named";
+import { SqlWorkflowMembers, TeamWorkflowMembers } from "./approval-named";
+import { MEMBERSHIPS } from "../auth/memberships";
+import { teamSharingEnabled } from "../fleet/team-sharing-enabled";
 import { exitTextOf } from "@pdmux/core";
 import { Elysia } from "elysia";
 
@@ -107,7 +109,10 @@ export const workflowModule: PodokitModule = {
     });
     engine.setPorts({ notifier: notices, events: notices });
     setNotifyActionHandler(WORKFLOW_DECIDE_ACTION, notices.actionHandler());
-    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId), new SqlWorkflowMembers(dataSource));
+    // A personal workflow's approvers are its owner's teammates while team sharing is on (`TeamWorkflowMembers`).
+    const sqlMembers = new SqlWorkflowMembers(dataSource);
+    const members = new TeamWorkflowMembers(sqlMembers, () => services.tryResolve(MEMBERSHIPS), teamSharingEnabled, (ids) => sqlMembers.userNames(ids));
+    const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId), members);
 
     services.resolve(ACCESS_POLICY).register("POST", WORKFLOW_HOOK_ROUTE, "public");
     const budgets = services.tryResolve(RATE_LIMIT_ROUTES);

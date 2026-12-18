@@ -66,5 +66,6 @@ export function relayMessages(t: Messages): RelayMessages {
     dropped: (bytes: number) => t.dash.terminal.dropped.replace("{count}", String(bytes)),
     failed: (message: string) => t.dash.terminal.failed.replace("{message}", message),
     sessionMissing: t.pdmux.pane.restoredMissing,
+    paneAccessEnded: t.pdmux.pane.shareEnded,
   };
 }

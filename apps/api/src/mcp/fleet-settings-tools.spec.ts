@@ -115,6 +115,22 @@ describe("[TC-PDMCP-074] the application's switches", () => {
     expect(report.locked.map((entry) => entry.name)).toEqual(["mcpEnabled"]);
   });
 
+  it("[TC-PDMCP-074] keeps team sharing out: neither listed nor settable, even when it is on", async () => {
+    const { gateway, flags, store } = setup();
+    store.values.teamSharing = true;
+    const report = await gateway.appFlags();
+    expect(Object.keys(report.flags)).not.toContain("teamSharing");
+    expect(report.settable).not.toContain("teamSharing");
+    expect(report.locked.map((entry) => entry.name)).not.toContain("teamSharing");
+    // Turning sharing on or off is a person's act on the admin Settings page.
+    for (const value of [true, false]) {
+      expect(await refusal(gateway.appFlagsSet({ teamSharing: value }))).toMatchObject({ code: "APP_FLAG_UNKNOWN", details: { unknown: ["teamSharing"] } });
+      expect((await refusal(gateway.appFlagsSet({ automationEnabled: true, teamSharing: value }))).code).toBe("APP_FLAG_UNKNOWN");
+    }
+    expect(flags.setMany).not.toHaveBeenCalled();
+    expect(store.values.teamSharing).toBe(true);
+  });
+
   it("[TC-PDMCP-074] changes a switch through the settings service, as the Settings page does", async () => {
     const { gateway, flags, audit, store } = setup();
     const report = await gateway.appFlagsSet({ automationEnabled: true });

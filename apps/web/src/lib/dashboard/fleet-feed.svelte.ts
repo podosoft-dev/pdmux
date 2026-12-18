@@ -37,6 +37,12 @@ export interface FleetFeedOptions {
   includeHistory?: boolean;
   /** Injectable for tests; one is created otherwise. */
   connection?: ServerConnection;
+  /**
+   * A second read that lands in the same tick as every host read (team sharing's shared sessions), so a
+   * screen built from both never sees one without the other. It starts with the host read and resolves
+   * to what applies it; it must not reject. Applied only when the host read succeeded.
+   */
+  alongside?: () => Promise<() => void>;
 }
 
 export class FleetFeed {
@@ -54,6 +60,7 @@ export class FleetFeed {
   readonly windowSec: number;
   private readonly pollMs: number;
   private readonly includeHistory: boolean;
+  private readonly alongside: (() => Promise<() => void>) | null;
   private hostTimer: ReturnType<typeof setInterval> | null = null;
   private historyTimer: ReturnType<typeof setInterval> | null = null;
   private historyBusy = false;
@@ -91,6 +98,7 @@ export class FleetFeed {
       },
     });
     this.includeHistory = options.includeHistory !== false;
+    this.alongside = options.alongside ?? null;
     this.hosts = options.initialHosts ?? [];
     this.windowSec = options.windowSec ?? 3600;
     this.pollMs = Math.max(MIN_POLL_MS, (options.heartbeatSec ?? 5) * 1000);
@@ -205,8 +213,12 @@ export class FleetFeed {
   }
 
   private async fetchHosts(): Promise<void> {
+    const alongside = this.alongside?.() ?? null;
     try {
-      this.hosts = await hostsApi.list();
+      const hosts = await hostsApi.list();
+      const land = alongside ? await alongside : null;
+      this.hosts = hosts;
+      land?.();
       this.lastSuccessAt = Date.now();
       this.error = null;
       this.connection.alive();

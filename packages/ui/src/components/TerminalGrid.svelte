@@ -41,6 +41,7 @@
 	import type { TerminalAdapter } from '../adapters/terminal-adapter.js';
 	import type { TerminalSurfaceFactory } from '../adapters/terminal-surface.js';
 	import type { FileLinkAnswer, FileLinkTarget } from '../adapters/terminal-file-links.js';
+	import { HostNames } from '../host-names.js';
 	import EmptyCell from './EmptyCell.svelte';
 	import TerminalPane from './TerminalPane.svelte';
 
@@ -111,6 +112,8 @@
 		slab?: false | { background: string; foreground: string; dark: boolean };
 		/** The same per host, when the app can tell hosts apart; it wins over `connectionLost`. */
 		connectionLostFor?: (hostId: string) => boolean;
+		/** Panes the person reaches at view level only (`TerminalPane.readOnly`): no input, no key row. */
+		readOnlyFor?: (slot: TerminalSlot) => boolean;
 		/** Passed straight to the pane — `null` means the ask failed. See `TerminalPane`. */
 		onReadHistory?: (
 			slot: TerminalSlot,
@@ -155,6 +158,7 @@
 		transportFor,
 		connectionLost = false,
 		connectionLostFor,
+		readOnlyFor,
 		slab = false,
 	}: Props = $props();
 
@@ -266,7 +270,9 @@
 			.map((node) => ({ index: Number(node.dataset.pdmuxCell), rect: node.getBoundingClientRect() }));
 	}
 
-	const hostName = (hostId: string): string => hosts.find((h) => h.id === hostId)?.name ?? hostId;
+	// The last name a host had while listed: a pane whose host left the list (its share ended) keeps naming it.
+	const knownHostNames = new HostNames();
+	const hostName = $derived(knownHostNames.read(hosts));
 	// Mounted targets keep their original creation intent; personal display metadata
 	// follows the current layout without recreating the PTY or its surface.
 	const presentedSlot = (slot: TerminalSlot): TerminalSlot => {
@@ -336,6 +342,7 @@
 			{diagnostics}
 			transport={transportFor ? transportFor(slot.hostId) : transport}
 			connectionLost={connectionLostFor ? connectionLostFor(slot.hostId) : connectionLost}
+			readOnly={readOnlyFor?.(slot) ?? false}
 			onDragStart={(index) => {
 				dragFrom = index;
 				rects = measure();

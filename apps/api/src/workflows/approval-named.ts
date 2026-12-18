@@ -1,5 +1,6 @@
 import { approvalApprovers, fillApprovalFacts, type ApprovalFact, type TemplateContext } from "@pdmux/core";
 import type { DataSource } from "typeorm";
+import type { Memberships } from "../auth/memberships";
 
 /**
  * What an approval keeps from its config when it opens: its facts, filled once, and the members it
@@ -62,4 +63,68 @@ export class SqlWorkflowMembers implements WorkflowMembers {
     )) as Array<{ id: string; name: string | null; email: string | null }>;
     return new Map(rows.map((row) => [row.id, row.name && row.name.length > 0 ? row.name : (row.email ?? row.id)]));
   }
+
+  /** The names of these users, by id (the email when a name is empty), whatever organization they are in. */
+  async userNames(userIds: readonly string[]): Promise<Map<string, string>> {
+    if (userIds.length === 0) return new Map();
+    const rows = (await this.dataSource.query('SELECT "id", "name", "email" FROM "user" WHERE "id" = ANY($1)', [[...userIds]])) as Array<{ id: string; name: string | null; email: string | null }>;
+    return new Map(rows.map((row) => [row.id, row.name && row.name.length > 0 ? row.name : (row.email ?? row.id)]));
+  }
+}
+
+/**
+ * The approvers a personal workflow may name: people who are in a team with its owner now, while team
+ * sharing is on. An organization's approvers stay its members (`organization`).
+ *
+ * ⚠ NAMING IS NOT REACHING. A person named here answers only through a share of the workflow with
+ * their team (`team-access.ts` reaches the step), and never for a run they started themselves
+ * (`WorkflowsService.answerRight`). With sharing off, or teams unreadable, a personal workflow names
+ * nobody, as before.
+ */
+export class TeamWorkflowMembers implements WorkflowMembers {
+  constructor(
+    private readonly organization: WorkflowMembers,
+    private readonly memberships: () => Pick<Memberships, "teams"> | undefined,
+    private readonly enabled: () => Promise<boolean>,
+    private readonly userNames: (userIds: readonly string[]) => Promise<Map<string, string>>,
+  ) {}
+
+  async present(organizationId: string, userIds: readonly string[]): Promise<Set<string>> {
+    const owner = personalOwnerOf(organizationId);
+    return owner === null ? this.organization.present(organizationId, userIds) : new Set(await this.teammates(owner, userIds));
+  }
+
+  async names(organizationId: string, userIds: readonly string[]): Promise<Map<string, string>> {
+    const owner = personalOwnerOf(organizationId);
+    if (owner === null) return this.organization.names(organizationId, userIds);
+    const present = await this.teammates(owner, userIds);
+    return present.length > 0 ? this.userNames(present) : new Map();
+  }
+
+  /** Those of `userIds` in a team with `owner` now; nobody when sharing is off or a read fails. */
+  private async teammates(owner: string, userIds: readonly string[]): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    try {
+      const memberships = this.memberships();
+      if (!memberships || !(await this.enabled())) return [];
+      const owners = new Set((await memberships.teams(owner)).map((team) => team.teamId));
+      if (owners.size === 0) return [];
+      const found: string[] = [];
+      for (const id of new Set(userIds)) {
+        if (id === owner) {
+          found.push(id);
+          continue;
+        }
+        if ((await memberships.teams(id)).some((team) => owners.has(team.teamId))) found.push(id);
+      }
+      return found;
+    } catch (error) {
+      console.error("[workflows] Failed to read the teams of an approval's approvers:", error instanceof Error ? error.message : error);
+      return [];
+    }
+  }
+}
+
+function personalOwnerOf(scope: string): string | null {
+  return scope.startsWith("personal:") && scope.length > "personal:".length ? scope.slice("personal:".length) : null;
 }
