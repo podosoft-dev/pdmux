@@ -92,7 +92,7 @@ func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, err
 	pass := t.observer.Begin()
 	target.Screen = func() (activity.Screen, bool) { return screen, read }
 	judged := pass.Observe(target)
-	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target), aiBefore: aiBefore}
+	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}
 	if judged != nil && judged.Profile != nil {
 		for _, profile := range t.profiles {
 			if profile.ID == *judged.Profile && profile.Launch != nil {

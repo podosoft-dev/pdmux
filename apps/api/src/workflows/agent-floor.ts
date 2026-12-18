@@ -49,6 +49,12 @@ export const AGENT_FLOOR = {
    * refused: it is sent `default`, which it starts with no flag too (`sentPermissionMode`).
    */
   cliMode: "0.1.52-0",
+  /**
+   * An `interrupt` answer's `activity.draftIsLastSent`: the first agent that says whether the text
+   * left in the input box after its stop key is exactly the last text it typed there. With an older
+   * one, `agent.stop` tells the run's own prompt from a person's text by `humanInputAt` alone.
+   */
+  draftIsLastSent: "0.1.52-0",
 } as const;
 
 export type AgentFloor = keyof typeof AGENT_FLOOR;
@@ -72,10 +78,6 @@ export function agentTooOldMessage(floor: AgentFloor): string {
 }
 
 /**
- * The floor a dispatch needs, or null when every agent that takes dispatches understands it.
- * One rule for the workflow engine and the REST and MCP paths, which all end in the same frame.
- */
-/**
  * The mode a start's frame carries. `cli` goes only to an agent that knows it; an older one would
  * drop the frame, so it is sent `default`, which every agent before `cliMode` starts with no
  * permission flag, as `cli` asks.
@@ -85,6 +87,10 @@ export function sentPermissionMode<M extends string>(mode: M | undefined, agentV
   return mode === "cli" && !agentAtLeast(agentVersion, "cliMode") ? "default" : mode;
 }
 
+/**
+ * The floor a dispatch needs, or null when every agent that takes dispatches understands it.
+ * One rule for the workflow engine and the REST and MCP paths, which all end in the same frame.
+ */
 export function dispatchFloor(action: string, request: { permissionMode?: string }): AgentFloor | null {
   if (action === "keys" || action === "interrupt") return "dispatchKeys";
   if (action === "start" && request.permissionMode === "plan") return "planMode";

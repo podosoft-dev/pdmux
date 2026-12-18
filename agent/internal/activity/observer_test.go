@@ -3,6 +3,7 @@ package activity
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -534,6 +535,53 @@ func TestFrontAI(t *testing.T) {
 		pass := observerAt(t, fakeTable{procs: []Proc{shell}}, &now, nil).Begin()
 		if got := pass.FrontAI(Target{Key: "t-a-1", ShellPID: 999}); got != 0 {
 			t.Errorf("a terminal whose process is gone: %d", got)
+		}
+	})
+}
+
+func TestFrontGroup(t *testing.T) {
+	now := time.Unix(1_784_000_000, 0)
+	shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "bash"}
+	group := func(procs []Proc, target Target) []int {
+		return observerAt(t, fakeTable{procs: procs}, &now, nil).Begin().FrontGroup(target)
+	}
+
+	t.Run("[TC-PDAUTO-299] a launcher and the CLI it runs are one group in front: both PIDs, whichever a hook names", func(t *testing.T) {
+		procs := []Proc{shell, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "env"}, {PID: 650, PPID: 600, PGID: 600, TPGID: 600, Comm: "claude"}}
+		if got := group(procs, Target{Key: "t-a-1", ShellPID: 100}); !slices.Equal(got, []int{600, 650}) {
+			t.Fatalf("launcher and child: %v, want [600 650]", got)
+		}
+		// The group the terminal reports wins over the shell's own view.
+		if got := group(procs, Target{Key: "t-a-1", ShellPID: 100, ForegroundPgid: 600}); !slices.Equal(got, []int{600, 650}) {
+			t.Fatalf("reported group: %v, want [600 650]", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-299] a pane whose own process is the CLI is the CLI in front, which FrontAI does not name", func(t *testing.T) {
+		procs := []Proc{{PID: 700, PPID: 1, PGID: 700, TPGID: 700, Comm: "claude"}}
+		pass := observerAt(t, fakeTable{procs: procs}, &now, nil).Begin()
+		target := Target{Key: "t-a-2", ShellPID: 700}
+		if got := pass.FrontGroup(target); !slices.Equal(got, []int{700}) {
+			t.Fatalf("pane process is the CLI: %v, want [700]", got)
+		}
+		if got := pass.FrontAI(target); got != 0 {
+			t.Fatalf("FrontAI names %d; this case is FrontGroup's alone", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-299] a group in front with no AI program, or no group, is nil: no record may count as the CLI's", func(t *testing.T) {
+		for _, c := range []struct {
+			name   string
+			procs  []Proc
+			target Target
+		}{
+			{"a pager in front", []Proc{shell, {PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "less"}}, Target{Key: "t-a-1", ShellPID: 100}},
+			{"the shell itself in front", []Proc{{PID: 100, PPID: 1, PGID: 100, TPGID: 100, Comm: "bash"}, {PID: 600, PPID: 100, PGID: 600, TPGID: 100, Comm: "claude"}}, Target{Key: "t-a-1", ShellPID: 100}},
+			{"a terminal whose process is gone", []Proc{shell}, Target{Key: "t-a-1", ShellPID: 999}},
+		} {
+			if got := group(c.procs, c.target); got != nil {
+				t.Errorf("%s: %v, want nil", c.name, got)
+			}
 		}
 	})
 }

@@ -174,7 +174,7 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
-import { STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
+import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
 import { refusedBusy, resendLook, resendMark, resendOf, type Resend, type WaitedTurn } from "./resend";
 import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
@@ -3355,9 +3355,10 @@ export class WorkflowEngine {
    * is never before the dispatch completed. Per session, not per host: a run that holds
    * two sessions on one host must not wait on one for a prompt it sent to the other. A
    * step recorded before steps named their session counts for its host, as it did then.
+   * `types` narrows it to those steps: `agent.stop` asks for the run's prompts alone (`PROMPT_SENDS`).
    */
-  private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession): Promise<TurnSend | null> {
-    const steps = await this.repos.steps.find({ where: { runId: run.id, status: In([...SENDS_FROM]), nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.stop", TASK_TYPE]) } });
+  private async lastSend(run: WorkflowRun, definition: WorkflowDefinition, session: HeldSession, types: readonly string[] = ["agent.start", "agent.prompt", "agent.answer", "agent.stop", TASK_TYPE]): Promise<TurnSend | null> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id, status: In([...SENDS_FROM]), nodeType: In([...types]) } });
     let latest: TurnSend | null = null;
     for (const step of steps) {
       if (step.hostId !== session.hostId || !definition.nodes.some((candidate) => candidate.id === step.nodeId)) continue;
@@ -3990,6 +3991,7 @@ export class WorkflowEngine {
         return { online: view.online, agentVersion: view.agentVersion, receivedAt, listed: found !== undefined, activity: found?.activity };
       },
       lastSendDoneAt: async () => (await this.lastSend(run, definition, session))?.doneAt ?? null,
+      lastPromptDoneAt: async () => (await this.lastSend(run, definition, session, PROMPT_SENDS))?.doneAt ?? null,
       exitText: async (program) => (this.deps.exitTextOf ? this.deps.exitTextOf(run.organizationId, program) : exitTextOf([], program)),
       save: async (current, output) => {
         const moved = await this.repos.steps.update({ id: current.id, status: "running" }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));

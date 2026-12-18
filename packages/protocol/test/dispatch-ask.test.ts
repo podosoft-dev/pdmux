@@ -148,7 +148,7 @@ describe('[TC-PDPROTO-021] dispatch keys, interrupt and plan, and what a CLI ask
 			'folderTrustWhy', 'lines', 'message',
 		]);
 		expect(Object.keys(muxActivitySchema.shape).sort()).toEqual([
-			'ask', 'background', 'conversation', 'effort', 'ended', 'humanAnswerAt', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'permissionMode', 'profile', 'program', 'since', 'source', 'state',
+			'ask', 'background', 'conversation', 'draftIsLastSent', 'effort', 'ended', 'humanAnswerAt', 'humanInputAt', 'humanInputBy', 'lastOutputAt', 'model', 'permissionMode', 'profile', 'program', 'since', 'source', 'state',
 		]);
 		expect(Object.keys(muxAskSchema.shape).sort()).toEqual(['id', 'kind', 'mode', 'path', 'questions', 'text', 'tool', 'truncated']);
 		expect(agentDispatchSchema.shape.action.options).toEqual(['send', 'start', 'screen', 'keys', 'interrupt']);

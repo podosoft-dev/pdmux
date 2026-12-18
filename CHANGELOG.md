@@ -6,12 +6,16 @@
 
 - **A coding CLI started in the default permission mode now asks first.** The editor calls that
   mode **Ask first**, and the agent starts the CLI with that CLI's flag for the mode that asks
-  before it edits a file or runs a command, whatever the CLI's or the account's own settings say:
-  Claude Code `--permission-mode default`, Codex a read-only sandbox with
-  `--ask-for-approval on-request`, Gemini CLI `--approval-mode default`. Before, such a start typed
-  the bare command, so a CLI set to run without asking (Claude Code in auto mode, for one) did.
+  before it edits a file or runs a command: Claude Code `--permission-mode default`, Codex a
+  read-only sandbox with `--ask-for-approval on-request`, Gemini CLI `--approval-mode default`.
+  What the account's settings already allow still runs without a question: the commands on Claude
+  Code's allow list (`permissions.allow`, managed settings included), and the commands that only
+  read files, which Codex runs inside its read-only sandbox. Before, such a start typed the bare
+  command, so a CLI set to run without asking (Claude Code in auto mode, for one) did.
   Existing workflows change with no edit: their `agent.start` steps in the default mode ask from
-  the first start after the host's agent updates. opencode has no such flag and still starts on its
+  the first start after the host's agent updates. The same holds where an organization defines its
+  own path for a built-in CLI: such a definition has no field for the mode that asks, and the agent
+  starts it with the built-in's flag for Ask first rather than bare. opencode has no such flag and still starts on its
   own permission rules.
   To keep a step from asking, open it and choose a mode that never asks under **Permissions**:
   **Ask before nothing (bypass)**, offered for every built-in CLI, or, for Claude Code, **The CLI
@@ -19,6 +23,31 @@
   To leave it to the CLI, choose **Follow CLI settings**: the agent starts the CLI with no
   permission flag, so the CLI's and the account's own settings decide whether it asks, as the
   default mode did before. A host whose agent is older than this release starts it the same way.
+- **A CLI too old for the Ask first flags fails the start.** Gemini CLI has to know
+  `--approval-mode default`, and Codex `--sandbox` and `--ask-for-approval`; an older one refuses
+  the flag and exits, and the step's start fails instead of running the CLI on its own settings.
+  Update the CLI on that host, or open the step and choose **Follow CLI settings** under
+  **Permissions** to start it with no permission flag.
+
+### Changed
+
+- **`agent.stop` tells two more ways a stop went wrong.** A prompt the CLI put back in its input
+  box when the stop key reached it is reported as the run's own prompt (`STOP_PROMPT_RETURNED`):
+  with any agent when nobody typed in the session since the run's last request, and with agents
+  0.1.52 or later also by the box's text. With agents 0.1.52 or later, a permission question the
+  stop key closed is reported as `STOP_QUESTION_REFUSED`, which names the tool the question asked
+  about when the CLI's hook did.
+- **`agent.stop` sees more of what its stop key did.** It now sees a question its stop key closed
+  even when Claude Code reports only an `Interrupt` hook, with no question hook before it, and with
+  agent 0.1.52 or newer it recognises the run's own prompt put back in the input box by its text,
+  not only by the time of a person's last input. As root, the agent no longer reads a service file
+  that has another name or another owner, or that it reaches through a link another account made.
+
+### Fixed
+
+- **A start whose host could not be read just before it was sent now fails at once as
+  `HOST_READ_FAILED`.** Nothing was sent, the session is freed, and trying the step again starts the
+  CLI as a first start would. Before, the request was left waiting while it held the session.
 
 ## 0.25.0
 

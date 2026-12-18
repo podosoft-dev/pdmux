@@ -29,6 +29,10 @@ type HookUpdate struct {
 	// Ended is how a turn ended (EndedStop, EndedInterrupt, EndedFailure), ""
 	// when this event says nothing about it.
 	Ended string
+	// Refused says the event closed the question held without an answer: Claude
+	// Code's Interrupt with `reason: permission_denied`, which is all it sends
+	// when the stop key closes a permission dialog (HookRecord.Refused).
+	Refused bool
 	// Prompt says a person submitted a prompt (UserPromptSubmit, less the
 	// prompts the CLI submits itself: automaticPrompt).
 	Prompt bool
@@ -99,7 +103,12 @@ func ParseHook(adapter string, payload []byte) (HookUpdate, bool) {
 			case "StopFailure":
 				update.Ended = EndedFailure
 			case "Interrupt":
+				// `{"hook_event_name":"Interrupt","source":"user","reason":…,"via":"terminal"}`:
+				// `stop` for Escape on a turn, `permission_denied` for Escape on a
+				// permission dialog, and no Stop after either (Claude Code 2.1.345
+				// and 2.1.346, 2026-12-13).
 				update.Ended = EndedInterrupt
+				update.Refused = stringOf(raw["reason"]) == "permission_denied"
 			}
 		case "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PostToolBatch", "PreCompact", "PostCompact":
 			update.State = StateBusy

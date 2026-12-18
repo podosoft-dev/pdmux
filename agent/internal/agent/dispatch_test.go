@@ -74,7 +74,7 @@ func quick() dispatcher {
 			profiles[i].Launch = &copied
 		}
 	}
-	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, keyGap: time.Millisecond, keysSettle: 20 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, keyGap: time.Millisecond, keysSettle: 20 * time.Millisecond, askHookWait: 150 * time.Millisecond, askHookEvery: 2 * time.Millisecond}
 }
 
 // dialog is a CLI asking a question that redraws a while after a key: until

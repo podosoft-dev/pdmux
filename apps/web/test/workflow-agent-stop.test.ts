@@ -16,7 +16,7 @@ const lang = vi.hoisted(() => ({ locale: "en", messages: {} as unknown }));
 vi.mock("$app/state", () => ({ page: { get data() { return lang; } } }));
 lang.messages = english;
 
-const CODES = ["STOP_ASKED", "STOP_ASKING", "STOP_BUSY", "STOP_DRAFT", "STOP_NOT_AI", "STOP_NO_COMMAND", "STOP_UNCONFIRMED"] as const;
+const CODES = ["STOP_ASKED", "STOP_ASKING", "STOP_BUSY", "STOP_DRAFT", "STOP_NOT_AI", "STOP_NO_COMMAND", "STOP_PROMPT_RETURNED", "STOP_QUESTION_REFUSED", "STOP_UNCONFIRMED"] as const;
 
 function step(output: Record<string, unknown>, extra: Partial<WorkflowStepView> = {}): WorkflowStepView {
   return {
@@ -61,9 +61,9 @@ describe("agent.stop on the run page", () => {
       korean.workflows.stopRun.ended.replace("{program}", "mycli"),
     ]);
     expect(stopLines(step({ ...ended, program: null, alreadyStopped: true }), english.workflows.stopRun)).toEqual(["The session was already at its shell, so nothing was typed."]);
-    // Never an end that was not seen.
-    expect(stopLines(step(ended, { status: "failed", code: "STOP_UNCONFIRMED" }), english.workflows.stopRun)).toEqual([]);
-    expect(stopLines(step(ended, { status: "waiting" }), english.workflows.stopRun)).toEqual([]);
+    // Never an end that was not seen: only the CLI it set out to end.
+    expect(stopLines(step(ended, { status: "failed", code: "STOP_UNCONFIRMED" }), english.workflows.stopRun)).toEqual(["It set out to end Claude Code."]);
+    expect(stopLines(step(ended, { status: "waiting" }), english.workflows.stopRun)).toEqual(["It set out to end Claude Code."]);
     const body = detail(step(ended));
     expect(body).toContain("Ended Claude Code; the session is back at its shell.");
     const rows = [...body.matchAll(/<dt[^>]*>([^<]*)<\/dt>/g)].map((match) => match[1]);
@@ -78,6 +78,47 @@ describe("agent.stop on the run page", () => {
     expect(ko).toMatch(/\p{Script=Hangul}.*\.$/u);
     for (const text of [en, ko]) expect(text).not.toContain(code);
     expect(detail(step(ended, { status: "failed", code, message: "engine words" }))).toContain(en.replaceAll("'", "&#39;").slice(0, 20));
+  });
+
+  it("[TC-PDAUTO-285] says what the refused question was about in a sentence, and lists no raw tool row", () => {
+    const refused = { interrupted: true, sentAt: null, sessionKey: "$1", refusedTool: "Bash" };
+    const failed = { status: "failed", code: "STOP_QUESTION_REFUSED" } as const;
+    for (const copy of [english.workflows.stopRun, korean.workflows.stopRun]) {
+      expect(copy.refusedTool).toContain("{tool}");
+      expect(stopLines(step(refused, failed), copy)).toEqual([copy.interrupted, copy.refusedTool.replace("{tool}", "Bash")]);
+    }
+    expect(stopLines(step(refused, failed), english.workflows.stopRun)[1]).toBe("The refused question asked whether it may use Bash.");
+    // No tool named by the hook: the code's sentence alone says what happened.
+    const { refusedTool: _named, ...unnamed } = refused;
+    expect(stopLines(step(unnamed, failed), english.workflows.stopRun)).toEqual([english.workflows.stopRun.interrupted]);
+    const body = detail(step(refused, failed));
+    expect(body).toContain("The refused question asked whether it may use Bash.");
+    expect([...body.matchAll(/<dt[^>]*>([^<]*)<\/dt>/g)].map((match) => match[1])).not.toContain("refusedTool");
+  });
+
+  it("[TC-PDAUTO-296] names the CLI it set out to end in a sentence, and lists no raw program row", () => {
+    const stopped = { program: "claude", interrupted: true, sentAt: null, sessionKey: "$1" };
+    const unconfirmed = { status: "failed", code: "STOP_UNCONFIRMED" } as const;
+    for (const copy of [english.workflows.stopRun, korean.workflows.stopRun]) {
+      expect(copy.program).toContain("{program}");
+      expect(stopLines(step(stopped, unconfirmed), copy)).toEqual([copy.program.replace("{program}", "Claude Code"), copy.interrupted]);
+      // A program the step does not know is named as the host reported it.
+      expect(stopLines(step({ ...stopped, program: "mycli", interrupted: false }, unconfirmed), copy)).toEqual([copy.program.replace("{program}", "mycli")]);
+    }
+    expect(stopLines(step(stopped, unconfirmed), english.workflows.stopRun)[0]).toBe("It set out to end Claude Code.");
+    // An end it saw names the CLI once, in the end's sentence; a session already at its shell had none.
+    expect(stopLines(step(ended), english.workflows.stopRun)).toEqual(["Ended Claude Code; the session is back at its shell."]);
+    expect(stopLines(step({ ...ended, program: null, alreadyStopped: true }), english.workflows.stopRun)).toEqual([english.workflows.stopRun.alreadyStopped]);
+    // A session already at its shell when the step looked: no CLI was ended, so none is named, though an earlier look named one.
+    for (const copy of [english.workflows.stopRun, korean.workflows.stopRun]) {
+      expect(stopLines(step({ ...ended, alreadyStopped: true }), copy)).toEqual([copy.alreadyStopped]);
+    }
+    expect(stopLines(step({ ...ended, alreadyStopped: true }), english.workflows.stopRun)).toEqual(["The session was already at its shell, so nothing was typed."]);
+    for (const view of [step(stopped, unconfirmed), step(ended), step({ ...stopped, refusedTool: "Bash" }, { status: "failed", code: "STOP_QUESTION_REFUSED" }), step(stopped, { status: "waiting", finishedAt: null })]) {
+      const body = detail(view);
+      expect([...body.matchAll(/<dt[^>]*>([^<]*)<\/dt>/g)].map((match) => match[1])).not.toContain("program");
+      expect(body).toContain("Claude Code");
+    }
   });
 });
 

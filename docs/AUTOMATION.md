@@ -522,7 +522,13 @@ A `/compact` typed at the prompt fires `PreCompact`, `SessionStart` and `PostCom
 - **`interrupt`** stops a busy or waiting AI CLI with the profile's interrupt key (`escape`
   unless the profile names another) and waits for it to be idle (`INTERRUPT_NO_EFFECT`
   otherwise). An idle CLI is answered at once. With `busyOnly` (agent 0.1.51) a waiting one gets
-  no key and the answer is `NOT_READY`: the key would refuse its question.
+  no key and the answer is `NOT_READY`: the key would refuse its question. A question that opens
+  between that look and the key is refused all the same. From agent 0.1.52, when the CLI's hook
+  record holds a question reported from a second before the look up to the look that saw the CLI
+  idle again, a `busyOnly` answer is `QUESTION_REFUSED` instead of `ok`; its message ends with the
+  tool the hook named, in parentheses, when that name is 1 to 64 letters, digits, `_`, `-`, `.` or
+  `:`. A question reported after that look began may have opened once the CLI was idle, and the
+  caller sees it on its next look. Without hooks the answer is `ok`, as before.
 - Both keep every check of §2: same foreground process group, same input sequence, and the
   session lock. A native session in an engine older than this feature answers
   `SESSION_ENGINE_UPDATE_REQUIRED`; in tmux the keys go through `send-keys` by name.

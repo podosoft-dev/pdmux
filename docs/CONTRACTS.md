@@ -721,6 +721,18 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `busyOnly` (default `false`) keeps an `interrupt` off a question: in `waiting` the agent answers
   `NOT_READY` and presses nothing, because the key would refuse what the CLI asks. The server sets
   it for the `agent.stop` step. An agent before 0.1.51 ignores the field and presses the key.
+  From agent 0.1.52, a `busyOnly` interrupt whose key refused a question the CLI opened as it went
+  in (the CLI's hook reported it from a second before the last look before the key up to the look
+  that saw the CLI idle again) answers `QUESTION_REFUSED` instead of `ok`; the message ends with the tool the hook named, in
+  parentheses, when it named one. An `Interrupt` hook with reason `permission_denied` at or after the
+  key counts as such a refused question too, also when no hook reported the question open before it
+  (Claude Code may send only `PreToolUse` and then that `Interrupt`); one with reason `stop` does not.
+  When no CLI can be told in front, an open question in the terminal's hook record counts as refused,
+  so nothing is typed into it. The key was pressed, so the server keeps the request as `failed`,
+  not `refused`. The agent waits up to half a second after the look that saw the CLI idle for a hook
+  still on its way; a request whose `timeoutMs` ends during that wait answers `DISPATCH_TIMEOUT`,
+  never `ok`, and a person decides (`needs-attention`). Interrupt codes: `ok`, `INTERRUPT_NO_EFFECT`, `QUESTION_REFUSED`, `NOT_READY`, and
+  the guard codes `send` has.
 - `permissionMode` is `default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto` (agent 0.1.49) or `cli` (agent 0.1.52);
   `start` adds the arguments the profile lists for that mode and refuses a mode the profile has none for. `default` with no
   arguments listed and `cli` add none: `cli` leaves the CLI to its own settings and the account's. The server sends an older
@@ -833,6 +845,14 @@ parsing a newer agent's heartbeat:
   unknown, not zero. Both are whole numbers from 0 to 999; the agent cuts a larger one, since a value
   outside them rejects the whole heartbeat. Counts only, never a task's description or command. An
   older server drops the field ([`AUTOMATION.md`](AUTOMATION.md) §2.2).
+- `draftIsLastSent` (optional, agent 0.1.52) is only on a dispatch's answer after the `interrupt`
+  key, while `state` is `draft`: whether the text in the AI CLI's input box is exactly the last text
+  the agent typed into that terminal (the prompt mark taken off, the rows the CLI wrapped joined).
+  `true` says the CLI put back what was sent; `false` says it is something else, if only by a
+  character. Absent in heartbeats, on every other answer, when the agent remembers no text it sent
+  there, and from older agents. The server trusts it only from an agent of 0.1.52 or newer, and only
+  while the later report it decides on shows the same draft: the same `since`, and the same
+  `lastOutputAt` where the session engine reports one. Otherwise it judges by `humanInputAt` alone.
 
 ## C6-7. Local request frames (`local` / `localResult`)
 

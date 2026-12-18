@@ -68,6 +68,10 @@ type dispatchLook struct {
 	// aiPID is the AI CLI in front that the session's shell started
 	// (activity.Pass.FrontAI); 0 when there is none or it cannot be told.
 	aiPID int
+	// front is the processes of the terminal's foreground group when an AI CLI
+	// is among them (activity.Pass.FrontGroup), whichever of them a hook names;
+	// nil when none is, or it cannot be told.
+	front []int
 	// aiBefore is the same, by a process check made before the look read the
 	// screen: an ordered look's own (orderedTarget), or the later check of the
 	// look before it (startLook). A CLI that came to the front while the screen
@@ -129,6 +133,10 @@ type dispatcher struct {
 	// keysSettle is how long an answer's keys have to leave the question asked
 	// before its text goes in (see keys).
 	keysSettle time.Duration
+	// askHookWait is how long a stop key that left the CLI idle waits for a hook
+	// still on its way to say whether the key refused a question, and
+	// askHookEvery how often it reads the record meanwhile (refusedAsk).
+	askHookWait, askHookEvery time.Duration
 	// observer learns of the prompts a dispatch submits and the interrupts and
 	// keys it presses; nil leaves it uninformed.
 	observer *activity.Observer
@@ -159,7 +167,7 @@ func (d dispatcher) marked(seen dispatchLook, profile string) {
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
-	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond, askHookWait: 500 * time.Millisecond, askHookEvery: 20 * time.Millisecond}
 }
 
 // ownPrompt tells the observer a prompt of the dispatch's own is under way in
@@ -299,6 +307,9 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	defer d.ownPrompt(seen)()
 	d.noted(ctx, "")
 	d.marked(seen, seen.profile())
+	if d.observer != nil && seen.key != "" {
+		d.observer.NoteSent(seen.key, text)
+	}
 	if seen, err = d.paste(ctx, target, seen, text, readyForPrompt); err != nil {
 		return seen, err
 	}
@@ -532,11 +543,19 @@ func (d dispatcher) settle(ctx context.Context, target dispatchTarget, seen disp
 // interrupt stops an AI CLI's turn with its interrupt key and waits until the
 // CLI is idle. An idle CLI has no turn to stop and gets nothing. With busyOnly, nor
 // does one that asks something: the key would refuse what it asks.
+//
+// ⚠ WITH busyOnly THE KEY CAN STILL REFUSE A QUESTION. One that opens between the
+// look and the key is refused by it, and the CLI is idle again a tenth of a second
+// later (Claude Code 2.1.351: 4 of 91 tries). Where the CLI's hook reported a
+// question in that span, the answer says so (QUESTION_REFUSED), so the caller
+// does not carry on as if nothing was asked; see refusedAsk.
 func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, program string, busyOnly bool) (dispatchLook, error) {
+	lookedAt := time.Now()
 	seen, err := target.look(ctx)
 	if err != nil {
 		return seen, err
 	}
+	before := seen
 	if err := aiInFront(seen, program, "NOT_AI_CLI"); err != nil {
 		return seen, err
 	}
@@ -551,6 +570,7 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 	default:
 		return seen, refuse("NOT_READY", "The session is %s; there is no turn this agent can tell to stop", seen.state())
 	}
+	pressedAt := time.Now()
 	if err := target.press(ctx, seen, d.interruptKey(seen.profile())); err != nil {
 		return seen, err
 	}
@@ -561,6 +581,7 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 		if err := d.wait(ctx, d.pollEvery); err != nil {
 			return seen, refuse("INTERRUPT_NO_EFFECT", "The CLI did not stop in time")
 		}
+		lookAt := time.Now()
 		now, err := target.look(ctx)
 		if err != nil {
 			return now, err
@@ -568,9 +589,109 @@ func (d dispatcher) interrupt(ctx context.Context, target dispatchTarget, progra
 		seen = now
 		switch now.state() {
 		case activity.StateIdle, activity.StateDraft:
+			now = d.sentInBox(now)
+			if busyOnly {
+				return now, d.refusedAsk(ctx, before, now, lookedAt, pressedAt, lookAt)
+			}
 			return now, nil
 		}
 	}
+}
+
+// askLead is how much earlier than the look before the key a question's hook may
+// have come and still count as one that look did not show: the hook and the
+// screen are written apart, and either can come first.
+const askLead = time.Second
+
+// refusedAsk is the answer of a busyOnly interrupt whose key (pressed) a turn
+// under way took and that left the CLI idle: nil, unless the CLI's hook reported a
+// question from askLead before the look before the key (looked) up to the look
+// that saw the CLI idle (idleLook), still open or closed by the key
+// (Observer.AskReported). A question reported after that look began may have
+// opened once the CLI was idle, and the caller sees it on its own next look.
+//
+// ⚠ THE HOOK CAN COME AFTER THE IDLE LOOK. The CLI runs its hooks as programs
+// and draws its screen on its own; either can come first. Until the record
+// speaks of an event after the key, refusedAsk reads it again for up to
+// askHookWait, counted from when the idle look is done: a slow look leaves the
+// whole wait. A dispatch whose time runs out meanwhile answers that error,
+// never ok: a refusal it could not rule out is a person's to judge.
+//
+// Only the record of the CLI the idle look saw in front counts (idle.front, any
+// of its processes): an earlier CLI in the same terminal may have left its
+// question there. ⚠ WHEN NO CLI COULD BE TOLD IN FRONT, ANY RECORD COUNTS: a
+// question nobody can place is taken as refused, so the caller types nothing.
+//
+// The tool the question was about ends the message, in parentheses, when the
+// hook named one in plain characters: the server keeps it with the step.
+func (d dispatcher) refusedAsk(ctx context.Context, before, idle dispatchLook, looked, pressed, idleLook time.Time) error {
+	if d.observer == nil || before.state() != activity.StateBusy {
+		return nil
+	}
+	pids := idle.front
+	if idle.aiPID > 0 && !slices.Contains(pids, idle.aiPID) {
+		pids = append(slices.Clone(pids), idle.aiPID)
+	}
+	deadline := time.Now().Add(d.askHookWait)
+	for {
+		tool, asked, settled := d.observer.AskReported(before.key, pids, looked.Add(-askLead), pressed, idleLook)
+		if asked {
+			if plainTool(tool) {
+				return refuse("QUESTION_REFUSED", "The stop key refused a question that opened as it was pressed (%s)", tool)
+			}
+			return refuse("QUESTION_REFUSED", "The stop key refused a question that opened as it was pressed")
+		}
+		if settled || !time.Now().Before(deadline) {
+			return nil
+		}
+		if err := d.wait(ctx, d.askHookEvery); err != nil {
+			return err
+		}
+	}
+}
+
+// sentInBox is the look after a stop key with what the agent can say of a draft
+// in it: whether the input box holds exactly the last text a dispatch typed into
+// the terminal (activity.BoxHolds), as `draftIsLastSent` on its activity. The
+// look is returned as it was when it is not a draft or no text is remembered.
+func (d dispatcher) sentInBox(look dispatchLook) dispatchLook {
+	if look.state() != activity.StateDraft || d.observer == nil || look.key == "" || look.activity == nil {
+		return look
+	}
+	text := d.observer.SentText(look.key)
+	profile, ok := d.profile(look.profile())
+	if text == "" || !ok {
+		return look
+	}
+	same := activity.BoxHolds(profile, look.screen, text)
+	judged := *look.activity
+	judged.DraftIsLastSent = &same
+	look.activity = &judged
+	return look
+}
+
+// profile is the AI profile id names.
+func (d dispatcher) profile(id string) (activity.Profile, bool) {
+	for _, profile := range d.profiles {
+		if profile.ID == id {
+			return profile, true
+		}
+	}
+	return activity.Profile{}, false
+}
+
+// plainTool says whether a tool name can go into a message as it is: 1 to 64
+// letters, digits, '_', '-', '.' or ':'.
+func plainTool(tool string) bool {
+	if tool == "" || len(tool) > 64 {
+		return false
+	}
+	for _, r := range tool {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.' || r == ':') {
+			return false
+		}
+	}
+	return true
 }
 
 // start types a CLI's command line into an empty shell and waits until the CLI
@@ -1357,7 +1478,7 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 	if early != nil {
 		aiBefore = early.FrontAI(activity.Target{Key: target.Key, ShellPID: *info.PID})
 	}
-	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), aiBefore: aiBefore}, nil
+	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
 }
 
 // press writes the key's bytes through the helper's guarded send. A helper

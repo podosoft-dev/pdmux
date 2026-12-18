@@ -46,6 +46,13 @@ type HookRecord struct {
 	Queued   []QueuedAsk `json:"queued,omitempty"`
 	// Ended is how the last turn ended, "" when the last event does not say.
 	Ended string `json:"ended,omitempty"`
+	// Refused is the question the latest event closed unanswered
+	// (HookUpdate.Refused): when it was last reported open and the tool it named.
+	// Ask is gone by then; nothing else of the question is kept. A question no
+	// event reported open (no PermissionRequest came before the Interrupt) is
+	// kept too, at the Interrupt's own time and with no tool: the reason alone
+	// says a permission question was denied.
+	Refused *RefusedAsk `json:"refused,omitempty"`
 	// Rest is how the main conversation's last turn ended and what it left
 	// running, which a subagent's later events do not change (background.go).
 	Rest TurnRest `json:"rest,omitzero"`
@@ -81,6 +88,13 @@ type HookRecord struct {
 	// outranks an event of this one, whatever its stamps say. A record that
 	// says none is placed by when it was written (unmarkedBoot).
 	Boot string `json:"boot,omitempty"`
+}
+
+// RefusedAsk is a question an event closed unanswered: At is when the CLI last
+// reported it open (Unix milliseconds), Tool the tool it named, "" for none.
+type RefusedAsk struct {
+	At   int64  `json:"at"`
+	Tool string `json:"tool,omitempty"`
 }
 
 // PromptMark is one prompt the hook could not tell was the CLI's own: when
@@ -448,6 +462,9 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		record.Calls = nextCalls(nil, update)
 		record.Rest = TurnRest{}.after(update, stamp)
 	}
+	if update.Refused {
+		record.Refused = refusedOf(previous, sameRun, atMs)
+	}
 	if update.Prompt {
 		mark := PromptMark{At: atMs, Tag: update.PromptTag, Transcript: update.Transcript, ID: update.PromptID, Seq: stamp}
 		record = record.withPrompts(append(record.Prompts(), mark))
@@ -464,6 +481,23 @@ func nextRecord(previous HookRecord, ok bool, adapter string, update HookUpdate,
 		record.Conversation, record.ConversationTranscript = update.Conversation, update.ConversationTranscript
 	}
 	return record
+}
+
+// refusedOf is the question an Interrupt with reason permission_denied closed:
+// the one the record before it held open, when and about what it was reported,
+// or else one nobody reported, at the Interrupt's own time (atMs). Measured
+// with Claude Code 2.1.351 (2026-12-18): a question drawn on the screen as the
+// stop key went in was followed by PreToolUse and then that Interrupt, with no
+// PermissionRequest between them.
+func refusedOf(previous HookRecord, sameRun bool, atMs int64) *RefusedAsk {
+	if !sameRun || previous.State != StateWaiting || previous.Ask == nil {
+		return &RefusedAsk{At: atMs}
+	}
+	refused := RefusedAsk{At: previous.At}
+	if previous.Ask.Tool != nil {
+		refused.Tool = *previous.Ask.Tool
+	}
+	return &refused
 }
 
 // holdsAskFor is whether the record already holds the ask this event repeats:

@@ -245,6 +245,10 @@ type MuxActivity struct {
 	// Background is what the AI CLI said it left running when its turn ended;
 	// only while State is idle. Absent means unknown, and a zero count none.
 	Background *MuxBackground `json:"background,omitempty"`
+	// DraftIsLastSent, only on an interrupt dispatch's answer while State is
+	// draft, says whether the input box holds exactly the last text the agent
+	// typed into the session (activity.BoxHolds). Never in a heartbeat.
+	DraftIsLastSent *bool `json:"draftIsLastSent,omitempty"`
 }
 
 // MuxBackground counts what an AI CLI left running at the end of its turn:

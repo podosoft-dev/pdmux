@@ -2144,13 +2144,26 @@ in it only says that the text went in. This step succeeds **only when the host r
   asks after its exit command (keep the work tree? stop the running job?). The step fails and a person decides. One that
   opens after the host's last report, before the stop key, gets no key either (`STOP_ASKING`): the agent looks at the screen
   once more and then presses. ⚠ **A question that opens between that look and the key, within about a tenth of a second, is
-  still refused by it**: the step goes on to the exit command, and nothing says there was a question. An agent older than
-  0.1.51 does not take that last look, so the gap is longer. Leave `interrupt` off where a question must not be lost.
+  still refused by it** (Claude Code 2.1.351: 4 of 91 tries). Where the CLI's hooks tell of that question (Claude Code's
+  `PermissionRequest`, or its `Interrupt` with reason `permission_denied` after the key, which it may send with no
+  `PermissionRequest` before it), an agent of release 0.1.52 or newer says so, and the step sends no exit command and fails
+  `STOP_QUESTION_REFUSED`, with the tool the question was about in `refusedTool` when the hook named one. With a CLI or a host
+  without hooks, or an older agent, the step goes on to the exit command and nothing says there was a question; an agent older
+  than 0.1.51 does not take that last look either, so the gap is longer. Leave `interrupt` off where a question must not be lost.
+- **Its own prompt back in the input box.** A CLI stopped before its first output may put the prompt it was working on back in
+  its input box (Claude Code does: 52 of the same 91 tries). Text in the input box after the stop key is that prompt, and the
+  step fails `STOP_PROMPT_RETURNED`, by one of two rules. With an agent of release 0.1.52 or newer, the text rule: the agent
+  compares the box with the last text it typed into the session, character by character, and the step takes its word unless a
+  person typed through a viewer after the key, or the report the step decides on shows another draft than the one compared (the
+  session left the draft and came back, or the screen wrote since). Otherwise, the time rule: the run sent this session a request
+  and nobody typed in it since (`humanInputAt`, to the second). Without the key, with no request of the run to the session, or
+  when the rule says no, it is somebody's text (`STOP_DRAFT`). Either way the text stays where it is and nothing is typed.
 - **Already at the shell** is a success with `alreadyStopped: true` and nothing typed. A report from before the run's last
   request to the session does not count: it may be from before the CLI started. That request may be a task's, or one whose
   step failed after it went out: what the host last reported may be the CLI as it was before.
 - **Output.** `program` (its id, or null when none was seen), `alreadyStopped`, `interrupted` (the stop key was pressed),
-  `waitedMs` (from the step's start to the shell), `sentAt` (when the exit command went out, or null) and `sessionKey`.
+  `waitedMs` (from the step's start to the shell), `sentAt` (when the exit command went out, or null) and `sessionKey`;
+  after `STOP_QUESTION_REFUSED`, `refusedTool` when the hook named the tool.
 - **Branches.** `success` and `failure`. None of the failures below is tried again by the node's `retry`, and once the stop key
   was pressed no failure is.
 
@@ -2159,6 +2172,8 @@ in it only says that the text went in. This step succeeds **only when the host r
 | `STOP_ASKING` | the CLI is asking something; nothing was typed |
 | `STOP_BUSY` | it was still working at the time limit; the exit command was not sent |
 | `STOP_DRAFT` | the input box holds text this step did not write; it was left there |
+| `STOP_PROMPT_RETURNED` | after the stop key the CLI put this run's prompt back in its input box; nothing was typed |
+| `STOP_QUESTION_REFUSED` | the stop key refused a question the CLI opened as it went in; the exit command was not sent |
 | `STOP_NOT_AI` | another program is in front, not an AI CLI |
 | `STOP_NO_COMMAND` | nobody wrote how to end this program; nothing was typed or pressed |
 | `STOP_ASKED` | the CLI asks something after its exit command; nothing was answered |

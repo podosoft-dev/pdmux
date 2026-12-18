@@ -30,6 +30,12 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   resend: "engine",
   phase: "engine",
   after: "engine",
+  // What the agent said of the input box after the stop key, and the draft it compared (`agent-stop.ts`): read
+  // back on the stop step's next look to choose between STOP_PROMPT_RETURNED and STOP_DRAFT, whose messages
+  // say it. Never listed.
+  boxSent: "engine",
+  boxSince: "engine",
+  boxOutputAt: "engine",
   doneAt: "engine",
   // What follows the first word of `value`, for a later step's template; a person reads `value`.
   detail: "engine",
@@ -58,6 +64,9 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unconnected: "shown", url: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
+  // The tool a question the stop key refused was about (`agent-stop.ts`): a result a person reads, said as the stop
+  // step's sentence (`stop-view.ts`), so its raw row is not listed again (`STOP_SAID`).
+  refusedTool: "shown",
 };
 
 /** Whether a key of a step's output is the engine's own, never listed as output. A key nobody decided is shown. */

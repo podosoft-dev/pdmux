@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { exitTextOf, WORKFLOW_SCHEMA, type AiProgramSpec } from "@pdmux/core";
-import { muxActivitySchema } from "@pdmux/protocol";
+import { compareVersionStrings, muxActivitySchema } from "@pdmux/protocol";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
@@ -41,9 +41,27 @@ export interface FakeCli {
   state: string;
   profile?: string | undefined;
   program?: string | undefined;
-  /** What the CLI does with its exit command, and with the stop key. */
+  /**
+   * What the CLI does with its exit command, and with the stop key: `refuses-question`, a question
+   * opened as the key went in and the key refused it (an agent that read it from the CLI's hook says so
+   * when told `busyOnly`); `returns-prompt`, the CLI put the prompt back in its input box (Claude Code
+   * before its first output).
+   */
   onExit: "ends" | "ends-at-once" | "asks" | "stays";
-  onInterrupt: "stops" | "ignores";
+  onInterrupt: "stops" | "ignores" | "refuses-question" | "returns-prompt";
+  /** The tool a refused question was about, as the CLI's hook named it. */
+  refusedTool?: string | undefined;
+  /** When a person last typed in the session (seconds), as the host reports it. */
+  humanInputAt?: number | undefined;
+  /**
+   * What `returns-prompt` leaves in the input box; the last text sent when unset. An agent from 0.1.52 on
+   * compares it with the last text it typed there and says whether they are the same (`draftIsLastSent`).
+   */
+  box?: string | undefined;
+  /** The agent says `draftIsLastSent` whatever its version: a field the server must not trust before 0.1.52. */
+  saysBoxAnyVersion?: boolean | undefined;
+  /** When the screen last wrote (seconds), where the session engine reports it; tmux reports none. */
+  lastOutputAt?: number | undefined;
 }
 
 export interface StopHarness {
@@ -58,6 +76,11 @@ export interface StopHarness {
   answersSend: string;
   /** Runs once, the next time a step looks at the host: what somebody else does while that step works. */
   meanwhile: (() => Promise<void>) | null;
+  /**
+   * The agent answers the request it holds as a step takes that request back at its time limit: the
+   * answer comes between the step's two reads of the request, after the time limit. Nothing is woken.
+   */
+  answersAtTakeBack: boolean;
   flags: { automation: boolean };
   options: HarnessOptions;
   /** Runs every job that is due. */
@@ -68,6 +91,8 @@ export interface StopHarness {
   wakeOnOldReport(): Promise<void>;
   /** The agent takes the oldest request it was sent and answers it. */
   agent(): Promise<void>;
+  /** What became of a request, as the server keeps it (`outcomeOf`). */
+  dispatchStatus(id: string): string | null;
   pass(ms: number): Promise<void>;
   /** Another process takes over on the same database, beginning with its sweep: nothing is kept in memory. */
   restart(): Promise<void>;
@@ -118,9 +143,20 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
   const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
   const rows = new Map<string, SessionDispatch>();
   const leases = new Set<string>();
+  // As the agent's observer: `since` moves only when the state or the program does.
+  let entered = { state: "", profile: "", at: 0 };
   const activity = (): Json => {
     const running = cli.state !== "shell" && cli.state !== "program";
-    return { state: cli.state, source: "process", since: Math.floor(clock.now / 1000), ...(running && cli.profile ? { profile: cli.profile } : {}), ...(cli.program ? { program: cli.program } : {}) };
+    if (entered.state !== cli.state || entered.profile !== (cli.profile ?? "")) entered = { state: cli.state, profile: cli.profile ?? "", at: Math.floor(clock.now / 1000) };
+    return {
+      state: cli.state,
+      source: "process",
+      since: entered.at,
+      ...(running && cli.profile ? { profile: cli.profile } : {}),
+      ...(cli.program ? { program: cli.program } : {}),
+      ...(cli.humanInputAt !== undefined ? { humanInputAt: cli.humanInputAt } : {}),
+      ...(cli.lastOutputAt !== undefined ? { lastOutputAt: cli.lastOutputAt } : {}),
+    };
   };
   let heard = { activity: activity(), at: clock.now };
 
@@ -145,6 +181,10 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     // As the service does it: only a request no agent was handed is taken back.
     async withdraw(organizationId: string, id: string, code: string, message: string): Promise<SessionDispatch> {
       const row = await dispatch.get(organizationId, id);
+      if (made.answersAtTakeBack && row.status === "sent") {
+        made.answersAtTakeBack = false;
+        await answer(row, false);
+      }
       return row.status === "queued" ? Object.assign(row, { status: "expired", code, message }) : row;
     },
     waitFor: (organizationId: string, id: string) => dispatch.get(organizationId, id),
@@ -226,6 +266,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     submits: [],
     answersSend: "ok",
     meanwhile: null,
+    answersAtTakeBack: false,
     flags: { automation: true },
     async drain() {
       for (let ran = 0; ; ran++) {
@@ -247,36 +288,12 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
       await engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
       await made.drain();
     },
+    dispatchStatus: (id) => rows.get(id)?.status ?? null,
     async agent() {
       const row = [...rows.values()].find((candidate) => candidate.status === "sent");
       if (!row) throw new Error("The agent was sent nothing");
       clock.now += 500;
-      const end = async (code: string, message = ""): Promise<void> => {
-        Object.assign(row, { status: outcomeOf(row.action as "send", code), code, message: message || null, activity: muxActivitySchema.parse(activity()) });
-        await engine.noteDispatch(row);
-        await made.drain();
-      };
-      if (row.action === "start") {
-        if (cli.state !== "shell") return end("NOT_SHELL");
-        Object.assign(cli, { state: "idle", profile: "claude" });
-        return end("ok");
-      }
-      if (row.action === "interrupt") {
-        if (cli.state === "shell" || cli.state === "program") return end("NOT_AI_CLI");
-        if (cli.state === "waiting" && row.request?.busyOnly === true) return end("NOT_READY", "The CLI asks something; no key was pressed");
-        if (cli.state === "busy" || cli.state === "waiting") {
-          made.presses += 1;
-          if (cli.onInterrupt === "ignores") return end("INTERRUPT_NO_EFFECT", "The CLI did not stop in time");
-          cli.state = "idle";
-        }
-        return end("ok");
-      }
-      if (cli.state !== "idle") return end("NOT_READY", `The session is ${cli.state}; a prompt goes only to an AI CLI that is idle`);
-      made.typed.push(String(row.request?.text));
-      if (cli.onExit === "ends-at-once") cli.state = "shell";
-      await end(made.answersSend);
-      if (cli.onExit === "ends") cli.state = "shell";
-      if (cli.onExit === "asks") cli.state = "waiting";
+      await answer(row, true);
     },
     async pass(ms) {
       clock.now += ms;
@@ -302,6 +319,53 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     },
     run: (runId) => repos.runs.findOneOrFail({ where: { id: runId } }),
   };
+  /** The agent answers a request it was sent, as `dispatch.go` does; `wake` tells the engine at once. */
+  async function answer(row: SessionDispatch, wake: boolean): Promise<void> {
+    const end = async (code: string, message = "", seen: Json = {}): Promise<void> => {
+      // Through the contract, as the server takes an agent's answer: a field it does not know is dropped.
+      Object.assign(row, { status: outcomeOf(row.action as "send", code), code, message: message || null, activity: muxActivitySchema.parse({ ...activity(), ...seen }) });
+      if (!wake) return;
+      await engine.noteDispatch(row);
+      await made.drain();
+    };
+    if (row.action === "start") {
+      if (cli.state !== "shell") return end("NOT_SHELL");
+      Object.assign(cli, { state: "idle", profile: "claude" });
+      return end("ok");
+    }
+    if (row.action === "keys") {
+      // An answer to the CLI's question: the turn goes on, and nothing is typed in the input box.
+      if (cli.state !== "waiting") return end("NOT_WAITING", "The CLI asks nothing");
+      cli.state = "busy";
+      return end("ok");
+    }
+    if (row.action === "interrupt") {
+      if (cli.state === "shell" || cli.state === "program") return end("NOT_AI_CLI");
+      if (cli.state === "waiting" && row.request?.busyOnly === true) return end("NOT_READY", "The CLI asks something; no key was pressed");
+      if (cli.state === "busy" || cli.state === "waiting") {
+        made.presses += 1;
+        if (cli.onInterrupt === "ignores") return end("INTERRUPT_NO_EFFECT", "The CLI did not stop in time");
+        cli.state = cli.onInterrupt === "returns-prompt" ? "draft" : "idle";
+        if (cli.onInterrupt === "refuses-question" && row.request?.busyOnly === true) {
+          // The agent's words (`dispatch.go` refusedAsk), the tool last in parentheses.
+          return end("QUESTION_REFUSED", `The stop key refused a question that opened as it was pressed${cli.refusedTool ? ` (${cli.refusedTool})` : ""}`);
+        }
+        const sent = made.typed.at(-1);
+        if (cli.state === "draft" && sent !== undefined && (cli.saysBoxAnyVersion === true || (compareVersionStrings(options.agentVersion ?? "0.1.50", "0.1.52-0") ?? -1) >= 0)) {
+          // The agent's comparison (`dispatch.go` sentInBox): exactly the last text it typed, or not.
+          return end("ok", "", { draftIsLastSent: (cli.box ?? sent) === sent });
+        }
+      }
+      return end("ok");
+    }
+    if (cli.state !== "idle") return end("NOT_READY", `The session is ${cli.state}; a prompt goes only to an AI CLI that is idle`);
+    made.typed.push(String(row.request?.text));
+    if (cli.onExit === "ends-at-once") cli.state = "shell";
+    await end(made.answersSend);
+    if (cli.onExit === "ends") cli.state = "shell";
+    if (cli.onExit === "asks") cli.state = "waiting";
+  }
+
   return made;
 }
 

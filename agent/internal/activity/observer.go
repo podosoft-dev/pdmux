@@ -3,6 +3,7 @@ package activity
 import (
 	"cmp"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,10 @@ type Observer struct {
 	// own is what dispatches submitted themselves, per terminal key, so the hook
 	// that reports such a prompt is not read as a person's (own_prompts.go).
 	own map[string]*ownPrompts
+	// sent is the last text a dispatch typed into each terminal, and sentSeq
+	// orders them (sent_text.go).
+	sent    map[string]sentText
+	sentSeq uint64
 	// launches are the screens dispatches started a program on, per terminal
 	// key: their rows are not the program's (stale.go).
 	launches map[string]*launchMark
@@ -317,6 +322,54 @@ func (o *Observer) HookDir() string {
 		return ""
 	}
 	return o.hooks.Dir
+}
+
+// AskReported says whether the hook record of the terminal key holds a question
+// the CLI reported open at or after from and at or before to, around a stop key
+// pressed at pressed, and the tool it named ("" when it named none): one still
+// open (the record is waiting), or one the key closed (an Interrupt with reason
+// permission_denied at or after pressed, HookRecord.Refused, also when no
+// event reported that question open). settled says the
+// record has spoken since the key (an event at or after pressed), so a hook
+// still on its way can change nothing; a caller waiting for a late hook stops
+// there. false and settled when hooks are not read here, the terminal has no
+// record, or the record is another process's (an earlier CLI in the terminal).
+//
+// pids are the processes of the CLI in front (its foreground group, Pass.FrontGroup):
+// the record's must be one of them, whichever process of the CLI its hook named.
+// ⚠ WITH NO pids ANY RECORD COUNTS. No CLI could be told in front, and a question
+// nobody can place is taken as refused, so nothing is typed into it.
+//
+// ⚠ IT IS FOR A STOP KEY THAT MAY HAVE REFUSED A QUESTION (dispatch interrupt).
+// Measured 2026-12-17 with Claude Code 2.1.351: a permission question drawn
+// within a tenth of a second of the key was gone again 0.05 to 0.1 s later and
+// the CLI was idle, while its PermissionRequest hook had already come. The lab
+// tracker logged no hook after the key, but it did not subscribe to Interrupt:
+// Escape on a permission dialog sends an Interrupt with reason permission_denied
+// and nothing else (2.1.345 and 2.1.346, 2026-12-13), which leaves the record
+// idle. Only the kept Refused still says there was a question.
+func (o *Observer) AskReported(key string, pids []int, from, pressed, to time.Time) (tool string, asked, settled bool) {
+	if o.hooks == nil || key == "" {
+		return "", false, true
+	}
+	record, ok := o.hooks.Read(key)
+	if !ok || (len(pids) > 0 && !slices.Contains(pids, record.PID)) {
+		return "", false, true
+	}
+	settled = record.At >= pressed.UnixMilli()
+	within := func(at int64) bool { return at >= from.UnixMilli() && at <= to.UnixMilli() }
+	switch {
+	case record.State == StateWaiting && record.Ask != nil && within(record.At):
+		if record.Ask.Tool != nil {
+			tool = *record.Ask.Tool
+		}
+		return tool, true, settled
+	case record.Refused != nil && record.Event == "Interrupt" && settled && (within(record.Refused.At) || record.Refused.At == record.At):
+		// A question nobody reported open has the Interrupt's own time (refusedOf): that the
+		// Interrupt came at or after the key (settled) is what places it.
+		return record.Refused.Tool, true, settled
+	}
+	return "", false, settled
 }
 
 // NoteInterrupt records that a dispatch pressed the interrupt key in the
@@ -581,6 +634,37 @@ func (p *Pass) FrontAI(target Target) int {
 		}
 	}
 	return 0
+}
+
+// FrontGroup is the processes of the terminal's foreground group when an AI
+// profile knows one of them, as judgeAI matches a hook record: a launcher and
+// the program it runs are one CLI, and a pane whose own process is the CLI is
+// one too, which FrontAI does not name (it wants a program the shell ran). nil
+// when no AI CLI is in front, or this pass cannot say.
+func (p *Pass) FrontGroup(target Target) []int {
+	if !p.ok || target.ShellPID <= 0 {
+		return nil
+	}
+	foreground := target.ForegroundPgid
+	if foreground <= 0 {
+		first, ok := p.table.Proc(target.ShellPID)
+		if !ok {
+			return nil
+		}
+		foreground = first.TPGID
+	}
+	if foreground <= 0 {
+		return nil
+	}
+	members := p.table.Members(foreground)
+	if _, _, known := p.findAI(members); !known {
+		return nil
+	}
+	pids := make([]int, 0, len(members))
+	for _, member := range members {
+		pids = append(pids, member.PID)
+	}
+	return pids
 }
 
 // descends says pid is a child of ancestor, or a child of one of its children.

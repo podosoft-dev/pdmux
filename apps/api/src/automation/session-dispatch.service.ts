@@ -253,11 +253,12 @@ const ATTENTION_CODES = new Set([
 ]);
 
 /**
- * The agent pressed the keys and the answer is not a success: the CLI did not move, or the
+ * The agent pressed the keys and the answer is not a success: the CLI did not move, the
  * keys answered the question before the text could be typed (`KEYS_TEXT_UNWRITTEN`: the
- * keys stay pressed, the text was never written).
+ * keys stay pressed, the text was never written), or a `busyOnly` stop key refused a
+ * question the CLI opened as it went in (`QUESTION_REFUSED`: the key is in, the question gone).
  */
-const NO_EFFECT_CODES = new Set(["KEYS_NO_EFFECT", "INTERRUPT_NO_EFFECT", "KEYS_TEXT_UNWRITTEN"]);
+const NO_EFFECT_CODES = new Set(["KEYS_NO_EFFECT", "INTERRUPT_NO_EFFECT", "KEYS_TEXT_UNWRITTEN", "QUESTION_REFUSED"]);
 
 /** What a result code means for the row. Exported for the spec that pins the table. */
 export function outcomeOf(action: DispatchAction, code: string): Outcome {

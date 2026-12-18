@@ -257,6 +257,15 @@ export const muxActivitySchema = z.object({
 	 * cleared, and an older agent all send nothing here.
 	 */
 	background: muxBackgroundSchema.optional(),
+	/**
+	 * Only on a dispatch's answer, after the `interrupt` key, while `state` is `draft`: whether the
+	 * text in the AI CLI's input box is exactly the last text the agent typed into the session (the
+	 * prompt mark taken off, the rows the CLI wrapped joined). `true` says the CLI put back what was
+	 * sent, not a person's text; `false` says it is something else, if only by a character. Absent
+	 * in heartbeats, on every other answer, when the agent remembers no text it sent there, and from
+	 * an agent before 0.1.52: the server then judges by `humanInputAt` alone.
+	 */
+	draftIsLastSent: z.boolean().optional(),
 });
 export type MuxActivity = z.infer<typeof muxActivitySchema>;
 
@@ -1514,7 +1523,12 @@ export const LAUNCH_VALUE_PATTERN = /^[A-Za-z0-9._:/@-]+$/;
  * - `interrupt` stops an AI CLI's turn: `idle` answers `ok` and writes nothing; `busy`
  *   or `waiting` presses the profile's interrupt key (`escape` unless the profile says
  *   otherwise) and answers once the CLI is idle, or `INTERRUPT_NO_EFFECT` at `timeoutMs`.
- *   With `busyOnly`, `waiting` answers `NOT_READY` and no key is pressed.
+ *   With `busyOnly`, `waiting` answers `NOT_READY` and no key is pressed, and from agent
+ *   0.1.52 a question the CLI's hook reported from a second before the last look before the key
+ *   up to the look that saw the CLI idle again answers `QUESTION_REFUSED` instead of `ok`: the
+ *   key went in and refused it. Its message
+ *   ends with the tool the hook named, in parentheses, when it named one. Codes: `ok`,
+ *   `INTERRUPT_NO_EFFECT`, `QUESTION_REFUSED`, `NOT_READY`, and the guard codes `send` has.
  *
  * `program`, when given, names the AI profile the foreground program must match for
  * `send`, `keys` and `interrupt`.
