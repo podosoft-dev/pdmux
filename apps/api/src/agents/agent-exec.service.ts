@@ -20,6 +20,9 @@ import { AgentRegistryService } from "./agent-registry.service";
 /** Slightly past the agent's own ceiling, so its answer wins the race. */
 const SERVER_GRACE_MS = 5_000;
 
+/** Where an answer goes that no caller in this process waits for: the server started again while the command ran. */
+export type UnclaimedExec = (hostId: string, result: ExecResult) => Promise<unknown>;
+
 interface Pending {
   resolve: (result: ExecResult) => void;
   timer: NodeJS.Timeout;
@@ -28,21 +31,34 @@ interface Pending {
 export class AgentExecService {
   private readonly logger = new ProductLogger(AgentExecService.name);
   private readonly pending = new Map<string, Pending>();
+  private unclaimed: UnclaimedExec | null = null;
 
   constructor(
     private readonly registry: AgentRegistryService,
     private readonly hosts: HostsService,
   ) {}
 
+  /** Set once at start-up by whoever records commands that outlive this process (the workflow engine). */
+  onUnclaimed(listener: UnclaimedExec): void {
+    this.unclaimed = listener;
+  }
+
   /**
-   * Called from the ingest path when an `execResult` arrives.
+   * Called from the ingest path when an `execResult` arrives, with the host whose agent sent it.
    *
-   * An id we are not waiting for is dropped without ceremony: it is what a retry
-   * after a timeout looks like, and it is not an error.
+   * An id we are not waiting for is not an error: it is what a retry after a timeout looks like.
+   * ⚠ IT IS ALSO WHAT A RESTART LOOKS LIKE. The waiters live in this process, so a command that was
+   * running when the server started again comes back to nobody here. It is offered to `onUnclaimed`,
+   * which knows by the command's id whether a recorded step still waits for it.
    */
-  settle(result: ExecResult): void {
+  settle(result: ExecResult, hostId?: string): void {
     const waiter = this.pending.get(result.commandId);
-    if (!waiter) return;
+    if (!waiter) {
+      if (hostId && this.unclaimed) {
+        void this.unclaimed(hostId, result).catch((error: unknown) => this.logger.warn(`Record unclaimed command result failed id=${result.commandId}: ${String(error)}`));
+      }
+      return;
+    }
     this.pending.delete(result.commandId);
     clearTimeout(waiter.timer);
     waiter.resolve(result);
@@ -51,7 +67,7 @@ export class AgentExecService {
   async run(
     organizationId: string,
     hostId: string,
-    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext },
+    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext; commandId?: string },
   ): Promise<ExecResult> {
     // Through the scope gate, so this cannot reach a host outside the key's scope.
     const host = await this.hosts.get(organizationId, hostId);
@@ -69,7 +85,8 @@ export class AgentExecService {
       );
     }
 
-    const commandId = randomUUID();
+    // The caller's own id when it records the command, so an answer after a restart still finds what sent it.
+    const commandId = input.commandId ?? randomUUID();
     const timeoutMs = input.timeoutMs ?? 30_000;
     const frame = {
       type: "exec" as const,

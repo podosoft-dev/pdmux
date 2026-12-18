@@ -62,7 +62,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown", previousAttempts: "shown",
   program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionName: "shown",
   since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
-  text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unconnected: "shown", url: "shown",
+  text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
   // The tool a question the stop key refused was about (`agent-stop.ts`): a result a person reads, said as the stop
   // step's sentence (`stop-view.ts`), so its raw row is not listed again (`STOP_SAID`).

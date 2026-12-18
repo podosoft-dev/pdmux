@@ -77,6 +77,8 @@ export const workflowModule: PodokitModule = {
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));
+    // A command's answer that comes after this server started again goes to the step that sent it.
+    pdmux.agentExec.onUnclaimed((hostId, result) => engine.takeExecResult(hostId, result));
     // Notify nodes, transitions and approval buttons go through PodoKit's notifier; its
     // rules decide who hears about what.
     // The same notices the heartbeat and the offline sweep send through, so one observer

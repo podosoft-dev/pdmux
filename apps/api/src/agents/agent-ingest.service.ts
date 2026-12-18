@@ -233,7 +233,7 @@ export class AgentIngestService {
       case "execResult":
         // Nothing is stored: a command's output belongs to the caller that is
         // blocked on it, not to the host's row. The service settles that promise.
-        this.exec.settle(frame.result);
+        this.exec.settle(frame.result, hostId);
         return { ok: true, type: "execResult" };
 
       case "fsDir":

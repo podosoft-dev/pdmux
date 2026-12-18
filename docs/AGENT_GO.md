@@ -367,6 +367,17 @@ agent not reachable · `4` refused); [`CLAIMS.md`](CLAIMS.md) §8 lists them wit
 `lease can` has its own too (`0` held · `1` not held · `3` agent not reachable · `4` anything
 else, usage included), so a hook allows only on `0`; [`WORKFLOWS.md`](WORKFLOWS.md) §4.1.
 
+### A command result that finds no connection
+
+A command can end while the server restarts. Its result is then kept (`internal/agent/exec_held.go`)
+and sent, oldest first, after the next `welcome`; the server hands a result nobody in its process
+waits for to the step that sent the command. At most 32 are kept (eight times the four commands that
+may run at once; each holds two streams of at most 64,000 bytes, so about 4 MB), the oldest going
+first, and none older than an hour, six times the longest command timeout: a step that waited longer
+is for a person, and the output is not kept in memory for good. Each one dropped is logged with its
+command id. A result is in the list or in one sender's hands, so one that reached the socket is not
+sent again. Results are kept in memory only: an agent that restarts in between loses them.
+
 ### Reading the agent user's own files under the temporary folder
 
 A coding CLI prints the scratch files it writes, and many live under the system temporary

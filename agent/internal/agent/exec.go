@@ -115,7 +115,7 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 		log.F("exitCode", result.ExitCode),
 		log.F("timedOut", result.TimedOut),
 		log.F("ms", time.Since(started).Milliseconds()))
-	a.client.Send(&protocol.ExecResultFrame{Result: result})
+	a.sendExecResult(result)
 }
 
 // sendExecRefusal answers without running anything.
@@ -126,7 +126,7 @@ func (a *Agent) sendExecRefusal(command protocol.AgentExec, code string, message
 	result.ExitCode = -1
 	result.Code = &code
 	result.Message = message
-	a.client.Send(&protocol.ExecResultFrame{Result: result})
+	a.sendExecResult(result)
 }
 
 // fillOutput puts both streams in the result and says whether either is cut.

@@ -3227,6 +3227,7 @@
         "votes": "{count} of {asked} answers: {choice}",
         "undecided": "{asked} answers decided nothing, so the step took {choice}.",
         "soFar": "Answers so far: {count}",
+        "unanswered": "Question {question} got no answer. It may have run, and what it cost is not known.",
         "earlier": "Earlier attempts: {count}",
         "yes": "yes",
         "no": "no",

@@ -177,7 +177,8 @@ import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin
 import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
 import { refusedBusy, resendLook, resendMark, resendOf, type Resend, type WaitedTurn } from "./resend";
-import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
+import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, deskState, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
+import { judgeExec, readDecision } from "./ask-decide";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
 export const FLOW_START_JOB = "pdmux.flow.start";
@@ -497,7 +498,7 @@ export interface EngineDependencies {
     /** When the server received the host's stored heartbeat, in ms; null when it does not know. */
     heartbeatReceivedAt(hostId: string): number | null;
   };
-  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext }): Promise<ExecResult> };
+  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext; commandId?: string }): Promise<ExecResult> };
   /** Asks a host what a session did (`AgentCheckService`); absent, a `session.check` step fails saying so. */
   checks?: { run(hostId: string, request: SessionCheckRequest): Promise<SessionCheckResult & { sent: boolean }> };
   settings: Pick<FleetSettingsService, "resolve">;
@@ -3734,7 +3735,8 @@ export class WorkflowEngine {
       return fail("STEP_CONFLICT", "Another loop changed this step");
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
-    void this.deps.exec.run(run.organizationId, hostId, { command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId } })
+    // ⚠ THE STEP'S ID FOR THE COMMAND GOES TO THE AGENT: after a restart its answer is matched to the step by it (`takeExecResult`).
+    void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId } })
       .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
@@ -3749,6 +3751,26 @@ export class WorkflowEngine {
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
     // and the answer is what the step's output must hold.
     return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt: this.date(timeoutMs + EXEC_GRACE_MS) };
+  }
+
+  /**
+   * A command's answer that no caller in this process waited for: the server started again while the command ran, and the
+   * agent, connected again, sent its result. The step that sent it is the one whose `dispatchId` is the command's id on the
+   * same host (one agent cannot answer another host's command), and only while it still waits: a step that already gave up
+   * stays as it is. What the lost caller would have read is read again from the node. False when no step takes it.
+   * ⚠ ONLY A STEP THAT SENDS COMMANDS (`sendsCommands`): a session step's dispatch id is kept in the same column.
+   */
+  async takeExecResult(hostId: string, result: ExecResult): Promise<boolean> {
+    const step = await this.repos.steps.findOne({ where: { dispatchId: result.commandId, hostId, status: In(["running", "waiting"]) } });
+    if (!step) return false;
+    const run = await this.repos.runs.findOne({ where: { id: step.runId } });
+    if (!run) return false;
+    const { definition } = await this.runDefinition(run);
+    const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
+    if (!node || !sendsCommands(node, step.output)) return false;
+    const reading = execReading(node, step.output);
+    await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, { ...result, sent: true }, reading.judge, reading.line, reading.read);
+    return true;
   }
 
   private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false, read?: (result: ExecResult) => unknown): Promise<void> {
@@ -5985,4 +6007,34 @@ export interface GrantSessionView {
 export interface GrantedView {
   names: string[];
   session: GrantSessionView;
+}
+
+/**
+ * How a command's answer is read when the caller that sent it is gone (`takeExecResult`), from the node that sent it: a judge
+ * reads its verdict, a judge answering a CLI's question (`questions`) its decision, a command with outcomes its first line.
+ */
+/**
+ * Whether a step of `node` holds a command's id in its `dispatchId` now: a command, a judge, or a task or a wait while its
+ * question judge asks (as `execReading` reads them). ⚠ AN agent.prompt, agent.stop OR A TASK'S PROMPT KEEPS ITS SESSION
+ * DISPATCH'S ID IN THE SAME COLUMN: a "command result" an agent sends with that id is no command's, and taking it would
+ * write a command's output over the step's.
+ */
+function sendsCommands(node: WorkflowNode, output: Record<string, unknown> | null): boolean {
+  if (node.type === "host.exec" || node.type === "agent.judge") return true;
+  return (node.type === "agent.wait" || node.type === TASK_TYPE) && deskState(output).ask !== null && isRecord(node.config.questions);
+}
+
+function execReading(node: WorkflowNode, output: Record<string, unknown> | null): { command: string; argCount: number; judge?: readonly string[]; line?: boolean; read?: (result: ExecResult) => unknown } {
+  if (node.type === "agent.judge") {
+    const ids = ((Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[]).map((choice) => choice.id);
+    const model = typeof node.config.model === "string" ? node.config.model : undefined;
+    return { command: typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND, argCount: judgeArgs(ids, model).length, judge: ids };
+  }
+  const ask = deskState(output).ask;
+  if (ask && isRecord(node.config.questions)) {
+    const model = typeof node.config.questions.model === "string" ? node.config.questions.model : null;
+    const exec = judgeExec(ask, model, 0);
+    return { command: exec.command, argCount: exec.args.length, read: (result) => readDecision(result, ask) };
+  }
+  return { command: String(node.config.command), argCount: Array.isArray(node.config.args) ? node.config.args.length : 0, ...(execOutcomes(node.config).length > 0 ? { line: true } : {}) };
 }

@@ -328,26 +328,6 @@ func TestLocalRequests(t *testing.T) {
 	})
 }
 
-// reconnect drops the connection and waits for the agent's next one, welcomed.
-func (h *harness) reconnect() {
-	h.t.Helper()
-	h.session.conn.CloseNow()
-	select {
-	case h.session = <-h.accepted:
-	case <-time.After(waitFor):
-		h.t.Fatal("the agent never dialled again")
-	}
-	waitUntil(h.t, "the hello on the new connection", func() bool {
-		for _, frame := range h.session.sent() {
-			if _, ok := frame.(*protocol.HelloFrame); ok {
-				return true
-			}
-		}
-		return false
-	})
-	h.welcome(nil)
-}
-
 func checkRequest() local.Request {
 	return local.Request{Op: "claimCheck", ClaimCheck: &protocol.LocalClaimCheck{Repo: "org/app", Paths: []string{}}}
 }

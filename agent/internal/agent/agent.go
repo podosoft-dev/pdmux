@@ -318,7 +318,15 @@ type Agent struct {
 	// the sessions reader can read it while sendHeartbeat holds that lock
 	// (tmuxServerSessions).
 	answerOrder sync.Mutex
-	answered    atomic.Uint64
+	// execHeld keeps the command results that found no connection, and
+	// heldSending sends them one sender at a time, in order (exec_held.go).
+	// accepted is whether the server has welcomed the current connection.
+	execHeld    execHeld
+	heldSending sync.Mutex
+	accepted    atomic.Bool
+	// heldClock replaces time.Now for the held results in a spec.
+	heldClock func() time.Time
+	answered  atomic.Uint64
 
 	// local* serve the local endpoint (local.go).
 	localSocket     string
@@ -581,6 +589,7 @@ func New(options Options) *Agent {
 			a.terminals.CloseAll()
 			// A question that left on this socket cannot be answered on the next one.
 			a.localWaits.dropAll()
+			a.accepted.Store(false)
 		},
 		OnRefused: a.recordRefusal,
 		OnEnd:     options.OnSessionEnd,
@@ -849,6 +858,10 @@ func (a *Agent) welcome(frame *protocol.WelcomeFrame) {
 	// Reaching an open socket is not being accepted; a welcome is. Only now does
 	// the retry counter reset.
 	a.client.MarkHealthy()
+	// And only now do the command results that ended while there was no connection
+	// go out. Not on this goroutine: it reads the socket, and each send may wait.
+	a.accepted.Store(true)
+	go a.sendHeldResults()
 	// And only now is a self-update committed — for the same reason, one line
 	// later. An updater that replaced this binary has been waiting for exactly
 	// this event to clear its probation marker and report the outcome; a process

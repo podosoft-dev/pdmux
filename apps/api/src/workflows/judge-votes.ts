@@ -14,6 +14,7 @@ type Output = Record<string, unknown>;
 interface Answered {
   kind: string;
   status?: string;
+  message?: string;
   output?: Output;
 }
 
@@ -58,7 +59,15 @@ export function countVote<T extends Answered>(held: Output | null | undefined, a
     if (!before.votes) return { end: answered };
     // Its own cost is said by the CLI's result alone: without one, `held` still has the sum of the answers before it.
     const own = mine && mine.failure !== undefined ? mine : {};
-    return { end: { ...answered, output: { ...(mine ?? held), ...before, costUsd: total(before.costUsd, own.costUsd), durationMs: total(before.durationMs, own.durationMs) } } };
+    const spentBefore = { costUsd: total(before.costUsd, own.costUsd), durationMs: total(before.durationMs, own.durationMs) };
+    if (answered.kind === "attention") {
+      // ⚠ NO RESULT IS NOT A FREE ANSWER: the question may have run and been paid for. Which one it was, and that its cost is
+      // not known, stand beside the sum of the others, which is then not the step's whole cost.
+      const question = (before.votes?.length ?? 0) + 1;
+      const message = `${answered.message ?? "No result arrived"}. Question ${question} of ${rule.votes} got no answer; what it cost is not known`;
+      return { end: { ...answered, message, output: { ...(mine ?? held), ...before, ...spentBefore, unanswered: { question, costUsd: null, durationMs: null } } } };
+    }
+    return { end: { ...answered, output: { ...(mine ?? held), ...before, ...spentBefore } } };
   }
   const votes = [...(before.votes ?? []), { choice: String(mine?.choice), reason: String(mine?.reason ?? "") }];
   const spent = { costUsd: total(before.costUsd, mine?.costUsd), durationMs: total(before.durationMs, mine?.durationMs) };

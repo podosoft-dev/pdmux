@@ -11,6 +11,7 @@
 
 <div class="grid min-w-0 gap-1 text-xs" data-testid="workflow-judge-votes">
   <p class="font-medium wrap-anywhere" data-testid="workflow-judge-votes-summary">{view.summary}</p>
+  {#if view.unanswered}<p class="text-muted-foreground wrap-anywhere" data-testid="workflow-judge-votes-unanswered">{view.unanswered}</p>{/if}
   <ol class="grid min-w-0 gap-1">
     {#each view.answers as answer, index (index)}
       <li class="grid min-w-0 gap-0.5" data-testid="workflow-judge-vote">

@@ -200,6 +200,9 @@ type harness struct {
 	done    chan struct{}
 	// accepted hands over the connections after the first (reconnects).
 	accepted chan *session
+	// gate, when it holds a channel, keeps a new connection waiting until that
+	// channel closes: a server that is down for a while (exec_held_test.go).
+	gate *atomic.Pointer[chan struct{}]
 }
 
 // start runs an agent against a live server and waits for its hello.
@@ -217,8 +220,12 @@ func start(t *testing.T, mutate func(*Options)) *harness {
 	store := &memoryStore{initial: git.Repos{}}
 	pty := newFakePty()
 	accepted := make(chan *session, 4)
+	gate := &atomic.Pointer[chan struct{}]{}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if wait := gate.Load(); wait != nil {
+			<-*wait
+		}
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 		if err != nil {
 			return
@@ -274,7 +281,7 @@ func start(t *testing.T, mutate func(*Options)) *harness {
 		}
 	}()
 
-	h := &harness{t: t, agent: agent, store: store, pty: pty, stop: cancel, done: done, accepted: accepted}
+	h := &harness{t: t, agent: agent, store: store, pty: pty, stop: cancel, done: done, accepted: accepted, gate: gate}
 	select {
 	case h.session = <-accepted:
 	case <-time.After(waitFor):
@@ -1490,4 +1497,24 @@ func TestExec(t *testing.T) {
 			t.Fatalf("capabilities = %v, want exec among them", hello.Capabilities)
 		}
 	})
+}
+
+// reconnect drops the connection and waits for the agent's next one, welcomed.
+func (h *harness) reconnect() {
+	h.t.Helper()
+	h.session.conn.CloseNow()
+	select {
+	case h.session = <-h.accepted:
+	case <-time.After(waitFor):
+		h.t.Fatal("the agent never dialled again")
+	}
+	waitUntil(h.t, "the hello on the new connection", func() bool {
+		for _, frame := range h.session.sent() {
+			if _, ok := frame.(*protocol.HelloFrame); ok {
+				return true
+			}
+		}
+		return false
+	})
+	h.welcome(nil)
 }

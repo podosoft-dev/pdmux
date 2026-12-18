@@ -41,3 +41,23 @@ describe("the run a command is for", () => {
     expect(frames[0]).not.toHaveProperty("context");
   });
 });
+
+describe("[TC-PDAUTO-280] a result that comes back after the server started again", () => {
+  const ran = (commandId: string) => ({ commandId, exitCode: 0, stdout: "done", stderr: "", truncated: false, timedOut: false, code: null, message: "" });
+
+  it("[TC-PDAUTO-280] goes out under the caller's own id and, with no waiter left, reaches the listener with its host", async () => {
+    const { service, frames } = harness();
+    const commandId = "00000000-0000-4000-8000-0000000000c1";
+    await service.run("org", HOST, { command: "deploy", commandId });
+    expect(frames[0]?.commandId).toBe(commandId);
+    // A new process: the waiter of the first one is gone.
+    const restarted = harness().service;
+    const heard: Array<[string, string]> = [];
+    restarted.onUnclaimed(async (hostId, result) => { heard.push([hostId, result.commandId]); });
+    restarted.settle(ran(commandId), HOST);
+    // Without the host it came from, nothing is offered: one agent cannot answer another host's command.
+    restarted.settle(ran(commandId));
+    await Bun.sleep(0);
+    expect(heard).toEqual([[HOST, commandId]]);
+  });
+});

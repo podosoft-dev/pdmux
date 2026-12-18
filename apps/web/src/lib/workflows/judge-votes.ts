@@ -35,6 +35,7 @@ export interface JudgeVotesCopy {
   votes: string;
   undecided: string;
   soFar: string;
+  unanswered: string;
 }
 
 export interface JudgeVotesView {
@@ -42,6 +43,8 @@ export interface JudgeVotesView {
   summary: string;
   /** `name`: the choice as the reader knows it; its id, which the model answers with, when nobody labelled it. */
   answers: { choice: string; name: string; reason: string }[];
+  /** Which question got no answer and that its cost is not known; null when every question was answered. */
+  unanswered: string | null;
 }
 
 /** What a reader of `locale` calls a judge's choices, as the graph beside its answers does (`edgeConditionLabel`). */
@@ -63,7 +66,9 @@ export function judgeVotes(output: Readonly<Record<string, unknown>> | null | un
   if (answers.length === 0) return null;
   const choice = typeof output.choice === "string" ? output.choice : null;
   const asked = answers.length;
-  if (choice === null) return { summary: fmt(copy.soFar, { count: asked }), answers };
-  if (judgeLeader(answers.map((answer) => answer.choice)) !== choice) return { summary: fmt(copy.undecided, { asked, choice: nameOf(choice) }), answers };
-  return { summary: fmt(copy.votes, { asked, count: answers.filter((answer) => answer.choice === choice).length, choice: nameOf(choice) }), answers };
+  const lost = typeof output.unanswered === "object" && output.unanswered !== null ? (output.unanswered as Record<string, unknown>).question : null;
+  const unanswered = typeof lost === "number" ? fmt(copy.unanswered, { question: lost }) : null;
+  if (choice === null) return { summary: fmt(copy.soFar, { count: asked }), answers, unanswered };
+  if (judgeLeader(answers.map((answer) => answer.choice)) !== choice) return { summary: fmt(copy.undecided, { asked, choice: nameOf(choice) }), answers, unanswered };
+  return { summary: fmt(copy.votes, { asked, count: answers.filter((answer) => answer.choice === choice).length, choice: nameOf(choice) }), answers, unanswered };
 }
