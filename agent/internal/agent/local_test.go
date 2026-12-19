@@ -422,6 +422,28 @@ func TestLocalFreshSession(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-162] a note command of a session opened a moment ago: one fresh beat, then the same question once more, and no third", func(t *testing.T) {
+		to := "$3"
+		request := local.Request{Op: "noteSend", NoteSend: &protocol.LocalNoteSend{To: protocol.LocalNoteTarget{TmuxID: &to}, Text: "hi"}}
+		for _, second := range []string{"ok", "NOTE_SESSION_NOT_FOUND"} {
+			h, path := localHarness(t, waitFor, tmuxSession("$3"))
+			settle(h)
+			answer := ask(path, request)
+			answerWith(h, 0, "NOTE_SESSION_NOT_FOUND")
+			answerWith(h, 1, second)
+			if response := <-answer; response.Code != second {
+				t.Errorf("code %q, want %q", response.Code, second)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if got := strings.Join(order(h), ","); got != "local,beat,local" {
+				t.Errorf("then %s: frames %s", second, got)
+			}
+			if first, again := localFrames(h)[0].Local.NoteSend, localFrames(h)[1].Local.NoteSend; *again.To.TmuxID != *first.To.TmuxID || again.Text != first.Text {
+				t.Errorf("asked again for something else: %+v", again)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAGENT-202] asks only once more: a second not-found is the answer", func(t *testing.T) {
 		h, path := localHarness(t, waitFor, tmuxSession("$3"))
 		answer := ask(path, checkRequest())

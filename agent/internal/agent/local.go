@@ -26,8 +26,9 @@ import (
 const localAnswerWait = 5 * time.Second
 
 // sessionUnknown are the server's codes for "that session is not in the host's last
-// heartbeat": a session opened a moment ago, before the beat that lists it.
-var sessionUnknown = map[string]bool{"CLAIM_SESSION_NOT_FOUND": true}
+// heartbeat": a session opened a moment ago, before the beat that lists it. Nothing was
+// done when the server says so, so the same question can be asked again.
+var sessionUnknown = map[string]bool{"CLAIM_SESSION_NOT_FOUND": true, "NOTE_SESSION_NOT_FOUND": true}
 
 // localWaits pairs each `localResult` with the caller waiting for it, and keeps
 // what the server on the current connection has shown about local requests.
