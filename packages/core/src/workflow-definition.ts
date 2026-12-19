@@ -723,8 +723,12 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			project: { kind: 'string', maxLength: 141, pattern: ISSUE_PROJECT_PATTERN },
 			/** An issue must carry every one. */
 			labels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
+			/** An issue that carries any one of them is left out. */
+			withoutLabels: { kind: 'strings', maxLength: ISSUE_LABEL_LIMITS.labels, pattern: ISSUE_LABEL_PATTERN },
 			/** GitHub: the login that opened it. Jira: the reporter's account id. */
 			author: { kind: 'string', maxLength: 128, pattern: ISSUE_AUTHOR_PATTERN },
+			/** GitHub only: opened by the repository's owner or a member of its organization (`GITHUB_MEMBER_ASSOCIATIONS`). Default: by anybody. */
+			fromMembers: { kind: 'boolean' },
 			/** Jira only: JQL joined to the rest with AND. Plain text, not a template: a value a webhook sent never becomes query syntax. */
 			jql: { kind: 'string', maxLength: 2_000 },
 			order: { kind: 'enum', values: ISSUE_FIND_ORDERS },
@@ -2226,7 +2230,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		if (node.type.startsWith('claim.')) claimIssues(node, path, at, issues);
 		if (node.type === 'issue.update') issueUpdateIssues(node.config, path, at, issues);
-		if (node.type === 'issue.find') for (const problem of issueFindProblems(node.config, issues.stored)) issues.add(`${path}.${problem.field}`, 'FIELD_INVALID', problem.message, at);
+		if (node.type === 'issue.find') for (const problem of issueFindProblems(node.config, issues.stored)) issues.add(`${path}.${problem.field}`, problem.code ?? 'FIELD_INVALID', problem.message, at);
 		if (node.type === 'issue.find' && typeof node.config.jql === 'string' && /\border\s+by\b/i.test(node.config.jql)) {
 			issues.add(`${path}.jql`, 'ISSUE_QUERY_ORDER', 'The node orders the matches itself (order); leave ORDER BY out of the JQL', at);
 		}

@@ -103,6 +103,13 @@ export const ISSUE_LABEL_PATTERN = /^(?=\S)[^,"\\\x00-\x1f\x7f]{1,100}(?<=\S)$/u
 export const ISSUE_PROJECT_PATTERN = /^(?:[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}|[A-Z][A-Z0-9_]{0,254})$/;
 /** `issue.find`'s `author`: a GitHub login or a Jira account id. */
 export const ISSUE_AUTHOR_PATTERN = /^[A-Za-z0-9:_.-]{1,128}$/;
+/**
+ * GitHub's `author_association` values that `issue.find`'s `fromMembers` takes. `COLLABORATOR` is somebody from outside the
+ * organization who was given access to the repository, so it is not one of them.
+ * ⚠ GITHUB ANSWERS FOR WHOEVER ASKS: a member who keeps the membership private is `MEMBER` to credentials that may see the
+ * organization's members, and `CONTRIBUTOR` or `NONE` to any other.
+ */
+export const GITHUB_MEMBER_ASSOCIATIONS = ['OWNER', 'MEMBER'] as const;
 /** `issue.update`'s `status`: a name, one line. */
 export const ISSUE_STATUS_PATTERN = /^[^\x00-\x1f\x7f]{1,100}$/;
 /** The order `issue.find` takes matches in: the oldest first works a queue in the order it was filled. */
@@ -256,6 +263,11 @@ export interface IssueSkipped {
 	leftOut: number;
 	/** Set when `issue.find` stopped at its bound with every issue it looked at passed over: there may be more it did not look at. */
 	boundReached?: boolean;
+	/**
+	 * Beside `boundReached`: how many of the issues it looked at the node's own conditions left out (`withoutLabels`,
+	 * `fromMembers`), which are not counted above. Absent when none was.
+	 */
+	filtered?: number;
 }
 
 /** The issue a run is about: set by the first `issue.find` that finds one or the first `issue.get` that reads one, or at the start. */

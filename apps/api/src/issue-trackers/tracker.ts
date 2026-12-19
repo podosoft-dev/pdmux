@@ -15,7 +15,11 @@ import { EgressError, type EgressResponse, type EgressSender } from "../http-con
 export interface IssueQuery {
   project: string | null;
   labels: string[];
+  /** An issue that carries any of them is left out; absent or empty, none is. */
+  withoutLabels?: string[];
   author: string | null;
+  /** Only issues the repository's owner or a member of its organization opened. GitHub alone knows; Jira refuses the query. */
+  fromMembers?: boolean;
   jql: string | null;
   order: IssueFindOrder;
   /**
@@ -81,6 +85,8 @@ export interface IssueCandidates {
   issues: AsyncIterable<TrackedIssue>;
   /** Whether `issues` ended at its own bound and not because there was no more; asked after it ended. */
   bounded(): boolean;
+  /** How many of the issues looked at the query's own conditions left out (`withoutLabels`, `fromMembers`), where the tracker could not be asked for them; asked after it ended. */
+  filtered(): number;
 }
 
 /** A stretch of time that ends now, as a tracker that takes times and one that takes "so long ago" need it. */
@@ -90,7 +96,11 @@ export interface RecentWindow {
 }
 
 export interface IssueTrackerClient {
-  find(query: IssueQuery): Promise<TrackedIssue | null>;
+  /**
+   * ⚠ NULL MAY BE "NONE AMONG THE FIRST ONES": when the search ended at its bound and the query's own conditions left issues
+   * out of it, `bounded` is told how many, before null is answered.
+   */
+  find(query: IssueQuery, bounded?: (filtered: number) => void): Promise<TrackedIssue | null>;
   /**
    * An open issue of the query that became something to do inside the window: made, opened again, or (GitHub) given a label the
    * query asks for; on Jira, whose status changed. Null only when there is none. ⚠ A TRACKER THAT COULD NOT BE READ BACK TO THE

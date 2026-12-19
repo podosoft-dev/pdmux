@@ -15,11 +15,13 @@ import {
   type IssueSkipped,
   type IssueSkipReason,
   type RunSubject,
+  type TrackedIssue,
   RUN_SUBJECT_KEY_MAX,
   RUN_SUBJECT_URL_MAX,
   textLength,
 } from "@pdmux/core";
 
+import type { IssueQuery, IssueTrackerClient } from "../issue-trackers";
 import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
 const OPEN: readonly WorkflowRunStatus[] = ["pending", "queued", "running", "paused", "needs-attention"];
@@ -151,11 +153,15 @@ export class SkipReport {
   private total = 0;
 
   private bound = false;
+  private filtered = 0;
 
-  /** The search ended at its bound, not because there was no more to look at. */
-  reachedBound(): void {
+  /** The search ended at its bound, not because there was no more to look at. `filtered`: how many the node's own conditions left out. */
+  reachedBound(filtered = 0): void {
     // Passing over issues that are not the run's own subject says nothing about the search's bound: the run was never looking.
-    if (this.counts.held + this.counts.attempts + this.counts.cooldown + this.counts.created > 0) this.bound = true;
+    const looking = this.counts.held + this.counts.attempts + this.counts.cooldown + this.counts.created > 0 || (filtered > 0 && this.counts.subject === 0);
+    if (!looking) return;
+    this.bound = true;
+    this.filtered = filtered;
   }
 
   add(key: string, reason: IssueSkipReason): void {
@@ -167,8 +173,15 @@ export class SkipReport {
   /** The output's `skipped`, or nothing when nothing was passed over. */
   toOutput(): { skipped: IssueSkipped } | Record<string, never> {
     if (this.total === 0 && !this.bound) return {};
-    return { skipped: { total: this.total, reasons: { ...this.counts }, keys: [...this.named], leftOut: 0, ...(this.bound ? { boundReached: true } : {}) } };
+    return { skipped: { total: this.total, reasons: { ...this.counts }, keys: [...this.named], leftOut: 0, ...(this.bound ? { boundReached: true } : {}), ...(this.filtered > 0 ? { filtered: this.filtered } : {}) } };
   }
+}
+
+/** The first issue a query matches, for a find that passes none over, and the step's output: with none, whether there may be more than was looked at. */
+export async function findFirst(client: Pick<IssueTrackerClient, "find">, query: IssueQuery): Promise<{ issue: TrackedIssue | null; output: Record<string, unknown> }> {
+  const report = new SkipReport();
+  const issue = await client.find(query, (filtered) => report.reachedBound(filtered));
+  return { issue, output: issue ? { found: true, ...issue } : { found: false, ...report.toOutput() } };
 }
 
 /** A subject as a run stores it: a key and a URL that fit their columns, or nothing. */

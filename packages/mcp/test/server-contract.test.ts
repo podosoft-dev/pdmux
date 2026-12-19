@@ -990,6 +990,17 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     }
   });
 
+  it("[TC-PDAUTO-441] tells the model how issue.find leaves out labels and takes only members' issues", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const text = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(text).toMatch(/issue\.find \([^)]*withoutLabels up to 10 labels of which it may have none/);
+      expect(text).toMatch(/fromMembers: true for only the issues the owner of the GitHub repository or a member of its organization opened, where an outside collaborator does not count and a Jira connection is refused/);
+      expect(text).toMatch(/skipped\.boundReached says that only the first issues were looked at and there may be more/);
+    }
+  });
+
   it("[TC-PDFLOW-963] tells the model to end a CLI with agent.stop, and when that step does not succeed", async () => {
     const { client } = await connectFleet("operate");
     const tools = (await client.listTools()).tools;

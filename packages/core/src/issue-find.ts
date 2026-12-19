@@ -6,9 +6,21 @@ export function findOnlyLooks(config: Record<string, unknown>): boolean {
 	return config.peek === true;
 }
 
+/** What is wrong with one setting; `code` where the plain `FIELD_INVALID` would not say what to do about it. */
+export interface IssueFindProblem extends IssueSkipProblem {
+	code?: 'ISSUE_LABELS_CONTRADICT';
+}
+
+/** The first label both lists name, compared without case as GitHub compares them. */
+function askedAndLeftOut(labels: unknown, withoutLabels: unknown): string | undefined {
+	if (!Array.isArray(labels) || !Array.isArray(withoutLabels)) return undefined;
+	const asked = new Set(labels.map((label) => String(label).toLowerCase()));
+	return withoutLabels.map(String).find((label) => asked.has(label.toLowerCase()));
+}
+
 /** ⚠ `stored`: a definition saved before its jql was looked at still loads, and its query goes to the tracker as it always did. */
-export function issueFindProblems(config: Record<string, unknown>, stored = false): IssueSkipProblem[] {
-	const problems: IssueSkipProblem[] = [];
+export function issueFindProblems(config: Record<string, unknown>, stored = false): IssueFindProblem[] {
+	const problems: IssueFindProblem[] = [];
 	if (!stored && typeof config.jql === 'string' && config.jql.includes('{{')) {
 		problems.push({ field: 'jql', message: 'jql is not a template: write the query itself. For issues made after the workflow was switched on, use skip.createdBefore' });
 	}
@@ -17,6 +29,10 @@ export function issueFindProblems(config: Record<string, unknown>, stored = fals
 	}
 	if (config.recentMinutes !== undefined && !findOnlyLooks(config)) {
 		problems.push({ field: 'recentMinutes', message: 'recentMinutes asks whether there is anything new, without taking it: set peek to true beside it' });
+	}
+	const contradicted = askedAndLeftOut(config.labels, config.withoutLabels);
+	if (contradicted !== undefined) {
+		problems.push({ field: 'withoutLabels', code: 'ISSUE_LABELS_CONTRADICT', message: `${contradicted} is in labels too, so no issue can match: leave it out of one of them` });
 	}
 	return problems;
 }
