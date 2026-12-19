@@ -127,8 +127,18 @@ func (u serviceUnit) folder(roots InstanceRoots) string {
 var serviceName = regexp.MustCompile(`^[A-Za-z0-9:_.@-]+\.service$`)
 
 // unitOfProcess reads a unit out of /proc/<pid>/cgroup; ok is false when that is not one
-// this installer names.
+// this installer names. Only such a unit is ever changed.
 func unitOfProcess(cgroup string) (unit serviceUnit, ok bool) {
+	unit, _ = anyUnitOfProcess(cgroup)
+	if _, ours := InstanceFromUnitName(unit.name); ours && serviceName.MatchString(unit.name) {
+		return unit, true
+	}
+	return serviceUnit{}, false
+}
+
+// anyUnitOfProcess is the same for a service of any name: one somebody wrote or renamed, or one
+// that has nothing to do with pdmux and started the terminal this runs in.
+func anyUnitOfProcess(cgroup string) (unit serviceUnit, ok bool) {
 	for line := range strings.Lines(cgroup) {
 		// `0::/system.slice/x.service`, or on cgroup v1 `1:name=systemd:/system.slice/…`.
 		parts := strings.SplitN(strings.TrimRight(line, "\n"), ":", 3)
@@ -144,7 +154,7 @@ func unitOfProcess(cgroup string) (unit serviceUnit, ok bool) {
 				found.name = part
 			}
 		}
-		if _, ours := InstanceFromUnitName(found.name); ours && serviceName.MatchString(found.name) {
+		if found.name != "" {
 			return found, true
 		}
 	}

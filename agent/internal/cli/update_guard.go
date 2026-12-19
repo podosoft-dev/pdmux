@@ -36,6 +36,9 @@ const updateLine = 300
 const (
 	repairOff     = "off"
 	repairUnknown = "not_known"
+	// repairNotOurs is a service whose name is none of the installer's: somebody wrote it, and
+	// what it lacks is theirs to add.
+	repairNotOurs = "not_ours"
 )
 
 // isUpdateRun is whether an agent that is updating asks for this connection.
@@ -54,20 +57,22 @@ func NewUpdateGuard(off bool) *ServiceRepair {
 // KeepSessions makes sure that the restart after an update leaves this host's sessions and
 // detached jobs running. It returns why the update must not go on, "" when it may: they stay,
 // there are none, an operator decided it, or the agent that started this is not a service of
-// systemd.
+// systemd. The name of that service does not matter: its end is the same.
 func (s *ServiceRepair) KeepSessions(ctx context.Context) string {
 	if s.host.goos != "linux" {
 		return ""
 	}
 	own := s.cgroup()
-	unit, ok := unitOfProcess(own)
+	unit, ok := anyUnitOfProcess(own)
 	if !ok {
 		return ""
 	}
+	_, ours := unitOfProcess(own)
 	ctx, cancel := context.WithTimeout(ctx, guardTime)
 	defer cancel()
 	look, err := s.host.look(ctx, unit)
-	// An agent somebody started in a terminal is in this cgroup too, and is not the service.
+	// An agent somebody started in a terminal is in this cgroup too, and is not the service:
+	// tmux, a desktop's terminal or another agent may be.
 	if look.mainPID != "" && look.mainPID != fmt.Sprint(s.pid) {
 		return ""
 	}
@@ -76,6 +81,8 @@ func (s *ServiceRepair) KeepSessions(ctx context.Context) string {
 	}
 	reason := repairUnknown
 	switch {
+	case !ours:
+		reason = repairNotOurs
 	case err != nil:
 	case s.Off:
 		reason = repairOff
@@ -117,6 +124,8 @@ func updateRefusal(unit serviceUnit, missing []serviceSetting, reason string, er
 		why = "The settings of the service cannot be read"
 	case repairFailed:
 		why = "The agent tried to change that and failed"
+	case repairNotOurs:
+		why = "pdmux did not install this service and " + pick(err == nil, "does not change it", "cannot read its settings")
 	case "", repairNotApplied:
 		reason, why = repairNotApplied, "systemd does not use that setting now"
 	}
@@ -133,12 +142,31 @@ func updateRefusal(unit serviceUnit, missing []serviceSetting, reason string, er
 		needs = "OOMPolicy=continue and " + needs
 	}
 	tail := ". " + unit.name + pick(unit.user, " (--user)", "") + " needs " + needs + "."
-	if err != nil && (reason == repairFailed || reason == repairUnknown) {
+	if reason == repairNotOurs {
+		tail = notOursTail(unit, updateLine-len(head))
+	}
+	if err != nil && (reason == repairFailed || reason == repairUnknown || reason == repairNotOurs) {
 		if said := cutBytes(strings.Join(strings.Fields(err.Error()), " "), updateLine-len(head)-len(tail)-2); said != "" {
 			head += ": " + said
 		}
 	}
 	return head + tail
+}
+
+// notOursTail is the end of that line for a service somebody else named, in limit bytes: the command
+// that opens it, where its name may be in one and there is room, and the setting it needs.
+func notOursTail(unit serviceUnit, limit int) string {
+	const needs = " needs KillMode=process."
+	if serviceName.MatchString(unit.name) {
+		named := ". " + unit.name + pick(unit.user, " (--user)", "") + needs
+		command := `. Open it with "` + pick(unit.user, "systemctl --user", "sudo systemctl") + " edit " + unit.name + `"`
+		for _, tail := range []string{command + named, named} {
+			if len(tail) <= limit {
+				return tail
+			}
+		}
+	}
+	return ". That service" + needs
 }
 
 // cutBytes is the start of text in at most limit bytes, without half of a character.

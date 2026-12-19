@@ -364,7 +364,25 @@ update the agent again. A host without open sessions is updated all the same, an
 operator wrote another `KillMode`. `OOMPolicy` never holds an update up; the agent adds it when it
 starts.
 
-| Agent | How it writes the file |
+**A unit that you wrote or renamed** is protected too, whatever its name is, and never changed: the agent
+repairs only the names the installer writes, `pdmux-agent.service` and `pdmux-agent-<name>.service`. Where
+such a unit lacks `KillMode=process` and a session or a job would end, the update is given up. The host
+page says what to add, and the reason in the agent's log names the unit and the command. Open the unit,
+add the setting, and update the agent again:
+
+```bash
+sudo systemctl edit my-pdmux.service      # `systemctl --user edit` for a user's service
+# [Service]
+# KillMode=process
+```
+
+`systemctl edit` has systemd read it; after a change in an editor of your own, run
+`systemctl daemon-reload`. This holds for the unit whose main process is the agent. A start script has
+to `exec` the agent: where the script stays, it is the main process, and its unit is taken for one like
+`tmux.service`, in which somebody started an agent by hand. The settings of those do not matter to an
+update.
+
+| Agent, in a unit the installer names | How it writes the file |
 |---|---|
 | a `--user` service, or a system service that runs as root | itself |
 | a system service of another account | `sudo -n`, when the account is in the group `sudo`, `wheel` or `admin`. `-n` never asks for a password |

@@ -54,24 +54,35 @@ export function serviceNotice(diagnostics: readonly AgentDiagnostic[], t: Messag
  */
 const KEPT = /\(service\.([a-z_]{1,32})\)\. .* (pdmux-agent(?:-[a-z0-9][a-z0-9-]{0,15})?\.service)( \(--user\))? needs ((?:OOMPolicy=continue and )?KillMode=process)\.$/;
 
+/**
+ * The same line from a service that somebody wrote or renamed. Its name is not the installer's, so it
+ * goes into no command here: the line on the host has the command.
+ */
+const KEPT_NOT_OURS = /\(service\.not_ours\)\. .* needs (KillMode=process)\.$/;
+
 /** Why an update was given up to keep the host's sessions. Null for every other outcome. */
-export function sessionsKept(update: Pick<UpdateStatus, "phase" | "code" | "message"> | null): { why: string; unit: string; user: boolean; settings: string[] } | null {
+export function sessionsKept(update: Pick<UpdateStatus, "phase" | "code" | "message"> | null): { why: string; unit: string | null; user: boolean; settings: string[] } | null {
   if (update?.phase !== "failed" || update.code !== "VERIFY_FAILED") return null;
+  const notOurs = KEPT_NOT_OURS.exec(update.message ?? "");
+  if (notOurs) return { why: "not_ours", unit: null, user: false, settings: [notOurs[1]!] };
   const said = KEPT.exec(update.message ?? "");
   return said ? { why: said[1]!, unit: said[2]!, user: said[3] !== undefined, settings: said[4]!.split(" and ") } : null;
 }
 
 /**
  * The same card for a host whose update was given up. The agent there may be too old to say
- * anything about its service itself, so here the command is always given.
+ * anything about its service itself, so here the command is always given, but for a service that is
+ * not the installer's.
  */
 export function keptNotice(update: UpdateStatus | null, t: Messages): ServiceNotice | null {
   const kept = sessionsKept(update);
   if (!kept) return null;
   const words = t.dash.service;
   const root = kept.why === "no_sudo";
+  const costs = kept.settings.map(costOf(words));
+  if (kept.unit === null) return { costs, why: words.why.not_ours, todo: words.update.notOurs, command: null };
   return {
-    costs: kept.settings.map(costOf(words)),
+    costs,
     why: Object.entries(words.why).find(([key]) => key === kept.why)?.[1] ?? words.why.other,
     todo: kept.user ? words.update.user : root ? words.update.root : words.update.run,
     command: serviceCommand(kept.unit, kept.settings, !root, kept.user),

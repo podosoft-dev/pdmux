@@ -199,10 +199,14 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     expect(sent(third)).toEqual([]);
   });
 
-  it("[TC-PDAGENT-485][TC-PDHOST-072] hosts that kept their sessions do not hold the version back from the others, and are not sent it again", async () => {
+  it("[TC-PDAGENT-485][TC-PDAGENT-540][TC-PDHOST-072] hosts that kept their sessions do not hold the version back from the others, and are not sent it again", async () => {
     const line =
       "the new binary failed its connection check (exit 1): This update would end the sessions that are open on this host (service.sudo_refused). " +
       "The agent cannot change that itself: sudo asks for a password or does not allow it. pdmux-agent.service needs OOMPolicy=continue and KillMode=process.";
+    // And from a service that the installer did not name.
+    const notOurs =
+      "the new binary failed its connection check (exit 1): This update would end the sessions that are open on this host (service.not_ours). " +
+      'pdmux did not install this service and does not change it. Open it with "sudo systemctl edit my-pdmux.service". my-pdmux.service needs KillMode=process.';
     const ids = await Promise.all(["a", "b", "c"].map((label) => host(label, "1.1.0")));
     for (const id of ids) await hello(id);
     const refused: string[] = [];
@@ -210,7 +214,7 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
       const next = ids.find((id) => !refused.includes(id) && sent(id).length > 0) as string;
       expect(next).toBeDefined();
       refused.push(next);
-      await report(next, "failed", undefined, { code: "VERIFY_FAILED", message: line });
+      await report(next, "failed", undefined, { code: "VERIFY_FAILED", message: refused.length === 1 ? line : notOurs });
     }
     const third = ids.find((id) => !refused.includes(id)) as string;
     expect(sent(third)).toEqual([LATEST]);

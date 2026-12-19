@@ -1179,6 +1179,7 @@
         "not_applied": "The agent changed the setting, but it is not in effect.",
         "off": "The host's config file says the agent leaves its service alone (\"serviceRepair\": false).",
         "not_known": "The agent could not read the settings of its service.",
+        "not_ours": "The agent runs in a systemd service that pdmux did not install, so pdmux does not change it.",
         "other": "The agent could not fix this itself."
       },
       "run": "Run this once on the host. The agent and the terminals keep running.",
@@ -1187,7 +1188,8 @@
       "update": {
         "run": "Run this once on the host, then update the agent again. The agent and the terminals keep running.",
         "root": "Run this once on the host as root, then update the agent again. The agent and the terminals keep running.",
-        "user": "Run this once on the host with the account the agent runs as, then update the agent again. The agent and the terminals keep running."
+        "user": "Run this once on the host with the account the agent runs as, then update the agent again. The agent and the terminals keep running.",
+        "notOurs": "On the host, open that service with \"systemctl edit\" (\"systemctl --user edit\" for one of an account), add KillMode=process under [Service] and update the agent again. The agent and the terminals keep running."
       }
     },
     "gitRoots": {

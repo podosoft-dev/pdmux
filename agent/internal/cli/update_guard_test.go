@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -271,6 +272,140 @@ func TestUpdateGuard(t *testing.T) {
 			code, said := lab.tryUpdate(lab.runs(c.programs...), nil, c.guard)
 			if code != 0 || c.silent && len(lab.calls) != 0 {
 				t.Fatalf("%s: exit %d, %s, ran %v", c.name, code, said, lab.calls)
+			}
+		}
+	})
+
+	// Services that the installer names in no way: written by somebody, renamed, or a template's.
+	foreign := []serviceUnit{{name: "my-pdmux.service"}, {name: "pdmux-agent-Office.service"}, {name: "pdmux@office.service", user: true}}
+	// As the server reads the line (apps/api, agent-auto-update.service.ts), so that a host that keeps its
+	// sessions is not counted against the build.
+	server := regexp.MustCompile(`\(service\.[a-z_]+\)\. .* needs (?:OOMPolicy=continue and )?KillMode=process\.$`)
+
+	t.Run("[TC-PDAGENT-540] a service of any name is not updated over what would end with it, and the reason says what to set", func(t *testing.T) {
+		for _, unit := range foreign {
+			for _, c := range []struct {
+				ends     string
+				programs []program
+			}{
+				{"the sessions that are open", []program{tmuxServer}},
+				{"the sessions that are open", []program{engine, engineShell}},
+				{"the jobs that run", []program{jobSupervisor, jobCommand}},
+				{"the sessions that are open and the jobs that run", []program{tmuxServer, jobSupervisor, jobCommand}},
+			} {
+				lab := newServiceLab(t, unit, 1000)
+				proc := lab.runs(c.programs...)
+				code, said := lab.tryUpdate(proc, nil, nil)
+				edit := pick(unit.user, "systemctl --user", "sudo systemctl") + " edit " + unit.name
+				want := "This update would end " + c.ends + " on this host (service.not_ours). pdmux did not install this service and does not change it. " +
+					`Open it with "` + edit + `". ` + unit.name + pick(unit.user, " (--user)", "") + " needs KillMode=process."
+				if code != exitFailed || said != want || !server.MatchString(said) {
+					t.Fatalf("exit %d\n%s, want\n%s", code, said, want)
+				}
+				// What systemctl edit makes, and it is read.
+				lab.write(lab.dropIn("override.conf"), "[Service]\nKillMode=process\n")
+				lab.reload()
+				if code, said := lab.tryUpdate(proc, nil, nil); code != 0 || len(lab.changes()) != 0 {
+					t.Fatalf("%s, with the setting: exit %d, %s, ran %v", unit.name, code, said, lab.changes())
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-540] a service of any name with nothing to end, or with an operator's own choice, is updated", func(t *testing.T) {
+		for _, unit := range foreign {
+			lab := newServiceLab(t, unit, 1000)
+			if code, said := lab.tryUpdate(lab.runs(engine, tmuxClient), nil, nil); code != 0 {
+				t.Fatalf("%s: exit %d, %s", unit.name, code, said)
+			}
+			lab.write(lab.unitPath(), strings.Replace(oldUnit, "Restart=always", "KillMode=mixed", 1))
+			lab.reload()
+			if code, said := lab.tryUpdate(lab.runs(tmuxServer), nil, nil); code != 0 {
+				t.Fatalf("%s, KillMode=mixed: exit %d, %s", unit.name, code, said)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-540] a service systemd says nothing about keeps its sessions too", func(t *testing.T) {
+		lab := newServiceLab(t, foreign[0], 1000)
+		lab.missing = []string{"systemctl"}
+		code, said := lab.tryUpdate(lab.runs(tmuxServer), nil, nil)
+		if code != exitFailed || !strings.Contains(said, "(service.not_ours). pdmux did not install this service and cannot read its settings: there is no systemctl. ") || !server.MatchString(said) {
+			t.Fatalf("exit %d, %s", code, said)
+		}
+		if code, said := lab.tryUpdate(lab.runs(), nil, nil); code != 0 {
+			t.Fatalf("without a session: exit %d, %s", code, said)
+		}
+	})
+
+	t.Run("[TC-PDAGENT-540] a name that may not be in a command is in none, and the line is never too long", func(t *testing.T) {
+		for _, user := range []bool{false, true} {
+			for _, name := range []string{"my\\x2dpdmux.service", "$(id).service", "x;reboot.service", "\x1b[31m.service"} {
+				if line := updateRefusal(serviceUnit{name, user}, serviceSettings, repairNotOurs, nil, true, true); strings.Contains(line, name) || strings.Contains(line, "systemctl") ||
+					!strings.HasSuffix(line, ". That service needs KillMode=process.") || !server.MatchString(line) {
+					t.Fatal(line)
+				}
+			}
+			for length := range 248 {
+				unit := serviceUnit{strings.Repeat("a", length+1) + ".service", user}
+				for _, err := range []error{nil, errors.New(strings.Repeat("\U0001F600", 200))} {
+					line := updateRefusal(unit, serviceSettings, repairNotOurs, err, true, true)
+					if len(line) > updateLine || !utf8.ValidString(line) || !server.MatchString(line) || strings.Contains(line, "systemctl") && !strings.Contains(line, " edit "+unit.name+`". `) {
+						t.Fatalf("%d bytes: %s", len(line), line)
+					}
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-541] the service an agent was started in by hand says nothing about its update", func(t *testing.T) {
+		both := []program{tmuxServer, engine, engineShell, jobSupervisor, jobCommand}
+		for _, unit := range append(foreign, serviceUnit{name: "tmux.service", user: true}, systemAgent, userAgent) {
+			for _, uid := range []int{0, 1000} {
+				lab := newServiceLab(t, unit, uid)
+				lab.pid = 900 // tmux, a terminal, or the agent that is the service
+				if code, said := lab.tryUpdate(lab.runs(both...), nil, nil); code != 0 || len(lab.changes()) != 0 {
+					t.Fatalf("%s: exit %d, %s, ran %v", unit.name, code, said, lab.changes())
+				}
+				lab.wantForce("stop", "control-group")
+			}
+		}
+		// Folders of the user's systemd that are no service.
+		for _, scope := range []string{"app.slice/tmux-spawn-8c6f1c5e.scope", "init.scope", "app.slice/app-gnome\\x2dterminal.slice/vte-spawn-1.scope"} {
+			lab := newServiceLab(t, systemAgent, 1000)
+			code, said := lab.tryUpdate(lab.runs(both...), nil, func(guard *ServiceRepair) {
+				guard.cgroup = func() string { return "0::/user.slice/user-1000.slice/user@1000.service/" + scope + "\n" }
+			})
+			if code != 0 || len(lab.calls) != 0 {
+				t.Fatalf("%s: exit %d, %s, ran %v", scope, code, said, lab.calls)
+			}
+		}
+		// The process to compare with is the agent that runs this one, and not this one.
+		if guard := NewUpdateGuard(false); guard.pid != os.Getppid() {
+			t.Fatalf("compares %d, the agent is %d", guard.pid, os.Getppid())
+		}
+	})
+
+	t.Run("[TC-PDAGENT-541] nothing of a service the installer does not name is changed, in an update or at a start", func(t *testing.T) {
+		for _, unit := range foreign {
+			for _, uid := range []int{0, 1000} {
+				lab := newServiceLab(t, unit, uid)
+				untouched := func(when string) {
+					t.Helper()
+					lab.wantForce("stop", "control-group")
+					if _, err := os.Stat(unit.folder(lab.roots)); !os.IsNotExist(err) || len(lab.changes()) != 0 || len(readServiceRecords(filepath.Join(lab.home, "var"))) != 0 {
+						t.Fatalf("%s as %d, %s: ran %v, its folder: %v", unit.name, uid, when, lab.changes(), err)
+					}
+				}
+				if code, said := lab.tryUpdate(lab.runs(tmuxServer), nil, nil); code != exitFailed {
+					t.Fatalf("%s: exit %d, %s", unit.name, code, said)
+				}
+				untouched("in an update")
+				// An agent that starts there does not look at it, and the host page gets no notice.
+				if repair, _ := lab.start(AgentVersion); len(lab.calls) != 0 || repair.Notices() != nil {
+					t.Fatalf("%s: a start ran %v and says %v", unit.name, lab.calls, repair.Notices())
+				}
+				untouched("at a start")
 			}
 		}
 	})

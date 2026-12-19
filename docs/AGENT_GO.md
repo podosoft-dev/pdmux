@@ -532,6 +532,8 @@ The running agent does call `systemctl`, for one thing: a unit that an older ins
 
 - **Which unit** comes from `/proc/self/cgroup`, and the unit's `MainPID` must be this process. A shell
   in one of the host's terminals is in the same cgroup, and so is a second agent started there.
+- **Only a unit the installer names** is repaired, at a start and before an update. Of any other the agent
+  writes nothing, and at a start it does not read it.
 - **What is in force** comes from `systemctl show`, before and after. The unit and its drop-ins are read
   only to tell an operator's value from systemd's default. If one cannot be read, nothing is changed.
 - **The file is written beside and renamed**, then `daemon-reload`. Never a start, stop or restart.
@@ -544,6 +546,9 @@ The running agent does call `systemctl`, for one thing: a unit that an older ins
   old binary and reports `VERIFY_FAILED` with the first line of the output, cut at 300 bytes. So this
   works for agents that know nothing of it. It acts only for such a URL, and only when its parent is
   the unit's `MainPID`; a `verify` somebody types connects and nothing else.
+- **A unit of any other name is looked at there too**, since its restart ends as much. It is not repaired:
+  the reason is `not_ours`, and the line has the command that opens the unit. The name is in that command
+  only when it is a plain one (`serviceName`), and the host page builds no command for such a unit.
 - **What would end** is looked for in `/proc`: a tmux server, a session engine with a program, or the
   supervisor of a job, in the unit's cgroup. With none, or with an operator's own `KillMode`, the update
   goes on whatever the unit says. Otherwise `verify` ends with 1 and the line `This update would end the

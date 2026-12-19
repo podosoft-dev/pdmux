@@ -103,6 +103,18 @@ describe("[TC-PDWEB-482] what the host page says about an update that was given 
     expect(keptNotice(failed(line("a_later_reason", "pdmux-agent.service")), t)?.why).toBe(en.dash.service.why.other);
   });
 
+  it("[TC-PDAGENT-540] says what to add to a service that pdmux did not install, and takes no name of it into a command", () => {
+    for (const tail of ['Open it with "sudo systemctl edit my-pdmux.service". my-pdmux.service needs', "That service needs", "x;reboot.service needs"]) {
+      const update = failed(`This update would end the jobs that run on this host (service.not_ours). pdmux did not install this service and does not change it. ${tail} KillMode=process.`);
+      for (const [words, catalog] of [[t, en], [tKo, ko]] as const) {
+        const { cost, why, update: todo } = catalog.dash.service;
+        expect(keptNotice(update, words)).toEqual({ costs: [cost.KillMode], why: why.not_ours, todo: todo.notOurs, command: null });
+        expect(updateFailure({ agentVersion: "0.1.49", lastUpdate: update } as HostView, catalog.dash.agent)?.sentence).toBe(catalog.dash.agent.reason.SESSIONS_OPEN);
+      }
+    }
+    expect(sessionsKept(failed("This update would end the jobs that run on this host (service.not_ours). x. ssh.service needs ExecStart=reboot."))).toBeNull();
+  });
+
   it("[TC-PDWEB-482] leaves every other outcome as it was, and takes no command from a host", () => {
     for (const update of [
       null,
