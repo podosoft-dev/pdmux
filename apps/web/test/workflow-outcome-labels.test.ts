@@ -137,3 +137,27 @@ describe("[TC-PDWEB-345] the run's step panel, its timeline and the trace's path
 function fmtBranch(branch: string): string {
   return korean.workflows.trace.branch.replace("{branch}", branch);
 }
+
+describe("[TC-PDWEB-500] a step's sentences say the built-in branches in the reader's words, never as their ids", () => {
+  const given = (branch: string | null) => ({ nodeType: "host.exec", branch, output: { outcome: "stale", values: {}, unconnected: true } });
+  const sentence = (copy: typeof korean, branch: string | null): string => stepOutcomeText(given(branch), exec, copy.workflows as never, copy === korean ? "ko" : "en") ?? "";
+
+  it.each([["success", "success"], ["failure", "failure"], [null, "failure"]] as const)("a command whose outcome no line left says the branch %s as its line on the graph does", (branch, id) => {
+    for (const copy of [korean, english]) {
+      const said = sentence(copy, branch);
+      expect(said).toContain(copy.workflows.conditions[id]);
+      expect(said).not.toMatch(/\b(?:success|failure)\b(?!”)/u);
+      expect(said).not.toContain("{");
+    }
+    expect(sentence(korean, branch)).not.toContain(id);
+  });
+
+  it("a turn that failed without a code says only that it did not finish", () => {
+    const turn = (copy: typeof korean) => taskActionText({ what: "turn", at: "2026-12-19T00:00:00Z", outcome: "failed" }, copy.workflows as never);
+    for (const copy of [korean, english]) expect(turn(copy)).toBe(copy.workflows.runView.task.turnUnfinished);
+    expect(turn(english)).toBe("The turn did not finish");
+    expect(turn(korean)).not.toContain("failed");
+    // A recorded code still follows the words.
+    expect(taskActionText({ what: "turn", at: "2026-12-19T00:00:00Z", outcome: "WAIT_TIMEOUT" }, ko)).toBe(korean.workflows.runView.task.turnFailed.replace("{code}", "WAIT_TIMEOUT"));
+  });
+});

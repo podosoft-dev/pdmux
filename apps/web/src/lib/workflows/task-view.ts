@@ -10,6 +10,7 @@
 import { outcomeNameLabel, TASK_NO_RESULT, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
+import { conditionLabel } from "./node-form";
 import type { WorkflowStepView } from "./types";
 
 type Copy = Messages["workflows"];
@@ -128,6 +129,8 @@ export function taskActionText(action: TaskActionView, copy: Copy, outcomeWords:
       return words.nudgeSent;
     case "turn":
       // A branch the turn ended on, or the code of a failure: the code follows the words, never leads.
+      // `failed` stands where the engine recorded no code; it is no word of the reader's.
+      if (action.outcome === "failed") return words.turnUnfinished;
       return (words.turn as Record<string, string>)[action.outcome] ?? fmt(words.turnFailed, { code: action.outcome });
     case "read":
       return action.outcome === TASK_NO_RESULT ? fmt(words.readNone, { reason: noResultText(action.reason, copy) }) : fmt(words.readOutcome, { outcome: outcomeWords(action.outcome) });
@@ -174,6 +177,6 @@ function execOutcomeText(branch: string | null, output: Record<string, unknown> 
   if (!output || typeof output.outcome !== "string" || output.values === undefined) return null;
   const words = copy.runView.execOutcome;
   if (output.unconnected !== true) return fmt(words.taken, { outcome: outcomeWords(output.outcome) });
-  // A failed command has no branch recorded: it took `failure`.
-  return fmt(words.unconnected, { outcome: outcomeWords(output.outcome), branch: branch ?? "failure" });
+  // A failed command has no branch recorded: it took `failure`. The branch reads as its line does on the graph.
+  return fmt(words.unconnected, { outcome: outcomeWords(output.outcome), branch: conditionLabel(branch ?? "failure", copy) });
 }

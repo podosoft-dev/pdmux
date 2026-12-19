@@ -1,5 +1,7 @@
 import { applyRunEdit, parseWorkflow, RUN_EDIT_KEPT, traceWorkflow, WORKFLOW_SCHEMA, type RunEdit, type WorkflowDefinition } from "@pdmux/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import en from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
+import ko from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
 import { clipped, shot } from "./looks";
 
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -100,6 +102,24 @@ for (const look of [{ name: "desktop", width: 1440, height: 900, query: "lang=en
     await expect(inputs).toContainText("finish");
     expect(await clipped(page, '[data-testid="workflow-run-inputs"]')).toEqual([]);
     await shot(page, `run-inputs-${look.name}`);
+  });
+
+  test(`[TC-PDWEB-500] the branch a step took and a turn with no code read as words, never as their ids, ${look.name}`, async ({ page }) => {
+    await page.setViewportSize(look);
+    const steps = [
+      step("start", "trigger.manual", "succeeded"), { ...step("cmd", "host.exec", "succeeded"), branch: "success", output: { exitCode: 2, outcome: "stale", values: {}, unconnected: true } },
+      { ...step("work", "agent.task", "failed"), finishedAt: at, code: "TURN_FAILED", output: { actions: [{ what: "turn", at, outcome: "failed" }] } },
+    ];
+    const definition = { ...DEFINITION, inputs: [], nodes: [DEFINITION.nodes[0], { ...DEFINITION.nodes[3], group: undefined }, { id: "work", type: "agent.task", name: "Work", config: { text: "Do it", result: "line", outcomes: [{ name: "done", pattern: "^D" }] }, position: { x: 0, y: 440 } }], edges: [{ id: "a", from: "start", to: "cmd", when: "success" }, { id: "b", from: "cmd", to: "work", when: "success" }] } as unknown as WorkflowDefinition;
+    await open(page, look.query, { status: "failed", inputs: {} as never, steps: steps as never, definition });
+    const words = (look.query.startsWith("lang=ko") ? ko : en).workflows;
+    await page.locator('[data-step-id="s-cmd"] [data-testid="workflow-timeline-entry"]').click();
+    await expect(page.getByTestId("workflow-step-task-outcome")).toContainText(words.conditions.success);
+    await expect(page.locator('[data-testid="workflow-timeline-action"][data-what="turn"]')).toContainText(words.runView.task.turnUnfinished);
+    await expect(page.locator('[data-testid="workflow-timeline-action"][data-what="turn"]')).not.toContainText("failed");
+    expect(await clipped(page, '[data-testid="workflow-timeline"]')).toEqual([]);
+    await page.getByTestId("workflow-step-task-outcome").scrollIntoViewIfNeeded();
+    await shot(page, `step-branch-${look.name}`);
   });
 
   test(`[TC-PDWEB-477] the trace says which missing value fails the run, and which it was only not given, ${look.name}`, async ({ page }) => {

@@ -3618,6 +3618,7 @@
           "intervened": "A person typed"
         },
         "turnFailed": "The turn did not finish ({code})",
+        "turnUnfinished": "The turn did not finish",
         "readOutcome": "Result read: {outcome}",
         "readNone": "No result: {reason}",
         "outcome": "Outcome: {outcome}.",
@@ -3645,7 +3646,7 @@
       },
       "execOutcome": {
         "taken": "Outcome: {outcome}.",
-        "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took {branch}."
+        "unconnected": "The command gave the outcome {outcome}, but no line leaves it, so the step took the branch “{branch}”."
       },
       "continueHeld": "Another run is working on {subject}. Continue once it has ended.",
       "continueSavedGone": "The files this run saved were removed, or are about to be. Continue from “{step}”, which saves them again.",

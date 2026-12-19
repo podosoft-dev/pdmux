@@ -142,8 +142,8 @@ describe("[TC-PDWEB-276] the run page says which outcome a command gave", () => 
   const korea = korean.workflows;
   it("says the outcome, and says when no line left it", () => {
     expect(taskOutcomeText("host.exec", "stale", { outcome: "stale", values: {} }, copy as never)).toBe("Outcome: stale.");
-    expect(taskOutcomeText("host.exec", "success", { outcome: "fresh", values: {}, unconnected: true }, copy as never)).toMatch(/outcome fresh, but no line leaves it, so the step took success/);
-    expect(taskOutcomeText("host.exec", null, { outcome: "fresh", values: {}, unconnected: true }, copy as never)).toMatch(/took failure/);
+    expect(taskOutcomeText("host.exec", "success", { outcome: "fresh", values: {}, unconnected: true }, copy as never)).toMatch(/outcome fresh, but no line leaves it, so the step took the branch “On success”/);
+    expect(taskOutcomeText("host.exec", null, { outcome: "fresh", values: {}, unconnected: true }, copy as never)).toMatch(/took the branch “On failure”/);
     expect(taskOutcomeText("host.exec", "success", { outcome: "fresh", values: {}, unconnected: true }, korea as never)).toMatch(/fresh/);
   });
 
