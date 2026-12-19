@@ -1,4 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
+import english from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
+import korean from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
 import { clipped, shot } from "./looks";
 
 const SIZES = [{ name: "desktop", width: 1440, height: 900 }, { name: "phone", width: 390, height: 844 }] as const;
@@ -31,6 +33,28 @@ for (const size of SIZES) {
       await expect(page.getByTestId("started")).toHaveText("0");
       await page.waitForTimeout(300);
       await shot(page, `run-ask-${size.name}-${lang}`);
+    });
+
+    test(`[TC-PDTEAM-202] a waiting run says how many are ahead to somebody it is shared with, ${size.name} ${lang}`, async ({ page }) => {
+      await page.setViewportSize(size);
+      const { aheadCount, aheadAtLeast } = (lang === "ko" ? korean : english).workflows.groupWait;
+      for (const [shared, said] of [["4", aheadCount], ["10", aheadAtLeast]] as const) {
+        await open(page, `part=run&lang=${lang}&shared=${shared}`);
+        // On the run's page and on its status board card; no list with nothing in it, and no link to a run they cannot open.
+        for (const part of [page.getByTestId("run-page"), page.getByTestId("board-card")]) {
+          await expect(part.getByTestId("workflow-run-group-ahead-count")).toHaveText(said.replace("{count}", shared));
+          await expect(part.getByTestId("workflow-run-group-ahead")).toHaveCount(0);
+          await expect(part.getByRole("link")).toHaveCount(0);
+          const line = (await part.getByTestId("workflow-run-group-ahead-count").boundingBox())!;
+          const waited = (await part.getByTestId("workflow-run-group-waited").boundingBox())!;
+          expect([line.height > 12, line.y + line.height <= waited.y, line.x === waited.x]).toEqual([true, true, true]);
+        }
+        expect(await clipped(page)).toEqual([]);
+        await shot(page, `run-shared-${shared}-${size.name}-${lang}`);
+      }
+      await open(page, `part=run&lang=${lang}&shared=0`);
+      await expect(page.getByTestId("run-page").getByTestId("workflow-run-group-waited")).toBeVisible();
+      await expect(page.getByTestId("workflow-run-group-ahead-count")).toHaveCount(0);
     });
 
     test(`[TC-PDWEB-437] the concurrency settings are not cut, ${size.name} ${lang}`, async ({ page }) => {

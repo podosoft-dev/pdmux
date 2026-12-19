@@ -32,6 +32,17 @@ describe("[TC-PDWEB-436] a run that waits for its lock group", () => {
     });
   }
 
+  it("[TC-PDTEAM-202] says how many are ahead to a reader who is not told which, and nothing of it when nobody is", () => {
+    const unnamed = (extra: Partial<RunGroupView>, copy = english.workflows): string | null | undefined => groupWaitOf({ status: "queued", group: group({ blockedBy: [], ...extra }) }, copy)?.unnamed;
+    expect([unnamed({ ahead: 1 }), unnamed({ ahead: 9 })]).toEqual(["Runs ahead of it: 1", "Runs ahead of it: 9"]);
+    // The server counts ten at most, so ten can be more.
+    expect([unnamed({ ahead: 10 }), unnamed({ ahead: 10 }, korean.workflows)]).toEqual(["Runs ahead of it: 10 or more", korean.workflows.groupWait.aheadAtLeast.replace("{count}", "10")]);
+    expect(unnamed({ ahead: 2 }, korean.workflows)).toBe(korean.workflows.groupWait.aheadCount.replace("{count}", "2"));
+    expect([unnamed({ ahead: 0 }), unnamed({})]).toEqual([null, null]);
+    // The run's own people read the names, so the number is not said beside them.
+    expect(groupWaitOf({ status: "queued", group: group() }, english.workflows)).toMatchObject({ unnamed: null, ahead: [{ runId: "run-1" }] });
+  });
+
   it("is nothing for a run in any other state, or of an older server", () => {
     for (const state of ["held", "released", "none"] as const) expect(groupWaitOf({ status: "queued", group: group({ state }) }, english.workflows)).toBeNull();
     expect(groupWaitOf({ status: "running", group: group() }, english.workflows)).toBeNull();

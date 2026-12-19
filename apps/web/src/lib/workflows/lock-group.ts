@@ -11,6 +11,9 @@ type Copy = Messages["workflows"];
 /** How many of the runs ahead the screen names; the rest are counted. */
 export const AHEAD_SHOWN = 3;
 
+/** The most runs ahead the server counts (`blockersOf` of the API): that many can be more. */
+const AHEAD_COUNTED = 10;
+
 /**
  * The definition's `concurrency` after one field changed; undefined when nothing of it is left. A value of undefined
  * takes the key away.
@@ -43,6 +46,8 @@ export interface GroupWait {
   ahead: Array<{ runId: string; name: string; status: string }>;
   /** Runs ahead that are not named. */
   more: number;
+  /** How many are ahead in words, for a reader who is not told which; null when they are named or there is none. */
+  unnamed: string | null;
   sinceMs: number;
   expiresAt: string | null;
 }
@@ -51,11 +56,14 @@ export interface GroupWait {
 export function groupWaitOf(run: Pick<WorkflowRunView, "status" | "group">, copy: Copy): GroupWait | null {
   const group = run.group;
   if (!group || group.state !== "waiting" || run.status !== "queued") return null;
+  // ⚠ NO NAMES IS NOT NOBODY AHEAD: somebody the run is shared with reads only how many.
+  const count = group.blockedBy.length === 0 ? (group.ahead ?? 0) : 0;
   const ahead = group.blockedBy.map((blocker) => ({ runId: blocker.runId, name: blocker.workflowName ?? copy.runView.title, status: blocker.status }));
   return {
     title: fmt(copy.groupWait.title, { group: group.name }),
     ahead: ahead.slice(0, AHEAD_SHOWN),
     more: Math.max(0, ahead.length - AHEAD_SHOWN),
+    unnamed: count > 0 ? fmt(count < AHEAD_COUNTED ? copy.groupWait.aheadCount : copy.groupWait.aheadAtLeast, { count }) : null,
     sinceMs: group.since ? Date.parse(group.since) : Number.NaN,
     expiresAt: group.expiresAt,
   };

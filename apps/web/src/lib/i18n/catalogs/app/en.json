@@ -2982,6 +2982,8 @@
     "groupWait": {
       "title": "Waiting for the lock group {group}",
       "ahead": "Ahead of it",
+      "aheadCount": "Runs ahead of it: {count}",
+      "aheadAtLeast": "Runs ahead of it: {count} or more",
       "more": "and {count} more",
       "waited": "It has waited {time}.",
       "until": "It waits until {time} and is cancelled then.",

@@ -1,7 +1,7 @@
 <script lang="ts">
   /**
-   * What a run that stands in line for its lock group waits for: the runs ahead, each a link, how long it has waited
-   * and until when it will. On the run's page a person who may change the run can start it without waiting.
+   * What a run that stands in line for its lock group waits for: the runs ahead, each a link (for somebody the run is
+   * shared with only how many), how long it has waited and until when it will. On the run's page a person who may change the run can start it without waiting.
    */
   import HourglassIcon from "@lucide/svelte/icons/hourglass";
   import { Button } from "#lib/components/ui/button/index.js";
@@ -34,6 +34,8 @@
         </ul>
         {#if wait.more > 0}<p class="text-muted-foreground">{fmt(copy.groupWait.more, { count: wait.more })}</p>{/if}
       </div>
+    {:else if wait.unnamed}
+      <p class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-run-group-ahead-count">{wait.unnamed}</p>
     {/if}
     <p class="text-muted-foreground text-xs break-words tabular-nums" data-testid="workflow-run-group-waited">
       {fmt(copy.groupWait.waited, { time: formatElapsed(Math.max(0, now - wait.sinceMs), copy.elapsed) })}

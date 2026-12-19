@@ -3354,7 +3354,8 @@ in use and says which other workflows have the one you chose). A workflow is in 
 - **A group, not a count.** `GET /workflows/runs?status=open` (§8) says whether anything is going on now.
   Asking it before a start leaves a gap: another run can start between the answer and the start. The
   group has none.
-- **Start without waiting.** The run's page names the runs ahead and how long the run has waited. The
+- **Start without waiting.** The run's page names the runs ahead (to somebody the run is
+  shared with it says how many) and how long the run has waited. The
   workflow's owner or a fleet administrator, signed in, may start it beside them; `maxRuns` and the
   owner's limit still hold. The run's history and the audit log (`workflow.run.group-skip`) keep who
   did it and which runs were ahead. No key does it (`APPROVAL_NEEDS_PERSON`).

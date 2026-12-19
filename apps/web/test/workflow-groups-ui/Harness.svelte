@@ -21,7 +21,9 @@
   const run = {
     id: "run", status: "queued", revision: 3,
     group: { name: "release-of-the-customer-portal-production-cluster", mode: "shared", state: "waiting", since: "2026-12-16T00:00:00Z", expiresAt: "2026-12-17T00:00:00Z",
-      blockedBy: [blocker(1, "Deploy the customer portal to production after the nightly build has passed on every host", "needs-attention"), blocker(2, "Migrate", "queued"), blocker(3, "Deploy", "queued"), blocker(4, "Clean", "queued")] },
+      // `?shared=4`: as the server answers somebody the run is shared with, how many are ahead and not which.
+      ...(query.has("shared") ? { ahead: Number(query.get("shared")) } : {}),
+      blockedBy: query.has("shared") ? [] : [blocker(1, "Deploy the customer portal to production after the nightly build has passed on every host", "needs-attention"), blocker(2, "Migrate", "queued"), blocker(3, "Deploy", "queued"), blocker(4, "Clean", "queued")] },
   } as unknown as WorkflowRunView;
   /** A reason as long as one is kept, with what must not be drawn as it is. */
   const reason = `Ship it: the release\u202e is half out\nexit code 1: ${"could not reach build-agent-07.example.test over port 8443, ".repeat(9)}`.slice(0, 499) + "🚢";

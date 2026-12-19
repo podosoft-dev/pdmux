@@ -2982,6 +2982,8 @@
     "groupWait": {
       "title": "잠금 그룹 {group} 차례를 기다리는 중",
       "ahead": "앞에 있는 실행",
+      "aheadCount": "앞에 있는 실행 {count}개",
+      "aheadAtLeast": "앞에 있는 실행 {count}개 이상",
       "more": "외 {count}개",
       "waited": "{time} 동안 기다렸습니다.",
       "until": "{time}까지 기다리고, 그때도 차례가 오지 않으면 취소합니다.",

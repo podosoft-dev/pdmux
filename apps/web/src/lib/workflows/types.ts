@@ -63,6 +63,8 @@ export interface RunGroupView {
   since: string | null;
   expiresAt: string | null;
   blockedBy: GroupBlocker[];
+  /** How many runs are ahead, at most ten, when the reader is not told which (a run shared with them): `blockedBy` is empty then. */
+  ahead?: number;
 }
 
 export interface LockGroupView {
