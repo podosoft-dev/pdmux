@@ -2,9 +2,11 @@ import { Database as BunDatabase, type SQLQueryBindings, type Statement } from "
 import {
   type ColumnType,
   DataSource,
+  type QueryRunner,
   type TableColumn,
 } from "typeorm";
 import { BetterSqlite3Driver } from "typeorm/driver/better-sqlite3/BetterSqlite3Driver.js";
+import { BetterSqlite3QueryRunner } from "typeorm/driver/better-sqlite3/BetterSqlite3QueryRunner.js";
 import type { ColumnMetadata } from "typeorm/metadata/ColumnMetadata.js";
 import { ApplyValueTransformers } from "typeorm/util/ApplyValueTransformers.js";
 
@@ -101,12 +103,102 @@ function mapped(column: ColumnMetadata): boolean {
   return column.isArray || column.type === "jsonb" || column.type === "timestamptz";
 }
 
+/** The turns on the one connection, in the order they were asked for. */
+class ConnectionTurns {
+  private last: Promise<void> = Promise.resolve();
+
+  /** Resolves when everyone before is done, with what ends this turn. */
+  async take(): Promise<() => void> {
+    const before = this.last;
+    let end = (): void => undefined;
+    this.last = new Promise((resolve) => { end = resolve; });
+    await before;
+    return end;
+  }
+}
+
+/**
+ * One user of the one SQLite connection: a query has its turn for itself, and a transaction from its BEGIN to its
+ * end, as a PostgreSQL transaction has a connection of its own. TypeORM gives every caller the same runner here, so
+ * two transactions of one moment (two steps claiming a place, a `save()` beside them) both said BEGIN, and what
+ * others wrote during a transaction that was rolled back was rolled back with it.
+ *
+ * ⚠ WHAT RUNS INSIDE A TRANSACTION USES ONLY THE MANAGER IT IS GIVEN. Awaiting another repository there waits for
+ * this very transaction to end, for good; on PostgreSQL it waits for a connection of the pool in the same way.
+ */
+class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
+  /** Ends this runner's turn; set while its transaction is open. */
+  private endTurn: (() => void) | null = null;
+
+  constructor(driver: PdmuxSqliteDriver, private readonly turns: ConnectionTurns, statements: Map<string, unknown>) {
+    super(driver);
+    // Prepared statements belong to the connection, and a runner of its own per call would prepare each one again.
+    Reflect.set(this, "stmtCache", statements);
+  }
+
+  override async query(query: string, parameters?: unknown[], useStructuredResult?: boolean): ReturnType<BetterSqlite3QueryRunner["query"]> {
+    if (this.endTurn) return super.query(query, parameters, useStructuredResult);
+    const end = await this.turns.take();
+    try {
+      return await super.query(query, parameters, useStructuredResult);
+    } finally {
+      end();
+    }
+  }
+
+  override async startTransaction(isolationLevel?: Parameters<BetterSqlite3QueryRunner["startTransaction"]>[0]): Promise<void> {
+    // One inside this runner's own transaction is a savepoint of it, in the same turn.
+    if (this.endTurn) return super.startTransaction(isolationLevel);
+    this.endTurn = await this.turns.take();
+    try {
+      await super.startTransaction(isolationLevel);
+    } catch (error: unknown) {
+      // Where BEGIN went through and what listens to it failed, the rollback that follows ends the turn.
+      if (this.transactionDepth === 0) this.giveTurnBack();
+      throw error;
+    }
+  }
+
+  override async commitTransaction(): Promise<void> {
+    await super.commitTransaction();
+    // ⚠ A COMMIT THAT FAILED KEEPS THE TURN: its transaction is still open, and the rollback that follows ends it.
+    if (!this.isTransactionActive) this.giveTurnBack();
+  }
+
+  override async rollbackTransaction(): Promise<void> {
+    const outermost = this.transactionDepth <= 1;
+    try {
+      await super.rollbackTransaction();
+    } finally {
+      if (outermost) this.giveTurnBack();
+    }
+  }
+
+  private giveTurnBack(): void {
+    this.endTurn?.();
+    this.endTurn = null;
+  }
+}
+
 /** Keeps PostgreSQL entity metadata as the server source of truth while mapping
  * its JSONB, timestamptz, and array storage to portable SQLite columns. */
 export class PdmuxSqliteDriver extends BetterSqlite3Driver {
+  private readonly turns = new ConnectionTurns();
+  private readonly statements = new Map<string, unknown>();
+
   constructor(connection: DataSource) {
     super(connection);
     this.supportedDataTypes.push("jsonb", "timestamptz");
+  }
+
+  /** A runner for each caller, as a pooled driver gives, all on the one connection (`PdmuxSqliteQueryRunner`). */
+  override createQueryRunner(): QueryRunner {
+    return new PdmuxSqliteQueryRunner(this, this.turns, this.statements);
+  }
+
+  override async disconnect(): Promise<void> {
+    this.statements.clear();
+    await super.disconnect();
   }
 
   override normalizeType(column: {

@@ -521,8 +521,7 @@ export class SessionNotesService {
    * when the report came: the id may be a new session's by then.
    *
    * ⚠ ONE STATEMENT, SO BOTH ENDS CARRY ONE TIME, whatever fails: the time is what tells apart the
-   * sessions that had the same tmux id (`note-exchange.ts`), and two times would be two sessions. On
-   * SQLite a transaction would not do: its one connection would take in another request's writes.
+   * sessions that had the same tmux id (`note-exchange.ts`), and two times would be two sessions.
    */
   private async endSession(organizationId: string, ref: NoteSessionRef, at: number, days: number): Promise<void> {
     if (days === 0) await this.notes.delete({ organizationId, ...this.ofRunning(ref), createdAt: LessThanOrEqual(new Date(at)) });

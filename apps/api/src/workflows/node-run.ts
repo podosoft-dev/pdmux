@@ -150,8 +150,8 @@ export async function busyOr(runs: WorkflowRepositories["runs"], run: Pick<Workf
 /**
  * Records the run and the steps put in. ⚠ Each step put in is marked as not this run's own (`carriedFromRunId`).
  *
- * All or none on PostgreSQL. SQLite has one connection, where a transaction of one request would take in another's writes: there
- * a run whose steps did not get written starts with its values missing, fails at its one step and sends nothing.
+ * All or none on PostgreSQL. On SQLite the two writes are apart: there a run whose steps did not get written starts with its
+ * values missing, fails at its one step and sends nothing.
  */
 export async function recordNodeRun(repos: WorkflowRepositories, row: Partial<WorkflowRun> & { id: string; organizationId: string; workflowId: string; onlyNodeId: string }, steps: readonly PutIn[], at: Date): Promise<WorkflowRun> {
   const { manager } = repos.runs;
