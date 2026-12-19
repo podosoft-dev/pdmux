@@ -44,4 +44,17 @@ describe("toastOffsets", () => {
       expect(toastOffsets(false, tabBar, true, 53), `edit panel, bar ${tabBar}`).toEqual(toastOffsets(false, tabBar, true));
     }
   });
+
+  it("[TC-PDWEB-497] keeps the toasts above an open software keyboard, and lower things as they were without one", () => {
+    const above = (px: string) => ({ offset: { bottom: `calc(${px} + 1.5rem)` }, mobileOffset: { bottom: `calc(${px} + 1rem)` } });
+    expect(toastOffsets(false, 0, false, 53, 336), "the key row lies on the keyboard").toEqual(above("389px"));
+    expect(toastOffsets(false, 0, false, 0, 336), "a page without a key row").toEqual(above("336px"));
+    // The dialog and the panel stay as tall as the screen: whichever is higher, never the sum.
+    expect(toastOffsets(true, 0, false, 53, 336).mobileOffset).toEqual({ bottom: "max(6rem, 336px + 1rem)" });
+    expect(toastOffsets(false, 0, true, 53, 336)).toEqual({ offset: { bottom: "max(5rem, 336px + 1.5rem)" }, mobileOffset: { bottom: "max(6rem, 336px + 1rem)" } });
+    expect(String((toastOffsets(true, 0, false, 0, 336).offset as { bottom: string }).bottom)).toMatch(/^max\(calc\(.+\), 336px \+ 1\.5rem\)$/);
+    for (const [settings, panel] of [[false, false], [true, false], [false, true]] as const) {
+      expect(toastOffsets(settings, 49, panel, 53, 0)).toEqual(toastOffsets(settings, 49, panel, 53));
+    }
+  });
 });
