@@ -132,7 +132,7 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - **A text for a person goes out with `—` where a step's output is missing.** The step that tells somebody about a failure
   often reads a step that the failure kept from running, so in these settings a `{{ nodes.… }}` path with nothing at it is
   written as `—` and the step goes on: `title` and `message` of `notify`, `message` of `handoff`, `title` and `message` of
-  `approval`, the same words in other languages (`localized`), and `comment` of `issue.update`. Nothing else is: a missing
+  `approval`, the same words of a `handoff` or an `approval` in other languages (`localized`, which `notify` does not take), and `comment` of `issue.update`. Nothing else is: a missing
   `inputs`, `trigger` or `subject` path still fails the step, and so does any missing path in a command's argument, a
   folder, a prompt, a condition, a request's path or body, or a notification's `key`. An approval's `facts` say "not given".
   Inside a repeat group that is still running, a step of that group which has not run yet reads empty instead (§5.5).
