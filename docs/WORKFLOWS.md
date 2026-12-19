@@ -2913,7 +2913,8 @@ instead of changing a run that is no longer the one the person saw.
   as for trying again, with the same question about a person's typing.
 - **Skipping by a branch.** `branch` names one of the step's own branches (`true`, an AI decision's choice, a task's
   outcome, a group's `done` or `exhausted`), and the run goes on as if the step had ended with it: along its edge, as
-  "again" in a repeat group, or out of the group by the group's edge for it. A branch that leads nowhere ends
+  "again" in a repeat group, or out of the group by the group's edge for it. `failure` is one of them where an edge leaves
+  the step by it, drawn or a default: the run goes on as after a failure the workflow takes. A branch that leads nowhere ends
   that path, as in a run. The branch is kept on the step and in the run's `changes`.
   - A step with lines from named branches and no `success` edge leads nowhere by itself, so a skip that names no branch
     is refused with 409 `SKIP_BRANCH_REQUIRED`, and nothing changes. A branch the step does not have, and one the engine only takes where an

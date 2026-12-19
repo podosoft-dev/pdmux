@@ -1213,6 +1213,7 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     const description = (await client.listTools()).tools.find((tool) => tool.name === "workflow_step_skip")?.description;
     expect(description).toMatch(/SKIP_BRANCH_REQUIRED with the names in branches/);
     expect(description).toMatch(/goes around an approval the run could still have asked/);
+    expect(description).toMatch(/failure is one of its branches where an edge leaves the step by it/);
   });
 
   it("[TC-PDMCP-175] passes dryRunFiles on only when it is asked for, and says where the files go and when they go", async () => {
