@@ -1010,10 +1010,10 @@ export class WorkflowsService {
     return { run: await this.getRun(organizationId, runId), outcome, nodeId: step.nodeId };
   }
 
-  async skipStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number, typed: readonly SeenTyping[] = []): Promise<{ run: RunDetail; nodeId: string }> {
+  async skipStep(organizationId: string, runId: string, stepId: string, actor: WorkflowActor, revision: number, typed: readonly SeenTyping[] = [], branch?: string): Promise<{ run: RunDetail; nodeId: string }> {
     const run = await this.mayChange(organizationId, runId, actor);
     const step = await this.findStep(run, stepId);
-    await this.engine.skipStep(run, step, revision, actor, readBy(actor, typed));
+    await this.engine.skipStep(run, step, revision, actor, readBy(actor, typed), branch);
     return { run: await this.getRun(organizationId, runId), nodeId: step.nodeId };
   }
 

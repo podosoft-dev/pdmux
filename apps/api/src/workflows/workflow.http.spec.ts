@@ -863,12 +863,12 @@ describe("[TC-PDFLOW-633] an answer by a member the approval names is audited as
     const person = f.state.session;
     f.state.session = { ...person, session: apiKeySessionRecord(identity, new Date(Date.now() + 60_000)), apiKey: identity };
     const key = await f.handle("/workflows/import", JSON.stringify(document(["reviewer"])));
-    expect([key.status, await key.json()]).toEqual([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
+    expect([key.status, await key.json()]).toMatchObject([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
     f.state.session = person;
     expect((await f.handle("/workflows/import", JSON.stringify(document(["reviewer"])))).status).toBe(201);
     // A person names only members.
     const stranger = await f.handle("/workflows/import", JSON.stringify(document(["stranger"])));
-    expect([stranger.status, await stranger.json()]).toEqual([400, { error: { code: "APPROVER_NOT_MEMBER" } }]);
+    expect([stranger.status, await stranger.json()]).toMatchObject([400, { error: { code: "APPROVER_NOT_MEMBER" } }]);
   });
 });
 
@@ -933,7 +933,7 @@ describe("[TC-PDFLOW-672] a key never answers an approval of a run it started ov
     const stepId = await waitingApproval(f, runId);
 
     const own = await answer(f, stepId);
-    expect([own.status, await own.json()]).toEqual([403, { error: { code: "APPROVAL_STARTED_BY_THIS_KEY" } }]);
+    expect([own.status, await own.json()]).toMatchObject([403, { error: { code: "APPROVAL_STARTED_BY_THIS_KEY" } }]);
     expect(f.audited.at(-1)).toEqual({ action: "workflow.approval.decide", target: { type: "workflow-step", id: stepId, metadata: { option: "go", refused: "APPROVAL_STARTED_BY_THIS_KEY" } } });
     expect((await f.db.getRepository(WorkflowStep).findOneByOrFail({ id: stepId })).decision).toBeNull();
 
@@ -968,7 +968,7 @@ describe("[TC-PDFLOW-673] a key is one key over MCP and the REST API: its own ru
     const mcpStep = await waitingApproval(f, viaMcp);
     withKey(f, "key-a", "ci runner", APPROVER);
     const overRest = await answer(f, mcpStep);
-    expect([overRest.status, await overRest.json()]).toEqual([403, { error: { code: "APPROVAL_STARTED_BY_THIS_KEY" } }]);
+    expect([overRest.status, await overRest.json()]).toMatchObject([403, { error: { code: "APPROVAL_STARTED_BY_THIS_KEY" } }]);
 
     const viaRest = await startOverRest(f, workflowId);
     const restStep = await waitingApproval(f, viaRest);
@@ -1029,7 +1029,7 @@ describe("[TC-PDFLOW-692] no key skips an approval over the REST API, as over MC
     for (const scopes of [[], APPROVER]) {
       withKey(f, "key-s", "night job", scopes);
       const refused = await skip();
-      expect([refused.status, await refused.json()]).toEqual([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
+      expect([refused.status, await refused.json()]).toMatchObject([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
       expect(f.audited.at(-1)).toEqual({ action: "workflow.run.skip", target: { type: "workflow-run", id: runId, metadata: { stepId, refused: "APPROVAL_NEEDS_PERSON" } } });
     }
     const overMcp = await mcpOf(f, "admin", { keyId: "key-s", keyName: "night job", canApprove: true }).workflowStepSkip(runId, stepId, 0).catch((error: unknown) => error);

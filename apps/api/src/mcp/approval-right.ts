@@ -53,6 +53,11 @@ export function approvalSkipNeedsPerson(nodeId: string): AppException {
   return new AppException("APPROVAL_NEEDS_PERSON", `Skipping the approval ${nodeId} would decide it. ${APPROVAL_GATE_NOTE}`, 403, { approval: nodeId });
 }
 
+/** The branch named in a skipped step's place goes around an approval the step may have led to: refused to a key that may not decide approvals. */
+export function branchSkipNeedsPerson(nodeId: string, branch: string, approvalId: string): AppException {
+  return new AppException("APPROVAL_NEEDS_PERSON", `Skipping ${nodeId} by its branch ${branch} would go around the approval ${approvalId}. ${APPROVAL_GATE_NOTE}`, 403, { approval: approvalId });
+}
+
 /** A repeat group is skipped whole, the approval in it unanswered: refused to a key that may not decide approvals. */
 export function groupSkipNeedsPerson(groupId: string, approvalId: string): AppException {
   return new AppException("APPROVAL_NEEDS_PERSON", `Skipping the group ${groupId} would pass over the approval ${approvalId} in it. ${APPROVAL_GATE_NOTE}`, 403, { approval: approvalId });

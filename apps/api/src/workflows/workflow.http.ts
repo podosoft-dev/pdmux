@@ -21,7 +21,7 @@ import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.ht
 import { PDMUX } from "../pdmux/pdmux.services";
 import { liveStepView } from "./live-step";
 import { conversationQuery, StepConversations } from "./step-conversation";
-import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
@@ -351,18 +351,18 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     })
     .post("/workflows/runs/:runId/steps/:stepId/skip", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
-      const input = dto(WorkflowRunReopenDto, body);
+      const input = dto(WorkflowRunSkipDto, body);
       return audit(pdmux, request, session, "workflow.run.skip",
         async () => {
-          // ⚠ As over MCP: skipping an approval, or the group it is in, decides it (`skipRefusal`).
-          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, params.stepId, async () => !(await keyWithoutRight(session, isServerAdmin)));
+          // ⚠ As over MCP: skipping an approval, the group it is in, or a step by a branch around one, decides it (`skipRefusal`).
+          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, params.stepId, async () => !(await keyWithoutRight(session, isServerAdmin)), input.branch);
           if (refused) {
             await pdmux.audit.recordRequest("workflow.run.skip", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: params.stepId, refused: refused.code } });
             throw refused;
           }
-          return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision, input.typed));
+          return shown(session, await service.skipStep(resolveScopeId(session), params.runId, params.stepId, actorOf(session), input.revision, input.typed, input.branch));
         },
-        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, revision: result.run.revision } }));
+        (result) => ({ type: "workflow-run", id: params.runId, metadata: { workflowId: result.run.workflowId, stepId: params.stepId, nodeId: result.nodeId, revision: result.run.revision, ...(input.branch !== undefined ? { branch: input.branch } : {}) } }));
     })
     .get("/workflows/approvals", async ({ request }) => {
       const session = await sessionFor(pdmux, request);

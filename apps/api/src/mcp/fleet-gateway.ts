@@ -1150,16 +1150,16 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return runForReader(result, readsHostPaths(this.tier));
   }
 
-  /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it, or over the group it is in, lets the run on (`skipRefusal`). */
-  async workflowStepSkip(runId: string, stepId: string, revision: number): Promise<unknown> {
+  /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it, over the group it is in, or over a step by a branch around one, lets the run on (`skipRefusal`). */
+  async workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown> {
     const { service } = this.workflows;
-    const refused = await skipRefusal(service, this.scope, runId, stepId, () => this.identity.canApprove);
+    const refused = await skipRefusal(service, this.scope, runId, stepId, () => this.identity.canApprove, branch);
     if (refused) {
       this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: refused.code } });
       throw refused;
     }
-    const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision);
-    this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId } });
+    const result = await service.skipStep(this.scope, runId, stepId, await this.workflowActor(), revision, [], branch);
+    this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { workflowId: result.run.workflowId, stepId, nodeId: result.nodeId, ...(branch !== undefined ? { branch } : {}) } });
     return runForReader(result, readsHostPaths(this.tier));
   }
 

@@ -227,7 +227,7 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     workflowRunPause: (runId) => note(`workflowRunPause:${runId}`, {}),
     workflowRunResume: (runId) => note(`workflowRunResume:${runId}`, {}),
     workflowStepRetry: (runId, stepId) => note(`workflowStepRetry:${runId}:${stepId}`, {}),
-    workflowStepSkip: (runId, stepId) => note(`workflowStepSkip:${runId}:${stepId}`, {}),
+    workflowStepSkip: (runId, stepId, _revision, branch) => note(`workflowStepSkip:${runId}:${stepId}${branch === undefined ? "" : `:${branch}`}`, {}),
     workflowRunEdit: (runId, edit) => {
       calls.push(`workflowRunEdit:${runId}:${JSON.stringify(edit)}`);
       return Promise.reject(Object.assign(new Error("The run moved on since it was read; look at it again"), { code: "RUN_REVISION_CHANGED", details: { revision: 7 } }));
@@ -1168,6 +1168,16 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     expect(create.replaceAll("{{ run.dryRun }}", "")).not.toMatch(/dryRun/);
   });
 
+  it("[TC-PDAUTO-497] passes on the branch a skipped step goes on by, and only when one is named", async () => {
+    const { client, gateway } = await connectFleet("operate");
+    await client.callTool({ name: "workflow_step_skip", arguments: { runId: "r", stepId: "s", revision: 3 } });
+    await client.callTool({ name: "workflow_step_skip", arguments: { runId: "r", stepId: "s", revision: 3, branch: "done" } });
+    expect(gateway.calls.filter((call) => call.startsWith("workflowStepSkip"))).toEqual(["workflowStepSkip:r:s", "workflowStepSkip:r:s:done"]);
+    const description = (await client.listTools()).tools.find((tool) => tool.name === "workflow_step_skip")?.description;
+    expect(description).toMatch(/SKIP_BRANCH_REQUIRED with the names in branches/);
+    expect(description).toMatch(/goes around an approval another branch of the step leads to/);
+  });
+
   it("[TC-PDMCP-175] passes dryRunFiles on only when it is asked for, and says where the files go and when they go", async () => {
     const { client, gateway } = await connectFleet("operate");
     await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "plain", dryRun: true, dryRunFiles: true } });
@@ -1818,6 +1828,7 @@ describe("[TC-PDAUTO-187] the tools that try a failed run again say when a perso
     expect(said("workflow_step_retry")).toMatch(/while it ran or after it ended, may be working there: it is refused \(LEASE_INTERVENED\) and nothing is sent; only a person can go on, on the run's page/);
     expect(said("workflow_step_skip")).toMatch(/LEASE_INTERVENED.*typed into one of its sessions, as for workflow_step_retry/);
     // Neither takes a word that stands in for the person's.
-    for (const name of ["workflow_step_retry", "workflow_step_skip"]) expect(Object.keys((tools.find((tool) => tool.name === name)?.inputSchema as { properties: object }).properties)).toEqual(["runId", "stepId", "revision"]);
+    const asks = (name: string): string[] => Object.keys((tools.find((tool) => tool.name === name)?.inputSchema as { properties: object }).properties);
+    expect([asks("workflow_step_retry"), asks("workflow_step_skip")]).toEqual([["runId", "stepId", "revision"], ["runId", "stepId", "revision", "branch"]]);
   });
 });

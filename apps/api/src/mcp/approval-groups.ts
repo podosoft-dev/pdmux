@@ -1,6 +1,5 @@
 import {
-  APPROVAL_TIMEOUT_BRANCH, branchLeaves, edgeConditions, effectiveEdges, hasBranchEdge, REPEAT_TYPE, repeatBody, SESSION_CHECK_BRANCHES, TASK_WAIT_BRANCHES, type WorkflowDefinition, type WorkflowEdge,
-  type WorkflowNode,
+  branchesAlwaysTaken, branchLeaves, edgeConditions, effectiveEdges, hasBranchEdge, REPEAT_TYPE, repeatBody, type WorkflowDefinition, type WorkflowEdge, type WorkflowNode,
 } from "@pdmux/core";
 
 /**
@@ -134,22 +133,8 @@ function endsQuietly(graph: Graph, node: WorkflowNode): boolean {
   // A hand-over ends the run, not the pass. A step with a `success` edge follows it on any branch it draws no edge for.
   if (conditions.length === 0 || hasBranchEdge(graph, node, "success")) return false;
   if (node.onError === "continue" && !hasBranchEdge(graph, node, "failure")) return true;
-  const taken = alwaysTaken(node, conditions);
+  const taken = branchesAlwaysTaken(node);
   return taken.length === 0 || taken.some((branch) => !branchLeaves(graph, node, branch));
-}
-
-/** The branches `node` ends with whether or not an edge leaves them. The others the engine takes only where one does, and fails or goes on as before without. */
-function alwaysTaken(node: WorkflowNode, conditions: readonly string[]): string[] {
-  const named = conditions.filter((branch) => branch !== "success" && branch !== "failure");
-  const onlyDrawn: Record<string, readonly string[]> = {
-    "host.exec": named,
-    "agent.wait": TASK_WAIT_BRANCHES,
-    "agent.task": TASK_WAIT_BRANCHES,
-    "session.check": SESSION_CHECK_BRANCHES.filter((branch) => branch !== "pass"),
-    [APPROVAL]: [APPROVAL_TIMEOUT_BRANCH],
-  };
-  const not = onlyDrawn[node.type] ?? [];
-  return named.filter((branch) => !not.includes(branch));
 }
 
 /** The repeat groups around the step `nodeId`, the nearest first. */

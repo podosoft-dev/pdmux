@@ -741,7 +741,8 @@ export interface PdmuxFleetGateway {
   workflowRunPause(runId: string, revision: number): Promise<unknown>;
   workflowRunResume(runId: string, revision: number): Promise<unknown>;
   workflowStepRetry(runId: string, stepId: string, revision: number): Promise<unknown>;
-  workflowStepSkip(runId: string, stepId: string, revision: number): Promise<unknown>;
+  /** `branch`: the way the run goes on by, one of the step's own; left out, its `success` edges. */
+  workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown>;
   workflowRunEdit(runId: string, edit: WorkflowRunEditInput): Promise<unknown>;
   /** Approvals this token's person could decide in the dashboard. */
   workflowApprovals(): Promise<WorkflowApprovalBrief[]>;

@@ -117,7 +117,7 @@ describe("status=open in the run list", () => {
     const f = await fixture();
     for (const status of ["opened", "OPEN", "open,running"]) {
       const answer = await f.get(`/workflows/runs?status=${status}`);
-      expect([status, answer.status, await answer.json()]).toEqual([status, 400, { error: { code: "VALIDATION_ERROR" } }]);
+      expect([status, answer.status, await answer.json()]).toMatchObject([status, 400, { error: { code: "VALIDATION_ERROR" } }]);
     }
   });
 });

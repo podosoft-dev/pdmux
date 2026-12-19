@@ -2791,7 +2791,8 @@ instead of changing a run that is no longer the one the person saw.
 | delete a step | — its predecessors lead straight to its successors | it branches on its outcome (`NODE_BRANCHES`) |
 | insert a step before or after one | a whole node; the screen puts a manual approval | after a step that branches |
 | pause · resume | — | not running (`RUN_NOT_RUNNING`) · not paused (`RUN_NOT_PAUSED`) |
-| try a step again · skip it | — | not the step that stopped the run (`STEP_NOT_RETRYABLE`) |
+| try a step again | — | not the step that stopped the run (`STEP_NOT_RETRYABLE`) |
+| skip a step | `branch?`, where its branches lead different ways | as above · no way on without a branch (`SKIP_BRANCH_REQUIRED`) |
 
 - **An update replaces the step's `config` as a whole.** Read the step first, change it, and send
   all of `config` back; a part of it is refused when the result is parsed (`WORKFLOW_INVALID`).
@@ -2850,6 +2851,20 @@ instead of changing a run that is no longer the one the person saw.
 - **Skipping** marks the step `skipped` (`SKIPPED_BY_PERSON`) and the run goes on along its success
   edges, as after a step with nothing to say. A step that reads its output may fail. A failed run opens again
   as for trying again, with the same question about a person's typing.
+- **Skipping by a branch.** `branch` names one of the step's own branches (`true`, an AI decision's choice, a task's
+  outcome, a group's `done` or `exhausted`), and the run goes on as if the step had ended with it: along its edge, as
+  "again" in a repeat group, or out of the group by the group's edge for it. A branch that leads nowhere ends that path, as in
+  a run. The branch is kept on the step and in the run's `changes`.
+  - A step with lines from named branches and no `success` edge leads nowhere by itself, so a skip that names no branch
+    is refused with 409 `SKIP_BRANCH_REQUIRED`, and nothing changes. A branch the step does not have, and one the engine only takes where an
+    edge leaves it (a command's outcome, `waiting`) when none does, is 409 `SKIP_BRANCH_INVALID`. Both list what can be chosen in `details.branches`.
+  - **A skip never gives an approval's answer.** Choosing it is deciding the approval (§3.7), with its own rules of who may.
+    So an approval takes no `branch`, nor does a repeat group that holds one, and either is refused with 409 `SKIP_DECIDES_APPROVAL`
+    (`details.approval`) where only a branch would lead on: try the approval again to ask once more, or try again or skip the
+    step inside the group that failed.
+  - **A key goes around no approval.** Where one branch of a step leads to an approval and another reaches what that
+    approval guards without it, naming the other decides that nobody is asked. A key needs the approval right for that
+    (`APPROVAL_NEEDS_PERSON`, `details.approval`), as for a group that holds an approval; a person signed in does not.
 - **Recorded** on the run as `changes`: who, when, which action, which step, the new step's id and
   the names of the settings changed — never their values. The newest 200 are kept.
 

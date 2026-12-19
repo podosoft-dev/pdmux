@@ -170,6 +170,7 @@ import { cleanSubject, findFirst, QueueMemory, skipIsActive, skipRuleOf, SkipRep
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine, waitingSince } from "./run-groups";
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
+import { skipBranch } from "./skip-branch";
 import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
@@ -2517,14 +2518,18 @@ export class WorkflowEngine {
     return new AppException("CONTINUE_FILES_GONE", `The files ${step.nodeId} saved for this dry run are removed when it ends; continue from ${step.nodeId} to save them again`, 409, { nodeId: step.nodeId });
   }
 
-  /** A person passes over a step that stopped the run: it counts as skipped and the run goes on past it. */
-  async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor, seen: readonly SeenTyping[] = []): Promise<WorkflowRun> {
+  /**
+   * A person passes over a step that stopped the run: it counts as skipped and the run goes on past it, along its `success`
+   * edges or those of the branch they name (`skipWays`).
+   */
+  async skipStep(run: WorkflowRun, step: WorkflowStep, expected: number, by: RunActor, seen: readonly SeenTyping[] = [], branch?: string): Promise<WorkflowRun> {
     if (run.onlyNodeId) throw new AppException("STEP_NOT_RETRYABLE", "This run runs one node by itself, so there is nothing to go on to past it", 409, { revision: run.revision });
     const steps = await this.expectRecoverable(run, step, expected);
-    await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId }, seen);
+    const named = skipBranch((await this.runDefinition(run)).definition, step.nodeId, branch);
+    await this.reopen(run, steps, expected, by, { action: "skip", nodeId: step.nodeId, ...(named !== null ? { branch: named } : {}) }, seen);
     await this.reopenGroup(steps, step);
     await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-      status: "skipped", branch: null, code: "SKIPPED_BY_PERSON", message: cutText(`Skipped by ${by.name}`, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
+      status: "skipped", branch: named, code: "SKIPPED_BY_PERSON", message: cutText(`Skipped by ${by.name}`, 512), finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(),
     }));
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });

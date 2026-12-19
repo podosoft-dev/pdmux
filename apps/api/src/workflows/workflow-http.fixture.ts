@@ -86,7 +86,8 @@ export function workflowRoutes({ service, engine, state, audited, auditedBy }: W
     .onError(({ error, set }) => {
       if (error instanceof AppException) {
         set.status = error.statusCode;
-        return { error: { code: error.code } };
+        // As the server answers (app.ts), without the sentence.
+        return { error: { code: error.code, ...(error.details !== undefined ? { details: error.details } : {}) } };
       }
       return undefined;
     })

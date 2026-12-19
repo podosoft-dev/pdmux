@@ -134,6 +134,17 @@ export class WorkflowRunReopenDto extends WorkflowRunRevisionDto {
   typed?: WorkflowSeenTypingDto[];
 }
 
+/**
+ * Passing over a step: `branch` is the way the run goes on by, one of the step's own (`skipWays` in `@pdmux/core`). Left out, the run
+ * goes on by the step's `success` edges, and is refused where the step has named branches and no such edge.
+ */
+export class WorkflowRunSkipDto extends WorkflowRunReopenDto {
+  @IsOptional()
+  @IsString()
+  @Matches(/^[A-Za-z0-9_-]{1,64}$/)
+  branch?: string;
+}
+
 /** The typing a person saw on the run's page (`stopped[].intervenedAt`): what came after it is not theirs to let pass. */
 export class WorkflowLeaseAcknowledgeDto {
   @IsString()

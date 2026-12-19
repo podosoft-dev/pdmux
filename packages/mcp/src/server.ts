@@ -1597,10 +1597,15 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
   server.registerTool(
     "workflow_step_skip",
     {
-      description: "Pass over a step that stopped the run; the run goes on past it. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it. So is a repeat group that holds an approval, unless a server administrator gave this key the workflow:approve scope. A handed-over run is refused (RUN_HANDED_OVER): a person has it now. A failed run is refused (LEASE_INTERVENED) when a person typed into one of its sessions, as for workflow_step_retry.",
-      inputSchema: { runId: RUN_ID, stepId: STEP_ID, revision: REVISION },
+      description: "Pass over a step that stopped the run; the run goes on past it by the step's success edge, or by the branch you name. A step with named branches and no success edge (a condition, an AI decision, a task's outcomes, a repeat group's done and exhausted) needs branch: without it the answer is SKIP_BRANCH_REQUIRED with the names in branches, and a name the step does not have is SKIP_BRANCH_INVALID with the same list. A branch with no edge ends that path, as in a run. An approval step is refused (APPROVAL_NEEDS_PERSON): skipping one is deciding it. So is a repeat group that holds an approval, and a branch that goes around an approval another branch of the step leads to, unless a server administrator gave this key the workflow:approve scope; a branch of a group that holds an approval is named by nobody (SKIP_DECIDES_APPROVAL): try again or skip the step inside it that failed. A handed-over run is refused (RUN_HANDED_OVER): a person has it now. A failed run is refused (LEASE_INTERVENED) when a person typed into one of its sessions, as for workflow_step_retry.",
+      inputSchema: {
+        runId: RUN_ID,
+        stepId: STEP_ID,
+        revision: REVISION,
+        branch: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).optional().describe("The step's own branch the run goes on by (true, done, an AI decision's choice …); leave it out to follow its success edge"),
+      },
     },
-    ({ runId, stepId, revision }) => call(() => gateway.workflowStepSkip(runId, stepId, revision)),
+    ({ runId, stepId, revision, branch }) => call(() => gateway.workflowStepSkip(runId, stepId, revision, branch)),
   );
   server.registerTool(
     "workflow_approval_decide",

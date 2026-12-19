@@ -26,7 +26,7 @@ describe("the lock group routes", () => {
     for (const scopes of [[], ["workflow:approve"]]) {
       withKey(f, "key-w", "deploy script", scopes);
       const refused = await f.handle(`/workflows/runs/${run.id}/start-now`, JSON.stringify({ revision: run.revision }));
-      expect([refused.status, await refused.json()]).toEqual([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
+      expect([refused.status, await refused.json()]).toMatchObject([403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
     }
     expect(f.audited.filter((entry) => entry.action === "workflow.run.group-skip").map((entry) => (entry.target as { metadata: unknown }).metadata)).toEqual([{ refused: "APPROVAL_NEEDS_PERSON" }, { refused: "APPROVAL_NEEDS_PERSON" }]);
     expect((await f.db.getRepository(WorkflowRun).findOneOrFail({ where: { id: run.id } })).status).toBe("queued");

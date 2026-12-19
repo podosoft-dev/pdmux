@@ -3,9 +3,9 @@ import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
 import type { WorkflowsService } from "../workflows/workflows.service";
-import { assertGateKept, continuePastApproval, NO_WORKFLOW } from "./approval-gate";
+import { assertGateKept, continuePastApproval, NO_WORKFLOW, skipAroundApproval } from "./approval-gate";
 import { APPROVAL, approvalsIn } from "./approval-groups";
-import { approvalSkipNeedsPerson, groupSkipNeedsPerson } from "./approval-right";
+import { approvalSkipNeedsPerson, branchSkipNeedsPerson, groupSkipNeedsPerson } from "./approval-right";
 
 /**
  * What a credential that may not get past a person's approval is asked before it saves a workflow,
@@ -77,15 +77,21 @@ export async function assertContinueKeepsGate(service: Reader, organizationId: s
 
 /**
  * Why a key may not skip the step `stepId`, or null. An approval is skipped by a person only. A repeat group that holds
- * one, in a group inside it too, goes on past an approval nobody answered: a key needs the approval right for it.
+ * one, in a group inside it too, goes on past an approval nobody answered: a key needs the approval right for it. So it does to
+ * name a branch that goes around an approval another branch of the step leads to (`skipAroundApproval`).
  */
-export async function skipRefusal(service: Reader, organizationId: string, runId: string, stepId: string, mayApprove: () => boolean | Promise<boolean>): Promise<AppException | null> {
+export async function skipRefusal(service: Reader, organizationId: string, runId: string, stepId: string, mayApprove: () => boolean | Promise<boolean>, branch?: string): Promise<AppException | null> {
   const run = await service.getRun(organizationId, runId);
   const step = run.steps.find((candidate) => candidate.id === stepId);
   if (step?.nodeType === APPROVAL) return approvalSkipNeedsPerson(step.nodeId);
-  if (step?.nodeType !== REPEAT_TYPE || (await mayApprove())) return null;
-  const [approval] = approvalsIn(run.definition ?? (await service.definition(organizationId, run.workflowId, run.version)), step.nodeId);
-  return approval === undefined ? null : groupSkipNeedsPerson(step.nodeId, approval);
+  // `success` is where a skip that names no branch goes.
+  const named = branch === "success" ? undefined : branch;
+  if (!step || (step.nodeType !== REPEAT_TYPE && named === undefined) || (await mayApprove())) return null;
+  const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
+  const [approval] = step.nodeType === REPEAT_TYPE ? approvalsIn(definition, step.nodeId) : [];
+  if (approval !== undefined) return groupSkipNeedsPerson(step.nodeId, approval);
+  const around = named === undefined ? null : skipAroundApproval(definition, step.nodeId, named);
+  return around === null || named === undefined ? null : branchSkipNeedsPerson(step.nodeId, named, around);
 }
 
 /** The engine's edit from what was asked; what the engine does not take is dropped. */

@@ -1,4 +1,4 @@
-import { approvalApprovers, approvalGrants, sessionNodeOf, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import { approvalApprovers, approvalGrants, effectiveEdges, sessionNodeOf, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
@@ -182,6 +182,41 @@ export function continuePastApproval(definition: Graph, steps: readonly Answered
       if (reachable(ways, answer, null).has(from)) continue;
     }
     return gate.id;
+  }
+  return null;
+}
+
+/**
+ * The approval that passing over the step `nodeId` by its branch `branch` goes around, or null.
+ *
+ * ⚠ THE WAY A STEP CHOOSES CAN BE THE WAY PAST AN APPROVAL. An AI decision, a condition or a command says here whether a person is
+ * asked: one branch goes on, another goes through an approval to the same steps. Whoever names the first branch in the step's
+ * place has decided that nobody is asked. So it is one that another branch of the step leads to, in this pass, and that guards
+ * something the named branch reaches without it. ⚠ NOT ONE THAT ONLY THE NAMED BRANCH LEADS TO: what is drawn beside an approval
+ * runs beside it whenever the step ends that way, and the question is still asked.
+ */
+export function skipAroundApproval(definition: Graph, nodeId: string, branch: string): string | null {
+  const graph = followed(definition);
+  const ways = stepsOf(graph);
+  const around = groupsAround(graph, nodeId);
+  const inner = around[0];
+  const drawn = effectiveEdges(definition).filter((edge) => edge.from === nodeId);
+  const left = inner === undefined ? [] : effectiveEdges(definition).filter((edge) => edge.from === inner && edge.when === branch);
+  // As the engine follows a branch: the step's own edge, its group's, and its `success` edge where neither is drawn.
+  const named = drawn.filter((edge) => edge.when === branch);
+  const takes = named.length > 0 ? named : left.length > 0 ? left : drawn.filter((edge) => edge.when === "success");
+  const taken = takes.map((edge) => edge.to);
+  // The pass may end here, and then the run goes on from where the group ends.
+  const ends = inner !== undefined && (taken.length === 0 || taken.includes(inner)) ? graph.ends.filter((end) => end.edge.from === nodeId).map((end) => end.edge.to) : [];
+  const own = (edge: Pick<WorkflowEdge, "from" | "to">): boolean => edge.from === nodeId && taken.includes(edge.to) && !drawn.some((other) => other.to === edge.to && !takes.includes(other));
+  // Another pass asks again: an approval met only in it is not one this step leads to now.
+  const ahead = reachable(ways.filter((edge) => !around.includes(edge.to) && !own(edge)), [nodeId], null);
+  for (const gate of graph.nodes) {
+    if (gate.type !== APPROVAL || gate.id === nodeId || !ahead.has(gate.id)) continue;
+    const guarded = reachable(ways, [gate.id, ...endsAround(graph, gate.id).map((end) => end.edge.to)], null);
+    guarded.delete(gate.id);
+    const reached = reachable(ways, [...taken, ...ends], gate.id);
+    if ([...guarded].some((id) => reached.has(id))) return gate.id;
   }
   return null;
 }

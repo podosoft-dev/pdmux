@@ -276,7 +276,7 @@ describe("[TC-PDFLOW-777] who may have a trace work out patterns", () => {
     const identity = { ...(f.state.session.apiKey as Json), tier: "read" };
     f.state.session = { ...f.state.session, session: { ...(f.state.session.session as Json), apiKeyTier: "read" }, apiKey: identity };
     const refused = await f.handle(`/workflows/${id}/trace`, JSON.stringify(ask));
-    expect([refused.status, await refused.json()]).toEqual([403, { error: { code: "TIER_INSUFFICIENT" } }]);
+    expect([refused.status, await refused.json()]).toMatchObject([403, { error: { code: "TIER_INSUFFICIENT" } }]);
     expect(trace.mock.calls.at(-1)?.[3]).toMatchObject({ readKey: true });
     expect((await f.handle(`/workflows/${id}/trace`, JSON.stringify({ inputs: ask.inputs }))).status).toBe(200);
   });

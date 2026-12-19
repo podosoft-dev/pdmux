@@ -134,6 +134,8 @@ export interface WorkflowRunChange {
   fields?: string[];
   /** `start-now`: the runs that were ahead in the lock group, which it did not wait for. */
   aheadRunIds?: string[];
+  /** `skip`: the branch the person chose in the step's place; absent when the run went on by the step's `success` edges. */
+  branch?: string;
   /** `acknowledge`: the typing the person saw, up to which the run may go on (`acknowledgedUpTo`); `nodeId` is the pick. */
   seen?: string;
   /** A retry, a skip or a continued start of a failed run: the typing into its sessions the person had read, by the pick of each session. */

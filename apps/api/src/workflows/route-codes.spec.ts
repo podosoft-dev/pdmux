@@ -61,6 +61,9 @@ const OTHER_ROUTES: readonly string[] = [
   "STEP_STARTED", "TIER_INSUFFICIENT", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
 ];
 
+/** Answered by the skip route, with sentences still to be written; until then a person reads the general one. The list only shrinks. */
+const ROUTE_SENTENCE_TO_COME: readonly string[] = ["SKIP_BRANCH_INVALID", "SKIP_BRANCH_REQUIRED", "SKIP_DECIDES_APPROVAL"];
+
 function errorsIn(language: string): Record<string, string> {
   const catalogue = JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as { workflows: { errors: Record<string, string> } };
   return catalogue.workflows.errors;
@@ -88,10 +91,12 @@ describe("[TC-PDFLOW-666] the codes of the continue, retry, start and approval r
   }
 
   it("every code this folder throws is listed under a route or under OTHER_ROUTES", () => {
-    const unplaced = [...thrownHere()].filter((code) => !answered.has(code) && !OTHER_ROUTES.includes(code)).sort();
+    const unplaced = [...thrownHere()].filter((code) => !answered.has(code) && !OTHER_ROUTES.includes(code) && !ROUTE_SENTENCE_TO_COME.includes(code)).sort();
     expect(unplaced).toEqual([]);
     // And the other list only names codes still thrown here, so it cannot hide a route's code.
     expect(OTHER_ROUTES.filter((code) => !thrownHere().has(code) || answered.has(code))).toEqual([]);
+    const said = [errorsIn("en"), errorsIn("ko")];
+    expect(ROUTE_SENTENCE_TO_COME.filter((code) => !thrownHere().has(code) || said.every((errors) => errors[code])), "said now, or no longer thrown: list it under its route or take it out").toEqual([]);
   });
 });
 

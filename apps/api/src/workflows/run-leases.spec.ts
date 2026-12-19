@@ -133,7 +133,7 @@ describe("a run a person typed into the session of", () => {
         const identity = { keyId: `key-${tier}`, name: "deploy script", userId: "owner", tier, scopes, organizationId: ORG };
         door.as({ user: { id: "owner", name: "Owner", role: "admin" }, session: apiKeySessionRecord(identity as never, new Date(Date.now() + 60_000)), apiKey: identity });
         const refused = await door.post(`/workflows/runs/${runId}/leases/${stopped.leaseId}/acknowledge`, { seen: stopped.intervenedAt });
-        expect([tier, refused.status, await refused.json()]).toEqual([tier, 403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
+        expect([tier, refused.status, await refused.json()]).toMatchObject([tier, 403, { error: { code: "APPROVAL_NEEDS_PERSON" } }]);
       }
     }
     expect(door.audited).toEqual(Array.from({ length: 6 }, () => ({ action: "workflow.lease.acknowledge", target: { type: "workflow-run", id: runId, metadata: { refused: "APPROVAL_NEEDS_PERSON" } } })));
