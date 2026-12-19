@@ -356,6 +356,29 @@ export function repeatFrontier(definition: WorkflowGraph, groupId: string, state
 }
 
 /**
+ * The steps whose failure nobody took after all, in the repeat group `groupId`'s pass `pass` once that has come to `end`, or in the run's
+ * own graph (`groupId` null): they have a `failure` edge, so nobody was told when they failed (`failureTaken`), and it led to no step
+ * that ran, so nobody will hear of them from what comes next either. `end` null is the run's own end, which came first: a pass
+ * under way comes to none, and the group takes on no failure its steps left to it.
+ *
+ * ⚠ AN EDGE IS NOT YET A STEP THAT RUNS. Once a step beside the failed one asks for another pass, leaves the group by a branch or fails
+ * itself, nothing more starts in the pass (`repeatFrontier`): the step on the failure edge is never made. An edge back to the group
+ * has its way when the pass ends with another one, or with the `exhausted` edge.
+ */
+export function failuresDropped(definition: WorkflowGraph, groupId: string | null, states: ReadonlyMap<string, StepState>, pass: number, end: RepeatEnd | null): string[] {
+	const group = definition.nodes.find((node) => node.id === groupId);
+	if (groupId !== null && !group) return [];
+	const again = end?.kind === 'again' || (end?.kind === 'succeeded' && end.branch === 'exhausted' && group !== undefined && hasBranchEdge(definition, group, 'exhausted'));
+	const failures = effectiveEdges(definition).filter((edge) => edge.when === 'failure');
+	return (group ? repeatBody(definition, group.id) : outerGraph(definition)).nodes.flatMap((node) => {
+		if (states.get(node.id)?.phase !== 'failed' || !failureTaken(definition, node, pass)) return [];
+		const own = failures.filter((edge) => edge.from === node.id);
+		if (own.length === 0) return group && end === null && node.onError !== 'continue' ? [node.id] : [];
+		return !own.some((edge) => (isAgainEdge(definition, edge) ? again : states.has(edge.to))) ? [node.id] : [];
+	});
+}
+
+/**
  * What a trigger step records as its output: the kind of the run (`manual`, `schedule`, `webhook`, `event`, `continue`).
  * ONE FUNCTION for the engine's trigger step and a trace's, so `{{ nodes.start.output.type }}` reads the same in both.
  */

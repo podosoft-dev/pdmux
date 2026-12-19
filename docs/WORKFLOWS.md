@@ -2724,7 +2724,10 @@ success edges; otherwise the run fails. A branch's edges include the defaults th
 **Who hears of a failed step.** A failure the workflow goes on from (by a `failure` edge, drawn or a default, by its repeat
 group's, or by `onError: "continue"`) sends no `workflow.step.failed`: to hear of it, put a `notify` step on that path. A failure
 nobody takes does send it, and the run's own end follows it. So does one that only asked a repeat group for another pass when it
-was the last and no `exhausted` edge leaves the group.
+was the last and no `exhausted` edge leaves the group. Inside a group an edge may still come to nothing: when another step of the pass asks for the
+next one, leaves the group or fails, nothing more starts in that pass (§5.5). A failure whose edge led to no step that ran is then told as the
+pass ends. So is one the run ended before anybody took, inside a group or outside: it is told with the run's end, also when a person
+cancelled the run, and once, however often a person opens the run again. In a clean-up a step that could not begin is told of as well, as when the owner lost the authority for it.
 
 **Retries.**
 
@@ -3086,6 +3089,10 @@ again, a few times at most. A **`repeat`** node holds them in a frame and runs t
   branch a step inside ended it with (an `agent.task` that is `blocked`, say) are all edges from
   the `repeat` node. Two of them can lead to the same kind of step, such as a hand-over; name the
   branch on each and let each say why, since the step after it sees only the group.
+- **The run's start is told once**, when its first step that acts is made (§3.15), whether that step is inside a group or not and
+  whichever pass it is in. The run keeps that it was, so neither an edit that takes that step out again nor a server that starts
+  again tells it twice. A server that stopped before it told it leaves it to the next one, which tells it within about a minute, also of
+  a run that has ended by then. The step waits for the notice to be handed over, at most five seconds.
 - **Rows.** Every pass keeps its own steps: a step row has a `pass` (1 to `max`; 0 for the run's own
   steps), and a step is unique per run, node and pass. Nothing is overwritten.
 - **Which pass's session a step works in.** A `session.pick` inside the group picks anew in every pass, and may find another

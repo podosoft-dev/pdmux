@@ -179,6 +179,7 @@ export type WorkflowTrigger = "manual" | "schedule" | "webhook" | "event" | "con
 @Index("IDX_workflow_runs_subject", ["organizationId", "subjectKey"])
 @Index("IDX_workflow_runs_check_only", ["organizationId", "checkOnly", "createdAt"])
 @Index("IDX_workflow_runs_lock_group", ["organizationId", "lockGroup"], { where: '"lockGroup" IS NOT NULL' })
+@Index("IDX_workflow_runs_start_untold", ["startDueAt"], { where: '"startDueAt" IS NOT NULL AND "startToldAt" IS NULL' })
 @Index("IDX_workflow_runs_only_node", ["workflowId"], { unique: true, where: `"onlyNodeId" IS NOT NULL AND "status" IN ('pending', 'queued', 'running', 'paused', 'needs-attention')` })
 export class WorkflowRun {
   @PrimaryColumn({ type: "uuid" })
@@ -357,6 +358,17 @@ export class WorkflowRun {
   @Column({ type: "timestamptz", nullable: true })
   lockWaitSince!: Date | null;
 
+  /**
+   * Since when somebody is to hear that the run began: written before its first step that acts is made, or with the start a person
+   * approved, and moved on by whoever makes up for a server that stopped meanwhile. Null before that, and on a run an older server began.
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  startDueAt!: Date | null;
+
+  /** When they were told. A run says once that it began, whatever becomes of the step it began with. */
+  @Column({ type: "timestamptz", nullable: true })
+  startToldAt!: Date | null;
+
   /** When it last got in the line. How long it has waited for the group is counted from this: time out of the line is not. */
   @Column({ type: "timestamptz", nullable: true })
   lockLineSince!: Date | null;
@@ -393,8 +405,8 @@ export type WorkflowDecisionVia =
   | { kind: "link" };
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
-/** What a waiting or queued step is waiting for, so the right event wakes it. */
-export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "job" | "http" | "approval" | "time" | "group";
+/** What a waiting or queued step is waiting for, so the right event wakes it. `untold`: on a repeat group that ended, until what its last pass left is told. */
+export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "job" | "http" | "approval" | "time" | "group" | "untold" | "told";
 
 /**
  * One node's execution in one run.

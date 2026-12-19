@@ -20,6 +20,7 @@ import { AddWorkflowNotifyMemory1792890000000 } from "../migrations/179289000000
 import { AddNotifyMemoryHoldUntil1792940000000 } from "../migrations/1792940000000-AddNotifyMemoryHoldUntil";
 import { AddWorkflowRunSubjectReset1793000000000 } from "../migrations/1793000000000-AddWorkflowRunSubjectReset";
 import { AddWorkflowEnabledAt1793000000100 } from "../migrations/1793000000100-AddWorkflowEnabledAt";
+import { AddRunStartNotice1797401300000 } from "../migrations/1797401300000-AddRunStartNotice";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 
 function recordingRunner(queries: string[]): QueryRunner {
@@ -56,6 +57,7 @@ describe("workflow migration", () => {
     await new AddWorkflowRunCheckOnly1792900000000().up(recordingRunner(later));
     await new AddWorkflowRunGroup1793010000000().up(recordingRunner(later));
     await new AddWorkflowRunOnlyNode1793020100000().up(recordingRunner(later));
+    await new AddRunStartNotice1797401300000().up(recordingRunner(later));
     const all = [...queries, ...later].join("\n");
     const created = new Set([...all.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1]));
     for (const match of all.matchAll(/DROP INDEX "([^"]+)"/g)) created.delete(match[1]);
@@ -311,6 +313,25 @@ describe("workflow migration", () => {
     const down: string[] = [];
     await new AddWorkflowRunLineSince1793030000000().down(recordingRunner(down));
     expect(down).toEqual(['ALTER TABLE "workflow_runs" DROP COLUMN "lockLineSince"']);
+  });
+
+  it("[TC-PDAUTO-564] gives a run the times its start was due and told, null for every run there is, and takes them away again", async () => {
+    const up: string[] = [];
+    await new AddRunStartNotice1797401300000().up(recordingRunner(up));
+    expect(up).toEqual([
+      'ALTER TABLE "workflow_runs" ADD COLUMN "startDueAt" timestamptz',
+      'ALTER TABLE "workflow_runs" ADD COLUMN "startToldAt" timestamptz',
+      'CREATE INDEX "IDX_workflow_runs_start_untold" ON "workflow_runs" ("startDueAt") WHERE "startDueAt" IS NOT NULL AND "startToldAt" IS NULL',
+    ]);
+    for (const name of ["startDueAt", "startToldAt"]) {
+      const column = getMetadataArgsStorage().columns.find((entry) => entry.target === WorkflowRun && entry.propertyName === name);
+      expect(column?.options).toMatchObject({ type: "timestamptz", nullable: true });
+    }
+
+    const down: string[] = [];
+    await new AddRunStartNotice1797401300000().down(recordingRunner(down));
+    // The index first: SQLite drops no column an index reads.
+    expect(down).toEqual(['DROP INDEX "IDX_workflow_runs_start_untold"', 'ALTER TABLE "workflow_runs" DROP COLUMN "startToldAt"', 'ALTER TABLE "workflow_runs" DROP COLUMN "startDueAt"']);
   });
 
   it("[TC-PDFLOW-962] gives a workflow the time it was switched off, why and by which run, all nullable, and takes them away again", async () => {

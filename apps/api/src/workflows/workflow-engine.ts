@@ -46,6 +46,7 @@ import {
   REPEAT_TYPE,
   repeatBody,
   repeatFrontier,
+  failuresDropped,
   repeatPasses,
   resolveInputs,
   sessionNodeOf,
@@ -74,6 +75,7 @@ import {
   type ContinuePlan,
   type ProgramCaps,
   type RunEdit,
+  type RepeatEnd,
   type StepState,
   type TaskNoResult,
   type TaskReading,
@@ -174,7 +176,7 @@ import { skipBranch } from "./skip-branch";
 import { acknowledgedUpTo, heldPicks, lastPick, pickedSession, pickOfLease, pickRowOf, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
-import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
+import { hasActed, nodeActs, noticeHoldOf, runOnlyChecked } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } from "./notify-hold";
 import { sentBody } from "./notify-body";
@@ -229,6 +231,11 @@ const LATE_COST_WAIT_MS = 100;
 /** How often a command's answer is written against the row as it was read, before it is written whatever moved (`writeAnswer`). */
 const ANSWER_TRIES = 10;
 const MISSED_WAKE_MS = 60_000;
+/** How long a step waits for a notice to be handed over, and after how long one that was not is another's to tell: longer, and by enough. */
+const NOTICE_WAIT_MS = 5_000;
+const NOTICE_LATE_MS = 15_000;
+/** A run's `updatedAt` as it is: that its start was told does not move the run, and the sweep goes by when it last moved. */
+const UNMOVED = (): string => '"updatedAt"';
 /** A loop that took a step and never put it down died with it. */
 const STALE_RUNNING_MS = 2 * 60_000;
 const WATCHED_WAIT_MS = 5 * 60_000;
@@ -320,6 +327,9 @@ function patternRetry(code: string): Retry {
 const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
+/** The `wakeKind` of a failed step nobody took (`failuresDropped`): until it is told, and from then on, so that it is told once (`tellDropped`). */
+const FAILURE_UNTOLD = "untold";
+const FAILURE_TOLD = "told";
 
 /**
  * The agent's refusals of a start or prompt that by their code come before its first byte: the CLI
@@ -418,7 +428,7 @@ export interface WorkflowEvents {
   /** May return the work it does in the background, so a caller that needs the notice out before something else can wait for it. */
   /** `paused`: the run's end switched its workflow off (`pauseOn`). */
   run(run: WorkflowRun, status: WorkflowRunStatus, code: string | null, paused?: boolean): void | Promise<void>;
-  stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void;
+  stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void | Promise<void>;
   approval(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null): void;
   /** An approval still unanswered when its reminder came due: the same notice again, saying so. */
   reminded(run: WorkflowRun, step: WorkflowStep, output: Record<string, unknown> | null, reminder: ApprovalReminder): void;
@@ -557,6 +567,8 @@ export interface EngineDependencies {
   exitTextOf?(organizationId: string, programId: string): Promise<string | null>;
   /** The programs of the scope, for one whose definition skips approvals in a mode that says it asks; absent, only a mode's name is read. */
   programs?(organizationId: string): Promise<readonly ProgramCaps[]>;
+  /** How long a notice may take to be handed over, in ms (`NOTICE_WAIT_MS`); a test says less. */
+  noticeWaitMs?: number;
   now?: () => number;
 }
 
@@ -1698,7 +1710,7 @@ export class WorkflowEngine {
       return;
     }
     // ⚠ THE PLACE IS TAKEN HERE, with the count in the same statement; the read above only spares the work.
-    const patch = { status: "running", revision: run.revision + 1, ownerTier: tier, startedAt: this.date(), updatedAt: this.date() } as const;
+    const patch = { status: "running", revision: run.revision + 1, ownerTier: tier, startedAt: this.date(), updatedAt: this.date(), ...(await this.startDue(run, definition)) } as const;
     const group = groupOfRun(run, definition);
     if (group) {
       const tried = await startInGroup(this.repos.runs, run, limits, group, patch, this.date());
@@ -1711,13 +1723,21 @@ export class WorkflowEngine {
     await this.started(run, definition);
   }
 
+  /**
+   * The start a person approved has already asked somebody, so it is announced as the run is moved to running, and is due from that same
+   * write on. Any other run is announced by `advance` when it first acts (run-acts.ts).
+   */
+  private async startDue(run: WorkflowRun, definition: WorkflowDefinition): Promise<{ startDueAt?: Date }> {
+    const trigger = triggerOf(definition);
+    const opened = trigger ? await this.repos.steps.findOne({ where: { runId: run.id, nodeId: trigger.id } }) : null;
+    return opened?.decision ? { startDueAt: this.date() } : {};
+  }
+
   /** A run that has just been moved to running: its trigger's step, its notice, its audit row and its first advance. */
   private async started(run: WorkflowRun, definition: WorkflowDefinition): Promise<void> {
     const trigger = triggerOf(definition);
     const opened = trigger ? await this.repos.steps.findOne({ where: { runId: run.id, nodeId: trigger.id } }) : null;
-    // A start a person approved has already asked somebody, so it is announced now. Any
-    // other run is announced by `advance` when it first acts (run-acts.ts).
-    if (opened?.decision) this.event((events) => events.run(run, "running", null));
+    if (opened?.decision) await this.tellStart(run);
     if (trigger && !opened && !run.onlyNodeId) {
       // The body stays on the run, where templates read it; a step's output is shown on screens.
       await this.insertStep(run, trigger, { status: "succeeded", startedAt: this.date(), finishedAt: this.date(), output: triggerOutput(run.trigger) });
@@ -1816,8 +1836,9 @@ export class WorkflowEngine {
     const tier = await this.deps.authority.ceilingFor(run.ownerId, run.organizationId);
     if (!tier) throw new AppException("OWNER_UNAUTHORIZED", "The workflow's owner no longer has access to this fleet", 409, { revision: run.revision });
     const revision = expected + 1;
+    const due = await this.startDue(run, definition);
     const ahead = await startPastLine(this.repos.runs, run, use, limits, (aheadRunIds) => runPatch({
-      status: "running", revision, ownerTier: tier, startedAt: this.date(), updatedAt: this.date(),
+      status: "running", revision, ownerTier: tier, startedAt: this.date(), updatedAt: this.date(), ...due,
       changes: [...(run.changes ?? []), { at: this.date().toISOString(), byId: by.id, byName: cutText(by.name, 255), revision, action: "start-now" as const, aheadRunIds }].slice(-CHANGES_KEPT),
     }), this.date());
     if (!ahead) throw (await noPlaceRefusal(this.repos.runs, run, limits)) ?? (await this.conflict(run.id));
@@ -1983,7 +2004,8 @@ export class WorkflowEngine {
       return;
     }
     // A repeat group's pass moves on first; a group that ended is settled for the frontier below.
-    if (await this.advanceGroups(run, definition, steps)) steps = await this.repos.steps.find({ where: { runId } });
+    const acted = { yet: run.startDueAt !== null || run.startToldAt !== null || hasActed(steps, definition) };
+    if (await this.advanceGroups(run, definition, steps, acted)) steps = await this.repos.steps.find({ where: { runId } });
     const states = ownStates(steps);
     const frontier = workflowFrontier(definition, states);
     const failed = frontier.unhandled[0];
@@ -1992,21 +2014,89 @@ export class WorkflowEngine {
       await this.finishRun(run, "failed", step?.code ?? "STEP_FAILED", `${failed}: ${step?.message ?? "failed"}`, undefined, failed);
       return;
     }
-    // ⚠ A RUN IS ANNOUNCED WHEN IT FIRST ACTS, NOT WHEN IT STARTS. A schedule that looks
-    // at an empty queue and stops sends nothing (run-acts.ts); a failure still does. A step
-    // carried over from the run this one continues acted in that run, not in this one.
-    let acted = steps.some((step) => !step.carriedFromRunId && stepActs(step, definition));
     for (const nodeId of frontier.ready) {
       const node = definition.nodes.find((candidate) => candidate.id === nodeId);
       if (!node) continue;
-      const created = await this.insertStep(run, node, { status: "queued" });
-      if (created && !acted && nodeActs(node)) {
-        acted = true;
-        this.event((events) => events.run(run, "running", null));
-      }
+      const created = await this.makeStep(run, node, 0, acted);
       if (created) await this.wake(created);
     }
     if (frontier.complete) await this.finishRun(run, "succeeded", null, null);
+  }
+
+  /**
+   * Makes the next step of a run, outside a repeat group (`pass` 0) or in a pass of one, and announces the run when that step is the
+   * first of its own that acts. Null when the step was there already.
+   *
+   * ⚠ A RUN IS ANNOUNCED WHEN IT FIRST ACTS, NOT WHEN IT STARTS. A schedule that looks at an empty queue and stops sends nothing
+   * (run-acts.ts); a failure still does. ⚠ EVERY PLACE THAT MAKES A STEP COMES THROUGH HERE, a group's first pass and its later ones
+   * too: a run whose first such step was in a group went unannounced. `acted` is what the caller read.
+   *
+   * ⚠ ON THE RUN BEFORE THE STEP IS THERE, AND TOLD BEFORE THE STEP IS WOKEN. The run says that its start is due and, once told, that it
+   * was (`startDueAt`, `startToldAt`). So the sweep finds one whose server stopped in between, whoever woke the step since, and a step
+   * that a person's edit takes out again (`retire`) does not begin the run a second time with the next one.
+   */
+  private async makeStep(run: WorkflowRun, node: WorkflowNode, pass: number, acted: { yet: boolean }): Promise<string | null> {
+    const begins = !acted.yet && !run.onlyNodeId && nodeActs(node);
+    const due = begins && (await this.startsNow(run));
+    if (begins) acted.yet = true;
+    const created = await this.insertStep(run, node, { status: "queued", pass });
+    if (due) await this.tellStart(run);
+    return created;
+  }
+
+  /** Writes on the run that somebody is to hear that it began; false when that was written before. Whoever wrote it tells it (`tellStart`). */
+  private async startsNow(run: WorkflowRun): Promise<boolean> {
+    const open = { id: run.id, status: In(OPEN_RUN as WorkflowRunStatus[]) };
+    return Boolean((await this.repos.runs.update({ ...open, startDueAt: IsNull(), startToldAt: IsNull() }, { startDueAt: this.date(), updatedAt: this.date() })).affected);
+  }
+
+  /** Tells that the run began, by whoever wrote `startDueAt`, and writes that down. */
+  private async tellStart(run: WorkflowRun): Promise<void> {
+    await this.handOver(() => this.ports.events?.run(run, "running", null));
+    await this.repos.runs.update({ id: run.id }, { startToldAt: this.date(), updatedAt: UNMOVED });
+  }
+
+  /**
+   * Tells the start of a run whose server stopped before it had: one that is due since longer than telling it takes. Once, by whoever
+   * moves `startDueAt` on first. ⚠ A server that stopped between saying it and writing that down says it a second time, which is better than never.
+   */
+  private async tellLateStart(run: WorkflowRun): Promise<void> {
+    const late = this.date(-NOTICE_LATE_MS);
+    if (!run.startDueAt || run.startToldAt || run.startDueAt >= late) return;
+    const mine = await this.repos.runs.update({ id: run.id, startDueAt: LessThan(late), startToldAt: IsNull() }, { startDueAt: this.date(), updatedAt: UNMOVED });
+    if (mine.affected) await this.tellStart(run);
+  }
+
+  /**
+   * Hands a notice to the port and waits until it has it, so that it is out before what follows. ⚠ NOT FOR LONG, and a port that fails
+   * holds nothing up either: the run goes on, and the port, which has the notice, handles its own failures.
+   */
+  private async handOver(tell: () => unknown): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, this.deps.noticeWaitMs ?? NOTICE_WAIT_MS); });
+    const told = (async () => void (await tell()))().catch(() => undefined);
+    await Promise.race([told, late]);
+    clearTimeout(timer);
+  }
+
+  /**
+   * Notes on the steps whose failure nobody took (`droppedIn`) that somebody has still to be told. ⚠ BEFORE WHAT ENDS THE PASS IS WRITTEN,
+   * so that a server that stops after that leaves the note to the sweep.
+   */
+  private async noteDropped(dropped: readonly WorkflowStep[]): Promise<void> {
+    if (dropped.length > 0) await this.repos.steps.update({ id: In(dropped.map((step) => step.id)), status: "failed", wakeKind: IsNull() }, { wakeKind: FAILURE_UNTOLD, updatedAt: this.date() });
+  }
+
+  /**
+   * Tells of those steps, by the one who applied the end of the pass or the run. A pass a person opened again ends twice, and so does a
+   * run: what was told stays told, until the step itself is tried again.
+   */
+  private async tellDropped(run: WorkflowRun, dropped: readonly WorkflowStep[]): Promise<void> {
+    for (const step of dropped) {
+      if (step.wakeKind === FAILURE_TOLD) continue;
+      await this.handOver(() => this.ports.events?.stepFailed(run, step, step.code));
+      await this.repos.steps.update({ id: step.id, status: "failed" }, { wakeKind: FAILURE_TOLD, updatedAt: this.date() });
+    }
   }
 
   /**
@@ -2033,7 +2123,7 @@ export class WorkflowEngine {
    * ⚠ EVERY PASS HAS ROWS OF ITS OWN. The pass a group is on is the highest any of its steps
    * ran in, so a pass starts once: its entry's insert is unique per run, node and pass.
    */
-  private async advanceGroups(run: WorkflowRun, definition: WorkflowDefinition, steps: readonly WorkflowStep[]): Promise<boolean> {
+  private async advanceGroups(run: WorkflowRun, definition: WorkflowDefinition, steps: readonly WorkflowStep[], acted: { yet: boolean }): Promise<boolean> {
     let ended = false;
     for (const group of steps) {
       if (group.pass !== 0 || group.cleanup || group.nodeType !== REPEAT_TYPE || (group.status !== "waiting" && group.status !== "running")) continue;
@@ -2048,13 +2138,15 @@ export class WorkflowEngine {
       for (const nodeId of frontier.ready) {
         const inner = definition.nodes.find((candidate) => candidate.id === nodeId);
         if (!inner) continue;
-        const created = await this.insertStep(run, inner, { status: "queued", pass });
+        const created = await this.makeStep(run, inner, pass, acted);
         if (created) await this.wake(created);
       }
       const end = frontier.end;
       if (!end) continue;
+      const dropped = droppedIn(definition, node, steps, pass, end);
+      await this.noteDropped(dropped);
       if (end.kind === "again") {
-        await this.startPass(run, definition, node, group, pass + 1, max);
+        await this.startPass(run, definition, node, group, pass + 1, max, acted, dropped);
         continue;
       }
       // A failure the steps inside left: the group fails as that step did, and says which.
@@ -2073,19 +2165,37 @@ export class WorkflowEngine {
           updatedAt: this.date(),
         }),
       );
-      if (moved.affected) ended = true;
+      if (!moved.affected) continue;
+      ended = true;
+      await this.tellDropped(run, dropped);
     }
     if (ended) this.changed(run.organizationId);
     return ended;
   }
 
-  /** Starts pass `pass` of a repeat group at its entry, once. */
-  private async startPass(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, group: WorkflowStep, pass: number, max: number): Promise<string | null> {
+  /**
+   * At the end of a run: the failures it was to go on from, by a step that its end came before. In its own graph, and in the pass a
+   * group was in. A step that was made and had not begun by then took nothing on.
+   */
+  private async tellLeft(run: WorkflowRun, steps: readonly WorkflowStep[]): Promise<void> {
+    if (!steps.some((step) => step.status === "failed" && !step.cleanup)) return;
+    const { definition } = await this.runDefinition(run);
+    const ran = steps.filter((step) => !step.cleanup && (!ACTIVE_STEP.includes(step.status) || stepHasStarted(step)));
+    const open = ran.filter((step) => step.pass === 0 && step.nodeType === REPEAT_TYPE && ACTIVE_STEP.includes(step.status));
+    const groups = open.flatMap((step) => definition.nodes.filter((node) => node.id === step.nodeId));
+    const left = [...droppedIn(definition, null, ran, 0, null), ...groups.flatMap((group) => droppedIn(definition, group, ran, passOf(steps, insideOf(definition, group.id)), null))];
+    await this.noteDropped(left);
+    await this.tellDropped(run, left);
+  }
+
+  /** Starts pass `pass` of a repeat group at its entry, once. `dropped`: the failures the pass before it left with nobody. */
+  private async startPass(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, group: WorkflowStep, pass: number, max: number, acted: { yet: boolean }, dropped: readonly WorkflowStep[]): Promise<string | null> {
     const entryId = repeatBody(definition, node.id).entry;
     const entry = definition.nodes.find((candidate) => candidate.id === entryId);
     if (!entry) return null;
-    const created = await this.insertStep(run, entry, { status: "queued", pass });
+    const created = await this.makeStep(run, entry, pass, acted);
     if (!created) return null;
+    await this.tellDropped(run, dropped);
     await this.repos.steps.update({ id: group.id, status: In(["waiting", "running"]) }, stepPatch({ output: { pass, max }, updatedAt: this.date() }));
     this.changed(run.organizationId);
     await this.wake(created);
@@ -2770,12 +2880,12 @@ export class WorkflowEngine {
     // ended run, so a clean-up step is always still next.
     const first = !stepHasStarted(step);
     if (!cleanup && first && run.onlyNodeId !== step.nodeId && !(node && this.stillAhead(definition, await this.repos.steps.find({ where: { runId: run.id } }), step))) {
-      await this.retire(run, step);
+      await this.retire(run, definition, step);
       return;
     }
     if (!node) {
-      await this.closeStep(step, "failed", "NODE_MISSING", "The node is not in the run's version");
-      if (cleanup) await this.bumpCleanup(run);
+      const message = "The node is not in the run's version";
+      await (cleanup ? this.failCleanupStep(run, definition, step, "NODE_MISSING", message) : this.closeStep(step, "failed", "NODE_MISSING", message));
       return;
     }
     // ⚠ AUTHORITY IS READ AGAIN AT EVERY STEP. A run outlives the moment it started,
@@ -2785,13 +2895,14 @@ export class WorkflowEngine {
     if (!tier || TIER_RANK[tier] < TIER_RANK[run.ownerTier ?? "read"]) {
       if (cleanup) {
         // The run has already ended; its clean-up fails at this step instead.
-        await this.closeStep(step, "failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority before the clean-up finished");
-        await this.bumpCleanup(run);
+        await this.failCleanupStep(run, definition, step, "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority before the clean-up finished");
         return;
       }
       await this.finishRun(run, "failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority while it ran");
       return;
     }
+    // Whoever woke this step may not be the one that made it: that one had still to say that the run began.
+    if (!cleanup) await this.tellLateStart(run);
     const claimed = await this.claim(step);
     if (!claimed) return;
     // ⚠ A FIRST START MOVES THE RUN'S REVISION, AFTER THE CLAIM. A person's edit compares
@@ -2898,12 +3009,15 @@ export class WorkflowEngine {
    * taken out, or something now comes before it. The run's revision moves, and its
    * advance makes the step again when it is next.
    */
-  private async retire(run: WorkflowRun, step: WorkflowStep): Promise<void> {
+  private async retire(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep): Promise<void> {
     const moved = await this.repos.runs.update({ id: run.id, status: "running", revision: run.revision }, { revision: run.revision + 1, updatedAt: this.date() });
     if (!moved.affected) {
       await this.wake(step.id);
       return;
     }
+    // An older server made this step, and said that the run began with it.
+    const was = [definition, (await this.definitionOf(run.versionId)).definition].flatMap(({ nodes }) => nodes.filter((node) => node.id === step.nodeId))[0];
+    if (was && nodeActs(was)) await this.repos.runs.update({ id: run.id, startDueAt: IsNull(), startToldAt: IsNull() }, { startToldAt: this.date(), updatedAt: this.date() });
     await this.repos.steps.delete({ id: step.id, status: "queued", startedAt: IsNull(), attempt: 0 });
     this.changed(run.organizationId);
     await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
@@ -5474,9 +5588,8 @@ export class WorkflowEngine {
    */
   private async announceStart(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep): Promise<void> {
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
-    if (steps.some((other) => other.id !== step.id && !other.carriedFromRunId && stepActs(other, definition))) return;
-    // Waited for, so the start is out before the notification it introduces; a port that fails does not fail the step.
-    await Promise.resolve(this.ports.events?.run(run, "running", null)).catch(() => undefined);
+    if (hasActed(steps.filter((other) => other.id !== step.id), definition)) return;
+    if (await this.startsNow(run)) await this.tellStart(run);
   }
 
   private async condition(run: WorkflowRun, node: WorkflowNode): Promise<StepResult> {
@@ -5519,13 +5632,14 @@ export class WorkflowEngine {
     const entryId = repeatBody(definition, node.id).entry;
     const entry = definition.nodes.find((candidate) => candidate.id === entryId);
     if (!entry) return fail("REPEAT_ENTRY", "This repeat group has no single step to start a pass at");
-    const rows = inside.size > 0 ? await this.repos.steps.find({ where: { runId: run.id, nodeId: In([...inside]) } }) : [];
+    const steps = await this.repos.steps.find({ where: { runId: run.id } });
+    const rows = steps.filter((row) => inside.has(row.nodeId));
     const last = passOf(rows, inside);
     // A pass every row of which came over from the run this one continues is over: the next starts.
     const started = rows.some((row) => row.pass === last && row.pass > 0 && !row.carriedFromRunId);
     if (started) return { kind: "wait", wakeKind: "group", output: { pass: last, max } };
     if (last >= max) return done("succeeded", { branch: "exhausted", output: { pass: last, max } });
-    const created = await this.insertStep(run, entry, { status: "queued", pass: last + 1 });
+    const created = await this.makeStep(run, entry, last + 1, { yet: hasActed(steps, definition) });
     if (created) await this.wake(created);
     return { kind: "wait", wakeKind: "group", output: { pass: last + 1, max } };
   }
@@ -5778,14 +5892,28 @@ export class WorkflowEngine {
     }
   }
 
-  private async closeStep(step: WorkflowStep, status: WorkflowStepStatus, code: string, message: string): Promise<void> {
+  /**
+   * Ends a step of a clean-up that could not begin, and moves the clean-up on. ⚠ NOBODY IS TOLD HOW A CLEAN-UP ENDS, so this is the
+   * only word of it: told as any failure is (`apply`), unless the clean-up goes on from it.
+   */
+  private async failCleanupStep(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep, code: string, message: string): Promise<void> {
+    const ended = await this.closeStep(step, "failed", code, message);
+    const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
+    if (ended && !(node && failureTaken(definition, node, step.pass))) this.event((events) => events.stepFailed(run, step, code));
+    await this.bumpCleanup(run);
+  }
+
+  /** Ends an open step from outside its own look; false when it was not this call that ended it. */
+  private async closeStep(step: WorkflowStep, status: WorkflowStepStatus, code: string, message: string): Promise<boolean> {
     // ⚠ NOT BEFORE ITS JOB IS GONE: Claude would work on in a step that says it was stopped.
-    if (step.nodeType === "agent.run" && (await this.agentRuns.close(step, { status, code, message }))) return;
+    if (step.nodeType === "agent.run" && (await this.agentRuns.close(step, { status, code, message }))) return false;
     const moved = await this.repos.steps.update(
       { id: step.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) },
       { status, code, message, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date() },
     );
-    if (moved.affected) await this.letGo(step.id);
+    if (!moved.affected) return false;
+    await this.letGo(step.id);
+    return true;
   }
 
   private async decideStartExpired(run: WorkflowRun, step: WorkflowStep): Promise<void> {
@@ -5849,6 +5977,8 @@ export class WorkflowEngine {
       targetId: run.workflowId,
       metadata: { runId: run.id, code },
     });
+    // ⚠ WHATEVER GOES WRONG WITH THAT, THE RUN'S OWN END IS STILL TO BE TOLD.
+    if (!run.onlyNodeId) await this.tellLeft(run, steps).catch((error: unknown) => this.logger.warn(`Tell the failures left run=${run.id} failed: ${String(error)}`));
     // A run that only looked was never announced, so its success is not news either.
     const acted = status !== "succeeded" || (await this.acted(run, steps));
     // One that switched the workflow off is, whatever it did.
@@ -6183,7 +6313,7 @@ export class WorkflowEngine {
   private async acted(run: WorkflowRun, steps: WorkflowStep[]): Promise<boolean> {
     try {
       const { definition } = await this.runDefinition(run);
-      return steps.some((step) => !step.carriedFromRunId && stepActs(step, definition));
+      return hasActed(steps, definition);
     } catch {
       return true;
     }
@@ -6357,7 +6487,13 @@ export class WorkflowEngine {
       order: { createdAt: "ASC" },
       take: 500,
     });
+    // ⚠ ALSO OF A RUN THAT HAS ENDED SINCE: late is better than never. Together, so that a port that hangs holds the sweep up once.
+    await Promise.all((await this.repos.runs.find({ where: { startDueAt: LessThan(stale), startToldAt: IsNull() }, take: 100 })).map((run) => this.tellLateStart(run)));
     for (const step of queued) await this.wake(step.id);
+    for (const step of await this.repos.steps.find({ where: { status: "failed", wakeKind: FAILURE_UNTOLD, updatedAt: LessThan(stale) }, relations: { run: true }, take: 100 })) {
+      const mine = await this.repos.steps.update({ id: step.id, wakeKind: FAILURE_UNTOLD, updatedAt: LessThan(stale) }, { updatedAt: this.date() });
+      if (mine.affected && step.run) await this.tellDropped(step.run, [step]);
+    }
     const overdue = new Date(now - 30_000);
     const waiting = await this.repos.steps.find({
       where: [
@@ -6476,6 +6612,13 @@ function ownStates(steps: readonly WorkflowStep[], except?: string): Map<string,
   const states = new Map<string, StepState>();
   for (const step of steps) if (step.nodeId !== except) states.set(step.nodeId, { phase: phaseOf(step.status), branch: step.branch });
   return states;
+}
+
+/** The steps whose failure nobody took (`failuresDropped`): of a repeat group's pass `pass` that came to `end`, or of the run's own graph (`group` null). */
+function droppedIn(definition: WorkflowDefinition, group: WorkflowNode | null, steps: readonly WorkflowStep[], pass: number, end: RepeatEnd | null): WorkflowStep[] {
+  const states = group ? passStates(steps, insideOf(definition, group.id), pass) : ownStates(steps);
+  const ids = new Set(failuresDropped(definition, group?.id ?? null, states, pass, end));
+  return steps.filter((step) => step.pass === pass && step.status === "failed" && !step.cleanup && !step.carriedFromRunId && ids.has(step.nodeId));
 }
 
 /** The steps of a repeat group's pass, as `repeatFrontier` reads them. */

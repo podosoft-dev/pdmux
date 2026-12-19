@@ -93,10 +93,11 @@ import { FakeHost } from "../src/workflows/agent-run.fixture";
 import { AllowJobSlots1797400700000 } from "../src/migrations/1797400700000-AllowJobSlots";
 import { KeepSessionNotes1797400600000 } from "../src/migrations/1797400600000-KeepSessionNotes";
 import { WakeOnSessionNotes1797400900000 } from "../src/migrations/1797400900000-WakeOnSessionNotes";
+import { AddRunStartNotice1797401300000 } from "../src/migrations/1797401300000-AddRunStartNotice";
 import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
 import { noteLockKey, SessionNotesService, type NoteSender, type NoteSessionRef } from "../src/notes/session-notes.service";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "../src/workflows/workflow-engine";
-import { Workflow, WorkflowRun, WorkflowStep, WorkflowVersion } from "../src/workflows/workflow.entity";
+import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "../src/workflows/workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "../src/workflows/workflows.service";
 
 if (process.env.PDMUX_MIGRATION_TEST_ISOLATED !== "1" || process.env.POSTGRES_HOST !== "127.0.0.1") {
@@ -176,6 +177,7 @@ async function harness(send: EgressSender, overrides: Partial<EngineDependencies
     versions: db.getRepository(WorkflowVersion),
     runs: db.getRepository(WorkflowRun),
     steps: db.getRepository(WorkflowStep),
+    notifyMemory: db.getRepository(WorkflowNotifyMemory),
   };
   const unused = (): never => {
     throw new Error("No session is used in this file");
@@ -1522,6 +1524,48 @@ describe("[TC-PDFLOW-480] a run's tags on a lease row, on PostgreSQL", () => {
     h.clock.now += 61_000;
     expect(await slots.setRunTags(leaseId, run, ["late"])).toBe(false);
     expect((await h.db.getRepository(AutomationSlot).findOneByOrFail({ holderId: leaseId })).runTags).toEqual(row.runTags);
+  });
+});
+
+describe("that a run began, on PostgreSQL", () => {
+  it("[TC-PDAUTO-564] is told once by two sweeps, and the migration for it leaves the runs there are as they were", async () => {
+    const h = await harness(async () => answer("{}"));
+    const told: string[] = [];
+    h.engine.setPorts({ events: { run: (_run, what) => void told.push(what), stepFailed: () => undefined, approval: () => undefined, reminded: () => undefined, decided: () => undefined } });
+    // The host is not there, so the run is over at once: its start is told late all the same.
+    const workflow = await h.service.create(ORG, OWNER, definition([{ id: "act", type: "host.exec", config: { hostId: randomUUID(), command: "true" } }], [["start", "act"]]));
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.drain();
+    expect(told).toEqual(["running", "failed"]);
+    expect((await h.run(run.id)).startToldAt).toBeInstanceOf(Date);
+    const sweeps = async (): Promise<void> => {
+      await Promise.all([h.engine.sweep(), h.engine.sweep()]);
+      await h.drain();
+    };
+
+    // As a server that stopped before it told it left the run.
+    await h.db.getRepository(WorkflowRun).update({ id: run.id }, { startDueAt: new Date(h.clock.now - 600_000), startToldAt: null });
+    await sweeps();
+    expect(told).toEqual(["running", "failed", "running"]);
+
+    const runner = h.db.createQueryRunner();
+    const row = async (): Promise<Record<string, unknown>> => (await runner.query(`SELECT * FROM "workflow_runs" WHERE "id" = $1`, [run.id]) as Array<Record<string, unknown>>)[0]!;
+    const index = async (): Promise<string[]> => (await runner.query(`SELECT indexdef FROM pg_indexes WHERE indexname = 'IDX_workflow_runs_start_untold'`) as Array<{ indexdef: string }>).map(({ indexdef }) => indexdef);
+    const migration = new AddRunStartNotice1797401300000();
+    try {
+      const { startDueAt, startToldAt, ...rest } = await row();
+      expect([startDueAt, startToldAt]).toEqual([expect.any(Date), expect.any(Date)]);
+      await migration.down(runner);
+      expect([await row(), await index()]).toEqual([rest, []]);
+      await migration.up(runner);
+      expect(await row()).toEqual({ ...rest, startDueAt: null, startToldAt: null });
+      expect((await index())[0]).toContain(`WHERE (("startDueAt" IS NOT NULL) AND ("startToldAt" IS NULL))`);
+    } finally {
+      await runner.release();
+    }
+    // It was begun by a server that kept none of this: nobody hears of it again.
+    await sweeps();
+    expect(told).toHaveLength(3);
   });
 });
 

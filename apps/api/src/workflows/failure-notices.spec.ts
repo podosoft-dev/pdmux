@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { WorkflowNotices } from "../notifications/workflow-notices";
 import { cleanEngineRuns, engineRun, flow, HOST, type EngineRun, type Json } from "./engine-run.fixture";
-import { Workflow, WorkflowStep } from "./workflow.entity";
+import type { WorkflowEvents } from "./workflow-engine";
+import { Workflow, WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 /** Who is told when a step fails: nobody when the workflow goes on from it, the run's people when it does not. */
 afterEach(cleanEngineRuns);
@@ -11,8 +12,16 @@ afterEach(cleanEngineRuns);
 const command = (id: string, extra: Json = {}): Json => ({ id, type: "host.exec", config: { hostId: HOST, command: id }, ...extra });
 
 /** An engine whose events become the notices every channel is sent from. `bad` exits 2, every other command 0. */
-async function told(): Promise<{ f: EngineRun; events: string[]; messages: string[] }> {
-  const f = await engineRun();
+interface Told {
+  f: EngineRun;
+  events: string[];
+  messages: string[];
+  /** Puts the notices on the engine that is there now, as a server does when it starts. `as` changes what hears the events. */
+  listen(as?: (events: WorkflowEvents) => WorkflowEvents): void;
+}
+
+async function told(extra: Parameters<typeof engineRun>[0] = {}): Promise<Told> {
+  const f = await engineRun(extra);
   const sent: PdmuxNotice[] = [];
   const notices = new WorkflowNotices({ emit: async (notice) => { sent.push(notice); } }, {
     workflows: f.db.getRepository(Workflow),
@@ -22,10 +31,16 @@ async function told(): Promise<{ f: EngineRun; events: string[]; messages: strin
     userName: async () => null,
     now: () => f.clock.now,
   });
-  f.engine.setPorts({ notifier: notices, events: notices });
+  const events: WorkflowEvents = {
+    run: (run, status, code, paused) => notices.run(run, status, code, paused),
+    stepFailed: (run, step, code) => notices.stepFailed(run, step, code),
+    approval: () => undefined, reminded: () => undefined, decided: () => undefined,
+  };
+  const listen: Told["listen"] = (as = (one) => one) => f.engine.setPorts({ notifier: notices, events: as(events) });
+  listen();
   f.answers.set("bad", { exitCode: 2 });
   return {
-    f,
+    f, listen,
     get events() { return sent.map((notice) => notice.event); },
     get messages() { return sent.map((notice) => notice.message); },
   };
@@ -99,5 +114,142 @@ describe("a failed step the workflow goes on from is not announced", () => {
     };
     expect(await run(cleanup([["bad", "mend"]]))).toEqual({ cleanup: "failed", events: [START, STEP, "workflow.run.failed", STEP] });
     expect(await run(cleanup([["bad", "mend", "failure"]]))).toEqual({ cleanup: "succeeded", events: [START, STEP, "workflow.run.failed"] });
+  });
+});
+
+describe("a failure in a repeat group whose edge led to no step that ran", () => {
+  const HALF_MINUTE = 30_000;
+  const inside = { group: "loop" };
+  /** In each pass `bad` fails for good half a minute after `beside`, which `ends` the pass, is over; its failure leads to `mend`. */
+  const passes = (ends: Array<[string, string, string?]>, max = 2, beside: Json = command("beside", inside)): Json => flow([
+    { id: "loop", type: "repeat", config: { max } }, command("first", inside), command("bad", { ...inside, retry: { attempts: 1, delayMs: HALF_MINUTE } }), beside, command("mend", inside), ...(ends.some(([, to]) => to === "after") ? [command("after")] : []),
+  ], [["start", "loop"], ["first", "bad"], ["first", "beside"], ["bad", "mend", "failure"], ...ends]);
+  const leaving = command("beside", { ...inside, config: { hostId: HOST, command: "beside", outcomes: [{ name: "enough", when: { exit: 0 } }] } });
+  const pass = async (t: { f: EngineRun }, times = 1): Promise<void> => {
+    for (let one = 0; one < times; one++) {
+      t.f.clock.now += HALF_MINUTE;
+      await t.f.settle();
+      await Bun.sleep(20);
+    }
+  };
+  const mended = async (t: { f: EngineRun }, runId: string): Promise<boolean> => (await t.f.steps(runId)).has("mend");
+
+  it("[TC-PDAUTO-546] is announced once when another step asks for the next pass, in each pass it happens", async () => {
+    const t = await told();
+    const { id } = await t.f.start(passes([["beside", "loop"]]));
+    expect(t.events).toEqual([START]);
+    await pass(t);
+    expect(t.events).toEqual([START, STEP]);
+    expect(t.messages[1]).toContain("bad");
+    // The last pass has no next one, and the group goes on as if its steps had done well.
+    await pass(t);
+    expect(t.events).toEqual([START, STEP, STEP, "workflow.run.succeeded"]);
+    expect(await mended(t, id)).toBe(false);
+  });
+
+  it("[TC-PDAUTO-546] is announced when another step leaves the group by a branch, and when one fails", async () => {
+    const t = await told();
+    const left = await t.f.start(passes([["loop", "after", "enough"]], 2, leaving));
+    await pass(t);
+    expect(await t.f.run(left.id)).toMatchObject({ status: "succeeded" });
+    expect(t.events).toEqual([START, STEP, "workflow.run.succeeded"]);
+    expect(await mended(t, left.id)).toBe(false);
+
+    const both = await told();
+    both.f.answers.set("beside", { exitCode: 3 });
+    const failed = await both.f.start(passes([]));
+    await pass(both);
+    expect(await both.f.run(failed.id)).toMatchObject({ status: "failed" });
+    expect(both.events).toEqual([START, STEP, STEP, "workflow.run.failed"]);
+    expect([both.messages[1], both.messages[2]]).toEqual([expect.stringContaining("beside"), expect.stringContaining("bad")]);
+  });
+
+  it("[TC-PDAUTO-546] is no news where its edge led on: to a step that ran, to the next pass, or out by the group's exhausted edge", async () => {
+    const runs = await told();
+    const { id } = await runs.f.start(passes([["mend", "loop"]]));
+    await pass(runs, 2);
+    expect(await mended(runs, id)).toBe(true);
+    expect(runs.events).toEqual([START, "workflow.run.succeeded"]);
+
+    const again = await told();
+    await again.f.start(passes([["bad", "loop", "failure"], ["beside", "loop"], ["loop", "after", "exhausted"]]));
+    await pass(again, 2);
+    expect(again.events).toEqual([START, "workflow.run.succeeded"]);
+  });
+
+  it("[TC-PDAUTO-546] is announced once across a restart, also when the server stopped before it had said so", async () => {
+    // The pass ends with another one, and it ends the group.
+    for (const raw of [passes([["beside", "loop"]]), passes([["loop", "after", "enough"]], 2, leaving)]) {
+      const t = await told();
+      const { id } = await t.f.start(raw);
+      t.listen((events) => ({ ...events, stepFailed: () => new Promise<void>(() => undefined) }));
+      t.f.clock.now += HALF_MINUTE;
+      void t.f.settle();
+      await Bun.sleep(50);
+      t.f.restart();
+      t.listen();
+      for (let minute = 0; minute < 3; minute++) {
+        t.f.clock.now += 61_000;
+        await t.f.sweep();
+        await t.f.settle();
+        await Bun.sleep(20);
+      }
+      expect((await t.f.run(id)).status).toBe("succeeded");
+      const bad = await t.f.db.getRepository(WorkflowStep).count({ where: { runId: id, nodeId: "bad" } });
+      expect(t.events).toEqual([START, ...Array.from({ length: bad }, () => STEP), "workflow.run.succeeded"]);
+      t.f.restart();
+      t.listen();
+      t.f.clock.now += 120_000;
+      await t.f.sweep();
+      await t.f.settle();
+      expect(t.events.filter((event) => event === STEP)).toHaveLength(bad);
+    }
+  });
+});
+
+describe("a step of a clean-up that could not begin", () => {
+  const MINUTE = 60_000;
+  const wait = { id: "wait", type: "delay", config: { ms: MINUTE } };
+  const cleaning = (more: Array<[string, string, string?]> = []): Json =>
+    flow([command("bad"), { id: "clean", type: "cleanup.start" }, wait, command("undo"), command("say")], [["start", "bad"], ["clean", "wait"], ["wait", "undo"], ["undo", "say", "failure"], ...more]);
+
+  it("[TC-PDAUTO-548] is announced when the workflow's owner may no longer do it, unless the clean-up goes on from that", async () => {
+    let tier: "admin" | null = "admin";
+    const t = await told({ authority: { ceilingFor: async () => tier } });
+    const run = await t.f.start(cleaning());
+    await Bun.sleep(20);
+    expect(t.events).toEqual([START, STEP, "workflow.run.failed"]);
+    tier = null;
+    t.f.clock.now += MINUTE;
+    await t.f.settle();
+    await Bun.sleep(20);
+    expect(await t.f.run(run.id)).toMatchObject({ status: "failed", cleanupStatus: "failed" });
+    expect((await t.f.steps(run.id)).get("wait")).toMatchObject({ status: "failed", code: "OWNER_AUTHORITY_REDUCED" });
+    expect(t.events).toEqual([START, STEP, "workflow.run.failed", STEP]);
+    expect(t.messages[3]).toContain("OWNER_AUTHORITY_REDUCED");
+    // Each step that could not begin and that another takes over from is no news; the last of them is.
+    tier = "admin";
+    const on = await told({ authority: { ceilingFor: async () => tier } });
+    const other = await on.f.start(cleaning([["wait", "say", "failure"]]));
+    tier = null;
+    on.f.clock.now += MINUTE;
+    await on.f.settle();
+    await Bun.sleep(20);
+    expect((await on.f.steps(other.id)).get("say")).toMatchObject({ status: "failed", code: "OWNER_AUTHORITY_REDUCED" });
+    expect(on.messages.filter((message) => message.includes("OWNER_AUTHORITY_REDUCED"))).toEqual([expect.stringContaining("say")]);
+  });
+
+  it("[TC-PDAUTO-548] is announced when its node is not there any more, once", async () => {
+    const t = await told();
+    const run = await t.f.start(cleaning());
+    const raw = cleaning() as { nodes: Json[]; edges: Json[] };
+    const without = { ...raw, nodes: raw.nodes.filter((node) => node.id !== "wait"), edges: [...raw.edges.filter((edge) => edge.from !== "wait" && edge.to !== "wait"), { id: "e9", from: "clean", to: "undo", when: "success" }] };
+    await t.f.db.getRepository(WorkflowRun).update({ id: run.id }, { definition: JSON.stringify(without) });
+    t.f.clock.now += MINUTE;
+    await t.f.settle();
+    await t.f.engine.step({ stepId: (await t.f.steps(run.id)).get("wait")!.id });
+    await Bun.sleep(20);
+    expect((await t.f.steps(run.id)).get("wait")).toMatchObject({ status: "failed", code: "NODE_MISSING" });
+    expect(t.messages.filter((message) => message.includes("NODE_MISSING"))).toHaveLength(1);
   });
 });

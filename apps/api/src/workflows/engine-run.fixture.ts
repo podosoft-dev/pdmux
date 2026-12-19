@@ -46,7 +46,8 @@ const dropped = (exec: unknown): boolean => !agentExecSchema.safeParse(exec).suc
 
 export interface EngineRun {
   db: DataSource;
-  engine: WorkflowEngine;
+  /** The engine of the server process that is there now. */
+  readonly engine: WorkflowEngine;
   service: WorkflowsService;
   clock: { now: number };
   /** The places the engine takes, as it has them. */
@@ -229,6 +230,8 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     transfers: said("transfer") as NonNullable<EngineDependencies["transfers"]>,
     claims: said("claim") as NonNullable<EngineDependencies["claims"]>,
     now: () => clock.now,
+    // A port that never answers is a server that stopped, unless a spec says how long it is waited for.
+    noticeWaitMs: 600_000,
     ...extra,
   };
   let engine = new WorkflowEngine(deps);
@@ -248,7 +251,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     }
   };
   const fixture: EngineRun = {
-    db, engine, service, clock, slots, out, answers, held: false, lost,
+    db, get engine() { return engine; }, service, clock, slots, out, answers, held: false, lost,
     async settle() {
       // A command's or a request's answer is recorded off the job that sent it: wait while a step waits for one.
       for (let tries = 0; tries < 500; tries++) {

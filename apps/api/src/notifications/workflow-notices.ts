@@ -123,8 +123,8 @@ export class WorkflowNotices implements WorkflowNotifier, WorkflowEvents {
     return this.sendRun(run, status, code, paused);
   }
 
-  stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): void {
-    void this.withName(run, (name) => this.notices.emit({
+  stepFailed(run: WorkflowRun, step: WorkflowStep, code: string | null): Promise<void> {
+    return this.withName(run, (name) => this.notices.emit({
       event: "workflow.step.failed",
       ...noticeText(({ workflow }) => {
         const values = { workflow: name, step: step.nodeId, type: step.nodeType, ...(code ? { code } : {}) };

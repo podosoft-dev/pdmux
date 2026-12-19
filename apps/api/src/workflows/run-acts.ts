@@ -97,6 +97,11 @@ export function stepActs(step: Pick<WorkflowStep, "nodeId" | "decision"> & { out
   return nodeActs(node);
 }
 
+/** Whether one of `steps` acted in this run. A step carried over from the run this one continues acted in that run, not in this one. */
+export function hasActed(steps: ReadonlyArray<Pick<WorkflowStep, "nodeId" | "decision" | "carriedFromRunId"> & { output?: Record<string, unknown> | null }>, definition: Pick<WorkflowDefinition, "nodes">): boolean {
+  return steps.some((step) => !step.carriedFromRunId && stepActs(step, definition));
+}
+
 /** What starts a run nobody asked for by hand. A run a person started or continued is not a run that "only checked": they wanted to see it. */
 const UNATTENDED: readonly string[] = ["schedule", "webhook", "event"];
 
@@ -128,5 +133,5 @@ export function runOnlyChecked(
   if (run.subjectKey) return false;
   // A step that failed and was handled by a branch is still a failure somebody would want to see.
   if (steps.some((step) => !step.carriedFromRunId && step.status === "failed")) return false;
-  return !steps.some((step) => !step.carriedFromRunId && stepActs(step, definition));
+  return !hasActed(steps, definition);
 }
