@@ -138,7 +138,7 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
-import { agentRunCommand, agentRunWouldSend, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
+import { agentRunCommand, agentRunWouldSend, hadConversation, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
 import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
@@ -5030,6 +5030,9 @@ export class WorkflowEngine {
     }
     const rows = await this.repos.steps.find({ where: { runId: run.id, nodeId: from } });
     const left = leftConversation(passRowOf(definition, rows, from, step, (row) => leftConversation(row) !== null));
+    if (!left && passRowOf(definition, rows, from, step, hadConversation)) {
+      return { result: fail("AGENT_RUN_NO_CONVERSATION", `${from} ended before pdmux kept the folder its conversation is in, so this step cannot go on in it and nothing was started. Run ${from} again`) };
+    }
     if (!left) return { result: fail("AGENT_RUN_NO_CONVERSATION", `${from} left no conversation in this run that this step could go on in, so nothing was started`) };
     const target = await this.execTarget(run, definition, { ...node, config: { hostId: left.hostId } }, step);
     return "result" in target ? target : { hostId: target.hostId, conversation: { conversationId: left.conversationId, cwd: left.cwd } };
@@ -5068,7 +5071,11 @@ export class WorkflowEngine {
       return late ? fail("HOST_BUSY", `The host stayed too busy to start an AI CLI (${held})`, "policy") : result;
     }
     // ⚠ A PERSON MAY HAVE OPENED IT MEANWHILE (`claude --resume` in a session): two that work in one conversation lose each other's turns.
-    if (resumed && !resent && (host.sessions ?? []).some((session) => session.activity?.conversation?.id === resumed)) return conversationBusy("a session on the host has it open");
+    // ⚠ ALSO BEFORE A START THAT IS SENT AGAIN: the host was away meanwhile, for as long as that took.
+    if (resumed && (host.sessions ?? []).some((session) => session.activity?.conversation?.id === resumed)) {
+      if (resent) await this.agentRuns.giveUp(step);
+      return conversationBusy("a session on the host has it open", resent ? keptAttempts(step.output) : undefined);
+    }
     const started = await this.agentRuns.start(run, step, host.id, { ...command, stdin: prompt, cwd, resumed });
     const inLine = started.kind === "blocked" ? standsInLine(step.output, this.now()) : null;
     return started.kind === "blocked" && inLine ? { ...started, output: inLine } : started;

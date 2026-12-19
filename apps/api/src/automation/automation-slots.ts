@@ -212,9 +212,12 @@ export class AutomationSlots {
     return rows.filter((slot) => slot.expiresAt.getTime() > this.now());
   }
 
-  /** Every row of one kind, on one host when it is named. ⚠ ALSO THOSE PAST THEIR TIME: a job's row says that it may still run. */
-  async ofKind(kind: SlotKind, hostId?: string): Promise<AutomationSlot[]> {
-    return this.slots.find({ where: { kind, ...(hostId !== undefined ? { hostId } : {}) }, order: { createdAt: "ASC" } });
+  /**
+   * Every row of one kind, on one host when it is named; `within`: as that transaction sees them.
+   * ⚠ ALSO THOSE PAST THEIR TIME: a job's row says that it may still run.
+   */
+  async ofKind(kind: SlotKind, hostId?: string, within?: EntityManager): Promise<AutomationSlot[]> {
+    return (within?.getRepository(AutomationSlot) ?? this.slots).find({ where: { kind, ...(hostId !== undefined ? { hostId } : {}) }, order: { createdAt: "ASC" } });
   }
 
   /**

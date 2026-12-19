@@ -54,6 +54,8 @@ export interface EngineHarness {
   checks: SessionCheckRequest[];
   audits: AuditEntry[];
   drain(): Promise<void>;
+  /** The same with every job begun as soon as it is there, as the workers of several servers do. */
+  rush(): Promise<void>;
   finish(index: number, status: string): Promise<void>;
   answerExec(index: number, result?: Partial<ExecResult>): Promise<void>;
   answerCheck(index: number, result: Partial<SessionCheckResult>): Promise<void>;
@@ -194,13 +196,27 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
   engine.onChange(() => options.onChange?.());
   const service = new WorkflowsService(repos, engine, () => clock.now);
 
+  const work = async (job: { name: string; payload: unknown }): Promise<void> => {
+    if (job.name === FLOW_START_JOB) await engine.start(job.payload);
+    else if (job.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
+    else if (job.name === FLOW_STEP_JOB) await engine.step(job.payload);
+  };
   const drain = async (): Promise<void> => {
     for (let ran = 0; jobs.length > 0; ran++) {
       if (ran > 2_000) throw new Error("The queue did not settle");
       const job = jobs.shift();
-      if (job?.name === FLOW_START_JOB) await engine.start(job.payload);
-      else if (job?.name === FLOW_ADVANCE_JOB) await engine.advance(job.payload);
-      else if (job?.name === FLOW_STEP_JOB) await engine.step(job.payload);
+      if (job) await work(job);
+    }
+  };
+  const rush = async (): Promise<void> => {
+    const running = new Set<Promise<void>>();
+    while (jobs.length > 0 || running.size > 0) {
+      for (const job of jobs.splice(0)) {
+        const one: Promise<void> = work(job).finally(() => running.delete(one));
+        running.add(one);
+      }
+      // A job that waits for another is no reason to leave one that has come since.
+      await Promise.race([...running, Bun.sleep(1)]);
     }
   };
   /** An answer is recorded off the job: wait for its wake to be queued, then run it. */
@@ -210,7 +226,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
   };
 
   return {
-    service, engine, clock, delayed, submits, execs, live, checks, audits, drain,
+    service, engine, clock, delayed, submits, execs, live, checks, audits, drain, rush,
     loseQueue: () => { jobs.length = 0; },
     async finish(index, status) {
       const row = rows.get(submits[index]?.id ?? "");

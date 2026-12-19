@@ -2650,7 +2650,7 @@ waits for the host, with that wait's limit. Other workflows on the host are not 
 | `JOB_STOP_UNCONFIRMED` | see above. Needs attention, unless its run is over | never |
 | `AGENT_RUN_STOPPED`, `AGENT_RUN_HOST_REMOVED` | something on the host, or the host's removal, stopped it | never |
 | `JOB_LIMIT` | the host runs as many jobs as it takes; nothing started | yes |
-| `AGENT_RUN_NO_CONVERSATION` | the step named by `resume` left no conversation in this run. Nothing started | never |
+| `AGENT_RUN_NO_CONVERSATION` | the step named by `resume` left no conversation in this run, or ended before pdmux kept the folder of it. Nothing started | never |
 | `AGENT_RUN_CONVERSATION_BUSY` | another step or an open session works in the conversation. Nothing started | with `retry` |
 | `AGENT_TOO_OLD`, `JOBS_UNSUPPORTED` | the agent has to be updated; a Windows host cannot run jobs. Nothing started | never |
 | `COMMAND_NOT_FOUND`, `JOB_START_FAILED` | no such program, or folder. Nothing started | never; with `retry` |

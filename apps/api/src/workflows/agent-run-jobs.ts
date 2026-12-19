@@ -137,6 +137,9 @@ export function startsJob(step: Pick<WorkflowStep, "nodeType" | "output" | "disp
  */
 export const dueNow = (at: Date): { wakeAt: Date } => ({ wakeAt: at });
 
+/** The host's places for jobs, as a step in line for one waits under them. */
+export const jobFamily = (hostId: string): string => `host:${hostId}:job`;
+
 /** The key a step waits under until its host is there. */
 export const jobHostKey = (hostId: string): string => `host:${hostId}`;
 
@@ -155,28 +158,26 @@ export class AgentRunJobs {
     const jobId = before?.id ?? randomUUID();
     const deadlineAt = before ? new Date(before.deadlineAt) : this.date(limitMs + AGENT_RUN_GRACE_MS);
     if (!before) {
-      const family = `host:${hostId}:job`;
+      const family = jobFamily(hostId);
       const place = await this.deps.slots.claimOne(
         Array.from({ length: HOST_JOB_CAPACITY }, (_, index) => `${family}#${index}`),
         { id: jobId, organizationId: run.organizationId, hostId, kind: "job", holderId: step.id, expiresAt: new Date(deadlineAt.getTime() + AGENT_RUN_REMEMBERED_MS) },
       );
       if (!place) return { kind: "blocked", wakeKey: family, hostId };
       const job: HeldJob = { id: jobId, command, ...(isCommand(step) ? {} : { cwd: cwd ?? null }), ...(resumed ? { resumed } : {}), deadlineAt: deadlineAt.toISOString() };
-      const recorded = await this.deps.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: jobId, hostId, output: { ...(await this.launched(step)), job }, updatedAt: this.date() }));
-      if (!recorded.affected) {
+      const output = { ...(await this.launched(step)), job };
+      const recorded = await this.alone(hostId, resumed, jobId, async (steps) => {
+        const moved = await steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: jobId, hostId, output, updatedAt: this.date() }));
+        return (moved.affected ?? 0) > 0;
+      });
+      if (!recorded) {
         await this.release(jobId);
-        return fail("STEP_CONFLICT", "Another loop changed this step");
-      }
-      // ⚠ ASKED AFTER THIS JOB IS WRITTEN DOWN, so that of two steps that begin at once at least one sees the other. Both may: then neither
-      // starts, which is better than two.
-      if (resumed && (await this.goesOn(hostId, resumed, jobId))) {
-        await this.deps.steps.update({ id: step.id, dispatchId: jobId }, stepPatch({ dispatchId: null, output: { ...keptAttempts(step.output) }, updatedAt: this.date() }));
-        await this.release(jobId);
-        return conversationBusy("another step works in it on the host", keptAttempts(step.output));
+        return recorded === null ? conversationBusy(ANOTHER_STEP, keptAttempts(step.output)) : fail("STEP_CONFLICT", "Another loop changed this step");
       }
       if (!isCommand(step)) this.audit(run, step, hostId, { phase: "started", command, argCount: args.length });
-    } else {
-      await this.patch(step.id, jobId, (held) => ({ ...held, again: false }));
+    } else if ((await this.alone(hostId, resumed, jobId, (steps) => this.put(step.id, jobId, (held) => ({ ...held, again: false }), steps))) === null) {
+      await this.giveUp(step);
+      return conversationBusy(ANOTHER_STEP, keptAttempts(step.output));
     }
     const timeoutMs = jobTimeLeft(limitMs, deadlineAt.getTime(), this.deps.now());
     if (timeoutMs !== null) {
@@ -191,6 +192,38 @@ export class AgentRunJobs {
       this.deps.jobs.start(hostId, job);
     }
     return this.waiting(jobId, hostId, deadlineAt, deadlineAt);
+  }
+
+  /**
+   * Runs `write`, which puts down a job that is sent now, or sent again; null when another job on the host goes on in the same conversation:
+   * two at once would each write their turns into the one file of it.
+   *
+   * ⚠ ASKED AND WRITTEN IN ONE GO, ONE STEP AT A TIME FOR EACH CONVERSATION. Of two that begin at the same moment the second reads
+   * what the first wrote, so exactly one starts. Without that both start, or each gives way to the other, and with equal retries so
+   * they go on.
+   */
+  private async alone<T>(hostId: string, resumed: string | null, jobId: string, write: (steps: Repository<WorkflowStep>) => Promise<T>): Promise<T | null> {
+    const { steps } = this.deps;
+    if (!resumed) return write(steps);
+    const postgres = steps.manager.connection.options.type === "postgres";
+    const work = async (manager: EntityManager): Promise<T | null> => {
+      // SQLite has one connection, which the transaction has for itself.
+      if (postgres) await manager.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`conversation:${hostId}/${resumed}`]);
+      const busy = (await this.jobsOn(hostId, manager)).some(({ id, step }) => id !== jobId && step !== null && heldJob(step)?.resumed === resumed);
+      return busy ? null : write(manager.getRepository(steps.target));
+    };
+    // READ COMMITTED by name: who waited for the lock must see what its last holder wrote.
+    return postgres ? steps.manager.transaction("READ COMMITTED", work) : steps.manager.transaction(work);
+  }
+
+  /** A job its host never had is not sent again: the step lets go of it, and its place goes back. Should the old start turn up after all, it is stopped (`take`). */
+  async giveUp(step: WorkflowStep): Promise<void> {
+    const job = heldJob(step);
+    if (!job) return;
+    const given = await this.deps.steps.update({ id: step.id, dispatchId: job.id, status: "running" }, stepPatch({ dispatchId: null, output: besideJob(step), updatedAt: this.date() }));
+    if (!given.affected) return;
+    if (step.hostId) this.deps.live?.forget(step.hostId, job.id);
+    await this.release(job.id);
   }
 
   /** What the output holds as the job is sent. ⚠ A COMMAND'S AS IT IS NOW, not when this look began: an earlier attempt's cost may have come since. */
@@ -422,20 +455,15 @@ export class AgentRunJobs {
   }
 
   /** The jobs a host was sent and has not said to be gone. `waited`: their step waits for their end; the others are to stop. */
-  private async jobsOn(hostId: string): Promise<{ id: string; step: WorkflowStep | null; waited: boolean }[]> {
-    const places = await this.deps.slots.ofKind("job", hostId);
+  private async jobsOn(hostId: string, within?: EntityManager): Promise<{ id: string; step: WorkflowStep | null; waited: boolean }[]> {
+    const places = await this.deps.slots.ofKind("job", hostId, within);
     if (places.length === 0) return [];
-    const steps = await this.deps.steps.find({ where: { id: In(places.map((place) => place.holderId)) } });
+    const steps = await (within?.getRepository(this.deps.steps.target) ?? this.deps.steps).find({ where: { id: In(places.map((place) => place.holderId)) } });
     return places.map(({ id, holderId }) => {
       const step = steps.find((one) => one.id === holderId) ?? null;
       const job = step && ACTIVE.includes(step.status) ? heldJob(step) : null;
       return { id, step, waited: job?.id === id && !job.stop };
     });
-  }
-
-  /** Whether another job on the host goes on in this conversation. Two at once would each write their turns into the one file of it. */
-  private async goesOn(hostId: string, conversationId: string, jobId: string): Promise<boolean> {
-    return (await this.jobsOn(hostId)).some(({ id, step }) => id !== jobId && step !== null && heldJob(step)?.resumed === conversationId);
   }
 
   /**
@@ -546,6 +574,8 @@ function commandAnswer(jobId: string, state: AgentJobState, held: HeldJob | null
   if (state.state === "exited" || why === "timeout") return { ...answer, timedOut: timedOut || state.state === "stopped" };
   return { ...answer, code: "EXEC_STOPPED", message: why === "host-removed" ? "The command was stopped because its host was removed" : "The command was stopped on the host" };
 }
+
+const ANOTHER_STEP = "another step works in it on the host";
 
 /** A step that would go on in a conversation somebody works in. Its own `retry` may ask again. */
 export const conversationBusy = (by: string, output?: Output): StepResult =>

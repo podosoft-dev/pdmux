@@ -54,8 +54,14 @@ export interface ResumedConversation {
 export function leftConversation(row: { nodeType: string; hostId: string | null; output: Output | null } | null): (ResumedConversation & { hostId: string }) | null {
   const { conversationId, cwd } = row?.output ?? {};
   // An older server did not write down where the step worked, and without a folder the CLI would go on in the home folder.
-  if (row?.nodeType !== "agent.run" || !row.hostId || cwd === undefined || !isText(conversationId) || !UUID.test(conversationId)) return null;
+  if (!row?.hostId || !hadConversation(row) || cwd === undefined || !isText(conversationId)) return null;
   return { hostId: row.hostId, conversationId, cwd: isText(cwd) ? cwd : null };
+}
+
+/** Whether the step had one on a host, also where an older server did not write down the folder: then nobody can go on in it. */
+export function hadConversation(row: { nodeType: string; hostId: string | null; output: Output | null }): boolean {
+  const id = row.output?.conversationId;
+  return row.nodeType === "agent.run" && Boolean(row.hostId) && isText(id) && UUID.test(id);
 }
 
 /**
