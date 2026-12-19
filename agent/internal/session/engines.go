@@ -35,17 +35,24 @@ var slotName = regexp.MustCompile(`^[0-9a-f]{24}$`)
 
 // engineDirs lists Root and every slot directory, Root first.
 func engineDirs(root string) []string {
+	dirs, _ := allEngineDirs(root)
+	return dirs
+}
+
+// allEngineDirs is engineDirs, and whether that is every one: a slots directory that could
+// not be read (no file descriptor left, an I/O error) may hold engines nobody then asks.
+func allEngineDirs(root string) ([]string, bool) {
 	dirs := []string{root}
 	entries, err := os.ReadDir(filepath.Join(root, slotsDirectory))
 	if err != nil {
-		return dirs
+		return dirs, errors.Is(err, fs.ErrNotExist)
 	}
 	for _, entry := range entries {
 		if entry.IsDir() && slotName.MatchString(entry.Name()) {
 			dirs = append(dirs, filepath.Join(root, slotsDirectory, entry.Name()))
 		}
 	}
-	return dirs
+	return dirs, true
 }
 
 // engineBase is the Root an engine directory belongs to.
@@ -118,7 +125,9 @@ func (c *Client) lists(ctx context.Context) ([]engineList, error) {
 // partial says that an engine left out of the answer may be running: what it holds is
 // unknown, which is not the same as nothing.
 func (c *Client) listsWith(ctx context.Context, activity bool) (lists []engineList, partial bool, err error) {
-	for _, dir := range engineDirs(c.Root) {
+	dirs, all := allEngineDirs(c.Root)
+	partial = !all
+	for _, dir := range dirs {
 		reply, err := c.requestAt(ctx, dir, Request{Action: "list", Activity: activity})
 		if err != nil {
 			if c.skippable(dir, err) {
@@ -140,6 +149,10 @@ func (c *Client) listsWith(ctx context.Context, activity bool) (lists []engineLi
 // engineGone says that nothing serves in dir: no endpoint there, or one that nothing listens
 // on. Any other failure to connect (no time left, a full queue) is an engine that may be there,
 // and so is one that takes a connection now and did not answer a moment ago.
+//
+// ⚠ "REFUSED" ALONE IS NOT "NOTHING LISTENS": macOS also refuses when a stopped engine's queue is
+// full, and a cleaned /tmp takes the socket of an engine that runs. An engine holds its lock for as
+// long as it lives, so the lock decides.
 func engineGone(ctx context.Context, dir string) bool {
 	raw, err := os.ReadFile(filepath.Join(dir, "endpoint.json"))
 	if err != nil {
@@ -154,7 +167,15 @@ func engineGone(ctx context.Context, dir string) bool {
 		connection.Close()
 		return false
 	}
-	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
+	if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
+		return false
+	}
+	unlock, err := lockEngine(dir)
+	if err != nil {
+		return false
+	}
+	unlock()
+	return true
 }
 
 func (c *Client) Request(ctx context.Context, r Request) (Reply, error) {

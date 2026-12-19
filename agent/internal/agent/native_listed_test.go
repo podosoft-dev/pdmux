@@ -16,6 +16,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
+	"golang.org/x/sys/unix"
 )
 
 // engineAt serves a session engine in root until the test ends, and returns a client of it.
@@ -153,13 +154,36 @@ func TestNativeListed(t *testing.T) {
 		if reply, err := client.Request(expired, nativeSession.Request{Action: "list"}); err == nil && !reply.Partial {
 			t.Error("without the time to ask, none was said to be all")
 		}
-		// Its engine was killed and left both files behind: nothing runs there.
+		// Refused, and its engine lives: it holds its lock (macOS refuses when a stopped engine's
+		// queue is full, and a cleaned /tmp takes a running engine's socket).
 		listener.Close()
+		lock, err := os.OpenFile(filepath.Join(slot, "engine.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
+		if !partial() {
+			t.Error("an engine that holds its lock was called gone")
+		}
+		// Its engine was killed and left both files behind: nothing runs there.
+		lock.Close()
 		if partial() {
 			t.Error("a stopped engine's leftover kept the list unknown")
 		}
 		if beat := read(t, client, 1); !listed(beat) {
 			t.Error("a stopped engine's leftover kept the beat's word back")
+		}
+		// The folder of the other engines cannot be read: nobody knows how many there are.
+		if err := os.RemoveAll(filepath.Dir(slot)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Dir(slot), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if beat := read(t, client, 1); beat.NativeListed == nil || *beat.NativeListed || len(natives(beat)) != 1 {
+			t.Errorf("a slots folder that cannot be read: listed %v, %v", beat.NativeListed, natives(beat))
 		}
 	})
 
