@@ -3,6 +3,8 @@ import { Elysia } from "elysia";
 
 import type { AuthSession } from "../auth/auth.service";
 import { API_KEY_SURFACE_REFUSED, readsHostContent } from "../auth/key-surface";
+import { viewFor, webCaller } from "../automation/automation.http";
+import { isFinal } from "../automation/session-dispatch.service";
 import { claimSessionOf } from "../claims/claims.http";
 import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
@@ -43,9 +45,10 @@ function assertReadsNotes(session: AuthSession): void {
  * Session notes for people (`docs/SESSION-NOTES.md`): read what is waiting for a session,
  * leave it a note, mark notes read, and turn a session's notes off or on.
  *
- * ⚠ A PERSON'S NOTE IS NOT TERMINAL INPUT. Nothing here reaches a terminal or a lease: the
- * note waits until the program in the session reads it with `pdmux-agent note list`, so a
- * workflow holding the session goes on as it was (`[TC-PDCOORD-071]`).
+ * ⚠ A PERSON'S NOTE IS NOT TERMINAL INPUT. The note waits until the program in the session reads
+ * it with `pdmux-agent note list`, so a workflow holding the session goes on as it was
+ * (`[TC-PDCOORD-071]`). One route alone reaches a terminal, and with pdmux's own sentence:
+ * `POST /notes/nudge` (`note-nudge.ts`).
  *
  * ⚠ A GET MARKS NOTHING READ: `readAt` says when the session read a note, or a person marked it for it.
  *
@@ -105,6 +108,20 @@ export const notesHttpPlugin: AppPlugin = (context) => {
         return { marked: await pdmux.notes.ackAll(resolveScopeId(session), ref) };
       }
       return { marked: await pdmux.notes.ack(resolveScopeId(session), ref, input.ids ?? []) };
+    })
+    .post("/notes/nudge", async ({ request, body, set }) => {
+      const session = await sessionFor(pdmux, request);
+      // ⚠ A PERSON AT THE SCREEN, NOT A KEY OF ANY TIER: this passes the session's own automated-input switch.
+      if (session.apiKey) throw new AppException("FORBIDDEN", "Only a person signed in through the browser can ask a session to read its notes", 403);
+      const ref = claimSessionOf(dto(NoteSessionDto, body));
+      // Who may type there by hand: the organization's people, or a team share that lets them operate it.
+      const { homeScope } = await pdmux.access.session(session, ref.hostId, ref.backend === "native" ? ref.sessionKey : "", "operate");
+      const asked = await audit(pdmux, request, session, "note.nudge",
+        () => pdmux.noteNudge.ask(homeScope, ref, webCaller(session)),
+        (row) => ({ type: "session", id: `${ref.hostId}/${ref.backend}/${ref.sessionKey}`, metadata: { hostId: ref.hostId, dispatchId: row.id } }));
+      const row = await pdmux.noteNudge.outcome(homeScope, asked.id);
+      if (!isFinal(row.status)) set.status = 202;
+      return { dispatch: viewFor(session, row) };
     })
     .put("/notes/accepting", async ({ request, body }) => {
       const session = await sessionFor(pdmux, request);

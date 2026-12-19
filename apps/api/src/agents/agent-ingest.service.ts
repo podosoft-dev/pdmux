@@ -35,6 +35,11 @@ export interface IngestClaims {
   noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void>;
 }
 
+/** What a waiting note does beside waiting: it calls a person (`notes/note-waiting.ts`), or wakes the session (`notes/note-wake.ts`). */
+export interface IngestNoteCalls {
+  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[]): Promise<void>;
+}
+
 /** The local requests (`agent-local.service.ts`): every one is answered. */
 export interface IngestLocal {
   handle(hostId: string, request: AgentLocalRequest): Promise<unknown>;
@@ -97,6 +102,13 @@ export class AgentIngestService {
   /** Where each beat's sessions go so that the notes of ended sessions go too (`notes/`). */
   setNotes(notes: IngestClaims): void {
     this.notes = notes;
+  }
+
+  private noteCalls: readonly IngestNoteCalls[] = [];
+
+  /** Where each beat's sessions go after the notes heard them, so that a note that waits calls a person or wakes its session. */
+  setNoteCalls(calls: readonly IngestNoteCalls[]): void {
+    this.noteCalls = calls;
   }
 
   private local: IngestLocal | null = null;
@@ -203,6 +215,12 @@ export class AgentIngestService {
         await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed).catch((error: unknown) => {
           this.logger.warn(`Check notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
         });
+        // After the line above: a session that ended has no note waiting any more.
+        for (const calls of this.noteCalls) {
+          await calls.noteHeartbeat(host, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+            this.logger.warn(`Check waiting notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
+          });
+        }
         // Best effort too: a notification is never worth a heartbeat.
         await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], frame.heartbeat.notices).catch((error: unknown) => {
           this.logger.warn(`Check session notices failed host=${hostId}: ${String(error)}`);

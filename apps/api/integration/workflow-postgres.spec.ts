@@ -92,6 +92,7 @@ import { AddSessionNotes1792860000000 } from "../src/migrations/1792860000000-Ad
 import { FakeHost } from "../src/workflows/agent-run.fixture";
 import { AllowJobSlots1797400700000 } from "../src/migrations/1797400700000-AllowJobSlots";
 import { KeepSessionNotes1797400600000 } from "../src/migrations/1797400600000-KeepSessionNotes";
+import { WakeOnSessionNotes1797400900000 } from "../src/migrations/1797400900000-WakeOnSessionNotes";
 import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
 import { noteLockKey, SessionNotesService, type NoteSender, type NoteSessionRef } from "../src/notes/session-notes.service";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "../src/workflows/workflow-engine";
@@ -1319,6 +1320,7 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
       await c.claims.setForRun(c.org, c.ref("$3"), { repo: "acme/app", stage: "implement" }, slotId);
       await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "before the round trip");
 
+      await new WakeOnSessionNotes1797400900000().down(runner);
       await new AddSessionNotes1792860000000().down(runner);
       expect([await exists("session_notes"), await exists("session_note_mutes")]).toEqual([false, false]);
       await new AddClaimLeases1792850000000().down(runner);
@@ -1333,6 +1335,7 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
       expect(await indexes("work_claims")).toContain("IDX_work_claims_lease_slot");
       await new AddSessionNotes1792860000000().up(runner);
       await new KeepSessionNotes1797400600000().up(runner);
+      await new WakeOnSessionNotes1797400900000().up(runner);
       expect(await indexes("session_notes")).toEqual(expect.arrayContaining(["IDX_session_notes_dedupe", "IDX_session_notes_expires", "IDX_session_notes_sender", "IDX_session_notes_target"]));
       // What the entities declare works on the tables the migration made again.
       const sent = await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "after the round trip \u{1f600}");

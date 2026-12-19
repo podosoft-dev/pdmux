@@ -44,7 +44,7 @@ const sessions = [
       activity: { state: "idle", source: "hook", profile: "claude", model: "opus", since: nowSec - 60, humanInputAt: nowSec - 90 },
     }),
     previousNames: ["0"],
-    automation: { enabled: true, lease: null, pending: null },
+    automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null },
   },
 ];
 

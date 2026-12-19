@@ -23,6 +23,11 @@ The pause is the emergency stop: one click stops every dispatch in the organizat
 touching each session's permission. A damaged pause setting reads as **paused**, and an
 unreadable application flag reads as **off**; both fail closed.
 
+One request passes the third switch, and only that one: a person who asks an idle session to read its notes
+(`POST /notes/nudge`). What it types is one fixed sentence of pdmux ([SESSION-NOTES.md](SESSION-NOTES.md) §9).
+Beside the third switch stands a fifth, `wakeOnNotes`, which lets pdmux type that sentence by itself when a
+note waits. It is off by default, needs the third one, and goes off with it.
+
 The host-local switch exists because the host's administrator may not be the person who runs
 the dashboard. It is enforced by the agent, so no server setting can override it.
 
@@ -701,6 +706,7 @@ settles the row.
 - **The text is kept only until an outcome.** A finished row keeps the length of what was sent,
   not the text.
 
+A wake for a session's notes has `via: "note"`, and can hold nothing but pdmux's sentence about them.
 A workflow's requests are dispatches like these, with `via: "flow"`; the workflow engine is
 woken by their outcome instead of waiting for it. Its own command slots (`host:<id>:exec`) and
 account slots are rows of kind `flow` in the same table. See [`WORKFLOWS.md`](WORKFLOWS.md).
@@ -716,7 +722,7 @@ All under the authenticated API. Targets are named by id: `{ backend: "native", 
 
 | Route | Does |
 |---|---|
-| `POST /terminal/:hostId/sessions/automation` | allow or stop automated input in a session (stopping also ends its lease) |
+| `POST /terminal/:hostId/sessions/automation` | `enabled`: allow or stop automated input in a session (stopping also ends its lease). `wakeOnNotes`: whether a note that waits may wake it; not for an API key to turn on (403 `FORBIDDEN`), 409 `SESSION_AUTOMATION_OFF` where automated input is not allowed. At least one of them; answers `{ enabled, wakeOnNotes }` |
 | `POST /terminal/:hostId/sessions/send` | paste `text` into an idle AI CLI, `submit` presses Enter |
 | `POST /terminal/:hostId/sessions/keys` | a person signed in through the browser answers the CLI's own question: `keys` (1 to 32 dispatch key names), optional `text`, `submit` (default false) and `askId` (the id the agent gave the question shown, absent when it has none). An API key is refused. Under a lease a run holds it passes only when `askId` names the question the server last saw the CLI ask (`muxActivity.ask`); the lease is not marked intervened and the run's step records `humanAnswerAt`. The question is checked again when the keys go out |
 | `POST /terminal/:hostId/sessions/start` | start `program` with `model`, `effort`, `permissionMode`, `cwd` |
@@ -947,7 +953,7 @@ run's start there says the same, and that it stops for a person. An agent built 
 before these checks were complete also reports 0.1.49 and would be sent the consents; such builds
 were only ever made for testing, and none may be shipped.
 
-The host list (`GET /hosts`) carries `automation: { enabled, lease, pending }` on each session a
+The host list (`GET /hosts`) carries `automation: { enabled, wakeOnNotes, lease, pending }` on each session a
 person has allowed.
 
 ## 6. MCP tools
@@ -1009,7 +1015,8 @@ size.
 
 ## 7. What is recorded
 
-Allowing and stopping are audited as `session.automation.enable` / `.disable`. Each request is
+Allowing and stopping are audited as `session.automation.enable` / `.disable`, letting notes wake a
+session as `note.wake.enable` / `.disable`, and each wake as `note.wake`. Each request is
 audited as `session.dispatch.<action>` and its outcome as `session.dispatch.<status>`, with the
 target, the length of the text and the result code.
 **Never the text** — a prompt can carry anything. MCP tool calls follow the same rule:

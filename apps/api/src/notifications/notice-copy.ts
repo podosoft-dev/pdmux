@@ -97,6 +97,14 @@ const en = {
   host: {
     offline: { title: "{host} is offline", message: "{host} has not reported for {minutes} min." },
   },
+  note: {
+    waiting: {
+      title: "A note waits in {session} on {host}",
+      titleMany: "{count} notes wait in {session} on {host}",
+      message: "The session {session} on {host} has an unread note. From: {sender}. It may stay unread until somebody types there.",
+      messageMany: "The session {session} on {host} has {count} unread notes from other sessions or runs. The newest is from: {sender}. They may stay unread until somebody types there.",
+    },
+  },
   claim: {
     overlap: {
       title: "{repo}: overlapping claims",
@@ -192,6 +200,14 @@ const ko: NoticeCopy = {
   },
   host: {
     offline: { title: "{host} 호스트 오프라인", message: "{host} 호스트가 {minutes}분 동안 보고하지 않았습니다." },
+  },
+  note: {
+    waiting: {
+      title: "{host} 호스트의 {session} 세션에 쪽지가 기다립니다",
+      titleMany: "{host} 호스트의 {session} 세션에 쪽지 {count}개가 기다립니다",
+      message: "{host} 호스트의 {session} 세션에 읽지 않은 쪽지가 있습니다. 보낸 쪽: {sender}. 누군가 그 세션에 입력할 때까지 읽지 않을 수 있습니다.",
+      messageMany: "{host} 호스트의 {session} 세션에 다른 세션이나 실행이 보낸 읽지 않은 쪽지가 {count}개 있습니다. 가장 새 쪽지를 보낸 쪽: {sender}. 누군가 그 세션에 입력할 때까지 읽지 않을 수 있습니다.",
+    },
   },
   claim: {
     overlap: {

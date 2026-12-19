@@ -4,6 +4,7 @@ export const NOTES_HTTP_ROUTES = [
   "POST /notes",
   "POST /notes/read",
   "POST /notes/ack",
+  "POST /notes/nudge",
   "PUT /notes/accepting",
   "GET /notes/session",
   "GET /notes/exchanges",

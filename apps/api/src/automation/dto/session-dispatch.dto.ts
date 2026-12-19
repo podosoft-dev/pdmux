@@ -1,5 +1,5 @@
 import { DISPATCH_KEYS, DISPATCH_TEXT_MAX, LAUNCH_VALUE_PATTERN, type DispatchKey } from "@pdmux/protocol";
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf } from "class-validator";
 
 import { MuxSessionDto } from "../../terminal/dto/terminal-mux.dto";
 
@@ -17,9 +17,16 @@ export class SessionTargetDto extends MuxSessionDto {
   waitMs?: number;
 }
 
+/** The session's two switches: `enabled` alone, `wakeOnNotes` alone, or both. */
 export class SessionAutomationDto extends MuxSessionDto {
+  @ValidateIf((input: SessionAutomationDto) => input.wakeOnNotes === undefined || input.enabled !== undefined)
   @IsBoolean()
-  enabled!: boolean;
+  enabled?: boolean;
+
+  /** Whether a note that waits in the session may wake it. Only while automated input is allowed there. */
+  @IsOptional()
+  @IsBoolean()
+  wakeOnNotes?: boolean;
 }
 
 export class SessionSendDto extends SessionTargetDto {

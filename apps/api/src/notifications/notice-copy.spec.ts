@@ -11,6 +11,8 @@ import { TARGET_CHANNELS } from "../notify/notify-channels";
 import { NotifyService, type NotifyRequest } from "../notify/notify-service";
 import type { Workflow, WorkflowRun, WorkflowStep } from "../workflows/workflow.entity";
 import { claimOverlapNotice } from "../claims/claim-notices";
+import { NoteWaiting } from "../notes/note-waiting";
+import type { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
 import { HostOfflineNotices } from "./host-offline-notices";
 import { fill, NOTICE_COPY, NOTICE_LOCALES, noticeLocale, resetsIn } from "./notice-copy";
 import { PdmuxNotices } from "./pdmux-notices";
@@ -90,6 +92,12 @@ async function everyNotice(send: (request: NotifyRequest) => Promise<unknown>): 
     pairs: [{ mine: "src/a.ts", theirs: "src/**" }, { mine: "docs/*", theirs: "docs/x.md" }, { mine: "a", theirs: "*" }, { mine: "b", theirs: "*" }],
     truncated: false,
   }));
+  // One note in one session, and two in another.
+  const note = (id: string, tmuxId: string) => ({ id, backend: "tmux", sessionKey: tmuxId, senderName: "api (build-2)", createdAt: new Date(NOW - 120_000), personToldAt: null });
+  const notes = { find: async () => [note("n1", "$1"), note("n2", "$2"), note("n3", "$2")], update: async () => ({ affected: 1 }) } as unknown as Repository<SessionNote>;
+  const idle = (tmuxId: string) => ({ name: `s${tmuxId}`, tmuxId, attached: 0, windows: 1, activity: { state: "idle", source: "hook", since: NOW / 1000 - 300 } });
+  await new NoteWaiting(notes, { find: async () => [] } as unknown as Repository<SessionNoteMute>, notices, () => NOW)
+    .noteHeartbeat({ ...HOST, organizationId: "org-1" }, [idle("$1"), idle("$2")]);
   await Bun.sleep(10);
 }
 

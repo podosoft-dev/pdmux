@@ -120,6 +120,13 @@ export class SessionNote {
   @Column({ type: "varchar", length: 16, nullable: true, transformer: WELL_FORMED_TEXT })
   readBy!: NoteReader | null;
 
+  /**
+   * When pdmux told a person that this note waits (`note-waiting.ts`); null while it did not. Stored, so a note is told
+   * once whatever restarts, and written with a condition, so of two API processes one tells it.
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  personToldAt!: Date | null;
+
   /** Until when the session can receive this note (`note-lifetime.ts`). */
   @Column({ type: "timestamptz" })
   expiresAt!: Date;

@@ -42,6 +42,13 @@ export class SessionAutomation {
   @Column({ type: "varchar", length: 255 })
   enabledByName!: string;
 
+  /**
+   * Whether a note that waits in this session may wake it (`notes/note-wake.ts`). ⚠ OFF UNTIL A PERSON TURNS IT ON:
+   * other sessions can then make this one work.
+   */
+  @Column({ type: "boolean", default: false })
+  wakeOnNotes!: boolean;
+
   @CreateDateColumn({ type: "timestamptz" })
   createdAt!: Date;
 }

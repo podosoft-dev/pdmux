@@ -172,6 +172,7 @@ const WORK = lines(`
   POST /notes
   PUT /notes/accepting
   POST /notes/ack
+  POST /notes/nudge
   POST /notes/read
   POST /terminal/:hostId/copy-mode
   POST /terminal/:hostId/history

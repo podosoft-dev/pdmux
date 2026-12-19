@@ -195,9 +195,25 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionAutomationDto, body);
       const target = targetOf(input);
-      return audit(pdmux, request, session, input.enabled ? "session.automation.enable" : "session.automation.disable",
-        async () => dispatches.setEnabled(await scopeFor(session, params.hostId, target, "home"), params.hostId, target, input.enabled, webCaller(session)),
-        () => ({ type: "host", id: params.hostId, metadata: { backend: target.backend, sessionKey: target.sessionKey } }));
+      const { enabled, wakeOnNotes } = input;
+      if (wakeOnNotes === true && enabled === false) {
+        throw new AppException("VALIDATION_FAILED", "Notes can wake a session only while automated input is allowed in it", 400);
+      }
+      // ⚠ A PERSON DECIDES THAT OTHER SESSIONS MAY MAKE THIS ONE WORK. A key of any tier may only turn it off.
+      if (wakeOnNotes === true && session.apiKey) {
+        throw new AppException("FORBIDDEN", "Only a person signed in through the browser can let notes wake a session", 403);
+      }
+      const organizationId = await scopeFor(session, params.hostId, target, "home");
+      const about = () => ({ type: "host", id: params.hostId, metadata: { backend: target.backend, sessionKey: target.sessionKey } });
+      if (enabled !== undefined) {
+        await audit(pdmux, request, session, enabled ? "session.automation.enable" : "session.automation.disable",
+          () => dispatches.setEnabled(organizationId, params.hostId, target, enabled, webCaller(session)), about);
+      }
+      if (wakeOnNotes !== undefined) {
+        await audit(pdmux, request, session, wakeOnNotes ? "note.wake.enable" : "note.wake.disable",
+          () => dispatches.setWakeOnNotes(organizationId, params.hostId, target, wakeOnNotes).then(() => ({})), about);
+      }
+      return dispatches.switches(params.hostId, target);
     })
     .post("/terminal/:hostId/sessions/send", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);

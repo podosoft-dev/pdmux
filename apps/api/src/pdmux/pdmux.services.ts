@@ -7,6 +7,9 @@ import { SeenOverlapsService } from "../claims/seen-overlaps.service";
 import { registerClaimOperations } from "../claims/claims-local";
 import { registerNoteOperations } from "../notes/notes-local";
 import { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
+import { NoteNudge } from "../notes/note-nudge";
+import { NoteWaiting } from "../notes/note-waiting";
+import { NoteWake } from "../notes/note-wake";
 import { NOTES_SWEEP_JOB, SessionNotesService } from "../notes/session-notes.service";
 import { registerGrantOperations } from "../automation/lease-grants-local";
 import { AgentLocalService } from "../agents/agent-local.service";
@@ -176,6 +179,8 @@ export interface PdmuxServices {
   claims: ClaimsService;
   /** Session notes (`docs/SESSION-NOTES.md`): text left for a session, read by the program in it. */
   notes: SessionNotesService;
+  /** A person's "ask it to read its notes" (`POST /notes/nudge`). */
+  noteNudge: NoteNudge;
 }
 
 export const PDMUX = Symbol("pdmux") as ServiceKey<PdmuxServices>;
@@ -394,7 +399,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   // desktop shell has no notification targets and nobody to page.
   const personalFeed = new PersonalFeed();
   // The one delivery channel today: a detail-free `notifications.changed` on the stream.
-  personalFeed.addChannel({ deliver: (scopeId) => events.publishNotificationsChanged(scopeId) });
+  personalFeed.addChannel({ deliver: (scopeId) => events.publishNotificationsChanged(scopeId), withdraw: (scopeId) => events.publishNotificationsChanged(scopeId) });
   const desktop = isDesktopRuntime();
   const notices = new PdmuxNotices(desktop ? null : undefined);
   notices.setFeed(personalFeed);
@@ -440,6 +445,17 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   notesOf = notes;
   claims.setNotes(notes);
   agentIngest.setNotes(notes);
+  // A note that waits calls a person, lets one ask the session to read it, or wakes the session where one allowed that.
+  const noteNudge = new NoteNudge(notes, hosts, sessionDispatch);
+  const noteRepos = { notes: dataSource.getRepository(SessionNote), mutes: dataSource.getRepository(SessionNoteMute) };
+  const noteWake = new NoteWake(
+    { ...noteRepos, dispatches: dataSource.getRepository(SessionDispatch), automations: dataSource.getRepository(SessionAutomation) },
+    hosts,
+    sessionDispatch,
+    recordAudit,
+  );
+  sessionDispatch.setNoteLook((row) => (row.via === "note" ? noteWake.look(row) : noteNudge.look(row)));
+  agentIngest.setNoteCalls([new NoteWaiting(noteRepos.notes, noteRepos.mutes, notices), noteWake]);
   mcp.setClaimTools(claims);
   mcp.setNoteTools({ service: notes, nameOf: personName });
   // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.
@@ -539,6 +555,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     sessionDispatch,
     claims,
     notes,
+    noteNudge,
   };
   services.register(PDMUX, result);
   return result;

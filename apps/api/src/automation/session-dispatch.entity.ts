@@ -59,6 +59,8 @@ export interface DispatchRequest {
   busyOnly?: boolean;
   /** A person signed in through the browser answered the CLI's question with these keys (`answerAskIdOf`): for the step of the run holding the lease, never sent to the agent. */
   personAnswer?: boolean;
+  /** `send`: a person asked the session to read its notes (`isNoteNudge`): judged again when the row goes out, never sent to the agent. */
+  noteNudge?: boolean;
 }
 
 /**
@@ -165,7 +167,7 @@ export class SessionDispatch {
   bypassWarningWouldAccept!: boolean;
 
   @Column({ type: "varchar", length: 8 })
-  via!: "web" | "mcp" | "flow";
+  via!: "web" | "mcp" | "flow" | "note";
 
   @Column({ type: "varchar", length: 128 })
   requestedById!: string;

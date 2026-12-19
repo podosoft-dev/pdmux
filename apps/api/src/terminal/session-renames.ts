@@ -4,6 +4,8 @@ import type { MuxHumanInput, MuxSession } from "@pdmux/protocol";
 /** Whether automated input is allowed into a session, who holds it, and what is waiting. */
 export interface HostSessionAutomation {
   enabled: boolean;
+  /** Whether a note from another session or a run may wake this one; false while `enabled` is. */
+  wakeOnNotes: boolean;
   /** `intervenedBy`: what the typing that stopped the lease was; null when unknown or none. */
   lease: { leaseId: string; expiresAt: string; intervenedAt: string | null; intervenedBy: MuxHumanInput | null } | null;
   pending: { id: string; action: "send" | "start" | "screen" | "keys" | "interrupt"; status: string } | null;

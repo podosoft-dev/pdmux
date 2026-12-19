@@ -7,6 +7,7 @@ import { HEARTBEAT_SESSIONS_MAX } from "../claims/claims.service";
 import { HOST_A, HOST_B, HOST_X, NATIVE_1, native, ORG, OTHER_ORG, tmux } from "../claims/testing/claims-harness";
 import { AddSessionNotes1792860000000 } from "../migrations/1792860000000-AddSessionNotes";
 import { KeepSessionNotes1797400600000 } from "../migrations/1797400600000-KeepSessionNotes";
+import { WakeOnSessionNotes1797400900000 } from "../migrations/1797400900000-WakeOnSessionNotes";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
 import type { NoteSender } from "./session-notes.service";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
@@ -62,8 +63,9 @@ describe("[TC-PDCOORD-064] the migration builds the tables the entities declare"
     const first = queries.join("\n");
     // What a later migration adds to the table is the entity's too.
     await new KeepSessionNotes1797400600000().up(runner);
+    await new WakeOnSessionNotes1797400900000().up(runner);
     const sql = queries.join("\n");
-    const added = [...sql.matchAll(/ADD COLUMN "(\w+)"/g)].map((match) => match[1] ?? "");
+    const added = [...queries.filter((query) => query.includes(`ALTER TABLE "session_notes"`)).join("\n").matchAll(/ADD COLUMN "(\w+)"/g)].map((match) => match[1] ?? "");
     const created = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1] ?? "").sort();
     const declared = getMetadataArgsStorage().indices.filter((index) => index.target === SessionNote).map((index) => index.name ?? "").sort();
     expect(created).toEqual(declared);

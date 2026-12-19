@@ -15,6 +15,7 @@ import type { AutomationEnabled } from "./automation-enabled";
 import type { AutomationSlot } from "./automation-slot.entity";
 import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
+import { isNoteLine, isNoteNudge } from "./note-line";
 import { submittedByPdmux } from "./own-prompt";
 import type { SessionAutomation } from "./session-automation.entity";
 import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
@@ -56,11 +57,11 @@ export interface DispatchTarget {
 export interface DispatchCaller {
   id: string;
   name: string;
-  /** `flow` is a workflow step acting as its owner. */
+  /** `flow` is a workflow step acting as its owner; `note` is pdmux waking a session for its notes (`notes/note-wake.ts`). */
   via: DispatchVia;
 }
 
-export type DispatchVia = "web" | "mcp" | "flow";
+export type DispatchVia = "web" | "mcp" | "flow" | "note";
 
 /**
  * A lease holds a session's INPUT for one workflow or tool. Reading the screen types nothing,
@@ -83,6 +84,8 @@ export interface DispatchSubmit {
   leaseId?: string | null;
   /** A person signed in through the browser, not a key: their keys may answer the CLI's question under a lease (`answerAskIdOf`). */
   personAnswer?: boolean;
+  /** A person signed in through the browser asks the session to read its notes: passes the session's own switch alone (`isNoteNudge`). */
+  noteNudge?: boolean;
   /**
    * The row's id, when the caller recorded it first. A workflow step writes the id
    * into its own row before submitting, so a process that dies in between leaves an
@@ -160,6 +163,8 @@ export type AcknowledgeAnswer =
 /** What a session's card says about automation. */
 export interface SessionAutomationView {
   enabled: boolean;
+  /** Whether a note from another session or a run wakes this one (`notes/note-wake.ts`). Never true while `enabled` is false. */
+  wakeOnNotes: boolean;
   lease: LeaseView | null;
   /** The dispatch in flight or waiting, if any. */
   pending: { id: string; action: DispatchAction; status: DispatchStatus } | null;
@@ -185,6 +190,15 @@ export interface DispatchRepositories {
   dispatches: Repository<SessionDispatch>;
   automations: Repository<SessionAutomation>;
 }
+
+/** Why a request about a session's notes no longer goes out; it closes as `expired` with nothing typed. */
+export interface NoteHold {
+  code: string;
+  message: string;
+}
+
+/** The last look at such a request, just before it goes to the agent: null sends it (`SessionDispatchService.setNoteLook`). */
+export type NoteLook = (row: SessionDispatch) => Promise<NoteHold | null>;
 
 type Outcome = "done" | "refused" | "failed" | "needs-attention" | "retry";
 
@@ -310,6 +324,7 @@ export class SessionDispatchService {
   private readonly outcomes: Array<(row: SessionDispatch) => void> = [];
   private readonly interventions: Array<(event: LeaseIntervention) => void> = [];
   private runChips: RunChipResolver | null = null;
+  private noteLook: NoteLook | null = null;
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -325,6 +340,11 @@ export class SessionDispatchService {
   /** How a run's chip is worded (`RunChipResolver`); without it a session shows no run chip. */
   setRunChips(resolver: RunChipResolver): void {
     this.runChips = resolver;
+  }
+
+  /** Who judges a request about a session's notes once more when it goes out. ⚠ WITHOUT IT NONE GOES OUT. */
+  setNoteLook(look: NoteLook): void {
+    this.noteLook = look;
   }
 
   /** Told when a host's automation state changes, so dashboards re-read it. */
@@ -370,6 +390,25 @@ export class SessionDispatchService {
     return { enabled };
   }
 
+  /**
+   * Whether a note that waits in the session may wake it. Only where automated input is allowed: the switch is part
+   * of that permission's row, so it goes with it, and is off again when a person allows automated input anew.
+   */
+  async setWakeOnNotes(organizationId: string, hostId: string, target: DispatchTarget, wakeOnNotes: boolean): Promise<void> {
+    await this.hosts.get(organizationId, hostId, target.backend === "native");
+    const changed = await this.repos.automations.update({ hostId, backend: target.backend, sessionKey: target.sessionKey }, { wakeOnNotes });
+    if (!changed.affected && wakeOnNotes) {
+      throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it first; then notes can wake it.", 409);
+    }
+    this.changed(hostId);
+  }
+
+  /** The two switches of one session as they stand. */
+  async switches(hostId: string, target: DispatchTarget): Promise<{ enabled: boolean; wakeOnNotes: boolean }> {
+    const row = await this.repos.automations.findOne({ where: { hostId, backend: target.backend, sessionKey: target.sessionKey } });
+    return { enabled: row !== null, wakeOnNotes: row?.wakeOnNotes === true };
+  }
+
   /** The automation state of every session a host reports, for its card. */
   async describe(hostIds: string[]): Promise<Map<string, SessionAutomationView>> {
     const out = new Map<string, SessionAutomationView>();
@@ -381,11 +420,11 @@ export class SessionDispatchService {
     ]);
     const view = (hostId: string, backend: DispatchBackend, sessionKey: string): SessionAutomationView => {
       const key = automationKey(hostId, backend, sessionKey);
-      const current = out.get(key) ?? { enabled: false, lease: null, pending: null };
+      const current = out.get(key) ?? { enabled: false, wakeOnNotes: false, lease: null, pending: null };
       out.set(key, current);
       return current;
     };
-    for (const row of automations) view(row.hostId, row.backend, row.sessionKey).enabled = true;
+    for (const row of automations) Object.assign(view(row.hostId, row.backend, row.sessionKey), { enabled: true, wakeOnNotes: row.wakeOnNotes });
     const runIds = [...new Set(leases.flatMap((slot) => (slot.runId ? [slot.runId] : [])))];
     const chips = runIds.length > 0 && this.runChips ? await this.runChips(runIds).catch(() => new Map<string, { label: string; subject: boolean; dryRun?: boolean }>()) : new Map<string, { label: string; subject: boolean; dryRun?: boolean }>();
     for (const slot of leases) {
@@ -417,7 +456,7 @@ export class SessionDispatchService {
         const lease = found.lease
           ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt, intervenedBy: found.lease.intervenedBy, ...(found.lease.run ? { run: found.lease.run } : {}) }
           : null;
-        return { ...session, automation: { enabled: found.enabled, lease, pending: found.pending } };
+        return { ...session, automation: { enabled: found.enabled, wakeOnNotes: found.wakeOnNotes, lease, pending: found.pending } };
       }),
     }));
   }
@@ -435,10 +474,13 @@ export class SessionDispatchService {
     if (input.caller.via !== "flow") assertStorable({ request: input.request });
     const textBytes = Buffer.byteLength(input.request.text ?? "", "utf8");
     const answer = answerAskIdOf({ action: input.action, via: input.caller.via, personAnswer: input.personAnswer, askId: input.request.askId });
-    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, { ...readsOnly(input.action), answer });
+    const nudge = isNoteNudge({ ...input.request, action: input.action, via: input.caller.via, noteNudge: input.noteNudge });
+    // pdmux wakes a session with its own sentence or not at all.
+    if (input.caller.via === "note" && !(input.action === "send" && isNoteLine(input.request.text))) throw new AppException("VALIDATION_FAILED", "Only pdmux's own sentence about notes can wake a session", 400);
+    const refusal = await this.gate(input.organizationId, input.hostId, input.target, input.leaseId ?? null, { ...readsOnly(input.action), answer, nudge });
     if (refusal) throw refusal;
     await this.assertAgentFloor(input.organizationId, input.hostId, input.target, input.action, input.request);
-    const request = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
+    const { noteNudge: _asked, ...request } = noteKept(input.action, consentKept(input.action, input.request, input.caller.via), input.caller.via);
     const row: Partial<SessionDispatch> = {
       id: input.id ?? randomUUID(),
       organizationId: input.organizationId,
@@ -447,7 +489,7 @@ export class SessionDispatchService {
       sessionKey: input.target.sessionKey,
       action: input.action,
       status: "queued",
-      request: answer ? { ...request, personAnswer: true } : request,
+      request: { ...request, ...(answer ? { personAnswer: true } : {}), ...(nudge ? { noteNudge: true } : {}) },
       textBytes,
       leaseId: input.leaseId ?? null,
       attempts: 0,
@@ -720,8 +762,10 @@ export class SessionDispatchService {
       await this.wake(oldest.id);
       return;
     }
+    const nudge = isNoteNudge({ ...row.request, action: row.action, via: row.via });
     const refusal = await this.gate(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey }, row.leaseId, {
       ...readsOnly(row.action),
+      nudge,
       answer: row.request?.personAnswer === true ? answerAskIdOf({ action: row.action, via: row.via, personAnswer: true, askId: row.request.askId }) : undefined,
     });
     if (refusal) {
@@ -732,6 +776,15 @@ export class SessionDispatchService {
       }
       await this.close(row, "refused", refusal.code, refusal.message);
       return;
+    }
+    // ⚠ JUDGED HERE, WHERE ONE SESSION'S ROWS ARE TAKEN ONE AFTER ANOTHER: of two processes that each recorded a
+    // wake, the second one's reads that the first went out.
+    if (nudge || row.via === "note") {
+      const held = this.noteLook ? await this.noteLook(row) : { code: "NOTES_UNCHECKED", message: "Nothing could tell whether notes still wait, so nothing was sent" };
+      if (held) {
+        await this.close(row, "expired", held.code, held.message);
+        return;
+      }
     }
     const timeoutMs = row.request?.timeoutMs ?? 60_000;
     const expiresAt = new Date(this.now() + timeoutMs + SERVER_GRACE_MS + SLOT_GRACE_MS);
@@ -954,7 +1007,7 @@ export class SessionDispatchService {
     hostId: string,
     target: DispatchTarget,
     leaseId: string | null,
-    options: { lease: boolean; answer?: string | undefined } = { lease: true },
+    options: { lease: boolean; answer?: string | undefined; nudge?: boolean } = { lease: true },
   ): Promise<AppException | null> {
     if (!(await this.enabled())) {
       return new AppException("AUTOMATION_DISABLED", "Automated input is turned off on this server", 403);
@@ -970,7 +1023,8 @@ export class SessionDispatchService {
       throw error;
     }
     if (!host.enabled) return new AppException("HOST_DISABLED", "This host is disabled", 409);
-    if (!(await this.isEnabled(hostId, target))) {
+    // ⚠ THE ONE GATE A PERSON'S REQUEST TO READ THE NOTES PASSES (`isNoteNudge`); every other line here holds for it.
+    if (options.nudge !== true && !(await this.isEnabled(hostId, target))) {
       return new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it from the pane menu first.", 409);
     }
     const lease = options.lease ? await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey)) : null;
