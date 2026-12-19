@@ -2828,7 +2828,10 @@ instead of changing a run that is no longer the one the person saw.
   while it is paused, the run cleans up at once. A pause of the organization's automation holds the
   clean-up's steps as it holds every step; the clean-up's time limit (§5.3) stands still meanwhile, and the
   steps run once automation is turned on again.
-- **Trying again** puts the step back to `queued` at attempt 0. On a run that `failed` it reopens
+- **Trying again** puts the step back to `queued` as its next attempt. The attempt number and the list of earlier attempts go
+  on, so the record shows every one, but the automatic retries (§5, Retries) start again from none, with the first wait: a host
+  that is away for a moment after it does not end the run. An answer lost before it (`retryLost`) is settled by it, as the person
+  was asked about it. On a run that `failed` it reopens
   the run: it gave its place among the workflow's `maxRuns` up when it ended, so while none is free
   it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and
   nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the

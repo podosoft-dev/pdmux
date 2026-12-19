@@ -127,7 +127,8 @@ describe("a command that a person tries again, and one that did not run", () => 
     // An hour later. The attempt ended when the command did, not when somebody looked.
     f.clock.now += 3_600_000;
     await again(f, run);
-    await again(f, run);
+    // The person's attempt failed too, and has the node's own retry after it.
+    await waits(f, 1_000);
     const step = await viewOf(f, run);
     expect(step).toMatchObject({ status: "succeeded", attempt: 3 });
     expect(attemptsOf(step).map((one) => one.exitCode)).toEqual([2, 3, 4]);

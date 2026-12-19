@@ -2495,8 +2495,9 @@ export class WorkflowEngine {
     }
     const steps = await this.expectRecoverable(run, step, expected);
     const resumed = step.nodeType === "agent.start" && step.dispatchId ? await this.startedCli(run, step) : null;
-    const action = resumed ? "continue" : "retry";
-    await this.reopen(run, steps, expected, by, { action, nodeId: step.nodeId }, seen);
+    const attempt = step.attempt + 1;
+    const change = resumed ? { action: "continue" as const } : { action: "retry" as const, attempt, ...(step.pass > 0 ? { pass: step.pass } : {}) };
+    await this.reopen(run, steps, expected, by, { ...change, nodeId: step.nodeId }, seen);
     await this.reopenGroup(steps, step);
     if (resumed) {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
@@ -2505,7 +2506,7 @@ export class WorkflowEngine {
       await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     } else {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: nextOutput(step.nodeType, step.output, { at: step.finishedAt ?? (step.nodeType === "host.exec" ? step.updatedAt : this.date()), startedAt: step.startedAt, code: step.code, message: step.message, commandId: step.dispatchId }), code: null, message: null, branch: null, decision: null,
+        status: "queued", attempt, dispatchId: null, output: nextOutput(step.nodeType, step.output, { at: step.finishedAt ?? (step.nodeType === "host.exec" ? step.updatedAt : this.date()), startedAt: step.startedAt, code: step.code, message: step.message, commandId: step.dispatchId }), code: null, message: null, branch: null, decision: null,
         wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, startedAt: null, finishedAt: null, updatedAt: this.date(),
       }));
       await this.wake(step.id);
@@ -5533,14 +5534,14 @@ export class WorkflowEngine {
   /** `begun`: this look took the step out of the queue and no page has heard of it yet. */
   private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, came: LookResult, begun: boolean): Promise<void> {
     // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
-    const outcome = await this.lostAgain(node, step, came);
+    const outcome = await this.lostAgain(run, node, step, came);
     if (!outcome) return;
     // Nobody is asked during a clean-up: what would stop a run for a person fails the step.
     const result: LookResult = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
     switch (result.kind) {
       case "done": {
-        if (result.status === "failed" && (await this.retry(node, step, result))) {
+        if (result.status === "failed" && (await this.retry(run, node, step, result))) {
           // The next attempt may be minutes away: the open pages show this one as over now, and not when that one begins.
           this.changed(run.organizationId);
           break;
@@ -5692,14 +5693,14 @@ export class WorkflowEngine {
    * ⚠ AN ATTEMPT THAT COULD NOT BE SENT DOES NOT SETTLE THE ONE BEFORE IT. When the host stays away until the attempts are used
    * up, the command whose answer was lost may still have run: a person is asked, as if that attempt had been the last.
    */
-  private async lostAgain(node: WorkflowNode, step: WorkflowStep, came: LookResult): Promise<LookResult | null> {
+  private async lostAgain(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, came: LookResult): Promise<LookResult | null> {
     if (came.kind === "attention" && came.again) {
-      return (await this.retry(node, step, { kind: "done", status: "failed", code: came.code, message: came.message, retry: "auto", ...(came.output ? { output: came.output } : {}) })) ? null : came;
+      return (await this.retry(run, node, step, { kind: "done", status: "failed", code: came.code, message: came.message, retry: "auto", ...(came.output ? { output: came.output } : {}) })) ? null : came;
     }
     if (node.type !== "host.exec" || node.config.retryLost !== true || came.kind !== "done" || came.retry !== "auto") return came;
     const output = came.output ?? step.output ?? {};
-    if (!lostUnsettled(output)) return came;
-    if (await this.retry(node, step, came)) return null;
+    if (!lostUnsettled({ run, step }, output)) return came;
+    if (await this.retry(run, node, step, came)) return null;
     return { kind: "attention", code: "EXEC_UNCONFIRMED", message: `An earlier attempt lost its answer, and the command could not be sent again: ${came.message ?? came.code ?? ""}`, output };
   }
 
@@ -5712,13 +5713,13 @@ export class WorkflowEngine {
    * `wakeAt` says when the next attempt is due. Nothing starts the step before that (`waitsForRetry`), and the sweep
    * finds it after that when the delayed job was lost.
    */
-  private async retry(node: WorkflowNode, step: WorkflowStep, result: Extract<StepResult, { kind: "done" }>): Promise<boolean> {
+  private async retry(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, result: Extract<StepResult, { kind: "done" }>): Promise<boolean> {
     const policy = result.retry ?? "never";
     if (policy === "never") return false;
     const attempts = node.retry?.attempts ?? (policy === "auto" ? AUTO_RETRY_ATTEMPTS : 0);
     const output = result.output ?? step.output;
-    // Those before the command last said "not finished yet" (`retry.pending`) are behind it: it ran and answered.
-    const tried = step.attempt - settledAttempts(output);
+    // Those before the command last said "not finished yet" (`retry.pending`), or before a person tried the step again, are behind it.
+    const tried = step.attempt - settledAttempts({ run, step }, output);
     if (tried >= attempts) return false;
     const base = node.retry?.delayMs ?? AUTO_RETRY_DELAY_MS;
     const delayMs = Math.min(10 * 60_000, Math.max(1_000, base * 2 ** tried));

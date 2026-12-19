@@ -128,8 +128,10 @@ describe("what a run's commands cost", () => {
     f.answers.set("ask-an-ai", { exitCode: 75, stdout: says({ costUsd: 0.2 }) });
     await again(f, run);
     expect(await detail(f, run)).toMatchObject({ commandCostUsd: 0.3 });
+    // The person's attempt has the node's own retry after it.
     f.answers.set("ask-an-ai", { stdout: says({ costUsd: 0.03 }) });
-    await again(f, run);
+    f.clock.now += 1_000;
+    await f.settle();
     const after = await detail(f, run);
     expect(after).toMatchObject({ status: "succeeded", commandCostUsd: 0.33, judgeCostUsd: 0.005847 });
     const attempts = (after.steps.find((one) => one.nodeId === "work")?.output?.previousAttempts ?? []) as Json[];

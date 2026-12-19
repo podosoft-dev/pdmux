@@ -3,6 +3,7 @@ import { cutTextEnd, textLength, type ExecPending } from "@pdmux/core";
 import { EXEC_ATTEMPT_TAIL, keptExecAttempts, launchedAt } from "./exec-attempts";
 import { keptLost } from "./exec-lost";
 import { sumCosts } from "./reported-cost";
+import type { WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 /**
  * A `host.exec` that waits for what it asks after to be finished (`retry.pending`): the command answered with a code that says
@@ -40,18 +41,32 @@ export function withPendingKept<T extends { kind: string }>(end: T, held: Output
   return { ...end, output: { ...end.output, ...endedPending(held) } };
 }
 
-/**
- * How many attempts of the step are behind its last "not yet", so that they are not counted against its retries: that answer
- * says that host and command were well. ⚠ WITHOUT THIS a few short absences of a host over four hours would end the wait.
- */
-export function settledAttempts(output: Output | null | undefined): number {
-  const attempt = heldPending(output)?.attempt;
-  return typeof attempt === "number" ? attempt : 0;
+/** The step of a run whose attempts are counted, and the changes persons made to the run. */
+export interface CountedStep {
+  run: Pick<WorkflowRun, "changes">;
+  step: Pick<WorkflowStep, "nodeId" | "pass">;
 }
 
-/** Whether an attempt lost its answer and no "not yet" has come since: nobody knows what that command did. */
-export function lostUnsettled(output: Output | null | undefined): boolean {
-  const settled = settledAttempts(output);
+/** The attempt that a person's last "try again" of this step, in this pass, began; 0 when nobody tried it again. */
+function triedAgainAt({ run, step }: CountedStep): number {
+  const last = (run.changes ?? []).filter((change) => change.action === "retry" && change.nodeId === step.nodeId && (change.pass ?? 0) === step.pass).at(-1);
+  return last?.attempt ?? 0;
+}
+
+/**
+ * How many attempts of the step are settled, so that they are not counted against its retries. Two things settle them: a
+ * "not yet", which says that host and command were well, and a person who read how the step ended and tried it again.
+ * ⚠ WITHOUT THE FIRST a few short absences of a host over four hours would end the wait, and without the second the first
+ * absence after a person's retry ended the run at once. The attempts keep their numbers: only what they count against starts again.
+ */
+export function settledAttempts(of: CountedStep, output: Output | null | undefined): number {
+  const attempt = heldPending(output)?.attempt;
+  return Math.max(typeof attempt === "number" ? attempt : 0, triedAgainAt(of));
+}
+
+/** Whether an attempt lost its answer and neither a "not yet" nor a person's retry has come since: nobody knows what that command did. */
+export function lostUnsettled(of: CountedStep, output: Output | null | undefined): boolean {
+  const settled = settledAttempts(of, output);
   return (keptLost(output).lostAnswers ?? []).some((lost) => isOutput(lost) && typeof lost.attempt === "number" && lost.attempt > settled);
 }
 
