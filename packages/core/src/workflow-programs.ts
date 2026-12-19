@@ -12,7 +12,8 @@
  * a run that failed on a host at night.
  */
 import type { WorkflowDefinition, WorkflowIssue } from './workflow-definition.js';
-import { WORKFLOW_LAUNCH_PATTERN, WORKFLOW_PROGRAM_PATTERN } from './workflow-definition.js';
+import { asksBeforeNothing, WORKFLOW_LAUNCH_PATTERN, WORKFLOW_PROGRAM_PATTERN } from './workflow-definition.js';
+import { hasSkipFlag, hiddenSkipFlags, skippingParts, type SkippingPart } from './skip-approvals.js';
 
 /** The permission modes beyond the program's own default. */
 export const PROGRAM_PERMISSION_MODES = ['acceptEdits', 'plan', 'bypass', 'planBypass', 'auto'] as const;
@@ -36,6 +37,11 @@ export interface ProgramCaps {
 	permissions: readonly ProgramPermissionMode[];
 	/** Models to suggest; a person may type any other. */
 	models: readonly string[];
+	/**
+	 * What of a start makes this program act without asking although the mode's name says it asks: its definition, saved
+	 * before that was refused, holds such a flag there (`skip-approvals.ts`). Absent when nothing does.
+	 */
+	skips?: readonly SkippingPart[];
 }
 
 /**
@@ -174,6 +180,7 @@ export function aiProgramProblems(spec: AiProgramSpec): AiProgramProblem[] {
 	if (spec.processNames.length > AI_PROGRAM_LIMITS.names || spec.processNames.some((name) => name.length === 0 || name.length > AI_PROGRAM_LIMITS.name || !ARG_PATTERN.test(name))) {
 		add('processNames', 'AI_PROGRAM_VALUES_INVALID');
 	}
+	for (const field of hiddenSkipFlags(spec)) add(field, 'AI_PROGRAM_ARGS_SKIP_APPROVALS');
 	for (const field of ['readyPattern', 'busyPattern', 'waitingPattern', 'promptPattern'] as const) {
 		const pattern = spec[field];
 		if (pattern !== undefined && (pattern.length === 0 || pattern.length > AI_PROGRAM_LIMITS.pattern)) add(field, 'AI_PROGRAM_PATTERN_INVALID');
@@ -206,6 +213,7 @@ export function permissionArgsOf(spec: Pick<AiProgramSpec, 'acceptEditsArgs' | '
 
 /** The caps of an organization's definition. */
 export function programCapsOfSpec(spec: AiProgramSpec, builtin: boolean, builtinDetects = false): ProgramCaps {
+	const skips = skippingParts(spec);
 	return {
 		id: spec.id,
 		label: spec.label.trim() || spec.id,
@@ -218,16 +226,31 @@ export function programCapsOfSpec(spec: AiProgramSpec, builtin: boolean, builtin
 		efforts: spec.effortArgs.length > 0 ? [...spec.efforts] : [],
 		permissions: PROGRAM_PERMISSION_MODES.filter((mode) => permissionArgsOf(spec, mode).length > 0),
 		models: [...spec.models],
+		...(skips.length > 0 ? { skips } : {}),
 	};
+}
+
+/**
+ * Whether a start of a CLI acts without asking: by the mode it names, or by what its program's definition adds to the
+ * command line (`ProgramCaps.skips`). Whoever asks for the permission to bypass asks this, not the mode's name alone.
+ */
+export function startAsksNothing(start: { program?: unknown; permissionMode?: unknown; model?: unknown; effort?: unknown }, programs: readonly ProgramCaps[]): boolean {
+	if (asksBeforeNothing(start.permissionMode)) return true;
+	const given = (value: unknown): value is string => typeof value === 'string' && value !== '';
+	// A model or an effort level is one word of the command line, and a definition may put it there bare.
+	if ([start.model, start.effort].some((value) => given(value) && hasSkipFlag([value]))) return true;
+	const skips = programs.find((program) => program.id === start.program)?.skips ?? [];
+	return skips.some((part) => (part === 'model' || part === 'effort' ? given(start[part]) : part === start.permissionMode));
 }
 
 /**
  * The problems with each `agent.start` for the programs this organization has: a
  * program nobody defined, one the agent cannot start, and a model, effort or
  * permission mode it has no flag for, and one whose ready screen it cannot tell. Paths match `parseWorkflow`'s, so the editor
- * files them under the same fields.
+ * files them under the same fields. So does a start that acts without asking in a mode whose name
+ * says it asks: `parseWorkflow` knows the modes, not the programs.
  */
-export function agentStartIssues(definition: Pick<WorkflowDefinition, 'nodes'>, programs: readonly ProgramCaps[]): WorkflowIssue[] {
+export function agentStartIssues(definition: Pick<WorkflowDefinition, 'nodes' | 'allowBypass'>, programs: readonly ProgramCaps[]): WorkflowIssue[] {
 	const byId = new Map(programs.map((program) => [program.id, program] as const));
 	const issues: WorkflowIssue[] = [];
 	definition.nodes.forEach((node, index) => {
@@ -261,6 +284,9 @@ export function agentStartIssues(definition: Pick<WorkflowDefinition, 'nodes'>, 
 		// `default` and `cli` need no argument of the program's: every program takes them.
 		if (typeof mode === 'string' && mode !== 'default' && mode !== 'cli' && !(program.permissions as readonly string[]).includes(mode)) {
 			issues.push({ path: `${path}.permissionMode`, code: 'PROGRAM_PERMISSION_UNSUPPORTED', message: `${id} has no ${mode} mode`, ...at });
+		}
+		if (!asksBeforeNothing(mode) && startAsksNothing(config, programs) && definition.allowBypass !== true) {
+			issues.push({ path: `${path}.permissionMode`, code: 'BYPASS_NOT_ALLOWED', message: `The definition of ${id} starts it without asking, which needs allowBypass: true on the workflow, which only a fleet administrator can save`, ...at });
 		}
 	});
 	return issues;

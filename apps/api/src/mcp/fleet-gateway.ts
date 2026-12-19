@@ -40,7 +40,7 @@ import type {
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hooksForTier, hostHooksReport } from "./host-hooks-report";
-import { asksBeforeNothing, backgroundLeft, cutText, isTimeZone, storeSchedule, textLength } from "@pdmux/core";
+import { backgroundLeft, cutText, isTimeZone, startAsksNothing, storeSchedule, textLength } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -669,7 +669,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     input: { program: string; model?: string; effort?: string; permissionMode: AgentPermissionMode; cwd?: string; leaseId?: string },
   ): Promise<DispatchOutcome> {
     // A CLI that asks before nothing runs what any prompt says, injected ones included.
-    this.assertTier(asksBeforeNothing(input.permissionMode) ? "admin" : "operate", "start an AI CLI in that mode");
+    this.assertTier(startAsksNothing(input, (await this.deps.workflows?.programs.catalog(this.scope)) ?? []) ? "admin" : "operate", "start an AI CLI in that mode");
     const { leaseId, ...request } = input;
     return this.dispatch("session_start_agent", ref, "start", request, leaseId);
   }

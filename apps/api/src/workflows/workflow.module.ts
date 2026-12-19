@@ -76,6 +76,7 @@ export const workflowModule: PodokitModule = {
       savedFiles: pdmux.agentFiles,
       transfers: pdmux.fileTransfers,
       claims: pdmux.claims,
+      programs: (organizationId) => pdmux.aiPrograms.catalog(organizationId),
       exitTextOf: async (organizationId, programId) => exitTextOf(await pdmux.aiPrograms.specs(organizationId), programId),
     });
     engine.onChange((organizationId) => pdmux.hostEvents.publishWorkflowsChanged(organizationId));

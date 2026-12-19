@@ -100,6 +100,13 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   accept, §5, with `folderTrust.declares`, which only names what a question declares) are kept the same way. A definition with its own screen patterns has neither, so
   both are left for a person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).
+- **A flag that skips approvals stands only in the arguments of `bypass` and `planBypass`.** A definition that has one
+  anywhere else (`--dangerously-skip-permissions` in its plan arguments, `--permission-mode bypassPermissions`, gemini's
+  `--approval-mode yolo`, or such a flag whose value a workflow fills in) is not saved: `AI_PROGRAM_INVALID`, with the field and
+  `AI_PROGRAM_ARGS_SKIP_APPROVALS` in `details.problems`. The flags known are those of the built-in profiles. They are matched for the
+  CLI the definition starts (by its id, command or process names), and all of them for a command pdmux does not know. A definition
+  stored before this was refused keeps working, but a start whose arguments hold such a flag counts as `bypass` wherever that needs
+  permission: a workflow needs `allowBypass`, an MCP call the `admin` tier.
 - **Gemini CLI** is read by its screen alone, as version 0.74.0 draws it; the agent sets up no hooks for it. It takes a model and
   the modes `acceptEdits`, `plan` and `bypass`, and no effort. The first start in a folder asks whether to trust it, and the first
   start on a host how to sign in: the session then reads `waiting`, nothing is typed, and a person answers. A folder that is not

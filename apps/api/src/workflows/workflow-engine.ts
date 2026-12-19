@@ -49,6 +49,7 @@ import {
   sessionNodeOf,
   startNeedsNote,
   approvalOptionGrants as optionGrants,
+  startAsksNothing,
   stepHasStarted,
   TASK_NO_RESULT,
   TASK_WAIT_BRANCHES,
@@ -69,6 +70,7 @@ import {
   workflowGroup,
   type ApprovalReminders,
   type ContinuePlan,
+  type ProgramCaps,
   type RunEdit,
   type StepState,
   type TaskNoResult,
@@ -548,6 +550,8 @@ export interface EngineDependencies {
   claims?: RunClaims;
   /** The command that ends a program of the scope (`agent.stop`), null when none is written; absent, only the built-ins' are known. */
   exitTextOf?(organizationId: string, programId: string): Promise<string | null>;
+  /** The programs of the scope, for one whose definition skips approvals in a mode that says it asks; absent, only a mode's name is read. */
+  programs?(organizationId: string): Promise<readonly ProgramCaps[]>;
   now?: () => number;
 }
 
@@ -3023,7 +3027,7 @@ export class WorkflowEngine {
     // ⚠ A CLI THAT ASKS BEFORE NOTHING runs whatever a prompt says, injected text
     // included. Allowed only when a fleet administrator saved this version saying so,
     // and only while the owner is still one. `planBypass` gets there with one answer.
-    if (asksBeforeNothing(mode) && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
+    if ((definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin") && startAsksNothing({ ...node.config, permissionMode: mode }, (await this.deps.programs?.(run.organizationId)) ?? [])) {
       return fail("BYPASS_NOT_ALLOWED", "Starting a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);

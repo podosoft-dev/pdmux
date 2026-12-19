@@ -1,6 +1,7 @@
 import { describe, expect, it, mock } from "bun:test";
 import "reflect-metadata";
 
+import type { ProgramCaps } from "@pdmux/core";
 import { interventionMessage } from "../automation/intervention";
 import { AppException } from "../common/app-exception";
 import { buildSeries } from "../metrics/metric-series";
@@ -319,7 +320,7 @@ describe("[TC-PDMCP-073] the reads say whether they are current", () => {
 describe("[TC-PDAUTO-024] the session tools", () => {
   const ref = { hostId: MINE, backend: "native" as const, sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 
-  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = []) {
+  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = [], programs: ProgramCaps[] = []) {
     const hosts = fakeHosts();
     hosts.list.mockImplementation(async (scope: string) => (scope === SCOPE
       ? [{ id: MINE, label: "build-01", online: true, agentVersionState: "current", sessions, usage: [] }]
@@ -363,6 +364,7 @@ describe("[TC-PDAUTO-024] the session tools", () => {
       audit,
       sessions: dispatcher as never,
       terminal: terminal as never,
+      workflows: { programs: { catalog: async (scope: string) => (scope === SCOPE ? programs : []) } } as never,
     });
     return { gateway, audit, dispatcher, terminal };
   }
@@ -383,6 +385,17 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     await operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "acceptEdits" });
     const admin = withSessions("admin");
     await admin.gateway.sessionStart(ref, { program: "claude", permissionMode: "bypass" });
+    expect(admin.dispatcher.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDAUTO-443] starts a program whose stored definition skips approvals in a milder mode only for an admin key", async () => {
+    const claude: ProgramCaps = { id: "claude", label: "Claude", source: "override", startable: true, detects: true, model: true, effort: false, efforts: [], permissions: ["acceptEdits", "plan"], models: [], skips: ["acceptEdits"] };
+    const operate = withSessions("operate", [], [claude]);
+    await expect(operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "acceptEdits" })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    expect(operate.dispatcher.submit).not.toHaveBeenCalled();
+    await operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "plan" });
+    const admin = withSessions("admin", [], [claude]);
+    await admin.gateway.sessionStart(ref, { program: "claude", permissionMode: "acceptEdits" });
     expect(admin.dispatcher.submit).toHaveBeenCalledTimes(1);
   });
 

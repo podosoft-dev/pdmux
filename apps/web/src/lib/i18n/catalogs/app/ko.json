@@ -4503,6 +4503,7 @@
       "AI_PROGRAM_ARGS_NO_VALUE": "고른 값이 들어갈 자리에 {}를 넣으세요.",
       "AI_PROGRAM_VALUES_INVALID": "각 값은 한 단어여야 합니다.",
       "AI_PROGRAM_PATTERN_INVALID": "패턴은 1~512자입니다.",
+      "AI_PROGRAM_ARGS_SKIP_APPROVALS": "CLI가 묻지 않고 실행하게 하는 플래그입니다. 확인 생략(bypass) 플래그나 계획 승인 뒤 확인 생략 플래그에 적어 주세요.",
       "AI_PROGRAM_EXIT_INVALID": "종료 명령은 1~64자의 한 줄입니다.",
       "AI_PROGRAM_ID_TAKEN": "이 ID의 프로그램이 이미 있습니다.",
       "AI_PROGRAM_LIMIT": "프로그램은 16개까지 정의할 수 있습니다.",

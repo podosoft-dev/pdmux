@@ -3,7 +3,7 @@ import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-name
 import { And, In, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, asksBeforeNothing, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
@@ -971,7 +971,7 @@ export class WorkflowsService {
     // run would inherit the permission. The engine refuses it at the step anyway when the
     // owner is not an administrator; this refuses the editor, who may be someone else — a
     // fleet token below admin among them (`docs/MCP.md` §11).
-    if (edit.action !== "delete" && asksBeforeNothing(edit.node.config.permissionMode) && !actor.canManage) {
+    if (edit.action !== "delete" && !actor.canManage && startAsksNothing(edit.node.config, (await this.programs?.(organizationId)) ?? [])) {
       throw new AppException("FLEET_ADMIN_REQUIRED", "Only a fleet administrator can set a CLI that asks before nothing", 403, { setting: "allowBypass" });
     }
     if (actor.person !== true) {

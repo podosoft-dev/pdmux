@@ -135,7 +135,11 @@ export class AiProgramsService {
   private checked(input: AiProgramDto): AiProgramSpec {
     const spec = specOf(input);
     const problems = aiProgramProblems(spec);
-    if (problems.length > 0) throw new AppException("AI_PROGRAM_INVALID", "The program definition has problems; see details", 400, { problems });
+    if (problems.length > 0) {
+      const hidden = problems.filter((problem) => problem.code === "AI_PROGRAM_ARGS_SKIP_APPROVALS").map((problem) => problem.field);
+      const named = hidden.length > 0 ? ` (${hidden.join(", ")}: a flag that skips approvals belongs in bypassArgs or planBypassArgs)` : "";
+      throw new AppException("AI_PROGRAM_INVALID", `The program definition has problems; see details${named}`, 400, { problems });
+    }
     assertStorable({ ...spec });
     return spec;
   }

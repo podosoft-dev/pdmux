@@ -5,8 +5,9 @@ import { join } from "node:path";
 
 import type { DataSource } from "typeorm";
 
-import { WORKFLOW_SCHEMA } from "@pdmux/core";
+import { WORKFLOW_SCHEMA, type AiProgramSpec } from "@pdmux/core";
 import { heartbeatSchema, type FsDir, type FsFile, type MuxActivity } from "@pdmux/protocol";
+import { programCatalog } from "../ai-programs/ai-program-profiles";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
@@ -62,6 +63,8 @@ export interface WaitHarness {
   pause(runId: string): Promise<void>;
   resume(runId: string): Promise<void>;
   step(runId: string, nodeId: string): Promise<WorkflowStep | null>;
+  /** Somebody who may change the fleet, or may not, changes a step still ahead in a run; the code of a refusal, else null. */
+  edit(runId: string, canManage: boolean, nodeId: string, config: Json): Promise<string | null>;
   /** Marks a finished step as one this run took over from another, as a continued run has them. */
   carried(runId: string, nodeId: string): Promise<void>;
 }
@@ -86,7 +89,8 @@ export async function closeDatabase(): Promise<void> {
   shared = null;
 }
 
-export async function waitHarness(): Promise<WaitHarness> {
+/** `programs`: what the organization defined, as it is stored. */
+export async function waitHarness(options: { programs?: readonly AiProgramSpec[] } = {}): Promise<WaitHarness> {
   const db = await emptyDatabase();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
   const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
@@ -179,6 +183,7 @@ export async function waitHarness(): Promise<WaitHarness> {
       test: async (_key: string, pattern: string, flags: string, subject: string) => ({ ok: true, value: new RegExp(pattern, flags).test(subject) }),
     } as unknown as EngineDependencies["patterns"],
     flags: { workflows: async () => true, automation: async () => true },
+    programs: async () => programCatalog(options.programs ?? []),
     audit: () => undefined,
     // As the agent answers: a file that was never written is not in the listing.
     files: {
@@ -269,6 +274,11 @@ export async function waitHarness(): Promise<WaitHarness> {
       await drain();
     },
     step: (runId, nodeId) => repos.steps.findOne({ where: { runId, nodeId } }),
+    async edit(runId, canManage, nodeId, config) {
+      const editor = new WorkflowsService(repos, engine, () => clock.now, async () => programCatalog(options.programs ?? []));
+      const { revision } = await repos.runs.findOneByOrFail({ id: runId });
+      return editor.editRun(ORG, runId, { ...OWNER, canManage }, { revision, action: "update", nodeId, node: { config } }).then(() => null, (error: { code?: string }) => error.code ?? String(error));
+    },
     async carried(runId, nodeId) {
       await repos.steps.update({ runId, nodeId }, { carriedFromRunId: randomUUID() });
     },

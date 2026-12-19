@@ -4503,6 +4503,7 @@
       "AI_PROGRAM_ARGS_NO_VALUE": "Put {} where the chosen value goes.",
       "AI_PROGRAM_VALUES_INVALID": "Each value is one word.",
       "AI_PROGRAM_PATTERN_INVALID": "A pattern is 1 to 512 characters.",
+      "AI_PROGRAM_ARGS_SKIP_APPROVALS": "This flag makes the CLI act without asking. Put it into Flags for bypass, or Flags for plan first, then bypass.",
       "AI_PROGRAM_EXIT_INVALID": "An exit command is one line of 1 to 64 characters.",
       "AI_PROGRAM_ID_TAKEN": "A program with this id is already defined.",
       "AI_PROGRAM_LIMIT": "At most 16 programs can be defined.",

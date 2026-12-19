@@ -72,6 +72,7 @@ export * from './notify-events.js';
 export * from './personal-notices.js';
 export * from './workflow-schedule.js';
 export * from './workflow-programs.js';
+export * from './skip-approvals.js';
 export * from './work-claims.js';
 export * from './session-notes.js';
 export * from './unsafe-text.js';
