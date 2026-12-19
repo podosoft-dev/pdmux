@@ -307,6 +307,14 @@ const PATTERN_ALLOW = [
 	{ file: 'agent/internal/activity/testdata/screens/cl347-folder-trust-wrapped-wide.txt', ids: ['korean'] },
 	{ file: 'agent/internal/activity/testdata/screens/cl353-folder-trust-wide-80.txt', ids: ['korean'] },
 	{ file: 'agent/internal/activity/testdata/screens/cl353-folder-trust-wide-110.txt', ids: ['korean'] },
+	// A long prompt of wide characters in the CLI's input box, as recorded, and the text it was
+	// recorded with: where a row of two-cell characters breaks is what the box is compared by.
+	{ file: 'agent/internal/activity/testdata/screens/cl353-draft-above-wide.txt', ids: ['korean'] },
+	{ file: 'agent/internal/activity/testdata/screens/cl353-draft-above-emoji.txt', ids: ['korean'] },
+	{ file: 'agent/internal/activity/testdata/screens/cl353-draft-above-short.txt', ids: ['korean'] },
+	{ file: 'agent/internal/activity/testdata/screens/cl353-draft-above-110.txt', ids: ['korean'] },
+	{ file: 'agent/internal/activity/sent_text_end_test.go', ids: ['korean'] },
+	{ file: 'agent/internal/agent/dispatch_long_text_test.go', ids: ['korean'] },
 	// Quoted patch tests use Korean filenames to verify octal UTF-8 decoding and
 	// compatibility with stored paths. Translating these names removes the regression.
 	{ file: 'agent/internal/git/diff_paths_test.go', ids: ['korean'] },

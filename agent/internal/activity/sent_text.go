@@ -1,6 +1,9 @@
 package activity
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // sentKept bounds how many terminals the observer remembers a sent text for; the
 // one written longest ago goes first.
@@ -89,4 +92,45 @@ func BoxHolds(profile Profile, screen Screen, text string) bool {
 		rest = rest[len(row):]
 	}
 	return strings.TrimRight(rest, " \n") == ""
+}
+
+// moreAbove is the top rule of Claude Code's input box while the text in it has more
+// rows than the box shows: it says how many are out of sight above, the one with the
+// prompt's mark among them. The box shows half the window's rows less five, and three at
+// least; a paste stays open in it up to 800 characters and is folded above that (2.1.353,
+// 2026-12-19).
+var moreAbove = regexp.MustCompile(`^─+ ↑ [1-9][0-9]* more ─+$`)
+
+// wideByStyle is a character that a variation selector makes an emoji, and the spaces
+// after it: the CLI takes it for two cells and a terminal may for one, which leaves one
+// space more on the screen than in the text.
+var wideByStyle = regexp.MustCompile("\uFE0F +")
+
+// EndShown says whether the CLI's input box shows the end of text and has its beginning
+// out of sight above. The profile reads no draft there: the prompt's mark, which a draft
+// is told by, is above as well. The rows from the cursor up to the box's top are joined as
+// BoxHolds joins them, and the first may start anywhere in text; the box has to end right
+// below the cursor, or the window does (2.1.353 at 10 rows).
+//
+// ⚠ EVERY CHARACTER THAT SHOWS. This is what lets a dispatch press Enter on a box whose
+// beginning nobody can see: one character that was not sent is a text the dispatch knows
+// nothing about.
+func EndShown(screen Screen, text string) bool {
+	last := screen.CursorY
+	if last < 0 || last >= len(screen.Lines) || last+1 < len(screen.Lines) && !border(screen.Lines[last+1]) {
+		return false
+	}
+	rest := strings.TrimRight(wideByStyle.ReplaceAllString(text, "\uFE0F"), " \n")
+	for y := last; y >= 0; y-- {
+		line := strings.TrimRight(screen.Lines[y], " ")
+		if moreAbove.MatchString(line) {
+			return y < last && rest != ""
+		}
+		row := wideByStyle.ReplaceAllString(strings.TrimLeft(line, " "), "\uFE0F")
+		if !strings.HasSuffix(rest, row) {
+			return false
+		}
+		rest = strings.TrimRight(rest[:len(rest)-len(row)], " \n")
+	}
+	return false
 }
