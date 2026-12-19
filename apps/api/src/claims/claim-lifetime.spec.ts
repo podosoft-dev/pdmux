@@ -93,6 +93,41 @@ describe("[TC-PDCOORD-163] a claim lives on while its session works", () => {
   });
 });
 
+describe("[TC-PDCOORD-163] what comes between a read and its write", () => {
+  it("[TC-PDCOORD-163] the sweep leaves a claim that was renewed since it read it", async () => {
+    const h = await harness();
+    await h.service.set(ORG, A3, { repo: "org/app", stage: "implement", ttlSec: 600 });
+    h.clock.now += 10 * MINUTE;
+    const claims = h.db.getRepository(WorkClaim);
+    const find = claims.find.bind(claims);
+    claims.find = async (options) => {
+      claims.find = find;
+      const read = await find(options);
+      await claims.update({ sessionKey: "$3" }, { expiresAt: new Date(h.clock.now + MINUTE) });
+      return read;
+    };
+    await h.service.sweep();
+    expect((await only(h)).expiresAt.getTime()).toBe(h.clock.now + MINUTE);
+  });
+
+  it("[TC-PDCOORD-166] a rename keeps the time the owner set the claim, also when it was set since the heartbeat read it", async () => {
+    const h = await harness();
+    await h.service.set(ORG, A3, { repo: "org/app", stage: "implement" });
+    const claims = h.db.getRepository(WorkClaim);
+    const before = new Date(Date.now() - 5 * DAY);
+    await claims.update({ sessionKey: "$3" }, { updatedAt: before });
+    await h.service.noteHeartbeat(HOST_A, [{ ...session(), name: "renamed" }]);
+    expect([(await only(h)).ownerName, (await only(h)).updatedAt.getTime()]).toEqual(["renamed", before.getTime()]);
+    const stale = await claims.find();
+    await h.service.set(ORG, A3, { repo: "org/app", stage: "implement" });
+    const find = claims.find.bind(claims);
+    claims.find = async () => { claims.find = find; return stale; };
+    await h.service.noteHeartbeat(HOST_A, [{ ...session(), name: "again" }]);
+    const row = await only(h);
+    expect([row.ownerName, row.updatedAt.getTime() > before.getTime() + DAY]).toEqual(["again", true]);
+  });
+});
+
 describe("[TC-PDCOORD-164] a claim of a session at rest ends with its lifetime", () => {
   it.each(["idle", "shell", undefined])("[TC-PDCOORD-164] a session whose state is %s gets no longer lifetime", async (state) => {
     const h = await harness();

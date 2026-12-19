@@ -568,16 +568,19 @@ export class ClaimsService {
     }
     if (ended.length > 0) await this.claims.delete({ id: In(ended.map((row) => row.id)) });
     // `update`, not `save`: a rename is not the owner setting the claim, so `updatedAt` stays.
-    for (const row of renamed) await this.claims.update({ id: row.id }, { ownerName: row.ownerName, updatedAt: row.updatedAt });
+    // The column's own value: the owner may have set it since it was read.
+    for (const row of renamed) await this.claims.update({ id: row.id }, { ownerName: row.ownerName, updatedAt: () => '"updatedAt"' });
     if (ended.length > 0) this.logger.log(`Ended sessions lost their claims host=${hostId} claims=${ended.length}`);
     for (const scope of new Set([...ended, ...renamed, ...renewed].map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
   }
 
   /** Removes the claims whose lifetime ended; returns how many. */
   async sweep(): Promise<number> {
-    const expired = await this.claims.find({ where: { expiresAt: LessThanOrEqual(new Date(this.now())) }, select: { id: true, organizationId: true } });
+    const over = LessThanOrEqual(new Date(this.now()));
+    const expired = await this.claims.find({ where: { expiresAt: over }, select: { id: true, organizationId: true } });
     if (expired.length === 0) return 0;
-    await this.claims.delete({ id: In(expired.map((row) => row.id)) });
+    // Still over when it goes: a heartbeat or its owner may have given it a later end since it was read.
+    await this.claims.delete({ id: In(expired.map((row) => row.id)), expiresAt: over });
     for (const scope of new Set(expired.map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
     return expired.length;
   }

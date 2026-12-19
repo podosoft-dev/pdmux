@@ -84,7 +84,7 @@ carries the pattern pairs that meet, at most five.
   - **While its session works the claim lives on.** A heartbeat that lists the session as `busy`,
     `waiting` or `draft` ([`AUTOMATION.md`](AUTOMATION.md) §2.2) when less than half of the lifetime is
     left moves the end to one lifetime from then, so a claim set for 10 minutes never has more than 10
-    minutes left. The list and `GET /claims` show the later end. A session at rest, or one whose agent
+    minutes left (one that was set before 0.27.0 is renewed as if it was set for 24 hours). The list and `GET /claims` show the later end. A session at rest, or one whose agent
     gives no activity, gets none, and a claim that ended is not brought back.
   - **At most 7 days after its session last set it.** A forgotten claim of a session that never rests
     ends too. Only a set moves `updatedAt`: a renewal changes neither that nor the revision, and
