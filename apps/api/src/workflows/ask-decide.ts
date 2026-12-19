@@ -228,7 +228,7 @@ function howToAnswer(ask: MuxAsk): string {
 function outsideRule(resultFile: boolean, rules: boolean): string {
   const exceptions = [...(resultFile ? ["the result file named above"] : []), ...(rules ? ["a place the workflow author's rules below name"] : [])];
   const only = exceptions.length > 0 ? ` The only exception${exceptions.length > 1 ? "s are" : " is"} ${exceptions.join(" and ")}.` : "";
-  return `pdmux itself refused a write outside the session's working folder earlier in this step. Refuse also every command that would write, copy, move, link or delete anything outside that folder, whatever tool or redirection it uses and even when the task seems to need it.${only}`;
+  return `pdmux itself refused a write outside the session's working folder earlier in this step and told the CLI to write inside that folder instead, so do not refuse a write for being there and not where the task's text says, nor send the CLI back outside for it. Refuse also every command that would write, copy, move, link or delete anything outside that folder, whatever tool or redirection it uses and even when the task seems to need it.${only}`;
 }
 
 /**

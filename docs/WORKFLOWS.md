@@ -1084,7 +1084,8 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   outside the folder that may be written, with the Write tool. The next judge of the step reads the
   refused path and these words with the questions already answered, as data: the agent does not see
   where a command writes, so a command that writes there instead is the judge's to refuse. From the
-  first such refusal on, the judge is also told so as an instruction: refuse every command that would
+  first such refusal on, the judge is also told that pdmux sent the CLI into the folder, so a write there is
+  not to be sent back to the place the task's text names, and, as an instruction: refuse every command that would
   write, copy, move, link or delete outside the folder, except on the result file and a place the
   author's rules name. At most two such refusals per step and pass, whatever the paths; the third
   goes to a person (`outside`, or `repeated` when it is the same file again), and so does a refusal

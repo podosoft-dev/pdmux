@@ -167,6 +167,27 @@ describe("[TC-PDFLOW-728] once pdmux refused a write outside the folder, the jud
   });
 });
 
+describe("once pdmux told the CLI to write inside the folder, the judge knows it did", () => {
+  it("[TC-PDAUTO-450] it reads as pdmux's own words that a write there is not to be sent back outside, and the task's text stays data", async () => {
+    const h = harness();
+    await allowed(h, write(1), outside);
+    await h.go();
+    h.queue(asks(write(2, "/home/me/project/report.md")));
+    await h.go();
+    const said = "told the CLI to write inside that folder instead, so do not refuse a write for being there and not where the task's text says, nor send the CLI back outside for it.";
+    expect(h.stdins).toHaveLength(2);
+    expect(h.stdins[0]).not.toContain("told the CLI to write inside");
+    const own = (h.stdins[1] ?? "").replace(/<<<DATA ([0-9a-f]{16})\n[\s\S]*?\nDATA \1>>>/g, "");
+    expect(own).toContain(said);
+    // Where the author wanted the file is in the task's text alone, and that is data.
+    const purpose = "Write the report to /srv/reports/today.md";
+    const input = { purpose, rules: null, ask: write(2, "/home/me/project/report.md"), history: [], nonce: "00000000000000aa", refusedOutside: true };
+    const text = decideStdin(input) ?? "";
+    expect(text).toContain(`<<<DATA 00000000000000aa\n${purpose}\nDATA 00000000000000aa>>>`);
+    expect(text.replace(/<<<DATA ([0-9a-f]{16})\n[\s\S]*?\nDATA \1>>>/g, "")).not.toContain("/srv/reports");
+  });
+});
+
 describe("[TC-PDFLOW-729] writes outside the folder and commands shown only in part are counted apart", () => {
   it("two refusals of one kind leave the other its own two", async () => {
     const h = harness({ personMinutes: 30 });
