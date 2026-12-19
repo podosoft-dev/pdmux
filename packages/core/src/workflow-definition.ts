@@ -1836,7 +1836,8 @@ function parseInputs(value: unknown, issues: Issues): WorkflowInput[] {
 			key,
 			label: typeof label === 'string' ? label : key,
 			type: typed,
-			...(input.required === true ? { required: true } : {}),
+			// As written: a file that says `required: false` reads back as it was saved.
+			...(typeof input.required === 'boolean' ? { required: input.required } : {}),
 			...(input.default !== undefined ? { default: input.default as string | number | boolean } : {}),
 			...(options ? { options } : {}),
 		});
