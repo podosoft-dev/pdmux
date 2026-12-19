@@ -49,6 +49,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   hostWait: "engine",
   answeredAsk: "engine",
   leaseId: "engine",
+  leaseIds: "engine",
   sentAt: "engine",
   sessionKey: { engineOn: SESSION_STEPS },
   check: { engineOn: ["session.check"] },

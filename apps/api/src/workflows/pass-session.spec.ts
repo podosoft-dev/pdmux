@@ -111,6 +111,40 @@ describe("a session picked again in each pass", () => {
   });
 });
 
+describe("the sessions of a repeat group's passes", () => {
+  const tail = { id: "tail", type: "delay", config: { ms: MINUTE } };
+  const after: Array<[string, string, string?]> = [["loop", "free", "exhausted"], ["free", "again"], ["again", "tail"]];
+  const release = (id: string, extra: Json = {}): Json => ({ id, type: "lease.release", config: { session: "pick" }, ...extra });
+
+  it("[TC-PDAUTO-552] are all given back by a release after the group, while the run goes on", async () => {
+    const all = await fleet();
+    const { id } = await all.f.start(flow([loop, pick(inside), minute, release("free"), release("again"), tail], [["start", "loop"], ["pick", "minute"], ["minute", "loop"], ...after]));
+    await all.next(SECOND);
+    expect(all.f.leases.size).toBe(2);
+    await all.next();
+    expect((await all.f.run(id)).status).toBe("running");
+    expect(all.f.leases.size).toBe(0);
+    const [first, second] = (await all.rows(id, "pick")).map((row) => row.output?.leaseId);
+    expect((await all.rows(id, "free"))[0]?.output).toEqual({ released: true, leaseId: second, leaseIds: [second, first] });
+    // What is given back is given back: a second release has the last one to say so of, as ever.
+    expect((await all.rows(id, "again"))[0]?.output).toEqual({ released: false, leaseId: second });
+  });
+
+  it("[TC-PDAUTO-552] that a pass gave back itself are not given back again", async () => {
+    const all = await fleet();
+    const once = { id: "once", type: "condition", config: { left: "{{ repeat.loop.pass }}", op: "eq", right: "1" }, ...inside };
+    const { id } = await all.f.start(flow([loop, pick(inside), once, release("own", inside), minute, release("free"), release("again"), tail],
+      [["start", "loop"], ["pick", "once"], ["once", "own", "true"], ["once", "minute", "false"], ["own", "minute"], ["minute", "loop"], ...after]));
+    expect(all.f.leases.size).toBe(0);
+    await all.next(SECOND);
+    expect(all.f.leases.size).toBe(1);
+    await all.next();
+    expect(all.f.leases.size).toBe(0);
+    const [, second] = (await all.rows(id, "pick")).map((row) => row.output?.leaseId);
+    expect((await all.rows(id, "free"))[0]?.output).toEqual({ released: true, leaseId: second });
+  });
+});
+
 describe("the pick a step works with", () => {
   const nodes = [{ id: "pick", group: "loop" }, { id: "build", group: "loop" }, { id: "other", group: "second" }, { id: "after" }] as unknown as WorkflowNode[];
   const row = (pass: number, status: string): WorkflowStep => ({ id: `${pass}`, nodeId: "pick", pass, status }) as WorkflowStep;

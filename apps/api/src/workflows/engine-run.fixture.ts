@@ -52,6 +52,8 @@ export interface EngineRun {
   clock: { now: number };
   /** The places the engine takes, as it has them. */
   slots: AutomationSlots;
+  /** The sessions' leases that are taken now. */
+  leases: ReadonlySet<string>;
   out: Outbound[];
   /** What a command answers, by its name; exit 0 and no output otherwise. */
   answers: Map<string, Partial<ExecResult>>;
@@ -251,7 +253,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     }
   };
   const fixture: EngineRun = {
-    db, get engine() { return engine; }, service, clock, slots, out, answers, held: false, lost,
+    db, get engine() { return engine; }, service, clock, slots, leases, out, answers, held: false, lost,
     async settle() {
       // A command's or a request's answer is recorded off the job that sent it: wait while a step waits for one.
       for (let tries = 0; tries < 500; tries++) {

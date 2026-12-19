@@ -175,7 +175,7 @@ import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseO
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
-import { acknowledgedUpTo, heldPicks, lastPick, pickedSession, pickOfLease, pickRowOf, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
+import { acknowledgedUpTo, heldPicks, lastPick, leasesToRelease, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
 import { hasActed, nodeActs, noticeHoldOf, runOnlyChecked } from "./run-acts";
@@ -1666,7 +1666,7 @@ export class WorkflowEngine {
    * (`expectRead`). An account slot the pick held goes with its session again.
    */
   private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[], runId: string): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
-    const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
+    const released = releasedLeases(steps);
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
     try {
       for (const pick of steps) {
@@ -2265,7 +2265,7 @@ export class WorkflowEngine {
   /** The sessions a run holds: each pick's, less those a `lease.release` already gave back. */
   private async heldSessions(run: WorkflowRun): Promise<Omit<HeldSession, "leaseId">[]> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["session.pick", "lease.release"]) } });
-    const released = new Set(steps.filter((step) => step.nodeType === "lease.release").map((step) => step.output?.leaseId));
+    const released = releasedLeases(steps);
     return steps.flatMap((step) => {
       const output = step.nodeType === "session.pick" ? step.output : null;
       if (!output || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || typeof output.leaseId !== "string") return [];
@@ -4059,10 +4059,13 @@ export class WorkflowEngine {
   }
 
   private async releaseLease(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    const session = await this.held(run, definition, node, step);
-    if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
-    const { released } = await this.deps.dispatch.releaseLease(run.organizationId, session.leaseId);
-    return done("succeeded", { output: { released, leaseId: session.leaseId } });
+    const pickId = sessionNodeOf(definition, node);
+    const leases = pickId ? leasesToRelease(definition, await this.repos.steps.find({ where: { runId: run.id, nodeType: In(["session.pick", "lease.release"]) } }), pickId, step) : [];
+    const [leaseId] = leases;
+    if (leaseId === undefined) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
+    let released = false;
+    for (const one of leases) released = (await this.deps.dispatch.releaseLease(run.organizationId, one)).released || released;
+    return done("succeeded", { output: { released, leaseId, ...(leases.length > 1 ? { leaseIds: leases } : {}) } });
   }
 
   /**

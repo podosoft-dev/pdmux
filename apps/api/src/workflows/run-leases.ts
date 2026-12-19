@@ -42,8 +42,14 @@ export interface SeenTyping {
 /** A pick whose session the run had when it stopped: one it let go of itself (`lease.release`) is not among them. */
 export type HeldPick = WorkflowStep & { output: Record<string, unknown> & { leaseId: string; hostId: string; sessionKey: string } };
 
+/** The leases the run's own steps gave back: each `lease.release` says which, and which more where it gave back those of several passes. */
+export function releasedLeases(steps: readonly WorkflowStep[]): Set<unknown> {
+  return new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded")
+    .flatMap(({ output }) => [output?.leaseId, ...(Array.isArray(output?.leaseIds) ? (output.leaseIds as unknown[]) : [])]));
+}
+
 export function heldPicks(steps: readonly WorkflowStep[]): HeldPick[] {
-  const released = new Set(steps.filter((step) => step.nodeType === "lease.release" && step.status === "succeeded").map((step) => step.output?.leaseId));
+  const released = releasedLeases(steps);
   return steps.filter((step): step is HeldPick =>
     step.nodeType === "session.pick" && step.status === "succeeded" && typeof step.output?.leaseId === "string" && typeof step.output.hostId === "string" &&
     typeof step.output.sessionKey === "string" && !released.has(step.output.leaseId));
@@ -67,6 +73,20 @@ export function pickRowOf(definition: Pick<WorkflowDefinition, "nodes">, rows: r
   const own = beside ? picks.find((row) => row.pass === step.pass) : undefined;
   if (own) return own.status === "succeeded" ? own : null;
   return lastPick(beside ? picks.filter((row) => row.pass < step.pass) : picks);
+}
+
+/**
+ * The leases of the pick `pickId` that the `lease.release` step `step` gives back, the one it works with first (`pickRowOf`). Beside the
+ * pick in its group that is its own pass's. ⚠ OUTSIDE THE GROUP IT IS EVERY PASS'S: each may have taken a session, and no other
+ * step can give the earlier ones back, so they stayed taken until the run ended.
+ */
+export function leasesToRelease(definition: Pick<WorkflowDefinition, "nodes">, rows: readonly WorkflowStep[], pickId: string, step: Pick<WorkflowStep, "nodeId" | "pass">): string[] {
+  const own = pickRowOf(definition, rows, pickId, step)?.output?.leaseId;
+  if (typeof own !== "string") return [];
+  const groupOf = (id: string): string | undefined => definition.nodes.find((node) => node.id === id)?.group;
+  if (groupOf(pickId) === undefined || groupOf(pickId) === groupOf(step.nodeId)) return [own];
+  const others = heldPicks(rows).filter((pick) => pick.nodeId === pickId && pick.output.leaseId !== own).sort((a, b) => b.pass - a.pass);
+  return [own, ...others.map((pick) => pick.output.leaseId)];
 }
 
 /** The last pass's of `picks` that took a session. */
