@@ -43,6 +43,8 @@ const (
 	UpstreamPong               UpstreamType = "pong"
 	UpstreamUpdateStatus       UpstreamType = "updateStatus"
 	UpstreamExecResult         UpstreamType = "execResult"
+	UpstreamExecOutput         UpstreamType = "execOutput"
+	UpstreamJobState           UpstreamType = "jobState"
 	UpstreamDispatchResult     UpstreamType = "dispatchResult"
 	UpstreamSessionCheckResult UpstreamType = "sessionCheckResult"
 	UpstreamFsDir              UpstreamType = "fsDir"
@@ -70,6 +72,9 @@ const (
 	DownstreamFileTree     DownstreamType = "fileTree"
 	DownstreamFileContent  DownstreamType = "fileContent"
 	DownstreamExec         DownstreamType = "exec"
+	DownstreamJobStart     DownstreamType = "jobStart"
+	DownstreamJobStop      DownstreamType = "jobStop"
+	DownstreamJobCheck     DownstreamType = "jobCheck"
 	DownstreamDispatch     DownstreamType = "dispatch"
 	DownstreamSessionCheck DownstreamType = "sessionCheck"
 	DownstreamFsList       DownstreamType = "fsList"
@@ -222,6 +227,18 @@ type ExecResultFrame struct {
 	Result ExecResult   `json:"result"`
 }
 
+// ExecOutputFrame carries what a running command or job printed since the last one.
+type ExecOutputFrame struct {
+	Type   UpstreamType `json:"type"`
+	Output ExecOutput   `json:"output"`
+}
+
+// JobStateFrame says where one job is.
+type JobStateFrame struct {
+	Type UpstreamType  `json:"type"`
+	Job  AgentJobState `json:"job"`
+}
+
 // DispatchResultFrame carries the outcome of one dispatch back to the server.
 type DispatchResultFrame struct {
 	Type   UpstreamType   `json:"type"`
@@ -332,6 +349,16 @@ func (f *ExecResultFrame) stampUpstream() UpstreamType {
 	return UpstreamExecResult
 }
 
+func (f *ExecOutputFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamExecOutput
+	return UpstreamExecOutput
+}
+
+func (f *JobStateFrame) stampUpstream() UpstreamType {
+	f.Type = UpstreamJobState
+	return UpstreamJobState
+}
+
 func (f *DispatchResultFrame) stampUpstream() UpstreamType {
 	f.Type = UpstreamDispatchResult
 	return UpstreamDispatchResult
@@ -387,6 +414,24 @@ type UpdateFrame struct {
 type ExecFrame struct {
 	Type DownstreamType `json:"type"`
 	Exec AgentExec      `json:"exec"`
+}
+
+// JobStartFrame asks the agent to start a command that outlives it.
+type JobStartFrame struct {
+	Type DownstreamType `json:"type"`
+	Job  AgentJobStart  `json:"job"`
+}
+
+// JobStopFrame asks the agent to end one job and everything it started.
+type JobStopFrame struct {
+	Type  DownstreamType `json:"type"`
+	JobID string         `json:"jobId"`
+}
+
+// JobCheckFrame asks where these jobs are; each is answered with a JobStateFrame.
+type JobCheckFrame struct {
+	Type   DownstreamType `json:"type"`
+	JobIDs []string       `json:"jobIds"`
 }
 
 // DispatchFrame asks the agent to put work into a session or read its screen.
@@ -551,6 +596,21 @@ func (f *ConfigFrame) stampDownstream() DownstreamType {
 func (f *UpdateFrame) stampDownstream() DownstreamType {
 	f.Type = DownstreamUpdate
 	return DownstreamUpdate
+}
+
+func (f *JobStartFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamJobStart
+	return DownstreamJobStart
+}
+
+func (f *JobStopFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamJobStop
+	return DownstreamJobStop
+}
+
+func (f *JobCheckFrame) stampDownstream() DownstreamType {
+	f.Type = DownstreamJobCheck
+	return DownstreamJobCheck
 }
 
 func (f *ExecFrame) stampDownstream() DownstreamType {
@@ -927,6 +987,10 @@ func decodeUpstream(raw []byte) (UpstreamFrame, error) {
 		frame = new(UpdateStatusFrame)
 	case UpstreamExecResult:
 		frame = new(ExecResultFrame)
+	case UpstreamExecOutput:
+		frame = new(ExecOutputFrame)
+	case UpstreamJobState:
+		frame = new(JobStateFrame)
 	case UpstreamDispatchResult:
 		frame = new(DispatchResultFrame)
 	case UpstreamSessionCheckResult:
@@ -962,6 +1026,12 @@ func decodeDownstream(raw []byte) (DownstreamFrame, error) {
 		frame = new(UpdateFrame)
 	case DownstreamExec:
 		frame = new(ExecFrame)
+	case DownstreamJobStart:
+		frame = new(JobStartFrame)
+	case DownstreamJobStop:
+		frame = new(JobStopFrame)
+	case DownstreamJobCheck:
+		frame = new(JobCheckFrame)
 	case DownstreamDispatch:
 		frame = new(DispatchFrame)
 	case DownstreamSessionCheck:

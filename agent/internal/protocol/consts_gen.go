@@ -28,6 +28,7 @@ const (
 	FsResolveCapsMaxPathChars        = 512
 	FsResolveCapsMaxPaths            = 8
 	FsResolveCapsMaxSessionChars     = 128
+	JobTimeoutMaxMs                  = 14400000
 	MinSupportedAgent                = "0.1.0-0"
 	ProtocolVersion                  = 1
 	SessionCheckLimitsAhead          = 10000

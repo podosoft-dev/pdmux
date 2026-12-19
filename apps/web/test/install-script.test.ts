@@ -446,6 +446,22 @@ esac`;
     expect(status({ pid: 400, name: "bash", parent: agent.pid, argv: ["bash"] })).toBe(0);
   });
 
+  it("[TC-PDAGENT-537] takes a detached job for what a stop would end, also with no session open", () => {
+    const files = { "pdmux-agent.service": `${oldUnit}KillMode=mixed\n` };
+    const job: Process = { pid: 500, name: "pdmux-agent", parent: 1, argv: ["/opt/pdmux/bin/pdmux-agent", "job", "/var/lib/pdmux/jobs/6f9619ff-8b86-4d01-b42d-00cf4fc964ff/0b8d2c4e-51f0-4c8e-9a53-1c2d3e4f5a6b"] };
+    const run = (processes: Process[], ...options: string[]) => reinstall("systemd", 0, { service: { files, processes: [agent, ...processes], ...(options.length > 0 ? { options } : {}) } });
+    const refused = run([job]);
+    expect([refused.status, refused.binary], refused.said).toEqual([8, "old"]);
+    expect(refused.said).toContain("stopping pdmux-agent.service would end the jobs that run on this host");
+    const told = run([job], "--end-sessions");
+    expect([told.binary, told.said.includes("the jobs that run on this host end now")], told.said).toEqual(["new", true]);
+    // An open session is said first, and a job that is over or of another unit stops nothing.
+    expect(run([job, tmuxServer]).said).toContain("would end the sessions that are open on this host");
+    expect(run([{ ...job, state: "Z" }]).status).toBe(0);
+    expect(run([{ ...job, unit: "/user.slice/user-1000.slice/session-3.scope" }]).status).toBe(0);
+    expect(run([{ pid: 501, name: "sh", parent: agent.pid, argv: ["sh", "job", "/home/me/jobs/nightly"] }]).status).toBe(0);
+  });
+
   it("[TC-PDAGENT-508] under umask 077 every folder it makes for the binary is 0755, and one that was there keeps its mode", () => {
     const text = script();
     const start = text.indexOf('if [ ! -d "$install_dir" ]; then');

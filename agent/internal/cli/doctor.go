@@ -56,6 +56,8 @@ type DoctorInput struct {
 	NativeCheck func() Check
 	// Service is the line about the service that runs the agent; ok is false for none.
 	Service func() (check Check, ok bool)
+	// Command is the line about the `pdmux-agent` on this PATH; ok is false for none.
+	Command func() (check Check, ok bool)
 	// HooksOff is the config file's `"hooks": false`.
 	HooksOff bool
 	// DispatchOff is the config file's `"dispatch": false`.
@@ -103,6 +105,11 @@ func RunDoctor(in DoctorInput) []Check {
 	}
 	if in.Service != nil {
 		if check, ok := in.Service(); ok {
+			checks = append(checks, check)
+		}
+	}
+	if in.Command != nil {
+		if check, ok := in.Command(); ok {
 			checks = append(checks, check)
 		}
 	}

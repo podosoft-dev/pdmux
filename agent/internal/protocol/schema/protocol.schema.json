@@ -36,6 +36,20 @@
       },
       "type": "object"
     },
+    "agentCommandAbility": {
+      "additionalProperties": true,
+      "properties": {
+        "execOutput": {
+          "default": false,
+          "type": "boolean"
+        },
+        "jobs": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "agentConfig": {
       "additionalProperties": true,
       "properties": {
@@ -477,6 +491,64 @@
           "required": [
             "type",
             "exec"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "job": {
+              "$ref": "#/$defs/agentJobStart"
+            },
+            "type": {
+              "const": "jobStart",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "job"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "jobId": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": {
+              "const": "jobStop",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "jobId"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "jobIds": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 64,
+              "minItems": 1,
+              "type": "array"
+            },
+            "type": {
+              "const": "jobCheck",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "jobIds"
           ],
           "type": "object"
         },
@@ -925,6 +997,9 @@
           "maxLength": 64000,
           "type": "string"
         },
+        "stream": {
+          "type": "boolean"
+        },
         "timeoutMs": {
           "default": 30000,
           "maximum": 600000,
@@ -968,6 +1043,10 @@
           },
           "type": "array"
         },
+        "commands": {
+          "$ref": "#/$defs/agentCommandAbility",
+          "default": {}
+        },
         "connectors": {
           "$ref": "#/$defs/agentConnectorAbility",
           "default": {
@@ -1004,6 +1083,154 @@
       ],
       "type": "object"
     },
+    "agentJobStart": {
+      "additionalProperties": true,
+      "properties": {
+        "args": {
+          "default": [],
+          "items": {
+            "maxLength": 4096,
+            "type": "string"
+          },
+          "maxItems": 64,
+          "type": "array"
+        },
+        "command": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "context": {
+          "$ref": "#/$defs/execContext"
+        },
+        "cwd": {
+          "anyOf": [
+            {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "jobId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "stdin": {
+          "maxLength": 64000,
+          "type": "string"
+        },
+        "stream": {
+          "type": "boolean"
+        },
+        "timeoutMs": {
+          "maximum": 14400000,
+          "minimum": 1000,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "jobId",
+        "command",
+        "timeoutMs"
+      ],
+      "type": "object"
+    },
+    "agentJobState": {
+      "additionalProperties": true,
+      "properties": {
+        "code": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "endedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/epochSeconds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "exitCode": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "jobId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "message": {
+          "default": "",
+          "maxLength": 512,
+          "type": "string"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/epochSeconds"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "state": {
+          "enum": [
+            "running",
+            "exited",
+            "stopped",
+            "lost",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "stderr": {
+          "default": "",
+          "maxLength": 64000,
+          "type": "string"
+        },
+        "stdout": {
+          "default": "",
+          "maxLength": 64000,
+          "type": "string"
+        },
+        "timedOut": {
+          "default": false,
+          "type": "boolean"
+        },
+        "truncated": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "jobId",
+        "state"
+      ],
+      "type": "object"
+    },
     "agentLocalRequest": {
       "additionalProperties": true,
       "properties": {
@@ -1027,6 +1254,9 @@
         },
         "noteSend": {
           "$ref": "#/$defs/localNoteSend"
+        },
+        "noteTargets": {
+          "$ref": "#/$defs/localNoteTargets"
         },
         "op": {
           "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
@@ -1080,6 +1310,9 @@
         },
         "noteSend": {
           "$ref": "#/$defs/localNoteSendResult"
+        },
+        "noteTargets": {
+          "$ref": "#/$defs/localNoteTargetsResult"
         },
         "op": {
           "pattern": "^[a-z][A-Za-z0-9]{0,31}$",
@@ -1370,6 +1603,40 @@
           "required": [
             "type",
             "result"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "output": {
+              "$ref": "#/$defs/execOutput"
+            },
+            "type": {
+              "const": "execOutput",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "output"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": true,
+          "properties": {
+            "job": {
+              "$ref": "#/$defs/agentJobState"
+            },
+            "type": {
+              "const": "jobState",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "job"
           ],
           "type": "object"
         },
@@ -2263,6 +2530,42 @@
         "runId",
         "workflowId",
         "nodeId"
+      ],
+      "type": "object"
+    },
+    "execOutput": {
+      "additionalProperties": true,
+      "properties": {
+        "commandId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "seq": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stderr": {
+          "default": "",
+          "maxLength": 64000,
+          "type": "string"
+        },
+        "stderrCut": {
+          "default": false,
+          "type": "boolean"
+        },
+        "stdout": {
+          "default": "",
+          "maxLength": 64000,
+          "type": "string"
+        },
+        "stdoutCut": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "commandId",
+        "seq"
       ],
       "type": "object"
     },
@@ -3966,6 +4269,74 @@
           "type": "string"
         }
       },
+      "type": "object"
+    },
+    "localNoteTargetEntry": {
+      "additionalProperties": true,
+      "properties": {
+        "hostId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "hostLabel": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "self": {
+          "default": false,
+          "type": "boolean"
+        },
+        "session": {
+          "$ref": "#/$defs/localSession"
+        }
+      },
+      "required": [
+        "name",
+        "hostLabel",
+        "hostId",
+        "session"
+      ],
+      "type": "object"
+    },
+    "localNoteTargets": {
+      "additionalProperties": true,
+      "properties": {
+        "hostLabel": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "localNoteTargetsResult": {
+      "additionalProperties": true,
+      "properties": {
+        "more": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/localNoteTargetEntry"
+          },
+          "maxItems": 50,
+          "type": "array"
+        }
+      },
+      "required": [
+        "targets"
+      ],
       "type": "object"
     },
     "localSession": {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"regexp"
 	"unicode/utf8"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 // What `note` and `claim` check in a value before they ask the agent.
@@ -20,6 +22,7 @@ import (
 const (
 	noteAckMax        = 20
 	noteTextMax       = 2000
+	noteNameMax       = 255
 	claimRepoMax      = 200
 	claimNameMax      = 200
 	claimStageMax     = 32
@@ -49,11 +52,19 @@ func refuseValue(deps Deps, command, problem string) int {
 func noteTargetProblem(to, host, claim string) string {
 	switch {
 	case to != "" && !tmuxIDShape.MatchString(to) && !uuidShape.MatchString(to):
-		return "--to takes a tmux id ($3) or a native session id (a UUID), not a session's name"
+		return "--to takes <name>@<host>, a tmux id ($3) or a native session id (a UUID)"
 	case host != "" && !uuidShape.MatchString(host):
-		return "--host takes a host id (a UUID), not a host's name"
+		return "--host takes a host id (a UUID); with names, write --to <name>@<host>"
 	case claim != "" && !uuidShape.MatchString(claim):
 		return "--claim takes a claim id (a UUID)"
+	}
+	return ""
+}
+
+// noteNameProblem says why a session's name and its host's cannot be asked about, or "".
+func noteNameProblem(asked protocol.LocalNoteTargets) string {
+	if longerThan(*asked.Name, noteNameMax) || longerThan(*asked.HostLabel, noteNameMax) {
+		return fmt.Sprintf("--to <name>@<host> takes names of at most %d characters each", noteNameMax)
 	}
 	return ""
 }

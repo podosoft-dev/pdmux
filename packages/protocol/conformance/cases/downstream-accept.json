@@ -368,6 +368,169 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "exec-stream",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "The server asks for output while the command runs.",
+			"frame": {
+				"type": "exec",
+				"exec": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"command": "make",
+					"args": [
+						"test"
+					],
+					"stream": true
+				}
+			}
+		},
+		{
+			"id": "exec-without-stream",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "Left out, there is no key: an older agent is sent exactly what it was sent before.",
+			"frame": {
+				"type": "exec",
+				"exec": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"command": "uptime"
+				}
+			}
+		},
+		{
+			"id": "job-start",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A command that outlives the agent, with its prompt on standard input and the run it is for.",
+			"frame": {
+				"type": "jobStart",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"command": "claude",
+					"args": [
+						"-p",
+						"--output-format",
+						"stream-json"
+					],
+					"cwd": "/home/dev/project",
+					"timeoutMs": 14400000,
+					"stdin": "Fix the failing test.\n",
+					"context": {
+						"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"nodeId": "fix"
+					},
+					"stream": true
+				}
+			}
+		},
+		{
+			"id": "job-start-least",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "The least a job needs: an id, a command and a time limit.",
+			"frame": {
+				"type": "jobStart",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"command": "make",
+					"timeoutMs": 1000
+				}
+			}
+		},
+		{
+			"id": "job-stop",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "One id; the answer is a jobState.",
+			"frame": {
+				"type": "jobStop",
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+			}
+		},
+		{
+			"id": "job-check",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "What a server that restarted asks for the jobs it waits on.",
+			"frame": {
+				"type": "jobCheck",
+				"jobIds": [
+					"7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+				]
+			}
+		},
+		{
+			"id": "local-result-note-targets",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "Each target has the address `noteSend.to` takes; the asking session is marked, and the rest are counted.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteTargets",
+					"code": "ok",
+					"noteTargets": {
+						"targets": [
+							{
+								"name": "plan",
+								"hostLabel": "build-2",
+								"hostId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+								"session": {
+									"backend": "tmux",
+									"tmuxId": "$4"
+								}
+							},
+							{
+								"name": "plan",
+								"hostLabel": "build-1",
+								"hostId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+								"session": {
+									"backend": "native",
+									"sessionId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+								},
+								"self": true
+							}
+						],
+						"more": 3
+					}
+				}
+			}
+		},
+		{
+			"id": "local-result-note-targets-none",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "Nobody by that name is an answer: ok with an empty list.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteTargets",
+					"code": "ok",
+					"noteTargets": {
+						"targets": []
+					}
+				}
+			}
+		},
+		{
+			"id": "local-result-note-targets-unsupported",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A server that does not know the question says so and carries no list.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteTargets",
+					"code": "LOCAL_OP_UNSUPPORTED"
+				}
+			}
 		}
 	]
 }

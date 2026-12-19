@@ -59,6 +59,27 @@ type Options struct {
 	// not appear in the process table goes here rather than in args, which any
 	// local user can read.
 	Stdin io.Reader
+	// WatchStdout and WatchStderr are given a copy of each stream as it arrives; nil for
+	// nobody. The Result is the same bytes with and without them. ⚠ THE COMMAND WRITES
+	// THROUGH THEM: one that blocks blocks it, and its error is not looked at.
+	WatchStdout io.Writer
+	WatchStderr io.Writer
+}
+
+// watchedOutput copies what it is given to a watcher, whose answer never reaches the command.
+type watchedOutput struct{ out, watch io.Writer }
+
+func (w watchedOutput) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	_, _ = w.watch.Write(p)
+	return n, err
+}
+
+func watched(out, watch io.Writer) io.Writer {
+	if watch == nil {
+		return out
+	}
+	return watchedOutput{out, watch}
 }
 
 // outputBuffer is where one stream of a child process goes.
@@ -152,8 +173,12 @@ func (b *headTailBuffer) Text() (string, int64) {
 		tail = tail[1:]
 	}
 	cut := b.total - int64(len(head)) - int64(len(tail))
-	return string(head) + fmt.Sprintf("\n… %d bytes cut …\n", cut) + string(tail), cut
+	return string(head) + CutMark(cut) + string(tail), cut
 }
+
+// CutMark is the line that stands for n bytes that were left out of an output. Readers of an
+// output know it by this form.
+func CutMark(n int64) string { return fmt.Sprintf("\n… %d bytes cut …\n", n) }
 
 // lastRuneStart is the index of the last byte that starts a character, or -1.
 func lastRuneStart(b []byte) int {
@@ -190,8 +215,8 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 	cmd.Cancel = func() error { return cmd.Process.Kill() }
 
 	stdout, stderr := newOutputBuffer(limit, options.KeepTail), newOutputBuffer(limit, options.KeepTail)
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
+	cmd.Stdout = watched(stdout, options.WatchStdout)
+	cmd.Stderr = watched(stderr, options.WatchStderr)
 
 	err := cmd.Run()
 	result := Result{Code: 0}
@@ -212,6 +237,12 @@ func Run(ctx context.Context, file string, args []string, options Options) Resul
 		result.NotFound = true
 	case errors.As(err, &exitErr):
 		result.Code = exitErr.ExitCode() // -1 when killed by a signal, which is correct here
+	case errors.Is(err, exec.ErrWaitDelay):
+		// The command ended by itself with 0 and left a process behind that still holds its
+		// output. That process is nobody's failure: the command's own end is the answer, also
+		// when the deadline passed while this waited for the rest of the output. A command the
+		// deadline stopped never comes here: it gives the context's error.
+		result.Code, result.TimedOut = cmd.ProcessState.ExitCode(), false
 	}
 	// A PATH lookup failure surfaces at Run() rather than Command() in Go; catch the
 	// wrapped form too so `notFound` stays as reliable as ENOENT was in Node.

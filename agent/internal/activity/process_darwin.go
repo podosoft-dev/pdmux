@@ -5,6 +5,7 @@ package activity
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"strconv"
 
 	"golang.org/x/sys/unix"
@@ -29,7 +30,7 @@ func Snapshot() (Table, bool) {
 		}
 		procs = append(procs, Proc{
 			PID: int(k.Proc.P_pid), PPID: int(k.Eproc.Ppid), PGID: int(k.Eproc.Pgid), TPGID: tpgid,
-			Comm: string(name),
+			Comm: string(name), Start: startText(k.Proc.P_starttime), Zombie: k.Proc.P_stat == stateZombie,
 		})
 	}
 	return newSnapshot(procs, procArgs), true
@@ -83,6 +84,30 @@ func processStart(pid int) (string, bool) {
 	if err != nil || k == nil || int(k.Proc.P_pid) != pid {
 		return "", false
 	}
-	start := k.Proc.P_starttime
-	return strconv.FormatInt(int64(start.Sec), 10) + "." + strconv.FormatInt(int64(start.Usec), 10), true
+	return startText(k.Proc.P_starttime), true
+}
+
+// stateZombie is SZOMB of sys/proc.h: ended, and waiting for its parent to ask how.
+const stateZombie = 5
+
+func startText(start unix.Timeval) string {
+	return strconv.FormatInt(int64(start.Sec), 10) + "." + strconv.FormatInt(int64(start.Usec), 10)
+}
+
+// Started is when pid started (Proc.Start), and "" for a process that is gone or has
+// ended and waits for its parent. An error says that it could not be read, which is
+// neither.
+func Started(pid int) (string, error) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	// EIO is x/sys's word for an answer without a process in it.
+	if errors.Is(err, unix.EIO) || errors.Is(err, unix.ESRCH) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if int(k.Proc.P_pid) != pid || k.Proc.P_stat == stateZombie {
+		return "", nil
+	}
+	return startText(k.Proc.P_starttime), nil
 }

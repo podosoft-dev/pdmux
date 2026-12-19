@@ -10,6 +10,7 @@ import (
 	"maps"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -31,9 +32,13 @@ type program struct {
 // What a host with one tmux session and one built-in session runs (measured 2026-12-16): the
 // tmux server has left the agent, the engine is its child, and both are in its cgroup.
 var (
-	tmuxServer  = program{pid: 1231, parent: 1, name: "tmux: server", argv: []string{"/usr/bin/tmux", "new", "-A", "-s", "work"}}
-	tmuxClient  = program{pid: 1230, parent: 4242, name: "tmux: client", argv: []string{"/usr/bin/tmux", "new", "-A", "-s", "work"}}
-	engine      = program{pid: 1246, parent: 4242, name: "pdmux-agent", argv: []string{"/var/lib/pdmux/sessions/1/engines/2/pdmux-agent", "session", "serve", "--root", "/x"}}
+	tmuxServer = program{pid: 1231, parent: 1, name: "tmux: server", argv: []string{"/usr/bin/tmux", "new", "-A", "-s", "work"}}
+	tmuxClient = program{pid: 1230, parent: 4242, name: "tmux: client", argv: []string{"/usr/bin/tmux", "new", "-A", "-s", "work"}}
+	engine     = program{pid: 1246, parent: 4242, name: "pdmux-agent", argv: []string{"/var/lib/pdmux/sessions/1/engines/2/pdmux-agent", "session", "serve", "--root", "/x"}}
+	// A detached job whose agent went on: its supervisor, and its command in a session of its own.
+	jobSupervisor = program{pid: 1260, parent: 1, name: "pdmux-agent", argv: []string{"/opt/pdmux/bin/pdmux-agent", "job", "/var/lib/pdmux/jobs/0b0b0b0b-0000-4000-8000-000000000001/8c6f1c5e-63a5-4c1c-9f0e-2b1f0a7d9e11"}}
+	jobCommand    = program{pid: 1261, parent: 1260, name: "claude", argv: []string{"claude", "-p"}}
+
 	engineShell = program{pid: 1255, parent: 1246, name: "bash", argv: []string{"-bash"}}
 )
 
@@ -181,14 +186,49 @@ func TestUpdateGuard(t *testing.T) {
 	t.Run("[TC-PDAGENT-485] what went wrong is cut to what an agent passes on, at a whole character", func(t *testing.T) {
 		long := serviceUnit{name: "pdmux-agent-abcdefghijklmnop.service", user: true}
 		for _, reason := range append(slices.Collect(maps.Keys(repairReasons)), repairOff, repairUnknown, repairFailed, repairNotApplied) {
-			if line := updateRefusal(long, serviceSettings, reason, nil); len(line) > updateLine {
-				t.Fatalf("%d bytes: %s", len(line), line)
+			for _, ends := range [][2]bool{{true, false}, {false, true}, {true, true}} {
+				if line := updateRefusal(long, serviceSettings, reason, nil, ends[0], ends[1]); len(line) > updateLine {
+					t.Fatalf("%d bytes: %s", len(line), line)
+				}
 			}
 		}
 		for pad := range 4 {
-			line := updateRefusal(long, serviceSettings, repairFailed, errors.New(strings.Repeat("a", pad)+strings.Repeat("\U0001F600", 200)))
+			line := updateRefusal(long, serviceSettings, repairFailed, errors.New(strings.Repeat("a", pad)+strings.Repeat("\U0001F600", 200)), true, false)
 			if len(line) > updateLine || len(line) < updateLine-4 || !utf8.ValidString(line) || !strings.HasSuffix(line, "\U0001F600. "+long.name+" (--user) needs OOMPolicy=continue and KillMode=process.") {
 				t.Fatalf("%d bytes: %s", len(line), line)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAGENT-535] a job that runs is kept as an open session is, and the reason names it", func(t *testing.T) {
+		// As the host page reads the line (apps/web, service-words.ts).
+		reads := regexp.MustCompile(`^This update would end ([a-z ]+) on this host \(service\.([a-z_]{1,32})\)\. .* (pdmux-agent(?:-[a-z0-9][a-z0-9-]{0,15})?\.service)( \(--user\))? needs ((?:OOMPolicy=continue and )?KillMode=process)\.$`)
+		for _, c := range []struct {
+			name, ends string
+			programs   []program
+		}{
+			{"a job", "the jobs that run", []program{jobSupervisor, jobCommand}},
+			{"a job and a session", "the sessions that are open and the jobs that run", []program{jobSupervisor, jobCommand, tmuxServer}},
+			{"a session", "the sessions that are open", []program{tmuxServer}},
+		} {
+			lab := newServiceLab(t, systemAgent, 1000)
+			lab.sudo = "password"
+			code, said := lab.tryUpdate(lab.runs(c.programs...), nil, nil)
+			if got := reads.FindStringSubmatch(said); code != exitFailed || got == nil || got[1] != c.ends || got[2] != repairRefused {
+				t.Errorf("%s: exit %d, %s", c.name, code, said)
+			}
+			// Where the setting can be put right, it is, and the job lives through the update.
+			lab = newServiceLab(t, systemAgent, 0)
+			if code, said := lab.tryUpdate(lab.runs(c.programs...), nil, nil); code != 0 {
+				t.Errorf("%s: exit %d, %s", c.name, code, said)
+			}
+			lab.wantForce("continue", "process")
+			// And where it is right already nothing is done.
+			lab = newServiceLab(t, systemAgent, 1000)
+			lab.write(lab.unitPath(), strings.Replace(oldUnit, "Restart=always", "KillMode=process", 1))
+			lab.reload()
+			if code, said := lab.tryUpdate(lab.runs(c.programs...), nil, nil); code != 0 || len(lab.changes()) != 0 {
+				t.Errorf("%s, with the setting: exit %d, %s, ran %v", c.name, code, said, lab.changes())
 			}
 		}
 	})
@@ -292,7 +332,7 @@ func TestUpdateGuard(t *testing.T) {
 	})
 }
 
-func TestSessionsIn(t *testing.T) {
+func TestOpenIn(t *testing.T) {
 	const own = "0::/system.slice/pdmux-agent.service\n"
 	// Hybrid systemd, and a folder below the service's own.
 	const hybrid = "12:pids:/system.slice/pdmux-agent.service\n1:name=systemd:/system.slice/pdmux-agent.service\n0::/\n"
@@ -312,11 +352,38 @@ func TestSessionsIn(t *testing.T) {
 		{"[TC-PDAGENT-486] an engine without one", []program{engine, {pid: 9, parent: 4242, name: "bash"}}, false},
 		{"[TC-PDAGENT-486] a program that calls itself one", []program{{pid: 9, parent: 4242, name: "x) (tmux: server"}}, false},
 		{"[TC-PDAGENT-486] another service's, whose name starts the same", []program{{pid: 9, parent: 1, name: "tmux: server", cgroup: "0::/system.slice/pdmux-agent.service2\n"}}, false},
+		{"[TC-PDAGENT-535] a job is no session", []program{jobSupervisor, jobCommand}, false},
 		{"[TC-PDAGENT-486] the same service of another user", []program{{pid: 9, parent: 1, name: "tmux: server", cgroup: "0::/user.slice/pdmux-agent.service\n"}}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			lab := newServiceLab(t, systemAgent, 0)
-			if got := sessionsIn(lab.runs(c.programs...), unitPath(own, systemAgent.name)); got != c.want {
+			if got, _ := openIn(lab.runs(c.programs...), unitPath(own, systemAgent.name)); got != c.want {
+				t.Fatalf("says %v", got)
+			}
+		})
+	}
+
+	elsewhere := jobSupervisor
+	elsewhere.cgroup = "0::/user.slice/user-1000.slice/session-4.scope\n"
+	argued := func(argv ...string) []program {
+		return []program{{pid: 9, parent: 1, name: "x", argv: append([]string{"/usr/bin/x"}, argv...)}}
+	}
+	for _, c := range []struct {
+		name     string
+		programs []program
+		want     bool
+	}{
+		{"its supervisor", []program{jobSupervisor}, true},
+		{"one beside sessions", []program{tmuxServer, engine, engineShell, jobSupervisor}, true},
+		{"sessions alone", []program{tmuxServer, engine, engineShell}, false},
+		{"one outside the service", []program{elsewhere}, false},
+		{"a program of another kind", argued("job", "/tmp/notes"), false},
+		{"another command of the agent's", argued("jobs", jobSupervisor.argv[2]), false},
+		{"a folder that is none", argued("job", "8c6f1c5e-63a5-4c1c-9f0e-2b1f0a7d9e11"), false},
+	} {
+		t.Run("[TC-PDAGENT-535] a job: "+c.name, func(t *testing.T) {
+			lab := newServiceLab(t, systemAgent, 0)
+			if _, got := openIn(lab.runs(c.programs...), unitPath(own, systemAgent.name)); got != c.want {
 				t.Fatalf("says %v", got)
 			}
 		})

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
+	"github.com/podosoft-dev/pdmux/agent/internal/jobs"
 	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
@@ -191,6 +192,9 @@ func Main(ctx context.Context, argv []string, deps Deps) int {
 	deps = deps.withDefaults()
 	if len(argv) > 0 && argv[0] == "session" {
 		return commandSessions(ctx, argv[1:], deps)
+	}
+	if len(argv) > 0 && argv[0] == jobs.Argument {
+		return commandJob(argv[1:], deps)
 	}
 	if len(argv) > 0 && argv[0] == "hook" {
 		return commandHook(ctx, argv[1:], deps)
@@ -529,6 +533,18 @@ func commandDoctor(ctx context.Context, args Args, deps Deps) int {
 			}
 			host = host.withDefaults(deps.Home)
 			return host.doctorService(ctx, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, resolved.ServiceRepairOff)
+		},
+		Command: func() (Check, bool) {
+			host := serviceHost{goos: deps.GOOS}
+			if deps.Service != nil {
+				host = *deps.Service
+			}
+			host = host.withDefaults(deps.Home)
+			if host.goos == "windows" {
+				// No session asks the agent there (internal/local), and nothing puts it on the PATH.
+				return Check{}, false
+			}
+			return doctorCommand(ctx, deps, ScanInstances(InstancesInput{Roots: host.roots}), resolved.ConfigPath, wsURL), true
 		},
 		NativeCheck: func() Check {
 			probe, cancel := context.WithTimeout(ctx, time.Second)

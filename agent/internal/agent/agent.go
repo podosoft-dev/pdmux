@@ -175,6 +175,9 @@ type Options struct {
 	// "" is <state>/run-notes under the same condition as TmuxServerFile, and no
 	// notes otherwise.
 	RunNoteDir string
+	// JobsDir is where detached jobs are kept (internal/jobs). "" is <state>/jobs under the
+	// same condition as TmuxServerFile, and this host takes no jobs otherwise.
+	JobsDir string
 	// SpawnPTY replaces the real pty, so the terminal path needs no shell.
 	SpawnPTY func(spec term.Spec) (term.Process, error)
 	// Cloudflared replaces the managed connector in specs. nil builds the live manager.
@@ -269,6 +272,8 @@ type Agent struct {
 	loginPathFn   func(context.Context) string
 	execPath      string
 	execPathReady chan struct{}
+	// jobs are the commands that outlive this process; see jobs.go.
+	jobs *hostJobs
 	// dispatch* run `dispatch` frames; see dispatch.go.
 	dispatchSlots chan struct{}
 	dispatchLocks sessionLocks
@@ -401,8 +406,13 @@ func New(options Options) *Agent {
 	if runNotes == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
 		runNotes = filepath.Join(stateDir, runNoteDir)
 	}
+	jobsPath := options.JobsDir
+	if jobsPath == "" && options.LedgerStore == nil && options.LinkStore == nil && stateDir != "" {
+		jobsPath = filepath.Join(stateDir, jobsDir)
+	}
 	a := &Agent{
 		notes:            check.NoteStore{Dir: runNotes},
+		jobs:             newHostJobs(jobsPath),
 		tmuxServers:      newTmuxServerWatch(tmuxServerPath, time.Now()),
 		store:            store,
 		links:            links,
@@ -558,6 +568,8 @@ func New(options Options) *Agent {
 	// agent that predates dispatch.
 	dispatch := options.Activity != nil && !options.DispatchOff
 	hello.Terminal.Dispatch = &dispatch
+	// False on Windows, where a job's processes cannot all be found (internal/jobs).
+	hello.Commands.Jobs = a.jobs.store != nil
 	a.client = net.New(net.Options{
 		URL:   options.URL,
 		Token: options.Token,
@@ -630,6 +642,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.lookHooks(ctx, a.findHooks, a.hooksStamp, a.hooksPoll, a.hooksInterval)
 	}()
 	go func() { defer timers.Done(); a.watchNotices(ctx) }()
+	if a.jobs.store != nil {
+		timers.Add(1)
+		go func() { defer timers.Done(); a.watchJobs(ctx) }()
+	}
 	if a.localSocket != "" {
 		timers.Add(1)
 		go func() { defer timers.Done(); a.serveLocal(ctx) }()
@@ -737,6 +753,7 @@ func BuildHello(hostname, version, serverURL string, ability protocol.AgentUpdat
 	}
 	hello.Update = ability
 	hello.Connectors.Cloudflared = true
+	hello.Commands.ExecOutput = true
 	return hello
 }
 
@@ -835,6 +852,8 @@ func (a *Agent) onDownstream(frame protocol.DownstreamFrame) {
 		// Off this goroutine: the read loop must not wait out a command's timeout.
 		command := f.Exec
 		a.spawnPass("exec", func(ctx context.Context) { a.handleExec(ctx, command) })
+	case *protocol.JobStartFrame, *protocol.JobStopFrame, *protocol.JobCheckFrame:
+		a.onJobFrame(frame)
 	case *protocol.DispatchFrame:
 		command := f.Dispatch
 		a.spawnPass("dispatch", func(ctx context.Context) { a.handleDispatch(ctx, command) })
@@ -862,6 +881,8 @@ func (a *Agent) welcome(frame *protocol.WelcomeFrame) {
 	// go out. Not on this goroutine: it reads the socket, and each send may wait.
 	a.accepted.Store(true)
 	go a.sendHeldResults()
+	// The jobs of this host the same way: what runs, and what ended meanwhile.
+	a.jobs.welcomed(frame.HostID)
 	// And only now is a self-update committed — for the same reason, one line
 	// later. An updater that replaced this binary has been waiting for exactly
 	// this event to clear its probation marker and report the outcome; a process

@@ -85,7 +85,7 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 	}
 	// The session's notes are the agent's to find, from this process: no CLI pid needed.
 	if parsed && adapter == "claude" {
-		if line := hookNotes(ctx, update.Event, key, store, deps.LocalAsk, local.SocketPath(deps.Env), now); line != "" {
+		if line := hookNotes(ctx, update.Event, key, store, deps.LocalAsk, local.SocketPath(deps.Env), now, ownCommand(deps)); line != "" {
 			fmt.Fprintln(deps.Stdout, line)
 		} else if ok && len(argv) == 1 {
 			// One answer per run: with notes to tell, this waits for the next session.

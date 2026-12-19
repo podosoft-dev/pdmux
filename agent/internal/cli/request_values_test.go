@@ -18,7 +18,7 @@ func contractTakes(request local.Request) bool {
 	_, err := protocol.EncodeUpstream(&protocol.LocalFrame{Local: protocol.AgentLocalRequest{
 		RequestID: valueID, Op: request.Op, Session: *session3(),
 		ClaimSet: request.ClaimSet, ClaimCheck: request.ClaimCheck, ClaimRelease: request.ClaimRelease,
-		NoteAck: request.NoteAck, NoteSend: request.NoteSend,
+		NoteAck: request.NoteAck, NoteSend: request.NoteSend, NoteTargets: request.NoteTargets,
 	}})
 	return err == nil
 }
@@ -59,7 +59,7 @@ func TestNoteValues(t *testing.T) {
 	native, tmux, three := "native", "tmux", "$3"
 
 	t.Run("[TC-PDCOORD-148] refuses a --to that cannot be an id in one line that says what it takes", func(t *testing.T) {
-		const want = "pdmux-agent note send: --to takes a tmux id ($3) or a native session id (a UUID), not a session's name"
+		const want = "pdmux-agent note send: --to takes <name>@<host>, a tmux id ($3) or a native session id (a UUID)"
 		for _, to := range []string{
 			"w4", "my session", "$", "$w4", "$-1", "$12345678901234567", "$3 ", " $3", "$3\n", "3",
 			valueID + " ", valueID + "\n", " " + valueID, "{" + valueID + "}", "urn:uuid:" + valueID,
@@ -73,10 +73,34 @@ func TestNoteValues(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-154] asks for a name with its host, and refuses one no request can carry", func(t *testing.T) {
+		for _, c := range []struct {
+			name, host string
+			taken      bool
+		}{
+			{"w4", "build-01", true}, {"my session", "build 01", true}, {"a@b", "build-01", true}, {"$w4", "build-01", true},
+			{strings.Repeat("😀", 255), strings.Repeat("é", 255), true},
+			{strings.Repeat("😀", 256), "build-01", false}, {"w4", strings.Repeat("é", 256), false},
+		} {
+			run := runNote(t, "", sent, "send", "--to", c.name+"@"+c.host, "x")
+			request := local.Request{Op: "noteTargets", NoteTargets: &protocol.LocalNoteTargets{Name: &c.name, HostLabel: &c.host}}
+			if !c.taken {
+				mustRefuse(t, "long name", run, "pdmux-agent note send: --to <name>@<host> takes names of at most 255 characters each", request)
+				continue
+			}
+			if len(run.asked) == 0 || run.asked[0].NoteTargets == nil || *run.asked[0].NoteTargets.Name != c.name || *run.asked[0].NoteTargets.HostLabel != c.host {
+				t.Errorf("%.20s@%.20s was not asked about: exit %d, %s", c.name, c.host, run.code, run.stderr)
+			}
+			if !contractTakes(request) {
+				t.Errorf("%.20s@%.20s: the contract refuses what was asked", c.name, c.host)
+			}
+		}
+	})
+
 	t.Run("[TC-PDCOORD-149] refuses a --host, a --claim and a note id that is no UUID, and too many ids, and says which", func(t *testing.T) {
 		for _, id := range []string{"build-01", "$3", valueID + "\n", valueID[1:]} {
 			mustRefuse(t, "host "+id, runNote(t, "", sent, "send", "--to", "$3", "--host", id, "x"),
-				"pdmux-agent note send: --host takes a host id (a UUID), not a host's name",
+				"pdmux-agent note send: --host takes a host id (a UUID); with names, write --to <name>@<host>",
 				noteRequest(protocol.LocalNoteTarget{Backend: &tmux, TmuxID: &three, HostID: &id}, "x"))
 			mustRefuse(t, "claim "+id, runNote(t, "", sent, "send", "--claim", id, "x"),
 				"pdmux-agent note send: --claim takes a claim id (a UUID)",

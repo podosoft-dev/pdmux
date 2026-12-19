@@ -340,6 +340,77 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "exec-output-without-seq",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "Without a sequence number a reader cannot tell a new start from more of the same.",
+			"frame": {
+				"type": "execOutput",
+				"output": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"stdout": "x"
+				}
+			}
+		},
+		{
+			"id": "exec-output-negative-seq",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "The count starts at 0.",
+			"frame": {
+				"type": "execOutput",
+				"output": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"seq": -1
+				}
+			}
+		},
+		{
+			"id": "job-state-unknown-word",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "The five states are the contract; a sixth word would be read as none of them.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"state": "paused"
+				}
+			}
+		},
+		{
+			"id": "job-state-without-id",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "A state of no job answers nobody.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"state": "running"
+				}
+			}
+		},
+		{
+			"id": "local-note-targets-empty-name",
+			"direction": "upstream",
+			"expect": "reject",
+			"why": "An empty name is not \"any name\": leaving it out is.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteTargets",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteTargets": {
+						"name": ""
+					}
+				}
+			}
 		}
 	]
 }

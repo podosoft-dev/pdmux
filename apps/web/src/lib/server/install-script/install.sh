@@ -46,7 +46,7 @@ umask 077
 #   5  the server refused the enrollment code
 #   6  the service manager refused to register or start the unit
 #   7  installed and running, but `pdmux-agent doctor` reported a problem
-#   8  stopping the service would end the sessions that are open on this host —
+#   8  stopping the service would end the sessions or the jobs of this host —
 #      nothing was installed and no code was redeemed (see --end-sessions)
 # ---------------------------------------------------------------------------
 
@@ -119,8 +119,8 @@ Options:
   --no-hooks      The agent installs no AI CLI hooks by itself on this host. Without
                   this it adds its own folder to Claude Code's skills and a plugin to
                   opencode, changes no settings of yours, and says so once.
-  --end-sessions  Go on although stopping the service ends the sessions that are open on
-                  this host, with the programs in them. The script keeps them where it
+  --end-sessions  Go on although stopping the service ends the sessions that are open and
+                  the jobs that run on this host, with the programs in them. The script keeps them where it
                   can. Where it cannot, it installs nothing without this and exits 8.
   --dry-run       Download and verify, print what would be done, change nothing.
                   Never contacts the enrollment endpoint, so the code stays unspent.
@@ -701,8 +701,11 @@ keep_sessions() {
 }
 
 # Whether a stop of the service has a session to end: a tmux server, or a session engine
-# that runs a program, in its cgroup (sessionsIn in agent/internal/cli/update_guard.go).
+# that runs a program, in its cgroup, or a detached job (openIn in agent/internal/cli/update_guard.go).
+# `open` names what was found.
 sessions_open() {
+  open='the sessions that are open'
+  jobs_run=0
   group=$(unit_value ControlGroup)
   members=' '
   parents=' '
@@ -730,6 +733,8 @@ sessions_open() {
     esac
     case "$(tr '\000' ' ' 2>/dev/null <"$PROC_DIR/$process/cmdline")" in
       *' session serve '*) engines="$engines $process" ;;
+      # `<agent> job <folder>` beside each job; the folder's name is the job's id.
+      *' job /'*-????-????-????-????????????' '*) jobs_run=1 ;;
     esac
   done
   for process in $engines; do
@@ -739,7 +744,8 @@ sessions_open() {
   for process in $clients; do
     case "$members" in *" $process "*) ;; *) return 0 ;; esac
   done
-  return 1
+  open='the jobs that run'
+  [ "$jobs_run" -eq 1 ]
 }
 
 # Asked before the service is stopped, when nothing is installed yet. A script that comes out
@@ -750,10 +756,10 @@ sessions_or_stop() {
     return 0
   fi
   if [ "$end_sessions" -eq 1 ]; then
-    warn "--end-sessions: the sessions that are open on this host end now, with the programs in them ($why)"
+    warn "--end-sessions: $open on this host end now, with the programs in them ($why)"
     return 0
   fi
-  warn "stopping $UNIT_NAME would end the sessions that are open on this host, with the programs in them: $why"
+  warn "stopping $UNIT_NAME would end $open on this host, with the programs in them: $why"
   warn "to keep them, give the service KillMode=process (systemctl$([ "$user_install" -eq 0 ] || printf ' --user') edit $UNIT_NAME) and run the same command again"
   warn "to end them, run the same command again with --end-sessions (after 'sh -s --')"
   die "$EX_SESSIONS" "nothing was installed and no code was used; the agent goes on as it was"

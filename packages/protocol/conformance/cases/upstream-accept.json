@@ -537,6 +537,198 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "hello-commands",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Live output and jobs are announced in an object of their own; as members of `capabilities` they would fail the whole hello at an older server.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.53",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"capabilities": [
+						"exec"
+					],
+					"commands": {
+						"execOutput": true,
+						"jobs": true
+					}
+				}
+			}
+		},
+		{
+			"id": "hello-commands-partly",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "An agent that has live output but no jobs (Windows) says one; the other is filled in as false, never left unknown.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.1.53",
+					"hostname": "build-1",
+					"os": "linux",
+					"arch": "amd64",
+					"capabilities": [
+						"exec"
+					],
+					"commands": {
+						"execOutput": true
+					}
+				}
+			}
+		},
+		{
+			"id": "exec-output-first",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "The text since the last frame. A stream that printed nothing is left out and reads as empty, not cut.",
+			"frame": {
+				"type": "execOutput",
+				"output": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"seq": 0,
+					"stdout": "naïve 😀\n"
+				}
+			}
+		},
+		{
+			"id": "exec-output-cut",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Text was dropped before this frame of one stream, and the frame says which.",
+			"frame": {
+				"type": "execOutput",
+				"output": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"seq": 7,
+					"stdout": "…end\n",
+					"stderr": "warn\n",
+					"stdoutCut": true
+				}
+			}
+		},
+		{
+			"id": "job-state-running",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A job that runs has no exit code and no end: null, never 0.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"state": "running",
+					"startedAt": 1797580800
+				}
+			}
+		},
+		{
+			"id": "job-state-exited",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "An ended job carries both ends of its output, as execResult does.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"state": "exited",
+					"exitCode": 0,
+					"startedAt": 1797580800,
+					"endedAt": 1797584400,
+					"stdout": "{\"type\":\"result\"}\n",
+					"truncated": true
+				}
+			}
+		},
+		{
+			"id": "job-state-stopped",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "Asked to stop, killed by a signal: -1 with the state that says why.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"state": "stopped",
+					"exitCode": -1,
+					"startedAt": 1797580800,
+					"endedAt": 1797580900
+				}
+			}
+		},
+		{
+			"id": "job-state-lost",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "The agent cannot say how it ended. The exit code stays null: 0 would claim success.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"state": "lost",
+					"startedAt": 1797580800,
+					"message": "The host restarted while the job ran"
+				}
+			}
+		},
+		{
+			"id": "job-state-unknown-refused",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A start that started nothing: no such job here, and a code that says why.",
+			"frame": {
+				"type": "jobState",
+				"job": {
+					"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"state": "unknown",
+					"code": "JOB_LIMIT",
+					"message": "This host runs as many jobs as it may"
+				}
+			}
+		},
+		{
+			"id": "local-note-targets",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A session asks which sessions it can leave a note for, by name and host label; both are optional.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteTargets",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteTargets": {
+						"name": "plan",
+						"hostLabel": "build-2"
+					}
+				}
+			}
+		},
+		{
+			"id": "local-note-targets-all",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "With neither filter the payload is an empty object, not a missing one.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteTargets",
+					"session": {
+						"backend": "native",
+						"sessionId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+					},
+					"noteTargets": {}
+				}
+			}
 		}
 	]
 }

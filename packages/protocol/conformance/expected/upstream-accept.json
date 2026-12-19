@@ -181,6 +181,10 @@
 					"terminal",
 					"git"
 				],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
 				"connectors": {
 					"cloudflared": false
 				},
@@ -484,6 +488,10 @@
 				"capabilities": [
 					"metrics"
 				],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
 				"connectors": {
 					"cloudflared": false
 				},
@@ -634,6 +642,193 @@
 				"session": {
 					"backend": "tmux",
 					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"hello-commands": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.53",
+				"arch": "amd64",
+				"capabilities": [
+					"exec"
+				],
+				"commands": {
+					"execOutput": true,
+					"jobs": true
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"hello-commands-partly": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.1.53",
+				"arch": "amd64",
+				"capabilities": [
+					"exec"
+				],
+				"commands": {
+					"execOutput": true,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-1",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"nativeSessions": false,
+					"screenProtocol": 0
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
+		"exec-output-first": {
+			"output": {
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"seq": 0,
+				"stderr": "",
+				"stderrCut": false,
+				"stdout": "naïve 😀\n",
+				"stdoutCut": false
+			},
+			"type": "execOutput"
+		},
+		"exec-output-cut": {
+			"output": {
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"seq": 7,
+				"stderr": "warn\n",
+				"stderrCut": false,
+				"stdout": "…end\n",
+				"stdoutCut": true
+			},
+			"type": "execOutput"
+		},
+		"job-state-running": {
+			"job": {
+				"code": null,
+				"endedAt": null,
+				"exitCode": null,
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"message": "",
+				"startedAt": 1797580800,
+				"state": "running",
+				"stderr": "",
+				"stdout": "",
+				"timedOut": false,
+				"truncated": false
+			},
+			"type": "jobState"
+		},
+		"job-state-exited": {
+			"job": {
+				"code": null,
+				"endedAt": 1797584400,
+				"exitCode": 0,
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"message": "",
+				"startedAt": 1797580800,
+				"state": "exited",
+				"stderr": "",
+				"stdout": "{\"type\":\"result\"}\n",
+				"timedOut": false,
+				"truncated": true
+			},
+			"type": "jobState"
+		},
+		"job-state-stopped": {
+			"job": {
+				"code": null,
+				"endedAt": 1797580900,
+				"exitCode": -1,
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"message": "",
+				"startedAt": 1797580800,
+				"state": "stopped",
+				"stderr": "",
+				"stdout": "",
+				"timedOut": false,
+				"truncated": false
+			},
+			"type": "jobState"
+		},
+		"job-state-lost": {
+			"job": {
+				"code": null,
+				"endedAt": null,
+				"exitCode": null,
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"message": "The host restarted while the job ran",
+				"startedAt": 1797580800,
+				"state": "lost",
+				"stderr": "",
+				"stdout": "",
+				"timedOut": false,
+				"truncated": false
+			},
+			"type": "jobState"
+		},
+		"job-state-unknown-refused": {
+			"job": {
+				"code": "JOB_LIMIT",
+				"endedAt": null,
+				"exitCode": null,
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"message": "This host runs as many jobs as it may",
+				"startedAt": null,
+				"state": "unknown",
+				"stderr": "",
+				"stdout": "",
+				"timedOut": false,
+				"truncated": false
+			},
+			"type": "jobState"
+		},
+		"local-note-targets": {
+			"local": {
+				"noteTargets": {
+					"hostLabel": "build-2",
+					"name": "plan"
+				},
+				"op": "noteTargets",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"local-note-targets-all": {
+			"local": {
+				"noteTargets": {},
+				"op": "noteTargets",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "native",
+					"sessionId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
 				}
 			},
 			"type": "local"

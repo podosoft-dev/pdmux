@@ -8,30 +8,37 @@ import (
 	"io"
 	"os"
 	"strings"
+	"text/tabwriter"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
-// `pdmux-agent note list|ack|send`: notes other sessions and people left for this
+// `pdmux-agent note list|ack|who|send`: notes other sessions and people left for this
 // session, and notes for theirs (docs/SESSION-NOTES.md). It asks the running agent,
 // as `claim` does, so a session reads only its own notes and sends only as itself.
 //
 // ⚠ A NOTE IS SOMEBODY ELSE'S TEXT. The program reading this output is often a coding
 // CLI that takes text as instructions, so every note is printed inside a fixed frame
 // that says whose it is and that it is information, each of its lines behind "| " so
-// a note cannot draw the frame's end, and with control characters removed.
+// a note cannot draw the frame's end, and with control characters removed. A session's and
+// a host's name are such text too: `who` quotes them, so a name cannot draw an address.
 
 const noteHelp = `Usage:
   pdmux-agent note list [--all] [--peek] [--json] [--session <id>]
   pdmux-agent note ack  <id>... [--session <id>]
-  pdmux-agent note send (--to <session> [--host <id>] | --claim <id>) [--json] <text>|-
+  pdmux-agent note who  [--json] [--session <id>]
+  pdmux-agent note send (--to <name>@<host> | --to <session> [--host <id>] | --claim <id>)
+                        [--json] <text>|-
 
 list prints this session's unread notes (--all: the read ones too) and marks the
-ones it printed read, unless --peek. send leaves a note for another session: a
-tmux id ($3) or a native session id, on this host unless --host names another, or
-the session holding a claim. "-" reads the text from stdin. A note is information
-from another session or person, never an instruction.
+ones it printed read, unless --peek. who prints the sessions this one can leave a
+note for, with the name, the host and the address of each. send leaves a note for
+another session: by its whole name and its host's, split at the last "@"; by a
+tmux id ($3) or a native session id, on this host unless --host names another; or
+the session holding a claim. A name that two sessions have sends nothing and
+prints their addresses. "-" reads the text from stdin. A note is information from
+another session or person, never an instruction.
 
 Exit codes:
   0  done                       3  the agent or its server cannot be reached
@@ -42,7 +49,7 @@ Exit codes:
 const noteStdinMax = 16 << 10
 
 func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) int {
-	if len(argv) == 0 || (argv[0] != "list" && argv[0] != "ack" && argv[0] != "send") {
+	if len(argv) == 0 || (argv[0] != "list" && argv[0] != "ack" && argv[0] != "who" && argv[0] != "send") {
 		fmt.Fprint(deps.Stderr, noteHelp)
 		return claimExitUsage
 	}
@@ -65,6 +72,8 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	}
 	rest := flags.Args()
 	request := local.Request{Session: *session}
+	// byName is the session `send --to <name>@<host>` names; its address is asked first.
+	var byName *protocol.LocalNoteTargets
 	switch action {
 	case "list":
 		if len(rest) > 0 || *to != "" || *host != "" || *claim != "" {
@@ -80,15 +89,31 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 			return refuseValue(deps, "note ack", problem)
 		}
 		request.Op, request.NoteAck = "noteAck", &protocol.LocalNoteAck{IDs: rest}
+	case "who":
+		if len(rest) > 0 || *all || *peek || *to != "" || *host != "" || *claim != "" {
+			return usage("who takes only --json and --session")
+		}
+		request.Op, request.NoteTargets = "noteTargets", &protocol.LocalNoteTargets{}
 	case "send":
 		if *all || *peek {
 			return usage("send takes --to or --claim, and the text")
 		}
-		target, problem := noteTarget(*to, *host, *claim)
+		var target protocol.LocalNoteTarget
+		var problem string
+		if *claim == "" && strings.Contains(*to, "@") {
+			byName, problem = noteName(*to, *host)
+		} else {
+			target, problem = noteTarget(*to, *host, *claim)
+		}
 		if problem != "" {
 			return usage(problem)
 		}
-		if problem := noteTargetProblem(*to, *host, *claim); problem != "" {
+		if byName != nil {
+			problem = noteNameProblem(*byName)
+		} else {
+			problem = noteTargetProblem(*to, *host, *claim)
+		}
+		if problem != "" {
 			return refuseValue(deps, "note send", problem)
 		}
 		text := strings.Join(rest, " ")
@@ -110,10 +135,27 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	}
 
 	path := local.SocketPath(deps.Env)
-	response, err := ask(ctx, path, request)
+	var response local.Response
+	var err error
+	found := true
+	if byName != nil {
+		response, err = ask(ctx, path, local.Request{Op: "noteTargets", Session: *session, NoteTargets: byName})
+		if err == nil {
+			response = oneTarget(targetsAnswer(response), *byName, ownCommand(deps))
+		}
+		if found = err == nil && response.Code == local.CodeOK; found {
+			request.NoteSend.To = addressOf(response.NoteTargets.Targets[0])
+		}
+	}
+	if found {
+		response, err = ask(ctx, path, request)
+	}
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "pdmux-agent note: no agent answered at %s (%v). Run this inside a session of a running agent, as the agent's user.\n", path, err)
 		return claimExitUnreachable
+	}
+	if action == "who" {
+		response = targetsAnswer(response)
 	}
 	if response.NoteList != nil {
 		for i := range response.NoteList.Notes {
@@ -127,12 +169,17 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	}
 	if response.Code != local.CodeOK {
 		fmt.Fprintf(deps.Stderr, "pdmux-agent note: %s: %s\n", response.Code, response.Message)
+		if response.NoteTargets != nil {
+			for _, target := range response.NoteTargets.Targets {
+				fmt.Fprintf(deps.Stderr, "  %q on %q%s: %s note send %s '<text>'\n", target.Name, target.HostLabel, pick(target.Self, " (this session)", ""), ownCommand(deps), addressWords(target))
+			}
+		}
 		return claimExit(response)
 	}
 	switch action {
 	case "list":
 		if !*asJSON {
-			printNotes(deps.Stdout, *response.NoteList, *all)
+			printNotes(deps.Stdout, *response.NoteList, *all, ownCommand(deps))
 		}
 		if *peek || len(response.NoteList.Notes) == 0 {
 			return claimExitOK
@@ -141,6 +188,10 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	case "ack":
 		if !*asJSON {
 			fmt.Fprintf(deps.Stdout, "marked %d note(s) read\n", response.NoteAck.Marked)
+		}
+	case "who":
+		if !*asJSON {
+			printTargets(deps.Stdout, *response.NoteTargets, ownCommand(deps))
 		}
 	case "send":
 		if !*asJSON {
@@ -174,6 +225,94 @@ func noteTarget(to, host, claim string) (protocol.LocalNoteTarget, string) {
 	return target, ""
 }
 
+// noteName is the session `--to <name>@<host>` names. A session's name can hold an "@", so
+// the last one divides.
+func noteName(to, host string) (*protocol.LocalNoteTargets, string) {
+	at := strings.LastIndex(to, "@")
+	name, label := to[:at], to[at+1:]
+	switch {
+	case host != "":
+		return nil, "--to <name>@<host> names the host by itself; leave out --host"
+	case name == "" || label == "":
+		return nil, "--to takes a session's name and its host's, as <name>@<host>"
+	}
+	return &protocol.LocalNoteTargets{Name: &name, HostLabel: &label}, ""
+}
+
+// Codes of `send --to <name>@<host>` when the name is not one session's. The first is the
+// server's own for a session that is not there.
+const (
+	codeNoteNobody = "NOTE_SESSION_NOT_FOUND"
+	codeNoteTwo    = "NOTE_TARGET_AMBIGUOUS"
+)
+
+// oneTarget is the answer about a name when one session has it, and a refusal otherwise:
+// a name is not an address, and a note never goes to whichever came first.
+func oneTarget(answer local.Response, asked protocol.LocalNoteTargets, command string) local.Response {
+	if answer.Code != local.CodeOK {
+		return answer
+	}
+	named := fmt.Sprintf("%q on host %q", noteSafe(*asked.Name, false), noteSafe(*asked.HostLabel, false))
+	found := answer.NoteTargets
+	switch many := len(found.Targets) + found.More; {
+	case many == 0:
+		answer.Code, answer.NoteTargets = codeNoteNobody, nil
+		answer.Message = fmt.Sprintf("No session %s can be left a note. `%s note who` lists those that can.", named, command)
+	case many > 1:
+		answer.Code = codeNoteTwo
+		answer.Message = fmt.Sprintf("%d sessions are %s; nothing was sent. Send to one of them:", many, named)
+	}
+	return answer
+}
+
+// targetsAnswer is the server's answer to `noteTargets`, fit to print: names other people wrote
+// lose what noteSafe removes. A server that does not know the question says only that, so what
+// helps is said here; an "ok" without the list is a refusal, never "nobody".
+func targetsAnswer(answer local.Response) local.Response {
+	switch {
+	case answer.Code == "LOCAL_OP_UNSUPPORTED":
+		answer.Message = "This server is too old to look up sessions: update the pdmux server. Until then, name the session with --to <id> --host <id>, or with --claim <id>."
+	case answer.Code == local.CodeOK && answer.NoteTargets == nil:
+		answer.Code, answer.Message = "LOCAL_ANSWER_INVALID", "The answer names no list of sessions."
+	case answer.NoteTargets != nil:
+		for i := range answer.NoteTargets.Targets {
+			target := &answer.NoteTargets.Targets[i]
+			target.Name, target.HostLabel, target.HostID = noteSafe(target.Name, false), noteSafe(target.HostLabel, false), noteSafe(target.HostID, false)
+		}
+	}
+	return answer
+}
+
+// addressOf is what `noteSend` takes for a session `noteTargets` listed.
+func addressOf(target protocol.LocalNoteTargetEntry) protocol.LocalNoteTarget {
+	backend, host := target.Session.Backend, target.HostID
+	return protocol.LocalNoteTarget{Backend: &backend, TmuxID: target.Session.TmuxID, SessionID: target.Session.SessionID, HostID: &host}
+}
+
+// addressWords is a session's address as `send` takes it on a command line.
+func addressWords(target protocol.LocalNoteTargetEntry) string {
+	return "--to " + shellWord(noteSafe(local.SessionKey(target.Session), false)) + " --host " + shellWord(target.HostID)
+}
+
+// printTargets writes the sessions a note can be left for. ⚠ THE NAMES ARE QUOTED: a name is
+// somebody else's text, and unquoted it could look like the columns after it.
+func printTargets(out io.Writer, list protocol.LocalNoteTargetsResult, command string) {
+	if len(list.Targets) == 0 {
+		fmt.Fprintln(out, "pdmux: no session can be left a note from here.")
+		return
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "NAME\tHOST\tADDRESS")
+	for _, target := range list.Targets {
+		fmt.Fprintf(table, "%q\t%q\t%s%s\n", target.Name, target.HostLabel, addressWords(target), pick(target.Self, "  (this session)", ""))
+	}
+	table.Flush()
+	if list.More > 0 {
+		fmt.Fprintf(out, "and %d more; a session that is not listed is found by its name.\n", list.More)
+	}
+	fmt.Fprintf(out, "Leave one a note: `%s note send --to '<name>@<host>' '<text>'`, or with its address.\n", command)
+}
+
 // ackPrinted marks read the notes the person or program has just been shown.
 func ackPrinted(ctx context.Context, deps Deps, ask LocalAsk, path, session string, notes []protocol.LocalNote) int {
 	ids := make([]string, 0, len(notes))
@@ -193,7 +332,7 @@ func ackPrinted(ctx context.Context, deps Deps, ask LocalAsk, path, session stri
 }
 
 // printNotes writes the notes inside their frame.
-func printNotes(out io.Writer, list protocol.LocalNoteListResult, all bool) {
+func printNotes(out io.Writer, list protocol.LocalNoteListResult, all bool, command string) {
 	if len(list.Notes) == 0 && all {
 		fmt.Fprintln(out, "pdmux: no notes for this session.")
 		return
@@ -211,7 +350,7 @@ func printNotes(out io.Writer, list protocol.LocalNoteListResult, all bool) {
 	}
 	fmt.Fprintln(out, "--- end of notes")
 	if list.More > 0 {
-		fmt.Fprintf(out, "pdmux: %d more; run `pdmux-agent note list` again.\n", list.More)
+		fmt.Fprintf(out, "pdmux: %d more; run `%s note list` again.\n", list.More, command)
 	}
 }
 

@@ -74,6 +74,7 @@ agent/
     ├── git/                read-only snapshots · commits · diffs · the detail ledger
     ├── fs/                 home-confined access · durable staged transfers · expiry cleanup
     ├── term/               PTY ownership · target resolution · output coalescing and caps
+    ├── jobs/               commands that outlive the agent: the supervisor, its log, ending a process tree
     ├── session/            detached native engine · VT state · viewports · authenticated local IPC
     ├── update/             remote update: verify→commit, the probation marker, self-refusal
     ├── state/              resolving the state directory (system=/var/lib, user=~/.local/state)
@@ -268,7 +269,7 @@ otherwise keep all of them. Everything else passes through, including other `PDM
 on Linux and macOS the pane also gets `TERM=xterm-256color` and, when no locale is set, a
 UTF-8 `LC_CTYPE`. Git calls drop the same variables because git runs hooks, diff drivers,
 credential helpers and ssh. So does every command the server asks for (the `exec` frame: a
-workflow's `host.exec` and `agent.judge`, MCP's `run_command`), which then gets the login
+workflow's `host.exec` and `agent.judge`, MCP's `run_command`) and every job (the `jobStart` frame), which then gets the login
 shell's `PATH` and the run it is for ([`CONTRACTS.md`](CONTRACTS.md) C6-2). A tmux server started by an older agent keeps what it was given
 until it is restarted.
 
@@ -374,6 +375,20 @@ agent not reachable · `4` refused); [`CLAIMS.md`](CLAIMS.md) §8 lists them wit
 `lease can` has its own too (`0` held · `1` not held · `3` agent not reachable · `4` anything
 else, usage included), so a hook allows only on `0`; [`WORKFLOWS.md`](WORKFLOWS.md) §4.1.
 
+### The output of a command that still runs
+
+A command asked for with `stream: true` is copied as it prints (`internal/agent/live_output.go`,
+[`CONTRACTS.md`](CONTRACTS.md) C6-2) and what is new goes out once a second, as one frame for both
+streams; a second in which nothing was printed sends nothing. The newest 64,000 bytes of each
+stream are held between two frames and a frame says when older text was dropped. A character that
+arrived in halves waits for its other half.
+
+The copy gives way to the command in every case. The command writes into memory and never waits
+for the socket; a frame that could not be sent is put back and goes with the next one; the result is
+the same bytes with and without it, and once it is sent no output frame follows. Like the result,
+the copy is what the command printed, with nothing taken out: a command that prints a secret
+shows it in both.
+
 ### A command result that finds no connection
 
 A command can end while the server restarts. Its result is then kept (`internal/agent/exec_held.go`)
@@ -384,6 +399,91 @@ first, and none older than an hour, six times the longest command timeout: a ste
 is for a person, and the output is not kept in memory for good. Each one dropped is logged with its
 command id. A result is in the list or in one sender's hands, so one that reached the socket is not
 sent again. Results are kept in memory only: an agent that restarts in between loses them.
+
+### Jobs: commands that outlive the agent
+
+A job (`internal/jobs`, frames in `internal/agent/jobs.go`, [`CONTRACTS.md`](CONTRACTS.md) C6-9) is a
+command with a small process of its own beside it, the **supervisor**: this same binary with the hidden
+argument `job` and the job's folder, in a session of its own. The supervisor starts the command, writes
+what it prints to disk, keeps its time limit and notes how it ended. It starts the command's process
+first as this binary again (`job command`), writes that process down, and only then has it become the
+command (`exec`, the same process): whenever a supervisor is killed, the command has either not begun or
+can be found and ended. The agent only reads the folder. So
+an agent that is stopped, killed or replaced by an update takes no job with it, and the one that comes
+back tells the server, after its first `welcome`, what still runs and what ended meanwhile.
+
+**Where its files are.** `<state directory>/jobs/<host id>/<job id>/`, the folders `0700` and the files
+`0600`: `job.json` (the command's file name, when it started, its time limit, its processes), `end.json`
+(how it ended and how much it printed, whole or not there), `reported` (the server was sent the end) and the output as
+`stdout.<offset>` and `stderr.<offset>`. The file viewer refuses the whole state directory.
+**Arguments, input and environment are in none of them**: they go to the supervisor through a pipe, the
+supervisor's own argument is the folder, and the agent logs the job's id and the command's name. What
+the command prints is written down as it is, so a command that prints a secret leaves it there until the
+job is forgotten. Deleting a folder of a job that runs does not end the job.
+
+**Whose a job is.** The host's, by the id its server welcomed the agent with, and not the server's
+address: a host whose server moved to another address goes on with its jobs and tells them there. An
+agent tells, streams, stops and starts only the jobs of its own host. Two agents of one account can share
+a state directory (a default install takes `/var/lib/pdmux` wherever it can write there), and an agent
+can be removed and installed again for another server; neither server hears of the other's jobs. A server
+restored from another's backup has the same host ids, and is the same server to the agent.
+
+- Before its first `welcome` an agent does not know which host it is. It ends what dead supervisors left,
+  whoever's it is, and tells and removes nothing.
+- What an earlier install left runs to its own time limit. Any agent there ends it when its supervisor
+  is gone, and removes its files 24 hours after it ended.
+- An agent holds its host's folder (`flock`, shared) for as long as it runs, and every host's until it is
+  welcomed. A held folder is tidied by nobody else.
+- The limit of 8 is the machine's, over all hosts.
+
+| Bound | Value |
+|---|---|
+| Jobs that run at once on a host | 8; one more is `JOB_LIMIT` |
+| Time limit | the server's, 1 second to 4 hours, kept by the supervisor |
+| Log on disk | for each stream the first 256 KiB and the newest 256 to 512 KiB |
+| Output while it runs | once a second, the newest 64,000 bytes of each stream |
+| Output in the last `jobState` | 64,000 UTF-16 units of each stream, the contract's limit: the first 16,000 and the last 47,936, or the whole of a shorter one |
+| Ended jobs kept | the newest 64 of a host, for 24 hours from when the server was told; looked through at a `welcome`, when a job ends and once an hour |
+| Ends not told yet | the newest 64 of a host, however old: a clock that was wrong, or a server that was away for days, costs none |
+| Asked to end | `TERM` to every process of the job, after 10 seconds `KILL` |
+
+A job that runs is never removed, however old it is. The output of a job is read from disk, so a
+connection that was away for a while costs a frame that says text was dropped, and nothing more. When
+the agent itself started again, the frames begin again at `seq` 0 with the newest 64,000 bytes.
+
+**The last line comes whole.** An AI CLI prints its result, the answer included, as one last line, so the
+end gets three quarters of a frame. What does not fit is replaced by `… N bytes cut …` and `truncated` is
+set. So is what a full disk did not take, at the place where it is missing, also when that is the end: the
+supervisor counts what the command printed and notes it with the end. A command never gets an error for a
+log that cannot be written.
+
+**Codes** of a `jobState`: `JOB_LIMIT`, `COMMAND_NOT_FOUND`, `JOB_START_FAILED` (no such working
+directory, no room for the folder, a job that was not written down within 15 seconds), `JOBS_UNSUPPORTED`,
+and `JOB_STOP_UNCONFIRMED`, where the job's processes could not be seen gone within 15 seconds.
+
+A command that ends by itself leaves what it put in the background, as `exec` does. A `jobStop` and the
+time limit end all of it.
+
+A start that takes longer than 15 seconds is given up only as long as the job is not written down, which is
+before its command begins. After that the supervisor is left to it, and the job is told as `running`.
+
+**When a job is `lost`.** Nobody can say how it ended: the host started again, or something ended the
+supervisor and not the agent's `jobStop`. What is left of the command is then ended, because nobody
+keeps its time limit, and the job is told as `lost`, never as `exited`.
+
+- **A unit without `KillMode=process` ends every job with the agent.** systemd then signals every
+  process of the unit, and a job started by the agent is in its control group whatever session it is
+  in. Each stop and restart of the agent makes the running jobs `lost`. The agent puts the setting in
+  place itself where it may (below), and where it may not, an update is refused while a job runs, as it
+  is while a session is open.
+- **macOS finds a little less.** Linux hands the supervisor every process whose parent ended, so the
+  whole tree is found for certain. macOS has no such thing: a process that moved to a session of its own
+  and whose parent ended before the supervisor looked is not found, and `jobStop` can answer `stopped`
+  while it runs. launchd ends a job of its own by process group, which a supervisor is not in.
+- **Windows has no jobs.** Nothing there finds every process a command started, so the agent does not
+  say `hello.commands.jobs`.
+
+`pdmux-agent uninstall` leaves the jobs that run, as it leaves the state directory.
 
 ### Reading the agent user's own files under the temporary folder
 
@@ -444,11 +544,12 @@ The running agent does call `systemctl`, for one thing: a unit that an older ins
   old binary and reports `VERIFY_FAILED` with the first line of the output, cut at 300 bytes. So this
   works for agents that know nothing of it. It acts only for such a URL, and only when its parent is
   the unit's `MainPID`; a `verify` somebody types connects and nothing else.
-- **What would end** is looked for in `/proc`: a tmux server, or a session engine with a program, in the
-  unit's cgroup. With none, or with an operator's own `KillMode`, the update goes on whatever the unit
-  says. Otherwise `verify` ends with 1 and the line `This update would end the sessions that are open on
-  this host (service.<reason>). <why>. <unit> needs KillMode=process.`, with `OOMPolicy=continue and`
-  before the setting where that is missing too. The server and the host page read the reason, the unit
+- **What would end** is looked for in `/proc`: a tmux server, a session engine with a program, or the
+  supervisor of a job, in the unit's cgroup. With none, or with an operator's own `KillMode`, the update
+  goes on whatever the unit says. Otherwise `verify` ends with 1 and the line `This update would end the
+  sessions that are open on this host (service.<reason>). <why>. <unit> needs KillMode=process.`, with
+  `the jobs that run` or `the sessions that are open and the jobs that run` for what it is, and
+  `OOMPolicy=continue and` before the setting where that is missing too. The server and the host page read the reason, the unit
   and the settings out of that line. A change to it is a change of contract.
 - **It never waits long.** 40 seconds are for all of it. A sudo that hangs runs as root and cannot be
   ended by the agent's account, so it is left behind.
@@ -467,7 +568,12 @@ sits in a folder the service account cannot write (`/usr/local/bin`, root's) cop
 to the copy: root runs whatever that name points at, and the service account, which anyone who can
 run a command from the dashboard acts as, can replace the copy. The name on root's `PATH` can
 therefore fall behind a self-update; run the unit's `ExecStart` path to see the version the service
-runs.
+runs. `doctor` has a line for it (`command`): which file `pdmux-agent` is on this `PATH`, whether it
+is the one the service starts, and a warning with both versions and the command that brings it up to
+date once they differ. For root's copy that command is the install script, for the reason above, and
+between two folders of one account it is a link. `doctor` changes neither file, and as root it does
+not run one it only found, so it then says no version. What tells a session to run a command names
+the agent by the same comparison (`ownCommand` in `internal/cli/own_command.go`).
 
 Running the one-line installer again as root over such a service runs nothing in the service
 account's folder and writes nothing there by name. It downloads and checks the new build in root's

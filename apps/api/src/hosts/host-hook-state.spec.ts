@@ -78,7 +78,7 @@ describe("[TC-PDHOST-052] the server keeps each host's latest hook state", () =>
     await service.applyHello(host.id, {
       agentVersion: "0.1.48", protocolVersion: 1, hostname: "h", os: "linux", arch: "amd64", capabilities: [],
       connectors: { cloudflared: false }, address: "", update: { canRestart: false, restartMode: "none" },
-      terminal: { nativeSessions: false, screenProtocol: 0 },
+      terminal: { nativeSessions: false, screenProtocol: 0 }, commands: { execOutput: false, jobs: false },
     } as AgentHello);
     expect((await service.getView(ORG, host.id)).hookState).toEqual(reading);
     const later: HookState = { checkedAt: reading.checkedAt + 60, programs: [{ id: "claude", state: "installed", found: 10, expected: 10, version: "2.1.346" }] };

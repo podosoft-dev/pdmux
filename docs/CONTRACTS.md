@@ -410,7 +410,7 @@ rather than in the agent's good intentions.
 
 ```
 server -> agent   { type: 'exec', exec: { commandId, command, args[], cwd|null, timeoutMs, stdin?,
-                                         context?: { runId, workflowId, nodeId } } }
+                                         context?: { runId, workflowId, nodeId }, stream? } }
 agent  -> server  { type: 'execResult', result: { commandId, exitCode, stdout, stderr,
                                                   truncated, timedOut, code|null, message } }
 ```
@@ -475,6 +475,32 @@ sent to a caller.
 the frame, so the server reads the capability before sending — otherwise the caller waits for an
 answer that is not coming. `MIN_SUPPORTED_AGENT` is not raised (an old agent is not incompatible;
 it just lacks this feature).
+
+### Output while the command runs (`execOutput`)
+
+An `execResult` comes when the command has ended, so a step that takes minutes shows nothing for
+minutes. `exec.stream: true` asks for the output as it comes.
+
+```
+agent  -> server  { type: 'execOutput', output: { commandId, seq, stdout, stderr,
+                                                  stdoutCut, stderrCut } }
+```
+
+- Each frame carries **the new text** of both streams since the last one, at most 64,000 bytes of
+  each (`EXEC_OUTPUT_MAX`). When more than that piled up, the newest is kept and `stdoutCut` or
+  `stderrCut` says that text before it was dropped. A character is never split over two frames.
+- `seq` counts 0, 1, 2 … for one command. **0 begins again**: the reader replaces what it had
+  instead of adding to it. That happens when the agent of a job restarted.
+- ⚠ **It is to look at, not to decide by.** A frame can be lost with its connection and none
+  comes after the result. `execResult` is the record, and it is the same bytes whether or not the
+  output was asked for.
+- ⚠ **It can hold what the result can**: whatever the command printed. It goes only to somebody
+  who may read the step's output.
+
+⚠ **`hello.commands.{execOutput,jobs}` says what the agent has**, in an object of its own for the
+reason `hello.update` is one ([C6-1](#c6-1-remote-update-frames)): as members of `capabilities`
+the two would fail the whole `hello` at an older server. An agent from before has neither, ignores
+`stream`, and drops a job frame without an answer, so the server reads this before it asks.
 
 ---
 
@@ -863,9 +889,11 @@ operation name says which, and its payload sits under the key of the same name.
 
 ```
 agent  -> server  { type: 'local', local: { requestId, op, session: { backend, sessionId?|tmuxId? },
-                                            claimSet?|claimCheck?|claimRelease?|grantCheck? } }
+                                            claimSet?|claimCheck?|claimRelease?|grantCheck?|
+                                            noteTargets? } }
 server -> agent   { type: 'localResult', result: { requestId, op, code, message,
-                                                   claimSet?|claimCheck?|claimRelease?|grantCheck? } }
+                                                   claimSet?|claimCheck?|claimRelease?|grantCheck?|
+                                                   noteTargets? } }
 ```
 
 - ⚠ **`session` is the agent's finding, not the caller's word.** The agent names the session
@@ -873,7 +901,8 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   anything is sent. The server acts as that session on the host the connection is
   authenticated as; nothing in the frame names a host.
 - `op` is an open name (`LOCAL_OP_PATTERN`, `[a-z][A-Za-z0-9]{0,31}`): `claimSet`,
-  `claimCheck`, `claimRelease` and `grantCheck` today. A server that knows the frame but not the operation
+  `claimCheck`, `claimRelease`, `grantCheck` and `noteTargets` here, and the notes' own
+  `noteList`, `noteAck` and `noteSend` ([`SESSION-NOTES.md`](SESSION-NOTES.md)). A server that knows the frame but not the operation
   answers `LOCAL_OP_UNSUPPORTED`. A new question adds an operation and a payload key, not a
   frame.
 - The payloads hold what `PUT /claims`, `POST /claims/check` and a release take, with the same
@@ -884,6 +913,14 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   `{ held }`: whether the live lease on the asking session, in the host's organization, holds
   that grant now. No lease is `held: false`, never an error. It is read every time and not
   audited.
+- `noteTargets` carries `{ name?, hostLabel? }`, each a whole name, and answers `{ targets[],
+  more }`: the sessions the asking one can leave a note for. `noteSend` takes a session id and a
+  host id, and a program inside a session has no other way to learn them. A target is `{ name,
+  hostLabel, hostId, session, self }`; `hostId` and `session` are what `noteSend.to` takes, and
+  `self` marks the asking session. ⚠ **A name is not an address**: two sessions can share one, so
+  the caller chooses between them rather than taking the first. At most 50 travel
+  (`LOCAL_NOTE_TARGETS_MAX`) and `more` counts the rest. `targets` is required, so nobody is `ok`
+  with `[]`, while a server that does not know the question answers `LOCAL_OP_UNSUPPORTED`.
 - ⚠ **`code` is an open string**: `ok`, the claims service's own codes (`CLAIM_…`),
   `LOCAL_RATE_LIMITED` (60 requests a minute for each host), `LOCAL_REQUEST_INVALID`,
   `HOST_NOT_FOUND` or `LOCAL_FAILED`.
@@ -936,6 +973,62 @@ agent  -> server  { type: 'sessionCheckResult', result: { commandId, code, messa
   `AGENT_BUSY`, `CHECK_INVALID`), an open string as a dispatch's is.
 - An agent older than 0.1.49 does not know the frame; a server checks the version first and
   fails the step with `AGENT_TOO_OLD`.
+
+---
+
+## C6-9. Job frames (`jobStart` / `jobStop` / `jobCheck` → `jobState`)
+
+A job is a command that **outlives the connection and the agent**. An `exec` is the agent's own
+child and its answer lives in the agent's memory, so an agent that restarts (every update
+restarts it) takes the command or its result with it. A job runs apart from the agent, writes its
+output and its end to the host's disk, and is found again by the agent that comes back.
+
+```
+server -> agent   { type: 'jobStart', job: { jobId, command, args[], cwd|null, timeoutMs, stdin?,
+                                             context?, stream? } }
+server -> agent   { type: 'jobStop', jobId }
+server -> agent   { type: 'jobCheck', jobIds[] }
+agent  -> server  { type: 'jobState', job: { jobId, state, exitCode|null, startedAt|null,
+                                             endedAt|null, timedOut, stdout, stderr, truncated,
+                                             code|null, message } }
+```
+
+`command`, `args`, `cwd`, `stdin`, `context` and `stream` mean what they mean in `exec`: no shell,
+the same environment, the same resolution of the executable. `timeoutMs` is 1 second to 4 hours
+(`JOB_TIMEOUT_MAX_MS`) and **has no default**. While the job runs its output travels as
+`execOutput` with the job's id in `commandId`.
+
+| `state` | Meaning |
+|---|---|
+| `running` | it runs |
+| `exited` | it ended by itself, or at its time limit (`timedOut`); `exitCode` is the verdict, `-1` for a signal |
+| `stopped` | it ended because a `jobStop` asked |
+| `lost` | it ran, and **how it ended cannot be known**: the host restarted, or what watched it was killed |
+| `unknown` | this host has no such job. With a `code` it answers a `jobStart` that started nothing |
+
+- ⚠ **The server names the job, and one name starts one job.** The same `jobId` again starts
+  nothing and is answered with the state of the job that has it. A server that does not know
+  whether its start arrived sends it again.
+- ⚠ **`lost` is not a failure of the command.** It may have finished its work; `exitCode` is
+  `null`, never `0` and never `-1`. Whether to run it again is for a person or the workflow.
+- Every `jobStart` and `jobStop` is answered, and a `jobCheck` (at most 64 ids) once for each id.
+  The agent also sends a `jobState` when a job ends, and after each `welcome` for every job that
+  runs and every end it could not send. **The same state can arrive twice.**
+- The server sends a `jobCheck` for every job it still waits for after each `welcome`, and once a minute: an end the agent
+  wrote to a connection that was already dying counts as sent there, and is found in no other way.
+- **`jobStop` is answered when the job's processes are gone**, not when the signal was sent. If
+  that could not be confirmed the state stays `running` with `code: 'JOB_STOP_UNCONFIRMED'`.
+- `stdout` and `stderr` are empty while a job runs. An ended one carries the start and the end of
+  each stream, marked as in `execResult`, with more of the end: the last line of an AI CLI is its
+  result. `truncated` also says that the host's disk did not take a part.
+- **A job is the host's that the `welcome` named** (`hostId`). An agent tells and stops no job another
+  host's server asked for, also where two agents share a machine and an account.
+- The agent keeps an ended job for a set time and then forgets it: `unknown` without a `code` can
+  mean that too. The numbers are in [`AGENT_GO.md`](AGENT_GO.md).
+- ⚠ **`code` is an open string**: `JOB_LIMIT`, `COMMAND_NOT_FOUND`, `JOB_STOP_UNCONFIRMED` and
+  others the agent documents.
+- An agent that cannot end a process tree safely does not say `hello.commands.jobs`; the server
+  sends it no job frame and says so to whoever asked.
 
 ---
 

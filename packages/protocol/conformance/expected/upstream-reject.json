@@ -21,6 +21,11 @@
 		"local-op-not-a-name": "local.op: Invalid string: must match pattern /^[a-z][A-Za-z0-9]{0,31}$/",
 		"local-grant-not-a-name": "local.grantCheck.grant: Invalid string: must match pattern /^[a-z][a-z0-9-]{0,31}$/",
 		"local-note-list-past-limit": "local.noteList.limit: Too big: expected number to be <=20",
-		"local-note-send-empty-text": "local.noteSend.text: Too small: expected string to have >=1 characters"
+		"local-note-send-empty-text": "local.noteSend.text: Too small: expected string to have >=1 characters",
+		"exec-output-without-seq": "output.seq: Invalid input: expected number, received undefined",
+		"exec-output-negative-seq": "output.seq: Too small: expected number to be >=0",
+		"job-state-unknown-word": "job.state: Invalid option: expected one of \"running\"|\"exited\"|\"stopped\"|\"lost\"|\"unknown\"",
+		"job-state-without-id": "job.jobId: Invalid input: expected string, received undefined",
+		"local-note-targets-empty-name": "local.noteTargets.name: Too small: expected string to have >=1 characters"
 	}
 }

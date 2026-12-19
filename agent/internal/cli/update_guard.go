@@ -11,18 +11,19 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/jobs"
 	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
 )
 
 // An update replaces the binary and ends the agent, and systemd starts the new one. On a unit
-// without KillMode=process that end takes every tmux server and session engine with it. The new
-// agent repairs the unit when it starts, which is too late for this one restart, and the agent
+// without KillMode=process that end takes every tmux server, session engine and detached job with
+// it. The new agent repairs the unit when it starts, which is too late for this one restart, and the agent
 // that is updating may be a version that knows nothing of any of it.
 //
 // What every version does is run the new binary before the swap, as `verify` (internal/update,
 // verify.go), and keep the old one when that fails. So the new binary has the service put right
-// then, and fails that run where sessions would end and it cannot.
+// then, and fails that run where sessions or jobs would end and it cannot.
 
 // guardTime is for all of this. The agent that waits gives the run 60 seconds, and the
 // connection may have had 8 of them.
@@ -50,9 +51,10 @@ func NewUpdateGuard(off bool) *ServiceRepair {
 	return guard
 }
 
-// KeepSessions makes sure that the restart after an update leaves this host's sessions running.
-// It returns why the update must not go on, "" when it may: the sessions stay, there are none,
-// an operator decided it, or the agent that started this is not a service of systemd.
+// KeepSessions makes sure that the restart after an update leaves this host's sessions and
+// detached jobs running. It returns why the update must not go on, "" when it may: they stay,
+// there are none, an operator decided it, or the agent that started this is not a service of
+// systemd.
 func (s *ServiceRepair) KeepSessions(ctx context.Context) string {
 	if s.host.goos != "linux" {
 		return ""
@@ -88,10 +90,11 @@ func (s *ServiceRepair) KeepSessions(ctx context.Context) string {
 			reason = repairUnknown
 		}
 	}
-	if !sessionsIn(s.proc, unitPath(own, unit.name)) {
+	sessions, running := openIn(s.proc, unitPath(own, unit.name))
+	if !sessions && !running {
 		return ""
 	}
-	return updateRefusal(unit, look.missing, reason, err)
+	return updateRefusal(unit, look.missing, reason, err, sessions, running)
 }
 
 // keepsSessions is whether a stop of the service leaves what its terminals run, or an operator
@@ -105,7 +108,7 @@ func (l serviceLook) keepsSessions() bool {
 // updateRefusal is the one line an agent passes on to the server. The host page reads the
 // reason's code, the unit and the settings out of it (apps/web, service-words.ts). It names all
 // that are missing: a person runs one command, and the file it writes is theirs from then on.
-func updateRefusal(unit serviceUnit, missing []serviceSetting, reason string, err error) string {
+func updateRefusal(unit serviceUnit, missing []serviceSetting, reason string, err error, sessions, running bool) string {
 	why := repairReasons[reason]
 	switch reason {
 	case repairOff:
@@ -117,7 +120,14 @@ func updateRefusal(unit serviceUnit, missing []serviceSetting, reason string, er
 	case "", repairNotApplied:
 		reason, why = repairNotApplied, "systemd does not use that setting now"
 	}
-	head := "This update would end the sessions that are open on this host (service." + reason + "). " + why
+	ends := "the sessions that are open"
+	switch {
+	case sessions && running:
+		ends += " and the jobs that run"
+	case running:
+		ends = "the jobs that run"
+	}
+	head := "This update would end " + ends + " on this host (service." + reason + "). " + why
 	needs := "KillMode=process"
 	if slices.ContainsFunc(missing, func(s serviceSetting) bool { return s.key == "OOMPolicy" }) {
 		needs = "OOMPolicy=continue and " + needs
@@ -158,10 +168,11 @@ func unitPath(cgroup, unit string) string {
 	return ""
 }
 
-// sessionsIn is whether a tmux server, or a session engine that has a program, runs in the unit
-// of path. They are read from proc and not asked: a tmux server may be on any socket, and an
-// engine of any version.
-func sessionsIn(proc, path string) bool {
+// openIn is what runs in the unit of path and would end with it: sessions is whether a tmux
+// server, or a session engine that has a program, does, and running whether a detached job
+// (internal/jobs) does, whichever agent it is of. They are read from proc and not asked: a
+// tmux server may be on any socket, and an engine of any version.
+func openIn(proc, path string) (sessions, running bool) {
 	unit := path[strings.LastIndexByte(path, '/')+1:]
 	entries, _ := os.ReadDir(proc)
 	parents, engines, unnamed := map[string]string{}, []string{}, []string{}
@@ -185,27 +196,28 @@ func sessionsIn(proc, path string) bool {
 			continue
 		}
 		parents[pid] = rest[1]
-		if strings.HasPrefix(name, "tmux: server") {
-			return true
-		}
+		sessions = sessions || strings.HasPrefix(name, "tmux: server")
 		if name == "tmux" {
 			unnamed = append(unnamed, pid)
 		}
-		// `<engine> session serve --root <folder>`, as the agent starts it.
-		if argv := strings.Split(read("cmdline"), "\x00"); len(argv) > 2 && argv[1] == "session" && argv[2] == "serve" {
+		// `<engine> session serve --root <folder>`, and `<agent> job <folder>` beside each job, as
+		// the agent starts them.
+		argv := strings.Split(read("cmdline"), "\x00")
+		if len(argv) > 2 && argv[1] == "session" && argv[2] == "serve" {
 			engines = append(engines, pid)
 		}
+		running = running || jobs.IsSupervisor(argv)
 	}
 	for _, pid := range unnamed {
 		// An old tmux has one name for both. The agent starts a client, a server has left it.
 		if _, inUnit := parents[parents[pid]]; !inUnit {
-			return true
+			sessions = true
 		}
 	}
 	for _, parent := range parents {
 		if slices.Contains(engines, parent) {
-			return true
+			sessions = true
 		}
 	}
-	return false
+	return sessions, running
 }

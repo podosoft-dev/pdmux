@@ -4,10 +4,14 @@ package activity
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Snapshot reads the process table. ok is false when it cannot be read.
@@ -73,7 +77,35 @@ func parseStat(pid int, stat []byte) (Proc, bool) {
 	if tpgid < 0 {
 		tpgid = 0
 	}
-	return Proc{PID: pid, PPID: ppid, PGID: pgid, TPGID: tpgid, Comm: string(stat[open+1 : closing])}, true
+	start, _ := startField(stat)
+	return Proc{
+		PID: pid, PPID: ppid, PGID: pgid, TPGID: tpgid, Comm: string(stat[open+1 : closing]),
+		Start: start, Zombie: endedState(fields[0]),
+	}, true
+}
+
+// endedState says a process state letter is that of a process that has ended.
+func endedState(letter string) bool { return letter == "Z" || letter == "X" || letter == "x" }
+
+// Started is when pid started (Proc.Start), and "" for a process that is gone or has
+// ended and waits for its parent. An error says that it could not be read, which is
+// neither: an agent out of descriptors must not take a running process for a gone one.
+func Started(pid int) (string, error) {
+	stat, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	proc, ok := parseStat(pid, stat)
+	if !ok || proc.Start == "" {
+		return "", fmt.Errorf("the state of process %d cannot be read", pid)
+	}
+	if proc.Zombie {
+		return "", nil
+	}
+	return proc.Start, nil
 }
 
 // processStart is when pid started, in clock ticks after boot (the 22nd field

@@ -7,6 +7,30 @@ type Proc struct {
 	// terminal, or 0 when it has none or the platform cannot say.
 	TPGID int
 	Comm  string
+	// Start is when the process started, in the platform's own form: the same for its
+	// whole life, and different for a later process given the same pid. "" when the
+	// platform did not say.
+	Start string
+	// Zombie has ended and waits for its parent to ask how.
+	Zombie bool
+}
+
+// Processes is the process table as a list. ok is false when it could not be read,
+// which says nothing about what runs.
+func Processes() ([]Proc, bool) {
+	table, ok := Snapshot()
+	if !ok {
+		return nil, false
+	}
+	taken, ok := table.(*snapshot)
+	if !ok {
+		return nil, false
+	}
+	procs := make([]Proc, 0, len(taken.procs))
+	for _, proc := range taken.procs {
+		procs = append(procs, proc)
+	}
+	return procs, true
 }
 
 // Table is a snapshot of the host's processes, taken once per pass.

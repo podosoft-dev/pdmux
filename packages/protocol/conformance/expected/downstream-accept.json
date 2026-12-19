@@ -323,6 +323,127 @@
 				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 			},
 			"type": "localResult"
+		},
+		"exec-stream": {
+			"exec": {
+				"args": [
+					"test"
+				],
+				"command": "make",
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"cwd": null,
+				"stream": true,
+				"timeoutMs": 30000
+			},
+			"type": "exec"
+		},
+		"exec-without-stream": {
+			"exec": {
+				"args": [],
+				"command": "uptime",
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"cwd": null,
+				"timeoutMs": 30000
+			},
+			"type": "exec"
+		},
+		"job-start": {
+			"job": {
+				"args": [
+					"-p",
+					"--output-format",
+					"stream-json"
+				],
+				"command": "claude",
+				"context": {
+					"nodeId": "fix",
+					"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+				},
+				"cwd": "/home/dev/project",
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"stdin": "Fix the failing test.\n",
+				"stream": true,
+				"timeoutMs": 14400000
+			},
+			"type": "jobStart"
+		},
+		"job-start-least": {
+			"job": {
+				"args": [],
+				"command": "make",
+				"cwd": null,
+				"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"timeoutMs": 1000
+			},
+			"type": "jobStart"
+		},
+		"job-stop": {
+			"jobId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+			"type": "jobStop"
+		},
+		"job-check": {
+			"jobIds": [
+				"7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+				"3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			],
+			"type": "jobCheck"
+		},
+		"local-result-note-targets": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteTargets": {
+					"more": 3,
+					"targets": [
+						{
+							"hostId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+							"hostLabel": "build-2",
+							"name": "plan",
+							"self": false,
+							"session": {
+								"backend": "tmux",
+								"tmuxId": "$4"
+							}
+						},
+						{
+							"hostId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+							"hostLabel": "build-1",
+							"name": "plan",
+							"self": true,
+							"session": {
+								"backend": "native",
+								"sessionId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+							}
+						}
+					]
+				},
+				"op": "noteTargets",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-note-targets-none": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteTargets": {
+					"more": 0,
+					"targets": []
+				},
+				"op": "noteTargets",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-note-targets-unsupported": {
+			"result": {
+				"code": "LOCAL_OP_UNSUPPORTED",
+				"message": "",
+				"op": "noteTargets",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
 		}
 	},
 	"rejected": {}

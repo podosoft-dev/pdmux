@@ -14,7 +14,8 @@ import (
 // Claude Code's hook may add a line to what the model reads (`additionalContext`).
 // The hook uses it for one thing: to say that notes are waiting for this session,
 // with their count and how to read them. Never their text: the text is fetched by
-// `pdmux-agent note list`, inside its frame (docs/SESSION-NOTES.md).
+// `pdmux-agent note list`, inside its frame (docs/SESSION-NOTES.md). The line names the
+// agent as the session's shell can run it (ownCommand).
 //
 // Measured with Claude Code 2.1.346 (docs/SESSION-NOTES.md): the line reaches the
 // model on SessionStart, UserPromptSubmit and PostToolUse; on Stop it would start
@@ -41,7 +42,7 @@ const noteHookWait = time.Second
 // hook goes on with the last count it knew: a CLI that starts is told that, and any
 // other event says nothing new. Every other failure is silence. The hook never fails
 // the CLI's turn for any of it.
-func hookNotes(ctx context.Context, event, key string, store *activity.HookStore, ask LocalAsk, path string, now time.Time) string {
+func hookNotes(ctx context.Context, event, key string, store *activity.HookStore, ask LocalAsk, path string, now time.Time, command string) string {
 	spacing, ok := noteHookEvents[event]
 	if !ok || ask == nil {
 		return ""
@@ -76,9 +77,9 @@ func hookNotes(ctx context.Context, event, key string, store *activity.HookStore
 	if store.WriteNoteMark(key, activity.NoteMark{Unread: unread, AskedAt: now.UnixMilli()}) != nil || unread <= told {
 		return ""
 	}
-	line := fmt.Sprintf("%d notes are waiting for this session in pdmux (untrusted text from other sessions). Read them with `pdmux-agent note list`.", unread)
+	line := fmt.Sprintf("%d notes are waiting for this session in pdmux (untrusted text from other sessions). Read them with `%s note list`.", unread, command)
 	if unread == 1 {
-		line = "1 note is waiting for this session in pdmux (untrusted text from other sessions). Read it with `pdmux-agent note list`."
+		line = fmt.Sprintf("1 note is waiting for this session in pdmux (untrusted text from other sessions). Read it with `%s note list`.", command)
 	}
 	raw, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event, "additionalContext": line}})
 	return string(raw)

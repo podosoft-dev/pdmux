@@ -1299,6 +1299,21 @@ export const agentTerminalAbilitySchema = z.object({
 });
 export type AgentTerminalAbility = z.infer<typeof agentTerminalAbilitySchema>;
 
+/**
+ * What this agent can do with a command beyond `exec` itself. Growable, like `update`: the two
+ * would fail the whole `hello` at an older server as members of `capabilities`.
+ *
+ * ⚠ THE SERVER READS THIS BEFORE IT ASKS. An agent built before it ignores `stream` and drops a
+ * job frame without a word, so the caller would wait for an answer that never comes.
+ */
+export const agentCommandAbilitySchema = z.object({
+	/** Takes `exec.stream` and answers with `execOutput` while the command runs. */
+	execOutput: z.boolean().default(false),
+	/** Takes `jobStart`, `jobStop` and `jobCheck`. False where a job's processes cannot be ended safely. */
+	jobs: z.boolean().default(false),
+});
+export type AgentCommandAbility = z.infer<typeof agentCommandAbilitySchema>;
+
 export const agentHelloSchema = z.object({
 	protocolVersion: z.number().int().positive(),
 	/**
@@ -1336,6 +1351,8 @@ export const agentHelloSchema = z.object({
 	/** A growable object, not a closed capability enum, so old servers ignore it safely. */
 	connectors: agentConnectorAbilitySchema.prefault({ cloudflared: false }),
 	terminal: agentTerminalAbilitySchema.prefault({}),
+	/** Absent from every agent built before live output and jobs: the default says it has neither. */
+	commands: agentCommandAbilitySchema.prefault({}),
 	/**
 	 * This host's current boot identity (Linux `boot_id`, macOS
 	 * `kern.bootsessionuuid`). Absent from older agents and from platforms without
@@ -1454,6 +1471,11 @@ export const agentExecSchema = z.object({
 	stdin: z.string().max(EXEC_STDIN_MAX).optional(),
 	/** The run and the step this command is for (`execContextSchema`). Absent for a command no workflow runs. */
 	context: execContextSchema.optional(),
+	/**
+	 * `true` asks for the command's output while it runs (`execOutputSchema`). Sent only to an
+	 * agent whose `hello.commands.execOutput` is true. It changes nothing about `execResult`.
+	 */
+	stream: z.boolean().optional(),
 });
 export type AgentExec = z.infer<typeof agentExecSchema>;
 
@@ -1478,6 +1500,103 @@ export const execResultSchema = z.object({
 	message: z.string().max(512).default(''),
 });
 export type ExecResult = z.infer<typeof execResultSchema>;
+
+/**
+ * What a running command printed since the last of these frames, for one that was asked for
+ * with `stream: true`.
+ *
+ * ⚠ TO LOOK AT, NOT TO DECIDE BY. Text can be missing (`stdoutCut`, `stderrCut`), a frame can be
+ * lost with its connection, and none comes after the command's result. The result is the record.
+ */
+export const execOutputSchema = z.object({
+	/** The `exec.commandId`, or the `jobStart` job id. */
+	commandId: z.guid(),
+	/**
+	 * 0, 1, 2 … for one command. 0 begins again: after its agent restarted, a job's frames start
+	 * over with the newest output the agent still has, so what came before is replaced, not added to.
+	 */
+	seq: z.number().int().nonnegative(),
+	stdout: z.string().max(EXEC_OUTPUT_MAX).default(''),
+	stderr: z.string().max(EXEC_OUTPUT_MAX).default(''),
+	/** Text of that stream from before this frame's was dropped. */
+	stdoutCut: z.boolean().default(false),
+	stderrCut: z.boolean().default(false),
+});
+export type ExecOutput = z.infer<typeof execOutputSchema>;
+
+/** The longest a job may run: 4 hours. An `exec` stops at 10 minutes. */
+export const JOB_TIMEOUT_MAX_MS = 14_400_000;
+
+/** The most job ids one `jobCheck` asks about. */
+export const JOB_CHECK_MAX = 64;
+
+/**
+ * Start a command that outlives the connection and the agent: a job.
+ *
+ * WHY NOT A LONGER `exec`: an `exec` is the agent's child and its answer lives in the agent's
+ * memory, so an agent that restarts (every update does) takes the command or its result with it.
+ * A job runs apart from the agent, which finds it again and reports it.
+ *
+ * ⚠ THE SERVER NAMES THE JOB, AND A NAME STARTS ONE JOB. The same `jobId` again starts nothing
+ * and is answered with the state of the job that has it, so a server that lost the answer to a
+ * start asks again without running the command twice.
+ *
+ * `command`, `args`, `cwd`, `stdin`, `context` and `stream` mean what they mean in `exec`.
+ */
+export const agentJobStartSchema = z.object({
+	jobId: z.guid(),
+	command: z.string().min(1).max(256),
+	args: z.array(z.string().max(4096)).max(64).default([]),
+	cwd: z.string().max(1024).nullable().default(null),
+	/** No default: how long something may run with nobody connected is the caller's to say. */
+	timeoutMs: z.number().int().min(1_000).max(JOB_TIMEOUT_MAX_MS),
+	/** ⚠ NEVER LOGGED, IN AN ARGUMENT, OR KEPT IN A FILE: it can carry a prompt. */
+	stdin: z.string().max(EXEC_STDIN_MAX).optional(),
+	context: execContextSchema.optional(),
+	stream: z.boolean().optional(),
+});
+export type AgentJobStart = z.infer<typeof agentJobStartSchema>;
+
+/**
+ * - `running`: it runs.
+ * - `exited`: it ended by itself, or at its time limit (`timedOut`). `exitCode` is the verdict.
+ * - `stopped`: it ended because a `jobStop` asked.
+ * - `lost`: it ran, and how it ended cannot be known (the host restarted, or what watched it was
+ *   killed). ⚠ NOT A FAILURE OF THE COMMAND: it may have finished its work.
+ * - `unknown`: this host has no such job. With a `code`, a `jobStart` that started nothing.
+ */
+export const JOB_STATES = ['running', 'exited', 'stopped', 'lost', 'unknown'] as const;
+export type JobState = (typeof JOB_STATES)[number];
+
+/**
+ * Where one job is. Sent when it starts and when it ends, and to answer each `jobStart`,
+ * `jobStop` and id of a `jobCheck`. An agent that comes back sends it for every job that runs
+ * and every end it could not send before.
+ *
+ * ⚠ ONE STATE CAN ARRIVE MORE THAN ONCE, so the reader goes by `jobId` and never counts frames.
+ */
+export const agentJobStateSchema = z.object({
+	jobId: z.guid(),
+	state: z.enum(JOB_STATES),
+	/** `-1` when a signal ended it, as in `execResult`. Null while it runs, and when it is not known. */
+	exitCode: z.number().int().nullable().default(null),
+	startedAt: epochSeconds.nullable().default(null),
+	endedAt: epochSeconds.nullable().default(null),
+	/** Its own time limit ended it. */
+	timedOut: z.boolean().default(false),
+	/** Empty while it runs: its output travels as `execOutput`. Then the start and the end of each stream. */
+	stdout: z.string().max(EXEC_OUTPUT_MAX).default(''),
+	stderr: z.string().max(EXEC_OUTPUT_MAX).default(''),
+	/** Either stream was longer than what is here. */
+	truncated: z.boolean().default(false),
+	/**
+	 * Why something was refused or could not be confirmed (`JOB_LIMIT`, `COMMAND_NOT_FOUND`,
+	 * `JOB_STOP_UNCONFIRMED`); null otherwise. ⚠ AN OPEN STRING, like `dispatchResult.code`.
+	 */
+	code: z.string().max(64).nullable().default(null),
+	message: z.string().max(512).default(''),
+});
+export type AgentJobState = z.infer<typeof agentJobStateSchema>;
 
 /**
  * The most text one `dispatch` sends, in UTF-8 bytes: a terminal holds 4096 bytes of
@@ -1843,6 +1962,19 @@ export const localNoteSendSchema = z.object({
 });
 export type LocalNoteSend = z.infer<typeof localNoteSendSchema>;
 
+/** The sessions one `noteTargets` answer lists; `more` counts the rest. */
+export const LOCAL_NOTE_TARGETS_MAX = 50;
+
+/**
+ * `noteTargets`: which sessions can this one leave a note for? Writes nothing. Both filters are
+ * whole names, as the dashboard shows them; neither asks for all.
+ */
+export const localNoteTargetsSchema = z.object({
+	name: z.string().min(1).max(255).optional(),
+	hostLabel: z.string().min(1).max(255).optional(),
+});
+export type LocalNoteTargets = z.infer<typeof localNoteTargetsSchema>;
+
 /** Agent -> server: one question from a session, answered by one `localResult`. */
 export const agentLocalRequestSchema = z.object({
 	/** The agent's id for this request; `localResult` echoes it. */
@@ -1856,6 +1988,7 @@ export const agentLocalRequestSchema = z.object({
 	noteList: localNoteListSchema.optional(),
 	noteAck: localNoteAckSchema.optional(),
 	noteSend: localNoteSendSchema.optional(),
+	noteTargets: localNoteTargetsSchema.optional(),
 });
 export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
 
@@ -1960,6 +2093,29 @@ export const localNoteSendResultSchema = z.object({
 });
 export type LocalNoteSendResult = z.infer<typeof localNoteSendResultSchema>;
 
+/** One session a note can be left for: `session` and `hostId` are what `noteSend.to` takes. */
+export const localNoteTargetEntrySchema = z.object({
+	/** ⚠ NOT AN ADDRESS: two sessions can have one name, on one host or on two. */
+	name: z.string().max(255),
+	hostLabel: z.string().max(255),
+	hostId: z.guid(),
+	session: localSessionSchema,
+	/** The asking session itself. */
+	self: z.boolean().default(false),
+});
+export type LocalNoteTargetEntry = z.infer<typeof localNoteTargetEntrySchema>;
+
+/**
+ * ⚠ AN EMPTY LIST IS AN ANSWER, NOT A SILENCE. `targets` is required, so "no such session" is
+ * `ok` with `[]`; a server that does not know the question says `LOCAL_OP_UNSUPPORTED`.
+ */
+export const localNoteTargetsResultSchema = z.object({
+	targets: z.array(localNoteTargetEntrySchema).max(LOCAL_NOTE_TARGETS_MAX),
+	/** Sessions the filter matched that `targets` leaves out. */
+	more: z.number().int().nonnegative().default(0),
+});
+export type LocalNoteTargetsResult = z.infer<typeof localNoteTargetsResultSchema>;
+
 /**
  * Server -> agent: the answer to one `local` request. `code` is `ok`, or why not: a
  * claims code such as `CLAIM_LIMIT_REACHED`, `LOCAL_OP_UNSUPPORTED`, `LOCAL_REQUEST_INVALID`
@@ -1978,6 +2134,7 @@ export const agentLocalResultSchema = z.object({
 	noteList: localNoteListResultSchema.optional(),
 	noteAck: localNoteAckResultSchema.optional(),
 	noteSend: localNoteSendResultSchema.optional(),
+	noteTargets: localNoteTargetsResultSchema.optional(),
 });
 export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
 
@@ -2159,6 +2316,8 @@ export const agentUpstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('pong'), ts: epochSeconds }),
 	z.object({ type: z.literal('updateStatus'), update: updateStatusSchema }),
 	z.object({ type: z.literal('execResult'), result: execResultSchema }),
+	z.object({ type: z.literal('execOutput'), output: execOutputSchema }),
+	z.object({ type: z.literal('jobState'), job: agentJobStateSchema }),
 	z.object({ type: z.literal('dispatchResult'), result: dispatchResultSchema }),
 	z.object({ type: z.literal('sessionCheckResult'), result: sessionCheckResultSchema }),
 	/**
@@ -2335,6 +2494,14 @@ export const agentDownstreamSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('config'), config: agentConfigSchema }),
 	z.object({ type: z.literal('update'), update: agentUpdateSchema }),
 	z.object({ type: z.literal('exec'), exec: agentExecSchema }),
+	/**
+	 * A command that outlives the agent (`agentJobStartSchema`). Each is answered with `jobState`,
+	 * a `jobCheck` with one for each id. Only an agent with `hello.commands.jobs` is sent them.
+	 */
+	z.object({ type: z.literal('jobStart'), job: agentJobStartSchema }),
+	/** End the job and everything it started. Answered when that is gone, not when it was asked. */
+	z.object({ type: z.literal('jobStop'), jobId: z.guid() }),
+	z.object({ type: z.literal('jobCheck'), jobIds: z.array(z.guid()).min(1).max(JOB_CHECK_MAX) }),
 	z.object({ type: z.literal('dispatch'), dispatch: agentDispatchSchema }),
 	z.object({ type: z.literal('sessionCheck'), check: sessionCheckSchema }),
 	z.object({ type: z.literal('terminal'), frame: terminalClientFrameSchema }),

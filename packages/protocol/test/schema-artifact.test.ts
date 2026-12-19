@@ -37,6 +37,7 @@ import {
 	EXEC_OUTPUT_MAX,
 	EXEC_STDIN_MAX,
 	FS_RESOLVE_CAPS,
+	JOB_TIMEOUT_MAX_MS,
 	MIN_SUPPORTED_AGENT,
 	PROTOCOL_VERSION,
 	SESSION_CHECK_LIMITS,
@@ -64,6 +65,7 @@ const defs = committedSchema.$defs as Record<string, JsonObject>;
 const EXPECTED_DEFS = [
 	'agentCapability',
 	'agentCloudflaredConfig',
+	'agentCommandAbility',
 	'agentConfig',
 	'agentConnectorAbility',
 	'agentDiagnostic',
@@ -71,6 +73,8 @@ const EXPECTED_DEFS = [
 	'agentDownstream',
 	'agentExec',
 	'agentHello',
+	'agentJobStart',
+	'agentJobState',
 	'agentLocalRequest',
 	'agentLocalResult',
 	'agentServiceConfig',
@@ -93,6 +97,7 @@ const EXPECTED_DEFS = [
 	'dispatchResult',
 	'epochSeconds',
 	'execContext',
+	'execOutput',
 	'execResult',
 	'fsChunk',
 	'fsDir',
@@ -138,6 +143,9 @@ const EXPECTED_DEFS = [
 	'localNoteSend',
 	'localNoteSendResult',
 	'localNoteTarget',
+	'localNoteTargetEntry',
+	'localNoteTargets',
+	'localNoteTargetsResult',
 	'localSession',
 	'muxActivity',
 	'muxAsk',
@@ -274,6 +282,7 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 			EXEC_OUTPUT_MAX,
 			EXEC_STDIN_MAX,
 			FS_RESOLVE_CAPS,
+			JOB_TIMEOUT_MAX_MS,
 			MIN_SUPPORTED_AGENT,
 			PROTOCOL_VERSION,
 			SESSION_CHECK_LIMITS,
@@ -288,6 +297,7 @@ describe('[TC-PDPROTO-013] the generated constants artefact', () => {
 		expect(values.DISPATCH_TEXT_MAX).toBe(4084);
 		expect(values.ASK_TEXT_MAX).toBe(8192);
 		expect(values.EXEC_STDIN_MAX).toBe(64_000);
+		expect(values.JOB_TIMEOUT_MAX_MS).toBe(4 * 60 * 60 * 1000);
 		expect(values.PROTOCOL_VERSION).toBe(1);
 		// ⚠ The `-0` is deliberate: a prerelease sorts below its release, so a floor of
 	// plain `0.1.0` would mark every agent compiled from a working tree
@@ -397,6 +407,8 @@ describe('[TC-PDPROTO-013] what the Go side reads out of the artefact', () => {
 			'pong',
 			'updateStatus',
 			'execResult',
+			'execOutput',
+			'jobState',
 			'dispatchResult',
 	'sessionCheckResult',
 			'fsDir',

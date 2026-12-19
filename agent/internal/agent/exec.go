@@ -95,7 +95,15 @@ func (a *Agent) handleExec(ctx context.Context, command protocol.AgentExec) {
 		// null device, as before.
 		options.Stdin = strings.NewReader(*command.Stdin)
 	}
+	var live *liveOutput
+	if command.Stream != nil && *command.Stream {
+		live = a.startLiveOutput(command.CommandID)
+		options.WatchStdout, options.WatchStderr = liveWriter{live, &live.stdout}, liveWriter{live, &live.stderr}
+	}
 	outcome := sys.Run(ctx, binary, command.Args, options)
+	if live != nil {
+		live.finish()
+	}
 
 	result := protocol.NewExecResult()
 	result.CommandID = command.CommandID

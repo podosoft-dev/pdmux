@@ -978,6 +978,15 @@ type AgentConnectorAbility struct {
 	Cloudflared bool `json:"cloudflared"`
 }
 
+// AgentCommandAbility is what this agent can do with a command beyond exec itself.
+// Outside the closed capability enum for the same reason as AgentUpdateAbility.
+type AgentCommandAbility struct {
+	// ExecOutput says the agent takes exec.stream and sends ExecOutput.
+	ExecOutput bool `json:"execOutput"`
+	// Jobs says the agent takes jobStart, jobStop and jobCheck.
+	Jobs bool `json:"jobs"`
+}
+
 // AgentHello is the first frame on every connection.
 type AgentHello struct {
 	// BootID is this host's current boot identity; empty (omitted) where the
@@ -1007,6 +1016,7 @@ type AgentHello struct {
 	// Update is absent from every agent built before remote update — the default says "no".
 	Update     AgentUpdateAbility    `json:"update"`
 	Connectors AgentConnectorAbility `json:"connectors"`
+	Commands   AgentCommandAbility   `json:"commands"`
 	// AIPrograms is the last look at the installed AI CLIs; omitted until the
 	// first look has finished, and a heartbeat then carries it.
 	AIPrograms *AiPrograms `json:"aiPrograms,omitempty"`
@@ -1289,6 +1299,24 @@ type AgentExec struct {
 	// Context is the workflow run the command is for; nil for a command no
 	// workflow runs.
 	Context *ExecContext `json:"context,omitempty"`
+	// Stream asks for ExecOutput while the command runs. It changes nothing about
+	// the result.
+	Stream *bool `json:"stream,omitempty"`
+}
+
+// AgentJobStart is a command that outlives the connection and the agent. JobID is
+// the server's: the same one again starts nothing. The other fields are AgentExec's.
+type AgentJobStart struct {
+	JobID   string   `json:"jobId"`
+	Command string   `json:"command"`
+	Args    []string `json:"args"`
+	Cwd     *string  `json:"cwd"`
+	// TimeoutMs is at most JobTimeoutMaxMs and has no default.
+	TimeoutMs int `json:"timeoutMs"`
+	// Stdin is never logged, never an argument and never left in a file.
+	Stdin   *string      `json:"stdin,omitempty"`
+	Context *ExecContext `json:"context,omitempty"`
+	Stream  *bool        `json:"stream,omitempty"`
 }
 
 // ExecContext is the run, the workflow and the step a command belongs to. The
@@ -1464,6 +1492,13 @@ type LocalNoteTarget struct {
 	ClaimID   *string `json:"claimId,omitempty"`
 }
 
+// LocalNoteTargets is the `noteTargets` payload: which sessions can this one leave
+// a note for? Both filters are whole names; nil asks for all. It writes nothing.
+type LocalNoteTargets struct {
+	Name      *string `json:"name,omitempty"`
+	HostLabel *string `json:"hostLabel,omitempty"`
+}
+
 // LocalNoteSend is the `noteSend` payload: leave a note for another session.
 type LocalNoteSend struct {
 	To   LocalNoteTarget `json:"to"`
@@ -1483,6 +1518,7 @@ type AgentLocalRequest struct {
 	NoteList     *LocalNoteList     `json:"noteList,omitempty"`
 	NoteAck      *LocalNoteAck      `json:"noteAck,omitempty"`
 	NoteSend     *LocalNoteSend     `json:"noteSend,omitempty"`
+	NoteTargets  *LocalNoteTargets  `json:"noteTargets,omitempty"`
 }
 
 // LocalClaim is a claim as the session's own answer carries it.
@@ -1575,6 +1611,23 @@ type LocalNoteSendResult struct {
 	ID string `json:"id"`
 }
 
+// LocalNoteTargetEntry is one session a note can be left for. Session and HostID
+// are the address; two sessions can have one Name. Self is the asking session.
+type LocalNoteTargetEntry struct {
+	Name      string       `json:"name"`
+	HostLabel string       `json:"hostLabel"`
+	HostID    string       `json:"hostId"`
+	Session   LocalSession `json:"session"`
+	Self      bool         `json:"self"`
+}
+
+// LocalNoteTargetsResult answers `noteTargets`; More counts the sessions the filter
+// matched beyond Targets. An empty list is an answer: no such session.
+type LocalNoteTargetsResult struct {
+	Targets []LocalNoteTargetEntry `json:"targets"`
+	More    int                    `json:"more"`
+}
+
 // AgentLocalResult is the server's answer to one AgentLocalRequest: Code is "ok"
 // or why not, an open string; only an "ok" carries the payload of its Op.
 type AgentLocalResult struct {
@@ -1589,6 +1642,7 @@ type AgentLocalResult struct {
 	NoteList     *LocalNoteListResult     `json:"noteList,omitempty"`
 	NoteAck      *LocalNoteAckResult      `json:"noteAck,omitempty"`
 	NoteSend     *LocalNoteSendResult     `json:"noteSend,omitempty"`
+	NoteTargets  *LocalNoteTargetsResult  `json:"noteTargets,omitempty"`
 }
 
 // SessionCheckInput is one condition on a tool call's input: the field's value,
@@ -1680,4 +1734,52 @@ type ExecResult struct {
 	// an empty string would claim there was a reason and that it was blank.
 	Code    *string `json:"code"`
 	Message string  `json:"message"`
+}
+
+// ExecOutput is what a command or a job printed since the last one of these.
+//
+// ⚠ TO LOOK AT, NOT TO DECIDE BY: text can be missing (the cut flags) and frames
+// can be lost with their connection. The result is the record.
+type ExecOutput struct {
+	// CommandID is the exec's command id or the job's id.
+	CommandID string `json:"commandId"`
+	// Seq counts from 0; 0 begins again (a job whose agent restarted).
+	Seq       int    `json:"seq"`
+	Stdout    string `json:"stdout"`
+	Stderr    string `json:"stderr"`
+	StdoutCut bool   `json:"stdoutCut"`
+	StderrCut bool   `json:"stderrCut"`
+}
+
+// JobState is where a job is.
+type JobState string
+
+const (
+	JobRunning JobState = "running"
+	// JobExited ended by itself, or at its time limit (TimedOut).
+	JobExited JobState = "exited"
+	// JobStopped ended because a jobStop asked.
+	JobStopped JobState = "stopped"
+	// JobLost ran, and how it ended cannot be known. Not a failure of the command.
+	JobLost JobState = "lost"
+	// JobUnknown: no such job here. With a Code, a jobStart that started nothing.
+	JobUnknown JobState = "unknown"
+)
+
+// AgentJobState reports one job. The pointers are null where the thing is not known
+// or has not happened; 0 would claim a clean exit, or 1970.
+type AgentJobState struct {
+	JobID string   `json:"jobId"`
+	State JobState `json:"state"`
+	// ExitCode is -1 when a signal ended the job.
+	ExitCode  *int   `json:"exitCode"`
+	StartedAt *int64 `json:"startedAt"`
+	EndedAt   *int64 `json:"endedAt"`
+	TimedOut  bool   `json:"timedOut"`
+	// Stdout and Stderr are empty while the job runs.
+	Stdout    string  `json:"stdout"`
+	Stderr    string  `json:"stderr"`
+	Truncated bool    `json:"truncated"`
+	Code      *string `json:"code"`
+	Message   string  `json:"message"`
 }
