@@ -2427,7 +2427,12 @@ a folder) names the run it belongs to.
   `exists` on it is false. A script that keeps its work under the run's id finds the earlier run's work with it.
 - **In the environment of a command**: every command a run starts (`host.exec` and `agent.judge`, in the clean-up and in a
   dry run too) gets `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`. A command started any other way, such as
-  MCP's `run_command`, has none of the three, even if the agent's own environment has them.
+  MCP's `run_command`, has none of them, even if the agent's own environment has them.
+- **Which attempt it is**: the same commands get `PDMUX_ATTEMPT`, from 1, and `PDMUX_ATTEMPT_CAUSE`, why this attempt
+  runs: `first`; `retry`, after one that failed; `lost`, after one that was sent and never answered, so it may have done
+  its work; `not-sent`, after one that never reached the host; `manual`, when a person ran the step again; `pending`, when
+  the command said that it is not finished yet and is called again. A script that must not do its work twice looks for what
+  it did before on `lost`, and on any word it does not know. Neither variable is set by an older server or agent.
 
 ```json
 { "id": "lock", "type": "host.exec", "config": {

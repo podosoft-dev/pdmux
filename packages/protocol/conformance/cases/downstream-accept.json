@@ -664,6 +664,56 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "exec-attempt",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A command is told which attempt of its step it is, and why it was sent again.",
+			"frame": {
+				"type": "exec",
+				"exec": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"command": "make",
+					"args": [
+						"deploy"
+					],
+					"cwd": null,
+					"timeoutMs": 60000,
+					"context": {
+						"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"nodeId": "fix",
+						"attempt": 2,
+						"cause": "lost"
+					}
+				}
+			}
+		},
+		{
+			"id": "exec-attempt-later-cause",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A cause of a later server is a word the agent hands on. A frame it refused would leave the step without an answer.",
+			"frame": {
+				"type": "exec",
+				"exec": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"command": "make",
+					"args": [
+						"deploy"
+					],
+					"cwd": null,
+					"timeoutMs": 60000,
+					"context": {
+						"runId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"workflowId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+						"nodeId": "fix",
+						"attempt": 3,
+						"cause": "a-later-word"
+					}
+				}
+			}
 		}
 	]
 }
