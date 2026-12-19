@@ -24,7 +24,7 @@ export interface RunEditNode {
 	name?: string;
 	config: Record<string, unknown>;
 	timeoutMs?: number;
-	retry?: { attempts: number; delayMs: number };
+	retry?: NonNullable<WorkflowNode['retry']>;
 	onError?: 'stop' | 'continue';
 }
 

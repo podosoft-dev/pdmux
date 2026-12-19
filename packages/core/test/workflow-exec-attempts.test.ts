@@ -7,6 +7,13 @@ describe('the earlier attempts of a command', () => {
 		expect(readableOutput('host.exec', output)).toEqual(output);
 	});
 
+	it('[TC-PDAUTO-490] and a wait for one that was not finished is not among what other steps read', () => {
+		const given = { exitCode: 0, stdout: 'built' };
+		expect(readableOutput('host.exec', { ...given, pending: { since: '2026-12-16T00:00:00.000Z', calls: 3 } })).toEqual(given);
+		// Another kind of step may have a key of that name that is its own.
+		expect(readableOutput('http.request', { pending: 1 })).toEqual({ pending: 1 });
+	});
+
 	it('[TC-PDAUTO-352] the end of a text is cut between characters, and clean', () => {
 		expect(cutTextEnd('a😀bc', 3)).toBe('😀bc');
 		expect(cutTextEnd('a😀bc', 2)).toBe('bc');

@@ -182,6 +182,7 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
 import { execReportOutput } from "./exec-report";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
+import { keptPending, lostUnsettled, nextPendingCall, settledAttempts, withPendingKept } from "./exec-pending";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
@@ -600,6 +601,16 @@ interface NextVote {
   kind: "again";
   output: Record<string, unknown>;
 }
+
+/** A command that said it is not finished yet (`retry.pending`): the same attempt runs it again at `at`. */
+interface NotYet {
+  kind: "later";
+  at: Date;
+  output: Record<string, unknown>;
+}
+
+/** What one look at a step of any kind comes to: a judge and a command have an answer more than the other kinds. */
+type LookResult = StepResult | NextVote | NotYet;
 
 /** The session a `session.pick` step holds, as its output records it. */
 interface HeldSession {
@@ -2787,7 +2798,7 @@ export class WorkflowEngine {
       return;
     }
     if (step.startedAt === null) await this.noteHooks(run, definition, node, claimed);
-    let result: StepResult | NextVote;
+    let result: LookResult;
     try {
       if (!tierAtLeast(tier, requiredTier(node))) {
         result = fail("TIER_INSUFFICIENT", "The workflow's owner may not do this on this fleet");
@@ -2908,7 +2919,7 @@ export class WorkflowEngine {
     return { ...step, status: "running", startedAt, wakeAt };
   }
 
-  private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult | NextVote> {
+  private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<LookResult> {
     if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
     // `agent.judge` runs a command, `agent.run` a job, and `session.check` asks the host a question; none sends
@@ -3940,7 +3951,7 @@ export class WorkflowEngine {
     return { hostId };
   }
 
-  private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+  private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult | NotYet> {
     if (step.dispatchId) {
       const result = await this.awaitExecOutcomes(run, definition, node, step);
       // What the command answered takes the output's place; which attempts lost their answer stays beside it.
@@ -4074,7 +4085,7 @@ export class WorkflowEngine {
       const verdict = judge ? readVerdict(result, judge) : null;
       // The earlier attempts, and the answers a judge has when it asks several times, stay on the step: this answer is written beside them.
       const kept = await this.writeAnswer(stepId, commandId, (held) => ({
-        output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...reported, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held) }) },
+        output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...reported, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...keptPending(held) }) },
       }));
       if (!kept) await this.addLateCost(stepId, commandId, verdict ?? reported);
     }
@@ -4153,14 +4164,21 @@ export class WorkflowEngine {
    * nowhere while the command failed. `outcome` and `values` still say what the command gave,
    * and `unconnected: true` says no line left it.
    */
-  private async awaitExecOutcomes(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+  private async awaitExecOutcomes(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult | NotYet> {
     const waited = this.awaitExec(step);
     if (waited.kind === "attention" && waited.lost && node.config.retryLost === true) {
       const lost = lostOutput(step.output, { attempt: step.attempt + 1, at: this.date().toISOString(), reason: waited.lost });
-      return withExecKept({ ...waited, again: true, output: { ...waited.output, ...lost } }, step.output);
+      return withPendingKept(withExecKept({ ...waited, again: true, output: { ...waited.output, ...lost } }, step.output), step.output);
     }
-    const base = withExecKept(waited, step.output);
+    const base = withPendingKept(withExecKept(waited, step.output), step.output);
     const outcomes = execOutcomes(node.config);
+    // ⚠ BEFORE THE OUTCOMES: one that looks at the first line alone would take an answer that says "not finished yet".
+    const pending = node.retry?.pending;
+    if (pending && base.kind === "done" && base.code === "EXIT_NONZERO" && base.output && pending.exitCodes.some((code) => code === base.output?.exitCode)) {
+      const next = nextPendingCall({ step, ended: base.output, pending, now: this.now() });
+      if (next) return { kind: "later", ...next };
+      return fail("EXEC_PENDING_TIMEOUT", `The command still said it is not finished (exit code ${String(base.output.exitCode)}) at its limit of ${pending.limitMinutes} min`, "never", { ...base.output, ...(outcomes.length > 0 ? { outcome: "failure", values: {} } : {}) });
+    }
     if (outcomes.length === 0 || base.kind !== "done" || !base.output) return base;
     const result = isRecord(step.output?.result) ? step.output.result : null;
     const builtIn = base.status === "succeeded" ? "success" : "failure";
@@ -5508,12 +5526,12 @@ export class WorkflowEngine {
   // ---------------------------------------------------------------- applying a result
 
   /** `begun`: this look took the step out of the queue and no page has heard of it yet. */
-  private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote, begun: boolean): Promise<void> {
+  private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, came: LookResult, begun: boolean): Promise<void> {
     // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
     const outcome = await this.lostAgain(node, step, came);
     if (!outcome) return;
     // Nobody is asked during a clean-up: what would stop a run for a person fails the step.
-    const result: StepResult | NextVote = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
+    const result: LookResult = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
     switch (result.kind) {
       case "done": {
@@ -5605,6 +5623,19 @@ export class WorkflowEngine {
         await this.wake(step.id);
         break;
       }
+      case "later": {
+        // ⚠ THE SAME ATTEMPT, STILL STARTED: `startedAt` stays, so no edit of the run takes the step for one that is ahead. It stands
+        // in line as one that waits for its retry does (`waitsForRetry`), and a pause, a cancel and a restart find it there.
+        const moved = await this.repos.steps.update(
+          { id: step.id, status: "running" },
+          stepPatch({ status: "queued", dispatchId: null, deadlineAt: null, wakeKind: null, wakeKey: null, wakeAt: result.at, code: null, message: null, output: result.output, updatedAt: this.date() }),
+        );
+        if (!moved.affected) return;
+        await this.letGo(step.id);
+        await this.wake(step.id, Math.max(1_000, result.at.getTime() - this.now()));
+        this.changed(run.organizationId);
+        break;
+      }
       case "attention": {
         const moved = await this.repos.steps.update(
           { id: step.id, status: "running", ...(result.asRead ? { updatedAt: result.asRead } : {}) },
@@ -5656,13 +5687,13 @@ export class WorkflowEngine {
    * ⚠ AN ATTEMPT THAT COULD NOT BE SENT DOES NOT SETTLE THE ONE BEFORE IT. When the host stays away until the attempts are used
    * up, the command whose answer was lost may still have run: a person is asked, as if that attempt had been the last.
    */
-  private async lostAgain(node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote): Promise<StepResult | NextVote | null> {
+  private async lostAgain(node: WorkflowNode, step: WorkflowStep, came: LookResult): Promise<LookResult | null> {
     if (came.kind === "attention" && came.again) {
       return (await this.retry(node, step, { kind: "done", status: "failed", code: came.code, message: came.message, retry: "auto", ...(came.output ? { output: came.output } : {}) })) ? null : came;
     }
     if (node.type !== "host.exec" || node.config.retryLost !== true || came.kind !== "done" || came.retry !== "auto") return came;
     const output = came.output ?? step.output ?? {};
-    if (!keptLost(output).lostAnswers) return came;
+    if (!lostUnsettled(output)) return came;
     if (await this.retry(node, step, came)) return null;
     return { kind: "attention", code: "EXEC_UNCONFIRMED", message: `An earlier attempt lost its answer, and the command could not be sent again: ${came.message ?? came.code ?? ""}`, output };
   }
@@ -5680,19 +5711,22 @@ export class WorkflowEngine {
     const policy = result.retry ?? "never";
     if (policy === "never") return false;
     const attempts = node.retry?.attempts ?? (policy === "auto" ? AUTO_RETRY_ATTEMPTS : 0);
-    if (step.attempt >= attempts) return false;
-    const base = node.retry?.delayMs ?? AUTO_RETRY_DELAY_MS;
-    const delayMs = Math.min(10 * 60_000, Math.max(1_000, base * 2 ** step.attempt));
     const output = result.output ?? step.output;
+    // Those before the command last said "not finished yet" (`retry.pending`) are behind it: it ran and answered.
+    const tried = step.attempt - settledAttempts(output);
+    if (tried >= attempts) return false;
+    const base = node.retry?.delayMs ?? AUTO_RETRY_DELAY_MS;
+    const delayMs = Math.min(10 * 60_000, Math.max(1_000, base * 2 ** tried));
     const end = { at: this.date(), startedAt: step.startedAt, code: result.code, message: result.message };
+    // ⚠ "auto" SAYS NOTHING REACHED THE HOST: no answer was bad, and those a judge has got so far (`votes`) were paid for.
+    const next = (policy === "auto" ? askOnOutput(output, end) : null) ?? nextOutput(node.type, output, end);
     const moved = await this.repos.steps.update(
       { id: step.id, status: "running" },
       stepPatch({
         status: "queued",
         attempt: step.attempt + 1,
         dispatchId: null,
-        // ⚠ "auto" SAYS NOTHING REACHED THE HOST: no answer was bad, and those a judge has got so far (`votes`) were paid for.
-        output: (policy === "auto" ? askOnOutput(output, end) : null) ?? nextOutput(node.type, output, end),
+        output: next && { ...next, ...keptPending(output) },
         code: result.code ?? null,
         message: result.message ? cutText(result.message, 512) : null,
         wakeKind: null,

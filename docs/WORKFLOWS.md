@@ -61,7 +61,8 @@ whether a laptop should act on hosts unattended is a decision of its own.
 - **Nodes may set** `timeoutMs`, `retry: { attempts, delayMs }` and `onError: "stop" | "continue"`.
   `attempts` (0 to 10) counts the retries after the first try. `delayMs` (0 to 3600000) is the wait
   before the **first** retry; each later wait is twice the one before, and none is longer than ten
-  minutes or shorter than a second (§5, Retries).
+  minutes or shorter than a second (§5, Retries). On a `host.exec`, `retry.pending` names exit codes
+  that mean "not finished yet" (§3.16.3); beside it `attempts` and `delayMs` may be left out.
 - **Default branches** (`defaults`) say where a step goes on a branch it draws no edge for, so one
   "blocked" step can take every failure without an edge from each step:
 
@@ -223,7 +224,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
-| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. Once filled in, an argument has at most 4096 characters and `cwd` 1024 (an emoji counts as one): a longer one fails the step before anything is sent (`SETTING_TOO_LONG`), and the message says which one and how long it is, never its text. Give a longer text to the command as a file. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). `report: true` reads what the command says its own AI cost (§3.16.2). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `report: true`, what the command says of its own AI: `costUsd`, `transcriptPath`, `reportProblem` (§3.16.2); after a retry, the attempts before: `previousAttempts`, `earlierAttempts`, `firstStartedAt` (§3.16.1); with `retryLost`, also `lostAnswers` when an attempt lost its answer |
+| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. Once filled in, an argument has at most 4096 characters and `cwd` 1024 (an emoji counts as one): a longer one fails the step before anything is sent (`SETTING_TOO_LONG`), and the message says which one and how long it is, never its text. Give a longer text to the command as a file. A command that does not fit what a host takes in any other way is not sent either and fails at once with `EXEC_INVALID`, whose message names the setting. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). `report: true` reads what the command says its own AI cost (§3.16.2). `retry.pending` runs it again while it says by its exit code that it is not finished (§3.16.3). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `report: true`, what the command says of its own AI: `costUsd`, `transcriptPath`, `reportProblem` (§3.16.2); after a retry, the attempts before: `previousAttempts`, `earlierAttempts`, `firstStartedAt` (§3.16.1); with `retryLost`, also `lostAnswers` when an attempt lost its answer |
 | `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id` |
 | `agent.run` | runs Claude on a host (`hostId` or the session's host) without a screen, from a prompt to its end, for up to 4 hours; see 3.21 | `answer`, `conversationId`, `turns`, `costUsd`, `durationMs`, `exitCode`; `success` or `failure` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
@@ -2257,6 +2258,39 @@ pdmux-report: {"costUsd": 0.42, "transcriptPath": "/home/me/.claude/projects/app
   issue's text, a file the command shows. Turn it on for your own script, whose output you know. `report` is for `host.exec` alone
   (`UNKNOWN_FIELD` on another node) and is `true` or `false`, never a template.
 
+#### 3.16.3 A command that is not finished yet: `retry.pending`
+
+A command that starts something slow and then asks after it has an answer that is neither success nor failure: not yet. Name the
+exit codes that say so, and the step waits instead of failing:
+
+```json
+{ "id": "go", "type": "host.exec",
+  "retry": { "pending": { "exitCodes": [75], "everySec": 60, "limitMinutes": 240 } },
+  "config": { "session": "pick", "command": "/opt/tools/review-done", "args": ["{{ run.id }}"], "retryLost": true } }
+```
+
+- **Settings.** `exitCodes`: 1 to 8 codes from 1 to 255. `everySec`: 30 to 3600. `limitMinutes`: 1 to 10080 (seven days), and not
+  shorter than `everySec`. All three are required. Anything else is refused on save (`FIELD_INVALID` at `retry.pending`): code 0, a code that one of the
+  step's `outcomes` is taken by, and any step but a `host.exec`.
+- **Not finished yet** is an exit with one of these codes. The same command, with its templates filled in anew, runs again `everySec`
+  after each such answer, always the same time. `attempt` does not rise, the step keeps no `code` and no `message`, nobody is told, and the call is not one of
+  `previousAttempts`. It is read before the `outcomes`, so a pattern alone never takes such an answer.
+- **Anything else is what it was**: 0 succeeds, an outcome is taken, another code fails and follows `retry.attempts` (none when it
+  is left out), and a command that could not be sent is tried again as ever. Each "not yet" gives those retries back: the short
+  absences of a host over four hours do not add up.
+- **The limit** counts from when the first call that said "not yet" was sent, by the clock: a pause, a host that is away and a
+  restart of the server take from it. At the limit the command is asked one last time, or as soon after it as the step can run. Still
+  not finished, the step fails with `EXEC_PENDING_TIMEOUT` and follows its `failure` edge; no retry applies. A person's *Try again* starts a new wait.
+- **A lost answer** (the agent restarted during a call) asks a person, as for any command (§5, Retries). A command that only asks after something may run
+  twice, so set `retryLost: true` with it: over hours an agent does restart.
+- **While it waits** the step is `queued` and holds no place on the host. The run goes on holding what it has: its sessions, its place under `maxRuns` and its owner's
+  limit, and its lock group. A paused run asks nothing and asks at its resume if it is due; a cancelled run asks no more. In a clean-up the clean-up's own `timeoutSec` still ends it.
+- **What it leaves.** One object, however many calls there were. The step in the API has `pending`: `since`, `until`, `calls` (how many said "not
+  yet"), `lastAt` and `nextAt` (when it runs again; null while it runs, waits for a retry or a place, and once the step is over). While the step goes on, `output` has the last call's `exitCode`
+  and the last 2048 characters of its `stdout` and `stderr`. `firstStartedAt` is the first call's start, and what each call reported to have cost (§3.16.2) is in the
+  run's sum. Every call is one `workflow.exec` audit row, as every command is.
+- **A dry run** runs the command for real and waits the same. A trace (§5.7) takes such an exit code for the failure it is at the limit.
+
 ### 3.17 Ending the CLI: `agent.stop`
 
 Ends the AI CLI in a held session, so the shell can be used again (another `agent.start`, or a person). A prompt with `/exit`
@@ -2695,6 +2729,7 @@ was the last and no `exhausted` edge leaves the group.
 |---|---|
 | nothing reached the host: offline, `AGENT_BUSY`, `SESSION_BUSY`, `EXEC_BUSY`, a queue expiry | always, with back-off (3 attempts from 5 s, or the node's `retry`) |
 | a definite answer: a non-zero exit, a refusal such as `NOT_READY`, a command past its time | only as many times as the node's `retry` says |
+| an exit code of `retry.pending` (§3.16.3) | not a failure: the command runs again every `everySec` until the limit, and no attempt is counted |
 | a template, validation or authority failure | never |
 | keys an `agent.answer` pressed that changed nothing (`KEYS_NO_EFFECT`), or that answered before its text could be typed (`KEYS_TEXT_UNWRITTEN`) | never, whatever the node's `retry` says: a second press could pick something else |
 | an `agent.stop` that did not see the shell (`STOP_*`), or that had pressed the stop key | never: a second exit command or key could reach something else |

@@ -9,6 +9,7 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
 import { firstStartedAt, launchedAt, withoutTranscripts } from "./exec-attempts";
+import { pendingView, type PendingView } from "./exec-pending";
 import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
 import type { JudgeApiKey } from "./judge-login";
 import { agentRunCost, commandCost, judgeApiKey } from "./run-costs";
@@ -210,6 +211,11 @@ export interface StepView {
   /** When the attempt it is on, or ended with, began: what its time limit counts from. */
   startedAt: string | null;
   finishedAt: string | null;
+  /**
+   * On a command that said it is not finished yet (`retry.pending`): how long it has been asked, and when it is asked again. It
+   * stays on the step once that is over. Until then `output` holds what the last call printed.
+   */
+  pending?: PendingView;
 }
 
 /**
@@ -427,7 +433,7 @@ function stepView(step: WorkflowStep): StepView {
     branch: step.branch,
     code: step.code,
     message: step.message,
-    output: step.output,
+    ...pendingView(step),
     hostId: step.hostId,
     waitingFor: step.status === "waiting" || step.status === "queued" ? step.wakeKind : null,
     deadlineAt: step.deadlineAt?.toISOString() ?? null,

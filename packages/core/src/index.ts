@@ -54,6 +54,7 @@ export * from './trace-bounds.js';
 export * from './workflow-task.js';
 export * from './workflow-questions.js';
 export * from './workflow-exec.js';
+export * from './workflow-exec-pending.js';
 export * from './session-check.js';
 export * from './workflow-concurrency.js';
 export * from './workflow-pause-on.js';

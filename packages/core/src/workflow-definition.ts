@@ -46,6 +46,7 @@ import {
 	execOutcomeBranches,
 	execPatternIssue,
 } from './workflow-exec.js';
+import { readExecPending, type ExecPending } from './workflow-exec-pending.js';
 import { APPROVAL_APPROVERS_MAX, APPROVAL_FACT_TEMPLATE_MAX, APPROVAL_FACTS_MAX, APPROVER_ID_PATTERN } from './approval-facts.js';
 import { layoutPositions } from './workflow-layout.js';
 import { templatePaths } from './workflow-template.js';
@@ -92,7 +93,8 @@ export interface WorkflowNode {
 	config: Record<string, unknown>;
 	position: { x: number; y: number };
 	timeoutMs?: number;
-	retry?: { attempts: number; delayMs: number };
+	/** `attempts` and `delayMs` are there together unless `pending` is: it may stand alone, or with either of them. */
+	retry?: { attempts?: number; delayMs?: number; pending?: ExecPending };
 	onError?: 'stop' | 'continue';
 	/** The `repeat` group this step runs inside, by its node id; absent for a step of the run itself. */
 	group?: string;
@@ -1842,6 +1844,14 @@ function parseInputs(value: unknown, issues: Issues): WorkflowInput[] {
 	return out;
 }
 
+/** A node's `retry` as it is kept: the two counts together, as ever, or what is given of them beside `pending`. */
+function parsedRetry(retry: Record<string, unknown>, pending: ExecPending | undefined): Pick<WorkflowNode, 'retry'> {
+	const { attempts, delayMs } = retry;
+	const counts = { ...(typeof attempts === 'number' ? { attempts } : {}), ...(typeof delayMs === 'number' ? { delayMs } : {}) };
+	if (pending) return { retry: { ...counts, pending } };
+	return Object.keys(counts).length === 2 ? { retry: counts } : {};
+}
+
 function parseNode(value: unknown, index: number, issues: Issues, unplaced: Set<WorkflowNode>): WorkflowNode | null {
 	const path = `nodes[${index}]`;
 	if (!isRecord(value)) {
@@ -1881,11 +1891,20 @@ function parseNode(value: unknown, index: number, issues: Issues, unplaced: Set<
 		issues.add(`${path}.timeoutMs`, 'FIELD_INVALID', 'timeoutMs is from one second to thirty days', at);
 	}
 	const retry = value.retry;
+	let pending: ExecPending | undefined;
 	if (retry !== undefined) {
-		if (!isRecord(retry) || !wholeNumber(retry.attempts, 0, 10) || !wholeNumber(retry.delayMs, 0, 60 * 60_000)) {
+		const waits = isRecord(retry) && retry.pending !== undefined;
+		// With `pending` each of the two may be left out: what the engine does without them is then what happens.
+		const counts = (count: unknown, most: number): boolean => (waits && count === undefined) || wholeNumber(count, 0, most);
+		if (!isRecord(retry) || !counts(retry.attempts, 10) || !counts(retry.delayMs, 60 * 60_000)) {
 			issues.add(`${path}.retry`, 'FIELD_INVALID', 'retry is { attempts: 0..10, delayMs: 0..3600000 }', at);
 		} else {
-			unknownKeys(retry, ['attempts', 'delayMs'], `${path}.retry`, issues, at);
+			unknownKeys(retry, ['attempts', 'delayMs', 'pending'], `${path}.retry`, issues, at);
+		}
+		if (waits) {
+			const read = readExecPending(retry.pending, type, config);
+			if (read.ok) pending = read.pending;
+			else issues.add(`${path}.retry.pending`, 'FIELD_INVALID', read.message, at);
 		}
 	}
 	if (value.onError !== undefined && value.onError !== 'stop' && value.onError !== 'continue') {
@@ -1909,7 +1928,7 @@ function parseNode(value: unknown, index: number, issues: Issues, unplaced: Set<
 		config,
 		position: isRecord(position) && finiteNumber(position.x) && finiteNumber(position.y) ? { x: position.x, y: position.y } : { x: 0, y: 0 },
 		...(typeof value.timeoutMs === 'number' ? { timeoutMs: value.timeoutMs } : {}),
-		...(isRecord(retry) && typeof retry.attempts === 'number' && typeof retry.delayMs === 'number' ? { retry: { attempts: retry.attempts, delayMs: retry.delayMs } } : {}),
+		...(isRecord(retry) ? parsedRetry(retry, pending) : {}),
 		...(value.onError === 'stop' || value.onError === 'continue' ? { onError: value.onError } : {}),
 		...(typeof group === 'string' && ID_PATTERN.test(group) ? { group } : {}),
 	};

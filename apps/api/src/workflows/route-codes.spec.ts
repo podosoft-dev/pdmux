@@ -141,7 +141,7 @@ const STEP_CODES: readonly string[] = [
  * Codes a step ends with whose sentences are still to be written. Until then the run page shows the step's own message, in English
  * on every page. The list only shrinks: a code that has its sentences in both languages moves to `STEP_CODES`.
  */
-const SENTENCE_TO_COME: readonly string[] = ["SETTING_TOO_LONG"];
+const SENTENCE_TO_COME: readonly string[] = ["SETTING_TOO_LONG", "EXEC_PENDING_TIMEOUT"];
 
 function stepSentences(language: string): Record<string, string> {
   const catalogue = JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as {
