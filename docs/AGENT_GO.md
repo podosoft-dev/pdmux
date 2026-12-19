@@ -250,6 +250,12 @@ group** (an interactive shell ignores SIGTERM, so killing only the wrapper leave
 as a ghost), what dies for a `session` target is only the tmux **client**, and runaway
 output drops **the oldest bytes at the buffer cap and reports how many via `output.dropped`**.
 
+Windows has no process group to signal. Closing a terminal there closes its pseudoconsole, which
+sends every program in it a close event. If the shell still runs two seconds later, the agent ends
+that one process. The session is reported as ended only after the shell's process has ended.
+The agent does nothing more for programs the shell started: what the close event does to them is
+up to Windows, and a program that has left the console does not get it.
+
 ### What a terminal inherits
 
 A pane's child starts from the agent's environment without the variables that configure the

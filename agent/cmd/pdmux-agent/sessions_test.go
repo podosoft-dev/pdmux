@@ -43,9 +43,9 @@ func TestNativeSessionCLI(t *testing.T) {
 		defer cancel()
 		var outputMu sync.Mutex
 		var output []byte
-		// On Windows the shell belongs to the detached engine, and neither the empty
-		// session list nor the engine's shutdown says that its process ended. Cleanups
-		// run last first: this one waits after the next one has ended the session.
+		// On Windows the shell belongs to the detached engine, and the cleanup below
+		// does not check that its process ended. Cleanups run last first: this one
+		// waits after the next one has ended the session.
 		var shell *os.Process
 		t.Cleanup(func() {
 			if shell == nil {

@@ -26,8 +26,8 @@ func factory(cols, rows int, directory string) (session.Process, error) {
 
 // shells is factory for a test that Windows runs: the test ends after the shells
 // it started. Engine.Close only asks them to end and returns, so the last test of
-// the package left its shells running on the CI machine. An empty session list does
-// not say that they ended either, so this waits for the processes themselves.
+// the package left its shells running on the CI machine. This waits for the processes
+// themselves, so it also finds a shell that a session list no longer names.
 // Elsewhere the engine reaps its shells, and a second wait here would race with it.
 func shells(t *testing.T) session.Factory {
 	return func(cols, rows int, directory string) (session.Process, error) {
@@ -47,24 +47,6 @@ func shells(t *testing.T) session.Factory {
 			}
 		})
 		return process, nil
-	}
-}
-
-// prompted waits until each shell of the engine has printed something, its prompt.
-// A test that ends its shells right after it started them defers this after Close,
-// so it runs before. Closing a Windows console while its shell is still starting can
-// leave that shell running for good: a CI run had two of them after 20 s, while every
-// shell whose output a test had read ended at once. That is the agent's to fix, not a test's.
-func prompted(t *testing.T, engine *session.Engine) {
-	t.Helper()
-	if t.Failed() {
-		return
-	}
-	for _, info := range engine.List() {
-		eventually(t, func() bool {
-			_, lines, err := engine.Tail(info.ID)
-			return err != nil || strings.Join(lines, "") != ""
-		})
 	}
 }
 
@@ -131,7 +113,6 @@ func TestNativePersistence(t *testing.T) {
 	t.Run("[TC-PDTERM-023] native attachment preserves a shell without tmux", func(t *testing.T) {
 		engine := session.NewEngine(shells(t))
 		defer engine.Close()
-		defer prompted(t, engine)
 		large, info, err := engine.Open(session.Request{Action: "create", Name: "native", Cols: 120, Rows: 40})
 		if err != nil {
 			t.Fatal(err)
@@ -169,7 +150,6 @@ func TestNativePersistence(t *testing.T) {
 	t.Run("[TC-PDTERM-022] viewers have independent geometry and cursor tracking", func(t *testing.T) {
 		engine := session.NewEngine(shells(t))
 		defer engine.Close()
-		defer prompted(t, engine)
 		large, info, err := engine.Open(session.Request{Action: "create", Name: "sizes", Cols: 120, Rows: 40})
 		if err != nil {
 			t.Fatal(err)
@@ -238,11 +218,6 @@ func TestLocalIPC(t *testing.T) {
 		if err != nil || len(reply.Sessions) != 1 {
 			t.Fatalf("list: %+v %v", reply, err)
 		}
-		// Its prompt first, for the reason prompted gives.
-		eventually(t, func() bool {
-			reply, err := client.Request(ctx, session.Request{Action: "tail", ID: id})
-			return err == nil && strings.Join(reply.Lines, "") != ""
-		})
 		if _, err := client.Request(ctx, session.Request{Action: "terminate", ID: id}); err != nil {
 			t.Fatal(err)
 		}
@@ -269,7 +244,6 @@ func TestNativeRename(t *testing.T) {
 	t.Run("[TC-PDUI-237] renaming preserves UUID PTY history viewers and attachment", func(t *testing.T) {
 		engine := session.NewEngine(shells(t))
 		defer engine.Close()
-		defer prompted(t, engine)
 		view, original, err := engine.Open(session.Request{Action: "create", Name: "old", Cols: 80, Rows: 24})
 		if err != nil {
 			t.Fatal(err)

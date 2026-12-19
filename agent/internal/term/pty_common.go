@@ -26,7 +26,8 @@ const (
 	// at the kernel's pty buffer, and the manager's own cap is what decides which
 	// bytes survive.
 	outputQueueDepth = 64
-	// killGrace is how long a terminated child has before SIGKILL.
+	// killGrace is how long a terminated child has before SIGKILL, or on Windows
+	// before TerminateProcess.
 	killGrace = 2 * time.Second
 	// drainGrace is how long the reader gets to finish after the child exits.
 	// Closing the master the instant Wait returns would cut off whatever the child
