@@ -222,6 +222,13 @@ export async function saveFlow(extra: Partial<EngineDependencies> = {}): Promise
   });
   const made: SaveFlow = {
     ...e, host, other, audits, asked, commands,
+    // `settle` is the engine fixture's own and reads this there.
+    get held() {
+      return e.held;
+    },
+    set held(value) {
+      e.held = value;
+    },
     attach: (filename, text) => void attachments.push({ id: String(10_001 + attachments.length), filename, text }),
     async pass(ms) {
       e.clock.now += ms;

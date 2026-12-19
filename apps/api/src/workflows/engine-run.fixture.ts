@@ -64,6 +64,8 @@ export interface EngineRun {
   steps(runId: string): Promise<Map<string, WorkflowStep>>;
   /** The server process ends and another starts: a new engine over the same database and the same queue. */
   restart(): void;
+  /** Another server process beside this one, over the same database and the same queue. */
+  beside(): WorkflowEngine;
   /** The minute's sweep of the server process that is there. */
   sweep(): Promise<void>;
 }
@@ -243,6 +245,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
       for (const job of jobs) job.payload = JSON.parse(JSON.stringify(job.payload));
       engine = new WorkflowEngine(deps);
     },
+    beside: () => new WorkflowEngine(deps),
     sweep: () => engine.sweep(),
   };
   return fixture;
