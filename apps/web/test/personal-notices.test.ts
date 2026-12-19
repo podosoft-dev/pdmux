@@ -52,10 +52,10 @@ describe("[TC-PDNOTIFY-021] the presenter's decision", () => {
   });
 
   it("defaults: on in the desktop app, off in a browser, the bell off in both", () => {
-    expect(defaultNoticeSettings(true)).toEqual({ enabled: true, kinds: { waiting: true, finished: true, approval: true, program: true }, bell: false });
+    expect(defaultNoticeSettings(true)).toEqual({ enabled: true, kinds: { waiting: true, finished: true, note: true, approval: true, program: true }, bell: false });
     expect(defaultNoticeSettings(false).enabled).toBe(false);
     expect(parseNoticeSettings('{"enabled":true,"kinds":{"finished":false},"bell":"x"}', false)).toEqual({
-      enabled: true, kinds: { waiting: true, finished: false, approval: true, program: true }, bell: false,
+      enabled: true, kinds: { waiting: true, finished: false, note: true, approval: true, program: true }, bell: false,
     });
     expect(parseNoticeSettings("not json", true)).toEqual(defaultNoticeSettings(true));
   });

@@ -28,6 +28,7 @@
 		"exec-output-negative-seq": "output.seq: Too small: expected number to be >=0",
 		"job-state-unknown-word": "job.state: Invalid option: expected one of \"running\"|\"exited\"|\"stopped\"|\"lost\"|\"unknown\"",
 		"job-state-without-id": "job.jobId: Invalid input: expected string, received undefined",
-		"local-note-targets-empty-name": "local.noteTargets.name: Too small: expected string to have >=1 characters"
+		"local-note-targets-empty-name": "local.noteTargets.name: Too small: expected string to have >=1 characters",
+		"local-note-sent-no-ids": "local.noteSent.ids: Too small: expected array to have >=1 items"
 	}
 }

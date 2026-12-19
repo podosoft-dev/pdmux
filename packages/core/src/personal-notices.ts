@@ -14,6 +14,7 @@ import { backgroundLeft, type BackgroundCount } from './background-work.js';
 export const PERSONAL_NOTICE_KINDS = [
 	'session.waiting',
 	'session.finished',
+	'note.waiting',
 	'workflow.approval.requested',
 	'session.notification',
 ] as const;

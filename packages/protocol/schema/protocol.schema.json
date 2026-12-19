@@ -1255,6 +1255,9 @@
         "noteSend": {
           "$ref": "#/$defs/localNoteSend"
         },
+        "noteSent": {
+          "$ref": "#/$defs/localNoteSent"
+        },
         "noteTargets": {
           "$ref": "#/$defs/localNoteTargets"
         },
@@ -1310,6 +1313,9 @@
         },
         "noteSend": {
           "$ref": "#/$defs/localNoteSendResult"
+        },
+        "noteSent": {
+          "$ref": "#/$defs/localNoteSentResult"
         },
         "noteTargets": {
           "$ref": "#/$defs/localNoteTargetsResult"
@@ -3594,6 +3600,9 @@
           "maxItems": 128,
           "type": "array"
         },
+        "nativeListed": {
+          "type": "boolean"
+        },
         "notices": {
           "items": {
             "$ref": "#/$defs/sessionNotice"
@@ -4171,6 +4180,44 @@
       ],
       "type": "object"
     },
+    "localNoteFate": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "maxLength": 40,
+          "type": "string"
+        },
+        "createdAt": {
+          "maxLength": 40,
+          "type": "string"
+        },
+        "fate": {
+          "maxLength": 16,
+          "minLength": 1,
+          "type": "string"
+        },
+        "id": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "toHost": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "toName": {
+          "maxLength": 255,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "toName",
+        "toHost",
+        "createdAt",
+        "fate"
+      ],
+      "type": "object"
+    },
     "localNoteList": {
       "additionalProperties": true,
       "properties": {
@@ -4193,6 +4240,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "newestAt": {
+          "maxLength": 40,
+          "type": "string"
+        },
         "notes": {
           "default": [],
           "items": {
@@ -4208,6 +4259,36 @@
       },
       "required": [
         "unread"
+      ],
+      "type": "object"
+    },
+    "localNoteReceiver": {
+      "additionalProperties": true,
+      "properties": {
+        "connected": {
+          "type": "boolean"
+        },
+        "hostLabel": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 255,
+          "type": "string"
+        },
+        "state": {
+          "maxLength": 16,
+          "type": "string"
+        },
+        "told": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "hostLabel",
+        "connected",
+        "told"
       ],
       "type": "object"
     },
@@ -4235,10 +4316,49 @@
         "id": {
           "format": "uuid",
           "type": "string"
+        },
+        "receiver": {
+          "$ref": "#/$defs/localNoteReceiver"
         }
       },
       "required": [
         "id"
+      ],
+      "type": "object"
+    },
+    "localNoteSent": {
+      "additionalProperties": true,
+      "properties": {
+        "ids": {
+          "items": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "localNoteSentResult": {
+      "additionalProperties": true,
+      "properties": {
+        "more": {
+          "default": 0,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "notes": {
+          "items": {
+            "$ref": "#/$defs/localNoteFate"
+          },
+          "maxItems": 20,
+          "type": "array"
+        }
+      },
+      "required": [
+        "notes"
       ],
       "type": "object"
     },
@@ -4257,6 +4377,10 @@
           "type": "string"
         },
         "hostId": {
+          "format": "uuid",
+          "type": "string"
+        },
+        "noteId": {
           "format": "uuid",
           "type": "string"
         },

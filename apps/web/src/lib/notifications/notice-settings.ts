@@ -7,7 +7,7 @@
  */
 import type { PersonalNoticeKind } from "@pdmux/core";
 
-export const NOTICE_SETTING_KINDS = ["waiting", "finished", "approval", "program"] as const;
+export const NOTICE_SETTING_KINDS = ["waiting", "finished", "note", "approval", "program"] as const;
 export type NoticeSettingKind = (typeof NOTICE_SETTING_KINDS)[number];
 
 export interface NoticeSettings {
@@ -21,6 +21,7 @@ export interface NoticeSettings {
 const KIND_OF: Record<PersonalNoticeKind, NoticeSettingKind> = {
   "session.waiting": "waiting",
   "session.finished": "finished",
+  "note.waiting": "note",
   "workflow.approval.requested": "approval",
   "session.notification": "program",
 };
@@ -36,7 +37,7 @@ export function settingKind(kind: PersonalNoticeKind): NoticeSettingKind {
  * the browser for permission, and that prompt must come from their click.
  */
 export function defaultNoticeSettings(desktop: boolean): NoticeSettings {
-  return { enabled: desktop, kinds: { waiting: true, finished: true, approval: true, program: true }, bell: false };
+  return { enabled: desktop, kinds: { waiting: true, finished: true, note: true, approval: true, program: true }, bell: false };
 }
 
 export function noticeSettingsKey(userId: string): string {

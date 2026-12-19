@@ -29,6 +29,7 @@
 		"job-start-past-four-hours": "job.timeoutMs: Too big: expected number to be <=14400000",
 		"job-check-nothing": "jobIds: Too small: expected array to have >=1 items",
 		"job-stop-id-not-a-guid": "jobId: Invalid GUID",
-		"local-result-note-targets-without-list": "result.noteTargets.targets: Invalid input: expected array, received undefined"
+		"local-result-note-targets-without-list": "result.noteTargets.targets: Invalid input: expected array, received undefined",
+		"local-result-note-sent-silent": "result.noteSent.notes: Invalid input: expected array, received undefined"
 	}
 }

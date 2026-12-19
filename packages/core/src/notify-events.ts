@@ -27,6 +27,7 @@ export const PDMUX_NOTIFY_EVENTS = [
 	{ event: 'workflow.approval.decided', severity: 'info', key: 'workflowApprovalDecided' },
 	{ event: 'workflow.notify', severity: 'info', key: 'workflowNotify' },
 	{ event: 'claim.overlap', severity: 'warning', key: 'claimOverlap' },
+	{ event: 'note.waiting', severity: 'info', key: 'noteWaiting' },
 ] as const satisfies readonly { event: string; severity: NotifySeverity; key: string }[];
 
 export type PdmuxNotifyEvent = (typeof PDMUX_NOTIFY_EVENTS)[number]['event'];

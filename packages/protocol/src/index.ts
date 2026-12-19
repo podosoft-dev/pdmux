@@ -604,6 +604,13 @@ export const heartbeatSchema = z.object({
 	 * it. A notice triggers an early heartbeat, so it does not wait out the interval.
 	 */
 	notices: z.array(sessionNoticeSchema).max(SESSION_NOTICE_CAPS.maxPerHeartbeat).optional(),
+	/**
+	 * `true`: the native engine answered for this beat, so `sessions` holds every native session
+	 * the host has, none included. ⚠ ABSENT IS "NOT KNOWN", never "none": an agent older than
+	 * 0.1.54, or an engine that did not answer. Without it a host whose last native session ended
+	 * looks like one that could not be asked, and what belongs to that session waits for a day.
+	 */
+	nativeListed: z.boolean().optional(),
 });
 export type Heartbeat = z.infer<typeof heartbeatSchema>;
 
@@ -1948,9 +1955,10 @@ export type LocalNoteAck = z.infer<typeof localNoteAckSchema>;
 
 /**
  * Who a note is for: a session (`backend` with `sessionId` or `tmuxId`, on the asking
- * session's host unless `hostId` names another host of the same organisation), or the
- * session that holds `claimId`. One object rather than a union, so the Go mirror needs
- * no branch table; the server refuses a target that is both or neither.
+ * session's host unless `hostId` names another host of the same organisation), the session
+ * that holds `claimId`, or the session that sent `noteId`, a note the asking session received
+ * (a reply). One object rather than a union, so the Go mirror needs no branch table; the
+ * server refuses a target that is more than one of the three, or none.
  */
 export const localNoteTargetSchema = z.object({
 	backend: z.enum(['native', 'tmux']).optional(),
@@ -1958,6 +1966,7 @@ export const localNoteTargetSchema = z.object({
 	tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(),
 	hostId: z.guid().optional(),
 	claimId: z.guid().optional(),
+	noteId: z.guid().optional(),
 });
 export type LocalNoteTarget = z.infer<typeof localNoteTargetSchema>;
 
@@ -1981,6 +1990,18 @@ export const localNoteTargetsSchema = z.object({
 });
 export type LocalNoteTargets = z.infer<typeof localNoteTargetsSchema>;
 
+/** The notes one `noteSent` asks about by id, and the most one answer lists. */
+export const LOCAL_NOTES_SENT_MAX = 20;
+
+/**
+ * `noteSent`: what became of the notes this session sent? Newest first, or the ones `ids` names.
+ * ⚠ ONLY ITS OWN: an id of a note somebody else sent is left out of the answer, as an unknown one is.
+ */
+export const localNoteSentSchema = z.object({
+	ids: z.array(z.guid()).min(1).max(LOCAL_NOTES_SENT_MAX).optional(),
+});
+export type LocalNoteSent = z.infer<typeof localNoteSentSchema>;
+
 /** Agent -> server: one question from a session, answered by one `localResult`. */
 export const agentLocalRequestSchema = z.object({
 	/** The agent's id for this request; `localResult` echoes it. */
@@ -1995,6 +2016,7 @@ export const agentLocalRequestSchema = z.object({
 	noteAck: localNoteAckSchema.optional(),
 	noteSend: localNoteSendSchema.optional(),
 	noteTargets: localNoteTargetsSchema.optional(),
+	noteSent: localNoteSentSchema.optional(),
 });
 export type AgentLocalRequest = z.infer<typeof agentLocalRequestSchema>;
 
@@ -2085,6 +2107,11 @@ export const localNoteListResultSchema = z.object({
 	unread: z.number().int().nonnegative(),
 	/** Notes the filter matched that `notes` leaves out. */
 	more: z.number().int().nonnegative().default(0),
+	/**
+	 * ISO-8601: when the newest unread note arrived. Absent with none unread, and from a server before
+	 * 0.27.0. ⚠ WHAT THE HOOK COMPARES: a count goes 1, 0, 1 between two events and looks unchanged.
+	 */
+	newestAt: z.string().max(40).optional(),
 });
 export type LocalNoteListResult = z.infer<typeof localNoteListResultSchema>;
 
@@ -2094,8 +2121,26 @@ export const localNoteAckResultSchema = z.object({
 });
 export type LocalNoteAckResult = z.infer<typeof localNoteAckResultSchema>;
 
+/**
+ * The session a note went to, as the server saw it when it took the note. ⚠ A SNAPSHOT for the
+ * sender's eyes, not a promise: the session can start or end a turn a moment later.
+ */
+export const localNoteReceiverSchema = z.object({
+	name: z.string().max(255),
+	hostLabel: z.string().max(255),
+	/** The program's activity state (`idle`, `busy`, `waiting`, …); absent when nothing reports one. An open string. */
+	state: z.string().max(16).optional(),
+	/** Its host's agent was connected. */
+	connected: z.boolean(),
+	/** The program there is told that notes wait without being asked; false: it finds out only by looking. */
+	told: z.boolean(),
+});
+export type LocalNoteReceiver = z.infer<typeof localNoteReceiverSchema>;
+
 export const localNoteSendResultSchema = z.object({
 	id: z.guid(),
+	/** Absent from a server before 0.27.0. */
+	receiver: localNoteReceiverSchema.optional(),
 });
 export type LocalNoteSendResult = z.infer<typeof localNoteSendResultSchema>;
 
@@ -2122,6 +2167,32 @@ export const localNoteTargetsResultSchema = z.object({
 });
 export type LocalNoteTargetsResult = z.infer<typeof localNoteTargetsResultSchema>;
 
+/** What became of one note this session sent. */
+export const localNoteFateSchema = z.object({
+	id: z.guid(),
+	toName: z.string().max(255),
+	toHost: z.string().max(255),
+	/** ISO-8601. */
+	createdAt: z.string().max(40),
+	/**
+	 * `waiting`, `read` (the session read it), `marked` (a person marked it read), `ended` (the
+	 * session ended first), `expired` (its time ran out) or `replaced` (newer notes took its place).
+	 * An open string: a reader that does not know one says it as it is.
+	 */
+	fate: z.string().min(1).max(16),
+	/** When that happened, ISO-8601; absent while it waits. */
+	at: z.string().max(40).optional(),
+});
+export type LocalNoteFate = z.infer<typeof localNoteFateSchema>;
+
+/** ⚠ `notes` IS REQUIRED: "you sent none" is `ok` with `[]`, as for `noteTargets`. */
+export const localNoteSentResultSchema = z.object({
+	notes: z.array(localNoteFateSchema).max(LOCAL_NOTES_SENT_MAX),
+	/** Sent notes that `notes` leaves out. */
+	more: z.number().int().nonnegative().default(0),
+});
+export type LocalNoteSentResult = z.infer<typeof localNoteSentResultSchema>;
+
 /**
  * Server -> agent: the answer to one `local` request. `code` is `ok`, or why not: a
  * claims code such as `CLAIM_LIMIT_REACHED`, `LOCAL_OP_UNSUPPORTED`, `LOCAL_REQUEST_INVALID`
@@ -2141,6 +2212,7 @@ export const agentLocalResultSchema = z.object({
 	noteAck: localNoteAckResultSchema.optional(),
 	noteSend: localNoteSendResultSchema.optional(),
 	noteTargets: localNoteTargetsResultSchema.optional(),
+	noteSent: localNoteSentResultSchema.optional(),
 });
 export type AgentLocalResult = z.infer<typeof agentLocalResultSchema>;
 

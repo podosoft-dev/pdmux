@@ -453,6 +453,9 @@ type Heartbeat struct {
 	// SessionNoticeCapsMaxPerHeartbeat, or a title or body longer than its cap in
 	// runes (zod and JSON Schema count code points), fails the whole heartbeat.
 	Notices *[]SessionNotice `json:"notices,omitempty"`
+	// NativeListed says the native engine answered for this beat, so Sessions holds
+	// every native session there is, none included. nil is "not known", never "none".
+	NativeListed *bool `json:"nativeListed,omitempty"`
 }
 
 // SessionNotice is one notification a program in a terminal raised (OSC 9,
@@ -1482,14 +1485,22 @@ type LocalNoteAck struct {
 }
 
 // LocalNoteTarget names who a note is for: a session (Backend with SessionID or
-// TmuxID, on this host unless HostID names another), or the session that holds
-// ClaimID. The server refuses a target that is both or neither.
+// TmuxID, on this host unless HostID names another), the session that holds
+// ClaimID, or the session that sent NoteID, a note the asking session received (a
+// reply). The server refuses a target that is more than one of the three, or none.
 type LocalNoteTarget struct {
 	Backend   *string `json:"backend,omitempty"`
 	SessionID *string `json:"sessionId,omitempty"`
 	TmuxID    *string `json:"tmuxId,omitempty"`
 	HostID    *string `json:"hostId,omitempty"`
 	ClaimID   *string `json:"claimId,omitempty"`
+	NoteID    *string `json:"noteId,omitempty"`
+}
+
+// LocalNoteSent is the `noteSent` payload: what became of the notes this session
+// sent? IDs names some; nil asks for the newest. It writes nothing.
+type LocalNoteSent struct {
+	IDs *[]string `json:"ids,omitempty"`
 }
 
 // LocalNoteTargets is the `noteTargets` payload: which sessions can this one leave
@@ -1519,6 +1530,7 @@ type AgentLocalRequest struct {
 	NoteAck      *LocalNoteAck      `json:"noteAck,omitempty"`
 	NoteSend     *LocalNoteSend     `json:"noteSend,omitempty"`
 	NoteTargets  *LocalNoteTargets  `json:"noteTargets,omitempty"`
+	NoteSent     *LocalNoteSent     `json:"noteSent,omitempty"`
 }
 
 // LocalClaim is a claim as the session's own answer carries it.
@@ -1594,11 +1606,14 @@ type LocalNote struct {
 }
 
 // LocalNoteListResult answers `noteList`: the notes, the session's unread count,
-// and how many notes the filter matched beyond Notes.
+// and how many notes the filter matched beyond Notes. NewestAt is when the newest
+// unread note arrived (ISO-8601), what the hook compares; nil with none unread and
+// from a server before 0.27.0.
 type LocalNoteListResult struct {
-	Notes  []LocalNote `json:"notes"`
-	Unread int         `json:"unread"`
-	More   int         `json:"more"`
+	Notes    []LocalNote `json:"notes"`
+	Unread   int         `json:"unread"`
+	More     int         `json:"more"`
+	NewestAt *string     `json:"newestAt,omitempty"`
 }
 
 // LocalNoteAckResult answers `noteAck` with how many notes it marked.
@@ -1606,9 +1621,40 @@ type LocalNoteAckResult struct {
 	Marked int `json:"marked"`
 }
 
-// LocalNoteSendResult answers `noteSend` with the new note's id.
+// LocalNoteReceiver is the session a note went to, as the server saw it when it
+// took the note: a snapshot, not a promise. State is nil when nothing there reports
+// one; Told says the program there hears of notes without looking for them.
+type LocalNoteReceiver struct {
+	Name      string  `json:"name"`
+	HostLabel string  `json:"hostLabel"`
+	State     *string `json:"state,omitempty"`
+	Connected bool    `json:"connected"`
+	Told      bool    `json:"told"`
+}
+
+// LocalNoteSendResult answers `noteSend` with the new note's id. Receiver is nil
+// from a server before 0.27.0.
 type LocalNoteSendResult struct {
-	ID string `json:"id"`
+	ID       string             `json:"id"`
+	Receiver *LocalNoteReceiver `json:"receiver,omitempty"`
+}
+
+// LocalNoteFate is what became of one note this session sent: waiting, read,
+// marked, ended, expired or replaced (an open string). At is when, nil while it waits.
+type LocalNoteFate struct {
+	ID        string  `json:"id"`
+	ToName    string  `json:"toName"`
+	ToHost    string  `json:"toHost"`
+	CreatedAt string  `json:"createdAt"`
+	Fate      string  `json:"fate"`
+	At        *string `json:"at,omitempty"`
+}
+
+// LocalNoteSentResult answers `noteSent`, newest first; More counts the rest. An
+// empty list is an answer: this session sent none.
+type LocalNoteSentResult struct {
+	Notes []LocalNoteFate `json:"notes"`
+	More  int             `json:"more"`
 }
 
 // LocalNoteTargetEntry is one session a note can be left for. Session and HostID
@@ -1643,6 +1689,7 @@ type AgentLocalResult struct {
 	NoteAck      *LocalNoteAckResult      `json:"noteAck,omitempty"`
 	NoteSend     *LocalNoteSendResult     `json:"noteSend,omitempty"`
 	NoteTargets  *LocalNoteTargetsResult  `json:"noteTargets,omitempty"`
+	NoteSent     *LocalNoteSentResult     `json:"noteSent,omitempty"`
 }
 
 // SessionCheckInput is one condition on a tool call's input: the field's value,

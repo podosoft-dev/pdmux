@@ -743,6 +743,83 @@
 					"noteTargets": {}
 				}
 			}
+		},
+		{
+			"id": "local-note-reply",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A reply names the note it answers; the server finds who sent it.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSend",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteSend": {
+						"to": {
+							"noteId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+						},
+						"text": "Done, go on."
+					}
+				}
+			}
+		},
+		{
+			"id": "local-note-sent",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A session asks what became of the notes it sent.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSent",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteSent": {}
+				}
+			}
+		},
+		{
+			"id": "local-note-sent-ids",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "The same for the notes it names.",
+			"frame": {
+				"type": "local",
+				"local": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSent",
+					"session": {
+						"backend": "tmux",
+						"tmuxId": "$3"
+					},
+					"noteSent": {
+						"ids": [
+							"7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+						]
+					}
+				}
+			}
+		},
+		{
+			"id": "heartbeat-native-listed-none",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "The engine was asked and has no session: the list is empty and says so.",
+			"frame": {
+				"type": "heartbeat",
+				"heartbeat": {
+					"ts": 1766106000,
+					"sessions": [],
+					"nativeListed": true
+				}
+			}
 		}
 	]
 }

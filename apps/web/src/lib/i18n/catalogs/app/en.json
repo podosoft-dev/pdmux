@@ -4251,7 +4251,8 @@
       "workflowApprovalRequested": "A workflow waits for a decision. The notification's buttons open a page where a signed-in owner or administrator confirms one choice.",
       "workflowApprovalDecided": "Somebody decided a workflow approval.",
       "workflowNotify": "A workflow's Notify step, with the title, message and level its author wrote.",
-      "claimOverlap": "Two sessions claimed paths that can be the same file in one repository. Once per pair of claims until either changes or ends. A claim is only a signal; nothing is stopped."
+      "claimOverlap": "Two sessions claimed paths that can be the same file in one repository. Once per pair of claims until either changes or ends. A claim is only a signal; nothing is stopped.",
+      "noteWaiting": "A session does nothing and a note from another session waits there for over a minute. Once per note, without its text."
     }
   },
   "shellNav": {
@@ -4815,6 +4816,10 @@
       "finished": {
         "label": "Work finished",
         "help": "A session that worked for at least 10 seconds is done."
+      },
+      "note": {
+        "label": "A note waits for an idle session",
+        "help": "A session has done nothing for a minute, and a note from another session is unread there."
       },
       "approval": {
         "label": "Approval requested",

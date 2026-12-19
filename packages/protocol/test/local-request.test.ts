@@ -9,21 +9,25 @@ import {
 	agentLocalRequestSchema,
 	agentLocalResultSchema,
 	agentUpstreamSchema,
+	LEASE_GRANT_PATTERN,
+	LEASE_GRANTS_MAX,
+	LOCAL_NOTES_MAX,
+	LOCAL_NOTES_SENT_MAX,
 	localClaimOverlapSchema,
 	localClaimSetResultSchema,
 	localGrantCheckResultSchema,
 	localGrantCheckSchema,
 	localNoteAckResultSchema,
 	localNoteAckSchema,
+	localNoteFateSchema,
 	localNoteListResultSchema,
 	localNoteListSchema,
 	localNoteSchema,
 	localNoteSendResultSchema,
 	localNoteSendSchema,
-	LOCAL_NOTES_MAX,
+	localNoteSentResultSchema,
+	localNoteSentSchema,
 	localSessionSchema,
-	LEASE_GRANT_PATTERN,
-	LEASE_GRANTS_MAX,
 } from '../src/index.js';
 
 const requestId = '3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f';
@@ -60,7 +64,7 @@ describe('[TC-PDPROTO-025] a local request is one frame for every operation', ()
 	});
 
 	it('[TC-PDPROTO-025] freezes the request key sets', () => {
-		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'grantCheck', 'noteAck', 'noteList', 'noteSend', 'noteTargets', 'op', 'requestId', 'session']);
+		expect(Object.keys(agentLocalRequestSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'grantCheck', 'noteAck', 'noteList', 'noteSend', 'noteSent', 'noteTargets', 'op', 'requestId', 'session']);
 		expect(Object.keys(localSessionSchema.shape).sort()).toEqual(['backend', 'sessionId', 'tmuxId']);
 	});
 });
@@ -98,7 +102,7 @@ describe('[TC-PDPROTO-026] a local answer echoes the operation and carries its r
 	});
 
 	it('[TC-PDPROTO-026] freezes the answer key sets', () => {
-		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'grantCheck', 'message', 'noteAck', 'noteList', 'noteSend', 'noteTargets', 'op', 'requestId']);
+		expect(Object.keys(agentLocalResultSchema.shape).sort()).toEqual(['claimCheck', 'claimRelease', 'claimSet', 'code', 'grantCheck', 'message', 'noteAck', 'noteList', 'noteSend', 'noteSent', 'noteTargets', 'op', 'requestId']);
 		expect(Object.keys(localClaimSetResultSchema.shape).sort()).toEqual(['changed', 'claim', 'created', 'moreOverlaps', 'overlaps']);
 	});
 });
@@ -163,7 +167,7 @@ describe('[TC-PDPROTO-036] a note list can ask for the count alone, and lists at
 	it('[TC-PDPROTO-036] answers the notes, the unread count and how many more there are', () => {
 		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'noteList', code: 'ok', noteList: { notes: [note], unread: 3 } } });
 		expect(frame.type === 'localResult' && frame.result.noteList).toEqual({ notes: [note], unread: 3, more: 0 });
-		expect(Object.keys(localNoteListResultSchema.shape).sort()).toEqual(['more', 'notes', 'unread']);
+		expect(Object.keys(localNoteListResultSchema.shape).sort()).toEqual(['more', 'newestAt', 'notes', 'unread']);
 		expect(Object.keys(localNoteSchema.shape).sort()).toEqual(['createdAt', 'from', 'id', 'kind', 'text']);
 		expect(localNoteListResultSchema.safeParse({ notes: Array.from({ length: 21 }, () => note), unread: 21 }).success).toBe(false);
 		expect(localNoteListResultSchema.safeParse({ notes: [] }).success, 'the count is never left out').toBe(false);
@@ -205,9 +209,40 @@ describe('[TC-PDPROTO-038] a note is sent to a session or to the session that ho
 		expect(localNoteSendSchema.safeParse({ to: { claimId: requestId }, text: 'a'.repeat(2001) }).success).toBe(false);
 	});
 
-	it('[TC-PDPROTO-038] answers the note id and nothing about the target', () => {
+	it('[TC-PDPROTO-038] answers the note id, and how its receiver was', () => {
 		const frame = agentDownstreamSchema.parse({ type: 'localResult', result: { requestId, op: 'noteSend', code: 'ok', noteSend: { id: requestId } } });
 		expect(frame.type === 'localResult' && frame.result.noteSend).toEqual({ id: requestId });
-		expect(Object.keys(localNoteSendResultSchema.shape)).toEqual(['id']);
+		expect(Object.keys(localNoteSendResultSchema.shape)).toEqual(['id', 'receiver']);
+	});
+});
+
+describe('[TC-PDPROTO-065] a session asks what became of the notes it sent', () => {
+	const fate = { id: requestId, toName: 'plan', toHost: 'build-2', createdAt: '2026-12-19T01:02:03.000Z' };
+
+	it('[TC-PDPROTO-065] asks for the newest, or by up to twenty ids', () => {
+		for (const noteSent of [{}, { ids: [requestId] }]) {
+			const frame = agentUpstreamSchema.parse({ type: 'local', local: { requestId, op: 'noteSent', session: tmux, noteSent } });
+			expect(frame.type === 'local' && frame.local.noteSent).toEqual(noteSent);
+		}
+		expect(LOCAL_NOTES_SENT_MAX).toBe(20);
+		expect(localNoteSentSchema.safeParse({ ids: [] }).success).toBe(false);
+		expect(localNoteSentSchema.safeParse({ ids: Array.from({ length: 21 }, () => requestId) }).success).toBe(false);
+	});
+
+	it('[TC-PDPROTO-065] answers a fate for each, a word it does not know too, and never leaves the list out', () => {
+		const notes = [{ ...fate, fate: 'waiting' }, { ...fate, fate: 'read', at: '2026-12-19T01:05:00.000Z' }, { ...fate, fate: 'a-later-word' }];
+		expect(localNoteSentResultSchema.parse({ notes })).toEqual({ notes, more: 0 });
+		expect(localNoteSentResultSchema.parse({ notes: [] })).toEqual({ notes: [], more: 0 });
+		expect(localNoteSentResultSchema.safeParse({ more: 0 }).success).toBe(false);
+		expect(Object.keys(localNoteFateSchema.shape).sort()).toEqual(['at', 'createdAt', 'fate', 'id', 'toHost', 'toName']);
+	});
+
+	it('[TC-PDPROTO-065] reads how the receiver was, and an older server that does not say', () => {
+		const receiver = { name: 'plan', hostLabel: 'build-2', connected: true, told: false };
+		expect(localNoteSendResultSchema.parse({ id: requestId, receiver })).toEqual({ id: requestId, receiver });
+		expect(localNoteSendResultSchema.parse({ id: requestId, receiver: { ...receiver, state: 'idle' } }).receiver?.state).toBe('idle');
+		expect(localNoteSendResultSchema.parse({ id: requestId })).toEqual({ id: requestId });
+		// What nobody knows is absent; whether it is connected and told is always said.
+		expect(localNoteSendResultSchema.safeParse({ id: requestId, receiver: { name: 'plan', hostLabel: 'build-2' } }).success).toBe(false);
 	});
 });

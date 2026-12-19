@@ -840,6 +840,81 @@
 				}
 			},
 			"type": "local"
+		},
+		"local-note-reply": {
+			"local": {
+				"noteSend": {
+					"text": "Done, go on.",
+					"to": {
+						"noteId": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+					}
+				},
+				"op": "noteSend",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"local-note-sent": {
+			"local": {
+				"noteSent": {},
+				"op": "noteSent",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"local-note-sent-ids": {
+			"local": {
+				"noteSent": {
+					"ids": [
+						"7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d"
+					]
+				},
+				"op": "noteSent",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"session": {
+					"backend": "tmux",
+					"tmuxId": "$3"
+				}
+			},
+			"type": "local"
+		},
+		"heartbeat-native-listed-none": {
+			"heartbeat": {
+				"cloudflared": {
+					"errorCode": null,
+					"state": "off",
+					"version": null
+				},
+				"diagnostics": [],
+				"nativeListed": true,
+				"resource": {
+					"cpuPct": null,
+					"diskPct": null,
+					"diskTotalBytes": null,
+					"diskUsedBytes": null,
+					"load1": null,
+					"memPct": null,
+					"memTotalBytes": null,
+					"memUsedBytes": null,
+					"swapPct": null,
+					"swapTotalBytes": null,
+					"swapUsedBytes": null,
+					"uptimeSec": null
+				},
+				"services": [],
+				"sessions": [],
+				"ts": 1766106000,
+				"usage": []
+			},
+			"type": "heartbeat"
 		}
 	},
 	"rejected": {}

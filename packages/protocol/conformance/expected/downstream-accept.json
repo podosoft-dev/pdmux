@@ -444,6 +444,100 @@
 				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 			},
 			"type": "localResult"
+		},
+		"local-result-note-list-newest": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteList": {
+					"more": 0,
+					"newestAt": "2026-12-19T01:02:03.000Z",
+					"notes": [],
+					"unread": 1
+				},
+				"op": "noteList",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-note-send-receiver": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteSend": {
+					"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"receiver": {
+						"connected": true,
+						"hostLabel": "build-2",
+						"name": "plan",
+						"state": "idle",
+						"told": true
+					}
+				},
+				"op": "noteSend",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-note-send-receiver-unknown": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteSend": {
+					"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+					"receiver": {
+						"connected": false,
+						"hostLabel": "build-2",
+						"name": "sh",
+						"told": false
+					}
+				},
+				"op": "noteSend",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-note-sent": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteSent": {
+					"more": 2,
+					"notes": [
+						{
+							"createdAt": "2026-12-19T01:02:03.000Z",
+							"fate": "waiting",
+							"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+							"toHost": "build-2",
+							"toName": "plan"
+						},
+						{
+							"at": "2026-12-19T01:05:00.000Z",
+							"createdAt": "2026-12-19T01:02:03.000Z",
+							"fate": "read",
+							"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+							"toHost": "build-2",
+							"toName": "plan"
+						}
+					]
+				},
+				"op": "noteSent",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
+		},
+		"local-result-note-sent-none": {
+			"result": {
+				"code": "ok",
+				"message": "",
+				"noteSent": {
+					"more": 0,
+					"notes": []
+				},
+				"op": "noteSent",
+				"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
+			},
+			"type": "localResult"
 		}
 	},
 	"rejected": {}

@@ -2143,6 +2143,33 @@ func (x *LocalNoteAckResult) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewLocalNoteFate returns a new LocalNoteFate, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalNoteFate() LocalNoteFate {
+	var value LocalNoteFate
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalNoteFate.
+func (x *LocalNoteFate) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalNoteFate inside a list is defaulted exactly like one at the root.
+func (x *LocalNoteFate) UnmarshalJSON(data []byte) error {
+	*x = LocalNoteFate{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalNoteFate
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewLocalNoteList returns a new LocalNoteList, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero
@@ -2199,6 +2226,33 @@ func (x *LocalNoteListResult) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, (*plain)(x))
 }
 
+// NewLocalNoteReceiver returns a new LocalNoteReceiver, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalNoteReceiver() LocalNoteReceiver {
+	var value LocalNoteReceiver
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalNoteReceiver.
+func (x *LocalNoteReceiver) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalNoteReceiver inside a list is defaulted exactly like one at the root.
+func (x *LocalNoteReceiver) UnmarshalJSON(data []byte) error {
+	*x = LocalNoteReceiver{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalNoteReceiver
+	return json.Unmarshal(data, (*plain)(x))
+}
+
 // NewLocalNoteSend returns a new LocalNoteSend, seeded with every default the contract declares.
 // Build values this way rather than as a struct literal: a literal leaves
 // slices nil (they marshal to null, which the server rejects) and non-zero
@@ -2250,6 +2304,61 @@ func (x *LocalNoteSendResult) UnmarshalJSON(data []byte) error {
 	// A local type with the same fields and none of the methods — without it this
 	// call would recurse into itself.
 	type plain LocalNoteSendResult
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalNoteSent returns a new LocalNoteSent, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalNoteSent() LocalNoteSent {
+	var value LocalNoteSent
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalNoteSent.
+func (x *LocalNoteSent) applyDefaults() {
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalNoteSent inside a list is defaulted exactly like one at the root.
+func (x *LocalNoteSent) UnmarshalJSON(data []byte) error {
+	*x = LocalNoteSent{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalNoteSent
+	return json.Unmarshal(data, (*plain)(x))
+}
+
+// NewLocalNoteSentResult returns a new LocalNoteSentResult, seeded with every default the contract declares.
+// Build values this way rather than as a struct literal: a literal leaves
+// slices nil (they marshal to null, which the server rejects) and non-zero
+// defaults unset.
+func NewLocalNoteSentResult() LocalNoteSentResult {
+	var value LocalNoteSentResult
+	value.applyDefaults()
+	return value
+}
+
+// applyDefaults writes the contract's defaults over a zero LocalNoteSentResult.
+func (x *LocalNoteSentResult) applyDefaults() {
+	x.More = 0
+}
+
+// UnmarshalJSON seeds the defaults and then lets the incoming object write over
+// them, which is what reproduces zod's "undefined -> default" at any depth: the
+// standard decoder calls this same method for every nested object and every
+// slice element, so LocalNoteSentResult inside a list is defaulted exactly like one at the root.
+func (x *LocalNoteSentResult) UnmarshalJSON(data []byte) error {
+	*x = LocalNoteSentResult{}
+	x.applyDefaults()
+	// A local type with the same fields and none of the methods — without it this
+	// call would recurse into itself.
+	type plain LocalNoteSentResult
 	return json.Unmarshal(data, (*plain)(x))
 }
 

@@ -208,6 +208,7 @@ describe('[TC-PDPROTO-007] the contract evolves additively', () => {
 			'diagnostics',
 			'hookState',
 			'listeners',
+			'nativeListed',
 			'notices',
 			'resource',
 			'services',
