@@ -69,10 +69,20 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 		store.MarkDetached(adapter, now)
 		return exitOK
 	}
+	if ok && hookCLIInside(store, key, pid) {
+		// ⚠ NOR DOES A CLI ANOTHER CLI RUNS (`claude -p` in a conversation's own command).
+		// The terminal's record, its notes and its end are the conversation's that a person
+		// sees there. What the inner one's tools did stays in the tool record: the outer
+		// turn had it done.
+		if called {
+			_ = activity.ToolRecord{Dir: dir}.Append(key, tool, now)
+		}
+		return exitOK
+	}
 	if parsed && update.End {
 		// The CLI ended, not the terminal: the tool record stays for a check that
 		// asks about it afterwards, and goes when the terminal does.
-		_ = store.Remove(key)
+		_ = store.RemoveOf(key, pid)
 		return exitOK
 	}
 	if ok {
@@ -105,6 +115,36 @@ var hookCLIProcess = cliProcess
 // hookCLIDetached is activity.Detached; a test replaces it, since a test cannot
 // make the process it runs in a daemon.
 var hookCLIDetached = activity.Detached
+
+// hookCLIInside says the CLI pid runs inside the one the terminal's record is of: that
+// one is among the processes that started it. A wrapper named like the CLI is not
+// taken for an outer one, as it has no record.
+func hookCLIInside(store *activity.HookStore, key string, pid int) bool {
+	record, ok := store.Read(key)
+	if !ok || record.PID <= 1 || record.PID == pid || record.Boot != activity.BootID() {
+		return false
+	}
+	table, ok := activity.Snapshot()
+	if !ok {
+		return false
+	}
+	proc, ok := table.Proc(pid)
+	for range 64 {
+		if !ok || proc.PPID <= 1 {
+			return false
+		}
+		if proc.PPID == record.PID {
+			outer, ok := table.Proc(record.PID)
+			if !ok {
+				return false
+			}
+			_, ok = activity.Match(activity.Builtin(), activity.ProcessNames(outer.Comm, table.Argv(outer.PID)))
+			return ok
+		}
+		proc, ok = table.Proc(proc.PPID)
+	}
+	return false
+}
 
 // cliProcess is the AI CLI that ran this hook: the nearest ancestor its profile
 // knows. A hook runs under a shell the CLI started, or directly under it.

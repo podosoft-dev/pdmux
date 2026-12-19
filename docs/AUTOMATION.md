@@ -415,6 +415,19 @@ its file is there, so an agent that was deleted leaves no error in a session. In
 person opens afterwards, Claude Code shows one line saying what was added and how to undo it; a session
 a workflow run holds, and `claude -p`, do not show it.
 
+**Outside a session the hooks do nothing.** Claude Code loads the folder in every run of the account, a
+`claude -p` of a script or a build among them. Where its environment names neither a tmux pane nor a
+pdmux session, the hook ends at once: it writes no file, asks the agent nothing and prints nothing. To
+leave the folder out of one run altogether:
+
+```bash
+claude -p --settings '{"enabledPlugins":{"pdmux-agent@skills-dir":false}}' "Summarize the log"
+```
+
+A CLI that the session's own conversation runs, such as a `claude -p` in one of its commands, reports
+nothing for the session either: the session's state, its conversation and its notes stay those of the
+conversation a person sees there, also when the inner one ends.
+
 **Switching it off.** All of these have to allow it; one that is off is enough.
 
 | Where | How | Who |
