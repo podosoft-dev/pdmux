@@ -329,6 +329,19 @@ for (const [size, viewport] of Object.entries(SIZES)) {
   });
 }
 
+test("[TC-PDWEB-501] a pane's menu names each thing it does once, on a phone and in a narrow pane", async ({ page }) => {
+  await serve(page, everyKind());
+  for (const viewport of Object.values(SIZES)) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/?part=pane${query(says("idle"))}&lang=en`);
+    await page.locator("[data-pdmux-pane-more]").click();
+    const items = page.locator("[data-testid='pane-actions-menu'] [role^='menuitem']");
+    await expect(items.filter({ hasText: "Scroll back through this session" })).toHaveCount(1);
+    const names = await items.evaluateAll((all) => all.map((one) => one.textContent!.trim()));
+    expect(names.filter((name, at) => names.indexOf(name) !== at), `${viewport.width}px`).toEqual([]);
+  }
+});
+
 test("[TC-PDCOORD-181] a row's note count is in the text's colour while the session rests, and calls nobody", async ({ page }) => {
   await serve(page, everyKind());
   const count = page.locator("[data-pdmux-notes]");

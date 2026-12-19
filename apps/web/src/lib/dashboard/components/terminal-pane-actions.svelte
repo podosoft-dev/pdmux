@@ -326,7 +326,8 @@
             <ReplaceIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.retarget}
           </DropdownMenu.Item>
         {/if}
-        {#if slim && actions.canScrollback}
+        <!-- On a phone the head is slim as well; there the entry stands lower, as it always did. -->
+        {#if slim && !compact && actions.canScrollback}
           <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11" checked={actions.scrollMode} onCheckedChange={() => actions.toggleScrollback()} data-pdmux-scrollback>
             <ChevronsUpDownIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.scrollback}
           </DropdownMenu.CheckboxItem>

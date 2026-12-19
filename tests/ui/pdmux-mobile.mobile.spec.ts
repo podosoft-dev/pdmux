@@ -421,6 +421,7 @@ test.describe("pdmux on a phone", () => {
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-retarget]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-history]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-scrollback-menu]")).toBeVisible();
+      await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-scrollback]")).toHaveCount(0);
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-detach]")).toBeVisible();
       await expect(page.locator("[data-testid='pane-actions-menu'] [data-pdmux-close]")).toBeVisible();
       await page.keyboard.press("Escape");
