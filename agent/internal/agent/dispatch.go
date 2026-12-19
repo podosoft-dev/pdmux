@@ -411,6 +411,19 @@ func (d dispatcher) tookPrompt(seen dispatchLook) bool {
 	return shown
 }
 
+// draftShown says the screen shows a text in the CLI's input box.
+//
+// ⚠ THE STATE ALONE DOES NOT SAY SO. While the CLI's hooks say that a turn runs, a draft
+// reads busy, and a hook of a subagent can come between a paste and its Enter: the text
+// still waits in the box then, and "busy" would read as a prompt the CLI took.
+func (d dispatcher) draftShown(seen dispatchLook) bool {
+	if seen.state() != activity.StateBusy {
+		return seen.state() == activity.StateDraft
+	}
+	profile, ok := d.profile(seen.profile())
+	return ok && d.observer.DraftShown(seen.key, profile, seen.screen)
+}
+
 // drafted waits until the pasted text shows in the input box.
 //
 // ⚠ AN EMPTY BOX RIGHT AFTER A PASTE IS NOT "TAKEN". Measured with Claude Code
@@ -431,12 +444,10 @@ func (d dispatcher) drafted(ctx context.Context, target dispatchTarget, text str
 		if err != nil {
 			return seen, err
 		}
-		if activity.EndShown(seen.screen, text) {
+		if activity.EndShown(seen.screen, text) || d.draftShown(seen) {
 			return seen, nil
 		}
 		switch seen.state() {
-		case activity.StateDraft:
-			return seen, nil
 		case activity.StateIdle:
 		default:
 			// Nothing was submitted, so the CLI moved on its own: leave it be.
@@ -475,7 +486,7 @@ func (d dispatcher) submit(ctx context.Context, target dispatchTarget, seen disp
 			if err != nil {
 				return now, err
 			}
-			held := now.state() == activity.StateDraft || activity.EndShown(now.screen, text)
+			held := d.draftShown(now) || activity.EndShown(now.screen, text)
 			if !held && (!partly || d.tookPrompt(now)) {
 				// Busy, asking something, or back at an empty prompt: the CLI read it.
 				return now, nil
