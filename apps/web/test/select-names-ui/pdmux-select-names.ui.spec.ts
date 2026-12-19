@@ -8,7 +8,10 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 const LATIN = "build-machine-with-a-very-long-host-name-and-no-spaces-at-all-0123456789.example.internal";
 // Hangul written as escapes: the public repository carries no Korean prose, and this is a long name for measuring.
 const KOREAN = "\uc5f0\uad6c\uc2e4 \uc11c\ubc84\uc2e4 \ub450 \ubc88\uc9f8 \uc904 \uc67c\ucabd\uc5d0\uc11c \uc138 \ubc88\uc9f8 \ub799\uc5d0 \uc788\ub294 \uc544\uc8fc \uae34 \uc774\ub984\uc758 \uac1c\ubc1c\uc6a9 \ud638\uc2a4\ud2b8";
-const NAMES = { long: LATIN, korean: KOREAN, short: "dev" } as const;
+const SPACED = "a long host name that has spaces in it and goes on for a while";
+// 60 characters with no space or hyphen: the list can only break it inside the word.
+const UNBROKEN = "buildmachine0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL";
+const NAMES = { long: LATIN, korean: KOREAN, short: "dev", spaced: SPACED, unbroken: UNBROKEN } as const;
 type Kind = keyof typeof NAMES;
 /** 260px is the narrowest the dock can be dragged to; 390px is a phone. */
 const WIDTHS = [260, 390] as const;
@@ -101,6 +104,55 @@ test("[TC-PDWEB-457] the open list shows the whole name and stays inside the scr
     await page.keyboard.press("Escape");
   }
 });
+
+/**
+ * The selected option of a list against its own content box and its check mark. The check is
+ * absolutely placed in the option's right padding, so a name that does not wrap runs under it and
+ * is cut off by the list's edge (`overflow-wrap: break-word` does not lower the list's min-content
+ * width, so a word with no break in it kept the name on one line, 453px in a 380px option).
+ */
+async function inOption(option: Locator) {
+  return option.evaluate((element) => {
+    const name = element.querySelector<HTMLElement>("[data-select-name='item']")!;
+    const check = Array.from(element.children).find((child) => getComputedStyle(child).position === "absolute")!;
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const text = name.getBoundingClientRect();
+    const lineHeight = Number.parseFloat(getComputedStyle(name).lineHeight);
+    return {
+      nameRight: text.right,
+      contentRight: box.right - Number.parseFloat(style.paddingRight) - Number.parseFloat(style.borderRightWidth),
+      checkLeft: check.getBoundingClientRect().left,
+      optionRight: box.right,
+      lines: Math.round(text.height / lineHeight),
+      nameClipped: name.scrollWidth > name.clientWidth,
+      optionClipped: element.scrollWidth > element.clientWidth,
+    };
+  });
+}
+
+for (const width of [390, 1280] as const) {
+  for (const kind of ["unbroken", "spaced"] as const) {
+    test(`[TC-PDWEB-457] the open list wraps a ${kind} name inside its cell, clear of the check mark, at ${width}px`, async ({ page }) => {
+      for (const id of ["dock-host", "dock-repo"]) {
+        await open(page, kind, width);
+        await page.getByTestId(id).click();
+        const option = page.getByRole("option").filter({ hasText: NAMES[kind] });
+        await expect(option).toHaveCount(1);
+        const m = await inOption(option);
+        const numbers = JSON.stringify(m);
+        expect(m.nameRight, `${id}: the name ends inside the option's content box ${numbers}`).toBeLessThanOrEqual(m.contentRight + 0.5);
+        expect(m.nameRight, `${id}: the name stops before the check mark ${numbers}`).toBeLessThanOrEqual(m.checkLeft);
+        expect(m.nameClipped, `${id}: every letter of the name is drawn ${numbers}`).toBe(false);
+        expect(m.optionClipped, `${id}: nothing runs past the option ${numbers}`).toBe(false);
+        expect(m.optionRight, `${id}: the list ends on screen`).toBeLessThanOrEqual(page.viewportSize()!.width);
+        // A phone has no room for either name on one line; this is what the break-all copy did.
+        if (width === 390) expect(m.lines, `${id}: the name wraps ${numbers}`).toBeGreaterThanOrEqual(2);
+        await page.keyboard.press("Escape");
+      }
+    });
+  }
+}
 
 test("the files panel's host select keeps a long name left of its chevron", async ({ page }) => {
   for (const width of WIDTHS) {

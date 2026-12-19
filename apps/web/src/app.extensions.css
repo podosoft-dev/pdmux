@@ -37,6 +37,17 @@
   font-weight: 400;
 }
 
+/* A name in an open select list (the managed `SelectName`, `wrap`) carries `break-words`, and
+   `overflow-wrap: break-word` does not lower the min-content width. The list sizes itself from
+   that width, so a name with no space or hyphen stayed on one line: 453px of text in a 380px
+   option at a 390px screen, under the check mark and cut off (measured 2026-12-19, Chromium
+   headless). `anywhere` breaks at the same places when the word fits and also counts the break
+   inside the word when sizing. Unlayered, so it wins over the utility. Drop when the managed
+   component wraps that way itself. The trigger (`data-select-name="trigger"`) keeps its ellipsis. */
+[data-select-name="item"] {
+  overflow-wrap: anywhere;
+}
+
 /*
  * The design tokens (surfaces, lines, states, status colours, the attention badge, `text-2xs`
  * and `text-ui`) come from PodoKit's managed `app.css`, which declares the mixes again on

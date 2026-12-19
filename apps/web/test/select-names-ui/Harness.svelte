@@ -8,7 +8,7 @@
   import SelectName from "../../src/lib/components/select-name.svelte";
   import type { HostView, RepoRow } from "../../src/lib/dashboard/types";
 
-  // `?name=long|korean|short|spaced`, `?w=<panel px>`, `?dark`, `?panel=git|files`.
+  // `?name=long|korean|short|spaced|unbroken`, `?w=<panel px>`, `?dark`, `?panel=git|files`.
   const query = new URLSearchParams(location.search);
   const NAMES: Record<string, string> = {
     long: "build-machine-with-a-very-long-host-name-and-no-spaces-at-all-0123456789.example.internal",
@@ -16,6 +16,8 @@
     korean: "\uc5f0\uad6c\uc2e4 \uc11c\ubc84\uc2e4 \ub450 \ubc88\uc9f8 \uc904 \uc67c\ucabd\uc5d0\uc11c \uc138 \ubc88\uc9f8 \ub799\uc5d0 \uc788\ub294 \uc544\uc8fc \uae34 \uc774\ub984\uc758 \uac1c\ubc1c\uc6a9 \ud638\uc2a4\ud2b8",
     short: "dev",
     spaced: "a long host name that has spaces in it and goes on for a while",
+    // 60 characters with no space or hyphen: nothing to wrap at but inside the word.
+    unbroken: "buildmachine0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKL",
   };
   const name = NAMES[query.get("name") ?? "short"] ?? "dev";
   const repoName = NAMES[query.get("repo") ?? query.get("name") ?? "short"] ?? "repo";
