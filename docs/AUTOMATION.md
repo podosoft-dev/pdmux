@@ -109,6 +109,10 @@ A session in a session engine older than this feature takes no automated input
 agent update runs in the new engine. tmux sessions are supported on a best-effort basis: tmux
 offers no compare-then-write, so before the paste and again before Enter the agent re-checks
 that the same pane is active, not in copy mode, and read by the same foreground process group.
+A tmux server that starts again numbers its sessions from `$0`, so a request can meet another session
+under its id. Where the server sends the time the session was created, the agent compares it with what
+tmux says each time, and a session of another time gets nothing (`SESSION_MAY_BE_ANOTHER`;
+[`CONTRACTS.md`](CONTRACTS.md) C6-6).
 The text reaches tmux on standard input, never on a command line other local users can read.
 
 ### 2.1 How the agent knows an AI CLI: profiles

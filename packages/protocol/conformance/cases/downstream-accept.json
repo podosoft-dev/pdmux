@@ -714,6 +714,59 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "dispatch-session-created-at",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A dispatch says when the tmux session it is for was created, because the next tmux server gives the id again.",
+			"frame": {
+				"type": "dispatch",
+				"dispatch": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"backend": "tmux",
+					"tmuxId": "$0",
+					"action": "send",
+					"text": "go on",
+					"sessionCreatedAt": 1797218304
+				}
+			}
+		},
+		{
+			"id": "dispatch-without-session-created-at",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A server that does not know when the session was created sends no time, and the frame reads as before: no key, not a zero.",
+			"frame": {
+				"type": "dispatch",
+				"dispatch": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"backend": "tmux",
+					"tmuxId": "$0",
+					"action": "send",
+					"text": "go on"
+				}
+			}
+		},
+		{
+			"id": "dispatch-later-field",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A field of a later server beside the time is dropped. The dispatch still runs.",
+			"frame": {
+				"type": "dispatch",
+				"dispatch": {
+					"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"backend": "tmux",
+					"tmuxId": "$0",
+					"action": "send",
+					"text": "go on",
+					"sessionCreatedAt": 1797218304,
+					"aLaterField": {
+						"any": "thing"
+					}
+				}
+			}
 		}
 	]
 }

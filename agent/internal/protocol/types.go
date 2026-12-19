@@ -1363,6 +1363,10 @@ type AgentDispatch struct {
 	Backend   string  `json:"backend"`
 	SessionID *string `json:"sessionId,omitempty"`
 	TmuxID    *string `json:"tmuxId,omitempty"`
+	// SessionCreatedAt is when the server last saw the tmux session created, in
+	// seconds (MuxSession.CreatedAt); nil compares nothing. A session created at
+	// another time gets nothing typed and answers SESSION_MAY_BE_ANOTHER.
+	SessionCreatedAt *int64 `json:"sessionCreatedAt,omitempty"`
 	// Action is send, start, screen, keys or interrupt.
 	Action string `json:"action"`
 	Text   string `json:"text"`
