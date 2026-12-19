@@ -2,6 +2,7 @@ import { HOST_SAID } from "./agent-run";
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
 import { withoutTranscripts } from "./exec-attempts";
+import type { RunGroupView } from "./run-group-views";
 import type { QueueReason } from "./workflow-engine";
 import type { PausedView } from "./workflow-pause";
 import type { ApprovalView, RunDetail, StepView } from "./workflows.service";
@@ -154,7 +155,8 @@ function withoutOwnerFields(value: unknown): unknown {
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). Nor is the place in the line a command reported its conversation with
  * (`withoutTranscripts`). What the steps did and said, their states and the session's name stay,
- * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`).
+ * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
+ * and its lock group how many are ahead (`groupForSharedReader`).
  * An answer that holds a run (`{ run }`) is given with its run so.
  *
  * ⚠ NOR ANOTHER PERSON'S ID. An approval step's `approvers`, who decided it (`decision.byId`) and with which key
@@ -171,6 +173,7 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),
     ...(value.queueReason ? { queueReason: queueReasonForSharedReader(value.queueReason) } : {}),
+    ...(value.group ? { group: groupForSharedReader(value.group) } : {}),
   } as T;
 }
 
@@ -192,9 +195,27 @@ export function queueReasonForSharedReader(reason: QueueReason): Pick<QueueReaso
   return { code: reason.code };
 }
 
-/** A page of runs as a member reads it through a team share (`GET /workflows/runs?workflowId=`): each queued run's reason by its code alone. */
-export function runsForSharedReader<T extends { runs: Array<{ queueReason?: QueueReason }> }>(page: T): T {
-  return { ...page, runs: page.runs.map((run) => (run.queueReason ? { ...run, queueReason: queueReasonForSharedReader(run.queueReason) } : run)) };
+/**
+ * The lock group of a run as a member reads it through a team share: how many runs are ahead, and not which. They can
+ * be runs of any workflow of the owner's, whose names and ids the share does not give.
+ */
+export function groupForSharedReader(group: RunGroupView): RunGroupView {
+  return { ...group, blockedBy: [], ahead: group.blockedBy.length };
+}
+
+/**
+ * A page of runs as a member reads it through a team share (`GET /workflows/runs?workflowId=`): each queued run's reason
+ * by its code alone, and its lock group by how many are ahead.
+ */
+export function runsForSharedReader<T extends { runs: Array<{ queueReason?: QueueReason; group?: RunGroupView | null }> }>(page: T): T {
+  return {
+    ...page,
+    runs: page.runs.map((run) => ({
+      ...run,
+      ...(run.queueReason ? { queueReason: queueReasonForSharedReader(run.queueReason) } : {}),
+      ...(run.group ? { group: groupForSharedReader(run.group) } : {}),
+    })),
+  };
 }
 
 function withoutKeys(value: unknown, keys: ReadonlySet<string>): unknown {

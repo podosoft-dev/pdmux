@@ -3548,7 +3548,8 @@ audit row with `refused`. A person signed in is not asked.
 `/fleet/events` sends `workflows.changed` to the organization whose workflows or runs changed;
 screens re-read the routes above. No run detail travels on the stream. A run's `group` (null without a lock group)
 is `{ name, mode, state, since, expiresAt, blockedBy }`: `state` is `waiting`, `held`, `released` or `none` (not in line
-and never held), and `blockedBy` names up to ten runs ahead of a waiting one. A workflow's `concurrencyGroup` is
+and never held), and `blockedBy` names up to ten runs ahead of a waiting one; whoever reads the run through a team share
+gets an empty list and their number as `ahead`. A workflow's `concurrencyGroup` is
 `{ name, mode, waiting }`; its `paused` is `{ at, runId, reason }` when one of its own runs turned it off (§5.9), else null
 (a read-tier key gets `reason: null`), and `heldRuns` is how many runs wait for it to be turned on. A run's `ownerId` is in its
 view so a screen can hide a cancel the API would refuse, and its `revision` so a change names the

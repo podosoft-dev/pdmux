@@ -35,6 +35,8 @@ export interface RunGroupView {
   expiresAt: string | null;
   /** The runs ahead of a waiting run, at most ten: those that hold the group, then those before it in line. */
   blockedBy: GroupBlocker[];
+  /** How many `blockedBy` named, for a reader who is not told which (`run-redaction.ts`); absent otherwise. */
+  ahead?: number;
 }
 
 export interface GroupMember {
