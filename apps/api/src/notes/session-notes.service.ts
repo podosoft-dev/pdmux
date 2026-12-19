@@ -52,9 +52,25 @@ export interface NoteCount extends NoteSessionRef {
   muted: boolean;
 }
 
-/** What the service reads of a host: the scoped lookup (404 out of scope). */
+/** What the service reads of a host. */
+export interface NoteHost {
+  id: string;
+  label: string;
+  lastHeartbeat: { sessions?: MuxSession[] } | null;
+}
+
 export interface NoteHosts {
-  get(organizationId: string, hostId: string): Promise<{ id: string; label: string; lastHeartbeat: { sessions?: MuxSession[] } | null }>;
+  /** The scoped lookup (404 out of scope). */
+  get(organizationId: string, hostId: string): Promise<NoteHost>;
+  /** The organization's hosts in the order people see them; with `label`, the one of that name. */
+  reported(organizationId: string, label?: string): Promise<NoteHost[]>;
+}
+
+/** A session a note can be left for (`targets`). */
+export interface NoteTarget extends NoteSessionRef {
+  /** On one line and cleaned, as a note's sender is named; the session's id when nothing is left. */
+  name: string;
+  hostLabel: string;
 }
 
 export interface NoteEvents {
@@ -187,10 +203,8 @@ export class SessionNotesService {
     const problem = noteTextProblem(text);
     if (problem) throw new AppException(problem.code, problem.message, 400);
     const textKo = options.textKo ? cutText(cleanNoteText(options.textKo), NOTE_LIMITS.text) : null;
-    const target = await this.assertRunning(organizationId, to);
-    if (await this.isMuted(to)) {
-      throw new AppException("NOTE_TARGET_OFF", "Notes are turned off for this session.", 409);
-    }
+    const target = this.receiver(await this.hosts.get(organizationId, to.hostId), to, await this.isMuted(to));
+    if (target instanceof AppException) throw target;
     // Read before the lock: inside it, every send would hold two database connections.
     const days = await this.retentionDays(organizationId);
     const key = noteLockKey(organizationId, to);
@@ -414,7 +428,7 @@ export class SessionNotesService {
    * look took 3.5 seconds, and it repeats its last list while tmux does not answer. No time tells
    * such a report from one that says the session ended. The cost: the notes of a session that sent
    * one and ended between two reports never say that it ended. A receiver needs no such rule: only
-   * a session of the last report is left a note (`assertRunning`).
+   * a session of the last report is left a note (`receiver`).
    */
   async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
     if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return;
@@ -536,12 +550,40 @@ export class SessionNotesService {
     this.events.publishNotesChanged(organizationId);
   }
 
-  private async assertRunning(organizationId: string, ref: NoteSessionRef): Promise<MuxSession> {
-    const host = await this.hosts.get(organizationId, ref.hostId);
+  /**
+   * The sessions a note can be left for from anywhere in the organization, `first`'s host before
+   * the others: at most `limit`, and how many more there are. `name` and `hostLabel` are whole names
+   * and narrow the search before the limit does, so a session past it is found by its name.
+   *
+   * ⚠ WHAT `send` REFUSES IS LEFT OUT AND NOT COUNTED (`receiver`): "more" must not say that a
+   * session with notes off is there.
+   */
+  async targets(organizationId: string, first: string, filter: { name?: string; hostLabel?: string }, limit: number): Promise<{ targets: NoteTarget[]; more: number }> {
+    // PostgreSQL refuses a NUL in a text parameter, and the label is a caller's.
+    const hosts = await this.hosts.reported(organizationId, filter.hostLabel === undefined ? undefined : wellFormed(filter.hostLabel));
+    const off = new Set((await this.mutes.find({ where: { hostId: In(hosts.map((host) => host.id)) } })).map(sessionSenderKey));
+    const name = filter.name === undefined ? undefined : nameLine(filter.name);
+    const found = [...hosts.filter((host) => host.id === first), ...hosts.filter((host) => host.id !== first)].flatMap((host) =>
+      (host.lastHeartbeat?.sessions ?? []).flatMap((session): NoteTarget[] => {
+        const backend = session.backend ?? "tmux";
+        const sessionKey = sessionKeyOf(session, backend);
+        if (sessionKey === null) return [];
+        const ref: NoteSessionRef = { hostId: host.id, backend, sessionKey };
+        if (this.receiver(host, ref, off.has(sessionSenderKey(ref))) !== session) return [];
+        const shown = nameLine(session.name) || sessionKey;
+        return name === undefined || name === shown ? [{ ...ref, name: shown, hostLabel: nameLine(host.label) }] : [];
+      }));
+    return { targets: found.slice(0, limit), more: Math.max(0, found.length - limit) };
+  }
+
+  /**
+   * The running session a note for `ref` goes to, or why none can be left. ⚠ THE ONE RULE, for
+   * `send` and for `targets`: a session told it can leave a note must not be refused by a second one.
+   */
+  private receiver(host: NoteHost, ref: NoteSessionRef, muted: boolean): MuxSession | AppException {
     const running = (host.lastHeartbeat?.sessions ?? []).find((session) => sessionKeyOf(session, ref.backend) === ref.sessionKey);
-    if (!running) {
-      throw new AppException("NOTE_SESSION_NOT_FOUND", "The session is not in its host's last report. A note is left for a running session.", 404);
-    }
+    if (!running) return new AppException("NOTE_SESSION_NOT_FOUND", "The session is not in its host's last report. A note is left for a running session.", 404);
+    if (muted) return new AppException("NOTE_TARGET_OFF", "Notes are turned off for this session.", 409);
     return running;
   }
 

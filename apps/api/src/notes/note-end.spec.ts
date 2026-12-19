@@ -88,7 +88,7 @@ describe("[TC-PDCOORD-143] a report read before a session started does not end i
     };
     const service = new SessionNotesService(
       h.db.getRepository(SessionNote), h.db.getRepository(SessionNoteMute),
-      { get: (organizationId, hostId) => h.db.getRepository(Host).findOneByOrFail({ id: hostId, organizationId }) },
+      { get: (organizationId, hostId) => h.db.getRepository(Host).findOneByOrFail({ id: hostId, organizationId }), reported: async () => [] },
       { publishNotesChanged: () => undefined }, meanwhile, () => h.clock.now,
     );
     h.clock.now = endedAt;

@@ -36,6 +36,7 @@ export async function notesHarness(retentionDays = 0): Promise<NotesHarness> {
         if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
         return host;
       },
+      reported: (organizationId, label) => hosts.find({ where: { organizationId, ...(label !== undefined ? { label } : {}) }, order: { sortOrder: "ASC", label: "ASC" } }),
     },
     { publishNotesChanged: (scope) => notesPublished.push(scope) },
     async () => retention.days,

@@ -433,7 +433,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const notes = new SessionNotesService(
     dataSource.getRepository(SessionNote),
     dataSource.getRepository(SessionNoteMute),
-    { get: (organizationId, hostId) => hosts.get(organizationId, hostId) },
+    { get: (organizationId, hostId) => hosts.get(organizationId, hostId), reported: (organizationId, label) => hosts.reported(organizationId, label) },
     events,
     async (organizationId) => (await fleetSettings.resolve(organizationId)).sessionNoteRetentionDays,
   );
