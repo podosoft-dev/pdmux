@@ -217,7 +217,7 @@
       <!-- Beside the button, not in a tooltip: a disabled button shows none, and a finger never does. -->
       <div id="session-notes-nudge-said" class="flex min-h-7 min-w-0 flex-1 basis-40 flex-col justify-center pointer-coarse:min-h-11 text-xs leading-4 wrap-anywhere">
         <p role="status" bind:this={said} tabindex="-1" class={["outline-none", nudge?.outcome ? OUTCOME_COLOR[nudge.outcome.kind] : "text-muted-foreground"]} data-pdmux-nudge={nudge?.outcome?.kind ?? nudge?.phase}>
-          {#if nudge?.phase === "asking"}{copy.nudge.asking}{:else if nudge?.phase === "sent"}{copy.nudge.sent}{:else if nudge?.outcome}{copy.nudge.said[nudge.outcome.said]}{:else if !hold}{copy.nudge.what}{/if}
+          {#if nudge?.phase === "asking"}{copy.nudge.asking}{:else if nudge?.phase === "sent"}{copy.nudge.sent}{:else if nudge?.outcome?.kind === "reading" && unread === 0}{copy.nudge.read}{:else if nudge?.outcome}{copy.nudge.said[nudge.outcome.said]}{:else if !hold}{copy.nudge.what}{/if}
         </p>
         {#if askable && hold && !asking && nudge?.outcome?.kind !== "reading"}<p class="text-muted-foreground" data-pdmux-nudge-hold={hold}>{copy.nudge.hold[hold]}</p>{/if}
       </div>

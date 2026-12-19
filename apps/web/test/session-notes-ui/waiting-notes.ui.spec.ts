@@ -55,6 +55,7 @@ async function faults(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 const NUDGE = "[data-testid='session-notes-nudge']";
+const KOREAN = (JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { notes: { nudge: { read: string; said: Record<string, string> } } }).notes.nudge;
 
 test("[TC-PDCOORD-183] an idle session is asked with one press, and the panel says that it reads them", async ({ page }) => {
   await page.setViewportSize(SIZES.wide);
@@ -70,17 +71,32 @@ test("[TC-PDCOORD-183] an idle session is asked with one press, and the panel sa
   go();
   await expect(answer(page)).toHaveText("The session started to read its notes.");
   expect(server.writes).toEqual([{ method: "POST", path: "/notes/nudge", body: { hostId: HOST, backend: "tmux", tmuxId: "$3" } }]);
-  // It read them: nothing is left to ask for, and what came of it stays.
+  // It read them: nothing is left to ask for.
   server.notes = server.notes.map((note) => (note.to === API && !note.readAt ? { ...note, ...read("02:09") } : note));
   await announce(page);
   await expect(ask(page)).toHaveCount(0);
-  await expect(answer(page)).toHaveText("The session started to read its notes.");
   // A note that came since is not among those: the button is back, and the old answer is gone.
   server.notes = [...server.notes, left("02:10", CART, API, "One more thing.")];
   await announce(page);
   await expect(ask(page)).toBeEnabled();
   await expect(answer(page)).toHaveText("pdmux types one fixed sentence into the terminal and sends it.");
 });
+
+for (const lang of ["en", "ko"] as const) {
+  test(`[TC-PDCOORD-206] once the notes are read the panel says so, not that it started (${lang})`, async ({ page }) => {
+    const { read: done, said } = lang === "ko" ? KOREAN : { read: "The session read its notes.", said: { reading: "The session started to read its notes." } };
+    const server = await serve(page, everyKind());
+    await openPanel(page, IDLE, `&lang=${lang}`);
+    await ask(page).click();
+    await expect(answer(page)).toHaveText(said.reading!);
+    server.notes = server.notes.map((note) => (note.to === API && !note.readAt ? { ...note, ...read("02:09") } : note));
+    await announce(page);
+    await expect(answer(page)).toHaveText(done);
+    await shot(page, `nudge-read-${lang}`);
+    // The keyboard stays where the answer is.
+    await expect(answer(page)).toBeFocused();
+  });
+}
 
 test("[TC-PDCOORD-183] with nothing unread there is nothing to ask for", async ({ page }) => {
   await serve(page, everyKind().map((note) => ({ ...note, ...read("02:05") })));
@@ -124,7 +140,6 @@ test("[TC-PDCOORD-186] who may only look at a team's session is offered no butto
 });
 
 /** The Korean sentences, by the catalogue's keys. */
-const KOREAN = (JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { notes: { nudge: { said: Record<string, string> } } }).notes.nudge.said;
 
 const OUTCOMES: [string, Partial<Found>, string, string, string][] = [
   ["busy", { state: "busy" }, "refused", "Nothing was sent: the session was working.", "working"],
@@ -140,7 +155,7 @@ for (const [name, found, kind, english, key] of OUTCOMES) {
   test(`[TC-PDCOORD-${found.state === "draft" ? "185" : name === "unsure" ? "190" : "186"}] ${name}: what came of it is said in both languages, and never as a success`, async ({ page }) => {
     // The page still thinks that the session is idle: the server knows better.
     await serve(page, everyKind(), { session: idle(found) });
-    for (const [lang, words] of [["en", english], ["ko", KOREAN[key]!]] as const) {
+    for (const [lang, words] of [["en", english], ["ko", KOREAN.said[key]!]] as const) {
       await openPanel(page, IDLE, `&lang=${lang}`);
       await ask(page).click();
       await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", kind);

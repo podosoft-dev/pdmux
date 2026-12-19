@@ -5019,6 +5019,7 @@
         "noCli": "No AI CLI runs in this session, so nothing there can read the notes.",
         "unknown": "pdmux does not know what this session is doing."
       },
+      "read": "The session read its notes.",
       "said": {
         "reading": "The session started to read its notes.",
         "unsure": "Nobody can tell whether it arrived. Look at the terminal before you ask again.",
