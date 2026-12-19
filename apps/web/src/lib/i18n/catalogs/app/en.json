@@ -2034,7 +2034,7 @@
       "alertInvestigation": {
         "name": "Investigate an alert",
         "title": "Alert → AI investigation",
-        "description": "A monitoring webhook asks a coding CLI to look into an alert without changing anything, then tells you.",
+        "description": "A monitoring webhook asks a coding CLI to look into an alert without changing anything, then tells you. Waits for approval before it starts.",
         "prompt": "An alert fired. Investigate the cause without changing anything, and summarise what you found.\n\n{{ trigger.body.message }}",
         "notifyTitle": "Alert investigated",
         "handedOver": "The coding CLI did not finish looking into the alert: it waits for an answer, it stopped, or somebody typed in its session. A person takes it from here."

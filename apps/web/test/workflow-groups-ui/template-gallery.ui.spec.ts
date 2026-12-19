@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { shot } from "./looks";
+import en from "../../src/lib/i18n/catalogs/app/en.json" with { type: "json" };
+import ko from "../../src/lib/i18n/catalogs/app/ko.json" with { type: "json" };
+import { clipped, shot } from "./looks";
 
 const CONNECTION = { id: "c1", name: "github-of-the-customer-portal", baseUrl: "https://api.github.com", origin: "https://api.github.com", methods: ["GET", "POST"], headerNames: [], internal: false, kind: "github", deployment: null, siteUrl: null, createdAt: "2026-12-16T00:00:00Z", updatedAt: "2026-12-16T00:00:00Z" };
 
@@ -51,3 +53,19 @@ test("[TC-PDWEB-499] with nobody in a field yet, the first field still takes the
   answer();
   await expect(page.getByTestId("template-connection")).toBeFocused();
 });
+
+for (const [width, height, query] of [[1440, 900, "lang=en"], [1440, 900, "lang=ko"], [390, 844, "lang=en"], [390, 844, "lang=ko"], [1440, 900, "lang=ko&dark"]] as const) {
+  test(`[TC-PDAUTO-452] the card of the alert template says it waits for a start approval, whole on screen (${width} ${query})`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
+    await page.goto(`/?part=gallery&${query}`);
+    const card = page.locator('[data-testid="workflow-template"][data-template="alertInvestigation"]');
+    await card.scrollIntoViewIfNeeded();
+    await expect(card).toContainText((query.startsWith("lang=ko") ? ko : en).workflows.templates.alertInvestigation.description);
+    expect(await clipped(page, "[data-testid=workflow-gallery]")).toEqual([]);
+    // The text stays inside its own card, whatever its length.
+    const over = await page.getByTestId("workflow-template").evaluateAll((cards) => cards.filter((one) => one.scrollHeight > one.clientHeight + 1 || one.scrollWidth > one.clientWidth + 1).map((one) => one.getAttribute("data-template")));
+    expect(over).toEqual([]);
+    await shot(page, `templates-${width}-${query.replace(/[^a-z]/g, "-")}`);
+  });
+}
