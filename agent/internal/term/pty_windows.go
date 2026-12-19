@@ -1,13 +1,14 @@
 package term
 
 import (
-	"context"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/UserExistsError/conpty"
 
@@ -38,18 +39,29 @@ func Spawn(spec Spec) (Process, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &windowsProcess{console: console, output: make(chan []byte, outputQueueDepth), exit: make(chan *int, 1)}
+	// A handle of our own: console.Close also closes the library's, and its Wait then
+	// returns while the program still runs. Opened before anything can close the
+	// console, so the number still belongs to this program.
+	program, err := os.FindProcess(console.Pid())
+	if err != nil {
+		// In the background and with a reader: before Windows 11 24H2 the close can
+		// wait for its output to be read, and the caller holds the engine's lock.
+		go func() { _, _ = io.Copy(io.Discard, console) }()
+		go func() { _ = console.Close() }()
+		return nil, err
+	}
+	p := &windowsProcess{console: console, program: program, output: make(chan []byte, outputQueueDepth), exit: make(chan *int, 1)}
 	done := make(chan struct{})
 	go pumpOutput(console, p.output, done)
 	go func() {
-		code, waitErr := console.Wait(context.Background())
+		state, waitErr := program.Wait()
 		// ClosePseudoConsole may wait for its output pipe to drain on Windows 10.
 		// Keep the independent reader running throughout shutdown.
-		p.close.Do(func() { _ = console.Close() })
+		p.closeConsole()
 		<-done
 		var status *int
 		if waitErr == nil && !p.killed.Load() {
-			value := int(code)
+			value := state.ExitCode()
 			status = &value
 		}
 		p.exit <- status
@@ -60,28 +72,63 @@ func Spawn(spec Spec) (Process, error) {
 
 type windowsProcess struct {
 	console *conpty.ConPty
+	program *os.Process
 	output  chan []byte
 	exit    chan *int
 	close   sync.Once
 	killed  atomic.Bool
+	// closing is set before the console's handles are closed. A program can outlive
+	// them by killGrace, and a closed handle's value may name something else by then.
+	closing atomic.Bool
+	// resizing keeps the console open under a resize that has started.
+	resizing sync.Mutex
 }
 
 func (p *windowsProcess) Pid() *int             { pid := p.console.Pid(); return &pid }
 func (p *windowsProcess) Output() <-chan []byte { return p.output }
 func (p *windowsProcess) Exit() <-chan *int     { return p.exit }
 func (p *windowsProcess) Write(data string) error {
+	if p.closing.Load() {
+		return os.ErrClosed
+	}
 	_, err := p.console.Write([]byte(data))
 	return err
 }
 func (p *windowsProcess) Resize(cols, rows int) error {
+	p.resizing.Lock()
+	defer p.resizing.Unlock()
+	if p.closing.Load() {
+		return os.ErrClosed
+	}
 	c, r := clampWindow(cols, rows)
 	return p.console.Resize(int(c), int(r))
 }
+
+// Kill closes the console, and ends the program itself if that did not.
+//
+// All console clients receive CTRL_CLOSE_EVENT, but a shell that is still starting
+// can miss it and run on with nobody able to reach it. Only this pseudoconsole is
+// closed and only this program is ended, through the handle opened when it started:
+// no PID lookup can reach another program after the number is reused. For programs
+// the shell started the agent does nothing beyond closing their console.
 func (p *windowsProcess) Kill() {
-	p.killed.Store(true)
-	// All console clients receive CTRL_CLOSE_EVENT. Only this pseudoconsole is
-	// closed; no PID lookup can reach another terminal after a PID is reused.
-	go p.close.Do(func() { _ = p.console.Close() })
+	if p.killed.Swap(true) {
+		return
+	}
+	p.closing.Store(true)
+	// Not after the close, which may itself wait for the program on Windows 10.
+	// Once the program has ended this does nothing: its Wait released the handle.
+	time.AfterFunc(killGrace, func() { _ = p.program.Kill() })
+	go p.closeConsole()
+}
+
+func (p *windowsProcess) closeConsole() {
+	p.close.Do(func() {
+		p.resizing.Lock()
+		p.closing.Store(true)
+		p.resizing.Unlock()
+		_ = p.console.Close()
+	})
 }
 
 func HomeDir() string { home, _ := os.UserHomeDir(); return home }

@@ -119,8 +119,8 @@ func TestWindowsConPTY(t *testing.T) {
 		case <-timer.C:
 			t.Fatal("console survived Kill")
 		}
-		// Exit tells that the console is closed. The test ends after the shell did,
-		// or the shell outlives the test process.
+		// Through a handle of the test's own, and not by what Exit says: the test must
+		// not end before the shell did.
 		ended := make(chan error, 1)
 		go func() { _, err := running.Wait(); ended <- err }()
 		select {
