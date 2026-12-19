@@ -2,7 +2,7 @@ import { Database as SqliteDatabase } from "bun:sqlite";
 import type { DatabaseProviderName } from "@podosoft/podokit-runtime";
 import { validateEnv } from "../config/env.validation";
 import { PROVIDERS } from "../config/providers";
-import { databaseUrl, sqliteDatabasePath } from "./database";
+import { databaseUrl, migrationFailureText, sqliteDatabasePath } from "./database";
 import {
   assertMigrationsLoaded,
   loadMigrations,
@@ -48,7 +48,6 @@ async function migrate(): Promise<void> {
 }
 
 void (process.argv.includes("--list") ? list() : migrate()).catch((error: unknown) => {
-  const message = error instanceof Error ? error.message : String(error);
-  process.stderr.write(`Migration failed: ${message}\n`);
+  process.stderr.write(`Migration failed: ${migrationFailureText(error)}\n`);
   process.exitCode = 1;
 });

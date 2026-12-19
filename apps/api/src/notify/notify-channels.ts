@@ -41,6 +41,12 @@ export type Outgoing = {
    * words, such as Telegram's "on the web" buttons, use it. Null or absent: English.
    */
   locale?: string | null;
+  /**
+   * The message was already cut before it got here (the request said so, or the
+   * notifier cut it at its own limit). A channel then adds its "cut short" sentence
+   * once, even when its own limit does not cut anything more.
+   */
+  truncated?: boolean;
 };
 
 /** `switch` is on when its value is "true". */
@@ -67,6 +73,85 @@ const MAX_LINKS = 5;
 function truncate(value: string, limit: number): string {
   const chars = Array.from(value);
   return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`;
+}
+
+/** What a channel puts into one text: the parts `fitText` may shrink and the parts it never cuts. */
+export type TextParts = { title: string; message: string; links: string[]; cut: boolean };
+
+/** Counts a text in the unit a service's limit is written in. */
+export type Measure = (text: string) => number;
+
+export const codePoints: Measure = (text) => Array.from(text).length;
+export const utf8Bytes: Measure = (text) => Buffer.byteLength(text, "utf8");
+
+/** The first `count` code points of `value`, then `…`; `value` itself when it has no more. */
+function cutTo(value: string, count: number): string {
+  const chars = Array.from(value);
+  return chars.length <= count ? value : `${chars.slice(0, Math.max(0, count)).join("").trimEnd()}…`;
+}
+
+/**
+ * Fits one text into a service's limit by shortening the message only. `compose`
+ * builds the text a channel sends from its parts (escaping, joining, where the links
+ * go), so the length is measured on what is really sent. Order of giving way:
+ *  1. everything fits and nothing was cut earlier: `compose` of the original parts, unchanged;
+ *  2. the message gets shorter, ending in `…`, and `cut` is on so `compose` adds the
+ *     sentence that says so; the title and every link stay whole;
+ *  3. only when even an empty message does not fit, the title gets shorter;
+ *  4. only when even that does not fit, links are dropped from the end, whole ones: a
+ *     link is complete or absent, never cut in the middle.
+ * Cutting counts code points, so an emoji is never split.
+ */
+export function fitText(input: {
+  title: string;
+  message: string;
+  links: string[];
+  limit: number;
+  measure: Measure;
+  compose: (parts: TextParts) => string;
+  /** The message was already cut earlier; the sentence is added even when it fits. */
+  truncated?: boolean;
+}): { text: string; cut: boolean } {
+  const { title, message, limit, measure, compose } = input;
+  const fits = (text: string): boolean => measure(text) <= limit;
+  if (!input.truncated) {
+    const whole = compose({ title, message, links: input.links, cut: false });
+    if (fits(whole)) return { text: whole, cut: false };
+  }
+  const total = Array.from(message).length;
+  for (let kept = input.links.length; kept >= 0; kept--) {
+    const links = input.links.slice(0, kept);
+    const build = (shownTitle: string, count: number): string =>
+      compose({ title: shownTitle, message: count >= total ? message : cutTo(message, count), links, cut: true });
+    // The longest message that fits, with the title whole.
+    if (fits(build(title, 0))) {
+      let low = 0;
+      let high = total;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (fits(build(title, middle))) low = middle;
+        else high = middle - 1;
+      }
+      return { text: build(title, low), cut: true };
+    }
+    // Not even an empty message: shorten the title.
+    const titleLength = Array.from(title).length;
+    if (fits(build("", 0))) {
+      let low = 0;
+      let high = titleLength;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        if (fits(build(cutTo(title, middle), 0))) low = middle;
+        else high = middle - 1;
+      }
+      return { text: build(cutTo(title, low), 0), cut: true };
+    }
+  }
+  // Nothing sensible fits (a limit smaller than the sentence): the service's own limit wins.
+  const bare = compose({ title, message, links: [], cut: true });
+  let count = Math.max(0, limit - 1);
+  while (count > 0 && !fits(cutTo(bare, count))) count--;
+  return { text: cutTo(bare, count), cut: true };
 }
 
 /** A reason a service gave, shortened; it is shown to administrators and logged. */
@@ -141,11 +226,6 @@ export async function assertDeliverableUrl(
   return url;
 }
 
-function plainText(outgoing: Outgoing): string {
-  const links = outgoing.links.map((link) => `${link.label}: ${link.url}`);
-  return [outgoing.title, outgoing.message, ...(links.length ? [links.join("\n")] : [])].join("\n\n");
-}
-
 async function postJson(url: string, body: unknown, signal: AbortSignal, headers: Record<string, string> = {}): Promise<Response> {
   return fetch(url, {
     method: "POST",
@@ -159,6 +239,9 @@ async function postJson(url: string, body: unknown, signal: AbortSignal, headers
 // ── Telegram ────────────────────────────────────────────────────────────────
 
 export const DEFAULT_TELEGRAM_API_URL = "https://api.telegram.org";
+
+// Bot API sendMessage: "1-4096 characters after entities parsing" (read 2026-12-16).
+export const TELEGRAM_TEXT_LIMIT = 4096;
 
 type TelegramButton = { text: string; url: string } | { text: string; callback_data: string };
 
@@ -177,7 +260,24 @@ export function telegramInteractive(settings: TargetSettings): boolean {
 function telegramBody(outgoing: Outgoing, settings: TargetSettings, urlButtons: boolean): Record<string, unknown> {
   const links = outgoing.links.slice(0, MAX_LINKS);
   const interactive = telegramInteractive(settings);
-  const text = !urlButtons && links.length ? plainText({ ...outgoing, links }) : `${outgoing.title}\n\n${outgoing.message}`;
+  // Buttons carry the links (or the text does, once Telegram refused the buttons); either way a link is whole or absent.
+  const inText = !urlButtons && links.length > 0;
+  const hasLink = links.length > 0;
+  const strings = notifyStrings(outgoing.locale);
+  const { text } = fitText({
+    title: outgoing.title,
+    message: outgoing.message,
+    links: inText ? links.map((link) => `${link.label}: ${link.url}`) : [],
+    limit: TELEGRAM_TEXT_LIMIT,
+    measure: codePoints,
+    truncated: outgoing.truncated,
+    compose: (parts) => [
+      parts.title,
+      parts.message,
+      ...(parts.cut ? [strings.cutShort(hasLink)] : []),
+      ...(parts.links.length ? [parts.links.join("\n")] : []),
+    ].join("\n\n"),
+  });
   const topic = Number.parseInt(settings.topicId ?? "", 10);
   const buttons = links.flatMap((link): TelegramButton[][] => {
     if (!interactive || !link.callback) return urlButtons ? [[{ text: truncate(link.label, 60), url: link.url }]] : [];
@@ -188,7 +288,7 @@ function telegramBody(outgoing: Outgoing, settings: TargetSettings, urlButtons: 
   return {
     chat_id: settings.chatId,
     ...(Number.isSafeInteger(topic) && topic > 0 ? { message_thread_id: topic } : {}),
-    text: truncate(text, 4096),
+    text,
     link_preview_options: { is_disabled: true },
     ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
   };
@@ -233,19 +333,41 @@ function slackEscape(value: string): string {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+// A section block takes 3000 characters; a plain `text` is advised to stay under 4000 and cut at 40000
+// (docs.slack.dev, chat.postMessage and section block, read 2026-12-16). The lower one is kept.
+export const SLACK_TEXT_LIMIT = 3000;
+
 export const slackChannel: TargetChannel = {
   fields: [{ key: "webhookUrl", kind: "secret", required: true, maxLength: 512 }],
   send: async (outgoing, settings, signal) => {
     const url = await assertDeliverableUrl(settings.webhookUrl ?? "");
     const links = outgoing.links.slice(0, MAX_LINKS).map((link) => `<${link.url}|${slackEscape(link.label)}>`);
-    const text = [`*${slackEscape(outgoing.title)}*`, slackEscape(outgoing.message), ...(links.length ? [links.join("  ·  ")] : [])]
-      .join("\n");
-    await failOnHttpError(await postJson(url.href, { text: truncate(text, 3000), unfurl_links: false }, signal));
+    const strings = notifyStrings(outgoing.locale);
+    // The message is cut before `&`, `<` and `>` are replaced, and the length is measured after, so an
+    // entity is never cut in the middle and the link stays whole.
+    const { text } = fitText({
+      title: outgoing.title,
+      message: outgoing.message,
+      links,
+      limit: SLACK_TEXT_LIMIT,
+      measure: codePoints,
+      truncated: outgoing.truncated,
+      compose: (parts) => [
+        `*${slackEscape(parts.title)}*`,
+        slackEscape(parts.message),
+        ...(parts.cut ? [strings.cutShort(parts.links.length > 0)] : []),
+        ...(parts.links.length ? [parts.links.join("  ·  ")] : []),
+      ].join("\n"),
+    });
+    await failOnHttpError(await postJson(url.href, { text, unfurl_links: false }, signal));
   },
 };
 
 // ── Discord (webhook) ───────────────────────────────────────────────────────
 
+// Embed description 4096, title 256, all embed text together 6000 (docs.discord.com, message resource,
+// read 2026-12-16). The unit is "characters"; the page does not say code points or UTF-16 units.
+export const DISCORD_DESCRIPTION_LIMIT = 4096;
 const DISCORD_COLORS: Record<Severity, number> = { info: 0x3b82f6, warning: 0xf59e0b, critical: 0xef4444 };
 
 export const discordChannel: TargetChannel = {
@@ -253,11 +375,25 @@ export const discordChannel: TargetChannel = {
   send: async (outgoing, settings, signal) => {
     const url = await assertDeliverableUrl(settings.webhookUrl ?? "");
     const links = outgoing.links.slice(0, MAX_LINKS).map((link) => `[${link.label.replaceAll("]", ")")}](${link.url})`);
-    const description = [outgoing.message, ...(links.length ? [links.join("  ·  ")] : [])].join("\n\n");
+    const strings = notifyStrings(outgoing.locale);
+    // The title is a field of its own (256); the description's link line is whole or absent.
+    const { text: description } = fitText({
+      title: "",
+      message: outgoing.message,
+      links: links.length ? [links.join("  ·  ")] : [],
+      limit: DISCORD_DESCRIPTION_LIMIT,
+      measure: codePoints,
+      truncated: outgoing.truncated,
+      compose: (parts) => [
+        parts.message,
+        ...(parts.cut ? [strings.cutShort(parts.links.length > 0)] : []),
+        ...parts.links,
+      ].join("\n\n"),
+    });
     await failOnHttpError(await postJson(url.href, {
       embeds: [{
         title: truncate(outgoing.title, 256),
-        description: truncate(description, 4096),
+        description,
         color: DISCORD_COLORS[outgoing.severity],
       }],
       // Never ping anyone because a message happens to contain @everyone.
@@ -270,10 +406,25 @@ export const discordChannel: TargetChannel = {
 // Teams' Workflows webhooks take Adaptive Cards only, not the retired
 // connector MessageCard format. Version 1.2 is the one every client renders.
 
+// Kept from before: the card's text block is cut here; the service's own limit is far larger.
+export const TEAMS_TEXT_LIMIT = 2000;
+
 export const teamsChannel: TargetChannel = {
   fields: [{ key: "webhookUrl", kind: "secret", required: true, maxLength: 1024 }],
   send: async (outgoing, settings, signal) => {
     const url = await assertDeliverableUrl(settings.webhookUrl ?? "");
+    const strings = notifyStrings(outgoing.locale);
+    const hasLink = outgoing.links.length > 0;
+    // The links are buttons of the card, so the text only points at them.
+    const { text: message } = fitText({
+      title: "",
+      message: outgoing.message,
+      links: [],
+      limit: TEAMS_TEXT_LIMIT,
+      measure: codePoints,
+      truncated: outgoing.truncated,
+      compose: (parts) => [parts.message, ...(parts.cut ? [strings.cutShort(hasLink)] : [])].join("\n\n"),
+    });
     await failOnHttpError(await postJson(url.href, {
       type: "message",
       attachments: [{
@@ -285,7 +436,7 @@ export const teamsChannel: TargetChannel = {
           version: "1.2",
           body: [
             { type: "TextBlock", text: truncate(outgoing.title, 250), weight: "Bolder", size: "Medium", wrap: true },
-            { type: "TextBlock", text: truncate(outgoing.message, 2000), wrap: true },
+            { type: "TextBlock", text: message, wrap: true },
           ],
           actions: outgoing.links.slice(0, MAX_LINKS).map((link) => ({
             type: "Action.OpenUrl",
@@ -301,6 +452,8 @@ export const teamsChannel: TargetChannel = {
 // ── ntfy ────────────────────────────────────────────────────────────────────
 
 export const DEFAULT_NTFY_SERVER = "https://ntfy.sh";
+// "The maximum message size is 4,096 bytes"; more becomes an attachment (docs.ntfy.sh, publish, read 2026-12-16).
+export const NTFY_MESSAGE_BYTES = 4096;
 const NTFY_PRIORITY: Record<Severity, number> = { info: 3, warning: 4, critical: 5 };
 
 export const ntfyChannel: TargetChannel = {
@@ -312,11 +465,23 @@ export const ntfyChannel: TargetChannel = {
   send: async (outgoing, settings, signal) => {
     const server = await assertDeliverableUrl(settings.server || DEFAULT_NTFY_SERVER);
     const [first, ...rest] = outgoing.links;
+    const strings = notifyStrings(outgoing.locale);
+    const hasLink = outgoing.links.length > 0;
+    // A message over 4096 bytes becomes an attachment, and Korean text takes three bytes a character.
+    const { text: message } = fitText({
+      title: "",
+      message: outgoing.message,
+      links: [],
+      limit: NTFY_MESSAGE_BYTES,
+      measure: utf8Bytes,
+      truncated: outgoing.truncated,
+      compose: (parts) => [parts.message, ...(parts.cut ? [strings.cutShort(hasLink)] : [])].join("\n\n"),
+    });
     // ntfy shows at most three action buttons; the first link is also the click target.
     await failOnHttpError(await postJson(server.href, {
       topic: settings.topic,
       title: truncate(outgoing.title, 250),
-      message: truncate(outgoing.message, 4000),
+      message,
       priority: NTFY_PRIORITY[outgoing.severity],
       ...(first ? { click: first.url } : {}),
       actions: [first, ...rest].filter((link): link is OutgoingLink => Boolean(link)).slice(0, 3)
@@ -348,6 +513,8 @@ export const webhookTargetChannel: TargetChannel = {
       message: outgoing.message,
       // A Telegram button's callback data stays inside the app.
       links: outgoing.links.map((link) => ({ label: link.label, url: link.url, ...(link.style ? { style: link.style } : {}) })),
+      // Only when the message was cut before it got here; a receiver that does not know the field ignores it.
+      ...(outgoing.truncated ? { truncated: true } : {}),
       sentAt: new Date().toISOString(),
     });
     const timestamp = String(Math.floor(Date.now() / 1000));
@@ -367,6 +534,7 @@ export const webhookTargetChannel: TargetChannel = {
 // ── Pushover and email, as targets ──────────────────────────────────────────
 
 export const DEFAULT_PUSHOVER_API_URL = "https://api.pushover.net/1/messages.json";
+export const PUSHOVER_MESSAGE_LIMIT = 1024;
 const PUSHOVER_PRIORITY: Record<Severity, number> = { info: 0, warning: 0, critical: 1 };
 
 export const pushoverTargetChannel: TargetChannel = {
@@ -376,12 +544,26 @@ export const pushoverTargetChannel: TargetChannel = {
   ],
   send: async (outgoing, settings, signal) => {
     const [first, ...rest] = outgoing.links;
-    const extra = rest.map((link) => `${link.label}: ${link.url}`).join("\n");
+    const strings = notifyStrings(outgoing.locale);
+    const hasLink = outgoing.links.length > 0;
+    const { text: message } = fitText({
+      title: "",
+      message: outgoing.message,
+      links: rest.map((link) => `${link.label}: ${link.url}`),
+      limit: PUSHOVER_MESSAGE_LIMIT,
+      measure: codePoints,
+      truncated: outgoing.truncated,
+      compose: (parts) => [
+        parts.message,
+        ...(parts.cut ? [strings.cutShort(hasLink)] : []),
+        ...(parts.links.length ? [parts.links.join("\n")] : []),
+      ].filter(Boolean).join("\n\n"),
+    });
     const form = new URLSearchParams({
       token: settings.token ?? "",
       user: settings.userKey ?? "",
       title: truncate(outgoing.title, 250),
-      message: truncate([outgoing.message, extra].filter(Boolean).join("\n\n"), 1024),
+      message,
       priority: String(PUSHOVER_PRIORITY[outgoing.severity]),
     });
     if (first && first.url.length <= 512) {

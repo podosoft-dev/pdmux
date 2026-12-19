@@ -1,4 +1,4 @@
-import { AppException } from "@podosoft/podokit-contracts";
+import { API_KEY_FORBIDDEN, AppException } from "@podosoft/podokit-contracts";
 import { AUDIT_RECORDER, JOBS, type Unsubscribe } from "@podosoft/podokit-runtime";
 import { Elysia, t } from "elysia";
 import {
@@ -12,7 +12,14 @@ import {
   type ServiceKey,
 } from "../core/services";
 import { NotifierSettings, type NotifierUpdate } from "./notifier-config";
-import { notifyOperators, setNotifierConfigSource, setNotifierLogger, setOperatorRoute, type NotifyResult } from "./notifier";
+import {
+  notifyOperators,
+  setNotifierConfigSource,
+  setNotifierLogger,
+  setOperatorRoute,
+  type NormalizedNotification,
+  type NotifyResult,
+} from "./notifier";
 import { SEVERITIES, TARGET_CHANNELS } from "./notify-channels";
 import {
   DELIVER_JOB,
@@ -93,6 +100,40 @@ async function requireUser(identity: RequestIdentity, request: Request): Promise
   const userId = await identity.userId(request);
   if (!userId) throw new AppException("AUTH_REQUIRED", "Authentication is required", 401);
   return userId;
+}
+
+/**
+ * A signed-in person, never an API key of any tier nor an administrator acting as
+ * the person. A linked Telegram account and a notification's button both decide as
+ * that person, so neither may be set up or pressed by anyone else. A press that
+ * arrives from Telegram is no request here.
+ * The identity module says how the request signed in; when it cannot say (an
+ * identity without `credential`), the request is refused, not let through.
+ */
+async function requirePerson(identity: RequestIdentity, request: Request): Promise<string> {
+  const userId = await requireUser(identity, request);
+  const credential = identity.credential ? await identity.credential(request) : undefined;
+  if (credential !== "session") {
+    throw new AppException(API_KEY_FORBIDDEN, "Only the signed-in person can do this, not an API key or an administrator acting as them.", 403, {
+      reason: "person-only",
+    });
+  }
+  return userId;
+}
+
+/** The event an operator alert becomes for the notification rules. A message
+ *  `notifyOperators()` cut goes out marked cut, so every target says so. */
+export function operatorNotifyRequest(notification: NormalizedNotification): NotifyRequest {
+  return {
+    event: "operators",
+    severity: notification.priority >= 1 ? "warning" : "info",
+    title: notification.title,
+    message: notification.message,
+    ...(notification.url && /^https?:\/\//i.test(notification.url)
+      ? { url: notification.url, ...(notification.urlTitle ? { urlTitle: notification.urlTitle } : {}) }
+      : {}),
+    ...(notification.truncated ? { truncated: true } : {}),
+  };
 }
 
 const ADMIN = { tags: ["notifier"] };
@@ -239,7 +280,7 @@ export function notifierRoutes(
       detail: { tags: ["notifier"], summary: "Describe a notification action link", description: "Requires a session." },
     })
     .post("/notify/actions/:token", async ({ request, params, query }) => {
-      const userId = await requireUser(identity, request);
+      const userId = await requirePerson(identity, request);
       return service.performAction(params.token, userId, await viewerLocale(service, userId, query.locale));
     }, {
       params: tokenParams,
@@ -247,7 +288,9 @@ export function notifierRoutes(
       detail: {
         tags: ["notifier"],
         summary: "Take a notification action",
-        description: "Requires a session. The first confirmed action of a notification answers it; others then get 409 ACTION_USED.",
+        description: "Requires the person's own session; a request made with an API key, or by an administrator " +
+          "acting as the person, gets 403 API_KEY_FORBIDDEN (reason `person-only`, or `read-only` for a read key). " +
+          "The first confirmed action of a notification answers it; others then get 409 ACTION_USED.",
       },
     });
   return telegram ? routes.use(telegramLinkRoutes(identity, telegram)) : routes;
@@ -273,7 +316,7 @@ function telegramLinkRoutes(identity: RequestIdentity, telegram: TelegramUpdates
       },
     })
     .post("/notify/telegram/link", async ({ request, set }) => {
-      const userId = await requireUser(identity, request);
+      const userId = await requirePerson(identity, request);
       const code = await telegram.createLinkCode(userId);
       set.status = 201;
       set.headers["cache-control"] = "no-store";
@@ -282,15 +325,22 @@ function telegramLinkRoutes(identity: RequestIdentity, telegram: TelegramUpdates
       detail: {
         ...SELF,
         summary: "Create a one-time code that links a Telegram account to you",
-        description: "Requires a session. Send `/start <code>` to the bot within 10 minutes; a new code replaces " +
+        description: "Requires the person's own session, not an API key or an administrator acting as the person. " +
+          "Send `/start <code>` to the bot within 10 minutes; a new code replaces " +
           "the previous one. A linked Telegram account answers notification buttons as you.",
       },
     })
     .delete("/notify/telegram/link", async ({ request, set }) => {
-      const userId = await requireUser(identity, request);
+      const userId = await requirePerson(identity, request);
       await telegram.unlink(userId);
       set.status = 204;
-    }, { detail: { ...SELF, summary: "Unlink your Telegram account", description: "Requires a session." } });
+    }, {
+      detail: {
+        ...SELF,
+        summary: "Unlink your Telegram account",
+        description: "Requires the person's own session, not an API key or an administrator acting as the person.",
+      },
+    });
 }
 
 const notifierPlugin: AppPlugin = ({ services }) =>
@@ -365,15 +415,7 @@ export const notifierModule: PodokitModule = {
     setNotifierLogger({ warn });
     setNotifyService(service);
     setOperatorRoute(async (notification) => {
-      const outcome = await service.notify({
-        event: "operators",
-        severity: notification.priority >= 1 ? "warning" : "info",
-        title: notification.title,
-        message: notification.message,
-        ...(notification.url && /^https?:\/\//i.test(notification.url)
-          ? { url: notification.url, ...(notification.urlTitle ? { urlTitle: notification.urlTitle } : {}) }
-          : {}),
-      });
+      const outcome = await service.notify(operatorNotifyRequest(notification));
       return { delivered: outcome.deliveryIds.length };
     });
 

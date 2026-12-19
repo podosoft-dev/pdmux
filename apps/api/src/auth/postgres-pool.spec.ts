@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Socket } from "bun";
 import type { PoolClient } from "pg";
-import { AuthPostgresPool } from "./postgres-pool";
+import { AuthPostgresPool, type ConnectionLossReport } from "./postgres-pool";
 
 interface FakePostgres {
   port: number;
@@ -9,6 +9,8 @@ interface FakePostgres {
   answering: boolean;
   accepted: number;
   closed: number;
+  /** Ends every open connection the way PostgreSQL does when it stops (57P01). */
+  terminate: () => void;
   stop: () => void;
 }
 
@@ -22,19 +24,39 @@ function message(type: string, body: Buffer): Buffer {
 const AUTHENTICATION_OK = message("R", Buffer.from([0, 0, 0, 0]));
 const READY_FOR_QUERY = message("Z", Buffer.from("I"));
 const SELECT_DONE = Buffer.concat([message("C", Buffer.from("SELECT 0\0")), READY_FOR_QUERY]);
+const ADMIN_SHUTDOWN = message(
+  "E",
+  Buffer.from("SFATAL\0VFATAL\0C57P01\0Mterminating connection due to administrator command\0\0"),
+);
+const PASSWORD = "pool-secret-0123";
 
 /** Speaks enough of the PostgreSQL protocol for pg to connect and run simple queries. */
 function fakePostgres(): FakePostgres {
   const started = new WeakSet<Socket<undefined>>();
-  const server: FakePostgres = { port: 0, answering: true, accepted: 0, closed: 0, stop: () => undefined };
+  const open = new Set<Socket<undefined>>();
+  const server: FakePostgres = {
+    port: 0,
+    answering: true,
+    accepted: 0,
+    closed: 0,
+    terminate: () => {
+      for (const socket of open) {
+        socket.write(ADMIN_SHUTDOWN);
+        socket.end();
+      }
+    },
+    stop: () => undefined,
+  };
   const listener = Bun.listen({
     hostname: "127.0.0.1",
     port: 0,
     socket: {
-      open() {
+      open(socket) {
+        open.add(socket);
         server.accepted += 1;
       },
-      close() {
+      close(socket) {
+        open.delete(socket);
         server.closed += 1;
       },
       data(socket, data) {
@@ -52,15 +74,16 @@ function fakePostgres(): FakePostgres {
   return server;
 }
 
-function poolFor(server: FakePostgres): AuthPostgresPool {
+function poolFor(server: FakePostgres, report?: ConnectionLossReport): AuthPostgresPool {
   return new AuthPostgresPool({
     host: "127.0.0.1",
     port: server.port,
     user: "podokit",
+    password: PASSWORD,
     database: "podokit",
     max: 1,
     query_timeout: 50,
-  });
+  }, report);
 }
 
 async function until(condition: () => boolean): Promise<void> {
@@ -128,6 +151,54 @@ describe("AuthPostgresPool", () => {
       client.release();
       expect(pool.totalCount).toBe(0);
       await until(() => server.closed === 2);
+    } finally {
+      await pool.end();
+      server.stop();
+    }
+  });
+});
+
+describe("AuthPostgresPool when PostgreSQL ends a connection", () => {
+  const LINE = "[auth] PostgreSQL closed a database connection (57P01); the next query opens a new one";
+
+  function expectNoDetails(lines: string[], server: FakePostgres): void {
+    const text = lines.join("\n");
+    for (const detail of [PASSWORD, "127.0.0.1", String(server.port), "podokit"]) expect(text).not.toContain(detail);
+  }
+
+  it("keeps running and logs one line for an idle connection", async () => {
+    const server = fakePostgres();
+    const lines: string[] = [];
+    const pool = poolFor(server, (line) => lines.push(line));
+    try {
+      await pool.query("SELECT 1");
+      expect(pool.idleCount).toBe(1);
+      server.terminate();
+      await until(() => pool.totalCount === 0 && server.closed === 1);
+      expect(lines).toEqual([LINE]);
+      expectNoDetails(lines, server);
+      await pool.query("SELECT 1");
+      expect(server.accepted).toBe(2);
+    } finally {
+      await pool.end();
+      server.stop();
+    }
+  });
+
+  it("keeps running and logs one line for a held connection", async () => {
+    const server = fakePostgres();
+    const lines: string[] = [];
+    const pool = poolFor(server, (line) => lines.push(line));
+    try {
+      const client = await pool.connect();
+      server.terminate();
+      await until(() => lines.length > 0 && server.closed === 1);
+      client.release();
+      expect(pool.totalCount).toBe(0);
+      expect(lines).toEqual([LINE]);
+      expectNoDetails(lines, server);
+      await pool.query("SELECT 1");
+      expect(server.accepted).toBe(2);
     } finally {
       await pool.end();
       server.stop();

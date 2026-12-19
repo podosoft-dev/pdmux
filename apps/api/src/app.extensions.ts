@@ -20,7 +20,7 @@ import { workflowModule } from "./workflows/workflow.module";
 // service resolution never occurs on the request hot path.
 
 export function configureServices(services: ServiceRegistry): void {
-  // Better Auth's pool has no error listener of its own, and without one the API ends with PostgreSQL.
+  // Each connection of Better Auth's pool that PostgreSQL ends gets one line, the one the operations guide names.
   // The logger is resolved on use: the logging module replaces it after this runs.
   if (postgresPool) {
     surviveConnectionLoss(postgresPool, (failure) => {

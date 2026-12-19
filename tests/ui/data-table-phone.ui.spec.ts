@@ -86,6 +86,40 @@ test.describe("tables on a phone", () => {
   }
 });
 
+test.describe("a pager with many pages on a phone", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 844 } });
+
+  test("fits the table on the first, a middle, and the last page", async ({ page }) => {
+    // 180 people are 12 pages. Only the total is changed, so the test does not
+    // depend on how many accounts the database holds.
+    await page.route(/\/api\/admin\/users\?/, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { items: unknown[]; total: number };
+      await route.fulfill({ response, json: { ...body, total: 180 } });
+    });
+    await ready(page, "/admin/users");
+    const frame = page.locator('main [data-slot="table-container"]').first();
+    const pager = frame.getByRole("navigation", { name: "Pagination" });
+    const last = pager.getByRole("button", { name: "Page 12", exact: true });
+    await expect(last).toBeVisible();
+    const fits = async (where: string): Promise<void> => {
+      const size = await frame.evaluate((el) => ({ scroll: el.scrollWidth, client: el.clientWidth }));
+      expect(size.scroll, `${where}: the table is ${size.scroll}px wide in a ${size.client}px frame`)
+        .toBeLessThanOrEqual(size.client);
+      await expect(pager.locator('[aria-current="page"]')).toBeVisible();
+    };
+    const next = pager.getByRole("button", { name: "Go to next page" });
+    await fits("page 1");
+    for (let current = 2; current <= 6; current += 1) {
+      await next.click();
+      await expect(pager.getByRole("button", { name: `Page ${current}`, exact: true })).toBeVisible();
+      await fits(`page ${current}`);
+    }
+    await last.click();
+    await fits("page 12");
+  });
+});
+
 test("row details stay hidden where the columns show", async ({ page }) => {
   await ready(page, "/admin/sessions");
   test.skip(!(await usesSharedDesign(page)), NOT_PORTED);

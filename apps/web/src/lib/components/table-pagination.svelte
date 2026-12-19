@@ -24,6 +24,20 @@
 
   const i18n = getI18n();
   const uid = $props.id();
+  const last = $derived(Math.max(1, Math.ceil(count / perPage)));
+
+  // With many pages the pager holds up to nine 32px items and no longer fits a
+  // 320px phone. There it shows the first, the current, and the last page, and
+  // the page that alone would be missing between two of those.
+  function shownOnPhone(value: number, current: number): boolean {
+    return (
+      value === 1 ||
+      value === last ||
+      value === current ||
+      (value === 2 && current === 3) ||
+      (value === last - 1 && current === last - 2)
+    );
+  }
 </script>
 
 <!-- ⚠ At 320 px the label, the words and three page buttons were 330 px in a 286 px
@@ -48,11 +62,12 @@
             <span class="max-sm:hidden">{i18n.t.pagination.previous}</span>
           </Pagination.PrevButton>
         </Pagination.Item>
+        {@const crowded = pages.length > 5}
         {#each pages as p (p.key)}
           {#if p.type === "ellipsis"}
             <Pagination.Item><Pagination.Ellipsis /></Pagination.Item>
           {:else}
-            <Pagination.Item>
+            <Pagination.Item class={crowded && !shownOnPhone(p.value, currentPage) ? "max-sm:hidden" : undefined}>
               <Pagination.Link page={p} isActive={currentPage === p.value} aria-labelledby={`${uid}-page-${p.value}`}>
                 <span id={`${uid}-page-${p.value}`} class="sr-only">{fmt(i18n.t.pagination.page, { page: p.value })}</span>
                 <span aria-hidden="true">{p.value}</span>

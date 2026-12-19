@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { SQL } from "bun";
 import { AppException } from "@podosoft/podokit-contracts";
-import { DEFAULT_TELEGRAM_API_URL } from "./notify-channels";
+import { codePoints, DEFAULT_TELEGRAM_API_URL, fitText, TELEGRAM_TEXT_LIMIT } from "./notify-channels";
 import { actionReplyOf, CALLBACK_PREFIX, hashToken, type AuditNote, type NotifyLogger, type NotifyService } from "./notify-service";
 import { notifyStrings, type NotifyStrings } from "./notify-locale";
 
@@ -28,7 +28,6 @@ export const LINK_CODE_TTL_SECONDS = 10 * 60;
 const MIN_POLL_GAP_MS = 1_000;
 const BACKOFF_MS = 30_000;
 const MAX_BACKOFF_MS = 10 * 60_000;
-const TEXT_LIMIT = 4096;
 const ANSWER_LIMIT = 200;
 
 type TelegramUser = { id: number; is_bot?: boolean; first_name?: string; username?: string };
@@ -83,6 +82,25 @@ type AppUser = { name: string; active: boolean };
 function truncate(value: string, limit: number): string {
   const chars = Array.from(value);
   return chars.length <= limit ? value : `${chars.slice(0, limit - 1).join("")}…`;
+}
+
+/**
+ * `original` with `line` under it, within Telegram's limit. A text that fits is returned as it
+ * was. Otherwise the middle gives way: a last block that holds a link (the links of a message
+ * that carries them in its text) stays whole, and so does `line`.
+ */
+export function closedText(original: string, line: string): string {
+  const suffix = `\n\n${line}`;
+  const split = original.lastIndexOf("\n\n");
+  const tail = split > 0 && original.slice(split + 2).includes("://") ? original.slice(split + 2) : "";
+  return fitText({
+    title: "",
+    message: tail ? original.slice(0, split) : original,
+    links: tail ? [tail] : [],
+    limit: TELEGRAM_TEXT_LIMIT,
+    measure: codePoints,
+    compose: (parts) => `${[parts.message, ...parts.links].join("\n\n")}${suffix}`,
+  }).text;
 }
 
 function iso(value: Date | string | null | undefined): string | null {
@@ -455,13 +473,12 @@ export class TelegramUpdates {
     if (!message?.chat || !message.message_id) return;
     const original = message.text ?? "";
     if (original.endsWith(line)) return;
-    const suffix = `\n\n${line}`;
     const keep = (message.reply_markup?.inline_keyboard ?? [])
       .filter((row) => row.length > 0 && row.every((button) => Boolean(button.url)));
     await this.tryCall(token, "editMessageText", {
       chat_id: message.chat.id,
       message_id: message.message_id,
-      text: `${truncate(original, TEXT_LIMIT - suffix.length)}${suffix}`,
+      text: closedText(original, line),
       link_preview_options: { is_disabled: true },
       ...(keep.length ? { reply_markup: { inline_keyboard: keep } } : {}),
     });

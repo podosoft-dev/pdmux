@@ -257,5 +257,15 @@ export function createRequestIdentity(auth: AuthService, isMember: OrganizationM
       if (!session || organizationId === undefined) return undefined;
       return (await isMember(session.user.id, organizationId)) ? organizationId : undefined;
     },
+    // From the same session every other answer reads: a request that acts as a key's
+    // user carries `apiKey`, whichever way the key arrived.
+    credential: async (request) => {
+      const session = await auth.session(request);
+      if (!session) return undefined;
+      if (session.apiKey) return "api-key";
+      // The admin plugin marks a session an administrator opened as this user.
+      const { impersonatedBy } = session.session;
+      return typeof impersonatedBy === "string" && impersonatedBy !== "" ? "impersonated" : "session";
+    },
   };
 }

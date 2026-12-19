@@ -13,12 +13,16 @@ import { CALLBACK_PREFIX, NotifyService } from "../notify/notify-service";
 import { TelegramUpdates } from "../notify/notify-telegram";
 import { notifierRoutes } from "../notify/notifier.module";
 import type { NotifierSettings } from "../notify/notifier-config";
+import { presentedApiKey } from "./api-key-policy";
 import { refusesKey, registerPersonOnlyRoutes } from "./person-only-routes";
 
 /**
  * PodoKit's own routes, service and Telegram reader behind the guard, with one notification that asks
  * a question. Only Telegram's servers are a stand-in. Who a request is from is settled before the
- * routes here: Alice, whether she signed in or a key of hers asks.
+ * routes here: Alice, whether she signed in or a key of hers asks. How she proved it is answered as
+ * the auth module answers it, a key for a request that carries one, so PodoKit's own person-only
+ * check stands behind the block under test. `refused` is the block's answer (`surface`): without
+ * the block a key would get PodoKit's (`person-only`), and the key tests fail.
  */
 
 const BOT = "123456:AAH-test-token-for-the-fake-api_0123";
@@ -71,7 +75,11 @@ beforeEach(async () => {
   const [row] = await sql<Array<{ callbackId: string }>>`SELECT "callbackId" FROM "notify_actions"`;
   question = { token: String(links.find((url) => url.includes("/notify/a/"))?.split("/").pop()), callback: String(row?.callbackId) };
 
-  const identity = { userId: async () => ALICE.id, isAdmin: async () => false } as unknown as RequestIdentity;
+  const identity = {
+    userId: async () => ALICE.id,
+    isAdmin: async () => false,
+    credential: async (request: Request) => presentedApiKey(request.headers) === null ? "session" : "api-key",
+  } as unknown as RequestIdentity;
   const guards = new RequestGuardRegistry();
   registerPersonOnlyRoutes(guards);
   app = new Elysia()

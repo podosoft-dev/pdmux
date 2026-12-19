@@ -15,6 +15,8 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
+  import { SELECT_NAME_CONTENT } from "#lib/select-name-content.js";
 
   // Shared toolbar above a DataTable. Filters (enum columns) and search (free-text
   // columns that can't be a filter) both commit together on the Search button /
@@ -99,13 +101,13 @@
           <Select.Root type="single" bind:value={filterValues[f.key]}>
             <!-- The filter's name stays in the control, so its accessible name
                  reads "Role All" without a separate label. -->
-            <Select.Trigger class="w-full sm:w-auto sm:min-w-36 pointer-coarse:data-[size=default]:h-11">
+            <Select.Trigger class="min-w-0 w-full sm:w-auto sm:max-w-72 sm:min-w-36 pointer-coarse:data-[size=default]:h-11" title={`${f.label} ${filterTrigger(f)}`}>
               <span class="text-muted-foreground">{f.label}</span>
-              <span class="text-foreground flex-1 text-left">{filterTrigger(f)}</span>
+              <SelectName text={filterTrigger(f)} class="text-foreground" />
             </Select.Trigger>
-            <Select.Content>
+            <Select.Content class={SELECT_NAME_CONTENT}>
               {#each f.options as o (o.value)}
-                <Select.Item value={o.value}><PopupIcon icon={ListFilter} /> {o.label}</Select.Item>
+                <Select.Item value={o.value}><PopupIcon icon={ListFilter} /> <SelectName text={o.label} wrap /></Select.Item>
               {/each}
             </Select.Content>
           </Select.Root>

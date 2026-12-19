@@ -162,6 +162,8 @@ test("account shows which organization an API key is limited to", async ({ brows
   const password = "Podokit3e-Str0ng!pw";
   await disposableUsers.create({ email, password });
   const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  // The labels below are English, whatever language the app opens in.
+  await context.addCookies([{ name: "locale", value: "en", url: baseURL ?? "http://localhost:5001" }]);
   const headers = { origin: baseURL ?? "" };
   const signedIn = await context.request.post("/api/auth/sign-in/email", { data: { email, password }, headers });
   expect(signedIn.ok(), await signedIn.text()).toBeTruthy();

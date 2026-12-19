@@ -83,6 +83,11 @@ export type NotifyRequest = {
    * target gets the entry for its language (see NotifyLocales), else the fields above.
    */
   localized?: Record<string, LocalizedNotification>;
+  /**
+   * The sender already cut `message`. Every channel then ends the text with its
+   * "cut short" sentence, once, and the sender does not write one itself.
+   */
+  truncated?: boolean;
 };
 
 /** A notification's text in one language. */
@@ -262,8 +267,25 @@ function localeEntries<T>(map: Record<string, T> | undefined, name: string): Arr
 /** `*` matches any run of characters, dots included; everything else is literal. */
 export function eventMatches(pattern: string, event: string): boolean {
   if (pattern === "*") return true;
-  const source = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\:-]/g, "\\$&")).join(".*");
-  return new RegExp(`^${source}$`).test(event);
+  // ⚠ NOT A REGULAR EXPRESSION. Each `*` used to become `.*` and the rule ran on the main thread:
+  // a 13-character rule such as `a*-*-*-*-*-*x` took 20 s on a valid 128-character name. This walks
+  // the two strings once, remembering only the last `*`, so the work is at most rule length times
+  // name length. `*` still matches any run except a line break, as `.` did.
+  const parts = pattern.split("*");
+  if (parts.length === 1) return pattern === event;
+  const first = parts[0] as string;
+  const last = parts[parts.length - 1] as string;
+  if (event.length < first.length + last.length || !event.startsWith(first) || !event.endsWith(last)) return false;
+  let at = first.length;
+  const end = event.length - last.length;
+  for (let index = 1; index < parts.length - 1; index++) {
+    const part = parts[index] as string;
+    const found = event.indexOf(part, at);
+    if (found < 0 || found + part.length > end) return false;
+    at = found + part.length;
+  }
+  // Every stretch a `*` covers must hold no line break.
+  return !/[\n\r\u2028\u2029]/.test(event.slice(first.length, end));
 }
 
 export function hashToken(token: string): string {
@@ -345,7 +367,7 @@ type ActionRow = {
 
 type ActionText = { title?: string; label?: string };
 
-type DeliveryPayload = { message: string; links: OutgoingLink[]; locale?: string | null };
+type DeliveryPayload = { message: string; links: OutgoingLink[]; locale?: string | null; truncated?: boolean };
 
 /** A row's title and label in `locale`, else as sent. */
 function actionText(row: ActionRow, locale: string | null | undefined): { title: string; label: string } {
@@ -679,6 +701,7 @@ export class NotifyService {
     if (!EVENT_PATTERN.test(request.event)) invalid("event must be lowercase letters, digits and ._:- (at most 128)");
     if (request.severity !== undefined && !isSeverity(request.severity)) invalid("severity must be info, warning or critical");
     if (typeof request.title !== "string" || typeof request.message !== "string") invalid("title and message are required");
+    if (request.truncated !== undefined && typeof request.truncated !== "boolean") invalid("truncated must be true or false");
     if (request.url !== undefined && !isHttpUrl(request.url)) invalid("url must be an http(s) URL");
     if (request.dedupeKey !== undefined && (request.dedupeKey.length === 0 || request.dedupeKey.length > 200)) {
       invalid("dedupeKey must be 1 to 200 characters");
@@ -801,13 +824,16 @@ export class NotifyService {
       const strings = notifyStrings(locale);
       const text = pickLocale(request.localized, locale);
       const localTitle = truncate(text?.title.trim() || request.title.trim() || strings.untitled, TITLE_LIMIT);
-      const message = truncate((text?.message ?? request.message).trim() || localTitle, MESSAGE_LIMIT);
+      const fullMessage = (text?.message ?? request.message).trim() || localTitle;
+      const message = truncate(fullMessage, MESSAGE_LIMIT);
+      // Cut here or by the sender: the channels say so.
+      const truncated = request.truncated === true || message !== fullMessage;
       const links: OutgoingLink[] = [];
       if (request.url) {
         links.push({ label: truncate((text?.urlTitle ?? request.urlTitle)?.trim() || strings.open, 80), url: request.url });
       }
       for (const action of actions) links.push({ ...action.link, label: pickLocale(action.labels, locale) ?? action.link.label });
-      const payload = JSON.stringify({ message, links, locale } satisfies DeliveryPayload);
+      const payload = JSON.stringify({ message, links, locale, ...(truncated ? { truncated } : {}) } satisfies DeliveryPayload);
       const id = randomUUID();
       const at = this.stamp();
       await this.sql`
@@ -906,6 +932,7 @@ export class NotifyService {
       message: payload.message,
       links: payload.links,
       locale: payload.locale ?? null,
+      ...(payload.truncated ? { truncated: true } : {}),
     };
     const { error, signal } = await withTimeout((abort) => channel.send(outgoing, settings, abort), this.timeoutMs);
     if (error === undefined) {

@@ -36,7 +36,7 @@ async function withSafeErrors<T>(work: () => Promise<T>): Promise<T> {
 // process (`main-worker.ts`) consumes pdmux's maintenance queues next to
 // PodoKit's; what the processors open is released after the workers stop.
 export async function configureWorkers(setup: WorkerSetup): Promise<WorkerDefinition[]> {
-  // The worker imports Better Auth's pool with auth/db, and a pool without an error listener ends its process with PostgreSQL.
+  // The worker imports Better Auth's pool with auth/db: each of its connections that PostgreSQL ends gets one line.
   if (postgresPool) {
     surviveConnectionLoss(postgresPool, (failure) => {
       process.stderr.write(`Database connection lost: ${connectionFailureText(failure)}\n`);

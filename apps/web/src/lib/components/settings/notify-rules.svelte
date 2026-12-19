@@ -23,6 +23,8 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import SelectName from "#lib/components/select-name.svelte";
+  import { SELECT_NAME_CONTENT } from "#lib/select-name-content.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
@@ -209,7 +211,7 @@
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ListFilter} /> {editing ? t.ruleEdit : t.ruleAdd}</Dialog.Title>
       <Dialog.Description>{t.rulesDescription}</Dialog.Description>
     </Dialog.Header>
-    <form class="flex flex-col gap-3" onsubmit={save} data-testid="notify-rule-form">
+    <form class="flex min-w-0 flex-col gap-3" onsubmit={save} data-testid="notify-rule-form">
       <div class="flex flex-col gap-1.5">
         <Label for="notify-rule-event">{t.ruleEvent}</Label>
         <Input id="notify-rule-event" class="font-mono" bind:value={event} maxlength={128} required autocomplete="off" />
@@ -218,10 +220,10 @@
       <div class="flex flex-col gap-1.5">
         <Label for="notify-rule-target">{t.ruleTarget}</Label>
         <Select.Root type="single" bind:value={targetId}>
-          <Select.Trigger id="notify-rule-target" class="w-full">{targetName(targetId)}</Select.Trigger>
-          <Select.Content>
+          <Select.Trigger id="notify-rule-target" class="min-w-0 w-full" title={targetName(targetId)}><SelectName text={targetName(targetId)} /></Select.Trigger>
+          <Select.Content class={SELECT_NAME_CONTENT}>
             {#each targets as target (target.id)}
-              <Select.Item value={target.id} label={target.name}>{target.name}</Select.Item>
+              <Select.Item value={target.id} label={target.name}><SelectName text={target.name} wrap /></Select.Item>
             {/each}
           </Select.Content>
         </Select.Root>

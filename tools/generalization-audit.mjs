@@ -236,6 +236,9 @@ const PATTERN_ALLOW = [
 	{ file: 'apps/web/src/lib/i18n/format-date-time.test.ts', ids: ['korean'] },
 	{ file: 'apps/web/src/lib/admin/roles.test.ts', ids: ['korean'] },
 	{ file: 'tests/ui/date-locale.ui.spec.ts', ids: ['korean'] },
+	// PodoKit's managed notification fitting spec: Korean as a multi-byte fixture (ntfy counts
+	// bytes, not characters) and the Korean cut notice a reader of that locale gets.
+	{ file: 'apps/api/src/notify/notify-fit.spec.ts', ids: ['korean'] },
 	// The schedule sentence is assembled from catalogue words in an order each language
 	// owns (weekday list, AM/PM before the time); the spec pins the Korean order.
 	{ file: 'apps/web/test/workflow-schedule-text.test.ts', ids: ['korean'] },

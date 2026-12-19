@@ -6,6 +6,8 @@
   import TagIcon from "@lucide/svelte/icons/tag";
   import TypeIcon from "@lucide/svelte/icons/type";
   import PopupIcon from "#lib/components/popup-icon.svelte";
+  import SelectName from "#lib/components/select-name.svelte";
+  import { SELECT_NAME_CONTENT } from "#lib/select-name-content.js";
   import { Building2, Minus } from "@lucide/svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Input } from "#lib/components/ui/input/index.js";
@@ -14,7 +16,6 @@
   import * as Table from "#lib/components/ui/table/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
-  import SelectName from "#lib/components/select-name.svelte";
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import OrganizationTeamsDialog from "#lib/components/organization-teams-dialog.svelte";
   import { page } from "$app/state";
@@ -52,6 +53,7 @@
   let managerIds = $state<string[]>([]);
 
   const orgName = (id?: string | null): string => (id ? (orgs.find((o) => o.id === id)?.name ?? "—") : "—");
+  const parentLabel = $derived(form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent);
 
   async function load(): Promise<void> {
     const { data } = await api.auth.organization.list();
@@ -246,7 +248,7 @@
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Building2} /> {i18n.t.organizations.createTitle}</Dialog.Title>
     </Dialog.Header>
-    <form class="flex flex-col gap-3" onsubmit={createOrg}>
+    <form class="flex min-w-0 flex-col gap-3" onsubmit={createOrg}>
       <div class="flex flex-col gap-1">
         <Label for="o-name">{i18n.t.organizations.name}</Label>
         <Input id="o-name" bind:value={form.name} required />
@@ -258,10 +260,10 @@
       <div class="flex flex-col gap-1">
         <Label for="o-parent">{i18n.t.organizations.parent}</Label>
         <Select.Root type="single" bind:value={form.parentOrganizationId}>
-          <Select.Trigger id="o-parent" class="min-w-0 w-full" title={form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent}><SelectName text={form.parentOrganizationId ? orgName(form.parentOrganizationId) : i18n.t.organizations.noParent} /></Select.Trigger>
-          <Select.Content class="max-w-[min(24rem,var(--bits-select-content-available-width))]">
+          <Select.Trigger id="o-parent" class="min-w-0 w-full" title={parentLabel}><SelectName text={parentLabel} /></Select.Trigger>
+          <Select.Content class={SELECT_NAME_CONTENT}>
             <Select.Item value=""><PopupIcon icon={Minus} /> {i18n.t.organizations.noParent}</Select.Item>
-            {#each orgs as o (o.id)}<Select.Item value={o.id}><PopupIcon icon={Building2} /> <SelectName text={o.name} wrap /></Select.Item>{/each}
+            {#each orgs as o (o.id)}<Select.Item value={o.id} label={o.name}><PopupIcon icon={Building2} /> <SelectName text={o.name} wrap /></Select.Item>{/each}
           </Select.Content>
         </Select.Root>
       </div>

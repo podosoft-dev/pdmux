@@ -504,3 +504,34 @@ describe("languages", () => {
       .rejects.toThrow("localized.ko needs a title and a message");
   });
 });
+
+describe("eventMatches", () => {
+  /** What the function was before: each `*` became `.*` in a regular expression. */
+  const before = (pattern: string, event: string): boolean => {
+    if (pattern === "*") return true;
+    const source = pattern.split("*").map((part) => part.replace(/[.+?^${}()|[\]\\:-]/g, "\\$&")).join(".*");
+    return new RegExp(`^${source}$`).test(event);
+  };
+
+  test("answers as the regular-expression version did on ordinary rules and names", () => {
+    const rules = ["*", "workflow.run.failed", "workflow.*", "*.failed", "*run*", "a*b*c", "*a*", "**", "a**b", "workflow.*.failed", "x*", "*x", "agent.task.*.done", "a.b:c-d_e", "*.*.*", ""];
+    const events = ["workflow.run.failed", "workflow.run.succeeded", "workflow.failed", "a", "ab", "abc", "axbyc", "acb", "x", "xx", "agent.task.x.done", "agent.task.done", "a.b:c-d_e", "a.b.c", "", "ba", "aXb\nc", "a\nb", "workflow.\nrun.failed", "run"];
+    let pairs = 0;
+    for (const rule of rules) for (const event of events) {
+      pairs++;
+      expect(eventMatches(rule, event), `${JSON.stringify(rule)} on ${JSON.stringify(event)}`).toBe(before(rule, event));
+    }
+    expect(pairs).toBeGreaterThan(200);
+  });
+
+  test("a rule with many stars on a long name answers in milliseconds", () => {
+    const event = `${"a-".repeat(63)}a`;
+    expect(event.length).toBe(127);
+    for (const rule of ["a*-*-*-*-*-*x", "*a*a*a*a*a*a*a*a*b", "a*-*-*-*-*-*-*-*-*-*-*-*-*-*z"]) {
+      const began = performance.now();
+      expect(eventMatches(rule, event)).toBe(false);
+      expect(performance.now() - began, rule).toBeLessThan(5);
+    }
+    expect(eventMatches("a*-*-*-*-*-*a", event)).toBe(true);
+  });
+});

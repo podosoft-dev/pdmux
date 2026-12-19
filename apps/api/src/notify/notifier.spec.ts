@@ -15,6 +15,7 @@ import {
   setOperatorRoute,
   webhookChannel,
 } from "./notifier";
+import { operatorNotifyRequest } from "./notifier.module";
 
 type Captured = { path: string; contentType: string; body: string };
 const captured: Captured[] = [];
@@ -255,5 +256,64 @@ describe("notifyOperators", () => {
     const failed = await notifyOperators({ title: "x", message: "y" });
     expect(failed.channels.at(-1)).toEqual({ channel: "targets", ok: false, skipped: false, error: "rules unavailable" });
     expect(JSON.stringify(warnings)).not.toContain("notify_rules");
+  });
+});
+
+describe("an operator alert longer than the limit", () => {
+  // 1500 code points with emoji where the cut falls: the cut never splits one.
+  const LONG = `${"a".repeat(1000)}${"😀".repeat(500)}`;
+
+  test("is marked cut, and one inside the limit is not", () => {
+    const cut = normalizeNotification({ title: "Job failed", message: LONG });
+    expect(cut.truncated).toBe(true);
+    expect(Array.from(cut.message)).toHaveLength(NOTIFY_LIMITS.message);
+    expect(cut.message.endsWith("😀…")).toBe(true);
+    expect(normalizeNotification({ title: "Job failed", message: "😀".repeat(NOTIFY_LIMITS.message) }).truncated).toBeUndefined();
+  });
+
+  test("says so on every default channel and on the routed copy", async () => {
+    const sent: Array<{ text: string }> = [];
+    setMailTransport({
+      sendMail: async (message: { text: string }) => {
+        sent.push(message);
+        return {};
+      },
+    } as unknown as Transporter);
+    useConfig(config({ email: { enabled: true, recipients: ["ops@example.com"] } }));
+    const routed: Array<ReturnType<typeof operatorNotifyRequest>> = [];
+    setOperatorRoute(async (notification) => {
+      routed.push(operatorNotifyRequest(notification));
+      return { delivered: 1 };
+    });
+
+    const result = await notifyOperators({ title: "Job failed", message: LONG, url: "https://example.com/jobs/1" });
+    expect(result.ok).toBe(true);
+
+    const pushover = new URLSearchParams(captured.find((entry) => entry.path === "/pushover")?.body ?? "");
+    const pushed = pushover.get("message") ?? "";
+    expect(Array.from(pushed).length).toBeLessThanOrEqual(NOTIFY_LIMITS.message);
+    expect(pushed.endsWith("…\n\nCut short here. The rest is behind the link.")).toBe(true);
+    expect(pushed.includes("\uFFFD")).toBe(false);
+
+    expect(sent[0]?.text).toContain("…\n\nCut short here. The rest is behind the link.\n\nhttps://example.com/jobs/1: https://example.com/jobs/1");
+
+    const webhook = JSON.parse(captured.find((entry) => entry.path === "/webhook")?.body ?? "{}") as { truncated?: boolean };
+    expect(webhook.truncated).toBe(true);
+
+    expect(routed).toHaveLength(1);
+    expect(routed[0]?.truncated).toBe(true);
+  });
+
+  test("a short alert goes out unchanged, with no sentence and no flag", async () => {
+    useConfig(config());
+    const routed: Array<ReturnType<typeof operatorNotifyRequest>> = [];
+    setOperatorRoute(async (notification) => {
+      routed.push(operatorNotifyRequest(notification));
+      return { delivered: 1 };
+    });
+    await notifyOperators({ title: "Job failed", message: "nightly export" });
+    expect(new URLSearchParams(captured.find((entry) => entry.path === "/pushover")?.body ?? "").get("message")).toBe("nightly export");
+    expect(JSON.parse(captured.find((entry) => entry.path === "/webhook")?.body ?? "{}")).not.toHaveProperty("truncated");
+    expect(routed[0]).not.toHaveProperty("truncated");
   });
 });

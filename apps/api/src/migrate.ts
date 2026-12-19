@@ -10,6 +10,7 @@ import {
   migrateSqliteLegacyAccountIssuers,
   postgresAccountIssuerMigrationDatabase,
 } from "./auth/account-issuer-migration";
+import { migrationFailureText } from "./database/database";
 import { assertMigrationsLoaded, reportApplied } from "./database/migration-files";
 import { runSqliteMigrations } from "./database/sqlite-migrator";
 
@@ -42,7 +43,8 @@ async function runMigrations(): Promise<void> {
 
 runMigrations()
   .catch((error: unknown) => {
-    console.error("Run database migrations failed", error);
+    // A short reason and the code, never the error object.
+    console.error(`Run database migrations failed: ${migrationFailureText(error)}`);
     process.exitCode = 1;
   })
   .finally(async (): Promise<void> => {

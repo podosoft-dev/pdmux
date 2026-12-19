@@ -1,5 +1,6 @@
 import { sendMail } from "../mail/mailer";
 import { envNotifierConfig, isHttpUrl, type NotifierConfig } from "./notifier-config";
+import { notifyStrings } from "./notify-locale";
 
 // Operator notifications: tell the people who run the app that something needs
 // attention (a new inquiry, a sign-up awaiting approval, a failed job). Every
@@ -30,6 +31,8 @@ export type NormalizedNotification = {
   url?: string;
   urlTitle?: string;
   priority: number;
+  /** The message was longer than {@link NOTIFY_LIMITS} and was cut; every channel says so. */
+  truncated?: boolean;
 };
 
 export type ChannelResult = {
@@ -104,7 +107,8 @@ export function clampPriority(priority: number | undefined): number {
  *  cut, because a truncated link points somewhere else. */
 export function normalizeNotification(notification: OperatorNotification): NormalizedNotification {
   const title = truncate(notification.title.trim() || "Notification", NOTIFY_LIMITS.title);
-  const message = truncate(notification.message.trim() || title, NOTIFY_LIMITS.message);
+  const fullMessage = notification.message.trim() || title;
+  const message = truncate(fullMessage, NOTIFY_LIMITS.message);
   const url = notification.url?.trim();
   const keepUrl = url !== undefined && url.length > 0 && Array.from(url).length <= NOTIFY_LIMITS.url;
   const urlTitle = notification.urlTitle?.trim();
@@ -114,7 +118,18 @@ export function normalizeNotification(notification: OperatorNotification): Norma
     ...(keepUrl ? { url } : {}),
     ...(keepUrl && urlTitle ? { urlTitle: truncate(urlTitle, NOTIFY_LIMITS.urlTitle) } : {}),
     priority: clampPriority(notification.priority),
+    ...(message !== fullMessage ? { truncated: true } : {}),
   };
+}
+
+/** The message as a channel sends it: when it was cut, followed by the sentence that
+ *  says so, the whole inside `limit` code points when a limit is given. */
+function messageWithCutNotice(notification: NormalizedNotification, limit?: number): string {
+  if (!notification.truncated) return notification.message;
+  const notice = notifyStrings(null).cutShort(Boolean(notification.url));
+  const room = limit === undefined ? Number.POSITIVE_INFINITY : limit - Array.from(`\n\n${notice}`).length;
+  const message = Array.from(notification.message).length <= room ? notification.message : truncate(notification.message, room);
+  return `${message}\n\n${notice}`;
 }
 
 async function failOnHttpError(response: Response, readErrors: boolean): Promise<void> {
@@ -140,7 +155,7 @@ export const pushoverChannel: NotifyChannel = {
       token: config.pushover.token,
       user: config.pushover.userKey,
       title: notification.title,
-      message: notification.message,
+      message: messageWithCutNotice(notification, NOTIFY_LIMITS.message),
       priority: String(notification.priority),
     });
     if (notification.url) form.set("url", notification.url);
@@ -161,7 +176,7 @@ export const emailChannel: NotifyChannel = {
     await sendMail({
       to: config.email.recipients.join(", "),
       subject: notification.title,
-      text: `${notification.message}${link}`,
+      text: `${messageWithCutNotice(notification)}${link}`,
     });
   },
 };
@@ -178,6 +193,8 @@ export const webhookChannel: NotifyChannel = {
         message: notification.message,
         url: notification.url ?? null,
         priority: notification.priority,
+        // Only when the message was cut; a receiver that does not know the field ignores it.
+        ...(notification.truncated ? { truncated: true } : {}),
       }),
       signal,
     });

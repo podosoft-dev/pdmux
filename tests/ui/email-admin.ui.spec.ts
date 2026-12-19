@@ -38,6 +38,8 @@ test("login shows a verification hint for unverified users", async ({ page, brow
   const email = `login-unv-${Date.now()}@example.com`;
   await page.request.post("/api/auth/sign-up/email", { headers: { origin: base }, data: { email, password: "Podokit3e-Str0ng!pw", name: "LU" } });
   const anon = await browser.newContext();
+  // The labels below are English, whatever language the app opens in.
+  await anon.addCookies([{ name: "locale", value: "en", url: base }]);
   const p2 = await anon.newPage();
   await p2.goto(`${base}/login`);
   await p2.getByLabel("Email").fill(email);

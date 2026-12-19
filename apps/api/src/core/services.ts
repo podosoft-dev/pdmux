@@ -305,11 +305,25 @@ export class RequestGuardRegistry {
   }
 }
 
+/**
+ * How a request proved who it is: `"session"`, a person's own signed-in session;
+ * `"api-key"`, a personal API key; `"impersonated"`, a session an administrator
+ * opened to act as the person. Only `"session"` is the person themselves.
+ */
+export type RequestCredential = "session" | "api-key" | "impersonated";
+
 export interface RequestIdentity {
   userId(request: Request): Promise<string | undefined>;
   isAdmin(request: Request): Promise<boolean>;
   roles(request: Request): Promise<string[]>;
   activeOrganizationId(request: Request): Promise<string | undefined>;
+  /**
+   * How the request proved who it is, as the module that checked it saw it;
+   * undefined when it proved nothing. Optional so an identity written before it
+   * still compiles: a route that only a person may use treats a missing answer as
+   * "cannot tell" and refuses.
+   */
+  credential?(request: Request): Promise<RequestCredential | undefined>;
 }
 
 /** A session the API resolved while handling a request. */
@@ -470,6 +484,7 @@ export function createCoreServices(env: AppEnv): ServiceRegistry {
     isAdmin: async () => false,
     roles: async () => [],
     activeOrganizationId: async () => undefined,
+    credential: async () => undefined,
   });
   services.register(RESOLVED_SESSIONS, new ResolvedSessions());
   services.register(OPENAPI, openapiRegistry);

@@ -120,6 +120,107 @@ export function isDatabaseUnavailable(error: unknown): boolean {
   return anyWrappedError(error, signalsUnavailable);
 }
 
+const ERROR_CODE = /^[A-Z0-9_]{2,40}$/;
+
+function codeOf(error: Error): string {
+  const { errno, code } = error as { errno?: unknown; code?: unknown };
+  // Bun SQL keeps the SQLSTATE in `errno` and its own name in `code`; pg has either in `code`.
+  for (const value of [errno, code]) if (typeof value === "string" && ERROR_CODE.test(value)) return value;
+  return "no code";
+}
+
+/**
+ * A short line for an error that means the database could not be reached, or
+ * undefined for any other error. The driver's own message names the database's
+ * address and port, so a command prints this line in its place.
+ */
+export function databaseUnreachableText(error: unknown): string | undefined {
+  let code: string | undefined;
+  anyWrappedError(error, (candidate) => {
+    if (!signalsUnavailable(candidate)) return false;
+    code = codeOf(candidate);
+    return true;
+  });
+  return code === undefined ? undefined : `the database could not be reached (${code})`;
+}
+
+// Codes Node and Bun give a failed TLS handshake or certificate check.
+const TLS_ERROR_CODE = /^(ERR_TLS_|ERR_SSL_|ERR_POSTGRES_TLS|CERT_|DEPTH_ZERO_|SELF_SIGNED_|UNABLE_TO_)/;
+
+/** An error about the connection itself: opening a socket, looking up the host, or TLS. */
+function signalsConnectionFailure(error: Error): boolean {
+  const fields = error as { syscall?: unknown; address?: unknown; port?: unknown; host?: unknown; hostname?: unknown; code?: unknown };
+  if (fields.syscall === "connect" || fields.syscall === "getaddrinfo") return true;
+  if (fields.address !== undefined || fields.port !== undefined || fields.host !== undefined || fields.hostname !== undefined) {
+    return true;
+  }
+  return typeof fields.code === "string" && TLS_ERROR_CODE.test(fields.code);
+}
+
+const SQLSTATE = /^[0-9A-Z]{5}$/;
+
+// PostgreSQL's messages for refusing a connection name the role, the database or
+// the client's address, so these SQLSTATEs get a fixed reason instead: class 28
+// (no pg_hba.conf entry, a role that does not exist or may not log in, a wrong
+// password), 3D000 (the database does not exist), 53300 (too many connections,
+// for the server, a role or a database), and 42501 (no CONNECT privilege on the
+// database; a migration's statement raises it too, and its message may name the
+// database as well).
+const REFUSAL_REASONS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/^28[0-9A-Z]{3}$/, "the database refused the login"],
+  [/^3D000$/, "the database to connect to does not exist"],
+  [/^53300$/, "the database has no free connection"],
+  [/^42501$/, "the database denied a permission"],
+];
+
+/**
+ * The fixed reason for a PostgreSQL error that refuses a connection, or undefined.
+ * Any error the server marks FATAL or PANIC ends the session, which is how it
+ * answers every refusal while a connection opens (such as a database that is not
+ * accepting connections, 55000), so it gets a fixed reason too. pg reports the
+ * SQLSTATE as `code`, Bun SQL as `errno`; both report `severity`.
+ */
+function refusalReason(error: Error): string | undefined {
+  const { errno, code, severity } = error as { errno?: unknown; code?: unknown; severity?: unknown };
+  const state = [errno, code].find((value): value is string => typeof value === "string" && SQLSTATE.test(value));
+  if (state === undefined) return undefined;
+  const listed = REFUSAL_REASONS.find(([pattern]) => pattern.test(state));
+  if (listed) return listed[1];
+  return severity === "FATAL" || severity === "PANIC" ? "the database refused the connection" : undefined;
+}
+
+/**
+ * The line a migration command prints when it fails: a short reason and the error
+ * code. An error about reaching or connecting to the database (a socket, a host
+ * lookup, TLS), the server refusing the connection (a login, a database that does
+ * not exist, no free connection, a denied permission), or one wrapping such an
+ * error, gets a fixed sentence, because the message for those names the host, the
+ * role or the database. Any other error, such as a migration's own SQL error,
+ * keeps its message. The error object itself is never printed.
+ */
+export function migrationFailureText(error: unknown): string {
+  const unreachable = databaseUnreachableText(error);
+  if (unreachable) return unreachable;
+  let refusal: string | undefined;
+  anyWrappedError(error, (candidate) => {
+    const reason = refusalReason(candidate);
+    if (reason === undefined) return false;
+    refusal = `${reason} (${codeOf(candidate)})`;
+    return true;
+  });
+  if (refusal !== undefined) return refusal;
+  let code: string | undefined;
+  anyWrappedError(error, (candidate) => {
+    if (!signalsConnectionFailure(candidate)) return false;
+    code = codeOf(candidate);
+    return true;
+  });
+  if (code !== undefined) return `the connection to the database failed (${code})`;
+  if (!(error instanceof Error)) return typeof error === "string" ? error : "unknown error";
+  const errorCode = codeOf(error);
+  return errorCode === "no code" ? error.message : `${error.message} (${errorCode})`;
+}
+
 // SQLSTATE 22P02 (invalid_text_representation): PostgreSQL could not read a
 // value as its column's type, such as `x` compared with a uuid column. The value
 // came with the request, so the request is wrong. Bun SQL reports the state as

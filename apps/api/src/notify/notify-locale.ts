@@ -36,6 +36,8 @@ export type NotifyStrings = {
   open: string;
   /** A Telegram button that opens an action's web page next to the one that decides in the chat. */
   onTheWeb: (label: string) => string;
+  /** The sentence that ends a message cut short; with a link, it says the rest is behind it. */
+  cutShort: (hasLink: boolean) => string;
   testTitle: string;
   testMessage: (target: string) => string;
   testLink: string;
@@ -60,6 +62,7 @@ const en: NotifyStrings = {
   untitled: "Notification",
   open: "Open",
   onTheWeb: (label) => `${label} on the web`,
+  cutShort: (hasLink) => (hasLink ? "Cut short here. The rest is behind the link." : "Cut short here."),
   testTitle: "Test notification",
   testMessage: (target) => `Notifications to "${target}" are working. This is a test sent from the admin Settings page.`,
   testLink: "Open settings",
@@ -89,6 +92,7 @@ const ko: NotifyStrings = {
   untitled: "알림",
   open: "열기",
   onTheWeb: (label) => `웹에서 ${label}`,
+  cutShort: (hasLink) => (hasLink ? "여기서 잘렸습니다. 나머지는 아래 링크에서 볼 수 있습니다." : "여기서 잘렸습니다."),
   testTitle: "테스트 알림",
   testMessage: (target) => `"${target}"(으)로 알림이 정상적으로 전송됩니다. 관리자 설정 페이지에서 보낸 테스트입니다.`,
   testLink: "설정 열기",

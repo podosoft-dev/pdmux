@@ -14,6 +14,8 @@
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import RowDetails from "#lib/components/row-details.svelte";
+  import SelectName from "#lib/components/select-name.svelte";
+  import { SELECT_NAME_CONTENT } from "#lib/select-name-content.js";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Dialog from "#lib/components/ui/dialog/index.js";
@@ -170,7 +172,8 @@
 </script>
 
 {#if team.canManageMembers}
-  <div class="flex flex-col gap-3">
+  <!-- ⚠ `min-w-0`: in a dialog (a grid) this is a grid item, and a long name would widen the dialog past the screen. -->
+  <div class="flex min-w-0 flex-col gap-3">
     {#if searchable}
       <form class="flex flex-col gap-2 sm:flex-row sm:items-end" onsubmit={findCandidates}>
         <div class="flex flex-1 flex-col gap-1">
@@ -184,12 +187,20 @@
       <div class="flex min-w-0 flex-1 flex-col gap-1">
         <Label for="team-member-pick">{i18n.t.organizations.pickMember}</Label>
         <Select.Root type="single" bind:value={picked} disabled={candidates.length === 0}>
-          <Select.Trigger id="team-member-pick" class="w-full"><span class="truncate">{pickLabel}</span></Select.Trigger>
-          <Select.Content>
+          <Select.Trigger id="team-member-pick" class="min-w-0 w-full" title={pickLabel}><SelectName text={pickLabel} /></Select.Trigger>
+          <Select.Content class={SELECT_NAME_CONTENT}>
             {#each candidates as candidate (candidate.userId)}
               <Select.Item value={candidate.userId} label={nameOf(candidate)}>
                 <PopupIcon icon={UserRoundIcon} />
-                {nameOf(candidate)} <span class="text-muted-foreground">· {candidate.email}</span>
+                <!-- ⚠ The item makes its last span a flex row, so the text sits in one inner column:
+                     the name above the address, each wrapping at spaces and breaking inside a word
+                     only when it alone is wider than the list. -->
+                <span class="min-w-0 flex-1">
+                  <span class="flex min-w-0 flex-1 flex-col whitespace-normal">
+                    <span class="min-w-0 break-words" data-select-name="item">{nameOf(candidate)}</span>
+                    {#if candidate.name}<span class="text-muted-foreground min-w-0 text-xs break-words" data-select-email="item">{candidate.email}</span>{/if}
+                  </span>
+                </span>
               </Select.Item>
             {/each}
           </Select.Content>

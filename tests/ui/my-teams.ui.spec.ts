@@ -1,6 +1,7 @@
 import type { Browser, Page } from "@playwright/test";
 import { expect, test } from "../helpers/disposable-users";
 import { ready } from "../helpers/hydration";
+import { paths } from "../helpers/paths";
 
 const base = process.env.E2E_BASE_URL ?? "http://localhost:5001";
 const PASSWORD = "Podokit3e-Str0ng!pw";
@@ -57,9 +58,14 @@ test("people without the admin console manage and leave their teams on /teams", 
     pages.push(leadPage, matePage);
 
     // In no team yet: the menu leads to an empty list, and the team looks missing.
-    await ready(matePage, "/");
-    await matePage.getByTestId("account-menu").click();
-    await matePage.getByRole("menuitem", { name: "Teams" }).click();
+    if (paths.accountMenu !== null) {
+      await ready(matePage, paths.accountMenu);
+      await matePage.getByTestId("account-menu").click();
+      await matePage.getByRole("menuitem", { name: "Teams" }).click();
+    } else {
+      // The app renders no account menu (tests/helpers/app-paths.ts): open the list itself.
+      await ready(matePage, "/teams");
+    }
     await expect(matePage.getByRole("heading", { name: "Teams", level: 1 })).toBeVisible();
     await expect(matePage.getByText("You are not in a team yet.")).toBeVisible();
     expect((await matePage.goto(`/teams/${teamId}`))?.status()).toBe(404);

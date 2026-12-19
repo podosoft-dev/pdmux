@@ -184,6 +184,8 @@ describe("[TC-PDHOST-073] PostgreSQL stops under a running process", () => {
       expect(child.output().match(/Database connection lost/g)).toHaveLength(3);
       expect(child.output().match(/PostgreSQL is stopping or starting/g)).toHaveLength(2);
       expect(child.output().match(/57P01/g)).toHaveLength(2);
+      // Not a second line from the auth pool's own report.
+      expect(child.output()).not.toContain("closed a database connection");
       expectNoConnectionDetails(child.output(), postgres.port);
     }, 30_000);
   }
