@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { createPdmuxMcpServer } from "@pdmux/mcp";
 import { AppException } from "@podosoft/podokit-contracts";
 
+import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
 import { AgentUpdateService } from "../agents/agent-update.service";
@@ -117,9 +118,12 @@ export class McpController {
 
   private sessionTools: FleetSessionTools | null = null;
 
-  /** The session dispatch service, for the session_* tools. Set once by the composition root. */
-  setSessionTools(tools: FleetSessionTools): void {
+  private programs: Pick<AiProgramsService, "catalog"> | null = null;
+
+  /** The session dispatch service, for the session_* tools, and the AI programs a start may name. Set once by the composition root. */
+  setSessionTools(tools: FleetSessionTools, programs: Pick<AiProgramsService, "catalog">): void {
     this.sessionTools = tools;
+    this.programs = programs;
   }
 
   private terminalTools: FleetTerminalTools | null = null;
@@ -251,6 +255,7 @@ export class McpController {
             audit: (entry) => this.recordToolAudit(request, identity, entry),
             vm: this.vmTools,
             sessions: this.sessionTools,
+            programs: this.programs,
             workflows: this.workflowTools,
             admin: this.adminTools,
             terminal: this.terminalTools,

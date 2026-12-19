@@ -248,6 +248,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
       vm?: FleetVmTools | null;
       /** Automated input into sessions; `null` until the composition root provides it. */
       sessions?: FleetSessionTools | null;
+      /** The AI programs an organization has, for what a start asks before it acts. Null: not known, and then a start is an administrator's. */
+      programs?: Pick<AiProgramsService, "catalog"> | null;
       /** `null` on a server without the workflow module; the workflow tools then answer WORKFLOWS_UNAVAILABLE. */
       workflows?: FleetWorkflowTools | null;
       /** `null` until the composition root provides it; the admin tools then answer ADMIN_TOOLS_UNAVAILABLE. */
@@ -669,7 +671,9 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     input: { program: string; model?: string; effort?: string; permissionMode: AgentPermissionMode; cwd?: string; leaseId?: string },
   ): Promise<DispatchOutcome> {
     // A CLI that asks before nothing runs what any prompt says, injected ones included.
-    this.assertTier(startAsksNothing(input, (await this.deps.workflows?.programs.catalog(this.scope)) ?? []) ? "admin" : "operate", "start an AI CLI in that mode");
+    // ⚠ NOT THE WORKFLOW MODULE'S LIST: that module is not there on every server, and no list reads as no flag.
+    const programs = await this.deps.programs?.catalog(this.scope);
+    this.assertTier(!programs || startAsksNothing(input, programs) ? "admin" : "operate", "start an AI CLI in that mode");
     const { leaseId, ...request } = input;
     return this.dispatch("session_start_agent", ref, "start", request, leaseId);
   }

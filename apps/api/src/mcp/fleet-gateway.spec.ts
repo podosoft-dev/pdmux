@@ -320,7 +320,7 @@ describe("[TC-PDMCP-073] the reads say whether they are current", () => {
 describe("[TC-PDAUTO-024] the session tools", () => {
   const ref = { hostId: MINE, backend: "native" as const, sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 
-  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = [], programs: ProgramCaps[] = []) {
+  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = [], programs: ProgramCaps[] | null = []) {
     const hosts = fakeHosts();
     hosts.list.mockImplementation(async (scope: string) => (scope === SCOPE
       ? [{ id: MINE, label: "build-01", online: true, agentVersionState: "current", sessions, usage: [] }]
@@ -364,7 +364,7 @@ describe("[TC-PDAUTO-024] the session tools", () => {
       audit,
       sessions: dispatcher as never,
       terminal: terminal as never,
-      workflows: { programs: { catalog: async (scope: string) => (scope === SCOPE ? programs : []) } } as never,
+      programs: programs && { catalog: async (scope: string) => (scope === SCOPE ? programs : []) },
     });
     return { gateway, audit, dispatcher, terminal };
   }
@@ -396,6 +396,16 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     await operate.gateway.sessionStart(ref, { program: "claude", permissionMode: "plan" });
     const admin = withSessions("admin", [], [claude]);
     await admin.gateway.sessionStart(ref, { program: "claude", permissionMode: "acceptEdits" });
+    expect(admin.dispatcher.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDAUTO-464] asks for an admin key where the definitions cannot be read, and reads them without the workflow module", async () => {
+    // `withSessions` gives the gateway no workflow tools, as on a server that runs without them.
+    const unknown = withSessions("operate", [], null);
+    await expect(unknown.gateway.sessionStart(ref, { program: "claude", permissionMode: "plan" })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    expect(unknown.dispatcher.submit).not.toHaveBeenCalled();
+    const admin = withSessions("admin", [], null);
+    await admin.gateway.sessionStart(ref, { program: "claude", permissionMode: "plan" });
     expect(admin.dispatcher.submit).toHaveBeenCalledTimes(1);
   });
 

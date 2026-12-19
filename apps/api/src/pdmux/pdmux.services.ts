@@ -358,7 +358,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentExec,
     agentUpdates,
   );
-  mcp.setSessionTools(sessionDispatch);
+  mcp.setSessionTools(sessionDispatch, aiPrograms);
   // As `actorOf` names a signed-in person: the name, else the email. Read only.
   const personName = async (userId: string): Promise<string | null> => {
     const rows = (await dataSource.query('SELECT "name", "email" FROM "user" WHERE "id" = $1 LIMIT 1', [userId])) as { name: string | null; email: string | null }[];
