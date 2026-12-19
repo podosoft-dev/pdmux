@@ -4497,6 +4497,8 @@ export class WorkflowEngine {
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
     // passed on a command line would land.
     const call = {
+      // Its start has a row of its own (`AgentRunJobs.start`).
+      ...(job ? { phase: "ended" } : {}),
       command,
       argCount,
       exitCode: result.exitCode,

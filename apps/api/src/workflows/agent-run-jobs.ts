@@ -11,6 +11,7 @@ import type { LiveOutputs } from "../agents/live-output";
 import { ProductLogger } from "../logging/product-logger";
 import { AGENT_RUN_GRACE_MS, AGENT_RUN_REMEMBERED_MS, AGENT_RUN_STOP_WAIT_MS, HOST_JOB_CAPACITY, HOST_SAID, jobTimeLeft, readAgentRunEnd, waitStands, type AgentRunEnd } from "./agent-run";
 import { launchedOutput } from "./exec-attempts";
+import { keptPending } from "./exec-pending";
 import { keptAttempts } from "./judge-attempts";
 import type { StepResult } from "./workflow-engine";
 import type { WorkflowRun, WorkflowStep, WorkflowStepStatus } from "./workflow.entity";
@@ -174,7 +175,9 @@ export class AgentRunJobs {
         await this.release(jobId);
         return recorded === null ? conversationBusy(ANOTHER_STEP, keptAttempts(step.output)) : fail("STEP_CONFLICT", "Another loop changed this step");
       }
-      if (!isCommand(step)) this.audit(run, step, hostId, { phase: "started", command, argCount: args.length });
+      // ⚠ NOT AGAIN FOR A COMMAND THAT SAID "NOT FINISHED YET" and is asked once more: a wait asks hundreds of times, and its answers that
+      // are alike have one row too (`auditedCall`, whose `alike` is there after such an answer only).
+      if (!isCommand(step) || keptPending(output).pending?.alike === undefined) this.audit(run, step, hostId, { phase: "started", command, argCount: args.length });
     } else if ((await this.alone(hostId, resumed, jobId, (steps) => this.put(step.id, jobId, (held) => ({ ...held, again: false }), steps))) === null) {
       await this.giveUp(step);
       return conversationBusy(ANOTHER_STEP, keptAttempts(step.output));
@@ -536,7 +539,7 @@ export class AgentRunJobs {
 
   /** ⚠ NAMES, CODES AND LENGTHS ONLY: never the prompt, an argument's value or what Claude wrote. */
   private audit(run: WorkflowRun, step: WorkflowStep, hostId: string, metadata: Record<string, string | number | boolean | null>): void {
-    this.deps.audit({ action: "workflow.agent-run", actorId: run.ownerId, actorName: run.ownerName, targetType: "host", targetId: hostId, metadata: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId, ...metadata } });
+    this.deps.audit({ action: isCommand(step) ? "workflow.exec" : "workflow.agent-run", actorId: run.ownerId, actorName: run.ownerName, targetType: "host", targetId: hostId, metadata: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId, ...metadata } });
   }
 }
 

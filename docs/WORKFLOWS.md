@@ -2373,7 +2373,7 @@ exit codes that say so, and the step waits instead of failing:
   yet", the one at the limit too), `lastAt` and `nextAt` (when it runs again; null while it runs, waits for a retry or a place, and once the step is over). While the step goes on, `output` has the last call's `exitCode`
   and the last 2048 characters of its `stdout` and `stderr`. `firstStartedAt` is the first call's start, and what each call reported to have cost (§3.16.2) is in the
   run's sum.
-- **In the audit** a command is one `workflow.exec` row, but calls of a wait that were answered alike, one after another (the same exit code, or
+- **In the audit** a command is one `workflow.exec` row (a detached one is two, §3.16.4), but calls of a wait that were answered alike, one after another (the same exit code, or
   the same error where the host was away), are two: the first, and the last with how many came between (`alikeBetween`) and when it was (`at`). An answer
   that differs from the one before it is always written.
 - **A dry run** runs the command for real and waits the same. A trace (§5.7) takes such an exit code for the failure it is at the limit.
@@ -2395,8 +2395,14 @@ as an `agent.run` does (§3.21): apart from the agent, for up to 4 hours.
 - **It runs once**, whatever restarts meanwhile. pdmux names the job before it sends it, asks the host about it when the host comes back and once a minute, and sends the start again only when the host never
   had it. When the host itself restarted, nobody knows how the command ended: `EXEC_UNCONFIRMED`, and with `retryLost: true` it is sent again.
 - **Cancelling the run stops it**, with everything it started. The step stays open until the host says that it is gone, 45 seconds at most; until then the clean-up and the workflow's next run wait.
-- **Its places** are the host's two for jobs, which it shares with `agent.run`, and none of those for commands. Without a free one it waits in line.
-- Its output can be followed on the run's page while it runs, as any command's. Of each stream the start and the end are kept, 64,000 characters in all.
+- **Its places** are the host's two for jobs, which it shares with `agent.run`, and none of those for commands. Without a free one it waits in line. So it does while
+  a job of the same workflow that was told to stop may still run on the host, and steps behind it that are not held back go first then.
+- Its output can be followed on the run's page while it runs, as any command's. The step keeps the last 16,384 characters of each stream.
+  The outcomes' first line and the report are read from more: the host sends the start and the end of each stream, 64,000 characters in all.
+- **On the host** what it printed stays in the job's folder, which only the agent's account can read, for up to 24 hours after
+  the server has heard of its end. Of more than 64 such jobs the newest are kept.
+- **In the audit** it has a `workflow.exec` row when it starts (`phase` is `started`: the command name and the number of arguments) and one when it ends (`ended`). Calls
+  of one wait (`retry.pending`) have one start.
 - **A dry run** runs it for real, as every command.
 
 | Code | Meaning | Retried |
@@ -3961,7 +3967,7 @@ token or secret); turning the drain on and off (`workflow.drain.start`, `workflo
 under way, waited for a person and were queued; over MCP `mcp.tool.workflow_drain_set`); a run requested, started, paused for
 attention and ended
 (`workflow.run.<status>`); each decision; each webhook delivery (its length); each command
-(`workflow.exec`: the command name, the number of arguments, the exit code and output lengths);
+(`workflow.exec`: the command name, the number of arguments, the exit code and output lengths; a detached one also as it starts);
 each HTTP request (`workflow.http`: the run, step, method and status — never the path, body or
 answer); each change to a connection (its origin, whether internal and how many headers); each
 change a person made to a run (`workflow.run.update`·`delete`·`insert`·`pause`·`resume` and
