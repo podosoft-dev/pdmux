@@ -135,6 +135,8 @@ export const workflowModule: PodokitModule = {
     budgets?.register(WORKFLOW_LIVE_OUTPUT_BUDGET);
     budgets?.register(WORKFLOW_CONVERSATION_BUDGET);
 
+    // What a run queued does not go out while the run is paused.
+    pdmux.sessionDispatch.setRunLook((row) => engine.pauseHold(row));
     // A step that sent something wakes when it settles, not on a timer.
     pdmux.sessionDispatch.onOutcome((row) => void engine.noteDispatch(row).catch((error: unknown) => {
       logger.warn(`Wake workflow step failed dispatch=${row.id}: ${String(error)}`);

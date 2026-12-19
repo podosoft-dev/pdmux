@@ -200,6 +200,23 @@ export interface NoteHold {
 /** The last look at such a request, just before it goes to the agent: null sends it (`SessionDispatchService.setNoteLook`). */
 export type NoteLook = (row: SessionDispatch) => Promise<NoteHold | null>;
 
+/** A workflow's request that a pause kept from the agent closes with one of these: its step sends it anew after the pause (`keptByPause`). */
+export interface PauseHold {
+  code: "RUN_PAUSED" | "AUTOMATION_PAUSED";
+  message: string;
+}
+/** ⚠ THE REQUEST'S, NEVER ITS STEP'S: the step lets go of such a request and shows none of this. */
+export const RUN_PAUSED: PauseHold = { code: "RUN_PAUSED", message: "The run was paused before this was sent" };
+export const FLEET_PAUSED: PauseHold = { code: "AUTOMATION_PAUSED", message: "Automated input was paused before this was sent" };
+
+/** Whether the run a request came from is paused, read as its turn in the queue comes (`SessionDispatchService.setRunLook`): null sends it. */
+export type RunLook = (row: SessionDispatch) => Promise<PauseHold | null>;
+
+/** Whether a request ended because of a pause, before the agent had it: nothing of it was typed or pressed. */
+export function keptByPause(row: Pick<SessionDispatch, "status" | "code">): boolean {
+  return (row.status === "expired" || row.status === "refused") && (row.code === RUN_PAUSED.code || row.code === FLEET_PAUSED.code);
+}
+
 type Outcome = "done" | "refused" | "failed" | "needs-attention" | "retry";
 
 /** An agent's result, or this process's own verdict, which never accepted anything. */
@@ -325,6 +342,7 @@ export class SessionDispatchService {
   private readonly interventions: Array<(event: LeaseIntervention) => void> = [];
   private runChips: RunChipResolver | null = null;
   private noteLook: NoteLook | null = null;
+  private runLook: RunLook | null = null;
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -345,6 +363,11 @@ export class SessionDispatchService {
   /** Who judges a request about a session's notes once more when it goes out. ⚠ WITHOUT IT NONE GOES OUT. */
   setNoteLook(look: NoteLook): void {
     this.noteLook = look;
+  }
+
+  /** Who tells whether a workflow's request may still go out when its turn comes (`RunLook`). */
+  setRunLook(look: RunLook): void {
+    this.runLook = look;
   }
 
   /** Told when a host's automation state changes, so dashboards re-read it. */
@@ -747,6 +770,15 @@ export class SessionDispatchService {
     if (!id) return;
     const row = await this.repos.dispatches.findOne({ where: { id } });
     if (!row || row.status !== "queued") return;
+    // ⚠ BEFORE ITS AGE AND THE GATE: a pause is neither "too late" nor a refusal, and its step sends it anew. A pause
+    // that begins after this look takes the row back itself (`withdraw`), or finds it sent.
+    const paused = row.via === "flow" && this.runLook ? await this.runLook(row) : null;
+    if (paused) {
+      await this.close(row, "expired", paused.code, paused.message);
+      // It held no slot, so nothing above woke what waited behind it.
+      await this.wakeWaitersOf(resourcesOf(row));
+      return;
+    }
     if (this.now() - row.createdAt.getTime() > QUEUE_TTL_MS) {
       await this.close(row, "expired", "QUEUE_EXPIRED", "Nothing could run it before it expired");
       return;
@@ -788,9 +820,7 @@ export class SessionDispatchService {
     }
     const timeoutMs = row.request?.timeoutMs ?? 60_000;
     const expiresAt = new Date(this.now() + timeoutMs + SERVER_GRACE_MS + SLOT_GRACE_MS);
-    const resources = [sessionResource(row.hostId, row.backend, row.sessionKey)];
-    if (row.action === "start") resources.push(aiStartResource(row.hostId));
-    const claimed = await this.slots.claim(resources.map((resource) => ({
+    const claimed = await this.slots.claim(resourcesOf(row).map((resource) => ({
       resource,
       organizationId: row.organizationId,
       hostId: row.hostId,
@@ -1127,6 +1157,12 @@ export class SessionDispatchService {
     }
     this.changed(row.hostId);
   }
+}
+
+/** What a request holds while it is under way: its session, and for a start the host's one place for starting an AI CLI. */
+function resourcesOf(row: SessionDispatch): string[] {
+  const session = sessionResource(row.hostId, row.backend, row.sessionKey);
+  return row.action === "start" ? [session, aiStartResource(row.hostId)] : [session];
 }
 
 export function automationKey(hostId: string, backend: string, sessionKey: string): string {

@@ -65,6 +65,19 @@ export interface HeldSession extends EngineRun {
   turnEnds(activity?: Partial<MuxActivity>): Promise<void>;
   /** The server's clock in whole seconds, as an agent writes times. */
   seconds(): number;
+  /**
+   * Whether the host's agent is connected, and how busy the host says it is. While `silent`, it answers no request by
+   * itself: `answer` is what it says to the oldest one it has not answered.
+   */
+  host: { online: boolean; cpuPct: number; silent: boolean };
+  answer(code?: string): Promise<void>;
+  /** The organization's automation switch, as the engine and the dispatch service both read it. */
+  fleet: { paused: boolean };
+  /**
+   * What happens once: just before the engine's next request is recorded, just after it read one, while one is taken from
+   * the queue, or before the engine is told how one ended.
+   */
+  meanwhile: Record<"submit" | "read" | "taken" | "told", (() => Promise<unknown>) | null>;
   settleAll(): Promise<void>;
 }
 
@@ -75,30 +88,49 @@ export function stopHeldSessions(): void {
   for (const one of made.splice(0)) one.dispatches.stop();
 }
 
-export async function heldSession(extra: Partial<EngineDependencies> = {}): Promise<HeldSession> {
+/** `shells`: the host has this many plain shells (`$1`, `$2`) in place of its one idle CLI. */
+export async function heldSession(extra: Partial<EngineDependencies> = {}, options: { shells?: number } = {}): Promise<HeldSession> {
   const at = Date.parse("2026-12-16T00:00:00Z") / 1000;
-  let activity: MuxActivity = { state: "idle", source: "hook", profile: "claude", since: at - 60 } as MuxActivity;
+  let activity = (options.shells ? { state: "shell", source: "process" } : { state: "idle", source: "hook", profile: "claude", since: at - 60 }) as MuxActivity;
   let beatAt = at * 1000;
   let dispatches: SessionDispatchService | null = null;
   const real = (): SessionDispatchService => {
     if (!dispatches) throw new Error("The dispatch service is made after the database");
     return dispatches;
   };
-  const session = (): MuxSession => ({ name: "w1", backend: "tmux", tmuxId: SESSION.sessionKey, attached: 1, windows: 1, activity });
+  const sessions = (): MuxSession[] => Array.from({ length: options.shells ?? 1 }, (_, index) => ({ name: `w${index + 1}`, backend: "tmux", tmuxId: `$${index + 1}`, attached: 1, windows: 1, activity }));
+  const host = { online: true, cpuPct: 5, silent: false };
+  const fleet = { paused: false };
+  const settings = { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: fleet.paused }) };
+  const meanwhile: HeldSession["meanwhile"] = { submit: null, read: null, taken: null, told: null };
+  const happens = async (when: keyof HeldSession["meanwhile"]): Promise<void> => {
+    const next = meanwhile[when];
+    meanwhile[when] = null;
+    await next?.();
+  };
+  let taking = false;
   const broken = { view: false, sending: false };
   const agent: { version: string | null } = { version: "0.1.50" };
   const view = async (): Promise<HostView> => {
     if (broken.view) throw new Error("The host could not be read");
     const [decorated] = await real().decorate([{
-      id: HOST, label: "build-1", online: true, enabled: true, tags: ["build"], agentVersion: agent.version, capabilities: ["files", "files-transfer-v1"],
-      resource: { cpuPct: 5, memPct: 20, load1: 0.1 }, sessions: [session()],
+      id: HOST, label: "build-1", online: host.online, enabled: true, tags: ["build"], agentVersion: agent.version, capabilities: ["files", "files-transfer-v1"],
+      resource: { cpuPct: host.cpuPct, memPct: 20, load1: 0.1 }, sessions: sessions(),
     } as unknown as HostView]);
     return decorated!;
   };
-  const dispatchJobs: unknown[] = [];
+  const dispatchJobs: Array<{ payload: unknown; dueAt: number }> = [];
   const frames: SentDispatch[] = [];
   const base = await engineRun({
-    dispatch: new Proxy({}, { get: (_target, name) => (real() as unknown as Record<string | symbol, (...args: unknown[]) => unknown>)[name]?.bind(real()) }) as EngineDependencies["dispatch"],
+    dispatch: new Proxy({}, {
+      get: (_target, name) => async (...args: unknown[]) => {
+        if (name === "submit") await happens("submit");
+        const answer = await (real() as unknown as Record<string | symbol, (...args: unknown[]) => unknown>)[name]?.call(real(), ...args);
+        if (name === "get") await happens("read");
+        return answer;
+      },
+    }) as EngineDependencies["dispatch"],
+    settings,
     hosts: { list: async () => [await view()], getView: () => view(), getById: async () => ({ organizationId: ORG }), heartbeatReceivedAt: () => beatAt } as unknown as EngineDependencies["hosts"],
     ...extra,
   });
@@ -109,41 +141,49 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
     new AutomationSlots(base.db, base.db.getRepository(AutomationSlot), now),
     {
       get: async (_organizationId, id) => {
+        if (taking) await happens("taken");
         if (broken.sending && (await base.db.getRepository(AutomationSlot).count({ where: { kind: "dispatch" } })) > 0) throw new Error("The host could not be read");
         return { id, organizationId: ORG, enabled: true, agentVersion: agent.version } as Host;
       },
     },
-    { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS }) },
+    settings,
     {
-      isConnected: () => true,
+      isConnected: () => host.online,
       terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility,
       sendToHost: (_hostId: string, frame: AgentDownstream) => {
         frames.push((frame as unknown as { dispatch: (typeof frames)[number] }).dispatch);
         return true;
       },
     },
-    { enqueue: async (_name, payload) => { dispatchJobs.push(payload); } },
+    { enqueue: async (_name, payload, queued) => { dispatchJobs.push({ payload, dueAt: now() + (queued?.delayMs ?? 0) }); } },
     async () => true,
     now,
   );
   const stops: LeaseIntervention[] = [];
   dispatches.onIntervened((event) => stops.push(event));
-  dispatches.onOutcome((row) => void base.engine.noteDispatch(row));
-  await dispatches.setEnabled(ORG, HOST, SESSION, true, { id: "owner", name: "Owner", via: "web" });
+  dispatches.onOutcome((row) => void happens("told").then(() => base.engine.noteDispatch(row)));
+  dispatches.setRunLook((row) => base.engine.pauseHold(row));
+  for (const { tmuxId } of sessions()) await dispatches.setEnabled(ORG, HOST, { backend: "tmux", sessionKey: String(tmuxId) }, true, { id: "owner", name: "Owner", via: "web" });
 
   let answered = 0;
   const refuses: string[] = [];
+  const answerNext = async (code?: string): Promise<void> => {
+    const frame = frames[answered++];
+    if (!frame) throw new Error("The host has nothing to answer");
+    await real().settle(HOST, { commandId: frame.commandId, code: code ?? (frame.action === "send" && refuses.includes(frame.text) ? "SEND_INPUT_CHANGED" : "ok"), message: "", lines: [] });
+  };
   const settleAll = async (): Promise<void> => {
     for (let quiet = 0; quiet < 3; quiet++) {
       await base.settle();
-      for (const job of dispatchJobs.splice(0)) {
+      for (const job of dispatchJobs.filter((one) => one.dueAt <= now())) {
         quiet = 0;
-        await real().run(job);
+        dispatchJobs.splice(dispatchJobs.indexOf(job), 1);
+        taking = true;
+        await real().run(job.payload).finally(() => { taking = false; });
       }
-      for (; answered < frames.length; answered++) {
+      while (!host.silent && answered < frames.length) {
         quiet = 0;
-        const frame = frames[answered]!;
-        await real().settle(HOST, { commandId: frame.commandId, code: frame.action === "send" && refuses.includes(frame.text) ? "SEND_INPUT_CHANGED" : "ok", message: "", lines: [] });
+        await answerNext();
       }
       // `noteDispatch` wakes the step off the call that closed the request.
       await Bun.sleep(1);
@@ -158,6 +198,13 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
     refuses,
     broken,
     agent,
+    host,
+    fleet,
+    meanwhile,
+    async answer(code) {
+      await answerNext(code);
+      await settleAll();
+    },
     sent: () => frames,
     prompts: () => frames.flatMap((frame) => (frame.action === "send" ? [frame.text] : [])),
     seconds: () => Math.floor(now() / 1000),
@@ -165,7 +212,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}): Prom
     async beat(next) {
       activity = { ...activity, ...next } as MuxActivity;
       beatAt = now();
-      await real().noteHeartbeat(HOST, [session()]);
+      await real().noteHeartbeat(HOST, sessions());
       await base.engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
       await settleAll();
     },

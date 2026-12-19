@@ -561,6 +561,8 @@ class Desk<Run, Step extends DeskStep, Session> {
   private async answering(): Promise<DeskResult> {
     const ask = this.desk.ask;
     const press = this.desk.press;
+    // A pause took the press back before the agent had it: it is kept for after the pause, or goes out now that it is over.
+    if (!this.step.dispatchId && ask && press && this.desk.verdict) return this.answer(ask, press, this.desk.verdict);
     const delivered = await this.port.awaitDispatch(this.context.run, this.step, this.context.session, "keys");
     if (delivered.kind === "wait" || delivered.kind === "blocked") return delivered;
     const cost = { costUsd: this.desk.verdict?.costUsd ?? null, durationMs: this.desk.verdict?.durationMs ?? null };

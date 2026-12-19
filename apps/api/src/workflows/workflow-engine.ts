@@ -117,8 +117,8 @@ import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, 
 
 import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
-import type { DispatchAction, DispatchBackend, DispatchTarget, SessionDispatchService } from "../automation/session-dispatch.service";
-import { isFinal, sessionKeyOf } from "../automation/session-dispatch.service";
+import type { DispatchAction, DispatchBackend, DispatchTarget, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
+import { FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
 import { interventionBasis } from "../automation/intervention";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { shownPath } from "../common/text-cut";
@@ -702,16 +702,22 @@ function taskActions(actions: readonly TaskAction[], next: TaskAction): TaskActi
   return [...actions, next].slice(-TASK_ACTIONS_MAX);
 }
 
+const SENDS_ONCE: readonly string[] = ["session.pick", "agent.start", "agent.prompt", "agent.answer", "session.screen"];
+
+/** The time limits that a step's row does not have yet while its request is under way; every other sender's row does. */
+const UNSET_LIMIT_MS: Readonly<Record<string, number>> = { "agent.start": LOAD_GATE_TIMEOUT_MS, "agent.prompt": WAIT_TIMEOUT_MS };
+
 /**
  * Whether the next look at a waiting step may type into its session, or take one: it has let go of its last request, or
  * never made one. A pick waits so for a free session, a start for a host with time to spare, a prompt to go out again, a
- * task for either of its sends, and a stop for the CLI to come to rest.
+ * task for either of its sends, and a stop for the CLI to come to rest. An answer and a screen wait so only once a pause
+ * took their request back (`letGoOfPaused`).
  */
 function sendsNext(step: Pick<WorkflowStep, "nodeType" | "output" | "dispatchId">): boolean {
   if (step.nodeType === "agent.stop") return stopSendsNext(step);
   if (step.dispatchId !== null) return false;
   if (step.nodeType === TASK_TYPE) return taskState(step.output).phase !== "turn";
-  return step.nodeType === "session.pick" || step.nodeType === "agent.start" || step.nodeType === "agent.prompt";
+  return SENDS_ONCE.includes(step.nodeType);
 }
 
 /** Whether a step that has begun would do something of its own at its next look, and so stands still in a pause. */
@@ -2344,6 +2350,7 @@ export class WorkflowEngine {
     this.expectRevision(run, expected);
     if (run.status !== "running") throw new AppException("RUN_NOT_RUNNING", "Only a running run can be paused", 409, { revision: run.revision });
     await this.moveRun(run, expected, by, { action: "pause" }, { status: "paused" }, "running");
+    await this.takeBack({ runId: run.id }, RUN_PAUSED);
     // One that would act next looks now, so that its time limit stands still from here on and not from its next look.
     for (const step of await this.repos.steps.find({ where: { runId: run.id, status: In(["queued", "waiting"]) } })) if (actsNext(step)) await this.wake(step.id);
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
@@ -2351,7 +2358,36 @@ export class WorkflowEngine {
 
   /** The organization's automation was paused: the steps that wait stand still from here on, as after a run's own pause. */
   async automationPaused(organizationId: string): Promise<void> {
+    await this.takeBack({ organizationId }, FLEET_PAUSED);
+    await this.lookAtCleanups(organizationId);
     for (const step of await this.openSteps(organizationId)) if (actsNext(step)) await this.wake(step.id);
+  }
+
+  /**
+   * Takes back what steps asked to send and the agent does not have yet: a start or a text that waits for a busy or a
+   * disconnected host. Left in the queue it would go out in the pause, or be given up there as too old. Each of those
+   * steps is woken by its request's end, lets go of it (`letGoOfPaused`) and sends it anew after the pause.
+   *
+   * ⚠ AFTER THE PAUSE IS STORED. A request recorded after this read finds the pause at its turn (`pauseHold`); one that is
+   * being sent meanwhile is either taken back here or the agent's already, for both move the same row from `queued`.
+   */
+  private async takeBack(of: { runId: string } | { organizationId: string }, hold: PauseHold): Promise<void> {
+    const steps = await this.repos.steps.find({ where: { ...of, status: In(ACTIVE_STEP), dispatchId: Not(IsNull()) }, order: { createdAt: "ASC" }, take: 2_000 });
+    for (const step of steps) {
+      try {
+        await this.deps.dispatch.withdraw(step.organizationId, step.dispatchId ?? "", hold.code, hold.message);
+      } catch (error: unknown) {
+        // A command's id or an HTTP request's is no dispatch's, and one may not be recorded yet.
+        if (!(error instanceof AppException)) this.logger.warn(`Take back a paused step's request failed step=${step.id}: ${String(error)}`);
+      }
+    }
+  }
+
+  /** Why a request of a run must not go to the agent now, asked as its turn in the queue comes (`RunLook`). The gate there asks for the organization. */
+  async pauseHold(row: Pick<SessionDispatch, "id">): Promise<PauseHold | null> {
+    const step = await this.repos.steps.findOne({ where: { dispatchId: row.id }, select: { id: true, runId: true } });
+    const run = step ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, status: true } }) : null;
+    return run?.status === "paused" ? RUN_PAUSED : null;
   }
 
   private openSteps(organizationId: string): Promise<WorkflowStep[]> {
@@ -2373,7 +2409,9 @@ export class WorkflowEngine {
    * a host or a place, or to send again, is looked at by itself only every few minutes. One whose own run is paused still stands.
    */
   async automationResumed(organizationId: string): Promise<void> {
-    for (const step of await this.openSteps(organizationId)) if (actsNext(step) || stoodSince(step.output) !== null || (step.nodeType === "agent.run" && step.dispatchId === null)) await this.wake(step.id);
+    await this.lookAtCleanups(organizationId);
+    // ⚠ A CLEAN-UP'S STEP THAT HAS NOT BEGUN TOO: its limit goes on from here, and can be shorter than the sweeper's next look is away.
+    for (const step of await this.openSteps(organizationId)) if (actsNext(step) || (step.cleanup && step.status === "queued") || stoodSince(step.output) !== null || (step.nodeType === "agent.run" && step.dispatchId === null)) await this.wake(step.id);
   }
 
   /** The sessions an open run holds in which a person typed, so that it types nothing more there. */
@@ -2696,6 +2734,7 @@ export class WorkflowEngine {
     if (!(await this.deps.flags.workflows())) return;
     // ⚠ A STEP THAT WAITS CAN BE ONE THAT HAS STARTED NOTHING YET: `agent.run` waits for hours for a host, and its next
     // look is what starts Claude. So it is with a start held back by a busy host, and a prompt that waits to go out again.
+    if (step.status === "waiting" && step.wakeKind === "dispatch" && step.dispatchId !== null && !(await this.letGoOfPaused(run, step))) return;
     const starts = step.status === "waiting" && startsJob(step);
     const sends = step.status === "waiting" && sendsNext(step);
     if (((step.status === "queued" && !hears) || starts || sends) && (await this.holds(run))) {
@@ -2764,6 +2803,30 @@ export class WorkflowEngine {
   /** Whether nothing new may start or be sent for this run: a person paused it, or the organization's automation. */
   private async holds(run: WorkflowRun): Promise<boolean> {
     return run.status === "paused" || (await this.deps.settings.resolve(run.organizationId)).automationPaused;
+  }
+
+  /**
+   * Lets go of a request that a pause took back before the agent had it: the step is as it was before it sent, and sends it
+   * anew once nothing is paused. False when another loop has the step, or a later wake does.
+   */
+  private async letGoOfPaused(run: WorkflowRun, step: WorkflowStep): Promise<boolean> {
+    let row: SessionDispatch;
+    try {
+      row = await this.deps.dispatch.get(run.organizationId, step.dispatchId ?? "");
+    } catch (error: unknown) {
+      // Never recorded: `awaitDispatch` says what becomes of it.
+      if (error instanceof AppException) return true;
+      throw error;
+    }
+    if (!keptByPause(row)) return true;
+    // ⚠ ITS LIMIT GOES ON THE ROW, where a pause can move it: counted from the step's start, a long pause would use it up.
+    const unset = UNSET_LIMIT_MS[step.nodeType];
+    const node = unset === undefined ? undefined : (await this.runDefinition(run)).definition.nodes.find((candidate) => candidate.id === step.nodeId);
+    const next = { dispatchId: null, deadlineAt: node && unset !== undefined ? this.deadline(step, node, unset) : step.deadlineAt };
+    const moved = await this.repos.steps.update({ id: step.id, status: "waiting", wakes: step.wakes, dispatchId: row.id }, { ...next, updatedAt: this.date() });
+    if (!moved.affected) return false;
+    Object.assign(step, next);
+    return true;
   }
 
   /** Keeps since when a step that would send next stands still (`pause-stand.ts`). Changed meanwhile: that change's own look does it. */
@@ -3169,6 +3232,8 @@ export class WorkflowEngine {
       if (!(error instanceof AppException)) throw error;
       // Refused before it was recorded: nothing was sent, so a retry sends anew.
       await this.repos.steps.update({ id: step.id, dispatchId: id }, { dispatchId: null, updatedAt: this.date() });
+      // The automation was paused since this look began: the step looks again at once, and stands.
+      if (error.code === "AUTOMATION_PAUSED") return { kind: "wait", wakeKind: "dispatch", wakeKey: null, hostId: session.hostId, wakeAt: this.date() };
       return fail(error.code, error.message, RETRYABLE.has(error.code) ? "auto" : "never");
     }
     return { kind: "wait", wakeKind: "dispatch", wakeKey: id, hostId: session.hostId };
@@ -3186,6 +3251,8 @@ export class WorkflowEngine {
       if (this.now() - step.updatedAt.getTime() > 30_000) return fail("DISPATCH_NOT_SENT", "The request was recorded but never sent", "auto");
       return { kind: "wait", wakeKind: "dispatch", wakeKey: step.dispatchId, hostId: session.hostId };
     }
+    // Taken back since this look began: its end wakes the step, which lets go of it then.
+    if (keptByPause(row)) return { kind: "wait", wakeKind: "dispatch", wakeKey: row.id, hostId: session.hostId };
     switch (row.status) {
       case "queued":
       case "sent":
@@ -5868,7 +5935,7 @@ export class WorkflowEngine {
   private async advanceCleanup(runId: string): Promise<void> {
     const run = await this.repos.runs.findOne({ where: { id: runId } });
     if (!run || run.cleanupStatus !== "running") return;
-    if (run.cleanupDeadlineAt && run.cleanupDeadlineAt.getTime() <= this.now()) {
+    if (await this.cleanupOver(runId)) {
       await this.endCleanup(run, "timed-out");
       return;
     }
@@ -5904,6 +5971,39 @@ export class WorkflowEngine {
       if (created) await this.wake(created);
     }
     if (frontier.complete) await this.endCleanup(run, "succeeded");
+  }
+
+  /**
+   * Whether a running clean-up is past its time limit. The limit stands still while the organization's automation is paused,
+   * which holds the clean-up's steps as it holds every run's: since when it stands is kept on the entry step (`pause-stand.ts`),
+   * and the first look after the pause moves the limit on by that time. A pause of the run itself never reaches its clean-up.
+   *
+   * ⚠ THE ENTRY IS READ BEFORE THE RUN, and both change in one transaction: read the other way round, a limit of before a
+   * pause could be judged with a mark that is already gone, and end a clean-up that has its time left.
+   */
+  private async cleanupOver(runId: string): Promise<boolean> {
+    const entry = await this.repos.steps.findOne({ where: { runId, cleanup: true, nodeType: CLEANUP_ENTRY_TYPE } });
+    const run = await this.repos.runs.findOne({ where: { id: runId } });
+    if (!run || run.cleanupStatus !== "running") return false;
+    if ((await this.deps.settings.resolve(run.organizationId)).automationPaused) {
+      const output = entry && stands(entry.output, this.now());
+      if (output) await this.repos.steps.update({ id: entry.id, updatedAt: entry.updatedAt }, stepPatch({ output, updatedAt: this.date() }));
+      return false;
+    }
+    const next = entry && goesOn(entry.output, run.cleanupDeadlineAt, this.now());
+    if (next) {
+      await this.repos.runs.manager.transaction(async (manager) => {
+        const moved = await manager.getRepository(this.repos.steps.target).update({ id: entry.id, updatedAt: entry.updatedAt }, stepPatch({ output: next.output, updatedAt: this.date() }));
+        if (moved.affected) await manager.getRepository(this.repos.runs.target).update({ id: runId, cleanupStatus: "running" }, { cleanupDeadlineAt: next.deadlineAt, updatedAt: this.date() });
+      });
+    }
+    const limit = next ? next.deadlineAt : run.cleanupDeadlineAt;
+    return limit !== null && limit.getTime() <= this.now();
+  }
+
+  /** The limits of the organization's running clean-ups stand still from here on, or go on. */
+  private async lookAtCleanups(organizationId: string): Promise<void> {
+    for (const run of await this.repos.runs.find({ where: { organizationId, cleanupStatus: "running" }, select: { id: true }, take: 1_000 })) await this.cleanupOver(run.id);
   }
 
   /** Moves the run's revision on and queues the clean-up's advance for it, as `bump` does for a running run. */
@@ -6212,7 +6312,7 @@ export class WorkflowEngine {
     // A clean-up past its time limit ends; one with nothing in flight lost its advance (a
     // worker died) and moves on. Its steps came back above, as any step does.
     for (const run of await this.repos.runs.find({ where: { cleanupStatus: "running" }, take: 100 })) {
-      if (run.cleanupDeadlineAt && run.cleanupDeadlineAt.getTime() <= now) {
+      if (await this.cleanupOver(run.id)) {
         await this.endCleanup(run, "timed-out");
         continue;
       }

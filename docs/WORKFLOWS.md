@@ -2688,7 +2688,7 @@ success edges; otherwise the run fails. A branch's edges include the defaults th
 
 | Failure | Retried |
 |---|---|
-| nothing reached the host: offline, `AGENT_BUSY`, `SESSION_BUSY`, `EXEC_BUSY`, a queue expiry, a pause | always, with back-off (3 attempts from 5 s, or the node's `retry`) |
+| nothing reached the host: offline, `AGENT_BUSY`, `SESSION_BUSY`, `EXEC_BUSY`, a queue expiry | always, with back-off (3 attempts from 5 s, or the node's `retry`) |
 | a definite answer: a non-zero exit, a refusal such as `NOT_READY`, a command past its time | only as many times as the node's `retry` says |
 | a template, validation or authority failure | never |
 | keys an `agent.answer` pressed that changed nothing (`KEYS_NO_EFFECT`), or that answered before its text could be typed (`KEYS_TEXT_UNWRITTEN`) | never, whatever the node's `retry` says: a second press could pick something else |
@@ -2768,15 +2768,22 @@ instead of changing a run that is no longer the one the person saw.
   retired. Every change moves the revision once, so `pdmux.flow.advance` for
   `run:<id>:rev:<n>` still delivers each transition once.
 - **Paused** (`paused`): steps already under way finish — a step waiting for an answer still takes
-  it — and nothing new starts until it is resumed. The lease stays the run's (§4). A step that waits
+  it — and nothing new starts until it is resumed. The lease stays the run's (§4). What the host's
+  agent has already received is not called back. A start, a text, a key or a screen that still waits on the server
+  for a busy or a disconnected host is taken back (`RUN_PAUSED`, or `AUTOMATION_PAUSED` for the
+  organization's pause): the step sends it anew after the pause, once, and it does not count as a try. A step that waits
   and has sent nothing sends nothing either, also while the organization's automation is paused: an
   `agent.start` held back by a busy host, an `agent.prompt` or `agent.task` whose prompt waits to go
   out again (§3.6.3), a task's reminder, an `agent.stop`'s next key. A `session.pick` takes no
   session. Where an AI answers a CLI's questions (`agent.wait`, `agent.task`), the question stays
   open: no judge is asked about it, and an answer that was ready is kept and pressed after the
   resume, if the CLI still asks that same question. One a person answered meanwhile is not answered
-  again. A wait still hears that the session became idle, and may end. The time of the pause is not
-  taken from any of these steps' limits. Clean-up steps after a cancel are not held.
+  again. A wait still hears that the session became idle, and may end. The time a step stands still
+  like this is not taken from its limit. A wait whose CLI goes on working does not stand still: its
+  limit runs on, and it can time out in the pause. A run's own pause does not hold its clean-up: cancelled
+  while it is paused, the run cleans up at once. A pause of the organization's automation holds the
+  clean-up's steps as it holds every step; the clean-up's time limit (§5.3) stands still meanwhile, and the
+  steps run once automation is turned on again.
 - **Trying again** puts the step back to `queued` at attempt 0. On a run that `failed` it reopens
   the run: it gave its place among the workflow's `maxRuns` up when it ended, so while none is free
   it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and
@@ -2921,7 +2928,8 @@ same definition.
 - **Limits.** The run keeps its place under its owner's limit and the workflow's `maxRuns` until
   the clean-up ends, so a run waiting for room starts only then, and a schedule's tick at the limit
   is skipped. The whole clean-up has the entry's `timeoutSec`, 5 minutes by default and **30
-  minutes at most**. At the limit the step it is on is cancelled (`CLEANUP_TIMED_OUT`, announced as
+  minutes at most**. While the organization's automation is paused the limit stands still, and
+  `cleanup.deadlineAt` moves on by that time after the pause. At the limit the step it is on is cancelled (`CLEANUP_TIMED_OUT`, announced as
   a failed step) and the outcome is `timed-out`. A workflow is not deleted while its clean-up runs
   (`WORKFLOW_RUNNING`).
 - **Stopping it.** `POST /workflows/runs/:runId/cleanup/stop`, by the run's owner or a fleet

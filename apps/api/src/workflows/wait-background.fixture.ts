@@ -43,6 +43,8 @@ export interface WaitHarness {
   load: { cpuPct: number };
   /** The texts typed into the session, in order: only what the agent was handed and did not refuse. */
   typed: string[];
+  /** While `held`, a request stays in the server's queue: the host has no time for it, and only `withdraw` takes it from there. */
+  queue: { held: boolean };
   /** The files on the host by path, and the paths that were read. */
   files: Map<string, string>;
   reads: string[];
@@ -127,8 +129,8 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
     async submit(input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
       if (!input.leaseId || !leases.has(input.leaseId)) throw new Error("The lease is not held");
       const row = {
-        id: input.id ?? randomUUID(), via: input.caller.via, status: "sent", action: input.action, request: input.request, hostId: input.hostId, backend: input.target.backend, sessionKey: input.target.sessionKey,
-        leaseId: input.leaseId, textBytes: 0, createdAt: new Date(clock.now), sentAt: new Date(clock.now), lines: null, activity: null, code: null, message: null,
+        id: input.id ?? randomUUID(), via: input.caller.via, status: made.queue.held ? "queued" : "sent", action: input.action, request: input.request, hostId: input.hostId, backend: input.target.backend, sessionKey: input.target.sessionKey,
+        leaseId: input.leaseId, textBytes: 0, createdAt: new Date(clock.now), sentAt: made.queue.held ? null : new Date(clock.now), lines: null, activity: null, code: null, message: null,
       } as unknown as SessionDispatch;
       rows.set(row.id, row);
       return row;
@@ -138,7 +140,12 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       if (!row) throw new Error("The request was never made");
       return row;
     },
-    withdraw: (organizationId: string, id: string) => dispatch.get(organizationId, id),
+    // As the service: only what is still in the queue, and its end is told as any other.
+    async withdraw(organizationId: string, id: string, code: string, message: string): Promise<SessionDispatch> {
+      const row = await dispatch.get(organizationId, id);
+      if (row.status === "queued") await engine.noteDispatch(Object.assign(row, { status: "expired", code, message }));
+      return row;
+    },
     waitFor: (organizationId: string, id: string) => dispatch.get(organizationId, id),
     notedUnder: async () => [],
     async lease(_organizationId: string, _hostId: string, _target: unknown, _caller: unknown, ttlMs: number): Promise<{ leaseId: string; expiresAt: string }> {
@@ -265,6 +272,7 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       await drain();
     },
     fleet: { paused: false },
+    queue: { held: false },
     load: { cpuPct: 5 },
     typed: [],
     files: new Map(),
