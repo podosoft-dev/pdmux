@@ -119,7 +119,7 @@ func RunDoctor(in DoctorInput) []Check {
 		`installed by the agent for Claude Code and opencode; "hooks": false in the config file turns it off, and so does `+"`pdmux-agent hooks uninstall`")})
 	checks = append(checks, Check{Name: "automated input", OK: true, Detail: pick(in.DispatchOff,
 		`off — the config file's "dispatch" is false; the server cannot type into sessions here`,
-		`allowed into sessions a person opted in; "dispatch": false in the config file turns it off`)})
+		`allowed into sessions that accept it; "dispatch": false in the config file turns it off`)})
 	checks = append(checks, Check{Name: "temporary files", OK: true, Detail: pick(in.TempFilesOff,
 		`off — the config file's "tempFiles" is false; the file viewer does not open files under the temporary folder`,
 		`readable in the viewer when this user owns them; "tempFiles": false in the config file turns it off`)})
