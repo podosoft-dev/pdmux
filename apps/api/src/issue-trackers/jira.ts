@@ -53,17 +53,26 @@ function ago(minutes: number): string {
   return minutes <= 1_440 ? `"-${minutes}m"` : `"-${Math.ceil(minutes / 1_440) + 1}d"`;
 }
 
+/** A label as a JQL string; Jira's hold no spaces. */
+function quotedLabel(label: string): string {
+  if (/\s/.test(label)) throw new TrackerFailure("ISSUE_LABEL_INVALID", "A Jira label holds no spaces", "never");
+  return quoted(label);
+}
+
 /** The JQL `issue.find` sends: every condition joined with AND, open issues only, in the node's order. */
 export function jiraQuery(query: IssueQuery, recent: RecentWindow | null = null): string {
   const clauses: string[] = [];
+  if (query.fromMembers === true) {
+    throw new TrackerFailure("ISSUE_QUERY_UNSUPPORTED", 'fromMembers is for a GitHub connection: Jira does not say who belongs to an organization. Name one reporter in author, or a group in jql: reporter in membersOf("group-name")', "never");
+  }
   if (query.project) {
     if (!PROJECT_KEY.test(query.project)) throw new TrackerFailure("ISSUE_PROJECT_INVALID", "A Jira project is its key, such as OPS", "never");
     clauses.push(`project = ${quoted(query.project)}`);
   }
-  for (const label of query.labels) {
-    if (/\s/.test(label)) throw new TrackerFailure("ISSUE_LABEL_INVALID", "A Jira label holds no spaces", "never");
-    clauses.push(`labels = ${quoted(label)}`);
-  }
+  for (const label of query.labels) clauses.push(`labels = ${quotedLabel(label)}`);
+  // ⚠ `labels not in ("x")` ALONE LEAVES OUT EVERY ISSUE WITHOUT A LABEL: "The NOT IN operator will not match a field that has no value".
+  // https://support.atlassian.com/jira-software-cloud/docs/jql-operators/ and, for labels, .../jql-fields/
+  if (query.withoutLabels?.length) clauses.push(`(labels is EMPTY OR labels not in (${query.withoutLabels.map(quotedLabel).join(", ")}))`);
   if (query.author) clauses.push(`reporter = ${quoted(query.author)}`);
   clauses.push("statusCategory != Done");
   if (query.jql && query.jql.trim() !== "") clauses.push(`(${query.jql.trim()})`);
@@ -231,7 +240,7 @@ export function jiraClient(request: (call: TrackerCall) => Promise<TrackerAnswer
 
     candidates(query: IssueQuery, options: CandidateOptions): IssueCandidates {
       let bound = false;
-      return { issues: candidates(query, options, (reached) => (bound = reached)), bounded: () => bound };
+      return { issues: candidates(query, options, (reached) => (bound = reached)), bounded: () => bound, filtered: () => 0 };
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {

@@ -18,6 +18,7 @@ import { cutText } from "../common/text-cut";
 import { GITHUB_ISSUE_STATUSES, GITHUB_REPO_PATTERN, ISSUE_ASSIGNEE_PATTERN, githubWebOrigin as webOriginOf, ISSUE_ASSIGNEE_NONE, ISSUE_ASSIGNEE_SELF, ISSUE_GET_LIMITS, parseIssueKey, type TrackedAttachment, type TrackedIssue, type TrackedIssueDetail } from "@pdmux/core";
 import { bodyOf, capAttachments, capComments, cleanName, descriptionOf, isoTime, ISSUE_FIELD_MAX, safeRef, short, shortOrNull, shortUrl, type RawComment } from "./issue-detail";
 import { isRecord, refusal, stringOf, TrackerFailure, type CandidateOptions, type IssueCandidates, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type IssueUpdateResult, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
+import { leftOut } from "./github-conditions";
 import { githubRecent } from "./github-recent";
 
 /** Pages of the list read before deciding there is no issue, only pull requests. */
@@ -230,7 +231,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
   }
 
   /** The issues to take, in the order asked, without those passed over. */
-  async function* candidates(query: IssueQuery, { limit, passOver }: CandidateOptions, ended: (bound: boolean) => void = () => undefined): AsyncGenerator<TrackedIssue> {
+  async function* candidates(query: IssueQuery, { limit, passOver }: CandidateOptions, ended: (bound: boolean, filtered: number) => void): AsyncGenerator<TrackedIssue> {
     const listed = open(query, limit, ended);
     for await (const issue of query.createdAfter && query.order !== "newest" ? await reversed(listed) : listed) if (!passOver(issue)) yield issue;
   }
@@ -240,8 +241,11 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
    * NEWEST COME FIRST, whatever the order: GitHub cannot ask by when an issue was made, and with the oldest first 90 open issues
    * from before would hide every later one for good. `since` is about the last change, so it leaves out no later issue; the pages
    * end with the first one that holds an issue from before.
+   *
+   * An issue the query's own conditions leave out is not one of the `limit`, or a find of one issue would end at the first of
+   * them; the pages alone bound how many are looked at.
    */
-  async function* open(query: IssueQuery, limit: number, ended: (bound: boolean) => void): AsyncGenerator<TrackedIssue> {
+  async function* open(query: IssueQuery, limit: number, ended: (bound: boolean, filtered: number) => void): AsyncGenerator<TrackedIssue> {
     const { owner, repo, base, filters } = listOf(query);
     const params = [
       ...filters,
@@ -251,6 +255,7 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
       ...(query.createdAfter ? [`since=${encodeURIComponent(query.createdAfter.at.toISOString())}`] : []),
     ];
     let looked = 0;
+    let filtered = 0;
     for (let page = 1; page <= PAGES; page++) {
       const answer = await request({ method: "GET", path: `${base}/issues?${params.join("&")}&page=${page}` });
       if (!Array.isArray(answer.json)) throw new TrackerFailure("ISSUE_TRACKER_ANSWER_INVALID", "GitHub did not answer with a list of issues", "never", answer.status);
@@ -259,12 +264,16 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
         if (!isRecord(item) || "pull_request" in item) continue;
         const issue = issueOf(owner, repo, item);
         before ||= query.createdAfter != null && issue.createdAt !== null && Date.parse(issue.createdAt) < query.createdAfter.at.getTime();
+        if (leftOut(item, query)) {
+          filtered += 1;
+          continue;
+        }
         yield issue;
-        if (++looked >= limit) return ended(true);
+        if (++looked >= limit) return ended(true, filtered);
       }
-      if (before || answer.json.length < PER_PAGE) return;
+      if (before || answer.json.length < PER_PAGE) return ended(false, filtered);
     }
-    ended(true);
+    ended(true, filtered);
   }
 
   return {
@@ -300,8 +309,10 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
       };
     },
 
-    async find(query: IssueQuery): Promise<TrackedIssue | null> {
-      for await (const issue of candidates(query, { limit: 1, passOver: () => false })) return issue;
+    async find(query: IssueQuery, bounded?: (filtered: number) => void): Promise<TrackedIssue | null> {
+      const search = { bound: false, filtered: 0 };
+      for await (const issue of candidates(query, { limit: 1, passOver: () => false }, (bound, filtered) => Object.assign(search, { bound, filtered }))) return issue;
+      if (search.bound && search.filtered > 0) bounded?.(search.filtered);
       return null;
     },
 
@@ -311,8 +322,12 @@ export function githubClient(request: (call: TrackerCall) => Promise<TrackerAnsw
     },
 
     candidates(query: IssueQuery, options: CandidateOptions): IssueCandidates {
-      let bound = false;
-      return { issues: candidates(query, options, (reached) => (bound = reached)), bounded: () => bound };
+      const search = { bound: false, filtered: 0 };
+      return {
+        issues: candidates(query, options, (bound, filtered) => Object.assign(search, { bound, filtered })),
+        bounded: () => search.bound,
+        filtered: () => search.filtered,
+      };
     },
 
     async update(key: string, change: IssueChange): Promise<IssueUpdateResult> {

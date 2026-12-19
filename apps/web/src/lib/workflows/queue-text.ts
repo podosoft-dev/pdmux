@@ -30,6 +30,7 @@ export function skippedOf(output: Record<string, unknown> | null): IssueSkipped 
     keys,
     leftOut: typeof value.leftOut === "number" ? value.leftOut : 0,
     ...(value.boundReached === true ? { boundReached: true } : {}),
+    ...(typeof value.filtered === "number" && value.filtered > 0 ? { filtered: value.filtered } : {}),
   };
 }
 
@@ -38,8 +39,11 @@ export function skippedSentence(skipped: IssueSkipped, copy: Copy): string | nul
   const parts = ISSUE_SKIP_REASONS.flatMap((reason) => (skipped.reasons[reason] > 0 ? [fmt(copy.skipped.reason[reason], { count: skipped.reasons[reason] })] : []));
   const passed = skipped.total > 0 ? fmt(copy.skipped.passedOver, { count: skipped.total, reasons: parts.join(copy.skipped.separator) }) : "";
   const left = skipped.leftOut > 0 ? fmt(copy.skipped.leftOut, { count: skipped.leftOut }) : "";
-  const bound = skipped.boundReached ? fmt(copy.skipped.boundReached, { count: skipped.total }) : "";
-  return [passed, left, bound].filter(Boolean).join(" ") || null;
+  // What the step's own conditions left out was looked at too, so it is one of the first ones the last sentence counts.
+  const filtered = skipped.filtered ?? 0;
+  const conditions = filtered > 0 ? fmt(copy.skipped.filtered, { count: filtered }) : "";
+  const bound = skipped.boundReached ? fmt(copy.skipped.boundReached, { count: skipped.total + filtered }) : "";
+  return [passed, left, conditions, bound].filter(Boolean).join(" ") || null;
 }
 
 /** What an issue step says besides its issue: that tries are counted again, what was passed over, that the assignee was cleared. Null when nothing. */

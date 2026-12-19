@@ -161,7 +161,7 @@ import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-sa
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
 import { removeSavedOf, removesSaved, savedGone, SavedFilesLook } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
-import { cleanSubject, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
+import { cleanSubject, findFirst, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine, waitingSince } from "./run-groups";
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
@@ -4558,7 +4558,9 @@ export class WorkflowEngine {
       const query: IssueQuery = {
         project: text(node.config.project),
         labels: strings(node.config.labels),
+        withoutLabels: strings(node.config.withoutLabels),
         author: text(node.config.author),
+        fromMembers: node.config.fromMembers === true,
         jql: text(node.config.jql),
         order: node.config.order === "newest" ? "newest" : "oldest",
       };
@@ -4567,9 +4569,9 @@ export class WorkflowEngine {
       operation = async () => {
         if (findOnlyLooks(node.config)) return peekAt(client, query, node.config.recentMinutes, this.now());
         if (!rule) {
-          const issue = await client.find(query);
+          const { issue, output } = await findFirst(client, query);
           if (issue) await this.setSubject(run, issue);
-          return issue ? { found: true, ...issue } : { found: false };
+          return output;
         }
         return this.findPassingOver(run, client, query, rule, limit);
       };
@@ -4758,7 +4760,7 @@ export class WorkflowEngine {
       return { found: true, ...issue, ...(reset ? { attemptsReset: true } : {}), ...report.toOutput() };
     }
     // ⚠ "NONE" AFTER A SEARCH THAT STOPPED AT ITS BOUND IS NOT "NOTHING TO DO": say the bound was reached.
-    if (search.bounded()) report.reachedBound();
+    if (search.bounded()) report.reachedBound(search.filtered());
     return { found: false, ...since, ...report.toOutput() };
   }
 

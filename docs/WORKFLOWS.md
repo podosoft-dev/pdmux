@@ -231,7 +231,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
 | `delay` | waits `ms` | `waitedMs` |
 | `http.request` | calls a named connection (§3.3) with `method`, a `path` template and a JSON `body` template | `request` (connection, method, path), `result` (`status`, a few `headers`, `json` or `text`, `truncated`) |
-| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`; with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
+| `issue.find` | takes the next open issue of a GitHub or Jira connection (§3.4) matching `project`, `labels`, `author` and, for Jira, `jql`, and none of `withoutLabels`; with `fromMembers`, only one a member of the GitHub organization opened (§3.4); with a `skip` block it passes over issues another run holds or this workflow has tried (§3.10); with `peek` it only looks and takes nothing (§3.4); branch `found` or `none` | `found`, `kind`, `key`, `number`, `title`, `body` (at most 8000 characters, `bodyTruncated`), `url`, `labels`, `state`, `author`, `createdAt`, `updatedAt`, and `skipped` when it passed issues over and `attemptsReset` when the tries of this issue start again (§3.10) |
 | `issue.get` | reads one `issue` (a template such as `{{ nodes.find.output.key }}`) in full through a GitHub or Jira connection: `comments` (0 to 50, default 10) of the latest comments and, with `attachments`, the list of attached files, and, with `save` and a `hostId` or a `session`, the issue and its files written to that host (§3.4) | everything `issue.find` gives (without `found`), plus `saved` and `skipped` when it saves (§3.4), `assignee`, `commentCount`, `comments` (`id`, `author`, `createdAt`, `body`, `bodyTruncated`), `commentsOmitted`, `attachments` (`name`, `size`, `mediaType`, `ref`, `source`, `commentId`; `null` when not asked for) and `attachmentsOmitted` |
 | `issue.update` | on one `issue` (a template such as `{{ nodes.find.output.key }}`): adds and removes labels, sets the `assignee`, changes `status`, then leaves a `comment` (§3.4) | `key`, `url`, `added`, `removed`, `assignee`, `status` (`from`, `to`), `comment` (`id`, `url`) |
 | `claim.set` | says what the run's session works on: `repo`, `issue`, `branch`, `paths`, `stage` (§3.11); branch `overlap` or `clear`, and the claim is set either way | `claimId`, the claim's fields, `created`, `changed`, `adopted`, `overlaps` (at most 10), `overlapCount` |
@@ -455,6 +455,22 @@ against either tracker by changing only the connection.
   before still runs as it did). A label cannot hold a space.
   `status` is the name of a transition or of the status it leads to; an issue already in that
   status is left alone, and a status no transition reaches fails with `ISSUE_TRANSITION_NOT_FOUND`.
+- **Leaving issues out (`withoutLabels`).** Up to 10 labels: an issue that carries any of them is not
+  found, such as one marked as on hold. GitHub compares labels without regard to case. A label that is
+  also in `labels` is refused when the workflow is saved (`ISSUE_LABELS_CONTRADICT`). On Jira the query
+  gets `(labels is EMPTY OR labels not in ("hold"))`, so an issue without any label is still found.
+- **Only members' issues (`fromMembers`, GitHub).** With `fromMembers: true` only an issue opened by the
+  repository's owner or a member of its organization is found: GitHub's `author_association` is `OWNER`
+  or `MEMBER`. An outside collaborator (`COLLABORATOR`) does not count. GitHub answers for whoever asks:
+  a member who keeps the membership private is `MEMBER` only to credentials that may see the
+  organization's members, and an outsider to all others, so use a token of somebody in the
+  organization. Jira has nothing like it: the step fails with `ISSUE_QUERY_UNSUPPORTED`. Name one
+  reporter in `author` there, or a group in `jql` (`reporter in membersOf("group-name")`).
+- **How far GitHub is read for these two.** GitHub's list takes neither condition, so each issue it
+  answers with is looked at, 90 at most as with `skip` (§3.10). When all of those were left out, the
+  branch is `none` and the output says that there may be more:
+  `skipped: { total: 0, …, boundReached: true, filtered: 90 }`. The run's page says it in a sentence.
+  Narrow the search with `labels` or `author`, or take the newest first.
 - **Looking without taking (`peek`).** A find makes the issue it finds the run's subject (§3.10), so
   other runs pass it over. With `peek: true` it only looks: the branch and the output are the same,
   but the issue does not become the run's, nothing holds it, and a run that only looked stays a
@@ -467,6 +483,8 @@ against either tracker by changing only the connection.
     since. An old issue somebody only commented on is not new. It reads at most 300 issues, 300
     events and 10 older issues; when that does not reach back to the start of the time and nothing
     was found, the step fails with `ISSUE_RECENT_UNKNOWN` (its retry setting applies), never `none`.
+    `withoutLabels` and `fromMembers` hold here too. Taking a label of `withoutLabels` off an old
+    issue does not make it new.
   - On Jira: `(created >= "-30m" OR status CHANGED AFTER "-30m")` joined to the rest of the query.
   - A tracker's search may show a change late. Ask about a longer time than the schedule's interval,
     such as 30 minutes on a schedule of 10.
@@ -1765,7 +1783,9 @@ matching issue, whatever other runs did. The editor gives a **new** `issue.find`
   the keys being the first 20; `leftOut` is 0 (a run recorded by an earlier version may have a number
   there: the issues kept out of a Jira query). When the search stopped at its bound and passed over everything it looked
   at, `skipped.boundReached` is `true`: `none` then means "none among the first ones", not "nothing
-  to do". The run's page says it in a sentence.
+  to do". `skipped.filtered`, beside it, is how many of those the node's `withoutLabels` and
+  `fromMembers` left out (§3.4); they are not in `total`, and a search that did not stop at its bound
+  does not count them. The run's page says it in a sentence.
 - **Taking an issue is atomic.** The find takes the issue by writing the run's subject in **one
   conditional update** that applies only if no other open run (of this workflow, or of the
   organisation with `held: any`) already has that key; an open dry run does not count. On PostgreSQL that update runs in a

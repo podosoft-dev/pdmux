@@ -8,6 +8,7 @@
  * - List issue events for a repository, newest first: https://docs.github.com/en/rest/issues/events#list-issue-events-for-a-repository
  */
 import type { TrackedIssue } from "@pdmux/core";
+import { labelNames, leftOut } from "./github-conditions";
 import { isRecord, stringOf, TrackerFailure, type IssueQuery, type RecentWindow, type TrackerAnswer, type TrackerCall } from "./tracker";
 
 const PAGE = 100;
@@ -19,7 +20,7 @@ export interface GithubRecent {
   request: (call: TrackerCall) => Promise<TrackerAnswer>;
   /** `/repos/<owner>/<repo>`, encoded. */
   base: string;
-  /** The query's conditions on the list of issues: state, labels, creator. */
+  /** The query's conditions GitHub's list of issues takes: state, labels, creator. The others are read off each issue (`leftOut`). */
   filters: readonly string[];
   issueOf: (item: Record<string, unknown>) => TrackedIssue;
 }
@@ -47,7 +48,7 @@ export async function githubRecent({ request, base, filters, issueOf }: GithubRe
 
   const made: TrackedIssue[] = [];
   const all = await read(`${base}/issues`, [...filters, "sort=created", "direction=desc", `since=${encodeURIComponent(new Date(start).toISOString())}`], (item) => {
-    if (!("pull_request" in item)) made.push(issueOf(item));
+    if (!("pull_request" in item) && !leftOut(item, query)) made.push(issueOf(item));
   });
   if (made.length > 0) return (query.order === "newest" ? made[0] : made.at(-1)) ?? null;
 
@@ -74,6 +75,7 @@ function matches(item: Record<string, unknown>, query: IssueQuery, asked: Readon
   if (item.state !== "open" || "pull_request" in item) return false;
   const author = isRecord(item.user) ? stringOf(item.user.login) : "";
   if (query.author && author.toLowerCase() !== query.author.toLowerCase()) return false;
-  const has = new Set((Array.isArray(item.labels) ? item.labels : []).map((label) => (isRecord(label) ? stringOf(label.name) : stringOf(label)).toLowerCase()));
+  if (leftOut(item, query)) return false;
+  const has = labelNames(item);
   return [...asked].every((label) => has.has(label));
 }

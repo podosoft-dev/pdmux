@@ -34,6 +34,8 @@ export interface FakeIssue {
   created: number;
   updated: number;
   labels?: string[];
+  /** GitHub's word for what the author is to the repository; it is on every issue it answers with. */
+  association?: "OWNER" | "MEMBER" | "COLLABORATOR" | "CONTRIBUTOR" | "FIRST_TIME_CONTRIBUTOR" | "FIRST_TIMER" | "MANNEQUIN" | "NONE";
   assignees?: string[];
   pullRequest?: boolean;
   closed?: boolean;
@@ -70,7 +72,7 @@ export class FakeGithub {
   wire(issue: FakeIssue): Json {
     const number = Number(issue.key.split("#")[1]);
     return {
-      number, title: `Issue ${number}`, body: "", html_url: `https://github.com/acme/app/issues/${number}`, state: issue.closed ? "closed" : "open", user: { login: "octo" },
+      number, title: `Issue ${number}`, body: "", html_url: `https://github.com/acme/app/issues/${number}`, state: issue.closed ? "closed" : "open", user: { login: "octo" }, author_association: issue.association ?? "NONE",
       labels: (issue.labels ?? []).map((name) => ({ name })), assignees: (issue.assignees ?? []).map((login) => ({ login })),
       created_at: new Date(issue.created).toISOString().replace(".000Z", "Z"), updated_at: new Date(issue.updated).toISOString().replace(".000Z", "Z"),
       ...(issue.pullRequest ? { pull_request: { url: "x" } } : {}),
@@ -150,7 +152,16 @@ export class FakeJira {
     return { id: issue.key.replace(/\D/g, ""), key: issue.key, fields: Object.fromEntries(fields.filter((field) => field in all).map((field) => [field, all[field]])) };
   }
 
+  /** ⚠ `labels not in (…)` IS NOT TRUE OF AN ISSUE WITHOUT A LABEL, as Atlassian documents for every empty field. */
+  private labelled(jql: string, issue: FakeIssue): boolean {
+    const has = issue.labels ?? [];
+    const out = /labels not in \(([^)]*)\)/.exec(jql)?.[1]?.split(", ").map((label) => label.slice(1, -1));
+    if (!out) return true;
+    return has.length === 0 ? /labels is EMPTY OR labels not in/.test(jql) : !out.some((label) => has.includes(label));
+  }
+
   private matches(jql: string, issue: FakeIssue): boolean {
+    if (!this.labelled(jql, issue)) return false;
     const within = (minutes: string | undefined, at: number | undefined): boolean => at !== undefined && at >= this.now() - Number(minutes) * MIN;
     const recent = /\(created >= "-(\d+)m" OR status CHANGED AFTER "-(\d+)m"\)/.exec(jql);
     if (recent) return within(recent[1], issue.created) || within(recent[2], issue.statusChanged);

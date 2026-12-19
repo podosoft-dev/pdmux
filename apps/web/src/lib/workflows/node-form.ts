@@ -47,6 +47,7 @@ import {
   type WorkflowDefinition,
   type WorkflowField,
   findOnlyLooks,
+  type HttpConnectionKind,
   type WorkflowIssue,
   type WorkflowNode,
   workflowLanguage,
@@ -80,7 +81,7 @@ function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget
   if (name === "permissionMode" && STARTS_CLI.has(type)) return "permission";
   if (name === "connection" && (type === "http.request" || type.startsWith("issue."))) return "connection";
   // A label never holds a comma (`ISSUE_LABEL_PATTERN`), so a comma list is the natural way to type several.
-  if (type.startsWith("issue.") && (name === "labels" || name === "addLabels" || name === "removeLabels")) return "tags";
+  if (type.startsWith("issue.") && (name === "labels" || name === "withoutLabels" || name === "addLabels" || name === "removeLabels")) return "tags";
   // A path is one line however long it may be; a text area would invite a line break the path refuses.
   if (name === "path" && type === "http.request") return "text";
   if (name === "hostIds") return "hosts";
@@ -167,6 +168,11 @@ function inapplicable(type: string, name: string, config: Record<string, unknown
   return type === "trigger.event" && name === "program" && !eventNamesProgram(config.event);
 }
 
+/** Whether a connection of this kind has no such thing as the field asks for: Jira does not say who is a member of an organization, and the run is refused. */
+function unknownTo(kind: HttpConnectionKind | undefined, type: string, name: string): boolean {
+  return kind === "jira" && type === "issue.find" && name === "fromMembers";
+}
+
 /**
  * An answer's grants as typed: names separated by commas or spaces, in lower case. A name the
  * contract refuses is kept, so the parser names it under the answers.
@@ -186,23 +192,30 @@ export function choiceWritten(name: string, value: string): string | undefined {
   return Object.hasOwn(CHOICE_DEFAULTS, name) && CHOICE_DEFAULTS[name] === value ? undefined : value;
 }
 
-/** The fields a node type's form shows, in the spec's order, given what the node is set to. */
-export function nodeFields(type: string, config: Record<string, unknown> = {}): FieldSpec[] {
+/**
+ * The fields a node type's form shows, in the spec's order, given what the node is set to. `connection`: the kind of the
+ * connection it names, where the page knows it. A field that connection does not know is not offered, except where a
+ * definition made elsewhere has it switched on: hidden, it would fail every run with nothing to switch off.
+ */
+export function nodeFields(type: string, config: Record<string, unknown> = {}, connection?: HttpConnectionKind): FieldSpec[] {
   const spec = WORKFLOW_NODE_TYPES[type];
   if (!spec) return [];
   const derived = DERIVED_FIELDS[type] ?? [];
   return Object.entries(spec.fields)
-    .filter(([name]) => !derived.includes(name) && !inapplicable(type, name, config))
+    .filter(([name]) => !derived.includes(name) && !inapplicable(type, name, config) && (!unknownTo(connection, type, name) || config[name] === true))
     .map(([name, field]) => ({ name, field, widget: widgetOf(type, name, field) }));
 }
 
 /**
  * A config after one field changes, with the fields that change makes meaningless
  * removed: a hidden field the parser would still refuse is a problem nobody can see.
+ * `connection`: when the change names another connection, that one's kind, which may not know a field either.
  */
-export function configWith(type: string, config: Record<string, unknown>, name: string, value: unknown): Record<string, unknown> {
+export function configWith(type: string, config: Record<string, unknown>, name: string, value: unknown, connection?: HttpConnectionKind): Record<string, unknown> {
   let next = withField(config, name, value);
-  for (const other of Object.keys(next)) if (other !== name && inapplicable(type, other, next)) next = withField(next, other, undefined);
+  for (const other of Object.keys(next)) {
+    if (other !== name && (inapplicable(type, other, next) || (name === "connection" && unknownTo(connection, type, other)))) next = withField(next, other, undefined);
+  }
   if (type === "agent.judge" && name === "votes" && !asksSeveral(next)) next = withField(next, "choices", choicesForOneAnswer(next.choices));
   return next;
 }

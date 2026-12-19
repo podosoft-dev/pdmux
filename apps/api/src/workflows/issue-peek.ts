@@ -3,13 +3,11 @@
  * work it is still takes it, and a run that only looked stays one that only looked.
  */
 import type { IssueQuery, IssueTrackerClient } from "../issue-trackers";
+import { findFirst } from "./issue-queue";
 
 /** The step's output. `recentMinutes` is said again when nothing was found: "nothing new" means nothing without the stretch it is about. */
 export async function peekAt(client: IssueTrackerClient, query: IssueQuery, recentMinutes: unknown, now: number): Promise<Record<string, unknown>> {
-  if (typeof recentMinutes !== "number") {
-    const issue = await client.find(query);
-    return issue ? { found: true, ...issue } : { found: false };
-  }
+  if (typeof recentMinutes !== "number") return (await findFirst(client, query)).output;
   const issue = await client.recent(query, { since: new Date(now - recentMinutes * 60_000), minutes: recentMinutes });
   return issue ? { found: true, ...issue } : { found: false, recentMinutes };
 }

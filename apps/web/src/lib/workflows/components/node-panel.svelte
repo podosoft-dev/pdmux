@@ -155,7 +155,9 @@
     if (!field || !node) return false;
     return OWN_FIELDS.has(field) || fields.some((spec) => spec.name === field);
   }
-  const fields = $derived(node ? nodeFields(node.type, node.config).filter((spec) => !withheld?.includes(spec.name)) : []);
+  /** What the connection of this name reaches; undefined where the page does not know. */
+  const connectionKind = (name: unknown) => editor.connections?.find((connection) => connection.name === name)?.kind;
+  const fields = $derived(node ? nodeFields(node.type, node.config, connectionKind(node.config.connection)).filter((spec) => !withheld?.includes(spec.name)) : []);
   /** The branches it takes from the workflow's defaults: listed here, because the canvas draws no line for them. */
   const inherited = $derived(node ? (inheritedByNode(editor.draft).get(node.id) ?? []) : []);
   function titleOf(id: string): string {
@@ -209,7 +211,7 @@
 
   function setField(name: string, value: unknown): void {
     if (!node) return;
-    update({ ...node, config: configWith(node.type, node.config, name, value) });
+    update({ ...node, config: configWith(node.type, node.config, name, value, name === "connection" ? connectionKind(value) : undefined) });
   }
 
   function jsonOf(current: WorkflowNode, name: string): { text: string; invalid: boolean } {
