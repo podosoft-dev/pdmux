@@ -116,10 +116,11 @@ const refuse = (route: Route, why: keyof typeof REFUSALS): Promise<void> => {
   return route.fulfill({ status, json: { success: false, error: { code, message } } });
 };
 /** A dispatch as the routes give it, by what the agent answered (`outcomeOf`). */
-const dispatched = (agent: Found["agent"]): { id: string; status: string; code: string | null } => ({
+const dispatched = (agent: Found["agent"]): { id: string; status: string; code: string | null; sentAt: string } => ({
   id: "d0000000-0000-4000-8000-000000000001",
   status: agent === null ? "sent" : agent === "ok" ? "done" : agent === "SUBMIT_UNCONFIRMED" ? "needs-attention" : agent === "AGENT_BUSY" ? "expired" : "refused",
   code: agent,
+  sentAt: "2026-12-18T02:10:00.000Z",
 });
 
 export interface Server {

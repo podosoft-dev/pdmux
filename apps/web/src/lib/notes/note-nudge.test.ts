@@ -7,7 +7,7 @@ import { SessionNudge } from "./session-nudge.svelte";
 import type { NoteSessionRef } from "./types";
 
 const ref: NoteSessionRef = { hostId: "h1", backend: "tmux", tmuxId: "$3" };
-const dispatch = (status: string, code: string | null = null): NudgeDispatch => ({ id: "d1", status, code });
+const dispatch = (status: string, code: string | null = null, sentAt: string | null = "2026-12-18T02:09:00.000Z"): NudgeDispatch => ({ id: "d1", status, code, sentAt });
 
 function host(activity: unknown, more: { automation?: unknown; host?: Partial<NudgeHost> } = {}): NudgeHost {
   return {
@@ -65,6 +65,16 @@ describe("[TC-PDCOORD-185] a session somebody types in", () => {
 });
 
 describe("[TC-PDCOORD-186] a session that cannot be asked now", () => {
+  it("says that nothing was sent only where that is known", () => {
+    // The agent gives these after the paste too: the sentence may stand in the input box.
+    for (const code of ["SEND_INPUT_CHANGED", "TMUX_PANE_IN_MODE", "SEND_FOREGROUND_CHANGED", "A_CODE_OF_LATER"]) {
+      expect(nudgeOutcome(dispatch("refused", code)), code).toEqual({ kind: "unsure", said: "unsure" });
+    }
+    expect(nudgeOutcome(dispatch("refused", "DISPATCH_UNSUPPORTED"))).toEqual({ kind: "refused", said: "oldAgent" });
+    // The server refused it itself, so no agent ever had it.
+    expect(nudgeOutcome(dispatch("refused", "A_CODE_OF_LATER", null))).toEqual({ kind: "refused", said: "refused" });
+  });
+
   it("says which it is", () => {
     expect(nudgeHold(host({ state: "busy" }), ref)).toBe("working");
     expect(nudgeHold(host({ state: "idle", background: { agents: 1, others: 0 } }), ref)).toBe("subagents");

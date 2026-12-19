@@ -50,6 +50,17 @@ describe("the notes of the session a person opened", () => {
     expect(server.state.asked).toEqual([{}, { at: at(10) }, { endedAt: at(20) }]);
   });
 
+  it("[TC-PDCOORD-182] a notice of then opens the session of then, also when another has its number now", async () => {
+    const server = route([note("1", API, FIRST, { createdAt: at(1) })]);
+    server.end(20);
+    server.start([note("3", API, session("next", { sessionKey: "$5" }), { createdAt: at(21) })]);
+    server.state.now = 25;
+    const opened = new SessionThread(REF, server.read, at(5));
+    await opened.refresh();
+    expect([texts(opened), opened.ended]).toEqual([["1"], true]);
+    expect(server.state.asked).toEqual([{ at: at(5) }]);
+  });
+
   it("[TC-PDCOORD-144] a session without notes has ended when its host's report lists it no more, and takes nothing of the next one", async () => {
     const server = route([]);
     const opened = new SessionThread(REF, server.read);

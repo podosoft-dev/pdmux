@@ -14,6 +14,7 @@
    * ⚠ IT STAYS WITH THE SESSION IT WAS OPENED FOR (`SessionThread`). Once that one ended, the count, the
    * switch and the form would be about whichever session has its id next, so they go.
    */
+  import { tick } from "svelte";
   import { NOTE_LIMITS, textLength } from "@pdmux/core";
   import CheckCheckIcon from "@lucide/svelte/icons/check-check";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
@@ -29,7 +30,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { notesApi } from "../api";
   import { mayNudge, nudgeHold, type NudgeHost } from "../note-nudge";
-  import { noteDraftProblem, noteSendFailure } from "../notes-model";
+  import { noteDraftProblem, noteKey, noteSendFailure } from "../notes-model";
   import { rereadInLanguage } from "../reread-in-language.svelte";
   import { SessionNudge } from "../session-nudge.svelte";
   import { SessionThread } from "../session-thread.svelte";
@@ -68,19 +69,27 @@
   let switching = $state(false);
   let toolError = $state("");
   let marking = $state(false);
+  let askButton = $state<HTMLElement | null>(null);
+  let said = $state<HTMLElement | null>(null);
 
   const problem = $derived(noteDraftProblem(draft, copy));
 
   $effect(() => {
     if (!panel.open || !ref) return;
-    const reading = new SessionThread(ref, notesApi.session);
+    const key = noteKey(ref);
+    const reading = new SessionThread(ref, notesApi.session, panel.target?.at);
     opened = reading;
-    nudge = new SessionNudge(ref);
-    draft = "";
+    nudge = panel.asking.get(key) ?? new SessionNudge(ref);
+    draft = panel.drafts.get(key) ?? "";
     sendError = "";
     toolError = "";
     void reading.refresh();
-    return shell.feed.onNotesChanged(() => void reading.refresh());
+    const stop = shell.feed.onNotesChanged(() => void reading.refresh());
+    return () => {
+      stop();
+      if (draft.trim()) panel.drafts.set(key, draft);
+      else panel.drafts.delete(key);
+    };
   });
 
   $effect(() => opened?.reported(shell.feed.hosts.find((one) => one.id === opened?.ref.hostId)?.sessions));
@@ -106,9 +115,12 @@
     if (!ref || sending || problem.empty || problem.message || !writable) return;
     sending = true;
     sendError = "";
+    const key = noteKey(ref);
     try {
       await notesApi.send(ref, draft);
-      draft = "";
+      // The panel may show another session by now, with a draft of its own.
+      panel.drafts.delete(key);
+      if (ref && noteKey(ref) === key) draft = "";
       await reread();
       box?.toEnd();
     } catch (cause: unknown) {
@@ -133,9 +145,20 @@
   }
 
   async function askToRead(): Promise<void> {
-    await nudge?.ask();
+    if (!ref || !nudge || asking) return;
+    const key = noteKey(ref);
+    const mine = nudge;
+    const pressed = askButton !== null && document.activeElement === askButton;
+    panel.asking.set(key, mine);
+    await mine.ask();
+    panel.asking.delete(key);
     // "No unread note waits" may be news to this page too.
     await shell.notes.refresh();
+    await tick();
+    // The button goes once the session reads them, and the focus with it: whoever pressed it goes on from the answer.
+    const now = document.activeElement;
+    const over = now === askButton && (mine.outcome?.kind === "reading" || askButton?.matches(":disabled"));
+    if (pressed && said && (over || now?.contains(said))) said.focus();
   }
 
   async function markRead(): Promise<void> {
@@ -189,11 +212,11 @@
   {#if !ended && (askable || asking || nudge?.outcome)}
     <div class="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1.5 pt-3" data-testid="session-notes-nudge">
       {#if askable || asking}
-        <Button variant="outline" size="sm" class="tap-target shrink-0" disabled={hold !== null || asking} onclick={() => void askToRead()} aria-describedby="session-notes-nudge-said" data-testid="session-notes-nudge-ask">{copy.nudge.ask}</Button>
+        <Button variant="outline" size="sm" class="tap-target shrink-0 aria-disabled:opacity-50" bind:ref={askButton} disabled={hold !== null && !asking} aria-disabled={asking || undefined} onclick={() => void askToRead()} aria-describedby="session-notes-nudge-said" data-testid="session-notes-nudge-ask">{copy.nudge.ask}</Button>
       {/if}
       <!-- Beside the button, not in a tooltip: a disabled button shows none, and a finger never does. -->
       <div id="session-notes-nudge-said" class="flex min-h-7 min-w-0 flex-1 basis-40 flex-col justify-center pointer-coarse:min-h-11 text-xs leading-4 wrap-anywhere">
-        <p role="status" class={nudge?.outcome ? OUTCOME_COLOR[nudge.outcome.kind] : "text-muted-foreground"} data-pdmux-nudge={nudge?.outcome?.kind ?? nudge?.phase}>
+        <p role="status" bind:this={said} tabindex="-1" class={["outline-none", nudge?.outcome ? OUTCOME_COLOR[nudge.outcome.kind] : "text-muted-foreground"]} data-pdmux-nudge={nudge?.outcome?.kind ?? nudge?.phase}>
           {#if nudge?.phase === "asking"}{copy.nudge.asking}{:else if nudge?.phase === "sent"}{copy.nudge.sent}{:else if nudge?.outcome}{copy.nudge.said[nudge.outcome.said]}{:else if !hold}{copy.nudge.what}{/if}
         </p>
         {#if askable && hold && !asking && nudge?.outcome?.kind !== "reading"}<p class="text-muted-foreground" data-pdmux-nudge-hold={hold}>{copy.nudge.hold[hold]}</p>{/if}

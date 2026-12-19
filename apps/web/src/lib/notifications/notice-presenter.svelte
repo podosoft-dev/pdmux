@@ -49,6 +49,8 @@
       const { open, target: shown } = shell.notePanel;
       return open && shown !== null && noteKey(shown.ref) === noteKey(target.panel.ref);
     }
+    // A note that waits on another server's session: its pane may be on screen, and shows no notes.
+    if (item.kind === "note.waiting") return false;
     if (target.kind !== "session" || page.url.pathname !== TERMINALS_PATH) return false;
     if (stacked.current) {
       if (shell.view !== "terminal") return false;

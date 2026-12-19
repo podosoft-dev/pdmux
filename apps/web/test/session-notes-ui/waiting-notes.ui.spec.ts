@@ -369,8 +369,12 @@ const waits = (id: string): unknown => ({
   text: { en: { title: "A note waits for checkout-api on build-01", body: "web-cart left it." }, ko: { title: "checkout-api", body: "web-cart" } },
 });
 
-test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the session's notes, and goes once they are read", async ({ page }) => {
-  // The browser's notifications, kept where the spec can see and press them.
+type Made = { made: { tag: string; title: string; open: boolean; press: () => void }[] };
+/** Presses the newest of the browser's notifications. */
+const press = (page: Page): Promise<void> => page.evaluate(() => (window as unknown as Made).made.at(-1)!.press());
+
+/** The browser's notifications, kept where the spec can see and press them; answers with each one's tag and whether it still shows. */
+async function browserNotices(page: Page): Promise<() => Promise<[string, boolean][]>> {
   await page.addInitScript(() => {
     const made: { tag: string; title: string; open: boolean; press: () => void }[] = [];
     class Shown {
@@ -387,8 +391,11 @@ test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the se
     }
     Object.assign(window, { Notification: Shown, made });
   });
-  type Made = { made: { tag: string; title: string; open: boolean; press: () => void }[] };
-  const made = (): Promise<[string, boolean][]> => page.evaluate(() => (window as unknown as Made).made.map(({ tag, open }) => [tag, open]));
+  return () => page.evaluate(() => (window as unknown as Made).made.map(({ tag, open }) => [tag, open] as [string, boolean]));
+}
+
+test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the session's notes, and goes once they are read", async ({ page }) => {
+  const made = await browserNotices(page);
   const server = await serve(page, everyKind());
   await page.goto(`/?part=notices${query(IDLE)}`);
   const device = page.getByTestId("notice-device");
@@ -427,4 +434,107 @@ test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the se
   await tell({ items: [waits("n4")] });
   await page.waitForTimeout(200);
   expect((await made()).map(([tag]) => tag)).toEqual(["n1", "n3"]);
+});
+
+test("[TC-PDCOORD-205] a note being written stays when a notice is pressed, for the same session and for another", async ({ page }) => {
+  const made = await browserNotices(page);
+  const server = await serve(page, everyKind());
+  await page.goto(`/?part=notices${query(IDLE)}`);
+  await page.getByTestId("notice-device").click();
+  const draft = panel(page).getByRole("textbox");
+  const tell = async (id: string, key = "$3"): Promise<void> => {
+    const item = waits(id) as { session: object };
+    server.feed.push({ items: [{ ...item, session: { ...item.session, key } }] });
+    // Another window is in front, so this one shows the notice though the panel is open.
+    await page.evaluate(() => Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false }));
+    await notify(page);
+    await expect.poll(async () => (await made()).at(-1)?.[0]).toBe(id);
+    await press(page);
+  };
+  await tell("n1");
+  await draft.fill("Half a thought about the tota");
+  await tell("n2");
+  await expect(panel(page)).toBeVisible();
+  await expect(draft).toHaveValue("Half a thought about the tota");
+  await tell("n3", "$7");
+  await expect(draft).toHaveValue("");
+  await draft.fill("For the other one");
+  await tell("n4");
+  await expect(draft).toHaveValue("Half a thought about the tota");
+  // What was left is gone from here, and does not come back.
+  await panel(page).getByTestId("session-notes-send").click();
+  await expect(draft).toHaveValue("");
+  await tell("n5", "$7");
+  await expect(draft).toHaveValue("For the other one");
+  await tell("n6");
+  await expect(draft).toHaveValue("");
+});
+
+test("[TC-PDCOORD-190] closing the panel takes no request back, and the key that asked goes on from the answer", async ({ page }) => {
+  const server = await serve(page, everyKind());
+  await page.goto(`/?part=notices${query(IDLE)}`);
+  const made = await browserNotices(page);
+  await page.reload();
+  await page.getByTestId("notice-device").click();
+  const open = async (id: string): Promise<void> => {
+    server.feed.push({ items: [waits(id)] });
+    await notify(page);
+    await expect.poll(async () => (await made()).at(-1)?.[0]).toBe(id);
+    await press(page);
+    await expect(ask(page)).toBeVisible();
+  };
+  await open("n1");
+  let go = (): void => {};
+  server.hold = new Promise((resolve) => (go = resolve));
+  await ask(page).press("Enter");
+  await expect(answer(page)).toHaveText("Waiting for the session to answer…");
+  await expect(ask(page)).toBeDisabled();
+  await expect(ask(page)).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(panel(page)).toHaveCount(0);
+  await open("n2");
+  await expect(answer(page)).toHaveText("Waiting for the session to answer…");
+  go();
+  await expect(answer(page)).toHaveText("The session started to read its notes.");
+  expect(server.writes.filter((write) => write.path === "/notes/nudge")).toHaveLength(1);
+
+  await ask(page).press("Enter");
+  await expect(answer(page)).toBeFocused();
+  server.notes = server.notes.map((note) => (note.to === API && !note.readAt ? { ...note, ...read("02:09") } : note));
+  await announce(page);
+  await expect(ask(page)).toHaveCount(0);
+  await expect(answer(page)).toBeFocused();
+});
+
+test("[TC-PDCOORD-182] a pane on screen keeps no note's notice quiet, also one of another server's session", async ({ page }) => {
+  const made = await browserNotices(page);
+  const server = await serve(page, everyKind());
+  for (const [n, host] of [[0, IDLE], [1, { ...IDLE, origin: { kind: "server" } }]] as const) {
+    server.feed.length = 0;
+    await page.goto(`/terminals?part=notices&pane${query(host)}`);
+    if (n === 0) await page.getByTestId("notice-device").click();
+    await expect(page.getByTestId("notice-device")).toHaveAttribute("aria-checked", "true");
+    await page.evaluate(() => Object.defineProperty(document, "hasFocus", { configurable: true, value: () => true }));
+    // What the session itself shows is in that pane, so it stays quiet; the note is not.
+    server.feed.push({ items: [{ ...(waits("s1") as object), kind: "session.waiting" }, waits("n1")] });
+    await notify(page);
+    await expect.poll(made).toEqual([["n1", true]]);
+  }
+});
+
+test("[TC-PDCOORD-182] a notice of a session that ended since opens that session's notes", async ({ page }) => {
+  const made = await browserNotices(page);
+  // Its number had a session before the one that has it now.
+  const then = { ...API, key: `${HOST}/$3/2026-12-18T02:05:00.000Z`, ended: true, endedAt: "2026-12-18T02:05:00.000Z" } as typeof API;
+  const server = await serve(page, [left("02:03", CART, then, "Of then."), ...everyKind()]);
+  await page.goto(`/?part=notices${query(IDLE)}`);
+  await page.getByTestId("notice-device").click();
+  server.feed.push({ items: [{ ...(waits("n1") as object), at: "2026-12-18T02:04:00.000Z" }] });
+  await notify(page);
+  await expect.poll(made).toEqual([["n1", true]]);
+  await press(page);
+  await expect(page.getByTestId("session-notes-ended")).toBeVisible();
+  await expect(page.getByTestId("session-notes-thread")).toContainText("Of then.");
+  await expect(page.getByTestId("session-notes-thread")).not.toContainText("One commit, please.");
 });

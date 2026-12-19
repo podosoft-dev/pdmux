@@ -1,3 +1,4 @@
+import type { SessionNudge } from "./session-nudge.svelte";
 import type { NoteSessionRef } from "./types";
 
 /** A session whose notes a person asked to see. */
@@ -5,6 +6,8 @@ export interface NotePanelTarget {
   ref: NoteSessionRef;
   name: string;
   host: string | null;
+  /** The session that had this id at that time (ISO), for a notice of then. Absent: the one that has it now. */
+  at?: string;
 }
 
 /**
@@ -15,6 +18,10 @@ export class NotePanel {
   open = $state(false);
   /** Kept while the panel closes, so its name does not go before it does. */
   target = $state.raw<NotePanelTarget | null>(null);
+  /** What a person wrote and has not left yet, by session (`noteKey`): a click on a notice turns the panel to another one. */
+  readonly drafts = new Map<string, string>();
+  /** The requests still on their way, by session: closing the panel takes none back. */
+  readonly asking = new Map<string, SessionNudge>();
 
   show(target: NotePanelTarget): void {
     this.target = target;

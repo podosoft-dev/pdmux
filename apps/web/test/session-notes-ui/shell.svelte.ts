@@ -6,6 +6,8 @@ import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
 export interface HostState {
   connected?: boolean;
   sharing?: unknown;
+  /** Another server's host in the desktop app. */
+  origin?: unknown;
   session?: Partial<HostView["sessions"][number]>;
 }
 
@@ -13,7 +15,9 @@ export interface HostState {
 const listeners = new Set<() => void>();
 const noticed = new Set<() => void>();
 const notes = new NoteCounts();
-const layout = $state({ sidebarOpen: true, slots: [] });
+/** `pane`: the first session's pane is in the grid. */
+const paned = new URLSearchParams(location.search).has("pane");
+const layout = $state({ sidebarOpen: true, mode: "single", slots: paned ? [{ id: "p1", hostId: "11111111-1111-4111-8111-111111111111", kind: "attach", session: "checkout-api", backend: "tmux", tmuxId: "$3" }] : [] });
 /** What the panel's host reports: the sessions of the fixture that run on it, and what the spec says of it. */
 let tmuxIds = $state.raw(["$3", "$5"]);
 let given = $state.raw<HostState>(JSON.parse(new URLSearchParams(location.search).get("host") ?? "{}") as HostState);
@@ -26,6 +30,7 @@ const hosts = $derived([
     online: true,
     connected: given.connected ?? true,
     sharing: given.sharing,
+    origin: given.origin,
     sessions: tmuxIds.map((tmuxId) => ({ name: NAMES[tmuxId] ?? tmuxId, backend: "tmux", tmuxId, attached: 1, ...(tmuxId === "$3" ? given.session : {}) })),
   } as unknown as HostView,
 ]);

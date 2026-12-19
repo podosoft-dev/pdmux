@@ -126,8 +126,8 @@ describe("[TC-PDCOORD-182] the notice of a note that waits for an idle session",
 
   it("opens that session's notes on a click, under the name it has now", () => {
     const ref = { hostId: "h1", backend: "tmux", tmuxId: "$3" };
-    expect(noticeTarget(waits(), [{ hostId: "h1", slot }])).toEqual({ kind: "notes", panel: { ref, name: "w1-renamed", host: "build-1" } });
-    expect(noticeTarget(waits(), [])).toEqual({ kind: "notes", panel: { ref, name: "w1", host: "build-1" } });
+    expect(noticeTarget(waits(), [{ hostId: "h1", slot }])).toEqual({ kind: "notes", panel: { ref, name: "w1-renamed", host: "build-1", at: waits().at } });
+    expect(noticeTarget(waits(), [])).toEqual({ kind: "notes", panel: { ref, name: "w1", host: "build-1", at: waits().at } });
   });
 
   it("never opens the notes of another session that has the name now", () => {

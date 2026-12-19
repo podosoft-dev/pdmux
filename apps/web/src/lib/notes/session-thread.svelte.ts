@@ -13,12 +13,11 @@ type Listed = Pick<MuxSession, "backend" | "sessionId" | "tmuxId">;
  * The notes of the session a person opened, also after it ended.
  *
  * ⚠ ITS ID IS ANOTHER SESSION'S THEN: tmux gives a number again. The first answer says when it was
- * read, every later read asks for the session of that moment, and once an answer says when that one
+ * read (or the opener does: a notice is about the session of its own time), every later read asks for the session of that moment, and once an answer says when that one
  * ended, for the one that ended then.
  */
 export class SessionThread {
   readonly thread: NoteThread;
-  private openedAt: string | undefined;
   private endedAt = $state<string | null>(null);
   /** A report of its host named it, and a later one did not: all there is to know of a session without notes. */
   private listed = false;
@@ -28,6 +27,7 @@ export class SessionThread {
   constructor(
     readonly ref: NoteSessionRef,
     private readonly read: (ref: NoteSessionRef & { at?: string; endedAt?: string }, cursor?: string) => Promise<NotePage>,
+    private openedAt?: string,
   ) {
     this.thread = new NoteThread({ read: (cursor) => this.page(cursor) });
   }

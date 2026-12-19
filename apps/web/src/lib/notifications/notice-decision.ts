@@ -71,7 +71,7 @@ export function noticeTarget(item: PersonalNotice, sessions: readonly KnownSessi
     // ⚠ BY ITS ID ONLY: another session of that name has other notes. One without an id is opened itself.
     const slot = byId?.slot ?? keySlot(hostId, session);
     const ref = noteRef(slot);
-    if (ref) return { kind: "notes", panel: { ref, name: slot.session ?? session.name, host: item.hostName } };
+    if (ref) return { kind: "notes", panel: { ref, name: slot.session ?? session.name, host: item.hostName, at: item.at } };
   }
   const byName = onHost.find((known) => known.slot.session === session.name);
   return { kind: "session", slot: (byId ?? byName)?.slot ?? keySlot(hostId, session) };

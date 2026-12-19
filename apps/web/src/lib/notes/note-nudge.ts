@@ -53,6 +53,8 @@ export interface NudgeDispatch {
   id: string;
   status: string;
   code: string | null;
+  /** When the server handed it to the agent; null for one it refused itself. */
+  sentAt: string | null;
 }
 
 /**
@@ -86,6 +88,7 @@ const REFUSED: Readonly<Record<string, keyof Copy["said"]>> = {
   HOST_DISABLED: "hostDisabled",
   HOST_OFFLINE: "offline",
   HOST_DISPATCH_UNSUPPORTED: "oldAgent",
+  DISPATCH_UNSUPPORTED: "oldAgent",
   SESSION_ENGINE_UPDATE_REQUIRED: "oldSession",
   RATE_LIMIT_EXCEEDED: "tooMany",
 };
@@ -101,6 +104,9 @@ export const UNSURE: NudgeOutcome = { kind: "unsure", said: "unsure" };
  * ⚠ ONLY `done` IS SUCCESS, and only a status in which nothing reached the session says "nothing was sent"
  * (`refused`, `expired`). `needs-attention` (`SUBMIT_UNCONFIRMED`, `AGENT_SILENT`), `failed` and a status this page
  * does not know may all have typed it.
+ *
+ * ⚠ A REFUSAL BY THE AGENT SAYS SO ONLY FOR A CODE IT GIVES BEFORE IT TYPES. `SEND_INPUT_CHANGED`,
+ * `TMUX_PANE_IN_MODE` and `SEND_FOREGROUND_CHANGED` also come after the paste, with the sentence in the input box.
  */
 export function nudgeOutcome(dispatch: NudgeDispatch): NudgeOutcome | null {
   switch (dispatch.status) {
@@ -110,7 +116,7 @@ export function nudgeOutcome(dispatch: NudgeDispatch): NudgeOutcome | null {
     case "done":
       return { kind: "reading", said: "reading" };
     case "refused":
-      return refused(dispatch.code);
+      return dispatch.sentAt === null || (dispatch.code !== null && dispatch.code in REFUSED) ? refused(dispatch.code) : UNSURE;
     case "expired":
       // It never left the queue: the notes were read meanwhile (`NOTES_READ`), or nothing could run it in time.
       return refused(dispatch.code !== null && dispatch.code in REFUSED ? dispatch.code : "NUDGE_NOT_SENT");

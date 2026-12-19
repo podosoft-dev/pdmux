@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "bun:test";
 import { DesktopNotifications, REMEMBERED_IDS, TITLE_MAX, readRequest, sameOriginPath, serverPageUrl, type NotificationHandle } from "./notifications.js";
 
@@ -84,6 +85,15 @@ describe("[TC-PDNOTIFY-019] the desktop's OS notifications", () => {
 });
 
 describe("[TC-PDCOORD-182] a notice that was taken back", () => {
+  it("can be closed from the page: every call the preload offers has an answer in the main process", () => {
+    const named = (files: string[], pattern: RegExp): string[] =>
+      files.flatMap((file) => [...readFileSync(new URL(file, import.meta.url), "utf8").matchAll(pattern)].map((match) => match[1]!)).sort();
+    const calls = named(["./preload.cts"], /ipcRenderer\.invoke\("([^"]+)"/g);
+    const main = readdirSync(new URL(".", import.meta.url)).filter((file) => file.endsWith(".ts") && !file.endsWith(".spec.ts")).map((file) => `./${file}`);
+    expect(calls).toContain("pdmux:notifications:close");
+    expect(named(main, /ipcMain\.handle\("([^"]+)"/g)).toEqual([...new Set(calls)]);
+  });
+
   it("closes its own notification, and a window that asks late does not put it up again", () => {
     const h = harness();
     const request = { id: "n-1", title: "A note waits for w1", body: "", path: "/terminals" };
