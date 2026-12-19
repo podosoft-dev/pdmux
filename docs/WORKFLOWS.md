@@ -2276,8 +2276,11 @@ exit codes that say so, and the step waits instead of failing:
   after each such answer, always the same time. `attempt` does not rise, the step keeps no `code` and no `message`, nobody is told, and the call is not one of
   `previousAttempts`. It is read before the `outcomes`, so a pattern alone never takes such an answer.
 - **Anything else is what it was**: 0 succeeds, an outcome is taken, another code fails and follows `retry.attempts` (none when it
-  is left out), and a command that could not be sent is tried again as ever. Each "not yet" gives those retries back: the short
-  absences of a host over four hours do not add up.
+  is left out). Each "not yet" gives those retries back, so failures hours apart do not add up.
+- **A host that is away** does not end the wait. A call that could not be sent (`HOST_OFFLINE`, `EXEC_BUSY` and the like) is sent again `everySec`
+  later, until the limit, and no attempt is counted. Meanwhile the step has the `code` and the `message` of that, and `nextAt` still says when it is
+  sent again. At the limit it gets the ordinary retries (§5), so a host that comes back a moment later is still asked; then the step fails
+  with that code. Before the first "not yet" there is no wait, and a command that cannot be sent has its ordinary retries only.
 - **The limit** counts from when the first call that said "not yet" was sent, by the clock: a pause, a host that is away and a
   restart of the server take from it. At the limit the command is asked one last time, or as soon after it as the step can run. Still
   not finished, the step fails with `EXEC_PENDING_TIMEOUT` and follows its `failure` edge; no retry applies. A person's *Try again* starts a new wait.
@@ -2286,7 +2289,7 @@ exit codes that say so, and the step waits instead of failing:
 - **While it waits** the step is `queued` and holds no place on the host. The run goes on holding what it has: its sessions, its place under `maxRuns` and its owner's
   limit, and its lock group. A paused run asks nothing and asks at its resume if it is due; a cancelled run asks no more. In a clean-up the clean-up's own `timeoutSec` still ends it.
 - **What it leaves.** One object, however many calls there were. The step in the API has `pending`: `since`, `until`, `calls` (how many said "not
-  yet"), `lastAt` and `nextAt` (when it runs again; null while it runs, waits for a retry or a place, and once the step is over). While the step goes on, `output` has the last call's `exitCode`
+  yet", the one at the limit too), `lastAt` and `nextAt` (when it runs again; null while it runs, waits for a retry or a place, and once the step is over). While the step goes on, `output` has the last call's `exitCode`
   and the last 2048 characters of its `stdout` and `stderr`. `firstStartedAt` is the first call's start, and what each call reported to have cost (§3.16.2) is in the
   run's sum. Every call is one `workflow.exec` audit row, as every command is.
 - **A dry run** runs the command for real and waits the same. A trace (§5.7) takes such an exit code for the failure it is at the limit.
@@ -2733,7 +2736,7 @@ cancelled the run, and once, however often a person opens the run again. In a cl
 
 | Failure | Retried |
 |---|---|
-| nothing reached the host: offline, `AGENT_BUSY`, `SESSION_BUSY`, `EXEC_BUSY`, a queue expiry | always, with back-off (3 attempts from 5 s, or the node's `retry`) |
+| nothing reached the host: offline, `AGENT_BUSY`, `SESSION_BUSY`, `EXEC_BUSY`, a queue expiry | always, with back-off (3 attempts from 5 s, or the node's `retry`); while a step waits on `retry.pending`, every `everySec` until its limit |
 | a definite answer: a non-zero exit, a refusal such as `NOT_READY`, a command past its time | only as many times as the node's `retry` says |
 | an exit code of `retry.pending` (§3.16.3) | not a failure: the command runs again every `everySec` until the limit, and no attempt is counted |
 | a template, validation or authority failure | never |

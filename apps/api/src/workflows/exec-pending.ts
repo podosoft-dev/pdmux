@@ -25,13 +25,13 @@ function heldPending(output: Output | null | undefined): Output | null {
 
 /** The wait, to be carried onto what replaces `output`. Nothing when the step never waited. */
 export function keptPending(output: Output | null | undefined): { pending?: Output } {
-  const pending = heldPending(output);
-  return pending ? { pending } : {};
+  const { unsent: _called, ...pending } = heldPending(output) ?? {};
+  return Object.keys(pending).length > 0 ? { pending } : {};
 }
 
 /** The wait once an answer ended it: how long it took stays, what the last of its calls printed does not. */
 function endedPending(output: Output | null | undefined): { pending?: Output } {
-  const { last: _last, ...pending } = heldPending(output) ?? {};
+  const { last: _last, ...pending } = keptPending(output).pending ?? {};
   return Object.keys(pending).length > 0 ? { pending } : {};
 }
 
@@ -56,7 +56,7 @@ function triedAgainAt({ run, step }: CountedStep): number {
 /**
  * How many attempts of the step are settled, so that they are not counted against its retries. Two things settle them: a
  * "not yet", which says that host and command were well, and a person who read how the step ended and tried it again.
- * ⚠ WITHOUT THE FIRST a few short absences of a host over four hours would end the wait, and without the second the first
+ * ⚠ WITHOUT THE FIRST a few failures hours apart would end the wait, and without the second the first
  * absence after a person's retry ended the run at once. The attempts keep their numbers: only what they count against starts again.
  */
 export function settledAttempts(of: CountedStep, output: Output | null | undefined): number {
@@ -79,17 +79,40 @@ export interface PendingCall {
   now: number;
 }
 
+/** When the first call that said "not yet" was sent, and the wait with this one counted. */
+function countedCall({ step, pending, now }: PendingCall): { sent: Date; until: number; pending: Output } {
+  const before = heldPending(step.output);
+  const sent = launchedAt(step) ?? step.startedAt ?? new Date(now);
+  const since = typeof before?.since === "string" ? Date.parse(before.since) : sent.getTime();
+  const until = since + pending.limitMinutes * 60_000;
+  return {
+    sent,
+    until,
+    pending: {
+      ...keptPending(step.output).pending,
+      since: new Date(since).toISOString(),
+      until: new Date(until).toISOString(),
+      calls: (typeof before?.calls === "number" ? before.calls : 0) + 1,
+      lastAt: new Date(now).toISOString(),
+      attempt: step.attempt,
+    },
+  };
+}
+
+/** The wait that this "not yet" ended, the call that said so at the limit among its `calls`: the first one too, when its answer came after it. */
+export function endedPendingCall(call: PendingCall): { pending?: Output } {
+  return endedPending({ pending: countedCall(call).pending });
+}
+
 /**
  * What the step holds until the next call, and when that is; null once the limit is over, when this answer is the last word.
  *
  * ⚠ COUNTED FROM THE FIRST CALL, BY THE CLOCK. A pause, a host that was away and a server that was down take from it. But the
  * step never gives up unasked: the last call is at the limit, or as soon after it as the step can run.
  */
-export function nextPendingCall({ step, ended, pending, now }: PendingCall): { at: Date; output: Output } | null {
-  const before = heldPending(step.output);
-  const sent = launchedAt(step) ?? step.startedAt ?? new Date(now);
-  const since = typeof before?.since === "string" ? Date.parse(before.since) : sent.getTime();
-  const until = since + pending.limitMinutes * 60_000;
+export function nextPendingCall(call: PendingCall): { at: Date; output: Output } | null {
+  const { step, ended, pending, now } = call;
+  const { sent, until, pending: counted } = countedCall(call);
   if (now >= until) return null;
   const { launchedAt: _sent, earlierCostUsd, firstStartedAt, ...attempts } = keptExecAttempts(step.output);
   const stdout = typeof ended.stdout === "string" ? ended.stdout : "";
@@ -106,11 +129,7 @@ export function nextPendingCall({ step, ended, pending, now }: PendingCall): { a
   };
   // ⚠ NEVER SERVED AS A PART OF THE OUTPUT: `pendingView` takes it out, so no page has to know this key.
   held.pending = {
-    since: new Date(since).toISOString(),
-    until: new Date(until).toISOString(),
-    calls: (typeof before?.calls === "number" ? before.calls : 0) + 1,
-    lastAt: new Date(now).toISOString(),
-    attempt: step.attempt,
+    ...counted,
     last: {
       exitCode: ended.exitCode ?? null,
       stdout: cutTextEnd(stdout, EXEC_ATTEMPT_TAIL),
@@ -121,17 +140,35 @@ export function nextPendingCall({ step, ended, pending, now }: PendingCall): { a
   return { at: new Date(Math.min(now + pending.everySec * 1_000, until)), output: held };
 }
 
+/**
+ * What the step holds until the next call when this one did not reach its host, and when that is; null when no wait is open, or
+ * its limit is over: the step's ordinary retries apply then, so a host that comes back a moment later is still asked.
+ *
+ * ⚠ A HOST THAT IS AWAY HAS NOT ANSWERED, SO THE WAIT GOES ON. The ordinary retries are over in half a minute, and ended a wait of
+ * hours when the host was away that long. As of a "not yet", no attempt is counted or listed. ⚠ ONLY A CALL THAT WAS NOT SENT: one
+ * whose answer was lost may have run (`lostUnsettled`).
+ */
+export function nextUnsentCall(output: Output | null | undefined, { everySec }: ExecPending, now: number): { at: Date; output: Output } | null {
+  const { pending } = keptPending(output);
+  const until = typeof pending?.until === "string" ? Date.parse(pending.until) : Number.NaN;
+  if (!pending || !(now < until)) return null;
+  const { launchedAt: _never, ...attempts } = keptExecAttempts(output);
+  // Never served as a part of the output either (`nextPendingCall`).
+  const wait = { pending: { ...pending, unsent: true } };
+  return { at: new Date(Math.min(now + everySec * 1_000, until)), output: { ...attempts, ...keptLost(output), ...wait } };
+}
+
 /** The wait of a step as its reader gets it: since when, until when at the latest, how often it was asked, and when next. */
 export interface PendingView {
   /** When the first call that said "not finished yet" was sent. */
   since: string;
   /** When the step gives up, if the command still says so then. */
   until: string;
-  /** How many calls have said so. */
+  /** How many calls have said so; one that did not reach the host has not. */
   calls: number;
   /** When the last of them answered. */
   lastAt: string;
-  /** When the command runs again; null while it runs, waits for a place on its host or for a retry, and once the step is over. */
+  /** When the command runs again, also after a call that did not reach the host (the step's `code` says why); null while it runs, waits for a place on its host or for a retry, and once the step is over. */
   nextAt: string | null;
 }
 
@@ -143,10 +180,10 @@ export function pendingView(step: { status: string; code: string | null; wakeKin
   const held = heldPending(step.output);
   if (!step.output || !held) return { output: step.output };
   const { pending: _held, ...output } = step.output;
-  const { since, until, calls, lastAt, last } = held;
+  const { since, until, calls, lastAt, last, unsent } = held;
   const goesOn = step.status === "queued" || step.status === "running" || step.status === "waiting";
   const text = (value: unknown): string => (typeof value === "string" ? value : "");
-  const asksAgain = step.status === "queued" && step.wakeKind === null && step.code === null && step.wakeAt !== null;
+  const asksAgain = step.status === "queued" && step.wakeKind === null && (step.code === null || unsent === true) && step.wakeAt !== null;
   return {
     output: { ...(goesOn && isOutput(last) ? last : {}), ...output },
     pending: { since: text(since), until: text(until), calls: typeof calls === "number" ? calls : 0, lastAt: text(lastAt), nextAt: asksAgain ? (step.wakeAt?.toISOString() ?? null) : null },

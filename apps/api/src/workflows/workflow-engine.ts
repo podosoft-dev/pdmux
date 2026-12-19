@@ -186,7 +186,7 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
 import { execReportOutput } from "./exec-report";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
-import { keptPending, lostUnsettled, nextPendingCall, settledAttempts, withPendingKept } from "./exec-pending";
+import { endedPendingCall, keptPending, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, withPendingKept } from "./exec-pending";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
@@ -616,11 +616,16 @@ interface NextVote {
   output: Record<string, unknown>;
 }
 
-/** A command that said it is not finished yet (`retry.pending`): the same attempt runs it again at `at`. */
+/**
+ * A command that said it is not finished yet (`retry.pending`), or could not be sent while its step waits for that: the same
+ * attempt runs it again at `at`. `code` and `message` say why it was not sent; without them it answered.
+ */
 interface NotYet {
   kind: "later";
   at: Date;
   output: Record<string, unknown>;
+  code?: string | undefined;
+  message?: string | undefined;
 }
 
 /** What one look at a step of any kind comes to: a judge and a command have an answer more than the other kinds. */
@@ -4306,9 +4311,14 @@ export class WorkflowEngine {
     // ⚠ BEFORE THE OUTCOMES: one that looks at the first line alone would take an answer that says "not finished yet".
     const pending = node.retry?.pending;
     if (pending && base.kind === "done" && base.code === "EXIT_NONZERO" && base.output && pending.exitCodes.some((code) => code === base.output?.exitCode)) {
-      const next = nextPendingCall({ step, ended: base.output, pending, now: this.now() });
+      const call = { step, ended: base.output, pending, now: this.now() };
+      const next = nextPendingCall(call);
       if (next) return { kind: "later", ...next };
-      return fail("EXEC_PENDING_TIMEOUT", `The command still said it is not finished (exit code ${String(base.output.exitCode)}) at its limit of ${pending.limitMinutes} min`, "never", { ...base.output, ...(outcomes.length > 0 ? { outcome: "failure", values: {} } : {}) });
+      return fail("EXEC_PENDING_TIMEOUT", `The command still said it is not finished (exit code ${String(base.output.exitCode)}) at its limit of ${pending.limitMinutes} min`, "never", { ...base.output, ...endedPendingCall(call), ...(outcomes.length > 0 ? { outcome: "failure", values: {} } : {}) });
+    }
+    if (pending && base.kind === "done" && base.retry === "auto") {
+      const next = nextUnsentCall(step.output, pending, this.now());
+      if (next) return { kind: "later", ...next, code: base.code, message: base.message };
     }
     if (outcomes.length === 0 || base.kind !== "done" || !base.output) return base;
     const result = isRecord(step.output?.result) ? step.output.result : null;
@@ -5757,10 +5767,12 @@ export class WorkflowEngine {
         // in line as one that waits for its retry does (`waitsForRetry`), and a pause, a cancel and a restart find it there.
         const moved = await this.repos.steps.update(
           { id: step.id, status: "running" },
-          stepPatch({ status: "queued", dispatchId: null, deadlineAt: null, wakeKind: null, wakeKey: null, wakeAt: result.at, code: null, message: null, output: result.output, updatedAt: this.date() }),
+          stepPatch({ status: "queued", dispatchId: null, deadlineAt: null, wakeKind: null, wakeKey: null, wakeAt: result.at, code: result.code ?? null, message: result.message ? cutText(result.message, 512) : null, output: result.output, updatedAt: this.date() }),
         );
         if (!moved.affected) return;
-        await this.letGo(step.id);
+        // ⚠ THAT COMMAND'S PLACE, NOT THE STEP'S, as after a judge's answer above.
+        this.deps.live?.forgetStep(step.id);
+        if (step.dispatchId) await this.wakeSlotWaiters(await this.deps.slots.releaseClaim(step.dispatchId));
         await this.wake(step.id, Math.max(1_000, result.at.getTime() - this.now()));
         this.changed(run.organizationId);
         break;
