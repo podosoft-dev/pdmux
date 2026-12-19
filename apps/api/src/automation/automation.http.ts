@@ -1,4 +1,4 @@
-import { asksBeforeNothing } from "@pdmux/core";
+import { asksBeforeNothing, startAsksNothing } from "@pdmux/core";
 import type { AccessDecision, NeededLevel } from "../fleet/access";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { Elysia } from "elysia";
@@ -237,7 +237,9 @@ export const automationHttpPlugin: AppPlugin = (context) => {
     .post("/terminal/:hostId/sessions/start", async ({ request, params, body, set }) => {
       const session = await sessionFor(pdmux, request);
       const input = dto(SessionStartDto, body);
-      const asksNothing = asksBeforeNothing(input.permissionMode);
+      // By the mode it names, or by what the program's definition adds: the definition is the one of the scope the host lives in.
+      const asksNothing = asksBeforeNothing(input.permissionMode)
+        || startAsksNothing(input, await pdmux.aiPrograms.catalog((await decisionFor(session, params.hostId, targetOf(input), "operate", true)).homeScope));
       // ⚠ A CLI THAT ASKS NOTHING: the host's own administrators only, never a share (`assertMayStartAskingNothing`).
       if (asksNothing) await assertMayStartAskingNothing(session, params.hostId);
       return submit(request, set, session, params.hostId, "start", input, {

@@ -88,6 +88,7 @@ function world(shares: Share[]) {
     audit: { recordRequest: mock(async () => undefined) },
     access,
     sessionDispatch,
+    aiPrograms: { catalog: async () => [] },
   } as unknown as PdmuxServices;
   const services = new ServiceRegistry();
   services.register(PDMUX, pdmux);

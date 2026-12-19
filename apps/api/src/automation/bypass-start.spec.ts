@@ -1,7 +1,9 @@
 import { describe, expect, it, mock } from "bun:test";
+import type { AiProgramSpec } from "@pdmux/core";
 import type { ShareLevel } from "@pdmux/protocol/shares";
 import { AppException } from "@podosoft/podokit-contracts";
 import { Elysia } from "elysia";
+import { programCatalog } from "../ai-programs/ai-program-profiles";
 import type { AuthSession } from "../auth/auth.service";
 import { ServiceRegistry, type AppContext } from "../core/services";
 import { AccessService, type ShareTarget } from "../fleet/access";
@@ -28,7 +30,7 @@ const login = (options: { org?: boolean; admin?: boolean; key?: boolean } = {}):
   ...(options.key ? { apiKey: { keyId: "k", tier: "admin" } } : {}),
 }) as unknown as AuthSession;
 
-function world(enabled = true) {
+function world(enabled = true, programs: Record<string, AiProgramSpec[]> = {}) {
   const access = new AccessService({
     hostScope: async (id) => SCOPES[id] ?? null,
     workflowScope: async () => null,
@@ -66,6 +68,7 @@ function world(enabled = true) {
     audit: { recordRequest: mock(async () => undefined) },
     access,
     sessionDispatch,
+    aiPrograms: { catalog: async (scope: string) => programCatalog(programs[scope] ?? []) },
   } as unknown as PdmuxServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
@@ -133,5 +136,17 @@ describe("a start that asks before nothing", () => {
     expect(await start(login({ key: true }), SHARED)).toEqual({ status: 404, code: "HOST_NOT_FOUND" });
     expect(submitted).toEqual([]);
     expect((await start(login({ key: true }), MINE)).status).toBe(202);
+  });
+
+  it("[TC-PDAUTO-443] a stored definition that skips approvals in a milder mode is such a start, judged by the programs of the host's own scope", async () => {
+    const spec: AiProgramSpec = { id: "claude", label: "Claude", command: "claude", modelArgs: [], effortArgs: [], efforts: [], models: [], acceptEditsArgs: ["--permission-mode", "bypassPermissions"], planArgs: ["--permission-mode", "plan"], bypassArgs: [], processNames: [], listModels: [], paste: true };
+    const { start, submitted } = world(true, { "org-1": [spec], "personal:owner": [spec] });
+    expect(await start(login({ org: true }), ORGS, "acceptEdits")).toEqual(adminRequired);
+    expect(await start(login({ org: true }), SHARED, "acceptEdits")).toEqual({ status: 403, code: "SHARE_LEVEL_TOO_LOW" });
+    expect(submitted).toEqual([]);
+    expect((await start(login({ org: true }), ORGS, "plan")).status).toBe(202);
+    expect((await start(login({ org: true, admin: true }), ORGS, "acceptEdits")).status).toBe(202);
+    // My own host's programs are another scope's, and say nothing of the kind.
+    expect((await start(login({ org: true }), MINE, "acceptEdits")).status).toBe(202);
   });
 });
