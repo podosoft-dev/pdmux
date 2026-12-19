@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type AgentDispatch, type ExecResult, type MuxAsk } from "@pdmux/protocol";
+import { cutText as cutAt } from "../common/text-cut";
 import { maskValues } from "./ask-mask";
 import { COMMAND_ADVICE, COMMAND_FITS, FILE_FITS } from "./prompt-added";
 import { CLI_OUTPUT_FLAGS, JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD, readCliResult } from "./judge";
@@ -102,11 +103,17 @@ export function askUnjudgeable(ask: MuxAsk | null | undefined): AskHeld | null {
   return null;
 }
 
-/** One line that names the question, for the step's record (cut, never the whole text). */
+/** `text` in at most `max` characters, the last of them `…` when something was cut off: a record's reader cannot know it otherwise. */
+function cutMarked(text: string, max: number): string {
+  const whole = cutAt(text, max);
+  return whole.truncated ? `${cutAt(text, max - 1).text}…` : whole.text;
+}
+
+/** One line that names the question, for the step's record (cut, with `…` at its end where it was, never the whole text). */
 export function askLine(ask: MuxAsk): string {
   const first = ask.kind === "question" ? (ask.questions[0]?.text ?? ask.text) : ask.kind === "permission" && ask.tool ? `${ask.tool}: ${ask.text}` : ask.text;
   // ⚠ WITHOUT VALUES: the step keeps it, and a run's output outlives the session (`maskValues`).
-  return cutText(maskValues(first).replace(/\s+/g, " ").trim(), QUESTION_MAX);
+  return cutMarked(maskValues(first).replace(/\s+/g, " ").trim(), QUESTION_MAX);
 }
 
 const SHELL_TOOLS = /^(?:bash|shell|powershell|local_shell|exec_command)$/i;
@@ -329,7 +336,7 @@ export function readDecision(result: Pick<ExecResult, "exitCode" | "stdout"> & P
   return {
     ok: true,
     act,
-    reason: typeof answer.reason === "string" ? cutText(answer.reason, REASON_MAX) : "",
+    reason: typeof answer.reason === "string" ? cutMarked(answer.reason, REASON_MAX) : "",
     costUsd,
     durationMs,
     ...signIn,
@@ -352,16 +359,16 @@ export function askPress(act: Exclude<AskAct, { kind: "person" }>, ask: MuxAsk, 
     case "allow":
       return { answer: { act: "allow" }, text: "", answerText: "allow once" };
     case "refuse":
-      return { answer: { act: "refuse" }, text: act.words, answerText: cutText(`refuse: ${act.words}`, QUESTION_MAX) };
+      return { answer: { act: "refuse" }, text: act.words, answerText: cutMarked(`refuse: ${act.words}`, QUESTION_MAX) };
     case "approve":
       return { answer: { act: "approve", approve }, text: "", answerText: approve === "manual" ? "approve" : `approve (${approve})` };
     case "revise":
-      return { answer: { act: "revise" }, text: act.words, answerText: cutText(`send back: ${act.words}`, QUESTION_MAX) };
+      return { answer: { act: "revise" }, text: act.words, answerText: cutMarked(`send back: ${act.words}`, QUESTION_MAX) };
     case "choose": {
-      if (act.text !== null) return { answer: { act: "own" }, text: act.text, answerText: cutText(act.text, QUESTION_MAX) };
+      if (act.text !== null) return { answer: { act: "own" }, text: act.text, answerText: cutMarked(act.text, QUESTION_MAX) };
       const choice = act.choices[0] ?? 0;
       const label = ask.questions[0]?.options[choice - 1]?.label ?? "";
-      return { answer: { act: "choose", label }, text: "", answerText: cutText(`${choice}. ${label}`, QUESTION_MAX) };
+      return { answer: { act: "choose", label }, text: "", answerText: cutMarked(`${choice}. ${label}`, QUESTION_MAX) };
     }
   }
 }

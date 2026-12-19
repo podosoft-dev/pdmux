@@ -114,8 +114,8 @@ describe("[TC-PDFLOW-725] with a result file, the refusal names it and the tool 
 describe("[TC-PDFLOW-726] the next judge of the step reads which write pdmux refused as outside the folder", () => {
   it("the path and pdmux's words, as data: one line, without control characters, cut between characters", async () => {
     const h = harness();
-    // With "Write: " in front the 300th character, where the record is cut, is the emoji; a colour sequence and a line break before it.
-    const path = `/tmp/\u001b[31m\nred/${"a".repeat(277)}🙂${"b".repeat(50)}`;
+    // With "Write: " in front the 299th character, the last the record keeps before its mark, is the emoji; a colour sequence and a line break before it.
+    const path = `/tmp/\u001b[31m\nred/${"a".repeat(276)}🙂${"b".repeat(50)}`;
     await allowed(h, write(1, path), outside);
     await h.go();
     h.queue(asks({ kind: "permission", tool: "Bash", text: "cp notes.txt /tmp/", questions: [], id: "b1" }));
@@ -124,7 +124,7 @@ describe("[TC-PDFLOW-726] the next judge of the step reads which write pdmux ref
     expect(h.stdins[0]).not.toContain("Questions already answered");
     const [, nonce, answered] = /Questions already answered in this step:\n<<<DATA ([0-9a-f]{16})\n([\s\S]*?)\nDATA \1>>>/.exec(h.stdins[1] ?? "") ?? [];
     expect(nonce).toBeTruthy();
-    expect(answered).toBe(`1. [permission] Write: /tmp/[31m red/${"a".repeat(277)}🙂 -> refuse: ${outsideWords(null)}`);
+    expect(answered).toBe(`1. [permission] Write: /tmp/[31m red/${"a".repeat(276)}🙂… -> refuse: ${outsideWords(null)}`);
   });
 });
 

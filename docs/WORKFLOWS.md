@@ -1203,9 +1203,9 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   pdmux has no way to stop a command once the agent runs it, so the judge runs to its end or to its
   own limit, a few seconds before the time it was given.
 - **Output.** `decisions`, at most 50, newest last: `at`, `kind` (`question`, `permission`, `plan`,
-  `other`), `question` (one line, cut to 300 characters, without values: `NAME=value`, the value
+  `other`), `question` (one line, cut to 300 characters, the last of them `…` when something was cut, without values: `NAME=value`, the value
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
-  the credentials of an address become `***`), `answer` (what was pressed, in words),
+  the credentials of an address become `***`), `answer` (what was pressed, in words, cut the same way),
   `reason`, `by` (`ai`, `pdmux` for its own result file or its own refusal, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `refused` (on a refusal by `pdmux`: `partial`, a command shown in part, or `outside`, a write outside the working folder; a run of before has none, and its refusals were `partial`), `why` (the code of `held` below, when pdmux wrote the reason; the run page words it in its reader's language, and `reason` keeps the English; absent when the reason is the AI's own), `detail` (what those words leave out: the value the rules name, the judge program's own words, where `reason` says only how it ended), `costUsd`, `durationMs`. `costUsd` on
   the step is the sum of the judges' cost, with `judgeApiKey` beside it as for a run (§3.5); `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,

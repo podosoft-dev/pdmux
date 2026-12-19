@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { MuxAsk } from "@pdmux/protocol";
 
-import { allowedSubject, askPress, askUnjudgeable, decideArgs, decideStdin, judgeExec, JUDGE_FOLDER_SCRIPT, programOf, readDecision, type AskDecision } from "./ask-decide";
+import { allowedSubject, askLine, askPress, askUnjudgeable, decideArgs, decideStdin, judgeExec, JUDGE_FOLDER_SCRIPT, programOf, readDecision, type AskDecision } from "./ask-decide";
 import { judgeArgs } from "./judge";
 import { runForReadKey } from "./run-redaction";
 import type { StepView } from "./workflows.service";
@@ -166,5 +166,31 @@ describe("[TC-PDMCP-171] a read-tier key gets none of what was decided", () => {
     const run = runForReadKey({ inputs: { goal: "x" }, steps: [step] });
     expect(run.steps[0]?.output).toBeNull();
     expect(JSON.stringify(run)).not.toContain("rm -rf");
+  });
+});
+
+describe("a text cut for the step's record", () => {
+  it("[TC-PDAUTO-451] ends with a mark, never inside a character, within the same 300; a text that fits has none", () => {
+    const refused = (words: string) => askPress({ kind: "refuse", words }, permission, "manual");
+    const head = "refuse: ".length;
+    expect(refused("x".repeat(300 - head)).answerText).toBe(`refuse: ${"x".repeat(300 - head)}`);
+    // The path of a result file, cut in the middle; what is typed stays whole.
+    const path = `write it to ~/${"folder/".repeat(60)}result.json`;
+    expect(refused(path).answerText).toBe(`${`refuse: ${path}`.slice(0, 299)}…`);
+    expect(refused(path).text).toBe(path);
+    // The last place before the mark is an emoji's: both its halves stay, and one place later it goes whole.
+    expect(refused(`${"x".repeat(298 - head)}🙂${"y".repeat(9)}`).answerText).toBe(`refuse: ${"x".repeat(298 - head)}🙂…`);
+    expect(refused(`${"x".repeat(299 - head)}🙂${"y".repeat(9)}`).answerText).toBe(`refuse: ${"x".repeat(299 - head)}…`);
+
+    const long = "🙂".repeat(400);
+    const cut = [
+      askPress({ kind: "revise", words: long }, plan, "manual").answerText,
+      askPress({ kind: "choose", choices: [2], text: long }, question(), "manual").answerText,
+      askPress({ kind: "choose", choices: [1], text: null }, question({ questions: [{ text: "?", options: [{ label: long }] }] }), "manual").answerText,
+      askLine({ ...permission, text: long }),
+    ];
+    for (const line of cut) expect([[...line].length, line.endsWith("🙂…"), Buffer.from(line).toString() === line]).toEqual([300, true, true]);
+    const read = readDecision(judged({ decision: "refuse", text: "no", reason: "🙂".repeat(700) }), permission);
+    expect(read.ok && [[...read.reason].length, read.reason.endsWith("🙂…")]).toEqual([600, true]);
   });
 });
