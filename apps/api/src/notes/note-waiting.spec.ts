@@ -203,6 +203,15 @@ describe("[TC-PDCOORD-179] a note that was read calls nobody, and takes back the
     expect(feed.page(ORG, feed.cursor)).toEqual({ items: [], cursor: feed.cursor });
     expect(feed.page("org-b", mid).withdrawn).toBeUndefined();
   });
+
+  it("[TC-PDCOORD-179] an item taken back is gone from the feed while others stay in it", () => {
+    const feed = new PersonalFeed({ epoch: "e" });
+    const start = feed.cursor;
+    for (const id of ["n1", "n2", "n3"]) feed.add(ORG, { id, kind: "note.waiting", hostId: null, hostName: null, session: null, url: "/terminals", text: { en: { title: "", body: "" }, ko: { title: "", body: "" } } });
+    expect([feed.withdraw(ORG, "n2"), feed.withdraw(ORG, "n2")]).toEqual([true, false]);
+    const page = feed.page(ORG, start);
+    expect([page.items.map((item) => item.id), page.withdrawn]).toEqual([["n1", "n3"], ["n2"]]);
+  });
 });
 
 describe("[TC-PDCOORD-180] the notice names the sessions and never says what the note says", () => {

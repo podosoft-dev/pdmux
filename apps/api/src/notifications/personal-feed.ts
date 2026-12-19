@@ -115,7 +115,9 @@ export class PersonalFeed {
     const at = entries.findIndex((entry) => entry.item.id === id);
     const [taken] = at < 0 ? [] : entries.splice(at, 1);
     if (!taken) return false;
+    // `prune` gives a copy, so what is left has to be put back.
     if (entries.length === 0) this.scopes.delete(scopeId);
+    else this.scopes.set(scopeId, entries);
     this.seq += 1;
     const kept = (this.withdrawn.get(scopeId) ?? []).filter((entry) => now - entry.addedAt <= this.maxAgeMs);
     kept.push({ seq: this.seq, id, audience: taken.audience, addedAt: now });
