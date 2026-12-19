@@ -295,7 +295,8 @@ In a native session the session helper does this, so a session that was already 
 the agent was updated keeps ignoring OSC 52 until it is opened anew. A plain shell has one
 screen, its own pane, and the agent takes the sequence out of its output; the rest of that
 output reaches the pane unchanged. In a tmux session tmux reads the
-sequence first and its own `set-clipboard` setting applies; pdmux adds nothing there.
+sequence itself, and pdmux does not pass the copy on: whatever `set-clipboard` says, the
+browser's clipboard stays as it is. Select with Shift held and copy there, as before.
 
 ## Program notifications
 

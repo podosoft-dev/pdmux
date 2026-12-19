@@ -10,7 +10,7 @@
   unless an organization turned automatic agent updates off. `agent.run`, output while a command
   runs, copying by programs and `note who` need it.
 - **The text of notes is now kept for 30 days.** A note between sessions used to be gone within 24
-  hours. It stays readable for people, in the session's panel and under **Notes exchanged**. An
+  hours. It stays readable for people, in the session's panel and under **Exchanged notes**. An
   administrator sets 0 to 90 days in the settings; 0 removes notes as before.
 - **The words of a Claude conversation can reach the browser for the first time.** When a person
   presses **Show conversation** on a step, the newest part of that conversation's file is read from
@@ -42,7 +42,7 @@
   separately.
 - **`host.exec` with `retryLost: true` is sent again when its answer was lost** because the host's
   agent restarted or went silent. Without it such a step still waits for a person.
-- **Notes exchanged** lists what the sessions of an organization left each other, and a session's
+- **Exchanged notes** lists what the sessions of an organization left each other, and a session's
   panel shows received and sent notes as one thread.
 - **`pdmux-agent note who` lists the sessions a note can go to**, and `note send --to
   <name>@<host>` finds one by its name. When two have the name nothing is sent and both are listed.
@@ -67,7 +67,7 @@
 - **Text a program copies with OSC 52 reaches the clipboard**, as Claude Code does for a drag in its
   fullscreen view. It goes only to the screen where a person typed or clicked in that terminal during
   the last seconds, never to a view-only pane, and a program can never read the clipboard. Text over
-  256 KiB is dropped. tmux sessions work as before, and the iOS app does not copy yet. (#85)
+  256 KiB is dropped. It does not work in tmux sessions, and the iOS app does not copy yet. (#85)
 
 ### Changed
 
