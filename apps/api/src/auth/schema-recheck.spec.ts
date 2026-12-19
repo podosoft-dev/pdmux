@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { createSchemaRecheck, isSchemaMismatch, type SchemaCheckedAuth } from "./schema-recheck";
+import { sqliteAuthDatabase } from "./sqlite-auth-database";
 
 const roots: string[] = [];
 
@@ -15,7 +16,7 @@ afterEach(() => {
 
 function options(database: Database): BetterAuthOptions {
   return {
-    database,
+    database: sqliteAuthDatabase(database),
     secret: "schema-recheck-test-secret-with-32-characters",
     baseURL: "http://localhost:5002",
     emailAndPassword: { enabled: true },

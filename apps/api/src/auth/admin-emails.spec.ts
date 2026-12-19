@@ -44,7 +44,7 @@ describe("ADMIN_EMAILS", () => {
     // cannot know, never run before auth.ts reads ADMIN_EMAILS.
     const auth = JSON.stringify(join(__dirname, "auth.ts"));
     const message = "ADMIN_EMAILS must list real administrator addresses in production";
-    const load = (adminEmails: string): { exitCode: number; stderr: string } => {
+    const load = (adminEmails: string): { exitCode: number | null; stderr: string } => {
       const production = {
         NODE_ENV: "production",
         ADMIN_EMAILS: adminEmails,

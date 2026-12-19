@@ -10,6 +10,7 @@ import type { QueryRunner } from "typeorm";
 import { CreateTeamManager1797400100000 } from "../migrations/1797400100000-CreateTeamManager";
 import { UniqueOrganizationMembers1797400200000 } from "../migrations/1797400200000-UniqueOrganizationMembers";
 import { orgAc, orgRoles } from "./org-permissions";
+import { sqliteAuthDatabase } from "./sqlite-auth-database";
 
 // Test support: a Better Auth instance with organizations and teams on its own
 // SQLite file, and the application's connection to the same file.
@@ -34,7 +35,7 @@ export interface TestOrganizationSetup {
 
 function createAuth(database: SqliteDatabase, setup: TestOrganizationSetup) {
   return betterAuth({
-    database,
+    database: sqliteAuthDatabase(database),
     secret: "organization-test-secret-0123456789abcdef",
     baseURL: "http://localhost:5002",
     emailAndPassword: { enabled: true, password: { hash: async (value) => value, verify: async () => true } },

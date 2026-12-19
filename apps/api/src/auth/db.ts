@@ -10,6 +10,7 @@ import { answersWithin, sharedProbe, type DatabaseProbe } from "./database-outag
 import { EmptyListPlugin } from "./empty-lists";
 import { isMaintenanceCommand } from "./maintenance";
 import { AuthPostgresPool } from "./postgres-pool";
+import { sqliteAuthDatabase } from "./sqlite-auth-database";
 
 const env = validateEnv(process.env);
 const url = databaseUrl(env);
@@ -42,7 +43,7 @@ export const postgresAuthQueries = postgresPool
 
 export const authDatabase = postgresAuthQueries
   ? { db: postgresAuthQueries, type: "postgres" as const, transaction: true }
-  : sqliteDatabase;
+  : sqliteDatabase && sqliteAuthDatabase(sqliteDatabase);
 if (!authDatabase) throw new Error("No authentication database is configured");
 
 /** Whether the authentication database answers `SELECT 1` within the readiness check timeout. */

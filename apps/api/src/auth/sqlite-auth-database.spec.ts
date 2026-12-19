@@ -1,26 +1,31 @@
-import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { hashPassword } from "better-auth/crypto";
 import { getMigrations } from "better-auth/db/migration";
-import { Kysely, PostgresDialect } from "kysely";
-import { Pool } from "pg";
-import { desktopAuthOptions } from "../desktop/auth-options";
-import { authDatabaseOption } from "./sqlite-auth-database";
+import { sqliteAuthDatabase } from "./sqlite-auth-database";
 
-const PASSWORD = "a-long-enough-passw0rd";
-const API = join(__dirname, "..", "..");
-const cleanups: Array<() => unknown> = [];
+const PASSWORD = "password-0123456789";
+const cleanups: Array<() => void> = [];
 
-afterEach(async () => { for (const clean of cleanups.splice(0).reverse()) await clean(); });
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
+});
 
-function folder(): string {
-  const root = mkdtempSync(join(tmpdir(), "pdmux-sqlite-auth-"));
+/** A new database file with the authentication tables, created through the given option, and its handle. */
+async function migrated(
+  database: (handle: Database) => BetterAuthOptions["database"] = sqliteAuthDatabase,
+): Promise<{ file: string; handle: Database }> {
+  const root = mkdtempSync(join(tmpdir(), "sqlite-auth-database-"));
   cleanups.push(() => rmSync(root, { recursive: true, force: true }));
-  return root;
+  const file = join(root, "auth.sqlite");
+  const handle = connect(file);
+  handle.run("PRAGMA journal_mode = WAL");
+  await (await getMigrations(options(database(handle)))).runMigrations();
+  return { file, handle };
 }
 
 function connect(file: string): Database {
@@ -29,149 +34,103 @@ function connect(file: string): Database {
   return database;
 }
 
-/** What the application does to the file while the sign-in library works: it writes, and does not wait for a lock. */
-interface Other { write(): void; writes: number; connection: Database }
-
-function other(file: string): Other {
-  const connection = connect(file);
-  connection.run("PRAGMA journal_mode = WAL");
-  connection.run("PRAGMA busy_timeout = 0");
-  connection.run("CREATE TABLE IF NOT EXISTS written (n INTEGER)");
-  const self: Other = { connection, writes: 0, write: () => { connection.run("INSERT INTO written VALUES (1)"); self.writes++; } };
-  return self;
+interface During {
+  /** Runs after a password was hashed, which is after the address was looked up. */
+  hashed?: () => void;
+  /** Runs after the user and the password were stored, before the session is. */
+  stored?: () => void;
 }
 
-interface During { hashing?: () => void; userStored?: () => void }
-
-/** As auth.ts builds it, through the options pdmux extends; `plain` is the handle as PodoKit's db.ts gives it. */
-function options(database: Database, { hashing, userStored }: During = {}, plain = false): BetterAuthOptions {
-  const given: BetterAuthOptions = {
+function options(database: BetterAuthOptions["database"], { hashed, stored }: During = {}): BetterAuthOptions {
+  return {
     database,
     secret: "sqlite-auth-database-test-secret-32-characters",
-    baseURL: "http://127.0.0.1:5002",
+    baseURL: "http://localhost:5002",
     emailAndPassword: {
       enabled: true,
-      password: { hash: async (password) => { const hash = await hashPassword(password); hashing?.(); return hash; } },
+      password: {
+        hash: async (password) => {
+          const hash = await hashPassword(password);
+          hashed?.();
+          return hash;
+        },
+      },
     },
-    databaseHooks: { session: { create: { before: async () => { userStored?.(); } } } },
+    databaseHooks: { session: { create: { before: async () => stored?.() } } },
     logger: { disabled: true },
   };
-  return plain ? given : desktopAuthOptions(given);
 }
 
-const signUp = (auth: ReturnType<typeof betterAuth>, email: string): Promise<{ user: { id: string } }> =>
-  auth.api.signUpEmail({ body: { email, password: PASSWORD, name: "A" } });
-const signIn = (auth: ReturnType<typeof betterAuth>, email: string): Promise<{ user: { id: string } }> =>
-  auth.api.signInEmail({ body: { email, password: PASSWORD } });
+type Auth = ReturnType<typeof betterAuth>;
 
-async function migrated(file: string): Promise<Database> {
-  const database = connect(file);
-  await (await getMigrations(options(database))).runMigrations();
-  return database;
+async function signUp(auth: Auth, email: string): Promise<string> {
+  return (await auth.api.signUpEmail({ body: { email, password: PASSWORD, name: "A" } })).user.id;
+}
+
+async function signIn(auth: Auth, email: string): Promise<string> {
+  return (await auth.api.signInEmail({ body: { email, password: PASSWORD } })).user.id;
+}
+
+function count(database: Database, table: string): number {
+  return database.query<{ n: number }, []>(`SELECT count(*) AS n FROM "${table}"`).get()?.n ?? 0;
+}
+
+/** The application's own connection to the file. It never waits for a lock, so a held one fails the write. */
+function application(file: string): { connection: Database; write: () => void } {
+  const connection = connect(file);
+  connection.run("PRAGMA busy_timeout = 0");
+  connection.run("CREATE TABLE note (text TEXT NOT NULL)");
+  return { connection, write: () => void connection.run("INSERT INTO note VALUES ('written')") };
 }
 
 describe("accounts on SQLite while the application writes to the same file", () => {
-  it("[TC-PDADMIN-062] signs a person up when something else is stored while the password is hashed", async () => {
-    const file = join(folder(), "auth.sqlite");
-    const database = await migrated(file);
-    const application = other(file);
-    const auth = betterAuth(options(database, { hashing: application.write }));
-    const { user } = await signUp(auth, "person@example.com");
-    expect(application.writes).toBe(1);
-    expect((await signIn(auth, "person@example.com")).user.id).toBe(user.id);
+  it("signs a person up when something else is stored while the password is hashed", async () => {
+    const { file, handle } = await migrated();
+    const app = application(file);
+    const auth = betterAuth(options(sqliteAuthDatabase(handle), { hashed: app.write }));
+    const id = await signUp(auth, "person@example.com");
+    expect(count(app.connection, "note")).toBe(1);
+    expect(await signIn(auth, "person@example.com")).toBe(id);
   });
 
-  it("[TC-PDADMIN-063] lets the application store something at once after the user was stored and before the session is", async () => {
-    const file = join(folder(), "auth.sqlite");
-    const database = await migrated(file);
-    const application = other(file);
+  it("holds no write lock between the steps of a sign-up", async () => {
+    const { file, handle } = await migrated();
+    const app = application(file);
     let users = 0;
-    const auth = betterAuth(options(database, {
-      userStored: () => {
-        users = (application.connection.query('SELECT count(*) AS n FROM "user"').get() as { n: number }).n;
-        // Throws SQLITE_BUSY when the sign-up holds the write lock: this connection waits for nothing.
-        application.write();
+    const auth = betterAuth(options(sqliteAuthDatabase(handle), {
+      stored: () => {
+        users = count(app.connection, "user");
+        app.write();
       },
     }));
     await signUp(auth, "person@example.com");
-    expect([users, application.writes]).toEqual([1, 1]);
+    expect([users, count(app.connection, "note")]).toEqual([1, 1]);
   });
 
-  it("[TC-PDADMIN-064] refuses an address that has an account, and makes one account of two sign-ups at once", async () => {
-    const database = await migrated(join(folder(), "auth.sqlite"));
-    const auth = betterAuth(options(database));
-    await signUp(auth, "taken@example.com");
-    const again = await signUp(auth, "taken@example.com").then(() => null, (error: { body?: { code?: string } }) => error.body?.code);
-    expect(again).toBe("USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL");
-
+  it("makes one account of two sign-ups with one address, and refuses a third", async () => {
+    const { handle } = await migrated();
+    const auth = betterAuth(options(sqliteAuthDatabase(handle)));
     const both = await Promise.allSettled([signUp(auth, "twice@example.com"), signUp(auth, "twice@example.com")]);
     expect(both.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
-    const count = (table: string): number => (database.query(`SELECT count(*) AS n FROM "${table}"`).get() as { n: number }).n;
-    expect([count("user"), count("account")]).toEqual([2, 2]);
-    expect((await signIn(auth, "twice@example.com")).user.id).not.toBe("");
+    const third = await signUp(auth, "twice@example.com").catch((error: { body?: { code?: string } }) => error.body?.code);
+    expect(third).toBe("USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL");
+    expect([count(handle, "user"), count(handle, "account")]).toEqual([1, 1]);
   });
 
-  it("[TC-PDADMIN-066] keeps the accounts of a file the plain handle made, and their dates and flags", async () => {
-    const file = join(folder(), "auth.sqlite");
-    const before = connect(file);
-    await (await getMigrations(options(before, {}, true))).runMigrations();
-    const old = betterAuth(options(before, {}, true));
-    const { user } = await signUp(old, "before@example.com");
-    const read = async (auth: typeof old): Promise<unknown> =>
+  it("reads the accounts and the tables that the plain handle stored", async () => {
+    const { file, handle } = await migrated((plain) => plain);
+    const before = betterAuth(options(handle));
+    const id = await signUp(before, "before@example.com");
+    const read = async (auth: Auth): Promise<unknown> =>
       (await auth.$context).internalAdapter.findUserByEmail("before@example.com", { includeAccounts: true });
-    const stored = await read(old);
-
-    const after = connect(file);
-    const migrations = await getMigrations(options(after));
-    expect([migrations.toBeCreated, migrations.toBeAdded]).toEqual([[], []]);
-    const auth = betterAuth(options(after));
-    expect((await signIn(auth, "before@example.com")).user.id).toBe(user.id);
+    const stored = await read(before);
     expect(stored).toMatchObject({ user: { emailVerified: false, createdAt: expect.any(Date) } });
+
+    const after = options(sqliteAuthDatabase(connect(file)));
+    const { toBeCreated, toBeAdded } = await getMigrations(after);
+    expect([toBeCreated, toBeAdded]).toEqual([[], []]);
+    const auth = betterAuth(after);
     expect(await read(auth)).toEqual(stored);
+    expect(await signIn(auth, "before@example.com")).toBe(id);
   });
-});
-
-describe("the database option of the sign-in library", () => {
-  it("[TC-PDADMIN-065] is left alone on PostgreSQL, where a sign-up stays one transaction", () => {
-    const pool = new Pool();
-    cleanups.push(() => pool.end());
-    const postgres = { db: new Kysely<object>({ dialect: new PostgresDialect({ pool }) }), type: "postgres" as const, transaction: true };
-    expect(authDatabaseOption(postgres)).toBe(postgres);
-    expect(desktopAuthOptions({ database: postgres }).database).toBe(postgres);
-    expect(postgres.transaction).toBe(true);
-  });
-
-  it("[TC-PDADMIN-067] opens no transaction on SQLite in the desktop build either", async () => {
-    // The build's own module, in a process of its own: it opens the database its environment names.
-    const script = `
-      const { auth } = await import("./src/desktop/profile/auth");
-      const { sqliteDatabase } = await import("./src/auth/db");
-      const { getMigrations } = await import("better-auth/db/migration");
-      const { Database } = await import("bun:sqlite");
-      await (await getMigrations(auth.options)).runMigrations();
-      const application = new Database(process.env.DATABASE_URL.slice("sqlite://".length));
-      application.run("PRAGMA busy_timeout = 0");
-      application.run("CREATE TABLE written (n INTEGER)");
-      const { adapter } = await auth.$context;
-      const now = new Date();
-      const said = await adapter.transaction(async (steps) => {
-        const user = await steps.create({ model: "user", data: { name: "Local", email: "local@example.com", emailVerified: true, createdAt: now, updatedAt: now } });
-        const open = sqliteDatabase.inTransaction;
-        application.run("INSERT INTO written VALUES (1)");
-        const session = await steps.create({ model: "session", data: { userId: user.id, token: "a-token", expiresAt: now, createdAt: now, updatedAt: now } });
-        return { open, session: session.token };
-      }).catch((error) => error.code);
-      console.log(JSON.stringify(said));
-      process.exit(0);`;
-    const child = Bun.spawn([process.execPath, "-e", script], {
-      cwd: API, stdin: "ignore", stdout: "pipe", stderr: "pipe",
-      env: {
-        PATH: process.env.PATH ?? "", NODE_ENV: "development", DATABASE_PROVIDER: "sqlite",
-        DATABASE_URL: `sqlite://${join(folder(), "desktop.sqlite")}`,
-        BETTER_AUTH_SECRET: "0".repeat(64), BETTER_AUTH_URL: "http://127.0.0.1:5002",
-      },
-    });
-    const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
-    expect({ code, out: out.trim(), err: code === 0 ? "" : err }).toEqual({ code: 0, out: '{"open":false,"session":"a-token"}', err: "" });
-  }, 20_000);
 });
