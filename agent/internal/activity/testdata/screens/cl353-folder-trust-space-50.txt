@@ -1,0 +1,15 @@
+# cursor 1 10 Claude Code 2.1.353, 50 columns, the folder-trust question about a path broken in a name and at a space; the folder is generic, as wide as the real one, 2026-12-19
+──────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /home/user/work/folders-of-many-checkouts-of-o
+ │ ne-team/m/my projects and other things/the
+ │ third one of them/practice run
+
+ Files here can run code without asking.
+ Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

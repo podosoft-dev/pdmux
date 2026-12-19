@@ -1,0 +1,17 @@
+# cursor 2 12 Claude Code 2.1.353, 110 columns, the bypass warning at its first start in that mode, 2026-12-19
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  WARNING: Claude Code running in Bypass Permissions mode
+
+  In Bypass Permissions mode, Claude Code will not ask for your approval before running potentially
+  dangerous commands.
+  This mode should only be used in a sandboxed container/VM that has restricted internet access and can
+  easily be restored if damaged.
+
+  By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.
+
+  https://code.claude.com/docs/en/security
+
+  ❯ No, exit
+    Yes, I accept
+
+  enter to confirm · esc to cancel

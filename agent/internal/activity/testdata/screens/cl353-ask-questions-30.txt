@@ -1,0 +1,40 @@
+# cursor 2 24 Claude Code 2.1.353, 30 columns, two questions, the first with several answers, 2026-12-19
+
+● Declined to answer Claude's
+  questions:
+  ⎿  · Which name should the
+     new function use: sum_all
+     or total? (sum_all /
+     total)
+
+❯ Use the AskUserQuestion
+  tool once with two
+  questions: first a
+  multiSelect question "Which
+  checks should run?" with
+  options lint, test, build;
+  second a single question
+  "Which branch?" with
+  options main and dev. Short
+  descriptions.
+
+──────────────────────────────
+  Ask  Checks   Branch
+   Submit
+
+  Which checks should run?
+  ❯ 1. [ ] lint
+           Run the linter
+           over the code.
+    2. [ ] test
+           Run the test
+           suite.
+    3. [ ] build
+           Compile or bundle
+           the project.
+    4. [ ] Type something
+           else
+       Next
+
+  space to toggle · esc to
+  cancel

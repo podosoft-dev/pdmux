@@ -35,7 +35,7 @@ cl50-interrupted-permission "idle" false true
 cl50-interrupted-stream "idle" false true
 cl50-interrupted-tool "idle" false true
 cl50-plan-declined "idle" false true
-cl50-plan-open "" false true
+cl50-plan-open "waiting" false true
 cl80-busy-redraw "idle" false true
 cl80-idle-shell "idle" false true
 clw-cancelled "idle" false true

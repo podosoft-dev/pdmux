@@ -1,0 +1,12 @@
+# cursor 12 8 Claude Code 2.1.353, 110 columns, three pasted lines, 2026-12-19
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /home/user/work/folders-of-many-checkouts-of-one-team/m/live
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ line one
+  line two
+  line three
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on                                                                     ctrl+g to edit in Vim

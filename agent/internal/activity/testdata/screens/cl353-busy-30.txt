@@ -1,0 +1,16 @@
+# cursor 2 12 Claude Code 2.1.353, 30 columns, a command running, its hint cut short, 2026-12-19
+❯ Use the Bash tool to run
+  exactly: sleep 45
+
+  Working… (ctrl+o to expand)
+  ⎿  $ sleep 45
+  ⎿  Running… (8s)
+     (ctrl+b twice to run in
+     background)
+
+* Undulating… (12s)
+
+──────────────────────────────
+❯ 
+──────────────────────────────
+  ⏵⏵ auto mode on · esc to …

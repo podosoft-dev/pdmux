@@ -1,0 +1,10 @@
+# cursor 2 6 Claude Code 2.1.353, 110 columns, the empty input box, 2026-12-19
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /home/user/work/folders-of-many-checkouts-of-one-team/m/live
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "refactor <filepath>"
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

@@ -34,9 +34,15 @@ type Dialog struct {
 // pieceRunes is the shortest row Shows takes for a piece of a dialog's text.
 const pieceRunes = 8
 
+// pathGroups are the groups of Text that hold the folder a question names:
+// "path" where the question also says what trusting it loads, "pathOnly" where
+// it never does. An agent before 0.1.54 reads the first alone.
+var pathGroups = []string{"path", "pathOnly"}
+
 // DialogMatch is where a matched dialog's cursor is and which option says what
 // the caller wants, as indexes into Options, and the text Text captured in a
-// group called "path" ("" when it has none), its rows joined with one space.
+// group called "path" or "pathOnly" ("" when it has neither), its rows joined
+// with one space.
 type DialogMatch struct {
 	Selected, Accept int
 	Path             string
@@ -125,9 +131,11 @@ func (d *Dialog) Match(lines []string) (DialogMatch, bool) {
 	if found == nil {
 		return DialogMatch{}, false
 	}
-	if group := d.Text.SubexpIndex("path"); group > 0 && found[2*group] >= 0 {
-		match.Path = text[found[2*group]:found[2*group+1]]
-		match.Wrapped = wrappedPath(rows, found[2*group], found[2*group+1], columns)
+	for _, name := range pathGroups {
+		if group := d.Text.SubexpIndex(name); group > 0 && found[2*group] >= 0 {
+			match.Path = text[found[2*group]:found[2*group+1]]
+			match.Wrapped = wrappedPath(rows, found[2*group], found[2*group+1], columns)
+		}
 	}
 	return match, true
 }

@@ -305,6 +305,8 @@ const PATTERN_ALLOW = [
 	// The recorded trust question about a folder with wide characters in its name: the CLI
 	// breaks the path one column early before one, which is what the test reads.
 	{ file: 'agent/internal/activity/testdata/screens/cl347-folder-trust-wrapped-wide.txt', ids: ['korean'] },
+	{ file: 'agent/internal/activity/testdata/screens/cl353-folder-trust-wide-80.txt', ids: ['korean'] },
+	{ file: 'agent/internal/activity/testdata/screens/cl353-folder-trust-wide-110.txt', ids: ['korean'] },
 	// Quoted patch tests use Korean filenames to verify octal UTF-8 decoding and
 	// compatibility with stored paths. Translating these names removes the regression.
 	{ file: 'agent/internal/git/diff_paths_test.go', ids: ['korean'] },

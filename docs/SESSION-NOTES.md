@@ -226,10 +226,15 @@ and no `env` was attempted. The sentences on `note reply` and `note wait` came l
 of those runs.
 
 **Why a background command.** Claude Code starts a turn by itself when a command it ran in the
-background ends (measured with 2.1.353, 2026-12-19: a command that ran 12 minutes woke an idle
+background ends (measured with 2.1.353, 2026-12-19: a command that ran 25 minutes woke an idle
 session). `note wait` is such a command, so a session that expects an answer hears it with nobody
-typing. pdmux starts nothing: the session chose to wait, and stops being woken when the command ends.
-Another CLI that does not do this can still run it and wait in the foreground.
+typing. In a session a person works in from a terminal such a command has no time limit; one that
+runs unattended (`claude -p`, an SDK application, a cloud session) stops it after 30 minutes, or
+after the `timeout` it was started with, at most 2 hours, and is told so
+(code.claude.com/docs/en/tools-reference, read 2026-12-19). It always ends when the CLI exits, and
+when the host runs out of memory while the session has been idle for 30 minutes. pdmux starts
+nothing: the session chose to wait, and stops being woken when the command ends. Another CLI that
+does not do this can still run it and wait in the foreground.
 
 ## 5. From a shell: `pdmux-agent note`
 

@@ -1,0 +1,41 @@
+# cursor 1 35 Claude Code 2.1.353, 110 columns, a question about a web address, fullscreen layout, 2026-12-19
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /home/user/work/folders-of-many-checkouts-of-one-team/m/live
+
+
+❯ Do these one after another, one tool call per message: 1. Bash: sleep 6 && touch c.txt 2. WebFetch
+  https://example.com with prompt "title" 3. the lab add_numbers tool with a=2 b=3. Then stop.
+
+  Ran 1 shell command
+
+● Fetch(https://example.com)
+  ⎿  Fetching…
+     (ctrl+b twice to run in background)
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Fetch · from the web-fetch agent                                          ctrl+x r to report unwanted prompt
+ Claude wants to fetch content from example.com
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ url: https://example.com/
+ prompt: What is the title of this page? Reply with only the title text.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to allow Claude to fetch this content?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for example.com
+   3. No, and tell Claude what to do differently
+
+ enter to confirm · esc to cancel

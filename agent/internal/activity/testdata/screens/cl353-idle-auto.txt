@@ -1,0 +1,11 @@
+# cursor 2 7 Claude Code 2.1.353, 110 columns, the empty input box in auto mode, 2026-12-19
+user@host:~/work/issue-42$ claude --model opus --permission-mode auto --setting-sources project,local
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · Claude Max
+ ▝▝   ▝▝   /home/user/work/folders-of-many-checkouts-of-one-team/m/live
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Try "how do I log an error?"
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents                                     ◐ medium · /effort

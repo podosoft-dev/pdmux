@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -403,9 +404,16 @@ func TestRecordedTurnEnds(t *testing.T) {
 		// still says waiting.
 		declined := loadScreen(t, "cl50-plan-declined")
 		open := loadScreen(t, "cl50-plan-open")
-		// The open dialog with a prompt's echo still on screen: the idle rule
-		// matches the echo, and only the missing box says the dialog is up.
-		echoed := Screen{Lines: append([]string{"❯ Make a plan to create hi.txt"}, open.Lines[1:]...), CursorX: open.CursorX, CursorY: open.CursorY}
+		// The open dialog with a prompt's echo still on screen and its last hint
+		// not drawn: the idle rule matches the echo, and only the missing box says
+		// the dialog is up.
+		hintless := slices.DeleteFunc(slices.Clone(open.Lines[1:]), func(line string) bool {
+			return strings.HasSuffix(strings.TrimRight(line, " "), "· esc to")
+		})
+		if len(hintless) != len(open.Lines)-2 {
+			t.Fatal("the recorded dialog has no hint broken after `esc to`")
+		}
+		echoed := Screen{Lines: append([]string{"❯ Make a plan to create hi.txt"}, hintless...), CursorX: open.CursorX, CursorY: open.CursorY}
 		if got := ReadScreen(profileNamed(t, "claude"), echoed); got.State != StateIdle {
 			t.Fatalf("the echoed dialog reads %q: it has to look idle to test the box", got.State)
 		}

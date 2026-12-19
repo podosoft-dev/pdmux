@@ -88,7 +88,7 @@ func TestAskID(t *testing.T) {
 
 func TestAnswerRows(t *testing.T) {
 	answers := quick().answersOf("claude")
-	if answers == nil || answers.ReadOn != "2.1.347" {
+	if answers == nil || answers.ReadOn != "2.1.353" {
 		t.Fatalf("the claude profile has no answer words: %+v", answers)
 	}
 	aim := func(t *testing.T, kind, screen string, answer protocol.DispatchAnswer) (answerTarget, error) {

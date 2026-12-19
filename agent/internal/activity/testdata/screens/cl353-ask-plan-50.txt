@@ -1,0 +1,40 @@
+# cursor 1 32 Claude Code 2.1.353, 50 columns, a plan to approve, its last hint broken over two rows, 2026-12-19
+  ⎿  /plan to preview
+
+──────────────────────────────────────────────────
+ Ready to code?
+ Here is Claude's plan:
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Plan: add "four" to b.txt
+
+ Context
+
+ b.txt (in the working directory) holds a short
+ list of lines. The user wants a new line,
+ "four", added to the end.
+
+ Steps
+
+ 1. Edit /home/user/work/folders-of-many-checkout
+    s-of-one-team/m/live/b.txt with the Edit
+    tool, appending a new final line four.
+ 2. Check the result by reading the file and
+    confirming four is the last line.
+
+ Verification
+
+ Read b.txt and confirm it ends with four on its
+ own line.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+──────────────────────────────────────────────────
+ Would you like to proceed?
+
+ ❯ 1. Yes, and use auto mode
+   2. Yes, manually approve edits
+   3. Tell Claude what to change
+      shift+tab to approve with this feedback
+
+ ctrl+g to edit in Vim · …55556666.md · esc to
+ cancel

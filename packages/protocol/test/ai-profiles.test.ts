@@ -31,9 +31,9 @@ describe('[TC-PDPROTO-023] the claude profile at a narrow width', () => {
 	const rules = claude?.rules ?? [];
 
 	it('[TC-PDPROTO-023] reads a cut status hint and the spinner row as busy, after the waiting rules and before idle', () => {
-		expect(rules.map((rule) => rule.state)).toEqual(['waiting', 'waiting', 'busy', 'busy', 'busy', 'idle']);
+		expect(rules.map((rule) => rule.state)).toEqual(['waiting', 'waiting', 'waiting', 'waiting', 'busy', 'busy', 'busy', 'idle']);
 		// The agent runs these as RE2; these two use nothing JavaScript reads differently.
-		const [hint, spinner] = rules.slice(3, 5).map((rule) => new RegExp(rule.pattern, 'u'));
+		const [hint, spinner] = rules.slice(5, 7).map((rule) => new RegExp(rule.pattern, 'u'));
 		// Claude Code 2.1.346 at 50 columns with background shells (2026-12-14).
 		expect(hint.test('  ⏵⏵ bypass permissions on · 1 shell · esc to i…')).toBe(true);
 		expect(hint.test('  ⏵⏵ bypass permissions on · 2 shells · esc to …')).toBe(true);

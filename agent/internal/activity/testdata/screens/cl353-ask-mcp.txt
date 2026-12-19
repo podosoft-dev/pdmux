@@ -1,0 +1,41 @@
+# cursor 1 35 Claude Code 2.1.353, 110 columns, a question about an MCP tool, fullscreen layout, 2026-12-19
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /home/user/work/folders-of-many-checkouts-of-one-team/m/live
+
+
+❯ Do these one after another, one tool call per message: 1. Bash: sleep 6 && touch c.txt 2. WebFetch
+  https://example.com with prompt "title" 3. the lab add_numbers tool with a=2 b=3. Then stop.
+
+  Ran 1 shell command
+
+● Fetch(https://example.com)
+  ⎿  Received 237 bytes
+
+● Calling lab…
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Tool use
+ lab — Add Numbers Tool: (MCP)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ a: 2
+ b: 3
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ About the lab — Add Numbers Tool:
+ │ Adds two numbers
+
+ │ This tool: lab — Add Numbers
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again for this tool in this project
+   3. No
+
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

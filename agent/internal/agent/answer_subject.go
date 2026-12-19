@@ -199,6 +199,37 @@ func frameOf(lines []string, rows dialogRows, mark rune) (dialogFrame, bool) {
 	return dialogFrame{}, false
 }
 
+// planFrame is a plan's dialog as Claude Code 2.1.353 draws it (2026-12-19): a
+// `─` rule where earlier ones drew `▔`, the title, the plan, and a second `─` rule
+// with the question and the rows below it. A rule the plan's own text draws is
+// indented, so it is neither.
+func planFrame(lines []string, rows dialogRows) (dialogFrame, bool) {
+	below, ok := frameOf(lines, rows, '─')
+	if !ok || below.title != "Would you like to proceed?" || len(below.body) != 0 {
+		return dialogFrame{}, false
+	}
+	var rules []int
+	for i := rows.top - 1; i >= 0 && len(rules) < 2; i-- {
+		if isRule(lines[i], '─') && strings.HasPrefix(lines[i], "─") {
+			rules = append(rules, i)
+		}
+	}
+	if len(rules) < 2 {
+		return dialogFrame{}, false
+	}
+	plan := dialogFrame{width: below.width}
+	for _, line := range lines[rules[1]+1 : rules[0]] {
+		switch {
+		case strings.TrimSpace(line) == "":
+		case plan.title == "":
+			plan.title = strings.TrimSpace(line)
+		default:
+			plan.body = append(plan.body, line)
+		}
+	}
+	return plan, plan.titled("Ready to code?")
+}
+
 // counted is whether a counter (`1 of 2`, `2 of 2`) shows anywhere in the
 // frame: queued dialogs, or text that looks like them. Either way a person's.
 func (f dialogFrame) counted() bool {
@@ -415,6 +446,9 @@ func dialogIsAsk(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder s
 		mark = '▔' // a plan's box; the `─` rule inside it is its own
 	}
 	frame, ok := frameOf(lines, rows, mark)
+	if !ok && ask.Kind == activity.AskPlan {
+		frame, ok = planFrame(lines, rows)
+	}
 	if !ok {
 		return cutDialog(lines, rows, ask, folder, other)
 	}

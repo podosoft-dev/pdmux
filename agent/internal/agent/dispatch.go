@@ -1186,11 +1186,17 @@ func declaresPhrase(words []string) string {
 
 // projectFiles are the files a folder, or a folder above it, holds that the CLI
 // loads once that folder is trusted, and the word each one declares. Claude
-// Code 2.1.346 named each in its question (testdata/screens/cl-folder-trust-*),
+// Code 2.1.346 named each file in its question (testdata/screens/cl-folder-trust-*),
 // the last one "here or above".
+//
+// ⚠ ANY OTHER .claude COUNTS TOO. 2.1.347 also named agents, skills, commands and
+// workflows, those of a folder above included, and the hooks agents and skills
+// declare; 2.1.353 asks the same question whatever the folder loads (both
+// measured 2026-12-19), so nothing but this look finds them.
 var projectFiles = []struct{ name, word string }{
 	{filepath.Join(".claude", "settings.json"), "settings"},
 	{filepath.Join(".claude", "settings.local.json"), "settings"},
+	{".claude", "settings"},
 	{".mcp.json", "mcp"},
 }
 

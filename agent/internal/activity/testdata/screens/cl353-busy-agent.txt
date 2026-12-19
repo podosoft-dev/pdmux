@@ -1,0 +1,40 @@
+# cursor 2 33 Claude Code 2.1.353, 110 columns, the model at work beside a background agent, 2026-12-19
+
+❯ Start two Bash commands with run_in_background: "sleep 75; echo short-done" and "sleep 1500; echo
+  long-done". Then end your turn at once, do not wait or check. When one ends, answer with the single word it
+  printed.
+
+● Bash(sleep 75; echo short-done)
+  ⎿  Running in the background (↓ to manage)
+
+● Bash(sleep 1500; echo long-done)
+  ⎿  Running in the background (↓ to manage)
+
+● Both background commands are running: the 75-second one (ID bcgjhrokq) and the 1500-second one (ID
+  b1a2b3c4d). I'm ending my turn now without waiting. Each will report back with its word when it finishes.
+
+✻ Sautéed for 2s · done 6:17 AM
+
+● Background command "Sleep 75 seconds then print short-done" completed (exit code 0)
+
+● short-done
+
+  The 1500-second command (b1a2b3c4d) is still running.
+
+✻ Baked for 1s · done 6:18 AM
+
+❯ Use the Agent tool to start one subagent in the foreground with the task: run the Bash command "sleep 12"
+  and then answer "ok". Then answer "finished".
+
+● Agent(Run sleep 12 then answer ok)
+  ⎿  Backgrounded agent (↓ to manage · ctrl+o to expand)
+
+· Prestidigitating… (1s · ↓ 133 tokens · thinking)
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · 2 background tasks · esc to interrupt · ↓ to manage
+
+  ● main
+  ◯ general-purpose  Run sleep 12 then answer ok                                         0s · ↑ 20.5k tokens

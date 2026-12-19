@@ -27,7 +27,7 @@
         "planRevise": [
           "Tell Claude what to change"
         ],
-        "readOn": "2.1.347",
+        "readOn": "2.1.353",
         "typing": [
           "Send or clear your message to answer"
         ]
@@ -59,7 +59,7 @@
           "^No, exit$",
           "^Yes, I trust this folder$"
         ],
-        "text": "^Accessing workspace: (?<path>/.+?) Quick safety check: Is this a project you created or one you trust\\? \\(Like your own code, a well-known open source project, or work from your team\\)\\. If not, take a moment to review what's in this folder first\\. Claude Code'll be able to read, edit, and execute files here\\. (?:Files here can run code and change settings without asking\\. )?Security guide$",
+        "text": "^(?:Accessing workspace: (?<path>/.+?) Quick safety check: Is this a project you created or one you trust\\? \\(Like your own code, a well-known open source project, or work from your team\\)\\. If not, take a moment to review what's in this folder first\\. Claude Code'll be able to read, edit, and execute files here\\. (?:Files here can run code and change settings without asking\\. )?Security guide|Trust this folder\\? (?:│ )?(?<pathOnly>/(?:.*?[^. ])?) Files here can run code without asking\\. Learn more(?:: https://code\\.claude\\.com/docs/en/permissions)?)$",
         "top": "^─{8,}$"
       },
       "id": "claude",
@@ -123,7 +123,7 @@
         ]
       },
       "listModels": [],
-      "model": "\\s(?P<model>[A-Z][\\w.\\- ]*?) with (?P<effort>\\w+) effort\\b",
+      "model": "\\s(?P<model>[A-Z][\\w.\\- ]*?)(?: with (?P<effort>\\w+) effort\\b| · (?:Claude [A-Z]\\w+|API Usage Billing)$)",
       "names": [
         "claude"
       ],
@@ -135,6 +135,14 @@
         },
         {
           "pattern": "^\\s*Do you want to proceed\\?",
+          "state": "waiting"
+        },
+        {
+          "pattern": "(?:^\\s*|\\s·\\s)esc(?: to)?$",
+          "state": "waiting"
+        },
+        {
+          "pattern": "^\\s*Send or clear your message\\b",
           "state": "waiting"
         },
         {

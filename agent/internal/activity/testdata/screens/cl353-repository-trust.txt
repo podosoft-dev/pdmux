@@ -1,0 +1,12 @@
+# cursor 1 7 Claude Code 2.1.353, 110 columns, the question about the repository a start in a folder of it asks; the folder is generic, 2026-12-19
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this repository?
+
+ /home/user/work/folders-of-many-checkouts-of-one-team/m/repo
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this repository
+
+ enter to confirm · esc to cancel

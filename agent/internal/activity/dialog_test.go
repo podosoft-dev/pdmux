@@ -314,6 +314,7 @@ func TestFolderTrustPatterns(t *testing.T) {
 			Text     string   `json:"text"`
 			Accepts  bool     `json:"accepts"`
 			Path     string   `json:"path"`
+			PathOnly string   `json:"pathOnly"`
 			Declares []string `json:"declares"`
 		} `json:"cases"`
 	}
@@ -322,7 +323,7 @@ func TestFolderTrustPatterns(t *testing.T) {
 	}
 
 	t.Run("[TC-PDPROTO-045] reads every recorded question as the table says, from the rows the screen shows", func(t *testing.T) {
-		if len(table.Cases) != len(trustWordings)+len(trustForms) {
+		if len(table.Cases) != len(trustWordings)+len(trustForms)+3 { // and three of 2.1.353's
 			t.Fatalf("%d cases", len(table.Cases))
 		}
 		for _, entry := range table.Cases {
@@ -332,7 +333,7 @@ func TestFolderTrustPatterns(t *testing.T) {
 			}
 			match, accepts := trust.Match(lines)
 			words, _ := trust.Declared(lines)
-			if accepts != entry.Accepts || match.Path != entry.Path || !slices.Equal(words, entry.Declares) {
+			if accepts != entry.Accepts || match.Path != entry.Path+entry.PathOnly || !slices.Equal(words, entry.Declares) {
 				t.Errorf("%s: accepts %v path %q declares %q", entry.Screen, accepts, match.Path, words)
 			}
 		}

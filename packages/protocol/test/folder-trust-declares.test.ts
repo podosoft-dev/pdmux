@@ -15,6 +15,8 @@ interface Case {
 	text: string;
 	accepts: boolean;
 	path?: string;
+	/** The folder, where the question never says what trusting it loads. */
+	pathOnly?: string;
 	declares: string[];
 }
 
@@ -49,19 +51,25 @@ describe('[TC-PDPROTO-045] the folder-trust question is accepted only as the pla
 		});
 
 	it('[TC-PDPROTO-045] reads every recorded question the way the agent does', () => {
-		expect(table.cases.map((entry) => entry.screen)).toHaveLength(14);
-		// The plain question as Claude Code 2.1.346 and 2.1.347 draw it: the only two forms accepted.
-		expect(table.cases.filter((entry) => entry.accepts).map((entry) => entry.screen)).toEqual(['cl-folder-trust', 'cl347-folder-trust']);
+		expect(table.cases.map((entry) => entry.screen)).toHaveLength(17);
+		// The plain question as Claude Code 2.1.346 and 2.1.347 draw it, and the one 2.1.353 asks
+		// about every folder, with and without the address of its link: the only forms accepted.
+		expect(table.cases.filter((entry) => entry.accepts).map((entry) => entry.screen)).toEqual([
+			'cl-folder-trust',
+			'cl347-folder-trust',
+			'cl353-folder-trust',
+			'cl353-folder-trust-url',
+		]);
 		for (const entry of table.cases) {
 			const accepted = whole(dialog.text, entry.text);
-			expect([entry.screen, accepted !== null, accepted?.groups?.path, declared(entry.text)]).toEqual([entry.screen, entry.accepts, entry.path, entry.declares]);
+			expect([entry.screen, accepted !== null, accepted?.groups?.path, accepted?.groups?.pathOnly, declared(entry.text)]).toEqual([entry.screen, entry.accepts, entry.path, entry.pathOnly, entry.declares]);
 		}
 	});
 
 	it('[TC-PDPROTO-045] accepts no wording that names something to load, one no CLI has drawn yet included', () => {
 		for (const plain of table.cases.filter((entry) => entry.accepts).map((entry) => entry.text)) {
 			for (const loads of ['Trusting this folder loads .claude/agents.', 'Trusting this folder loads nothing.', 'Plugins: lab.']) {
-				expect([loads, whole(dialog.text, plain.replace(' Security guide', ` ${loads} Security guide`))]).toEqual([loads, null]);
+				expect([loads, whole(dialog.text, plain.replace(/ (Security guide|Learn more)/, ` ${loads} $1`))]).toEqual([loads, null]);
 			}
 		}
 	});

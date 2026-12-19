@@ -1,0 +1,13 @@
+# cursor 17 9 Claude Code 2.1.353, 50 columns, a prompt over four rows, 2026-12-19
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Haiku 5.5 · Claude Max
+ ▝▝   ▝▝   /…/of-one-team-checkouts/m/live
+
+
+──────────────────────────────────────────────────
+❯ a long line that goes on and on past the end
+  of the row so that the box has to wrap it to
+  the next row of the terminal, twice at least
+  in a narrow one
+──────────────────────────────────────────────────
+  ⏸ manual mode on  ctrl+y to paste deleted text

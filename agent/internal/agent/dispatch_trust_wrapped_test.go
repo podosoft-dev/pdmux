@@ -15,8 +15,10 @@ import (
 // columns: broken at a space when the next word does not fit (the space is not
 // drawn), and inside a word wider than a row, one column early when a wide
 // character does not fit. TestDrawnFolder holds it against the recorded ones.
-func drawnFolder(folder string) []string {
-	const width = 98
+func drawnFolder(folder string) []string { return drawnFolderAt(folder, 98) }
+
+// drawnFolderAt is the rows of folder in width columns.
+func drawnFolderAt(folder string, width int) []string {
 	rows := []string{""}
 	last := func() *string { return &rows[len(rows)-1] }
 	for i, word := range strings.Split(folder, " ") {

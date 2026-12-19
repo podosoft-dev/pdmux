@@ -786,7 +786,7 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   them. A server before it drops the result's field.
 - `acceptFolderTrust` (default `false`), under the same condition, lets that `start` accept the
   CLI's question about trusting the folder it starts in, when the screen matches the profile's
-  `folderTrust` as a whole and the folder its `text` captures in the group `path` is the `cwd`
+  `folderTrust` as a whole and the folder its `text` captures (group `path`, or `pathOnly`) is the `cwd`
   this start named, with `~` expanded and links resolved, on every read. `folderTrustAccepted`
   (default `false`) says the agent pressed accept. Either dialog may come alone, in either order.
   Sent only to an agent from 0.1.49, as `acceptBypassWarning` is.
@@ -798,12 +798,13 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - `folderTrustDeclares` (default `[]`) is why a start left the folder-trust question to a person,
   beside `folderTrustAccepted: false` and `START_WAITING`: words from the closed list
   `FOLDER_TRUST_DECLARES` (`settings`, `hooks`, `mcp`) for what the question named and what the
-  agent found in the folder and the folders above it (`.claude/settings.json` and
-  `.claude/settings.local.json` are `settings`, `.mcp.json` is `mcp`; looked for with `lstat`
-  only). An agent answers the question only where both are empty. On the wire the words are open
-  strings (at most 8, each at most 32 characters): a word a newer agent adds does not reject the
-  frame, and the server keeps only the words it knows. A server before the field drops it; an
-  agent before 0.1.49 sends none.
+  agent found in the folder and the folders above it (a `.claude` entry is `settings`, an
+  `.mcp.json` is `mcp`; looked for with `lstat` only; an agent before 0.1.54 counted above the
+  folder only `.claude/settings.json` and `.claude/settings.local.json` as `settings`). An agent
+  answers the question only where both are empty. On the wire the words are open strings (at most 8,
+  each at most 32 characters): a word a newer agent adds does not reject the frame, and the server
+  keeps only the words it knows. A server before the field drops it; an agent before 0.1.49 sends
+  none.
 - `folderTrustWhy` (optional) is why a start left the question to a person when the declares
   words do not say it: `home` (the folder is the home folder, a folder above it or `/`), `below`
   (beside the declares words: what was found is in a folder below, not in the folder or above),
@@ -827,7 +828,9 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - The profile's `folderTrust.text` is the plain question alone, the key every agent reads, so no
   agent accepts a wording that names something to load. `folderTrust.declares` holds one pattern
   for each word, searched for in the question's text; it never accepts anything, and an agent
-  before 0.1.49 ignores the key.
+  before 0.1.49 ignores the key. A question that never says what trusting the folder loads (Claude
+  Code 2.1.353) names the folder in the group `pathOnly` instead of `path`. Only an agent from
+  0.1.54 reads that group; an older one finds no folder, presses nothing, and a person answers.
 - ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
   tmux. A name can change under a running workflow; the id cannot.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of

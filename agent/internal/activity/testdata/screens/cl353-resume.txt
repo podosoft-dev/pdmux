@@ -1,0 +1,14 @@
+# cursor 2 8 Claude Code 2.1.353, 110 columns, the list of sessions `--resume` opens with, 2026-12-19
+user@host:~/work/issue-42$ claude --resume --setting-sources project,local
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session
+
+  ⌕ type to search
+    live
+
+  ❯ Touch a.txt with sleep
+    6 seconds ago · HEAD · 427.7KB
+
+  space to preview · enter to resume · ctrl+a to show all projects · ctrl+b to only show current branch ·
+  ctrl+r to rename · ctrl+e to archive · esc to close

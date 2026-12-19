@@ -1026,7 +1026,8 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   again*, a rule saved in a settings file): no answer the run sends means one.
 - **The agent presses, by the words on the screen.** The run sends what the answer means, never a
   key. The agent looks at the screen before each key, finds the dialog's rows by their words (the
-  program's profile, beside the dialogs recorded from Claude Code 2.1.347), and presses nothing it
+  program's profile, beside the dialogs recorded from Claude Code 2.1.347 and
+  2.1.353), and presses nothing it
   does not recognise; that goes to a person with the reason. It presses only with the cursor on
   the first row: in that CLI a permission's second row is a field that saves a rule, and a digit
   pressed there is typed into it. Allow presses the digit 1 on a row that reads exactly `Yes`, and
@@ -1438,9 +1439,11 @@ judgement. The recipe below, with `planBypass`, is for what auto mode does not c
    a reworded dialog, or a question after these. **The folder-trust question is accepted only for
    a folder with nothing for the CLI to load**: never when the question names something
    (project settings, hooks, MCP servers), and never when the folder or a folder above it, up to
-   the home folder, has a `.claude/settings.json`, `.claude/settings.local.json` or `.mcp.json`
-   (agent 0.1.49 looks before any key, whatever the question says; an older agent only leaves
-   every wording but the plain one to a person). That start waits, its output names what the
+   the home folder, has a `.claude` entry or an `.mcp.json`. The agent looks before any key,
+   whatever the question says, and Claude Code 2.1.353 no longer says it: that question is
+   answered by an agent from 0.1.54 only. Before 0.1.54 an agent looked above the folder for
+   `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` alone; one before 0.1.49
+   looks at nothing and is not asked to answer. That start waits, its output names what the
    folder has (`folderTrustDeclares`: `settings`, `hooks`, `mcp`), and the run page says why.
    Agent 0.1.49 also waits for the home folder and every folder above it, for a folder with a
    `.claude` entry or an `.mcp.json` anywhere below it (in any letter case), for a folder another

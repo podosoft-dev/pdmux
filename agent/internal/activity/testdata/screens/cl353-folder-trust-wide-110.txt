@@ -1,0 +1,12 @@
+# cursor 1 7 Claude Code 2.1.353, 110 columns, the folder-trust question about a path in one row, with wide characters; the folder is generic, as wide as the real one, 2026-12-19
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /home/user/work/folders-of-many-checkouts-of-one-team/m/긴이름의폴더입니다/두번째폴더/세번째폴더/연습
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

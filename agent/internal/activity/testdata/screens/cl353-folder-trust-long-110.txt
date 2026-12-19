@@ -1,0 +1,13 @@
+# cursor 1 8 Claude Code 2.1.353, 110 columns, the folder-trust question about a path broken in a name; the folder is generic, as wide as the real one, 2026-12-19
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /home/user/work/folders-of-many-checkouts-of-one-team/m/folders-of-many-checkouts/a-folder-with-a-rather-l
+ │ ong-name-for-one-checkout/and-a-second-one/run
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

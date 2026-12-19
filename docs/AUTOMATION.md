@@ -336,8 +336,10 @@ that state stands (`source: hook`) until one of these says the turn is over:
 - while the hook says `waiting`: the CLI's input box, idle, for 3 seconds. A question, a
   permission or a plan dialog takes the box's place while it is open, so the box coming back
   means the dialog closed. The box is the prompt row with the box's top border right above it;
-  a prompt's echo in the scrollback has no border, and at 50 columns the plan dialog's footer
-  wraps so the waiting rule does not see it (measured on 2.1.346);
+  a prompt's echo in the scrollback has no border. At 50 columns the plan dialog's footer wraps
+  inside `esc to cancel`, and the profile reads its cut end as waiting too (measured on 2.1.346
+  and 2.1.353). Text typed while a question is open moves the footer away and puts a box below
+  the question; `Send or clear your message to answer` above that box still reads as waiting;
 - while the hook says `busy`: a screen that reads idle and has not changed for 90 seconds,
   with no hook event in that time. It ends as `interrupt` with `source: quiet`. During a
   four-minute turn at 50 columns, with a background shell and a foreground tool call, the
@@ -825,27 +827,52 @@ asking.` The profile lists the two known forms, with that sentence and without i
 else: a question that differs from both in any other way is a form no agent knows, and the start
 waits for a person (`START_WAITING`, with no cause in the record).
 
+Claude Code 2.1.353 (measured 2026-12-19, at 40 to 120 columns) asks another question, and **it no
+longer says what trusting the folder loads**:
+
+```
+ Trust this folder?
+
+ /path/to/folder
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+```
+
+A path that does not fit on one row stands behind a gutter (`│ `), and the address of `Learn more`
+follows it in a terminal the CLI draws no links in. The rows are the same for an empty folder and
+for one with hooks, permissions, an `.mcp.json`, agents or skills, so there the agent's own look
+(below) is the only thing that tells them apart. The profile names the folder of this question in
+the group `pathOnly`, which only an agent from 0.1.54 reads; an older agent finds no folder in the
+question and leaves it to a person. Inside a repository, or in a worktree, the CLI asks `Trust this
+repository?` about the repository instead of the folder: that always waits for a person, as the
+older question about a folder *and its repository* did. So does a folder whose name ends with a full
+stop: a sentence drawn after the folder must not be read as part of its name.
+
 **pdmux answers the question only where it names nothing to load.** The profile's `folderTrust.text`
 is the plain question above and nothing else; it is the key every agent reads, an older one
 included, so no agent accepts a wording that names anything. The profile's `folderTrust.declares`
 (one pattern for each of `settings`, `hooks` and `mcp`, searched for in the question; an agent
 before 0.1.49 ignores it) only says what a wording named. The wording is not relied on either: a
 newer CLI may say it differently. Before any key, the agent looks in the folder and in each folder
-above it, up to the home folder or the file system root, for `.claude/settings.json`,
-`.claude/settings.local.json` and `.mcp.json`. It only checks that a name is there (`lstat`) and
-never opens or reads a file. The home folder's own `.claude` is the account's settings and is not
-counted there; a `.mcp.json` in the home folder is. If any is there, or the question names
-anything, the start waits for a person, whatever the screen said.
-A start folder whose path does not fit on one line of the CLI's question (about 98 characters in a
-100-column terminal) is drawn over several rows. The agent takes them for the start's folder only
-when they are exactly what the CLI draws for that whole path: rows right below each other with the
-same margin, each one broken where it had no room for what follows, in the middle of a name or at a
-space, which the CLI then leaves out (measured with Claude Code 2.1.347, wide characters included).
-Because the left-out space does not show, `issue 42` and `issue42` broken there look the same: when
-a folder on the host would be drawn like the start's, or the agent cannot list the folders to see,
-the start waits for a person. So does every other path that is not letter for letter the start's. An
-agent older than 0.1.49 is not asked to answer these questions at all, so its start waits for a
-person.
+above it, up to the home folder or the file system root, for a `.claude` entry (settings, and
+the agents, skills, commands and workflows 2.1.347 named too; an agent before 0.1.54 looked above
+the folder for `.claude/settings.json` and `.claude/settings.local.json` alone) and an `.mcp.json`.
+It only checks that a name is there (`lstat`) and never opens or reads a file. The home folder's own
+`.claude` is the account's settings and is not counted there; a `.mcp.json` in the home folder is.
+If any is there, or the question names anything, the start waits for a person, whatever the screen
+said. A start folder whose path does not fit on one line of the CLI's question (98 characters in a
+100-column terminal, 96 since 2.1.353) is drawn over several rows. The agent takes them for the
+start's folder only when they are exactly what the CLI draws for that whole path: rows right below
+each other with the same margin, each one broken where it had no room for what follows, in the
+middle of a name or at a space, which the CLI then leaves out (measured with Claude Code 2.1.347 and
+2.1.353, wide characters included). Because the left-out space does not show, `issue 42` and
+`issue42` broken there look the same: when a folder on the host would be drawn like the start's, or
+the agent cannot list the folders to see, the start waits for a person. So does every other path
+that is not letter for letter the start's. An agent older than 0.1.49 is not asked to answer these
+questions at all, so its start waits for a person.
 
 **The CLI keeps the answer for good.** Claude Code stores it for the host account in its own
 settings file in the home folder (`~/.claude.json`, `projects["<folder>"].hasTrustDialogAccepted`)

@@ -21,5 +21,5 @@ const (
 	ConstantsSHA256 = "45db278feed8be8bc3417ac601ea900b962c368c5b77bc30ba61782830e81eb9"
 	// AIProfilesSHA256 is sha256 of packages/protocol/schema/ai-profiles.json,
 	// the built-in AI profiles whose TS source is packages/protocol/src/ai-profiles.ts.
-	AIProfilesSHA256 = "437dcab4da7c38be1afcff7c11c7d891fab20b3db77ba9e3840dc435bf2e4cdd"
+	AIProfilesSHA256 = "df073081406237a280adc406a4961ca779484fd6fa02808108274a95332c91b7"
 )

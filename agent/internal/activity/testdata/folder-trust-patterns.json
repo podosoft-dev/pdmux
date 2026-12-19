@@ -1,5 +1,5 @@
 {
-  "about": "What the Claude profile's folder-trust patterns read in each recorded question (screens/cl-folder-trust*.txt, Claude Code 2.1.346, 100 columns, 2026-12-14, and screens/cl347-folder-trust*.txt, Claude Code 2.1.347, 2026-12-15; cl-folder-trust-plugin is the settings wording a review reported for settings that enable a plugin). `text` is the dialog's rows as the agent joins them. The agent's test (Go) and the contract's test (JavaScript) both read this file, so the two engines must agree on it: `accepts` and `path` from `text`, which is the plain question alone, and `declares` from the patterns under `declares`, each searched for in the text.",
+  "about": "What the Claude profile's folder-trust patterns read in each recorded question (screens/cl-folder-trust*.txt, Claude Code 2.1.346, 100 columns, 2026-12-14, and screens/cl347-folder-trust*.txt, Claude Code 2.1.347, 2026-12-15; cl-folder-trust-plugin is the settings wording a review reported for settings that enable a plugin). `text` is the dialog's rows as the agent joins them. The agent's test (Go) and the contract's test (JavaScript) both read this file, so the two engines must agree on it: `accepts` and `path` from `text`, which is the plain question alone, and `declares` from the patterns under `declares`, each searched for in the text. The screens/cl353-folder-trust* are Claude Code 2.1.353, 2026-12-19: its question never says what the folder loads, so it names the folder in pathOnly, a group an agent before 0.1.54 does not read.",
   "cases": [
     {
       "screen": "cl-folder-trust",
@@ -119,6 +119,26 @@
       "declares": [
         "mcp"
       ]
+    },
+    {
+      "screen": "cl353-folder-trust",
+      "text": "Trust this folder? /home/user/work/issue-42 Files here can run code without asking. Learn more",
+      "accepts": true,
+      "pathOnly": "/home/user/work/issue-42",
+      "declares": []
+    },
+    {
+      "screen": "cl353-folder-trust-url",
+      "text": "Trust this folder? /home/user/work/issue-42 Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions",
+      "accepts": true,
+      "pathOnly": "/home/user/work/issue-42",
+      "declares": []
+    },
+    {
+      "screen": "cl353-folder-trust-home",
+      "text": "Trust this folder? /home/user/work/folders-of-many-checkouts-of-one-team/m/home This is your home folder, so Yes lasts for this session only. Files here can run code without asking. Learn more",
+      "accepts": false,
+      "declares": []
     }
   ]
 }

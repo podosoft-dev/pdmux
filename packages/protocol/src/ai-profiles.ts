@@ -148,7 +148,8 @@ export const aiProfileSchema = z.object({
 	 * `path`, `(?<path>…)`: the agent answers only when that is the folder the start itself
 	 * named, as the CLI writes it, and only when that is the whole question: a wording that names
 	 * something trusting the folder loads is never accepted. `declares` says what such a wording
-	 * named.
+	 * named. A question that never says what it loads names the folder in `pathOnly` instead,
+	 * which only an agent from 0.1.54 reads: an older one leaves it to a person.
 	 */
 	folderTrust: aiProfileDialogSchema.optional(),
 	answers: aiProfileAnswersSchema.optional(),
@@ -182,6 +183,13 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			// end with this line.
 			{ state: 'waiting', pattern: '(?i)\\besc to cancel$' },
 			{ state: 'waiting', pattern: '^\\s*Do you want to proceed\\?' },
+			// ⚠ A NARROW PANE WRAPS THAT LINE, in the middle of its last hint: a plan at 50 columns
+			// and a question with several answers at 30 end in `· esc to` and `cancel` (2.1.353,
+			// 2026-12-19), and the prompt's own echo above them would read idle.
+			{ state: 'waiting', pattern: '(?:^\\s*|\\s·\\s)esc(?: to)?$' },
+			// Text typed while a question is open keeps the input box below it, and this row takes
+			// the place of the question's last one (2.1.347 and 2.1.353).
+			{ state: 'waiting', pattern: '^\\s*Send or clear your message\\b' },
 			// The status line while a turn runs, wide or narrow.
 			{ state: 'busy', pattern: '\\besc to interrupt\\b' },
 			// ⚠ A NARROW PANE CUTS THAT HINT. Claude Code 2.1.346 at 50 columns with a background
@@ -202,7 +210,9 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			{ state: 'idle', pattern: '^❯[ \\x{00A0}]' },
 		],
 		prompt: '^❯[ \\x{00A0}]',
-		model: '\\s(?P<model>[A-Z][\\w.\\- ]*?) with (?P<effort>\\w+) effort\\b',
+		// The second row of its header: `Opus 5.5 with xhigh effort · Claude Max`, and without an
+		// effort `Opus 5.5 · Claude Max` (2.1.353, which shows the effort beside the input box).
+		model: '\\s(?P<model>[A-Z][\\w.\\- ]*?)(?: with (?P<effort>\\w+) effort\\b| · (?:Claude [A-Z]\\w+|API Usage Billing)$)',
 		// Flags as `claude --help` lists them (2.1.340).
 		launch: {
 			command: 'claude',
@@ -272,16 +282,32 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 		// plain question and in every wording that names something. `text` takes the question
 		// with that sentence or without it, and nothing else: any other change to the question
 		// is a form no agent knows, and a person answers it.
+		//
+		// ⚠ 2.1.353 ASKS WITHOUT SAYING WHAT TRUSTING THE FOLDER LOADS. Read off it at 40 to 120
+		// columns (2026-12-19, testdata/screens/cl353-folder-trust*), it asks `Trust this folder?`
+		// in the same words about an empty folder and about one with hooks, permissions, MCP
+		// servers or agents, so only the agent's own look at the folder tells them apart. It
+		// names the folder in `pathOnly`, which an agent before 0.1.54 does not read: that agent
+		// looks for less above the folder than the older question named, and finds no folder
+		// here, so a person answers. A path of several rows stands behind a gutter (`│ `), and the
+		// address follows `Learn more` in a terminal the CLI draws no links in. A folder inside a
+		// repository, or a worktree, is asked about as `Trust this repository?`: a person's.
+		// `pathOnly` never ends with a full stop, so a sentence drawn after the folder (the home
+		// folder's `so Yes lasts for this session only.`) is not read as part of its name; a
+		// folder whose own name ends with one is a person's too.
 		folderTrust: {
 			top: '^─{8,}$',
 			text:
-				'^Accessing workspace: (?<path>/.+?) ' +
+				'^(?:Accessing workspace: (?<path>/.+?) ' +
 				'Quick safety check: Is this a project you created or one you trust\\? ' +
 				'\\(Like your own code, a well-known open source project, or work from your team\\)\\. ' +
 				"If not, take a moment to review what's in this folder first\\. " +
 				"Claude Code'll be able to read, edit, and execute files here\\. " +
 				'(?:Files here can run code and change settings without asking\\. )?' +
-				'Security guide$',
+				'Security guide|' +
+				'Trust this folder\\? (?:│ )?(?<pathOnly>/(?:.*?[^. ])?) ' +
+				'Files here can run code without asking\\. ' +
+				'Learn more(?:: https://code\\.claude\\.com/docs/en/permissions)?)$',
 			declares: {
 				settings: 'Trusting this folder loads .*\\.claude/settings(?:\\.local)?\\.json',
 				hooks: 'This folder configures hooks|\\(runs commands\\)',
@@ -292,13 +318,14 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			cursor: '❯',
 			footer: '^enter to confirm · esc to cancel$',
 		},
-		// Read on Claude Code 2.1.347 (2026-12-15). A Bash permission's rows are `Yes` / `Yes, and
+		// Read on Claude Code 2.1.347 (2026-12-15) and again on 2.1.353 (2026-12-19), which has the
+		// same words. A Bash permission's rows are `Yes` / `Yes, and
 		// don’t ask again for: …` (an edit field: a digit there is typed into the rule) / `Yes, and
 		// switch to auto mode …` / `No`; a question's last row opens a field; a plan in `plan` mode
 		// shows the three plan rows below. The rows a `planBypass` start shows were not read, so
 		// `planBypass` and `planAcceptEdits` are empty and such an approval goes to a person.
 		answers: {
-			readOn: '2.1.347',
+			readOn: '2.1.353',
 			cursor: '❯',
 			allow: ['Yes'],
 			freeText: ['Type something else'],

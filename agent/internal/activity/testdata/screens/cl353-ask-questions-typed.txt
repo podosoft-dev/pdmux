@@ -1,0 +1,40 @@
+# cursor 12 36 Claude Code 2.1.353, 110 columns, a question while the input box holds text, 2026-12-19
+      1 one
+      2 two
+
+● Update(b.txt)
+  ⎿  Rejected update to b.txt
+      1  one
+      2 -two
+      2 +three
+
+❯ Use the AskUserQuestion tool to ask me one question: Which name should the new function use: sum_all or
+  total? Give exactly these two options with short descriptions.
+
+● Declined to answer Claude's questions:
+  ⎿  · Which name should the new function use: sum_all or total? (sum_all / total)
+
+❯ Use the AskUserQuestion tool once with two questions: first a multiSelect question "Which checks should
+  run?" with options lint, test, build; second a single question "Which branch?" with options main and dev.
+  Short descriptions.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Checks   Branch   Submit
+
+  Which checks should run?
+    1. [ ] lint
+           Run the linter over the code.
+    2. [ ] test
+           Run the test suite.
+    3. [ ] build
+           Compile or bundle the project.
+    4. [ ] Type something else
+       Next
+
+
+  Send or clear your message to answer · ctrl+s to stash
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ half typed
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on

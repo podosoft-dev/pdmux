@@ -1,0 +1,14 @@
+# cursor 1 9 Claude Code 2.1.353, 100 columns, the folder-trust question in a new folder with hooks in .claude/settings.json and a .mcp.json; the folder is generic, 2026-12-19
+user@host:~/work/issue-42$ claude --model haiku
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ /home/user/work/issue-42
+
+ Files here can run code without asking. Learn more: https://code.claude.com/docs/en/permissions
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel
