@@ -5,6 +5,7 @@ import type { ExecResult } from "@pdmux/protocol";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AppException } from "../common/app-exception";
 import { cleanEngineRuns, engineRun, flow, HOST, ORG, OWNER, type EngineRun, type Json } from "./engine-run.fixture";
+import { pendingView } from "./exec-pending";
 import { runForReadKey, runForSharedReader } from "./run-redaction";
 import { HOST_EXEC_CAPACITY } from "./workflow-engine";
 import type { RunDetail, StepView } from "./workflows.service";
@@ -27,6 +28,8 @@ interface Asked {
   readonly sentAt: number[];
   /** When each command was to leave for the host, also one that did not, in seconds after the first. */
   readonly triedAt: number[];
+  /** What the audit got of `go`: its exit code or error, and of the last of a row how many it says came between. */
+  audited: string[];
   /** What failed or stopped for a person, as it was told. */
   told: string[];
   /** Time goes on by `ms`, half a minute at a time, with the sweep every minute as the server runs it. */
@@ -39,8 +42,13 @@ async function host(...fates: Fate[]): Promise<Asked> {
   const times: number[] = [];
   const tries: number[] = [];
   const told: string[] = [];
+  const audited: string[] = [];
   let count = 0;
   const f: EngineRun = await engineRun({
+    audit: ({ action, metadata }) => {
+      if (action !== "workflow.exec" || metadata?.command !== "go") return;
+      audited.push(`${String(metadata.code ?? metadata.exitCode)}${"alikeBetween" in metadata ? ` +${String(metadata.alikeBetween)} at ${(Date.parse(String(metadata.at)) - tries[0]!) / SECOND}` : ""}`);
+    },
     exec: {
       run: async (_organizationId, _hostId, input) => {
         const fate = input.command === "go" ? fates[Math.min(count++, fates.length - 1)]! : DONE;
@@ -62,7 +70,7 @@ async function host(...fates: Fate[]): Promise<Asked> {
     },
   });
   return {
-    f, told,
+    f, told, audited,
     get sentAt() { return times.map((time) => (time - times[0]!) / SECOND); },
     get triedAt() { return tries.map((time) => (time - tries[0]!) / SECOND); },
     async pass(ms) {
@@ -151,7 +159,8 @@ describe("a command that is not finished yet", () => {
     expect(h.sentAt).toHaveLength(61);
     expect(many.output?.pending).toMatchObject({ calls: 61 });
     expect(many.output).not.toHaveProperty("previousAttempts");
-    expect(JSON.stringify(many.output).length - JSON.stringify(few.output).length).toBe(1);
+    // The count of the calls, and of those the audit left out, have a digit more.
+    expect(JSON.stringify(many.output).length - JSON.stringify(few.output).length).toBe(2);
     expect(JSON.stringify(many.output).length).toBeLessThan(8_000);
     expect(await h.f.db.getRepository(WorkflowStep).count({ where: { runId: id, nodeId: "go" } })).toBe(1);
   });
@@ -330,6 +339,59 @@ describe("a host that is away while a command waits to be finished", () => {
     expect(h.triedAt).toHaveLength(4);
     expect(await viewOf(h.f, id)).toMatchObject({ status: "failed", attempt: 3, code: "HOST_OFFLINE" });
     expect(await viewOf(h.f, id)).not.toHaveProperty("pending");
+  });
+});
+
+describe("the audit of a command that waits", () => {
+  it("[TC-PDAUTO-549] has the first and the last of the answers that are alike, with how many came between, also across a restart", async () => {
+    const h = await host(...Array.from({ length: 60 }, () => NOT_YET), DONE);
+    const { id } = await h.f.start(work());
+    expect(h.audited).toEqual(["75"]);
+    await h.pass(30 * MINUTE);
+    h.f.restart();
+    await h.pass(30 * MINUTE);
+    expect((await h.f.run(id)).status).toBe("succeeded");
+    expect(h.audited).toEqual(["75", "75 +58 at 3540", "0"]);
+    expect((await rowOf(h.f, id)).output?.pending).not.toHaveProperty("alike");
+  });
+
+  it("[TC-PDAUTO-549] has every answer that differs from the one before it, and says the same of a host that is away", async () => {
+    const other: Fate = { exitCode: 76 };
+    const h = await host(NOT_YET, NOT_YET, NOT_YET, other, NOT_YET, "offline", "offline", "offline", NOT_YET, { exitCode: 1 });
+    await h.f.start(work(go({ exitCodes: [75, 76] })));
+    await h.pass(10 * MINUTE);
+    expect(h.audited).toEqual(["75", "75 +1 at 120", "76", "75", "HOST_OFFLINE", "HOST_OFFLINE +1 at 420", "75", "1"]);
+  });
+
+  it("[TC-PDAUTO-549] has the last one when the wait ends without another answer: at its limit, at a cancel, when the answer is lost", async () => {
+    const late = await host(NOT_YET);
+    await late.f.start(work(go({ limitMinutes: 3 })));
+    await late.pass(5 * MINUTE);
+    expect(late.audited).toEqual(["75", "75 +2 at 180"]);
+
+    const cancelled = await host(NOT_YET);
+    const { id } = await cancelled.f.start(work());
+    await cancelled.pass(2 * MINUTE);
+    await cancelled.f.service.cancelRun(ORG, id, OWNER);
+    await cancelled.pass(2 * MINUTE);
+    expect(cancelled.audited).toEqual(["75", "75 +1 at 120"]);
+
+    const lost = await host(NOT_YET, NOT_YET, "silent");
+    await lost.f.start(work());
+    await lost.pass(2 * MINUTE);
+    expect(lost.audited).toEqual(["75", "75 +0 at 60", "AGENT_SILENT"]);
+  });
+
+  it("[TC-PDAUTO-549] keeps its count on a step that has not looked at its first answer yet, which does not wait so far", () => {
+    const pending = { alike: { last: { exitCode: 75 }, more: 0 } };
+    expect(pendingView({ status: "running", code: null, wakeKind: null, wakeAt: null, output: { exitCode: 75, pending } })).toEqual({ output: { exitCode: 75 } });
+  });
+
+  it("[TC-PDAUTO-549] has every attempt of a command that does not wait", async () => {
+    const h = await host("offline");
+    await h.f.start(work());
+    await h.pass(5 * MINUTE);
+    expect(h.audited).toEqual(["HOST_OFFLINE", "HOST_OFFLINE", "HOST_OFFLINE", "HOST_OFFLINE"]);
   });
 });
 

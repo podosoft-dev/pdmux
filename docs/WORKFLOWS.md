@@ -2291,7 +2291,10 @@ exit codes that say so, and the step waits instead of failing:
 - **What it leaves.** One object, however many calls there were. The step in the API has `pending`: `since`, `until`, `calls` (how many said "not
   yet", the one at the limit too), `lastAt` and `nextAt` (when it runs again; null while it runs, waits for a retry or a place, and once the step is over). While the step goes on, `output` has the last call's `exitCode`
   and the last 2048 characters of its `stdout` and `stderr`. `firstStartedAt` is the first call's start, and what each call reported to have cost (§3.16.2) is in the
-  run's sum. Every call is one `workflow.exec` audit row, as every command is.
+  run's sum.
+- **In the audit** a command is one `workflow.exec` row, but calls of a wait that were answered alike, one after another (the same exit code, or
+  the same error where the host was away), are two: the first, and the last with how many came between (`alikeBetween`) and when it was (`at`). An answer
+  that differs from the one before it is always written.
 - **A dry run** runs the command for real and waits the same. A trace (§5.7) takes such an exit code for the failure it is at the limit.
 
 ### 3.17 Ending the CLI: `agent.stop`

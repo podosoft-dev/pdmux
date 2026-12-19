@@ -31,7 +31,7 @@ export function keptPending(output: Output | null | undefined): { pending?: Outp
 
 /** The wait once an answer ended it: how long it took stays, what the last of its calls printed does not. */
 function endedPending(output: Output | null | undefined): { pending?: Output } {
-  const { last: _last, ...pending } = keptPending(output).pending ?? {};
+  const { last: _last, alike: _written, ...pending } = keptPending(output).pending ?? {};
   return Object.keys(pending).length > 0 ? { pending } : {};
 }
 
@@ -158,6 +158,43 @@ export function nextUnsentCall(output: Output | null | undefined, { everySec }: 
   return { at: new Date(Math.min(now + everySec * 1_000, until)), output: { ...attempts, ...keptLost(output), ...wait } };
 }
 
+/** Calls of a wait answered alike, one after another: the last of them as the audit has it, and how many came after the first. */
+interface AlikeCalls {
+  last: Output;
+  more: number;
+}
+
+function alikeCalls(output: Output | null | undefined): AlikeCalls | null {
+  const held = heldPending(output)?.alike;
+  return isOutput(held) && isOutput(held.last) && typeof held.more === "number" ? { last: held.last, more: held.more } : null;
+}
+
+const sameAnswer = (one: Output, other: Output): boolean => one.exitCode === other.exitCode && one.code === other.code && one.timedOut === other.timedOut;
+
+/** The last of the alike calls the step holds, when the audit has only the first: for the end of their wait, and for an answer that differs. */
+export function lastAlikeCall(output: Output | null | undefined): Output | null {
+  const alike = alikeCalls(output);
+  return alike && alike.more > 0 ? { ...alike.last, alikeBetween: alike.more - 1 } : null;
+}
+
+/**
+ * What the audit gets of a command's answer, and the step's wait to be kept with that. `call` is what an audit row says of it;
+ * `waits`: the step goes on waiting after it.
+ *
+ * ⚠ A WAIT OF A WEEK ASKS 20,160 TIMES, and a row for each would bury what people did. Of calls answered alike the audit has the first and
+ * the last, which says when it was (`at`) and how many came between (`alikeBetween`). Nothing else is left out: an answer with another exit
+ * code or error is written, after the last of those before it, and so is every answer that is not of a wait.
+ */
+export function auditedCall(output: Output | null | undefined, call: Output, waits: boolean, now: number): { rows: Output[]; kept: { pending?: Output } } {
+  const { alike: _before, ...pending } = keptPending(output).pending ?? {};
+  const before = alikeCalls(output);
+  const kept = (alike: AlikeCalls): { pending: Output } => ({ pending: { ...pending, alike } });
+  const last = { ...call, at: new Date(now).toISOString() };
+  if (waits && before && sameAnswer(before.last, call)) return { rows: [], kept: kept({ last, more: before.more + 1 }) };
+  const closing = lastAlikeCall(output);
+  return { rows: [...(closing ? [closing] : []), call], kept: waits ? kept({ last, more: 0 }) : Object.keys(pending).length > 0 ? { pending } : {} };
+}
+
 /** The wait of a step as its reader gets it: since when, until when at the latest, how often it was asked, and when next. */
 export interface PendingView {
   /** When the first call that said "not finished yet" was sent. */
@@ -180,6 +217,8 @@ export function pendingView(step: { status: string; code: string | null; wakeKin
   const held = heldPending(step.output);
   if (!step.output || !held) return { output: step.output };
   const { pending: _held, ...output } = step.output;
+  // The first answer is written, and the step has not looked at it yet: it does not wait so far.
+  if (typeof held.since !== "string") return { output };
   const { since, until, calls, lastAt, last, unsent } = held;
   const goesOn = step.status === "queued" || step.status === "running" || step.status === "waiting";
   const text = (value: unknown): string => (typeof value === "string" ? value : "");

@@ -107,6 +107,7 @@ import {
   execValue,
   matchExecOutcome,
   type ExecOutcome,
+  type ExecPending,
   execPatternIssue,
   failureTaken,
   taskOutcomes,
@@ -186,7 +187,7 @@ import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
 import { execReportOutput } from "./exec-report";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
-import { endedPendingCall, keptPending, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, withPendingKept } from "./exec-pending";
+import { auditedCall, endedPendingCall, keptPending, lastAlikeCall, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, withPendingKept } from "./exec-pending";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
@@ -626,6 +627,20 @@ interface NotYet {
   output: Record<string, unknown>;
   code?: string | undefined;
   message?: string | undefined;
+}
+
+/** What is read of a command's answer beside its exit code (`finishExec`), from the step's node (`execReading`). */
+interface ExecReading {
+  /** The choice ids of a judge, whose answer is read as a verdict. */
+  judge?: readonly string[];
+  /** The first line, for the outcomes. */
+  line?: boolean;
+  /** What the command says of its own AI (`report: true`). */
+  report?: boolean;
+  /** The codes that say it is not finished yet. */
+  pending?: ExecPending;
+  /** A judge inside a step that does something else: what its answer comes to. */
+  read?: (result: ExecResult) => unknown;
 }
 
 /** What one look at a step of any kind comes to: a judge and a command have an answer more than the other kinds. */
@@ -4108,7 +4123,7 @@ export class WorkflowEngine {
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
-    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { line: execOutcomes(node.config).length > 0, report: node.config.report === true, live: true });
+    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { ...execReading(node, null), live: true });
   }
 
   /**
@@ -4124,7 +4139,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: { stdin?: string; judge?: readonly string[]; line?: boolean; report?: boolean; live?: boolean; read?: (result: ExecResult) => unknown } = {},
+    extra: ExecReading & { stdin?: string; live?: boolean } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
@@ -4145,7 +4160,7 @@ export class WorkflowEngine {
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
     // ⚠ THE STEP'S ID FOR THE COMMAND GOES TO THE AGENT: after a restart its answer is matched to the step by it (`takeExecResult`).
     void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId }, ...(extra.live ? { liveFor: step.id } : {}) })
-      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read, extra.report))
+      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
         return this.finishExec(run, step.id, commandId, hostId, command, args.length, {
@@ -4153,7 +4168,7 @@ export class WorkflowEngine {
           message: error instanceof Error ? error.message : String(error),
           // Thrown before the frame left (offline, too old, disabled): the host saw nothing.
           sent: false,
-        }, extra.judge, extra.line, extra.read, extra.report);
+        }, extra);
       })
       .catch((error: unknown) => this.logger.warn(`Record command result failed step=${step.id}: ${String(error)}`));
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
@@ -4192,11 +4207,23 @@ export class WorkflowEngine {
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
     if (!node || !sendsCommands(node, step.output)) return false;
     const reading = execReading(node, step.output);
-    await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, { ...result, sent: true }, reading.judge, reading.line, reading.read, reading.report);
+    await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, { ...result, sent: true }, reading);
     return true;
   }
 
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false, read?: (result: ExecResult) => unknown, report = false): Promise<void> {
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, { judge, line, read, report, pending }: ExecReading): Promise<void> {
+    // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
+    // passed on a command line would land.
+    const call = {
+      command,
+      argCount,
+      exitCode: result.exitCode,
+      code: result.code,
+      timedOut: result.timedOut,
+      stdoutBytes: Buffer.byteLength(result.stdout, "utf8"),
+      stderrBytes: Buffer.byteLength(result.stderr, "utf8"),
+    };
+    let audited: Record<string, unknown>[] = [call];
     const summary = {
       sent: result.sent,
       exitCode: result.exitCode,
@@ -4220,36 +4247,43 @@ export class WorkflowEngine {
       const reported = report ? execReportOutput(result.stdout) : {};
       const verdict = judge ? readVerdict(result, judge) : null;
       // The earlier attempts, and the answers a judge has when it asks several times, stay on the step: this answer is written beside them.
-      const kept = await this.writeAnswer(stepId, commandId, (held) => ({
-        output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...reported, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...keptPending(held) }) },
-      }));
-      if (!kept) await this.addLateCost(stepId, commandId, verdict ?? reported);
+      const kept = await this.writeAnswer(stepId, commandId, (held) => {
+        const { rows, kept: wait } = auditedCall(held, call, pending !== undefined && this.waitsOn(pending, held, result), this.now());
+        audited = rows;
+        return { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...reported, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) } };
+      });
+      if (!kept) {
+        audited = [call];
+        await this.addLateCost(stepId, commandId, verdict ?? reported);
+      }
     }
     // ⚠ THIS COMMAND'S PLACE, NOT THE STEP'S: when a person tried the step again, or a judge has asked its next question, the
     // step holds the place of the command that runs now. Giving that back, the host would run one more than it has places for.
     const released = await this.deps.slots.releaseClaim(commandId);
-    // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
-    // passed on a command line would land.
-    this.deps.audit({
-      action: "workflow.exec",
-      actorId: run.ownerId,
-      actorName: run.ownerName,
-      targetType: "host",
-      targetId: hostId,
-      metadata: {
-        runId: run.id,
-        workflowId: run.workflowId,
-        command,
-        argCount,
-        exitCode: result.exitCode,
-        code: result.code,
-        timedOut: result.timedOut,
-        stdoutBytes: Buffer.byteLength(result.stdout, "utf8"),
-        stderrBytes: Buffer.byteLength(result.stderr, "utf8"),
-      },
-    });
+    for (const [at, row] of audited.entries()) {
+      if (at > 0) passMillisecond();
+      this.auditExec(run, hostId, row);
+    }
     await this.wakeSlotWaiters(released);
     await this.wake(stepId);
+  }
+
+  private auditExec(run: Pick<WorkflowRun, "id" | "workflowId" | "ownerId" | "ownerName">, hostId: string, call: Record<string, unknown>): void {
+    this.deps.audit({ action: "workflow.exec", actorId: run.ownerId, actorName: run.ownerName, targetType: "host", targetId: hostId, metadata: { runId: run.id, workflowId: run.workflowId, ...call } });
+  }
+
+  /** Whether a step goes on waiting after this answer (`awaitExecOutcomes`): it is not finished yet, or the command was not sent while a wait is open. */
+  private waitsOn(pending: ExecPending, held: WorkflowStep["output"], { sent, code, timedOut, exitCode }: ExecResult & { sent: boolean }): boolean {
+    if (code === null) return sent && !timedOut && pending.exitCodes.some((one) => one === exitCode);
+    return (sent ? code === "EXEC_BUSY" : RETRYABLE.has(code)) && nextUnsentCall(held, pending, this.now()) !== null;
+  }
+
+  /** A wait that is over without another answer: the audit gets the last of the calls it had left out (`auditedCall`). */
+  private async auditLastCall(step: WorkflowStep): Promise<void> {
+    const call = lastAlikeCall(step.output);
+    if (!call || !step.hostId) return;
+    const run = await this.repos.runs.findOne({ where: { id: step.runId } });
+    if (run) this.auditExec(run, step.hostId, call);
   }
 
   /**
@@ -5699,6 +5733,7 @@ export class WorkflowEngine {
         // One nobody takes is told here, and ends the run, which is told too; in a clean-up, whose end is not told, this is all there is.
         // Nobody is told of a run of one node, here or at its end: the person who pressed the button is looking at it.
         if (result.status === "failed" && !run.onlyNodeId && !failureTaken(definition, node, step.pass)) this.event((events) => events.stepFailed(run, step, result.code ?? null));
+        await this.auditLastCall(step);
         await this.letGo(step.id);
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
         break;
@@ -5796,6 +5831,7 @@ export class WorkflowEngine {
           return;
         }
         for (const entry of result.audits ?? []) this.deps.audit(entry);
+        await this.auditLastCall(step);
         await this.letGo(step.id);
         const paused = await this.repos.runs.update(
           { id: run.id, status: In(["running", "paused"]) },
@@ -5861,13 +5897,14 @@ export class WorkflowEngine {
     const end = { at: this.date(), startedAt: step.startedAt, code: result.code, message: result.message };
     // ⚠ "auto" SAYS NOTHING REACHED THE HOST: no answer was bad, and those a judge has got so far (`votes`) were paid for.
     const next = (policy === "auto" ? askOnOutput(output, end) : null) ?? nextOutput(node.type, output, end);
+    const kept = next && { ...next, ...keptPending(output) };
     const moved = await this.repos.steps.update(
       { id: step.id, status: "running" },
       stepPatch({
         status: "queued",
         attempt: step.attempt + 1,
         dispatchId: null,
-        output: next && { ...next, ...keptPending(output) },
+        output: kept,
         code: result.code ?? null,
         message: result.message ? cutText(result.message, 512) : null,
         wakeKind: null,
@@ -5879,6 +5916,8 @@ export class WorkflowEngine {
       }),
     );
     if (!moved.affected) return true;
+    // Nothing answered this attempt, and the next one does not count on with the calls answered alike before it: the last of them is written now.
+    if (!lastAlikeCall(kept)) await this.auditLastCall(step);
     await this.letGo(step.id);
     await this.wake(step.id, delayMs);
     return true;
@@ -5925,6 +5964,7 @@ export class WorkflowEngine {
       { status, code, message, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date() },
     );
     if (!moved.affected) return false;
+    await this.auditLastCall(step);
     await this.letGo(step.id);
     return true;
   }
@@ -6641,6 +6681,16 @@ function passStates(steps: readonly WorkflowStep[], inside: ReadonlySet<string>,
   return states;
 }
 
+/**
+ * Lets the clock go on between two audit rows of one answer: the log lists its rows by the millisecond they were written in, and those
+ * of one millisecond in no order. ⚠ HELD, NOT AWAITED, so that nothing else writes a row in between; and not for long, for a clock
+ * that is set back meanwhile.
+ */
+function passMillisecond(): void {
+  const from = Date.now();
+  for (let tries = 0; tries < 5 && Date.now() <= from; tries++) Bun.sleepSync(1);
+}
+
 /** The node ids inside repeat group `groupId`. */
 function insideOf(definition: WorkflowDefinition, groupId: string): Set<string> {
   return new Set(definition.nodes.filter((node) => node.group === groupId).map((node) => node.id));
@@ -6697,7 +6747,7 @@ function sendsCommands(node: WorkflowNode, output: Record<string, unknown> | nul
   return (node.type === "agent.wait" || node.type === TASK_TYPE) && deskState(output).ask !== null && isRecord(node.config.questions);
 }
 
-function execReading(node: WorkflowNode, output: Record<string, unknown> | null): { command: string; argCount: number; judge?: readonly string[]; line?: boolean; report?: boolean; read?: (result: ExecResult) => unknown } {
+function execReading(node: WorkflowNode, output: Record<string, unknown> | null): ExecReading & { command: string; argCount: number } {
   if (node.type === "agent.judge") {
     const ids = ((Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[]).map((choice) => choice.id);
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
@@ -6709,5 +6759,5 @@ function execReading(node: WorkflowNode, output: Record<string, unknown> | null)
     const exec = judgeExec(ask, model, 0);
     return { command: exec.command, argCount: exec.args.length, read: (result) => readDecision(result, ask) };
   }
-  return { command: String(node.config.command), argCount: Array.isArray(node.config.args) ? node.config.args.length : 0, ...(execOutcomes(node.config).length > 0 ? { line: true } : {}), report: node.config.report === true };
+  return { command: String(node.config.command), argCount: Array.isArray(node.config.args) ? node.config.args.length : 0, ...(execOutcomes(node.config).length > 0 ? { line: true } : {}), report: node.config.report === true, ...(node.retry?.pending ? { pending: node.retry.pending } : {}) };
 }
