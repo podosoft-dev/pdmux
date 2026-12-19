@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -112,6 +113,39 @@ func TestExecContext(t *testing.T) {
 		waitUntil(t, "the result to come back", func() bool { return len(framesOf[*protocol.ExecResultFrame](h)) == 1 })
 		if got := framesOf[*protocol.ExecResultFrame](h)[0].Result; got.Stdout != "ran\n" || got.ExitCode != 0 || got.Code != nil {
 			t.Fatalf("the command did not run as before: %+v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-502] a command is given which attempt it is and why, and neither outlives it or is inherited", func(t *testing.T) {
+		t.Setenv("PDMUX_ATTEMPT", "9")
+		t.Setenv("PDMUX_ATTEMPT_CAUSE", "stale")
+		run := envRunner(t, nil)
+		for attempt, cause := range map[int]string{1: "first", 2: "retry", 3: "lost", 4: "not-sent", 5: "manual", 6: "pending", 7: "a-word-of-a-later-server"} {
+			seen := run(&protocol.ExecContext{RunID: first.RunID, WorkflowID: first.WorkflowID, NodeID: first.NodeID, Attempt: &attempt, Cause: &cause})
+			wantOne(t, seen, "PDMUX_ATTEMPT", strconv.Itoa(attempt))
+			wantOne(t, seen, "PDMUX_ATTEMPT_CAUSE", cause)
+			wantOne(t, seen, "PDMUX_NODE_ID", first.NodeID)
+		}
+		// A server that does not say, and a command of no run.
+		wantNone(t, run(first), "PDMUX_ATTEMPT", "PDMUX_ATTEMPT_CAUSE")
+		wantNone(t, run(nil), "PDMUX_ATTEMPT", "PDMUX_ATTEMPT_CAUSE")
+	})
+
+	t.Run("[TC-PDAUTO-503] a context with fields this agent does not know still runs its command, in exec and in a job", func(t *testing.T) {
+		// What an agent older than the attempt does with it: the decoder is the same.
+		context := `"context":{"runId":"` + first.RunID + `","workflowId":"` + first.WorkflowID + `","nodeId":"lock","attempt":2,"cause":"a-later-word","later":{"x":1}}`
+		exec, err := protocol.DecodeDownstream([]byte(`{"type":"exec","exec":{"commandId":"00000000-0000-4000-8000-000000000001","command":"true","args":[],"cwd":null,"timeoutMs":1000,` + context + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		job, err := protocol.DecodeDownstream([]byte(`{"type":"jobStart","job":{"jobId":"00000000-0000-4000-8000-000000000002","command":"true","args":[],"cwd":null,"timeoutMs":1000,` + context + `}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, got := range map[string]*protocol.ExecContext{"exec": exec.(*protocol.ExecFrame).Exec.Context, "jobStart": job.(*protocol.JobStartFrame).Job.Context} {
+			if got == nil || got.NodeID != "lock" || got.Attempt == nil || *got.Attempt != 2 || got.Cause == nil || *got.Cause != "a-later-word" {
+				t.Errorf("%s: context = %+v", name, got)
+			}
 		}
 	})
 

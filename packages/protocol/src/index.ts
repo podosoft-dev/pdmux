@@ -1472,20 +1472,45 @@ export const EXEC_OUTPUT_MAX = 64_000;
 export const EXEC_STDIN_MAX = 64_000;
 
 /**
- * Which workflow run a command belongs to. The agent gives it to the command as `PDMUX_RUN_ID`,
- * `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`, and removes those three names from what the command
- * would inherit when there is no context.
+ * Why a command of a workflow runs, as the server says it in `execContextSchema.cause`:
  *
- * ⚠ THREE FIXED NAMES, NOT AN ENVIRONMENT. A frame that carried names of its own could set the
+ * - `first`: nothing ran for this step before.
+ * - `retry`: the attempt before failed, and the step is set to try again.
+ * - `lost`: the command was sent and no answer came, so it may have run, in part or whole.
+ * - `not-sent`: the attempt before never reached the host.
+ * - `manual`: a person ran the step again.
+ * - `pending`: the command said that it is not finished yet and is called again to look.
+ */
+export const EXEC_CAUSES = ['first', 'retry', 'lost', 'not-sent', 'manual', 'pending'] as const;
+export type ExecCause = (typeof EXEC_CAUSES)[number];
+
+/**
+ * Which workflow run a command belongs to, and which attempt of its step it is. The agent gives
+ * it to the command as `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID`, `PDMUX_NODE_ID`, `PDMUX_ATTEMPT` and
+ * `PDMUX_ATTEMPT_CAUSE`, and removes those five names from what the command would inherit
+ * whether or not there is a context.
+ *
+ * ⚠ FIVE FIXED NAMES, NOT AN ENVIRONMENT. A frame that carried names of its own could set the
  * loader's or the shell's variables for a command its author never saw.
  *
  * ⚠ A LABEL, NOT A PROOF. Anything on the host can set the same variables; a script that has to
- * know asks the server. An agent older than 0.1.51 ignores this and runs the command as before.
+ * know asks the server. An agent older than 0.1.51 ignores this and runs the command as before,
+ * and one older than `attempt` and `cause` ignores those two.
  */
 export const execContextSchema = z.object({
 	runId: z.guid(),
 	workflowId: z.guid(),
 	nodeId: z.string().min(1).max(64),
+	/** Which attempt of the step this is, from 1. Absent from a server older than the field. */
+	attempt: z.number().int().min(1).max(1_000_000).optional(),
+	/**
+	 * Why this attempt runs: one of `EXEC_CAUSES`, or a word of a later server.
+	 *
+	 * ⚠ A WORD, NOT AN ENUM. An agent drops a frame it cannot validate without an answer, so a
+	 * closed list would have kept every installed agent from running a command with a cause
+	 * added later. The agent hands the word on as it is.
+	 */
+	cause: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).optional(),
 });
 export type ExecContext = z.infer<typeof execContextSchema>;
 

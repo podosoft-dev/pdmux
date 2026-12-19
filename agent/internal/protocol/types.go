@@ -1336,12 +1336,17 @@ type AgentJobStart struct {
 	Stream  *bool        `json:"stream,omitempty"`
 }
 
-// ExecContext is the run, the workflow and the step a command belongs to. The
-// agent hands them to the command as three fixed variables (agent/exec_env.go).
+// ExecContext is the run, the workflow and the step a command belongs to, and
+// which attempt of the step it is and why. The agent hands them to the command as
+// five fixed variables (agent/exec_env.go).
 type ExecContext struct {
 	RunID      string `json:"runId"`
 	WorkflowID string `json:"workflowId"`
 	NodeID     string `json:"nodeId"`
+	// Attempt counts from 1; nil from a server that does not say.
+	Attempt *int `json:"attempt,omitempty"`
+	// Cause is one of the contract's EXEC_CAUSES or a later server's word.
+	Cause *string `json:"cause,omitempty"`
 }
 
 // AgentDispatch asks the agent to put work into a session or read its screen.
