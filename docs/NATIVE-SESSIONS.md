@@ -136,7 +136,9 @@ reports hears nothing when the owner changes.
 A passive viewer, one opened with `passive` on its target, never becomes the owner,
 never changes the size and does not count when deciding whether a viewer is alone. The
 pane the server opens to create a session or press keys for a tool is passive, so a
-session it creates has no owner and the first person alone in it owns it.
+session it creates has no owner and the first person alone in it owns it. A passive viewer
+that attaches joins only a session that is running: one that ended, with the host's restart
+too, answers `SESSION_NOT_FOUND` and stays stored until somebody who may type there opens it.
 
 In the browser, a pane shown at another screen's size says so in its head and offers
 "Fit to this screen" (in the pane's menu when the head is too short for it); a phone's

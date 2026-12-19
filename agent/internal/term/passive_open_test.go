@@ -228,4 +228,31 @@ func TestPassiveOpenCreatesNothing(t *testing.T) {
 			t.Fatalf("native sessions = %+v, want w1", sessions)
 		}
 	})
+
+	t.Run("[TC-PDTEAM-201] a passive open of a native session a restart ended leaves it stored; a person's brings it back", func(t *testing.T) {
+		id := "d5ac0000-0000-4000-8000-000000000002"
+		rig := newRestoreRig(t, storedSession(t, id, "w2"), muxInstalled, nil)
+		native, attach, name := "native", "attach", "w2"
+		target := protocol.TerminalTarget{Kind: protocol.TerminalSession, Backend: &native, Intent: &attach, Session: &name, SessionID: &id, Cols: 80, Rows: 24}
+		rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "v1", Target: passive(target)})
+		if got := rig.failureOf(t, "v1"); got != "SESSION_NOT_FOUND" {
+			t.Fatalf("answer = %q, want SESSION_NOT_FOUND", got)
+		}
+		if sessions := rig.nativeSessions(t); len(sessions) != 0 {
+			t.Fatalf("a passive open brought a stored session back: %+v", sessions)
+		}
+		// The pane of a person who may type there still gets it, under its own id.
+		rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "p1", Target: target})
+		if got := rig.failureOf(t, "p1"); got != "" {
+			t.Fatalf("a person's open failed: %q", got)
+		}
+		if sessions := rig.nativeSessions(t); len(sessions) != 1 || sessions[0].ID != id {
+			t.Fatalf("native sessions = %+v, want the stored one", sessions)
+		}
+		// Now it runs, a passive pane joins it: a view, and the pane the server types through.
+		rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "v2", Target: passive(target)})
+		if got := rig.failureOf(t, "v2"); got != "" {
+			t.Fatalf("a passive open of a running session failed: %q", got)
+		}
+	})
 }

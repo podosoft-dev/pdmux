@@ -97,6 +97,23 @@ func listing(sessions map[string]string, ok bool) func() (map[string]string, boo
 	return func() (map[string]string, bool) { return sessions, ok }
 }
 
+// storedSession is an engine root that remembers one session of an earlier boot,
+// as a restart of the host leaves it. It skips where restore is off.
+func storedSession(t *testing.T, id, name string) string {
+	t.Helper()
+	if sys.BootID() == "" {
+		t.Skip("this platform reports no boot identity, so restore is off")
+	}
+	root := t.TempDir()
+	bytes, _ := json.Marshal(map[string]any{"version": 1, "entries": []map[string]any{{
+		"uuid": id, "name": name, "cwd": "", "cols": 80, "rows": 24, "bootId": "an-earlier-boot", "updatedAt": time.Now().Unix(),
+	}}})
+	if err := os.WriteFile(filepath.Join(root, session.RestoreFile), bytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func TestRestoreSavedTmuxTarget(t *testing.T) {
 	t.Run("[TC-PDTERM-161] a saved tmux session whose server is gone reopens as a native session", func(t *testing.T) {
 		rig := newRestoreRig(t, "", muxInstalled, listing(map[string]string{}, true))
@@ -206,22 +223,8 @@ func TestRestoreSavedTmuxTarget(t *testing.T) {
 	})
 
 	t.Run("[TC-PDTERM-166] a native pane whose session ended with the host's restart is reopened and announced", func(t *testing.T) {
-		boot := sys.BootID()
-		if boot == "" {
-			t.Skip("this platform reports no boot identity, so restore is off")
-		}
-		root := t.TempDir()
 		id := "d5ac0000-0000-4000-8000-000000000001"
-		record := map[string]any{"version": 1, "entries": []map[string]any{{
-			"uuid": id, "name": "w2", "cwd": "", "cols": 80, "rows": 24, "bootId": "an-earlier-boot", "updatedAt": time.Now().Unix(),
-		}}}
-		bytes, _ := json.Marshal(record)
-		if err := os.MkdirAll(root, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(root, session.RestoreFile), bytes, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		root := storedSession(t, id, "w2")
 		rig := newRestoreRig(t, root, muxInstalled, nil)
 		backend, intent, name := "native", "attach", "w2"
 		rig.manager.Handle(&protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "s14", Target: protocol.TerminalTarget{Kind: protocol.TerminalSession, Backend: &backend, Intent: &intent, Session: &name, SessionID: &id, Cols: 80, Rows: 24}})

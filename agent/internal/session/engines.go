@@ -308,7 +308,9 @@ func (c *Client) Attach(ctx context.Context, request Request) (*Attachment, erro
 
 // attachID reaches a session by its immutable ID in the engine running it. An
 // ID nothing runs may be a session a restart ended: the engine that recorded it
-// reopens it, so each engine is asked in turn, the current one first.
+// reopens it, so each engine is asked in turn, the current one first. Not for a
+// passive viewer: it only joins what is running, and no engine is asked, or
+// started, to bring back a shell nobody would sit at.
 func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
 	lists, err := c.lists(ctx)
 	if err != nil {
@@ -320,6 +322,9 @@ func (c *Client) attachID(ctx context.Context, r Request) (*Attachment, error) {
 				return c.attachWithNames(ctx, list.dir, r)
 			}
 		}
+	}
+	if r.Passive {
+		return nil, fmt.Errorf("SESSION_NOT_FOUND")
 	}
 	current, err := c.ensure(ctx)
 	if err != nil {
