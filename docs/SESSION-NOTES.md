@@ -173,6 +173,7 @@ session learns about its notes in one of two ways:
    | `PostToolUse` | yes | as above, and at most once every 30 seconds |
    | `Stop`, `SessionEnd` | never | extra context on `Stop` makes Claude Code continue its turn |
    | any event of a subagent | never | the line would reach the subagent alone; the conversation's own next event is told |
+   | any event of a `claude` that the conversation runs itself (`claude -p` in a command) | never | as above: the note is for the conversation in the session |
 
    **A note came** means that the newest unread note is later than the newest one the session was
    told of, or that the count went up. So one new note is told after the first was read, though the

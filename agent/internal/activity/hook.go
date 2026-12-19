@@ -545,6 +545,22 @@ func (s *HookStore) Remove(key string) error {
 	return nil
 }
 
+// RemoveOf is Remove for the end of the CLI pid: the record of another CLI that still
+// runs stays, with its note mark. pid is 0 when the hook could not tell its own.
+func (s *HookStore) RemoveOf(key string, pid int) error {
+	if unlock, err := s.lock(key, hookLockWait); err == nil {
+		defer unlock()
+	}
+	if record, ok := s.Read(key); ok && record.PID > 0 && record.PID != pid && record.Boot == s.currentBoot() {
+		if table, ok := Snapshot(); ok {
+			if proc, ok := table.Proc(record.PID); ok && !proc.Zombie {
+				return nil
+			}
+		}
+	}
+	return s.Remove(key)
+}
+
 // NoteMark is what a terminal's CLI was last told about its session's notes: the
 // unread count, when the hook last asked, and when the newest note it has told of
 // arrived (Unix milliseconds). A mark written before NewestAt was kept has none.
