@@ -286,8 +286,9 @@ the clipboard of the screen a person is using, under these rules:
 - **Plain text, whole.** Up to 256 KiB of UTF-8; a larger copy is dropped rather than cut.
   Control characters other than tabs and line breaks are removed. An empty or malformed
   copy, and one for the primary selection only (`p`), leaves the clipboard as it was.
-- **The web and desktop apps only.** The iOS app ignores the text, in native sessions and in
-  plain shells, so a copy made while it is the screen in use reaches no clipboard.
+- **The iOS app too.** It asks the same of its own terminal, within 10 seconds, before it puts
+  the text on the device's clipboard ([IOS.md](IOS.md)). An iOS app built before it read these
+  copies ignores them, so one made while it is the screen in use reaches no clipboard.
 - **A browser may refuse.** The text arrives outside the gesture that caused it, which Safari
   does not accept. The page then shows a notice with a Copy button.
 

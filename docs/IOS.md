@@ -22,6 +22,15 @@ Use **New Terminal Session** to choose a PDMux session on a supported agent, a n
 
 The terminal key bar follows the terminal pane's safe area and appears while that pane has keyboard focus. Wider panes show individual arrow keys. Narrow panes group optional keys in menus and keep Delete reachable. Keyboard and session actions are in the system navigation toolbar.
 
+### What a program copies
+
+Text that a program copies with OSC 52, as a coding CLI does for a plain drag in its fullscreen view, goes to the device's clipboard, under the rule the web dashboard follows:
+
+- **Only while you use that terminal.** The app takes a copy within ten seconds of a key, a paste, the key bar, or a mouse button there. Scrolling with the wheel, a pointer that only passes over, and what the terminal answers to a program by itself do not count, so a host cannot change the clipboard of an idle device. A scroll that the terminal turns into arrow keys does count.
+- **From a PDMux server** the text arrives as a frame of its own for the one screen in use ([CONTRACTS.md](CONTRACTS.md)). A copy left in the output, by an older agent or by tmux, is ignored.
+- **From a direct SSH host** the app reads the sequence in the output. Text over 256 KiB or that is not UTF-8 is dropped whole, and control characters other than tabs and line breaks are removed.
+- **Writing only.** A request to read the clipboard is never answered.
+
 The Debug build can also run the UI with local demo data. Add `--demo` to the scheme's launch arguments or pass it as the last argument to `xcrun simctl launch <device> dev.podosoft.pdmux.ios --demo`.
 
 ## Web and desktop coverage
@@ -30,7 +39,7 @@ The Debug build can also run the UI with local demo data. Add `--demo` to the sc
 |---|---|---|
 | Before sign-in | Web offers the configured server's sign-in and account recovery. Desktop starts a passwordless local workspace and can connect to a PDMux server. | Choose an HTTPS server and use its browser authentication flow, or open Direct SSH with the host account. |
 | Session and workspace | Both editions use server roles and account settings. Desktop also has a separate local profile. | Keychain session restoration, workspace selection, logout, and browser access to server account settings. |
-| Terminals | Persistent PDMux and tmux sessions, temporary shells, shared layouts, multiple panes, and session management. | Choose all three terminal types, open existing sessions, reattach to persistent sessions, and use a single focused terminal. Text that a program copies with OSC 52 is ignored. Shared layouts, multi-pane editing, and session management still need native views. |
+| Terminals | Persistent PDMux and tmux sessions, temporary shells, shared layouts, multiple panes, and session management. | Choose all three terminal types, open existing sessions, reattach to persistent sessions, and use a single focused terminal. Text that a program copies with OSC 52 reaches the clipboard. Shared layouts, multi-pane editing, and session management still need native views. |
 | Hosts and metrics | Host enrollment, services, integrations, history charts, and resource and agent details. | Host list, connection status, and current CPU, memory, and disk values. Host editing, history charts, and configuration still need native views. |
 | Git and files | Commit graph, diffs, file explorer, previews, and file transfers. | Repository list and recent commits. Graph, diffs, and file tools are available from the web dashboard. |
 | Local runtime | Desktop bundles the API, SQLite, local agent, backups, and local-to-server sync. | Direct SSH connects to a remote operating system. Local runtime and workspace sync are desktop capabilities. |
@@ -43,11 +52,19 @@ The iOS app does not show notifications yet. The plan, reading the same personal
 as the web and desktop clients and a push channel for when the app is closed, is in
 [NOTIFICATIONS.md](NOTIFICATIONS.md#phones).
 
+## Run the tests
+
+```sh
+xcodebuild test -project apps/ios/PDMux.xcodeproj -scheme PDMux -destination 'platform=iOS Simulator,name=iPhone 17'
+```
+
+Without Xcode open, add `-skipPackagePluginValidation`: SwiftTerm builds with a plug-in that Xcode otherwise asks you to trust. The test of a direct SSH connection needs an `sshd` and is skipped without one. `PDMUX_TEST_SSH` holds its port, the user, and the path of its `authorized_keys`, separated by semicolons; give it to `xcodebuild` as `TEST_RUNNER_PDMUX_TEST_SSH`. `.github/workflows/ios.yml` does this for every pull request that changes the app.
+
 ## Verify on a device
 
 Use a disposable host and session.
 
-- Open an existing session, type a command, and check its output. Use both hardware Backspace and the key bar's Delete button. Test Korean composition, copy and paste, external keyboard shortcuts, and scrolling in a shell and fullscreen TUI.
+- Open an existing session, type a command, and check its output. Use both hardware Backspace and the key bar's Delete button. Test Korean composition, copy and paste, a copy made by a program, external keyboard shortcuts, and scrolling in a shell and fullscreen TUI.
 - Create each supported session type and check whether it stays on the host after detaching.
 - Fold and unfold an iPhone Duo while the session is open. Check that the same session and its output are still present. Repeat with the onscreen keyboard open. Resize an iPad window and check the same behavior.
 - Switch Wi-Fi or background the app and return. In a persistent session, confirm the same program responds by checking work that was created before disconnect.

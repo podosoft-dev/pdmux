@@ -64,9 +64,12 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var missedInput = false
     @ObservationIgnored private var renderIsLocal = false
     // The relay limits client pane IDs to 32 characters.
-    @ObservationIgnored private let termID = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+    @ObservationIgnored let termID = UUID().uuidString.replacingOccurrences(of: "-", with: "")
     @ObservationIgnored private var api: PDMuxAPI?
     @ObservationIgnored private var ssh: SSHConnection?
+    @ObservationIgnored var clipboard = TerminalClipboard()
+    // Outlives `ssh`: the last copy of a host can arrive after its connection ended.
+    @ObservationIgnored private var isDirect = false
     @ObservationIgnored private let network: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
@@ -88,6 +91,14 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
                 guard let self, let view, self.surface === view else { return }
                 self.keyboardFocused = focused
             }
+        }
+        view.answered = { [weak self, weak view] bytes in
+            guard let self, let view else { return }
+            self.submit(bytes[...], from: view, isPerson: TerminalClipboard.isButton(bytes))
+        }
+        view.pasted = { [weak self, weak view] in
+            guard let self, view === self.surface, self.acceptsInput else { return }
+            self.clipboard.used()
         }
         view.accessibilityIdentifier = "terminal-surface"
         return view
@@ -136,6 +147,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
 
     func openSSH(endpoint: SSHEndpoint, authentication: SSHAuthentication) {
         close()
+        isDirect = true
         target = TerminalTarget(hostID: endpoint.host, name: nil, kind: .shell, intent: "create")
         surface = makeSurface()
         status = .connecting
@@ -205,6 +217,8 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         target = nil
         api = nil
         sshFailure = nil
+        clipboard.forget()
+        isDirect = false
         isDemo = false
         status = .idle
         instance = UUID()
@@ -266,30 +280,9 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
                 while !Task.isCancelled, runID == id, socket === connection {
                     let message = try await connection.receive()
                     guard !Task.isCancelled, runID == id, socket === connection else { break }
-                    guard let frame = parse(message) else { continue }
-                    switch frame.type {
-                    case "ready":
+                    if receive(message) == "ready" {
                         deadline.cancel()
                         attempts = 0
-                        self.target?.intent = "attach"
-                        if let value = frame.sessionId { self.target?.sessionId = value }
-                        if let value = frame.tmuxId { self.target?.tmuxId = value }
-                        if frame.backend == "native" { self.target?.kind = .native }
-                        status = frame.restored?.reason == "reboot" ? .restored : .ready
-                    case "screen":
-                        if let incoming = frame.sequence, incoming > (sequence ?? -1), let data = frame.data {
-                            sequence = incoming
-                            render(data)
-                        }
-                    case "output":
-                        if let data = frame.data { render(data) }
-                    case "error":
-                        // The server pairs a failed open with exit. Allow the socket to report closure.
-                        status = .unavailable
-                    case "exit":
-                        if status != .unavailable { status = .ended }
-                    default:
-                        break
                     }
                     if status == .ended || status == .unavailable { break }
                 }
@@ -328,6 +321,37 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         value["sessionId"] = target.sessionId
         value["tmuxId"] = target.tmuxId
         return value
+    }
+
+    /// Applies one message of the relay to this terminal and returns the type of its frame, or nil for
+    /// a message that is not about this terminal.
+    func receive(_ message: URLSessionWebSocketTask.Message) -> String? {
+        guard let frame = parse(message) else { return nil }
+        switch frame.type {
+        case "ready":
+            target?.intent = "attach"
+            if let value = frame.sessionId { target?.sessionId = value }
+            if let value = frame.tmuxId { target?.tmuxId = value }
+            if frame.backend == "native" { target?.kind = .native }
+            status = frame.restored?.reason == "reboot" ? .restored : .ready
+        case "screen":
+            if let incoming = frame.sequence, incoming > (sequence ?? -1), let data = frame.data {
+                sequence = incoming
+                render(data)
+            }
+        case "output":
+            if let data = frame.data { render(data) }
+        case "clipboard":
+            if let text = frame.text { clipboard.copy(text) }
+        case "error":
+            // The server pairs a failed open with exit. Allow the socket to report closure.
+            status = .unavailable
+        case "exit":
+            if status != .unavailable { status = .ended }
+        default:
+            break
+        }
+        return frame.type
     }
 
     private func parse(_ message: URLSessionWebSocketTask.Message) -> TerminalFrame? {
@@ -370,8 +394,15 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         send(type: "resize", fields: ["cols": cols, "rows": rows])
     }
 
+    /// A person's keys and the key bar. A paste comes through `pasted` and `answered`, and what the
+    /// terminal sends by itself through `answered`.
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        submit(data, from: source, isPerson: true)
+    }
+
+    private func submit(_ data: ArraySlice<UInt8>, from source: TerminalView, isPerson: Bool) {
         guard !renderIsLocal, source === surface, acceptsInput else { return }
+        if isPerson { clipboard.used() }
         if let ssh {
             ssh.send(data)
             return
@@ -411,6 +442,14 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     }
     #endif
 
+    /// OSC 52 in the output. Only a direct SSH host copies this way: a PDMux server takes the sequence
+    /// out of the output and sends a `clipboard` frame to one screen, and where it left the sequence in
+    /// (an older agent, tmux) no screen may act on it, because every screen would.
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard source === surface, isDirect else { return }
+        clipboard.copy(content)
+    }
+
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {}
@@ -427,6 +466,25 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
 
 final class PDMuxTerminalView: TerminalView {
     var focusChanged: ((Bool) -> Void)?
+    /// A person pasted.
+    var pasted: (() -> Void)?
+    /// What the terminal sends by itself: answers to a program's queries, the focus, and mouse reports.
+    /// SwiftTerm sends the text of a paste this way too.
+    var answered: (([UInt8]) -> Void)?
+
+    override func paste(_ sender: Any?) {
+        pasted?()
+        super.paste(sender)
+    }
+
+    /// SwiftTerm would hand these to the delegate method that also gets a person's keys, on a later turn
+    /// of the main queue, where nothing tells the two apart.
+    override nonisolated func send(source: Terminal, data: ArraySlice<UInt8>) {
+        let bytes = Array(data)
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.answered?(bytes) }
+        }
+    }
 
     func applyPalette() {
         nativeBackgroundColor = UIColor.terminalBackground.resolvedColor(with: traitCollection)
@@ -468,6 +526,7 @@ private struct TerminalFrame: Decodable {
     let tmuxId: String?
     let restored: Restore?
     let data: String?
+    let text: String?
     let sequence: Int?
 }
 

@@ -1,0 +1,74 @@
+name: ios
+
+# The iOS app builds only with Xcode, so nothing else in CI compiles it.
+on:
+  pull_request:
+    paths:
+      - apps/ios/**
+      - .github/workflows/ios.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: iOS app
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      RUNNER_LOG: ${{ github.workspace }}/ios-test.log
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Start an SSH server for the direct connection
+        run: |
+          dir=$(mktemp -d /tmp/ssh.XXXXXX)
+          ssh-keygen -q -t ed25519 -N '' -f "$dir/host_key"
+          touch "$dir/authorized_keys"
+          cat > "$dir/config" <<CONFIG
+          Port 2222
+          ListenAddress 127.0.0.1
+          HostKey $dir/host_key
+          AuthorizedKeysFile $dir/authorized_keys
+          PidFile $dir/pid
+          StrictModes no
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          LogLevel VERBOSE
+          CONFIG
+          sudo /usr/sbin/sshd -f "$dir/config" -E "$dir/log"
+          echo "SSH_DIR=$dir" >> "$GITHUB_ENV"
+          ssh-keyscan -p 2222 127.0.0.1 | grep ssh-ed25519
+
+      - name: Build and test in a simulator
+        working-directory: apps/ios
+        env:
+          # xcodebuild hands TEST_RUNNER_* to the tests without the prefix.
+          TEST_RUNNER_PDMUX_TEST_SSH: 2222;runner;${{ env.SSH_DIR }}/authorized_keys
+        # SwiftTerm builds with a plug-in of its own, which Xcode asks a person to trust once. Nobody is
+        # here to ask; Package.resolved pins the revision it comes from.
+        run: |
+          set -o pipefail
+          xcodebuild -version
+          device=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | contains("iOS-26")) | .value[] | select(.name | startswith("iPhone"))] | last | .udid')
+          xcodebuild test -project PDMux.xcodeproj -scheme PDMux -destination "id=$device" \
+            -skipPackagePluginValidation -onlyUsePackageVersionsFromResolvedFile \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/packages" -resultBundlePath "$RUNNER_TEMP/ios.xcresult" 2>&1 | tee "$RUNNER_LOG" | grep -E 'error:|warning: .*PDMux|✔|✘|Test .*(passed|failed|skipped)|\*\* TEST' || true
+          grep -q '\*\* TEST SUCCEEDED \*\*' "$RUNNER_LOG"
+
+      - name: The direct connection was tested, not skipped
+        run: grep -E '✔ Test .*a program on a direct SSH host copies.* passed' "$RUNNER_LOG"
+
+      - name: What the server and the tests said
+        if: failure()
+        run: |
+          sudo tail -40 "$SSH_DIR/log" || true
+          grep -nE 'error:|✘|Expectation failed|recorded an issue' "$RUNNER_LOG" | head -80 || true
+          tail -60 "$RUNNER_LOG" || true
