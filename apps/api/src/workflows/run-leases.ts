@@ -1,3 +1,5 @@
+import type { WorkflowDefinition } from "@pdmux/core";
+
 import type { InterventionBasis } from "../automation/intervention";
 import type { LeaseView } from "../automation/session-dispatch.service";
 import type { WorkflowRun, WorkflowRunChange, WorkflowStep } from "./workflow.entity";
@@ -6,6 +8,8 @@ import type { WorkflowRun, WorkflowRunChange, WorkflowStep } from "./workflow.en
 export interface PickedSession {
   /** The `session.pick` that took the session. */
   nodeId: string;
+  /** Its pass in its repeat group; absent outside one. */
+  pass?: number;
   hostId: string;
   hostLabel: string | null;
   backend: "native" | "tmux";
@@ -45,10 +49,35 @@ export function heldPicks(steps: readonly WorkflowStep[]): HeldPick[] {
     typeof step.output.sessionKey === "string" && !released.has(step.output.leaseId));
 }
 
+const passOf = (pick: Pick<WorkflowStep, "pass">): { pass?: number } => (pick.pass > 0 ? { pass: pick.pass } : {});
+
+/**
+ * The row of the pick `pickId` whose session `step` works in, or null when there is none.
+ *
+ * ⚠ A STEP IN A REPEAT GROUP WORKS IN ITS OWN PASS'S SESSION. Each pass of a pick in the group is a row of its own, and each may have
+ * taken another session, on another host. So for a step beside its pick the pick of the same pass decides, also when it failed or was
+ * passed over: the session of an earlier pass is not used in its place. Where the pass went round the pick, so that it has no row, the step
+ * goes on in the session that was picked last, as does a step outside the group and a clean-up.
+ */
+export function pickRowOf(definition: Pick<WorkflowDefinition, "nodes">, rows: readonly WorkflowStep[], pickId: string, step: Pick<WorkflowStep, "nodeId" | "pass">): WorkflowStep | null {
+  const groupOf = (id: string): string | undefined => definition.nodes.find((node) => node.id === id)?.group;
+  const picks = rows.filter((row) => row.nodeId === pickId);
+  const group = groupOf(pickId);
+  const beside = group !== undefined && groupOf(step.nodeId) === group;
+  const own = beside ? picks.find((row) => row.pass === step.pass) : undefined;
+  if (own) return own.status === "succeeded" ? own : null;
+  return lastPick(beside ? picks.filter((row) => row.pass < step.pass) : picks);
+}
+
+/** The last pass's of `picks` that took a session. */
+export function lastPick(picks: readonly WorkflowStep[]): WorkflowStep | null {
+  return picks.filter((row) => row.status === "succeeded").reduce<WorkflowStep | null>((last, row) => (last === null || row.pass > last.pass ? row : last), null);
+}
+
 export function pickedSession(pick: HeldPick): PickedSession {
   const { hostId, hostLabel, backend, sessionKey, sessionName } = pick.output;
   return {
-    nodeId: pick.nodeId, hostId, hostLabel: textOf(hostLabel), backend: backend === "native" ? "native" : "tmux", sessionKey, sessionName: textOf(sessionName),
+    nodeId: pick.nodeId, ...passOf(pick), hostId, hostLabel: textOf(hostLabel), backend: backend === "native" ? "native" : "tmux", sessionKey, sessionName: textOf(sessionName),
   };
 }
 
@@ -81,6 +110,7 @@ export function stoppedLease(pick: WorkflowStep, lease: LeaseView): StoppedLease
   return {
     leaseId: lease.leaseId,
     nodeId: pick.nodeId,
+    ...passOf(pick),
     hostId: lease.hostId,
     hostLabel: textOf(pick.output?.hostLabel),
     backend: lease.backend,
@@ -100,15 +130,16 @@ export function stoppedLeases(steps: readonly WorkflowStep[], leases: readonly L
 }
 
 /**
- * The latest typing, in milliseconds, into the session of the pick `nodeId` that a person let this run go on after.
+ * The latest typing, in milliseconds, into the session of the pick `pick` that a person let this run go on after. What a person
+ * let pass in another pass's session is not counted; a record from before passes were named counts for each.
  *
  * ⚠ ONLY A PERSON'S WORD COUNTS. The engine clears a lease's mark by itself when a wait takes `intervened`, and that
  * must not keep a later wait off the same branch; so this reads the run's record of what people did, never the lease.
  */
-export function acknowledgedUpTo(changes: readonly WorkflowRunChange[] | null | undefined, nodeId: string): number | null {
+export function acknowledgedUpTo(changes: readonly WorkflowRunChange[] | null | undefined, pick: Pick<WorkflowStep, "nodeId" | "pass">): number | null {
   const times = (changes ?? [])
     // An `acknowledge` names one session; a retry or a skip of a failed run the ones a person typed into.
-    .flatMap((change) => [...(change.action === "acknowledge" && change.nodeId && change.seen ? [{ nodeId: change.nodeId, seen: change.seen }] : []), ...(change.typed ?? [])])
-    .flatMap((read) => (read.nodeId === nodeId && Number.isFinite(Date.parse(read.seen)) ? [Date.parse(read.seen)] : []));
+    .flatMap((change) => [...(change.action === "acknowledge" && change.nodeId && change.seen ? [{ nodeId: change.nodeId, seen: change.seen, pass: change.pass }] : []), ...(change.typed ?? [])])
+    .flatMap((read) => (read.nodeId === pick.nodeId && (read.pass === undefined || read.pass === pick.pass) && Number.isFinite(Date.parse(read.seen)) ? [Date.parse(read.seen)] : []));
   return times.length > 0 ? Math.max(...times) : null;
 }

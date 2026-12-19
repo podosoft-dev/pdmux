@@ -322,12 +322,22 @@ describe("a run a person typed into the session of", () => {
 describe("[TC-PDAUTO-157] what a person let a run go on after", () => {
   it("is the latest of their words about that session, and nothing else on the run's record", () => {
     const change = { at: "", byId: "a", byName: "A", revision: 1 };
-    expect(acknowledgedUpTo(null, "pick")).toBeNull();
+    expect(acknowledgedUpTo(null, { nodeId: "pick", pass: 0 })).toBeNull();
     expect(acknowledgedUpTo([
       { ...change, action: "acknowledge", nodeId: "pick", seen: "2026-12-16T00:00:09.000Z" },
       { ...change, action: "acknowledge", nodeId: "pick", seen: "2026-12-16T00:00:05.000Z" },
       { ...change, action: "acknowledge", nodeId: "other", seen: "2026-12-16T00:01:00.000Z" },
       { ...change, action: "pause" },
-    ], "pick")).toBe(Date.parse("2026-12-16T00:00:09.000Z"));
+    ], { nodeId: "pick", pass: 0 })).toBe(Date.parse("2026-12-16T00:00:09.000Z"));
+  });
+
+  it("[TC-PDAUTO-532] in a repeat group is said of the session of one pass, or of each where the record names none", () => {
+    const change = { at: "", byId: "a", byName: "A", revision: 1 };
+    const at = (seconds: number): string => `2026-12-16T00:00:0${seconds}.000Z`;
+    const changes = [
+      { ...change, action: "acknowledge" as const, nodeId: "pick", pass: 1, seen: at(9) },
+      { ...change, action: "retry" as const, nodeId: "build", typed: [{ nodeId: "pick", pass: 2, seen: at(4) }, { nodeId: "pick", seen: at(2) }] },
+    ];
+    expect([1, 2, 3].map((pass) => acknowledgedUpTo(changes, { nodeId: "pick", pass }))).toEqual([9, 4, 2].map((seconds) => Date.parse(at(seconds))));
   });
 });

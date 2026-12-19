@@ -138,12 +138,12 @@ export interface WorkflowRunChange {
   branch?: string;
   /** `retry`: the attempt it began, 0 for the first, so the step's own retries are counted from there (`settledAttempts`). Absent in older runs. */
   attempt?: number;
-  /** `retry`: the pass of the step in its repeat group; absent outside one. */
+  /** `retry`, `acknowledge`: the pass of the step `nodeId` in its repeat group; absent outside one. */
   pass?: number;
   /** `acknowledge`: the typing the person saw, up to which the run may go on (`acknowledgedUpTo`); `nodeId` is the pick. */
   seen?: string;
   /** A retry, a skip or a continued start of a failed run: the typing into its sessions the person had read, by the pick of each session. */
-  typed?: Array<{ nodeId: string; seen: string }>;
+  typed?: Array<{ nodeId: string; seen: string; pass?: number }>;
   /** A cancel that interrupted the AI CLIs: what each session the run held answered. */
   interrupts?: WorkflowRunInterrupt[];
 }

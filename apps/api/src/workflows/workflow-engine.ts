@@ -171,7 +171,7 @@ import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseO
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
-import { acknowledgedUpTo, heldPicks, pickedSession, pickOfLease, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
+import { acknowledgedUpTo, heldPicks, lastPick, pickedSession, pickOfLease, pickRowOf, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
 import { nodeActs, noticeHoldOf, runOnlyChecked, stepActs } from "./run-acts";
@@ -1608,13 +1608,13 @@ export class WorkflowEngine {
     const subject = from.subjectKey ? { key: from.subjectKey, url: from.subjectUrl ?? null } : null;
     const plan = planRunContinue(definition, { steps, inputs: withInputDefaults(definition.inputs, from.inputs), trigger: from.triggerData, subject }, nodeId);
     if (!plan.ok) throw continueRefusal(plan);
-    const output = plan.sessionNode ? (steps.find((step) => step.nodeId === plan.sessionNode)?.output ?? null) : null;
+    // The rows taken over: the run's own the plan carries, and each kept pass of a repeat group.
+    const kept = steps.filter((step) => !step.cleanup && continueCarriesStep(definition, plan, step));
+    const output = lastPick(kept.filter((step) => step.nodeId === plan.sessionNode))?.output;
     const session = output && typeof output.sessionKey === "string"
       ? { hostLabel: typeof output.hostLabel === "string" ? output.hostLabel : null, sessionName: typeof output.sessionName === "string" ? output.sessionName : output.sessionKey }
       : null;
     const node = definition.nodes.find((candidate) => candidate.id === nodeId);
-    // The rows taken over: the run's own the plan carries, and each kept pass of a repeat group.
-    const kept = steps.filter((step) => !step.cleanup && continueCarriesStep(definition, plan, step));
     const gone = await savedGone(this.repos, from, kept);
     if (gone) throw new AppException("CONTINUE_SAVED_GONE", `The files ${gone.nodeId} saved were removed, or are about to be; continue from ${gone.nodeId} to save them again`, 409, { nodeId: gone.nodeId });
     const temporary = temporaryStep(kept);
@@ -2467,7 +2467,7 @@ export class WorkflowEngine {
       const now = await this.repos.runs.findOneOrFail({ where: { id: run.id } });
       this.expectOpen(now);
       try {
-        await this.moveRun(now, now.revision, by, { action: "acknowledge", nodeId: pick.nodeId, seen: upTo.toISOString() }, {});
+        await this.moveRun(now, now.revision, by, { action: "acknowledge", nodeId: pick.nodeId, ...(pick.pass > 0 ? { pass: pick.pass } : {}), seen: upTo.toISOString() }, {});
       } catch (error: unknown) {
         // The run moved on between the read and the write, which says nothing about the session: look again.
         if (left > 1 && error instanceof AppException && error.code === "RUN_REVISION_CHANGED") continue;
@@ -2692,7 +2692,7 @@ export class WorkflowEngine {
   private async startedCli(run: WorkflowRun, step: WorkflowStep): Promise<Record<string, unknown> | null> {
     const { definition } = await this.runDefinition(run);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
-    const session = node ? await this.held(run, definition, node) : null;
+    const session = node ? await this.held(run, definition, node, step) : null;
     if (!session) throw new AppException("SESSION_NOT_PICKED", "The session this step works on is not held", 409, { revision: run.revision });
     let row: SessionDispatch | null = null;
     try {
@@ -2953,7 +2953,7 @@ export class WorkflowEngine {
       case "session.check":
         return this.sessionCheck(run, definition, node, step);
       case "lease.release":
-        return this.releaseLease(run, definition, node);
+        return this.releaseLease(run, definition, node, step);
       case "host.exec":
         return this.exec(run, definition, node, step);
       case "agent.judge":
@@ -2981,9 +2981,9 @@ export class WorkflowEngine {
       case "claim.set":
       case "claim.check":
       case "claim.release":
-        return this.claimStep(run, definition, node);
+        return this.claimStep(run, definition, node, step);
       case "session.tag":
-        return this.tagStep(run, definition, node);
+        return this.tagStep(run, definition, node, step);
       default:
         return fail("UNKNOWN_NODE_TYPE", `This server cannot run ${node.type}`);
     }
@@ -3042,11 +3042,14 @@ export class WorkflowEngine {
     return problem ? { ok: false, result: fail(problem.code, problem.message) } : { ok: true, rendered };
   }
 
-  private async held(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<HeldSession | null> {
+  /** The pick whose session `step` works in, in the step's own pass (`pickRowOf`); null when none took one. */
+  private async pickOf(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: Pick<WorkflowStep, "nodeId" | "pass">): Promise<WorkflowStep | null> {
     const pickId = sessionNodeOf(definition, node);
-    if (!pickId) return null;
-    const pick = await this.repos.steps.findOne({ where: { runId: run.id, nodeId: pickId } });
-    const output = pick?.status === "succeeded" ? pick.output : null;
+    return pickId ? pickRowOf(definition, await this.repos.steps.find({ where: { runId: run.id, nodeId: pickId } }), pickId, step) : null;
+  }
+
+  private async held(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<HeldSession | null> {
+    const output = (await this.pickOf(run, definition, node, step))?.output;
     if (!output || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || typeof output.leaseId !== "string") return null;
     return { hostId: output.hostId, backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey, leaseId: output.leaseId };
   }
@@ -3057,7 +3060,7 @@ export class WorkflowEngine {
    */
   private async pickedHost(run: WorkflowRun, node: WorkflowNode): Promise<string | null> {
     if (typeof node.config.session !== "string") return null;
-    const pick = await this.repos.steps.findOne({ where: { runId: run.id, nodeId: node.config.session, nodeType: "session.pick", status: "succeeded" }, order: { pass: "DESC" } });
+    const pick = lastPick(await this.repos.steps.find({ where: { runId: run.id, nodeId: node.config.session, nodeType: "session.pick" } }));
     return typeof pick?.output?.hostId === "string" ? pick.output.hostId : null;
   }
 
@@ -3070,7 +3073,7 @@ export class WorkflowEngine {
   private async noteHooks(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<void> {
     if (!hookStepKind(node.type)) return;
     try {
-      const session = await this.held(run, definition, node);
+      const session = await this.held(run, definition, node, step);
       if (!session) return;
       const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
       const found = (view.sessions ?? []).find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
@@ -3131,7 +3134,7 @@ export class WorkflowEngine {
   }
 
   private async startAgent(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "start");
     const mode = permissionModeOf(node.config.permissionMode);
@@ -3178,13 +3181,13 @@ export class WorkflowEngine {
   }
 
   private async prompt(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const added = promptAdded(definition, node);
     const deadline = this.deadline(step, node, WAIT_TIMEOUT_MS);
     if (step.dispatchId) {
       const sent = await this.awaitDispatch(run, step, session, "send");
-      const again = await this.letGoOfBusy(run, definition, node, step, session, sent, deadline);
+      const again = await this.letGoOfBusy(run, definition, step, session, sent, deadline);
       if (again) return again;
       return added && sent.kind === "done" ? { ...sent, output: { ...sent.output, added } } : sent;
     }
@@ -3205,7 +3208,7 @@ export class WorkflowEngine {
    * `KEYS_NO_EFFECT`). The text is a prompt's kind of secret: never logged.
    */
   private async answer(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, "keys");
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
@@ -3232,7 +3235,7 @@ export class WorkflowEngine {
   }
 
   private async sendToSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, action: DispatchAction, request: DispatchRequest): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     if (step.dispatchId) return this.awaitDispatch(run, step, session, action);
     return this.send(run, step, session, action, request);
@@ -3345,10 +3348,10 @@ export class WorkflowEngine {
    * turn to end: lets go of the request and waits to send it once more (`resend.ts`). Null when the
    * refusal stands, and for every other result. `own` is the turn an `agent.task` waited for itself.
    */
-  private async letGoOfBusy(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, session: HeldSession, sent: StepResult, deadline: Date, own: WaitedTurn | null = null): Promise<StepResult | null> {
+  private async letGoOfBusy(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep, session: HeldSession, sent: StepResult, deadline: Date, own: WaitedTurn | null = null): Promise<StepResult | null> {
     if (sent.kind !== "done" || sent.code !== "NOT_READY" || !step.dispatchId || resendOf(step.output)) return null;
     const row = await this.deps.dispatch.get(run.organizationId, step.dispatchId);
-    const waited = refusedBusy(row) ? (own ?? (await this.waitedTurn(run, definition, node, session))) : null;
+    const waited = refusedBusy(row) ? (own ?? (await this.waitedTurn(run, definition, step, session))) : null;
     if (!waited) return null;
     const output = { ...(step.output ?? {}), resend: { message: row.message ?? "NOT_READY", refusedAt: this.now(), ...waited } satisfies Resend };
     const moved = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: step.dispatchId }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));
@@ -3377,11 +3380,18 @@ export class WorkflowEngine {
    * wait or a task that saw the CLI idle, with no request of the run's sent after it. Null otherwise,
    * and for a wait a run this one continues made.
    */
-  private async waitedTurn(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, session: HeldSession): Promise<WaitedTurn | null> {
+  private async waitedTurn(run: WorkflowRun, definition: WorkflowDefinition, asking: WorkflowStep, session: HeldSession): Promise<WaitedTurn | null> {
     const steps = await this.repos.steps.find({ where: { runId: run.id, status: "succeeded", nodeType: In(["agent.start", "agent.prompt", "agent.answer", "agent.wait", TASK_TYPE]) }, order: { finishedAt: "DESC" } });
+    const picks = await this.repos.steps.find({ where: { runId: run.id, nodeType: "session.pick" } });
+    const pickedBy = (step: WorkflowStep): string | null => {
+      const node = definition.nodes.find(({ id }) => id === step.nodeId);
+      return node ? sessionNodeOf(definition, node) : null;
+    };
+    const ofPick = pickedBy(asking);
+    // The same pick in another pass may have taken another session: what was waited for there is no turn of this one.
     const last = steps.find((step) => {
-      const candidate = definition.nodes.find(({ id }) => id === step.nodeId);
-      return candidate !== undefined && sessionNodeOf(definition, candidate) === sessionNodeOf(definition, node) && (step.hostId === null || step.hostId === session.hostId);
+      const output = ofPick !== null && pickedBy(step) === ofPick ? pickRowOf(definition, picks, ofPick, step)?.output : null;
+      return output?.hostId === session.hostId && output.sessionKey === session.sessionKey && (step.hostId === null || step.hostId === session.hostId);
     });
     if (!last?.finishedAt || last.carriedFromRunId) return null;
     const ended = last.nodeType === "agent.wait" ? last.branch === "idle" : last.nodeType === TASK_TYPE && last.output?.state === "idle" && !(TASK_WAIT_BRANCHES as readonly string[]).includes(last.branch ?? "");
@@ -3449,7 +3459,7 @@ export class WorkflowEngine {
   }
 
   private async waitAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, gate?: AskGate): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     return this.awaitTurn(run, definition, node, step, session, {
       // An answer the step pressed itself (`questions`) is the request the turn now answers to.
@@ -3529,7 +3539,7 @@ export class WorkflowEngine {
       const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, served) };
       // With `questions`, a question the step answers itself settles the turn too (`ask-desk.ts`).
       const settled = activity.state === "idle" || (activity.state === "waiting" && (turn.gate?.settle(activity) === "desk" || branchLeaves(definition, node, "waiting")));
-      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt, await this.mayGoOnAfter(run, definition, node, seen.humanInputAt)) : null;
+      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt, await this.mayGoOnAfter(run, definition, node, step, seen.humanInputAt)) : null;
       // An idle CLI that left work running goes on by itself: the turn is not over yet (`background-hold.ts`).
       if (result) left = backgroundHold(node, activity, result);
       if (result && left === 0) {
@@ -3609,7 +3619,7 @@ export class WorkflowEngine {
       const at = activity?.humanInputAt;
       // Whole seconds, as the agent reports them: a key pressed in the second the session was taken counts as after it.
       if (at === undefined || (at + 1) * 1000 <= takenAt(run, pick)) continue;
-      if (at * 1000 <= (acknowledgedUpTo(run.changes, pick.nodeId) ?? 0) || at * 1000 <= (await this.branchedUpTo(run, steps, pick.nodeId))) continue;
+      if (at * 1000 <= (acknowledgedUpTo(run.changes, pick) ?? 0) || at * 1000 <= (await this.branchedUpTo(run, steps, pick))) continue;
       const by = interventionBasis(activity?.humanInputBy);
       if (await this.deps.dispatch.isOwnPrompt?.(session.hostId, session, at, by)) continue;
       typed.push({ ...session, typedAt: new Date(at * 1000).toISOString(), typedBy: by });
@@ -3617,12 +3627,12 @@ export class WorkflowEngine {
     return typed;
   }
 
-  /** The latest typing, in milliseconds, into the session of the pick `pickId` that a wait of the run took its `intervened` branch for: the run goes on typing there after it. */
-  private async branchedUpTo(run: WorkflowRun, steps: readonly WorkflowStep[], pickId: string): Promise<number> {
+  /** The latest typing, in milliseconds, into the session of `pick` that a wait of the run took its `intervened` branch for: the run goes on typing there after it. */
+  private async branchedUpTo(run: WorkflowRun, steps: readonly WorkflowStep[], pick: WorkflowStep): Promise<number> {
     const waits = steps.filter((step) => step.branch === "intervened" && typeof step.output?.humanInputAt === "string");
     if (waits.length === 0) return 0;
     const { definition } = await this.runDefinition(run);
-    const ofPick = waits.filter((wait) => definition.nodes.some((node) => node.id === wait.nodeId && sessionNodeOf(definition, node) === pickId));
+    const ofPick = waits.filter((wait) => definition.nodes.some((node) => node.id === wait.nodeId && sessionNodeOf(definition, node) === pick.nodeId && pickRowOf(definition, steps, pick.nodeId, wait)?.id === pick.id));
     return Math.max(0, ...ofPick.map((wait) => Date.parse(String(wait.output?.humanInputAt)) || 0));
   }
 
@@ -3638,18 +3648,18 @@ export class WorkflowEngine {
       const name = unseen[0].sessionName ?? unseen[0].sessionKey;
       throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} after the run took it; look at it, then go on from the run's page`, 409, { revision: run.revision, nodeId: unseen[0].nodeId, typed: unseen });
     }
-    return typed.map((one) => ({ nodeId: one.nodeId, seen: one.typedAt }));
+    return typed.map((one) => ({ nodeId: one.nodeId, ...(one.pass !== undefined ? { pass: one.pass } : {}), seen: one.typedAt }));
   }
 
   /**
    * Whether a person let the run go on after the typing at `typedAt` (the agent's whole seconds). Read from the run's
    * row again: the step may have begun its look before the person answered.
    */
-  private async mayGoOnAfter(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, typedAt: number | undefined): Promise<boolean> {
-    const pickId = typedAt === undefined ? null : sessionNodeOf(definition, node);
-    if (!pickId || typedAt === undefined) return false;
+  private async mayGoOnAfter(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, typedAt: number | undefined): Promise<boolean> {
+    const pick = typedAt === undefined ? null : await this.pickOf(run, definition, node, step);
+    if (!pick || typedAt === undefined) return false;
     const now = await this.repos.runs.findOne({ where: { id: run.id }, select: { id: true, changes: true } });
-    const upTo = acknowledgedUpTo(now?.changes, pickId);
+    const upTo = acknowledgedUpTo(now?.changes, pick);
     return upTo !== null && typedAt * 1000 <= upTo;
   }
 
@@ -3703,7 +3713,7 @@ export class WorkflowEngine {
       const problem = taskPatternIssue(outcome.pattern);
       if (problem) return fail("TASK_PATTERN_INVALID", `The pattern of outcome ${outcome.name} cannot be used: ${problem}`);
     }
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const deadline = this.deadline(step, node, TASK_TIMEOUT_MS);
     const format = taskFormat(node.config);
@@ -3743,7 +3753,7 @@ export class WorkflowEngine {
       const delivered = await this.awaitDispatch(run, step, session, "send");
       // A reminder follows a turn this step waited for itself.
       const turn = state.phase === "nudge" ? state.actions.filter((action) => action.what === "turn").at(-1) : undefined;
-      const again = await this.letGoOfBusy(run, definition, node, step, session, delivered, deadline, turn ? { waitedAt: Date.parse(turn.at), wait: waitBackground(node.config) } : null);
+      const again = await this.letGoOfBusy(run, definition, step, session, delivered, deadline, turn ? { waitedAt: Date.parse(turn.at), wait: waitBackground(node.config) } : null);
       if (again) return marked(again);
       // The one limit covers a send still under way as well as a turn.
       if (delivered.kind === "wait" && deadline.getTime() <= this.now()) return fail("WAIT_TIMEOUT", "The task did not finish in time: its last prompt was still being sent");
@@ -3789,7 +3799,7 @@ export class WorkflowEngine {
     // ⚠ NO REMINDER AFTER A PERSON TYPED. They are answering the CLI themselves, and the wait
     // saw it after this task's last send; the agent reports whole seconds, as `waitSettled` reads.
     const typedAt = typeof turnOutput.humanInputAt === "string" ? Date.parse(turnOutput.humanInputAt) : Number.NaN;
-    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > own.sentAt && !(await this.mayGoOnAfter(run, definition, node, typedAt / 1000));
+    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > own.sentAt && !(await this.mayGoOnAfter(run, definition, node, step, typedAt / 1000));
     if (state.nudges < taskNudges(node.config) && !typed && deadline.getTime() > this.now()) {
       // ⚠ THE REMINDER IS RECORDED BEFORE IT IS SENT, and the prompt's request is let go of in
       // the same write: a loop that dies between the two sends the reminder on its next look,
@@ -3913,8 +3923,8 @@ export class WorkflowEngine {
     return { kind: "none", reason: "no-match", value: read.value, ...read.keep };
   }
 
-  private async releaseLease(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+  private async releaseLease(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const { released } = await this.deps.dispatch.releaseLease(run.organizationId, session.leaseId);
     return done("succeeded", { output: { released, leaseId: session.leaseId } });
@@ -3926,7 +3936,7 @@ export class WorkflowEngine {
    * held to them when the session was picked. A clean-up holds no session: it runs on the host its run's pick chose, which is
    * looked up and held to the scope again, for it may have left the organization or lost its tags since.
    */
-  private async execTarget(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<{ hostId: string } | { result: StepResult }> {
+  private async execTarget(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<{ hostId: string } | { result: StepResult }> {
     let hostId: string;
     const named = typeof node.config.hostId === "string";
     const ofPick = !named && cleanupNodeIds(definition).has(node.id);
@@ -3937,7 +3947,7 @@ export class WorkflowEngine {
       if (!picked) return { result: fail("SESSION_NOT_PICKED", `${String(node.config.session)} picked no session in this run, so there is no host to run this on`) };
       hostId = picked;
     } else {
-      const session = await this.held(run, definition, node);
+      const session = await this.held(run, definition, node, step);
       if (!session) return { result: fail("SESSION_NOT_PICKED", "The session this step works on was not picked") };
       hostId = session.hostId;
     }
@@ -3968,7 +3978,7 @@ export class WorkflowEngine {
       const problem = outcome.when.match === undefined ? null : execPatternIssue(outcome.when.match);
       if (problem) return fail("EXEC_OUTCOME_PATTERN", `The pattern of outcome ${outcome.name} cannot be used: ${problem}`);
     }
-    const target = await this.execTarget(run, definition, node);
+    const target = await this.execTarget(run, definition, node, step);
     if ("result" in target) return target.result;
     const { hostId } = target;
     const filled = await this.fields(run, node);
@@ -4249,7 +4259,7 @@ export class WorkflowEngine {
     if (step.dispatchId) return this.awaitCheck(run, definition, node, step);
     const checks = this.deps.checks;
     if (!checks) return fail("CHECK_UNAVAILABLE", "This server does not check sessions");
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
     const floor = checkFloor(checkRules(node.config));
@@ -4368,7 +4378,7 @@ export class WorkflowEngine {
 
   /** An `agent.stop`: the CLI's exit command, and the report that the session is back at its shell (`agent-stop.ts`). */
   private async stopAgent(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const port: StopPort<WorkflowStep> = {
       now: () => this.now(),
@@ -4403,7 +4413,7 @@ export class WorkflowEngine {
   /** An `agent.task` or `agent.wait` with `questions`: the judge answers what the CLI asks (`ask-desk.ts`). */
   private async withQuestions(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, fallbackMs: number, inner: (gate: AskGate | undefined, step: WorkflowStep) => Promise<StepResult>): Promise<StepResult> {
     if (!isRecord(node.config.questions)) return inner(undefined, step);
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const deadline = this.deadline(step, node, fallbackMs);
     return keepStepLimit(await withQuestions(this.askPort(), { run, definition, node, step, session, deadline }, inner), deadline) as StepResult;
@@ -4471,7 +4481,7 @@ export class WorkflowEngine {
       const counted = countVote(step.output, this.awaitJudge(step, node), node.config);
       return "end" in counted ? counted.end : { kind: "again", output: counted.again };
     }
-    const target = await this.execTarget(run, definition, node);
+    const target = await this.execTarget(run, definition, node, step);
     if ("result" in target) return target.result;
     const { hostId } = target;
     const host = await this.deps.hosts.getView(run.organizationId, hostId);
@@ -4502,7 +4512,7 @@ export class WorkflowEngine {
     if (asksBeforeNothing(node.config.permissionMode) && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
       return fail("BYPASS_NOT_ALLOWED", "Running a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
-    const target = await this.execTarget(run, definition, node);
+    const target = await this.execTarget(run, definition, node, step);
     if ("result" in target) return target.result;
     const { hostId } = target;
     const host = await this.deps.hosts.getView(run.organizationId, hostId);
@@ -4771,7 +4781,7 @@ export class WorkflowEngine {
         // ⚠ SAVING IS WRITING TO A HOST, which `host.exec` is too: the same authority (`requiredTier`), the same
         // host scope (`execTarget`), and no write without the owner's say, which is the run's own tier.
         // The attachments are fetched through the run's way out; a dry run fetches none (it lists them with the sizes the tracker declares).
-        const prepared = await this.prepareSave(run, definition, node, block, connection, send, outward.hostFiles, timeoutMs, requestId, budgetMs);
+        const prepared = await this.prepareSave(run, definition, node, step, block, connection, send, outward.hostFiles, timeoutMs, requestId, budgetMs);
         if ("result" in prepared) return prepared.result;
         save = prepared.save;
         hostId = save.context.owner.hostId;
@@ -4846,6 +4856,7 @@ export class WorkflowEngine {
     run: WorkflowRun,
     definition: WorkflowDefinition,
     node: WorkflowNode,
+    step: WorkflowStep,
     block: Record<string, unknown>,
     connection: ResolvedConnection,
     send: EgressSender,
@@ -4856,7 +4867,7 @@ export class WorkflowEngine {
   ): Promise<{ save: PreparedSave } | { result: StepResult }> {
     if (!write) return { result: fail("SAVE_UNAVAILABLE", "This server does not save files to hosts") };
     const named = typeof node.config.hostId === "string" ? node.config.hostId : null;
-    const target = named !== null ? { hostId: named } : await this.execTarget(run, definition, node);
+    const target = named !== null ? { hostId: named } : await this.execTarget(run, definition, node, step);
     if ("result" in target) return target;
     let view: HostView;
     try {
@@ -5112,10 +5123,10 @@ export class WorkflowEngine {
    * (`WorkClaim.leaseSlotId`): released, expired, the run's end or the session's. A check needs
    * none; a release removes only what the run set, so it needs none either.
    */
-  private async claimStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
+  private async claimStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const { claims } = this.outward(run, node);
     if (!claims) return fail("CLAIMS_UNAVAILABLE", "This server keeps no work claims");
-    const session = await this.held(run, definition, node);
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const ref: ClaimSessionRef = { hostId: session.hostId, backend: session.backend, sessionKey: session.sessionKey };
     const rendered = await this.claimFields(run, node);
@@ -5209,8 +5220,8 @@ export class WorkflowEngine {
    * ⚠ THE TEXT CAN COME FROM AN ISSUE. It is rendered, cut and stored on the row and kept as the
    * step's output; it is never logged and never audited (the audit entry carries counts).
    */
-  private async tagStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<StepResult> {
-    const session = await this.held(run, definition, node);
+  private async tagStep(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
+    const session = await this.held(run, definition, node, step);
     if (!session) return fail("SESSION_NOT_PICKED", "The session this step works on was not picked");
     const rendered: string[] = [];
     for (const raw of Array.isArray(node.config.tags) ? node.config.tags : []) {
@@ -5284,7 +5295,7 @@ export class WorkflowEngine {
     const options = Array.isArray(node.config.options) ? node.config.options : [];
     const localized = { value: localizedOf(filled.rendered) };
     // Which session an answer's grants would go to, so the card can say so before anyone chooses.
-    const grantsTo = options.some((option) => optionGrants(option).length > 0) ? await this.grantSession(run, definition, node) : null;
+    const grantsTo = options.some((option) => optionGrants(option).length > 0) ? await this.grantSession(run, definition, node, step) : null;
     const output: Record<string, unknown> = {
       title: title.value,
       message: message.value,
@@ -5359,11 +5370,8 @@ export class WorkflowEngine {
   }
 
   /** The session an approval's grants go to: its pick's, while the run holds that lease. */
-  private async grantSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<{ leaseId: string; view: GrantSessionView } | null> {
-    const pickId = sessionNodeOf(definition, node);
-    if (!pickId) return null;
-    const pick = await this.repos.steps.findOne({ where: { runId: run.id, nodeId: pickId } });
-    const output = pick?.status === "succeeded" ? pick.output : null;
+  private async grantSession(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<{ leaseId: string; view: GrantSessionView } | null> {
+    const output = (await this.pickOf(run, definition, node, step))?.output;
     if (!output || typeof output.hostId !== "string" || typeof output.sessionKey !== "string" || typeof output.leaseId !== "string") return null;
     const releases = await this.repos.steps.find({ where: { runId: run.id, nodeType: "lease.release", status: "succeeded" } });
     if (releases.some((release) => release.output?.leaseId === output.leaseId)) return null;
@@ -5394,7 +5402,7 @@ export class WorkflowEngine {
     const options = Array.isArray(step.output?.options) ? (step.output.options as unknown[]) : [];
     const names = optionGrants(options.find((option) => isRecord(option) && option.id === decision.option));
     if (names.length === 0) return { ok: true, value: null };
-    const session = await this.grantSession(run, definition, node);
+    const session = await this.grantSession(run, definition, node, step);
     if (!session) return { ok: false, result: fail("GRANT_NO_LEASE", "The run holds no lease on the approval's session now, so the permission was not granted") };
     const attached = await this.deps.slots.attachGrants(session.leaseId, { runId: run.id, names, by: { id: decision.byId, name: decision.byName } });
     if (!attached.ok) return { ok: false, result: fail(attached.code, attached.message) };

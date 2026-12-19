@@ -3088,6 +3088,12 @@ again, a few times at most. A **`repeat`** node holds them in a frame and runs t
   branch on each and let each say why, since the step after it sees only the group.
 - **Rows.** Every pass keeps its own steps: a step row has a `pass` (1 to `max`; 0 for the run's own
   steps), and a step is unique per run, node and pass. Nothing is overwritten.
+- **Which pass's session a step works in.** A `session.pick` inside the group picks anew in every pass, and may find another
+  session on another host. A step inside works in the session its own pass picked: its prompts, its waits, its commands and the
+  grants of an approval all go there. When the pick of this pass failed or was skipped, the step fails `SESSION_NOT_PICKED`; it
+  does not fall back on the session of the pass before. In a pass that went round the pick, by a branch that does not lead to it, the step
+  goes on in the session picked last. So does a step after the group, and a clean-up's `session` (§5.3). The run holds every session its passes
+  took until it ends or `lease.release` gives one back. In the run's detail a session of a pass says which (`pass`).
 - **Templates.** `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` read the group's pass inside it
   and after it (`TEMPLATE_UNKNOWN_REPEAT` anywhere else). `{{ nodes.<id>.output }}` is the latest row,
   so inside a loop it is the previous pass's output until the step runs again; a prompt, a message, a

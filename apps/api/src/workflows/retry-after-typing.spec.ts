@@ -170,8 +170,8 @@ describe("a failed run whose session a person typed into after it ended", () => 
     expect(h.prompts()).toEqual(["Fix the test", "Now commit it", "Now commit it"]);
     // The run keeps what its owner had read, and a wait in it does not stop for that typing again.
     expect(after.changes).toEqual([expect.objectContaining({ action: "retry", byId: "owner", nodeId: "second", typed: named(now) })]);
-    expect(acknowledgedUpTo(after.changes, "pick")).toBe(Date.parse(now[0]!.typedAt));
-    expect(acknowledgedUpTo(after.changes, "second")).toBeNull();
+    expect(acknowledgedUpTo(after.changes, { nodeId: "pick", pass: 0 })).toBe(Date.parse(now[0]!.typedAt));
+    expect(acknowledgedUpTo(after.changes, { nodeId: "second", pass: 0 })).toBeNull();
   });
 
   it("[TC-PDAUTO-189] is skipped past by a person who read the typing", async () => {
