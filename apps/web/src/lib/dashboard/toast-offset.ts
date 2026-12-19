@@ -10,10 +10,19 @@ type Offset = ToasterProps["offset"];
 export const SETTINGS_DIALOG_HEIGHT = "40rem";
 
 /** The settings dialog's footer buttons, which a toast must not cover while it is open. */
-const SETTINGS_OFFSET: Offset = { bottom: `calc(max(1rem, (100dvh - ${SETTINGS_DIALOG_HEIGHT}) / 2) + 5rem)` };
-const SETTINGS_MOBILE_OFFSET: Offset = { bottom: "6rem" };
+const SETTINGS_BOTTOM = `calc(max(1rem, (100dvh - ${SETTINGS_DIALOG_HEIGHT}) / 2) + 5rem)`;
+const SETTINGS_MOBILE_BOTTOM = "6rem";
 /** The edit panel's footer, at the screen's bottom edge on the right (a bottom sheet on a phone). */
-const PANEL_OFFSET: Offset = { bottom: "5rem" };
+const PANEL_BOTTOM = "5rem";
+
+/**
+ * A footer's clearance, or just above the software keyboard when that is higher. The dialog and the
+ * panel keep the whole screen's height, so their footers lie under the keyboard: adding the two up
+ * would float the toast over the field being typed in.
+ */
+function clearOf(footer: string, keyboard: number, gap: string): Offset {
+  return { bottom: keyboard > 0 ? `max(${footer}, ${keyboard}px + ${gap})` : footer };
+}
 
 /**
  * Where the shell's toasts sit, as the two offsets sonner takes.
@@ -30,14 +39,22 @@ const PANEL_OFFSET: Offset = { bottom: "5rem" };
  * directly on the tab bar, or on the screen's edge where there is no bar (a touch tablet), so
  * the two heights add up: before, a toast covered every key of a phone's row (#92).
  *
- * Zero for both means neither is there: sonner's defaults, so desktop placement does not move.
+ * `keyboard` is how much of the screen's bottom the software keyboard covers. Neither engine moves
+ * the edge sonner measures from when the keyboard opens, while the shell does shrink to what is
+ * left: without it a toast lay behind the keyboard and nobody read it.
+ *
+ * Zero for all means none is there: sonner's defaults, so desktop placement does not move.
  * An open settings dialog or edit panel lifts the toasts above its footer instead: Save, Cancel
  * and Close stay clickable while a toast is up.
  */
-export function toastOffsets(settingsOpen: boolean, tabBar: number, panelOpen = false, keyRow = 0): { offset: Offset; mobileOffset: Offset } {
-  if (settingsOpen) return { offset: SETTINGS_OFFSET, mobileOffset: SETTINGS_MOBILE_OFFSET };
-  if (panelOpen) return { offset: PANEL_OFFSET, mobileOffset: SETTINGS_MOBILE_OFFSET };
-  const taken = tabBar + keyRow;
+export function toastOffsets(settingsOpen: boolean, tabBar: number, panelOpen = false, keyRow = 0, keyboard = 0): { offset: Offset; mobileOffset: Offset } {
+  if (settingsOpen || panelOpen) {
+    return {
+      offset: clearOf(settingsOpen ? SETTINGS_BOTTOM : PANEL_BOTTOM, keyboard, "1.5rem"),
+      mobileOffset: clearOf(SETTINGS_MOBILE_BOTTOM, keyboard, "1rem"),
+    };
+  }
+  const taken = tabBar + keyRow + keyboard;
   if (taken <= 0) return { offset: undefined, mobileOffset: undefined };
   return { offset: { bottom: `calc(${taken}px + 1.5rem)` }, mobileOffset: { bottom: `calc(${taken}px + 1rem)` } };
 }

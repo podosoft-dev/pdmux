@@ -161,6 +161,36 @@ test.describe("on a phone", () => {
     await expect(page.getByTestId("terminal-keys")).toHaveCount(0);
     await expect.poll(async () => gap(await screen(page)), { message: "above the tab bar on another page" }).toBeCloseTo(16, 0);
   });
+
+  for (const [width, height, seen] of [[390, 844, 508], [320, 568, 315]] as const) {
+    test(`[TC-PDWEB-498] with the keyboard open at ${width}x${height} a toast is in the part of the screen that shows`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await ready(page, "/terminals");
+      await expect(page.getByTestId("terminal-keys")).toBeVisible();
+      await raiseToast(page);
+      const closed = await settled(page);
+      // A phone's keyboard shrinks the visual viewport and leaves the layout viewport, which is what
+      // a fixed toast is placed in. Real phones are checked by a person.
+      const keyboard = (visible: number | null): Promise<void> =>
+        page.evaluate((value) => {
+          const viewport = window.visualViewport!;
+          if (value === null) Reflect.deleteProperty(viewport, "height");
+          else Object.defineProperty(viewport, "height", { configurable: true, get: () => value });
+          viewport.dispatchEvent(new Event("resize"));
+        }, visible);
+      await keyboard(seen);
+      await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-keyboard", "open");
+      await expect.poll(async () => (await screen(page)).toast.bottom, { message: "the toast's bottom edge" }).toBeLessThanOrEqual(seen);
+      const open = await settled(page);
+      await page.screenshot({ path: test.info().outputPath(`toast-keyboard-${width}x${height}.png`) });
+      expect(open.toast.top, "the toast's top edge").toBeGreaterThanOrEqual(0);
+      expect(open.overKeys, "px of the key row under the toast").toBeLessThanOrEqual(0);
+      expect(open.covered, "keys under the toast").toEqual([]);
+      await keyboard(null);
+      await expect(page.getByTestId("dashboard-shell")).toHaveAttribute("data-keyboard", "closed");
+      await expect.poll(async () => Math.abs((await screen(page)).toast.bottom - closed.toast.bottom), { message: "back in its place" }).toBeLessThan(1);
+    });
+  }
 });
 
 test.describe("on a tablet", () => {

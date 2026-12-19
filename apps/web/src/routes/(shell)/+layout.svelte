@@ -428,7 +428,7 @@
    */
   const hostEditor = provideHostEditor();
   // An open settings dialog or edit panel keeps the toasts above its footer (`toast-offset.ts`).
-  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.notePanel.open, shell.keyRowHeight));
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.notePanel.open, shell.keyRowHeight, keyboard.keyboard));
   /**
    * The edit panel takes its 480px beside the page from 1200px. Over the terminals a session's notes
    * cover instead: narrowing the panes would resize the sessions in them.
