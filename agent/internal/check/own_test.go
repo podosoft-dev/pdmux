@@ -18,13 +18,25 @@ import (
 // setup are not.
 func byRun(t *testing.T, dir string, args ...string) {
 	t.Helper()
+	gitAt(t, 5, dir, args...)
+}
+
+// before runs git as somebody did a minute before the note.
+func before(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	gitAt(t, -60, dir, args...)
+}
+
+// gitAt runs git with its clock seconds from now.
+func gitAt(t *testing.T, seconds int64, dir string, args ...string) {
+	t.Helper()
 	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "GIT_") {
 			command.Env = append(command.Env, entry)
 		}
 	}
-	when := "@" + strconv.FormatInt(time.Now().Unix()+5, 10) + " +0000"
+	when := "@" + strconv.FormatInt(time.Now().Unix()+seconds, 10) + " +0000"
 	command.Env = append(command.Env, "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_DATE="+when, "GIT_COMMITTER_DATE="+when)
 	if output, err := command.CombinedOutput(); err != nil {
@@ -201,28 +213,28 @@ func TestOwnCommitsOfThisWorktree(t *testing.T) {
 	t.Run("[TC-PDAGENT-389] a commit of another worktree or the main checkout is not the run's own", func(t *testing.T) {
 		work, root := upstreamed(t)
 		other := filepath.Join(root, "other")
-		runGit(t, work, "worktree", "add", "-q", "-b", "other", other)
+		before(t, work, "worktree", "add", "-q", "-b", "other", other)
 		note := noted(t, work)
 		put(t, other, "o.txt", "somebody's\n")
 		byRun(t, other, "add", "o.txt")
 		byRun(t, other, "commit", "-q", "-m", "other")
-		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 0)
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
 
 		// The run is in a linked worktree; a person commits in the main checkout.
 		main, root := upstreamed(t)
 		mine := filepath.Join(root, "mine")
-		runGit(t, main, "worktree", "add", "-q", "-b", "mine", mine)
+		before(t, main, "worktree", "add", "-q", "-b", "mine", mine)
 		note = noted(t, mine)
 		put(t, main, "m.txt", "a person's\n")
 		byRun(t, main, "add", "m.txt")
 		byRun(t, main, "commit", "-q", "-m", "main")
-		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 0)
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
 	})
 
 	t.Run("[TC-PDAGENT-390] one commit of the run beside two of another worktree counts one", func(t *testing.T) {
 		work, root := upstreamed(t)
 		other := filepath.Join(root, "other")
-		runGit(t, work, "worktree", "add", "-q", "-b", "other", other)
+		before(t, work, "worktree", "add", "-q", "-b", "other", other)
 		note := noted(t, work)
 		put(t, work, "a.txt", "the run's\n")
 		byRun(t, work, "commit", "-q", "-am", "run")

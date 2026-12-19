@@ -41,7 +41,8 @@ func upstreamed(t *testing.T) (string, string) {
 	put(t, work, "a.txt", "a\n")
 	put(t, work, "keep.txt", "keep\n")
 	runGit(t, work, "add", ".")
-	runGit(t, work, "commit", "-q", "-m", "a")
+	// Before the note, as a repository a run works in is.
+	before(t, work, "commit", "-q", "-m", "a")
 	runGit(t, work, "push", "-q", "-u", "origin", "main")
 	return work, root
 }
@@ -495,11 +496,11 @@ func TestRunChangesHead(t *testing.T) {
 		runGit(t, work, "checkout", "-q", "main")
 		expect(t, changes(t, note), true, ReasonRunClean, 0)
 
-		// Noted in a linked worktree: the main worktree's detached HEAD is another worktree's.
+		// Noted in a linked worktree: a commit the main worktree's detached HEAD was
+		// put on counts while nothing says who made it.
 		fromTheirs := noted(t, theirs)
-		runGit(t, work, "checkout", "-q", "--detach")
-		put(t, work, "a.txt", "in the main worktree\n")
-		runGit(t, work, "commit", "-q", "-am", "main worktree")
+		tree := strings.TrimSpace(runGit(t, work, "rev-parse", "HEAD^{tree}"))
+		runGit(t, work, "checkout", "-q", "--detach", strings.TrimSpace(runGit(t, work, "commit-tree", "-p", "HEAD", "-m", "no reflog", tree)))
 		expect(t, changes(t, fromTheirs), false, ReasonRunUnpushed, 1)
 	})
 

@@ -1571,7 +1571,7 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     where no remote has it: a commit held by any local branch, `HEAD`, a stash entry or another
     worktree's `HEAD`, that no remote-tracking branch reaches and that the commits the note kept did
     not reach, fails as `run-unpushed`, even when `HEAD` has moved off it (a commit on a branch of
-    its own, then a checkout of `main`). Work the run stashed and left in the stash fails the same
+    its own, then a checkout of `main`), unless another worktree of the repository made it (below). Work the run stashed and left in the stash fails the same
     way, and so does an entry it applied with `git stash apply` and kept, even after those changes
     were committed and pushed: drop the entry, or use `pop`. A merge commit counts the files it changed against every parent, so an
     edit made in the merge itself is seen. The reason is the worst one found: `run-uncommitted` (count: files changed
@@ -1588,11 +1588,10 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     keeps it counted; a pull, a checkout, a reset, a cherry-pick or a merge that git concluded by
     itself is not a commit of its own (a merge the run committed after editing it is). The agent
     leaves `own` out when it cannot vouch for it: a changed file it could not decide, a stash entry
-    the note did not hold (work put aside), a note that did not keep every held commit, no reflog of
-    `HEAD` (`core.logAllRefUpdates` off), or more entries than one call reads. It reads them with one
-    `git log --walk-reflogs`, each subject cut to 24 characters, and keeps nothing of an entry but
-    its time, its commit and whether it is a commit's. An older agent never sends it, and an older
-    server drops it.
+    the note did not hold and no other worktree made (work put aside), a note that did not keep every
+    held commit, no reflog of `HEAD` (`core.logAllRefUpdates` off), or more entries than one call
+    reads. It reads them with one `git log --walk-reflogs` and keeps nothing of them. An older agent
+    never sends it, and an older server drops it.
   - **Cannot tell.** `run-start-unknown` when there is no note to compare with: a dry run (which takes
     none), a run longer than the note's 24 hours, a different state folder, no start or prompt that
     reached the host (each was refused or expired), or an agent older than the one that takes
@@ -1607,17 +1606,29 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     work the CLI was still doing for someone else at that moment counts as already there only if it
     does not change afterwards, and anything it changes later counts as the run's. A file another
     session or a person changes during the run counts as the run's too, and so does a commit anyone
-    makes on a local branch of the repository, in another of its worktrees or in its stash. Some
-    commits that are not the run's own work count as well, and fail as `run-unpushed`: a fork's
-    pull request fetched into a local branch (`gh pr checkout` does this), a branch whose remote
+    makes in the run's own folder, on whichever branch.
+  - **What another worktree made.** Worktrees share their branches and their stash, so a person or
+    another run in another worktree leaves commits there that are none of this run's. They do not
+    count when the reflogs say so. A commit is left out when the `HEAD` reflog of a worktree that was
+    there before the note names it as made there (a commit, an amend, a rebase, a cherry-pick, a
+    revert, a merge) and the one of the run's folder does not. A stash entry is left out when the
+    run's folder was at no time since the note on its commit, or not on its branch, and the other
+    worktree's reflog has the reset that `git stash push` leaves. So a run that commits in a worktree
+    that was there before it, and not in its own folder, passes as `run-clean` with `own` 0.
+  - **What nobody can be named for counts.** Leaving out work of the run would say it is pushed when
+    it is lost, so without that evidence it counts as the run's, and the reason says that pdmux may
+    not be able to tell who made it: commits of a worktree made during the run (the run's own, or
+    anybody's) or of one that is gone by the time of the check, a stash entry made with a path,
+    `--patch` or `--staged` or from a detached `HEAD`, and a repository without reflogs. Some commits
+    that are not the run's own work count for the same reason: a fork's pull request fetched into a local branch (`gh pr checkout` does this), a branch whose remote
     branch was deleted after a squash merge and then pruned, and someone's local-only branch the run
     rebased and did not push. A file that was already
     changed and that the run changes again, makes executable, or stages fails until it is committed
     and pushed.
   - **What it cannot see.** Work the run threw away leaves nothing to see: an uncommitted change it
     checked out or reset, a stash entry it dropped, and a commit that only `HEAD`'s reflog or a tag
-    still holds (made on a detached `HEAD` and left, or reset away). The reflog is not read, because
-    every amend and rebase leaves the old commits there too. Work inside a submodule or a nested repository that was clean at the start shows
+    still holds (made on a detached `HEAD` and left, or reset away). What only the reflog holds is
+    not counted, because every amend and rebase leaves the old commits there too. Work inside a submodule or a nested repository that was clean at the start shows
     as a change of it, and one that was already changed answers "cannot tell" (above). A folder that
     was not a git repository when the note was taken answers `not-a-repository`.
   - **An older agent.** An agent from before run rules ignores `scope` and checks the whole folder.

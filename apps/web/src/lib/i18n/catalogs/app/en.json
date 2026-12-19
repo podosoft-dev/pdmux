@@ -4064,7 +4064,7 @@
         "time-limit": "The check ran out of time.",
         "run-clean": "Files this run changed: {count}, all committed and pushed.",
         "run-uncommitted": "Files this run changed and did not commit: {count}.",
-        "run-unpushed": "Files this run changed and did not push: {count}. They are committed or put aside (git stash).",
+        "run-unpushed": "Files not pushed: {count}. This run committed them or put them aside (git stash), or pdmux cannot tell who did.",
         "run-no-upstream": "This run committed {count} files, and the branch has no upstream branch, so they are not pushed.",
         "run-start-unknown": "Cannot tell what this run changed: the host has no note of the folder from this run's first start or prompt in the session. The run may be older than a day, the agent may have refused that request or be older, or its state folder changed.",
         "run-start-unknown-dry-run": "Cannot tell what this run changed: a dry run does not note the folder.",

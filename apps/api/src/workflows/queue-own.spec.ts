@@ -69,7 +69,7 @@ describe("[TC-PDFLOW-727] a run with only another worktree's commits goes to a p
   for (const id of ["githubIssues", "jiraIssues"] as const) {
     it(`${id}: the agent's verdict for a commit made in another worktree keeps the issue open`, () => {
       const template = aloneTemplates[id] as unknown as { nodes: Node[]; edges: Edge[] };
-      // As the agent answers it (TC-PDAGENT-389): run-unpushed, one file, and own 0 for no commit of the run's.
+      // As the agent answers it (TC-PDAGENT-391): run-unpushed, one file, and own 0 for no commit of the run's.
       const verdicts: Verdicts = [{ id: "work", passed: false, reason: "run-unpushed", count: 1, own: 0 }];
       expect(after(template, verdicts)).toBe("saidUnchecked");
     });

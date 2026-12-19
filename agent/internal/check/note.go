@@ -11,9 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -718,11 +719,18 @@ func runChanges(ctx context.Context, rule protocol.SessionCheckRule, run RunNote
 		}
 	}
 
+	logs := sync.OnceValue(func() *headLogs {
+		read, ok := g.readLogs(ctx, note, head)
+		if !ok {
+			return nil
+		}
+		return read
+	})
 	// Commits made since the note that no remote has, held by any local branch,
 	// HEAD, a stash entry or another worktree's HEAD: a commit left on a branch
 	// HEAD moved away from is not pushed either, nor is work left in a stash.
 	if unpushed == 0 && noUpstream == 0 {
-		aside, err := g.asideFiles(ctx, note, head)
+		aside, err := g.asideFiles(ctx, note, head, logs)
 		switch {
 		case errors.Is(err, errTooMany):
 			// More stash entries and worktrees than a note keeps: which of them hold
@@ -744,8 +752,10 @@ func runChanges(ctx context.Context, rule protocol.SessionCheckRule, run RunNote
 		if undecided > 0 || expired(ctx) {
 			return verdict
 		}
-		if own, ok := g.ownCommits(ctx, note); ok {
-			verdict.Own = counted(own)
+		if read := logs(); read != nil {
+			if own, ok := read.ownCommits(); ok {
+				verdict.Own = counted(own)
+			}
 		}
 		return verdict
 	}
@@ -762,112 +772,50 @@ func runChanges(ctx context.Context, rule protocol.SessionCheckRule, run RunNote
 	return withOwn(Verdict(rule.ID, true, ReasonRunClean, counted(len(changed))))
 }
 
-// ownSubjects begin the reflog entries of a commit made by `git commit`: the
-// run's own. A pull, a checkout, a reset, a rebase, a cherry-pick or a merge
-// git concluded by itself records other words.
-var ownSubjects = []string{"commit: ", "commit (initial): ", "commit (amend): ", "commit (merge): "}
-
-// ownEntryWidth is how much of an entry's subject is read: the longest of
-// ownSubjects, and a little more. git cuts the rest, so a line stays short.
-const ownEntryWidth = 24
-
-// ownCommits counts the commits the run made itself: the `git commit` entries
-// this worktree's HEAD reflog records after the note's second. Another
-// worktree's commits are not counted, a worktree the run made on the way
-// included: nothing tells a commit made there from a person's, and a commit
-// missed sends the issue to a person. ok=false is a count the host cannot vouch
-// for: a stash entry the note did not hold (the run put work aside), a note
-// that did not keep every held commit, no reflog of HEAD
-// (core.logAllRefUpdates off), or more entries than one call reads.
-//
-// ⚠ ONE READ-ONLY CALL, as heldElsewhere reads the stash: `log --walk-reflogs`
-// over HEAD and refs/stash, each subject cut by git. Nothing of an entry is
-// kept but its time, its commit and whether it is a commit's.
-func (g *Git) ownCommits(ctx context.Context, note *Note) (int, bool) {
-	if !note.TipsAll {
-		return 0, false
-	}
-	args := []string{"log", "--walk-reflogs", "--date=unix", "--format=%gd%x00%H%x00%<(" + strconv.Itoa(ownEntryWidth) + ",trunc)%gs", "--ignore-missing", "HEAD", "refs/stash", "--"}
-	output, _, err := g.call(ctx, gitLocalLimit, args, nil)
-	if err != nil || len(output) >= sys.DefaultMaxOutput {
-		return 0, false
-	}
-	noted := make(map[string]bool, len(note.Tips))
-	for _, tip := range note.Tips {
-		noted[tip] = true
-	}
-	own, logged := 0, false
-	for _, line := range strings.Split(output, "\n") {
-		fields := strings.SplitN(line, "\x00", 3)
-		at := strings.LastIndex(fields[0], "@{")
-		if len(fields) != 3 || at < 0 || !strings.HasSuffix(fields[0], "}") {
-			continue
-		}
-		ref := fields[0][:at]
-		when, err := strconv.ParseInt(fields[0][at+2:len(fields[0])-1], 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		if ref == "stash" || ref == "refs/stash" {
-			if !noted[fields[1]] {
-				return 0, false
-			}
-			continue
-		}
-		logged = logged || ref == "HEAD"
-		// After the note's second: an entry of that same second may be from
-		// before it, and a commit missed sends the issue to a person.
-		if when*1000 > note.At && ownEntry(fields[2]) {
-			own++
-		}
-	}
-	if !logged {
-		return 0, false
-	}
-	return own, true
-}
-
-// ownEntry is whether a reflog subject is a `git commit`'s.
-func ownEntry(subject string) bool {
-	for _, prefix := range ownSubjects {
-		if strings.HasPrefix(subject, prefix) {
-			return true
-		}
-	}
-	return false
-}
-
 // asideFiles counts the files of the commits made since the note that no remote
 // has: reachable from a local branch, HEAD, a stash entry or another worktree's
 // HEAD, and not from any remote-tracking branch, the note's HEAD or a commit it
-// noted. A commit that lists no file still counts as one. 0 is none.
-func (g *Git) asideFiles(ctx context.Context, note *Note, head string) (int, error) {
+// noted. Those another worktree made are left out (whose.go). A commit that
+// lists no file still counts as one. 0 is none.
+func (g *Git) asideFiles(ctx context.Context, note *Note, head string, logs func() *headLogs) (int, error) {
 	held, err := g.heldElsewhere(ctx, note.Top)
 	if err != nil {
 		return 0, err
 	}
-	since := []string{"--branches"}
-	if head != "" {
-		since = append(since, head)
+	since := func(held []string) []string {
+		revs := []string{"--branches"}
+		if head != "" {
+			revs = append(revs, head)
+		}
+		revs = append(append(revs, held...), "--not", "--remotes")
+		if note.Head != "" {
+			revs = append(revs, note.Head)
+		}
+		return append(revs, note.Tips...)
 	}
-	since = append(since, held...)
-	since = append(since, "--not", "--remotes")
-	if note.Head != "" {
-		since = append(since, note.Head)
-	}
-	since = append(since, note.Tips...)
-	output, _, err := g.call(ctx, gitLocalLimit, append([]string{"rev-list", "--count", "--ignore-missing"}, since...), nil)
+	output, _, err := g.call(ctx, gitLocalLimit, append([]string{"rev-list", "--count", "--ignore-missing"}, since(held)...), nil)
 	if err != nil {
 		return 0, err
 	}
 	if strings.TrimSpace(output) == "0" {
 		return 0, nil
 	}
-	output, _, err = g.call(ctx, gitLocalLimit, append([]string{"log", "--format=", "--cc", "--name-only", "-z", "--no-renames", "--ignore-missing"}, since...), nil)
+	var elsewhere map[string]bool
+	// A note that lacks some of what was held before cannot tell at all, and
+	// the verdict says so.
+	if read := logs(); read != nil && note.TipsAll {
+		elsewhere = read.elsewhere()
+		stashed := read.stashesElsewhere()
+		held = slices.DeleteFunc(held, func(commit string) bool { return stashed[commit] })
+	}
+	output, _, err = g.call(ctx, gitLocalLimit, append([]string{"log", "--format=%x01%H", "--cc", "--name-only", "-z", "--no-renames", "--ignore-missing"}, since(held)...), nil)
 	if err != nil {
 		return 0, err
 	}
-	files, _ := paths(output)
+	files, commits := filesOf(output, elsewhere)
+	if commits == 0 && len(output) < sys.DefaultMaxOutput {
+		return 0, nil
+	}
 	return max(1, len(files)), nil
 }
 
