@@ -2,6 +2,152 @@
 
 ## Unreleased
 
+## 0.27.0
+
+### Upgrade notes
+
+- **Hosts update their agent to 0.1.54 by themselves** when they reconnect to the updated server,
+  unless an organization turned automatic agent updates off. `agent.run`, output while a command
+  runs, copying by programs and `note who` need it.
+- **The text of notes is now kept for 30 days.** A note between sessions used to be gone within 24
+  hours. It stays readable for people, in the session's panel and under **Notes exchanged**. An
+  administrator sets 0 to 90 days in the settings; 0 removes notes as before.
+- **The words of a Claude conversation can reach the browser for the first time.** When a person
+  presses **Show conversation** on a step, the newest part of that conversation's file is read from
+  the host and shown as it is: nothing in it is masked. It is not stored on the server, and only
+  people who may read that host's files can open it.
+- **The newest part of a running command's output is sent to the server while it runs**, about once a
+  second. Before, output was sent when the command ended.
+- **A host with a running detached job refuses an agent update and a reinstall** that would end the
+  job, as it does for open sessions.
+- **People are notified when a note waits in an idle session.** The notice `note.waiting` appears in
+  the app for the people of the host's organization, and goes out through the notification rules that
+  match it: a rule for every event sends it too. Switch it off in the rule or on your device if you do
+  not want it.
+- Four migrations run. They add columns and indexes to `session_notes`, a lifetime to the claims and
+  the switch that lets a note wake a session, and let `automation_slots` hold the kind `job`. Going
+  back down the last of these deletes the rows of that kind.
+
+### Added
+
+- **`agent.run` runs Claude Code without a screen**, for up to four hours. It takes a prompt, a
+  folder, a model, a permission mode and a time limit. It goes on while the agent or the server
+  restarts, and a cancel, the time limit or a removed host ends it with everything it started. The
+  step keeps the answer, the turns, the estimated cost and the conversation. A workflow never has two
+  of them at work on one host: the next one waits.
+- **The run page shows a command's output while it runs**, and **Show conversation** for
+  `agent.run`, `agent.start` and a command that reports where its conversation is.
+- **`host.exec` with `report: true` reads `pdmux-report:` lines** from the command's output, for a
+  cost and the place of a conversation. Costs of commands and of AI judgements are added up
+  separately.
+- **`host.exec` with `retryLost: true` is sent again when its answer was lost** because the host's
+  agent restarted or went silent. Without it such a step still waits for a person.
+- **Notes exchanged** lists what the sessions of an organization left each other, and a session's
+  panel shows received and sent notes as one thread.
+- **`pdmux-agent note who` lists the sessions a note can go to**, and `note send --to
+  <name>@<host>` finds one by its name. When two have the name nothing is sent and both are listed.
+- **`pdmux-agent note reply`, `note sent` and `note wait`.** A reply goes to the session that left the
+  note. `note sent` says what became of the notes a session left: read, waiting, or gone. `note wait`
+  ends when a note comes, so a session can wait for an answer in the background. `note send` now says
+  whether the receiver works, is idle, or its host is away.
+- **A note that waits a minute in an idle session notifies you once.** A click opens the session's
+  notes, and the notice goes away when the note is read.
+- **You can ask an idle session to read its notes**, under the newest note in its panel (`POST
+  /notes/nudge`). pdmux types one fixed sentence there, never the text of a note, and never over what
+  somebody is typing. The panel says what came of it.
+- **A session can be allowed to wake when a note arrives**: "Wake it when a note arrives" in its pane's
+  menu. It is off for every session until a person turns it on. It wakes at most 3 times until somebody
+  types there, 10 minutes apart.
+- **A claim lasts while its session works**, up to 7 days after it was last set. It used to end at the
+  time it was set for, also in the middle of the work.
+- The audit page names what people and sessions do with notes.
+- **The approvals inbox also lists the sessions that wait for an answer**, each opening its terminal.
+- **`issue.find` can leave issues out**: `withoutLabels` passes over issues with a label, and
+  `fromMembers` takes only issues a member of the organization opened. (GitHub; Jira has the first.)
+- **Text a program copies with OSC 52 reaches the clipboard**, as Claude Code does for a drag in its
+  fullscreen view. It goes only to the screen where a person typed or clicked in that terminal during
+  the last seconds, never to a view-only pane, and a program can never read the clipboard. Text over
+  256 KiB is dropped. tmux sessions work as before, and the iOS app does not copy yet. (#85)
+
+### Changed
+
+- **A step's detail opens below the line you press** on the run page. The card above shows only what
+  goes on now.
+- **A command keeps its last ten attempts**, with when each started and ended, its exit code and the
+  end of its output. The step shows its first start and its whole time.
+- **AI costs are called estimates at API prices**, and say whether an API key was used where the CLI
+  told. They are not a bill.
+- PodoKit 1.16.0: a long notification keeps its title and links whole, shortens only the message
+  to each channel's limit, and says it was cut. Notification rules match in time bounded by the
+  pattern and the event name. Only a person signed in themselves can link or unlink Telegram or
+  take a notification's action: an API key and an administrator acting as the person are refused.
+  The API keeps running when the database restarts, and a failed migration prints one short line
+  with its reason. A select that shows a name somebody typed ends it in an ellipsis in the control
+  and shows it whole in the open list, which now wraps at spaces and breaks inside a word only when
+  the word alone is wider than the list. The table pager fits a 320px phone.
+
+### Fixed
+
+- **A new agent build that starts but never connects goes back to the previous one by itself**,
+  about half a minute after its trial of five minutes. The previous binary has to connect first, so a
+  server that is down is not held against the new build. This works for updates to 0.1.54 or later.
+- **A command that leaves something running in the background keeps its own exit code.** A command
+  that ended with 0 was shown as failed.
+- **A retry waits its whole delay.** A delay over a minute was cut to about a minute. (#89)
+- On Windows, a shell that was still starting when its terminal was closed is now ended. It ran on
+  with no session left to reach it. (#108)
+- `pdmux-agent note` and `claim` say in one line which value is wrong and what it takes, instead of
+  the output of a schema check. (#109) So does `lease can` for a name that cannot be a grant, with the
+  same exit code as before. (#113)
+- **Claude Code is told of a new note after it read the last one.** Until now only the first note of a
+  session was announced, and a subagent could use that up.
+- A host's last native session takes its notes and claims with it, and a session engine that does not
+  answer no longer ends those of its sessions. A note command about a session opened a moment ago is
+  asked again instead of refused.
+- **A paused run, or a paused organization, no longer types into sessions**: no prompt, no answer an AI
+  gives to a CLI's question, no exit command, and no session is taken. A start or a text that still
+  waited for a busy or disconnected host is held too, and goes out once after the pause. The pause is not
+  taken from a step's time limit, except for a wait whose CLI keeps working, and the steps that stood still
+  go on at once when automation is turned on again. So does the clean-up of a run cancelled meanwhile.
+- On the desktop app, two steps that start at the same moment both get their place, and a refused one no
+  longer undoes what another one saved. A transaction left open no longer stops the app.
+- **A command is answered only by the host it was sent to.**
+- Someone a run is shared with sees how many runs are ahead of it and no longer reads their names, and the
+  terminal opened from a shared run no longer offers what only the owner can do there.
+- **Automated input is typed only into the CLI's own, empty input box** in Claude Code and Codex. It is
+  refused, and nothing is sent, while a person has one of the CLI's menus or its list of agents open, or
+  has half-typed text there, also with the cursor moved back to its start. An answer of a workflow is no
+  longer pressed into `/model`, `/theme`, `/effort` or `/rewind`.
+- An interrupted turn and a closed question are recognized in a Claude Code session that has a name.
+- **An AI program with a flag that skips approvals outside its bypass arguments is not saved.** One
+  saved earlier needs the permission for that mode wherever it starts. For a command pdmux does not know,
+  only a flag with such a value counts, so a wrapper's own `-s` or `-c` is fine.
+- A Write or Edit too long for the terminal is refused with a request for smaller pieces that says how
+  many lines fit, instead of waiting for a person, and a decision's record shows where it was cut.
+- **Claude Code 2.1.353's screens are read**: its new question whether to trust a folder, plans an AI
+  judges, and questions in a narrow pane, which read as idle.
+- A start can accept the trust question for a folder whose path is longer than the terminal is wide. One
+  with any `.claude` folder above it, the home folder's own aside, now waits for a person, as does one
+  whose neighbour's name would look the same. The folder is looked at again right before it is trusted.
+- The check whether a run pushed its work no longer counts commits and stashes shown to come from
+  another worktree. Files left uncommitted in a worktree made during the run now count, and dates
+  written into a commit no longer hide a worktree the run made.
+- A program in a session no longer hears that it lost the focus when the terminal size changes hands,
+  and a view-only pane no longer brings back a native session that has ended.
+- An agent updated by hand is not sent the same version again, and its systemd unit no longer names
+  the version that installed it.
+- Typing in a new workflow's form is no longer interrupted when the connections have loaded.
+- A step's branch and the answers people and judges give read in words on the run page, in a trace and in
+  default branches, and the alert template says that it waits for an approval first.
+- On a touch screen the whole button of the usage hint can be pressed.
+- On a phone, a pane's menu no longer lists "Scroll back through this session" twice.
+- On a phone, a toast no longer covers the terminal's key row (#92) and stays above the keyboard.
+- A pane that may only be viewed no longer offers to open a new session or to fit the size, and stops
+  saying "Reconnecting" once its session has ended.
+- On SQLite, a sign-up no longer fails with a general error when something else writes to the
+  database at the same moment. (#100)
+- DOMPurify is 3.5.1, which closes two advisories about an option pdmux does not use. (#102)
+
 ## 0.26.0
 
 ### Upgrade notes
