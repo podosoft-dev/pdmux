@@ -1,0 +1,16 @@
+# cursor 16 12 Claude Code 2.1.353, 58 columns and 15 rows, two lines of 350 characters, 2026-12-19
+  abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde
+  fghijabcdefghijabcdefghijabcdefghijabcdefghijabcdefghij
+  abcdefghijabcdefghijabcdefghijabcdefghijabcdefghijabcde
+  fghijabcdefghijabcdefghijabcdefghij
+
+● ok
+
+✻ Cooked for 1s · done 10:48 PM
+                                   ctrl+g to edit in Vim
+─── ↑ 13 more ────────────────────────────────────────────
+  word030 word031 word032 word033 word034 word035
+  word036 word037 word038 word039 word040 word041
+  word042 word0.
+──────────────────────────────────────────────────────────
+  ⏸ manual mode on
