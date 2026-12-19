@@ -650,12 +650,24 @@ function namesOutcome(node: Pick<WorkflowNode, "type" | "config">, branch: strin
   return node.type === "host.exec" && execOutcomeBranches(node.config).includes(branch);
 }
 
+/** What the author of `node` called its answer `branch`: an approval's option or a judge's choice. Null when it is none of its answers, or nobody named it. */
+function answerLabel(node: Pick<WorkflowNode, "type" | "config">, branch: string, locale: string): string | null {
+  const answers = node.type === "approval" ? node.config.options : node.type === "agent.judge" ? node.config.choices : null;
+  if (!Array.isArray(answers) || branch === "success" || branch === "failure") return null;
+  for (const answer of answers as unknown[]) {
+    if (typeof answer !== "object" || answer === null || (answer as { id?: unknown }).id !== branch) continue;
+    return approvalOptionLabel(answer, locale).trim() || null;
+  }
+  return null;
+}
+
 /**
  * A named outcome where `node` ends with it, as a reader of `locale` reads it. A task's or a command's own outcome reads as
  * its label in `locale`, else its name. A repeat group takes on an outcome a step inside it leaves unhandled
- * (`edgeConditions`), and reads as the label that step's author wrote; the first step inside with one wins. Null when
- * `branch` is none of these: an approval's answer, the conditions every step has, a group's own `done` and `exhausted`, or
- * a group's outcome nobody inside labelled in `locale` (it reads as before). Labels are only words: an edge, a default and
+ * (`edgeConditions`), and reads as the label that step's author wrote; the first step inside with one wins. An answer an
+ * approval or a judge inside gives is passed on and read the same way. Null when `branch` is none of these: an approval's
+ * own answer, the conditions every step has, a group's own `done` and `exhausted`, or a group's outcome nobody inside
+ * labelled in `locale` (it reads as before). Labels are only words: an edge, a default and
  * a trace still carry the name.
  */
 export function outcomeBranchLabel(node: EdgeSource | undefined, branch: string, locale: string, graph?: Pick<WorkflowDefinition, "nodes">): string | null {
@@ -663,9 +675,9 @@ export function outcomeBranchLabel(node: EdgeSource | undefined, branch: string,
   if (namesOutcome(node, branch)) return outcomeNameLabel(node.config, branch, locale);
   if (node.type !== REPEAT_TYPE || node.id === undefined || !graph || edgeConditions(node).includes(branch)) return null;
   for (const inner of graph.nodes) {
-    if (inner.group !== node.id || !namesOutcome(inner, branch)) continue;
-    const label = outcomeNameLabel(inner.config, branch, locale);
-    if (label !== branch) return label;
+    if (inner.group !== node.id) continue;
+    const label = namesOutcome(inner, branch) ? outcomeNameLabel(inner.config, branch, locale) : answerLabel(inner, branch, locale);
+    if (label !== null && label !== branch) return label;
   }
   return null;
 }

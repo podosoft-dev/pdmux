@@ -161,3 +161,37 @@ describe("[TC-PDWEB-500] a step's sentences say the built-in branches in the rea
     expect(taskActionText({ what: "turn", at: "2026-12-19T00:00:00Z", outcome: "WAIT_TIMEOUT" }, ko)).toBe(korean.workflows.runView.task.turnFailed.replace("{code}", "WAIT_TIMEOUT"));
   });
 });
+
+describe("[TC-PDWEB-502] an answer a person or a judge gives reads as its label wherever the editor names it", () => {
+  const ask = (id: string, options: unknown[], group?: string) => ({ id, type: "approval", ...(group ? { group } : {}), config: { title: "T", options } });
+  const graph = { nodes: [
+    { id: "loop", type: "repeat", config: { max: 3 } },
+    ask("inner", [{ id: "go", label: "Go on" }, { id: "stop", label: "Stop the fix", labels: { ko: "ko-stop" } }], "loop"),
+    { id: "judge", type: "agent.judge", group: "loop", config: { choices: [{ id: "redo", label: "Do it again" }, { id: "bare" }] } },
+    ask("outer", [{ id: "later", label: "Do it later" }]),
+  ], edges: [] } as never;
+  const loop = { id: "loop", type: "repeat", config: { max: 3 } } as const;
+  const en = english.workflows as never;
+
+  it("a repeat group's line for an answer given inside it reads as that answer's label", () => {
+    expect(edgeConditionLabel(loop, "stop", en, "en", graph)).toBe("Stop the fix");
+    expect(edgeConditionLabel(loop, "stop", korean.workflows as never, "ko", graph)).toBe("ko-stop");
+    expect(edgeConditionLabel(loop, "redo", en, "en", graph)).toBe("Do it again");
+    // Nobody named it, and the group's own ends keep the catalogue's words.
+    expect(edgeConditionLabel(loop, "bare", en, "en", graph)).toBe("bare");
+    expect(edgeConditionLabel(loop, "done", en, "en", graph)).toBe((english.workflows.conditions as Record<string, string>).done);
+  });
+
+  it("a trace says how a visit ended in the words of the line it took", () => {
+    const said = (nodeId: string, branch: string, copy: never, locale: string) => visitBranchText(graph, { nodeId, branch }, copy, locale);
+    const line = (words: typeof english.workflows, branch: string) => words.trace.branch.replace("{branch}", branch);
+    expect(said("outer", "later", en, "en")).toBe(line(english.workflows, "Do it later"));
+    expect(said("loop", "stop", korean.workflows as never, "ko")).toBe(line(korean.workflows as never, "ko-stop"));
+    expect(said("judge", "redo", en, "en")).toBe(line(english.workflows, "Do it again"));
+    expect(said("outer", "failure", en, "en")).toBe(line(english.workflows, (english.workflows.conditions as Record<string, string>).failure!));
+  });
+
+  it("a default branch for every approval reads an answer from whichever approval offers it, not only the first", () => {
+    expect(["go", "stop", "later"].map((branch) => defaultBranchLabel(graph, "approval", branch, en, "en"))).toEqual(["Go on", "Stop the fix", "Do it later"]);
+  });
+});

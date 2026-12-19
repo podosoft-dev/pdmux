@@ -12,7 +12,7 @@ import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { NodeRunMark } from "./canvas-model";
 import { notYetWords } from "./error-words";
-import { edgeConditionLabel, nodeTitle, outcomeBranchLabel } from "./node-form";
+import { edgeConditionLabel, nodeTitle } from "./node-form";
 
 type Copy = Messages["workflows"];
 
@@ -123,11 +123,11 @@ export function branchChoices(definition: Pick<WorkflowDefinition, "nodes" | "ed
   return [...whens].map((when) => ({ value: when, label: edgeConditionLabel(node, when, copy, locale, definition) }));
 }
 
-/** How a visit ended, under its title: the branch it took, a named outcome by its label in `locale` (a repeat group's passed-on one too), else the ordinary way. */
+/** How a visit ended, under its title: the branch it took, as the canvas names the line of it, else the ordinary way. */
 export function visitBranchText(definition: Pick<WorkflowDefinition, "nodes">, visit: Pick<TraceVisit, "nodeId" | "branch">, copy: Copy, locale: string): string {
   if (!visit.branch) return copy.trace.branchOrdinary;
   const node = definition.nodes.find((candidate) => candidate.id === visit.nodeId);
-  return fmt(copy.trace.branch, { branch: outcomeBranchLabel(node, visit.branch, locale, definition) ?? visit.branch });
+  return fmt(copy.trace.branch, { branch: edgeConditionLabel(node, visit.branch, copy, locale, definition) });
 }
 
 /** A text as the panel first shows it: whole characters up to the fold, and how many there are in all. */
