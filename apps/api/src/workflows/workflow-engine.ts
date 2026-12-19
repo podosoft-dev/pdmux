@@ -103,6 +103,7 @@ import {
   matchExecOutcome,
   type ExecOutcome,
   execPatternIssue,
+  failureTaken,
   taskOutcomes,
   taskPatternIssue,
   textLength,
@@ -2797,7 +2798,7 @@ export class WorkflowEngine {
       result = fail(code, error instanceof Error ? error.message : String(error), RETRYABLE.has(code) ? "auto" : "never");
     }
     // A first start has told the open pages (`markStarted`); any other way out of the queue has not.
-    await this.apply(run, node, claimed, result, step.status === "queued" && (cleanup || !first));
+    await this.apply(run, definition, node, claimed, result, step.status === "queued" && (cleanup || !first));
   }
 
   /** Whether nothing new may start or be sent for this run: a person paused it, or the organization's automation. */
@@ -5482,7 +5483,7 @@ export class WorkflowEngine {
   // ---------------------------------------------------------------- applying a result
 
   /** `begun`: this look took the step out of the queue and no page has heard of it yet. */
-  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote, begun: boolean): Promise<void> {
+  private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote, begun: boolean): Promise<void> {
     // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
     const outcome = await this.lostAgain(node, step, came);
     if (!outcome) return;
@@ -5512,8 +5513,10 @@ export class WorkflowEngine {
         );
         if (!moved.affected) return;
         for (const entry of result.audits ?? []) this.deps.audit(entry);
+        // ⚠ A FAILURE THE WORKFLOW GOES ON FROM IS NO NEWS: its author drew where it leads, and what comes after it speaks for itself.
+        // One nobody takes is told here, and ends the run, which is told too; in a clean-up, whose end is not told, this is all there is.
         // Nobody is told of a run of one node, here or at its end: the person who pressed the button is looking at it.
-        if (result.status === "failed" && !run.onlyNodeId) this.event((events) => events.stepFailed(run, step, result.code ?? null));
+        if (result.status === "failed" && !run.onlyNodeId && !failureTaken(definition, node, step.pass)) this.event((events) => events.stepFailed(run, step, result.code ?? null));
         await this.letGo(step.id);
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
         break;

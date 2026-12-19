@@ -2684,6 +2684,11 @@ branch not taken, and everything only it leads to, is skipped. A failed step fol
 success edges; otherwise the run fails. A branch's edges include the defaults the same way: an
 `agent.wait` that inherits `waiting` ends on a question as if the edge were drawn.
 
+**Who hears of a failed step.** A failure the workflow goes on from (by a `failure` edge, drawn or a default, by its repeat
+group's, or by `onError: "continue"`) sends no `workflow.step.failed`: to hear of it, put a `notify` step on that path. A failure
+nobody takes does send it, and the run's own end follows it. So does one that only asked a repeat group for another pass when it
+was the last and no `exhausted` edge leaves the group.
+
 **Retries.**
 
 | Failure | Retried |
@@ -2946,8 +2951,8 @@ same definition.
   (`CLEANUP_RUNNING`, 409), while its `agent.run` is being stopped (`AGENT_RUN_STOPPING`, 409) and from a clean-up step (`CONTINUE_FROM_CLEANUP`, 400). The new run
   carries no clean-up step, and runs its own clean-up only if it fails or is cancelled too.
 - **Recorded.** `workflow.run.cleanup` with the run and the outcome when a clean-up ends, and
-  `workflow.run.cleanup.stop` when a person stops one. There are no new event kinds: a failed
-  clean-up step is announced as any failed step is.
+  `workflow.run.cleanup.stop` when a person stops one. There are no new event kinds: a clean-up
+  step whose failure the clean-up does not go on from is announced as any such step is (§5).
 
 ### 5.4 Handing a run over to a person
 
@@ -3653,7 +3658,7 @@ until something reports it:
 | `accountOf(host, program)` — the account a CLI uses | no account slot is held |
 | `coresOf(host)` — the CPU count | the load gate uses CPU percent |
 | `notifier` — where a `notify` goes | `notify` is skipped. With PodoKit's notifier it is the `workflow.notify` event |
-| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, `issue.get`, `claim.check`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; failures are always sent |
+| `events` — run, step and approval transitions | nothing is sent. With the notifier they are `workflow.*` events, and an approval's notification carries one-time decision buttons. A button pressed after the approval was answered elsewhere says who answered it and what, and decides nothing; the decision records which button answered it (`via` `telegram` or `link`). A run is announced when its first step that acts is created, and a run that only looked (`issue.find`, `issue.get`, `claim.check`, a `GET` request, `condition`, `delay`, a `host.exec` with `readOnly: true`, an `agent.judge`, a `session.check`) sends no started or succeeded notice; a run's failure is always sent, a step's when the workflow does not go on from it (§5) |
 
 **One API replica.** Like session dispatch, the engine relies on the agent sockets and command
 answers held in the API process.

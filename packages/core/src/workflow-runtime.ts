@@ -15,7 +15,7 @@ import { cutText } from './workflow-task.js';
 /** How much of a value that is not a number a condition's failure repeats: enough to recognise it. */
 const NOT_A_NUMBER_SHOWN = 80;
 import { execOutcomeBranches, type ExecOutcomeWarning } from './workflow-exec.js';
-import { edgeConditions, effectiveEdges, isTriggerType, outerGraph, repeatBody, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
+import { edgeConditions, effectiveEdges, isAgainEdge, isTriggerType, outerGraph, repeatBody, repeatPasses, type ConditionOperator, type WorkflowEdge, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 export type StepPhase = 'active' | 'succeeded' | 'failed' | 'skipped' | 'paused';
 
@@ -236,6 +236,22 @@ export function branchLeaves(definition: WorkflowGraph, node: Pick<WorkflowNode,
 	if (hasBranchEdge(definition, node, branch)) return true;
 	if (node.group === undefined || node.group === null || !edgeConditions(node, definition).includes(branch)) return false;
 	return effectiveEdges(definition).some((edge) => edge.from === node.group && edge.when === branch);
+}
+
+/**
+ * Whether the graph goes on when `node` fails in pass `pass` of its group (0 outside one): by its `failure` edge, drawn or a
+ * default, or its repeat group's (`branchLeaves`), or by its own `onError: 'continue'`. Otherwise the run, or the clean-up, fails
+ * with it (`workflowFrontier().unhandled`), and somebody has to hear of it.
+ *
+ * ⚠ AN EDGE BACK TO THE GROUP LEADS NOWHERE IN ITS LAST PASS. A group without an `exhausted` edge then goes on as if its steps had
+ * done well, so a failure that only asked for another pass is taken by nobody.
+ */
+export function failureTaken(definition: WorkflowGraph, node: WorkflowNode, pass = 0): boolean {
+	const own = effectiveEdges(definition).filter((edge) => edge.from === node.id && edge.when === 'failure');
+	if (own.length === 0) return node.onError === 'continue' || branchLeaves(definition, node, 'failure');
+	const group = definition.nodes.find((candidate) => candidate.id === node.group);
+	if (!group || !own.every((edge) => isAgainEdge(definition, edge))) return true;
+	return pass < (repeatPasses(group.config) ?? 0) || hasBranchEdge(definition, group, 'exhausted');
 }
 
 /**

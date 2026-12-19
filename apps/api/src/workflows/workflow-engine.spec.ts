@@ -4390,7 +4390,7 @@ describe("[TC-PDFLOW-090] a hand-over ends the run as handed over and leaves its
     expect(h.dispatch.leases.size).toBe(0);
     expect(h.dispatch.submits.filter((submit) => submit.action === "interrupt")).toEqual([]);
     expect(h.audits.filter((entry) => entry.action === "workflow.run.handed-over").map((entry) => entry.metadata)).toEqual([{ runId, code: null }]);
-    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.step.failed", "workflow.run.handed-over"]);
+    expect(sent.map((notice) => notice.event)).toEqual(["workflow.run.started", "workflow.run.handed-over"]);
     // The notice names the workflow, never the message: that stays on the run's page.
     const notice = sent.at(-1);
     expect(`${notice?.title} ${notice?.message}`).not.toContain("stopped at 2");
