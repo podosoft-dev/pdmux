@@ -5,7 +5,6 @@ import { AUTH_CONFIG_DEFAULTS } from "../../auth/auth-config-store";
 import { authBaseUrl, authSecret } from "../../auth/auth-environment";
 import { authDatabase } from "../../auth/db";
 import { isMaintenanceCommand } from "../../auth/maintenance";
-import { authDatabaseOption } from "../../auth/sqlite-auth-database";
 import { desktopLocalAuth } from "../local-auth";
 import { DESKTOP_USER_FIELDS } from "./user-fields";
 
@@ -13,7 +12,7 @@ import { DESKTOP_USER_FIELDS } from "./user-fields";
 // administration, mail delivery and organization plugins are not in this build.
 function desktopOptions(): BetterAuthOptions {
   return {
-    appName: "PDMux", database: authDatabaseOption(authDatabase),
+    appName: "PDMux", database: authDatabase,
     secret: authSecret(), baseURL: authBaseUrl(),
     trustedOrigins: (process.env.CORS_ORIGIN ?? "").split(",").filter(Boolean),
     emailAndPassword: { enabled: false },
