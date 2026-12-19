@@ -446,7 +446,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const agentLocal = new AgentLocalService(hosts, (hostId, frame) => agentRegistry.sendToHost(hostId, frame));
   registerClaimOperations(agentLocal, claims, recordAudit);
   registerGrantOperations(agentLocal, automationSlots);
-  registerNoteOperations(agentLocal, notes, claims, recordAudit);
+  registerNoteOperations(agentLocal, notes, claims, recordAudit, (hostId) => agentRegistry.isConnected(hostId));
   agentIngest.setLocal(agentLocal);
   agentIngest.setNotices(new SessionNotices(notices, desktop
     // No usage alerts on the desktop: they are an operator event, and it has no notifier.

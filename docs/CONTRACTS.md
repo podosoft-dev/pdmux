@@ -900,10 +900,10 @@ operation name says which, and its payload sits under the key of the same name.
 ```
 agent  -> server  { type: 'local', local: { requestId, op, session: { backend, sessionId?|tmuxId? },
                                             claimSet?|claimCheck?|claimRelease?|grantCheck?|
-                                            noteTargets? } }
+                                            noteTargets?|noteSent? } }
 server -> agent   { type: 'localResult', result: { requestId, op, code, message,
                                                    claimSet?|claimCheck?|claimRelease?|grantCheck?|
-                                                   noteTargets? } }
+                                                   noteTargets?|noteSent? } }
 ```
 
 - ⚠ **`session` is the agent's finding, not the caller's word.** The agent names the session
@@ -912,8 +912,8 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   authenticated as; nothing in the frame names a host.
 - `op` is an open name (`LOCAL_OP_PATTERN`, `[a-z][A-Za-z0-9]{0,31}`): `claimSet`,
   `claimCheck`, `claimRelease`, `grantCheck` and `noteTargets` here, and the notes' own
-  `noteList`, `noteAck` and `noteSend` ([`SESSION-NOTES.md`](SESSION-NOTES.md)). A server that knows the frame but not the operation
-  answers `LOCAL_OP_UNSUPPORTED`. A new question adds an operation and a payload key, not a
+  `noteList`, `noteAck`, `noteSend` and `noteSent` ([`SESSION-NOTES.md`](SESSION-NOTES.md)). A
+  server that knows the frame but not the operation answers `LOCAL_OP_UNSUPPORTED`. A new question adds an operation and a payload key, not a
   frame.
 - The payloads hold what `PUT /claims`, `POST /claims/check` and a release take, with the same
   bounds (at most 50 patterns of 300 characters). The answers are `{ claim, overlaps[],
@@ -931,6 +931,16 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   the caller chooses between them rather than taking the first. At most 50 travel
   (`LOCAL_NOTE_TARGETS_MAX`) and `more` counts the rest. `targets` is required, so nobody is `ok`
   with `[]`, while a server that does not know the question answers `LOCAL_OP_UNSUPPORTED`.
+- **What server 0.27.0 adds to the notes' payloads is optional, and an absence is not a "no".**
+  `noteList` answers `newestAt`, the time of the newest unread note. `noteSend.to` also takes
+  `noteId`, a note the asking session received, and the note goes to the session that left it; an
+  older server drops the field and answers `NOTE_TARGET_INVALID`. `noteSend` answers `receiver`
+  (`{ name, hostLabel, state?, connected, told }`): how that session was, and `told` whether its
+  program hears of notes by itself.
+- `noteSent` carries `{ ids? }` (at most 20) and answers `{ notes[], more }`, what became of the
+  notes the asking session left: `{ id, toName, toHost, createdAt, fate, at? }`. `fate` is an open
+  string. An id that is not one of its own is left out. With `ids` it spends the count's budget
+  ([`SESSION-NOTES.md`](SESSION-NOTES.md) §3), not the host's 60 a minute.
 - ⚠ **`code` is an open string**: `ok`, the claims service's own codes (`CLAIM_…`),
   `LOCAL_RATE_LIMITED` (60 requests a minute for each host), `LOCAL_REQUEST_INVALID`,
   `HOST_NOT_FOUND` or `LOCAL_FAILED`.

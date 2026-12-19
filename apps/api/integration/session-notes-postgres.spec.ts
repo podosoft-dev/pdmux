@@ -174,3 +174,36 @@ describe("[TC-PDCOORD-146] a host's report and the minute's cleanup read few of 
     await readsFew(sent, CLEANUP);
   });
 });
+
+describe("[TC-PDCOORD-171] what became of a sent note, on PostgreSQL", () => {
+  it("[TC-PDCOORD-171] a note, its reply and their ends are found among a month of notes, through an index", async () => {
+    // Two hosts of one organization, and a session on each that no kept note names.
+    const [here, there] = [hosts[0]!, hosts[4]!];
+    const organizationId = here.organizationId;
+    const asker = { hostId: here.id, backend: "tmux" as const, sessionKey: "$900" };
+    const answerer = { hostId: there.id, backend: "tmux" as const, sessionKey: "$901" };
+    for (const { hostId, sessionKey } of [asker, answerer]) {
+      await db.getRepository(Host).update({ id: hostId }, { lastHeartbeat: { sessions: [{ name: "web", tmuxId: sessionKey, attached: 0, windows: 1 }] } as Host["lastHeartbeat"] });
+    }
+    const notes = service();
+    const question = await notes.send(organizationId, answerer, await notes.sessionSender(organizationId, asker), "which branch?");
+    expect(await notes.list(organizationId, answerer, { unreadOnly: true, limit: 0 })).toEqual({ notes: [], unread: 1, more: 1, newestAt: question.createdAt });
+    const reply = await notes.replyTarget(organizationId, answerer, question.id);
+    expect(reply).toEqual(asker);
+    clock.now += 1_000;
+    const answer = await notes.send(organizationId, reply, await notes.sessionSender(organizationId, answerer), "release/1");
+    clock.now += 1_000;
+    await notes.ack(organizationId, answerer, [question.id], "session");
+
+    const asked = { id: question.id, toName: "web", toHost: "build-4", createdAt: question.createdAt, fate: "read", at: new Date(clock.now).toISOString() };
+    const sent = await sentBy(async () => {
+      expect(await notes.sent(organizationId, asker, [question.id, answer.id], 20)).toEqual({ notes: [asked], more: 0 });
+      expect(await notes.sent(organizationId, asker, undefined, 20)).toEqual({ notes: [asked], more: 0 });
+    });
+    expect(sent.length).toBeGreaterThan(1);
+    for (const one of sent) {
+      const { scans, rows } = await readBy(one);
+      expect([one.sql, scans.includes("Seq Scan"), rows <= 50 ? "few" : rows]).toEqual([one.sql, false, "few"]);
+    }
+  });
+});

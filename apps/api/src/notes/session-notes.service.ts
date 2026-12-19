@@ -1,5 +1,5 @@
 import { NOTE_LIMITS, cleanNoteText, cutText, noteTextProblem, type NoteKind, type NoteSenderKind } from "@pdmux/core";
-import type { MuxSession } from "@pdmux/protocol";
+import type { LocalNoteReceiver, MuxSession } from "@pdmux/protocol";
 import { createHash } from "node:crypto";
 import { And, In, IsNull, LessThanOrEqual, Like, MoreThan, Not, type FindOptionsWhere, type Repository } from "typeorm";
 
@@ -12,6 +12,7 @@ import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
 import { endedSince, readExchange, readExchanges, type ExchangePage, type ExchangesPage } from "./note-exchange";
 import { deliverableAt, endDelivery, keptSince } from "./note-lifetime";
+import { readSent, receiverOf, replyTo, type ReceiverHost, type SentNote } from "./note-sent";
 import { sessionOfSenderKey, sessionSenderKey, type NoteSessionRef } from "./note-session";
 import { SessionNote, SessionNoteMute, type NoteReader } from "./session-note.entity";
 
@@ -55,9 +56,8 @@ export interface NoteCount extends NoteSessionRef {
 }
 
 /** What the service reads of a host. */
-export interface NoteHost {
+export interface NoteHost extends ReceiverHost {
   id: string;
-  label: string;
   lastHeartbeat: { sessions?: MuxSession[] } | null;
 }
 
@@ -416,6 +416,28 @@ export class SessionNotesService {
     const now = this.now();
     const endedAt = options.endedAt ?? (options.at ? await endedSince(this.notes, organizationId, ref, options.at) : null);
     return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale }, { ...ref, endedAt }, options.cursor);
+  }
+
+  /**
+   * The session a note for `to` would go to, as its host last reported it, for its sender's eyes; null
+   * when no note can be left there, which `send` then says why.
+   */
+  async receiverNow(organizationId: string, to: NoteSessionRef, connected: (hostId: string) => boolean): Promise<LocalNoteReceiver | null> {
+    const host = await this.hosts.get(organizationId, to.hostId);
+    const session = this.receiver(host, to, await this.isMuted(to));
+    if (session instanceof AppException) return null;
+    return receiverOf(host, session, { name: nameLine(session.name) || to.sessionKey, hostLabel: nameLine(host.label) }, connected(host.id));
+  }
+
+  /** What became of the notes a running session sent, the newest first or the ones `ids` names. Never another sender's. */
+  async sent(organizationId: string, sender: NoteSessionRef, ids: readonly string[] | undefined, limit: number): Promise<{ notes: SentNote[]; more: number }> {
+    const found = await readSent(this.notes, { organizationId, now: this.now() }, sender, ids, limit);
+    return { ...found, notes: found.notes.map((note) => ({ ...note, toName: nameLine(note.toName) || "?", toHost: nameLine(note.toHost) })) };
+  }
+
+  /** The running session that left `noteId` for `receiver`, for a reply; refused when there is none. */
+  async replyTarget(organizationId: string, receiver: NoteSessionRef, noteId: string): Promise<NoteSessionRef> {
+    return replyTo(this.notes, organizationId, receiver, noteId);
   }
 
   /** The organization's exchanges for people, one entry for each pair of ends, the latest first. */

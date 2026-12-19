@@ -31,7 +31,7 @@ export interface LocalCaller {
 }
 
 /** An operation's answer, without the request id and operation the service adds. */
-export type LocalAnswer = Pick<AgentLocalResult, "code" | "message" | "claimSet" | "claimCheck" | "claimRelease" | "grantCheck" | "noteList" | "noteAck" | "noteSend" | "noteTargets">;
+export type LocalAnswer = Pick<AgentLocalResult, "code" | "message" | "claimSet" | "claimCheck" | "claimRelease" | "grantCheck" | "noteList" | "noteAck" | "noteSend" | "noteTargets" | "noteSent">;
 
 export type LocalOperation = (caller: LocalCaller, request: AgentLocalRequest) => Promise<LocalAnswer>;
 
@@ -54,7 +54,8 @@ export const LOCAL_WINDOW_MS = 60_000;
  * ⚠ IT NEVER SPENDS THE HOST'S SHARED BUDGET. That budget also answers `claim check` and
  * `lease can`, which can gate a push; drawn from it, enough busy sessions on one host made them
  * answer `LOCAL_RATE_LIMITED`. Over these budgets the count is refused, and the hook tells the
- * last count it knew, or nothing.
+ * last count it knew, or nothing. What became of the notes a `noteSent` names is asked by a
+ * command that waits (`note wait --read`), over and over like the count, and spends the same.
  */
 export const NOTE_COUNTS_PER_SESSION_WINDOW = 6;
 export const NOTE_COUNTS_PER_HOST_WINDOW = 120;
@@ -95,10 +96,11 @@ export class AgentLocalService {
     const reply = (answer: LocalAnswer): AgentLocalResult => ({ ...answer, message: answer.message.slice(0, 512), requestId: request.requestId, op: request.op });
     const sessionKey = localSessionKey(request.session);
     const now = this.now();
-    if (request.op === "noteList" && request.noteList?.limit === 0) {
+    const counts = request.op === "noteList" && request.noteList?.limit === 0;
+    if (counts || (request.op === "noteSent" && request.noteSent?.ids !== undefined)) {
       const session = `${hostId}|${request.session.backend}|${sessionKey ?? ""}`;
       if (!this.sessionCounts.allow(session, now) || !this.hostCounts.allow(hostId, now)) {
-        return reply({ code: "LOCAL_RATE_LIMITED", message: `A session may ask for its note count at most ${NOTE_COUNTS_PER_SESSION_WINDOW} times a minute, and a host at most ${NOTE_COUNTS_PER_HOST_WINDOW}; wait and ask again.` });
+        return reply({ code: "LOCAL_RATE_LIMITED", message: `A session may ask ${counts ? "for its note count" : "what became of its notes"} at most ${NOTE_COUNTS_PER_SESSION_WINDOW} times a minute, and a host at most ${NOTE_COUNTS_PER_HOST_WINDOW}; wait and ask again.` });
       }
     } else if (!this.budget.allow(hostId, now)) {
       return reply({ code: "LOCAL_RATE_LIMITED", message: `A host may ask at most ${LOCAL_REQUESTS_PER_WINDOW} local questions a minute; wait and ask again.` });

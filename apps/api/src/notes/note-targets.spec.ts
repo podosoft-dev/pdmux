@@ -37,7 +37,7 @@ async function harness(): Promise<TargetsHarness> {
   let sequence = 0;
   // No budget here: these specs ask about every session there is.
   const local = new AgentLocalService({ getById: (id) => hosts.findOne({ where: { id } }) }, () => true, { allow: () => true } as never, () => h.clock.now);
-  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); });
+  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); }, () => true);
   const ask: TargetsHarness["ask"] = (hostId, request) => local.handle(hostId, { requestId: `00000000-0000-4000-8000-${String(++sequence).padStart(12, "0")}`, ...request });
   return {
     h, audits, ask,

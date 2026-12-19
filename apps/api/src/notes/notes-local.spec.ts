@@ -30,7 +30,7 @@ async function harness(): Promise<LocalHarness> {
   const audits: AuditEntry[] = [];
   const hosts = h.db.getRepository(Host);
   const local = new AgentLocalService({ getById: (id) => hosts.findOne({ where: { id } }) }, () => true, undefined, () => h.clock.now);
-  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); });
+  registerNoteOperations(local, h.notes, h.service, async (entry) => { audits.push(entry); }, () => true);
   return { h, audits, ask: (hostId, request) => local.handle(hostId, { requestId: requestId(), ...request }) };
 }
 
@@ -68,7 +68,7 @@ describe("[TC-PDCOORD-073] a session sends, lists and marks notes through its ag
   it("[TC-PDCOORD-073] refuses a target that names both or neither, another organization's host, and a claim nobody holds", async () => {
     const { h, ask } = await harness();
     const claim = await h.service.set(ORG, ref(HOST_B, "tmux", "$5"), { repo: "acme/app", paths: ["src/**"], stage: "implement" });
-    for (const to of [{}, { tmuxId: "$3", claimId: claim.claim.id }, { sessionId: NATIVE_1, tmuxId: "$3" }, { backend: "native" as const, tmuxId: "$3" }, { backend: "tmux" as const, sessionId: NATIVE_1 }, { claimId: claim.claim.id, hostId: HOST_B }]) {
+    for (const to of [{}, { noteId: claim.claim.id, claimId: claim.claim.id }, { tmuxId: "$3", claimId: claim.claim.id }, { sessionId: NATIVE_1, tmuxId: "$3" }, { backend: "native" as const, tmuxId: "$3" }, { backend: "tmux" as const, sessionId: NATIVE_1 }, { claimId: claim.claim.id, hostId: HOST_B }]) {
       expect((await ask(HOST_A, send(to, "x"))).code, JSON.stringify(to)).toBe("NOTE_TARGET_INVALID");
     }
     await h.report(HOST_X, [tmux("$3")]);
