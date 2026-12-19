@@ -73,8 +73,7 @@ const KEY_ANSWER_REFUSALS: ReadonlySet<string> = new Set(["APPROVAL_KEY_NOT_ALLO
 /** A run, or an answer holding one, as this person reads it (`runForReader`). */
 function shown<T extends RunDetail | { run: RunDetail }>(session: AuthSession, value: T, reach?: WorkflowReach): T {
   // Through a team share no folder, host or session of the owner's machines is shown: a host share keeps those to `operate`.
-  const read = runForReader(value, !reach?.shared && readsHostPaths(readerTierOf(session)));
-  return reach?.shared ? runForSharedReader(read) : read;
+  return reach?.shared ? runForSharedReader(value) : runForReader(value, readsHostPaths(readerTierOf(session)));
 }
 
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {

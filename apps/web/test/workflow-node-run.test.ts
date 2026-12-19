@@ -5,6 +5,7 @@ import en from "../src/lib/i18n/catalogs/app/en.json";
 import ko from "../src/lib/i18n/catalogs/app/ko.json";
 import NodePanel from "../src/lib/workflows/components/node-panel.svelte";
 import RunKindWord from "../src/lib/workflows/components/run-kind-word.svelte";
+import RunAhead from "../src/lib/workflows/components/run-ahead.svelte";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
 import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
 import { WorkflowEditor } from "../src/lib/workflows/editor-state.svelte";
@@ -136,7 +137,7 @@ describe("[TC-PDWEB-432] a run of one node says so wherever it is shown", () => 
       const line = (byHand: string | null): string => render(RunTimeline, { props: { steps: only.steps, definition: flow(), selected: null, now: Date.now(), onSelect: () => undefined, byHand } }).body;
       expect(line("run-1")).toContain(`>${words.byHand}</span>`);
       expect(line(null)).not.toContain(`>${words.byHand}</span>`);
-      expect(render(RunStepDetail, { props: { step: null, node: judgeOf(flow()), session: null, now: 0, unreached: words.notRun } }).body).toContain(words.notRun);
+      expect(render(RunAhead, { props: { title: "Judge", nodeId: "judge", why: words.notRun } }).body).toContain(words.notRun);
     }
     expect(givenByHand(only, only.steps[0]!)).toBe(true);
     expect(givenByHand(only, { carriedFromRunId: "past" })).toBe(false);

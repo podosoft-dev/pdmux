@@ -2,7 +2,7 @@ import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
-import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
+import RunNow from "../src/lib/workflows/components/run-now.svelte";
 import RunTimeline from "../src/lib/workflows/components/run-timeline.svelte";
 import { statusKind, stepShownStatus } from "../src/lib/workflows/run-model";
 import { statusIcon } from "../src/lib/workflows/status-icons";
@@ -35,16 +35,16 @@ describe("[TC-PDFLOW-312] a repeat group that ran out of passes says so, in a st
     expect(statusIcon("out-of-passes")).not.toBe(statusIcon("succeeded"));
   });
 
-  it("the step detail and the timeline draw the one status word, in both languages", () => {
+  it("the card above the timeline and its line draw the one status word, in both languages", () => {
     const now = Date.parse("2026-12-14T01:10:00Z");
     for (const [locale, messages] of [["en", english], ["ko", korean]] as const) {
       page.data = { locale, messages };
       const word = messages.workflows.stepStatus["out-of-passes"];
       // A state, said as one: not the branch's condition ("When ..."), not the success word.
       expect(word).not.toBe(messages.workflows.conditions.exhausted);
-      const detail = render(RunStepDetail, { props: { step: spent, node: null, session: null, now } }).body;
+      const card = render(RunNow, { props: { step: spent, node: null, now } }).body;
       const timeline = render(RunTimeline, { props: { steps: [spent], definition: null, selected: null, now, onSelect: () => undefined } }).body;
-      expect(chips(detail)).toEqual([`out-of-passes:${word}`]);
+      expect(chips(card)).toEqual([`out-of-passes:${word}`]);
       expect(chips(timeline)).toEqual([`out-of-passes:${word}`]);
     }
   });

@@ -1,7 +1,7 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
 
 /**
  * A run's screen reads in the order a person needs it (2026-12 redesign): the question it
@@ -91,7 +91,7 @@ const RUN = {
   header: '[data-testid="workflow-run-header"]',
   main: '[data-testid="workflow-run-main"]',
   approvals: '[data-testid="workflow-run-approvals"]',
-  step: '[data-testid="workflow-run-step"]',
+  now: '[data-testid="workflow-run-now"]',
   timeline: '[data-testid="workflow-run-timeline"]',
   side: '[data-testid="workflow-run-side"]',
   canvas: '[data-testid="workflow-run-canvas"]',
@@ -258,7 +258,8 @@ async function expectInterruptNotice(page: Page, runId: string, width: number): 
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { run: { status: string; revision?: number; steps: Array<Record<string, unknown>>; changes?: Array<Record<string, unknown>> } };
+    const body = await runInAnswer<{ run: { status: string; revision?: number; steps: Array<Record<string, unknown>>; changes?: Array<Record<string, unknown>> } }>(route, response);
+    if (!body) return;
     if (body.run.status === "cancelled") {
       const at = new Date().toISOString();
       body.run.steps.push({
@@ -352,9 +353,19 @@ test.describe("on a phone", () => {
 
   test("[TC-PDFLOW-049] on a phone a run's screen is one column: the question, the step, the timeline, then the graph", { tag: "@exclusive" }, async ({ page, request }) => {
     test.setTimeout(90_000);
+    // Beside the question another step is under way: the question has its own card, and the step's card is drawn for that one.
+    const beside = (name: string): Record<string, unknown> => {
+      const base = definition(name) as { nodes: unknown[]; edges: unknown[] };
+      return {
+        ...base,
+        nodes: [...base.nodes, { id: "soak", type: "delay", config: { ms: 600_000 }, position: { x: 280, y: 110 } }],
+        edges: [...base.edges, { id: "e4", from: "start", to: "soak", when: "success" }],
+      };
+    };
     await withWaitingRun(request, async (runId) => {
       await ready(page, `/workflows/runs/${runId}`);
-      await expect(page.getByTestId("workflow-node")).toHaveCount(4);
+      await expect(page.getByTestId("workflow-node")).toHaveCount(5);
+      await expect(page.getByTestId("workflow-run-now")).toHaveAttribute("data-node-id", "soak");
       await page.screenshot({ path: test.info().outputPath("run-390.png") });
       const box = await rects(page, RUN);
       // Title and the run's buttons on one 44px row, the state under it: no third row.
@@ -362,7 +373,7 @@ test.describe("on a phone", () => {
       // The question is on the first screen, right under the header.
       expect(box.approvals!.top - box.header!.bottom).toBeLessThanOrEqual(16);
       expect(box.approvals!.top).toBeLessThan(200);
-      const order = [box.approvals!, box.step!, box.timeline!, box.canvas!].map((rect) => rect.top);
+      const order = [box.approvals!, box.now!, box.timeline!, box.canvas!].map((rect) => rect.top);
       expect(order, "not in the order question, step, timeline, graph").toEqual([...order].sort((a, b) => a - b));
       for (const rect of [box.main!, box.side!]) {
         expect(rect.left).toBeGreaterThanOrEqual(0);
@@ -371,7 +382,7 @@ test.describe("on a phone", () => {
       expect(box.canvas!.width).toBeGreaterThan(300);
       await expect(page.getByTestId("workflow-run-graph-size")).toBeHidden();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
-    });
+    }, beside);
   });
 
   test("[TC-PDFLOW-051] on a phone the graph card of a failed two-node run shows the failed node", { tag: "@exclusive" }, async ({ page, request }) => {

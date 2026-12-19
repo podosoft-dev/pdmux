@@ -2,22 +2,24 @@ import { type APIRequestContext, type Browser, type Page, devices } from "@playw
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
+import { fetchRoute } from "../helpers/pdmux-route";
+import { expectOpenStep, openStepLine } from "../helpers/workflow-step";
 import english from "../../apps/web/src/lib/i18n/catalogs/app/en.json";
 import korean from "../../apps/web/src/lib/i18n/catalogs/app/ko.json";
 
 /**
  * How an ended run's page opens. A run that succeeded leads with what came out of it (the pull
- * request, the issue, the comment) as links; a failed or handed-over run leads with the step that
- * stopped it, inside a repeat group the inner step, never the clean-up after it; the failure is said
- * once; an issue step's output is words and links; no output box is wider than its card; the AI's
- * decisions are in the page's language and a long question opens on a click or a tap.
+ * request, the issue, the comment) as links, with no line open; a failed or handed-over run opens the line
+ * of the step that stopped it, inside a repeat group the inner step, never the clean-up after it; the
+ * failure is said at the top and under that line, never in the rows; an issue step's output is words and
+ * links; no output box is wider than its card; the AI's decisions are in the page's language and a long
+ * question opens on a click or a tap.
  *
  * ⚠ MOCKED: a run that a real coding CLI ended on a real tracker is not something this stack can make.
  * The run is real (it waits at its approval and is cancelled through the API); the browser's reads of it
  * return the ended run, its steps shaped as a real run on a practice repository recorded them
- * (2026-12-15). The first paint is the server's (the cancelled run); the page reads its run again as its
- * live feed connects (seen on the stack, 2026-12-15), and when it has not, another run of the same
- * workflow starting and stopping makes it. The ended run is what it gets.
+ * (2026-12-15). The page is reached by a link from the workflow's runs, so that the data it opens with is the
+ * browser's read too (`openEnded`): which line is open is decided as the page opens, not by a later read.
  *
  * ⚠ EXCLUSIVE: a run starts only with the server-wide `workflowsEnabled` flag on. The test turns it on and
  * puts back what it found.
@@ -175,8 +177,17 @@ async function withRun(request: APIRequestContext, body: (workflowId: string, ru
   }
 }
 
+/** Puts `value` into a page's data as SvelteKit sends it (devalue: every value an index into one list), and returns its index. */
+function pack(list: unknown[], value: unknown): number {
+  if (value === undefined) return -1;
+  const at = list.push(value) - 1;
+  if (Array.isArray(value)) list[at] = value.map((item) => pack(list, item));
+  else if (value !== null && typeof value === "object") list[at] = Object.fromEntries(Object.entries(value).map(([key, item]) => [key, pack(list, item)]));
+  return at;
+}
+
 /** A page on the run whose reads return `end`, in `look`'s language and pointer, showing the ended run. */
-async function openEnded(browser: Browser, baseURL: string | undefined, e2eState: string, request: APIRequestContext, ids: { workflowId: string; runId: string; real: Json }, end: Json, look: Look) {
+async function openEnded(browser: Browser, baseURL: string | undefined, e2eState: string, ids: { workflowId: string; runId: string; real: Json }, end: Json, look: Look) {
   const context = await browser.newContext({ ...(look.phone ? devices["Pixel 7"] : {}), baseURL, storageState: e2eState, viewport: look.phone ? { width: 390, height: 844 } : { width: 1440, height: 900 } });
   await context.addCookies([{ name: "locale", value: look.locale, url: baseURL! }]);
   const page = await context.newPage();
@@ -186,22 +197,28 @@ async function openEnded(browser: Browser, baseURL: string | undefined, e2eState
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({ status: 200, contentType: "application/json", json: { run: shown } });
   });
-  await ready(page, `/workflows/runs/${ids.runId}`);
-  const shownStatus = await page.getByTestId("workflow-run-page").getAttribute("data-status");
-  if (shownStatus !== end.status) {
-    // Another run of the workflow starting and stopping makes the page read its run again.
-    const other = await startRun(request, ids.workflowId);
-    await request.post(`/api/workflows/runs/${other}/cancel`, { data: {} });
-  }
+  await page.route((url) => url.pathname === `/workflows/runs/${ids.runId}/__data.json`, async (route) => {
+    const response = await fetchRoute(route);
+    const body = (await response.json()) as { nodes: Array<{ type: string; data?: unknown[] } | null> };
+    for (const node of body.nodes) {
+      const root = node?.type === "data" ? (node.data?.[0] as Record<string, number> | undefined) : undefined;
+      if (root && "run" in root) root.run = pack(node!.data!, shown);
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await ready(page, `/workflows/${ids.workflowId}?tab=runs`);
+  await page.locator(`a[href="/workflows/runs/${ids.runId}"]`).first().click();
   await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", String(end.status), { timeout: 20_000 });
   return { page, close: () => context.close() };
 }
 
-/** Nothing in the step card or the result card reaches past its card, and nothing scrolls sideways. */
+/** Nothing in the open step or the result card reaches past its box, and nothing scrolls sideways. */
 async function expectFits(page: Page, label: string): Promise<void> {
   const problems = await page.getByTestId("workflow-run-main").evaluate((main) => {
     const found: string[] = [];
-    for (const card of main.querySelectorAll("[data-testid='workflow-run-step'], [data-testid='workflow-run-result']")) {
+    const cards = main.querySelectorAll("[data-testid='workflow-timeline-open'], [data-testid='workflow-run-result']");
+    if (cards.length === 0) found.push("neither an open step nor a result to measure");
+    for (const card of cards) {
       const box = card.getBoundingClientRect();
       for (const part of card.querySelectorAll("pre, dd, a, p, li")) {
         const rect = part.getBoundingClientRect();
@@ -240,12 +257,14 @@ test("[TC-PDWEB-384] an ended run opens on what came out of it, or on the step t
   await withRun(request, async (workflowId, runId, real) => {
     for (const look of LOOKS) {
       const copy = words(look.locale);
-      // Succeeded: the result card comes first, above the step card, each thing a link with its name.
-      const won = await openEnded(browser, baseURL, e2eState, request, { workflowId, runId, real }, ENDS.succeeded, look);
+      // Succeeded: the result card comes first, above the timeline, each thing a link with its name; no line is open.
+      const won = await openEnded(browser, baseURL, e2eState, { workflowId, runId, real }, ENDS.succeeded, look);
       const result = won.page.getByTestId("workflow-run-result");
       await expect(result).toBeVisible();
-      const order = await won.page.getByTestId("workflow-run-main").evaluate((main) => [...main.querySelectorAll("[data-testid='workflow-run-result'], [data-testid='workflow-run-step']")].map((card) => card.getAttribute("data-testid")));
-      expect(order).toEqual(["workflow-run-result", "workflow-run-step"]);
+      const order = await won.page.getByTestId("workflow-run-main").evaluate((main) => [...main.querySelectorAll("[data-testid='workflow-run-result'], [data-testid='workflow-run-timeline']")].map((card) => card.getAttribute("data-testid")));
+      expect(order).toEqual(["workflow-run-result", "workflow-run-timeline"]);
+      await expect(won.page.getByTestId("workflow-timeline-entry")).toHaveCount(7);
+      await expect(won.page.getByTestId("workflow-timeline-open")).toHaveCount(0);
       const links = won.page.getByTestId("workflow-run-result-link");
       expect(await links.evaluateAll((items) => items.map((item) => [item.getAttribute("data-kind"), item.querySelector("a")?.getAttribute("href"), item.querySelector("a")?.textContent?.trim()]))).toEqual([
         ["pull", PULL, "acme/practice#101"],
@@ -253,22 +272,23 @@ test("[TC-PDWEB-384] an ended run opens on what came out of it, or on the step t
         ["comment", COMMENT, copy.end.comment],
       ]);
       if (look.phone) for (const box of await links.locator("a").evaluateAll((items) => items.map((item) => item.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(44);
+      await openStepLine(won.page, "update");
       await pictures(won.page, "succeeded", look);
       await won.close();
 
       // Failed inside a repeat: the inner step, with its reason and the way back to its session; the clean-up is not it.
-      const lost = await openEnded(browser, baseURL, e2eState, request, { workflowId, runId, real }, ENDS.failed, look);
-      await expect(lost.page.getByTestId("workflow-run-step")).toHaveAttribute("data-stop", "true");
-      await expect(lost.page.getByTestId("workflow-step-detail")).toHaveAttribute("data-node-id", "work");
+      const lost = await openEnded(browser, baseURL, e2eState, { workflowId, runId, real }, ENDS.failed, look);
+      await expectOpenStep(lost.page, "work");
+      await expect(lost.page.getByTestId("workflow-run-to-stop")).toBeVisible();
       await expect(lost.page.getByTestId("workflow-step-message")).toHaveText(new RegExp(`^${SENTENCE[look.locale].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
       await expect(lost.page.getByTestId("workflow-run-result")).toHaveCount(0);
       await pictures(lost.page, "failed", look);
       await lost.close();
 
       // Handed over: the step whose edge led there, with why it went to a person; its session offered once.
-      const handed = await openEnded(browser, baseURL, e2eState, request, { workflowId, runId, real }, ENDS.handedOver, look);
+      const handed = await openEnded(browser, baseURL, e2eState, { workflowId, runId, real }, ENDS.handedOver, look);
       await expect(handed.page.getByTestId("workflow-run-handoff")).toBeVisible();
-      await expect(handed.page.getByTestId("workflow-step-detail")).toHaveAttribute("data-node-id", "work");
+      await expectOpenStep(handed.page, "work");
       await expect(handed.page.getByTestId("workflow-step-held")).toHaveText(copy.task.held["not-pressed"]);
       await pictures(handed.page, "handed-over", look);
       await handed.close();
@@ -281,16 +301,16 @@ test("[TC-PDWEB-385] an issue step's output is words and links, and no output bo
   await withRun(request, async (workflowId, runId, real) => {
     for (const look of LOOKS.filter((entry) => entry.locale === "ko" || entry.phone)) {
       const copy = words(look.locale);
-      const won = await openEnded(browser, baseURL, e2eState, request, { workflowId, runId, real }, ENDS.succeeded, look);
-      await expect(won.page.getByTestId("workflow-step-detail")).toHaveAttribute("data-node-id", "update");
+      const won = await openEnded(browser, baseURL, e2eState, { workflowId, runId, real }, ENDS.succeeded, look);
+      const update = await openStepLine(won.page, "update");
       await expect(won.page.getByTestId("workflow-step-comment-link")).toHaveAttribute("href", COMMENT);
       await expect(won.page.getByTestId("workflow-step-comment-link")).toHaveText(copy.end.comment);
       await expect(won.page.getByTestId("workflow-step-issue-link")).toHaveAttribute("href", ISSUE);
-      await expect(won.page.getByTestId("workflow-run-step")).not.toContainText('{"id"');
+      await expect(update).not.toContainText('{"id"');
       await won.close();
 
-      const long = await openEnded(browser, baseURL, e2eState, request, { workflowId, runId, real }, ENDS.longOutput, look);
-      await expect(long.page.getByTestId("workflow-step-detail")).toHaveAttribute("data-node-id", "probe");
+      const long = await openEnded(browser, baseURL, e2eState, { workflowId, runId, real }, ENDS.longOutput, look);
+      await openStepLine(long.page, "probe");
       await expect(long.page.getByTestId("workflow-step-output-block").first()).toBeVisible();
       await pictures(long.page, "long-output", look);
       await long.close();
@@ -303,17 +323,24 @@ test("[TC-PDWEB-386] decisions are in the page's language, a long question opens
   await withRun(request, async (workflowId, runId, real) => {
     for (const look of LOOKS) {
       const copy = words(look.locale);
-      const lost = await openEnded(browser, baseURL, e2eState, request, { workflowId, runId, real }, ENDS.failed, look);
+      const lost = await openEnded(browser, baseURL, e2eState, { workflowId, runId, real }, ENDS.failed, look);
       const page = lost.page;
-      // Once, in the step card at the top: not again above it, not in the repeat's row, not in the step's row.
-      const main = await page.getByTestId("workflow-run-main").innerText();
-      expect(main.split(SENTENCE[look.locale]).length - 1, main).toBe(1);
-      await expect(page.getByTestId("workflow-run-message")).toHaveCount(0);
+      // At the top, and first under the open line of the step itself: not in the repeat's row, not in the step's row.
+      const said = async (): Promise<number> => (await page.getByTestId("workflow-run-main").innerText()).split(SENTENCE[look.locale]).length - 1;
+      const detail = await expectOpenStep(page, "work");
+      await expect(page.getByTestId("workflow-run-message")).toContainText(SENTENCE[look.locale]);
+      await expect(detail.getByTestId("workflow-step-message")).toContainText(SENTENCE[look.locale]);
+      expect(await said()).toBe(2);
+      // With its line closed, once: the line then says the reason short.
+      await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="work"]').click();
+      await expect(page.getByTestId("workflow-timeline-open")).toHaveCount(0);
+      expect(await said()).toBe(1);
       const row = (nodeId: string) => page.locator(`[data-testid="workflow-timeline-entry"][data-node-id="${nodeId}"]`);
       await expect(row("tries")).toContainText(copy.end.stoppedAt.replace("{step}", "Give the CLI the task"));
       await expect(row("tries")).toHaveAttribute("data-status", "failed");
       await expect(row("work")).toHaveAttribute("data-status", "failed");
       await expect(row("work")).toContainText(SENTENCE[look.locale].split(/(?<=[.])\s/u)[0]!);
+      await openStepLine(page, "work");
 
       // The act in the page's language, the AI's own words as they are.
       const answers = await page.getByTestId("workflow-timeline-decision-answer").allInnerTexts();

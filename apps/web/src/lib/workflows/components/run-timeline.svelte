@@ -3,8 +3,10 @@
    * The run's steps in the order they happened, newest at the bottom, bounded to
    * `TIMELINE_LIMIT` with the rest counted rather than dropped silently.
    *
-   * A log, not a table: one line per event, read top to bottom, each a button that
-   * selects its node. `DataTable` is for lists a person sorts and pages; sorting a
+   * A log, not a table: one line per event, read top to bottom. A step's line is a button that
+   * opens that step's detail under it, the two drawn as one band; the line stays in sight at the
+   * top while its detail is scrolled. One is open at a time, and the page says which: by the
+   * step's id, a step of a repeat group having a line for each pass. `DataTable` is for lists a person sorts and pages; sorting a
    * timeline or paging through it would break the one order that gives it meaning.
    *
    * A person's change to the run is a line of its own, marked as theirs, between the
@@ -13,8 +15,10 @@
    * A task is one step however many prompts it sends: what it did inside (sent, the turn
    * ended, read its result, reminded) is listed under its line, smaller, not as steps.
    */
+  import type { Snippet } from "svelte";
   import type { WorkflowDefinition } from "@pdmux/core";
   import BellRingIcon from "@lucide/svelte/icons/bell-ring";
+  import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import FlagIcon from "@lucide/svelte/icons/flag";
   import KeyRoundIcon from "@lucide/svelte/icons/key-round";
   import PowerIcon from "@lucide/svelte/icons/power";
@@ -24,14 +28,15 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
-  import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus } from "../run-model";
+  import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT } from "../run-model";
+  import { attemptsMade, rowStart } from "../run-rows";
   import { failureWords, stepSaid } from "../error-words";
   import { goesOnAfterLost } from "../exec-lost";
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
   import { stopLines } from "../stop-view";
-  import { formatFlowClock } from "../time";
+  import { formatFlowClock, formatFlowDateTime } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
 
@@ -43,6 +48,10 @@
     changes = [],
     definition,
     original = null,
+    open = null,
+    onToggle,
+    detail,
+    limit = TIMELINE_LIMIT,
     selected,
     now,
     onSelect,
@@ -54,7 +63,18 @@
     definition: WorkflowDefinition | null;
     /** The version the run started from: names a step a person has since taken out. */
     original?: WorkflowDefinition | null;
-    selected: string | null; now: number; onSelect: (nodeId: string) => void;
+    /** The step whose line is open. */
+    open?: string | null;
+    /** A press on a step's line, with the line itself so the page can keep it where it is. */
+    onToggle?: (stepId: string, line: HTMLElement) => void;
+    /** What an open line shows under itself. */
+    detail?: Snippet<[WorkflowStepView]>;
+    /** How many of the newest lines are drawn. */
+    limit?: number;
+    /** The node a person picked that has no line: a change that made it is marked. */
+    selected: string | null; now: number;
+    /** A press on a change's line, with the node it is about. */
+    onSelect: (nodeId: string) => void;
     /** Sentences the page already says whole above the timeline: a row that would repeat one says its reason short. */
     said?: readonly string[];
     /** In a run of one node, its own id: a step that says it was carried from there holds a value a person gave. */
@@ -91,7 +111,7 @@
     const act = shown.act === "approve" && mode ? fmt(acts.approveIn, { mode }) : acts[shown.act];
     return shown.words ? `${act}: ${shown.words}` : act;
   }
-  const view = $derived(timelineEvents(steps, changes));
+  const view = $derived(timelineEvents(steps, changes, limit));
   const nodes = $derived(new Map((definition?.nodes ?? []).map((node) => [node.id, node] as const)));
 
   function titleOf(nodeId: string): string {
@@ -109,7 +129,7 @@
    * whose answer was lost is about to run again: the step's detail says what was lost.
    */
   function stepSaidText(step: WorkflowStepView): string | null {
-    if (goesOnAfterLost(step) || stepSaid(step, copy.runView.cleanup.codes) === null) return null;
+    if (tellsEarlierAttempt(step) || goesOnAfterLost(step) || stepSaid(step, copy.runView.cleanup.codes) === null) return null;
     return failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text;
   }
 </script>
@@ -121,7 +141,8 @@
   {#if view.entries.length === 0}
     <p class="text-muted-foreground text-sm">{copy.runView.timelineEmpty}</p>
   {:else}
-    <ol class="grid min-w-0 gap-0.5">
+    <!-- The open line's quiet text is one step darker on its band. It is worked out here, above the line that uses it: a property cannot be made of itself. -->
+    <ol class="grid min-w-0 gap-0.5 [--quiet-on-band:color-mix(in_oklab,var(--foreground)_12%,var(--muted-foreground))]">
       {#each view.entries as event (event.kind === "step" ? event.step.id : `change:${event.change.revision}:${event.change.at}`)}
         {#if event.kind === "change"}
           {@const change = event.change}
@@ -129,14 +150,14 @@
             <Button
               variant="ghost"
               size="sm"
-              class={["h-auto w-full min-w-0 items-start justify-start gap-2 px-2 py-1 text-left font-normal whitespace-normal", selected !== null && selected === (change.newNodeId ?? change.nodeId) && "bg-accent"]}
+              class={["h-auto min-h-7 w-full min-w-0 items-start justify-start gap-2 rounded-md px-2 py-1 text-left font-normal whitespace-normal pointer-coarse:min-h-11 pointer-coarse:items-center", selected !== null && selected === (change.newNodeId ?? change.nodeId) && "bg-accent"]}
               disabled={!(change.newNodeId ?? change.nodeId) || !nodes.has(change.newNodeId ?? change.nodeId ?? "")}
               onclick={() => onSelect(change.newNodeId ?? change.nodeId ?? "")}
               data-testid="workflow-timeline-change"
               data-action={change.action}
               data-node-id={change.newNodeId ?? change.nodeId ?? ""}
             >
-              <span class="text-muted-foreground shrink-0 font-mono text-2xs tabular-nums">{clock(change.at)}</span>
+              <span class="text-muted-foreground w-14 shrink-0 font-mono text-2xs tabular-nums" title={formatFlowDateTime(change.at, i18n.locale)}>{clock(change.at)}</span>
               <!-- Wraps rather than truncates: who changed which step is the whole line. -->
               <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy)}</span>
               <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={copy.runView.changedMark}>
@@ -157,12 +178,22 @@
         {@const timed = step.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null}
         {@const stopped = stopLines(step, copy.stopRun)}
         {@const claimed = claimLines(step.nodeType, step.output, copy.claimRun, copy.values.stage, TIMELINE_OVERLAPS)}
-        <li class="min-w-0">
+        {@const isOpen = detail !== undefined && open === step.id}
+        {@const title = node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}
+        {@const tries = attemptsMade(step)}
+        {@const state = stepShownStatus(step.status, step.nodeType, step.branch)}
+        <li class={["min-w-0", isOpen && "bg-surface outline-line-soft rounded-md outline-1 [--muted-foreground:var(--quiet-on-band)]"]} data-testid={isOpen ? "workflow-timeline-open" : undefined} data-step-id={step.id}>
+          <!-- `-top-3 sm:-top-4`: the page's scroller pads its content by as much, and an open line stays at its very edge. Its own colour covers what passes under it. -->
           <Button
             variant="ghost"
             size="sm"
-            class={["h-auto w-full min-w-0 justify-start gap-2 px-2 py-1 text-left font-normal pointer-coarse:min-h-11", selected === step.nodeId && "bg-accent"]}
-            onclick={() => onSelect(step.nodeId)}
+            class={[
+              "h-auto min-h-7 w-full min-w-0 justify-start gap-2 rounded-md px-2 py-[3px] text-left font-normal pointer-coarse:min-h-11",
+              isOpen && "bg-surface hover:bg-surface aria-expanded:bg-surface dark:hover:bg-surface sticky -top-3 z-[1] sm:-top-4",
+            ]}
+            aria-expanded={detail ? isOpen : undefined}
+            aria-controls={isOpen ? `step-${step.id}` : undefined}
+            onclick={(event: MouseEvent) => onToggle?.(step.id, event.currentTarget as HTMLElement)}
             data-testid="workflow-timeline-entry"
             data-node-id={step.nodeId}
             data-status={step.status}
@@ -170,17 +201,20 @@
             data-pass={step.pass ?? 0}
           >
             <!-- A carried step ran in the run this one continues: no time of this run is its own. The width stays, so the names line up. -->
-            <span class={["text-muted-foreground shrink-0 font-mono text-2xs tabular-nums", step.carriedFromRunId && "invisible"]}>{clock(step.createdAt)}</span>
-            <span class={["min-w-0 flex-1 truncate text-xs", step.carriedFromRunId && "text-muted-foreground"]}>{node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}{#if saidOf(step)}{" · "}{saidOf(step)}{/if}</span>
+            <span class={["text-muted-foreground w-14 shrink-0 font-mono text-2xs tabular-nums", step.carriedFromRunId && "invisible"]} title={step.carriedFromRunId ? undefined : formatFlowDateTime(rowStart(step), i18n.locale)} data-testid="workflow-timeline-time">{clock(rowStart(step))}</span>
+            <!-- An open line says its name alone: what went wrong is the first thing under it. -->
+            <span class={["min-w-0 flex-1 truncate text-xs", step.carriedFromRunId && "text-muted-foreground", isOpen && "font-medium"]}>{title}{#if !isOpen && saidOf(step)}{" · "}{saidOf(step)}{/if}</span>
             <!-- A step a dry run held back says so in words: its success sent nothing. -->
             {#if heldBack}<span class="text-muted-foreground shrink-0 text-2xs" data-testid="workflow-timeline-not-sent">{heldView ? heldBackWords(heldView, copy).sentence : ""}</span>{/if}
             <!-- A step in a repeat group runs once per pass: each line says which. -->
             {#if (step.pass ?? 0) > 0}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums" data-testid="workflow-timeline-pass">{fmt(copy.runView.passLabel, { pass: step.pass ?? 0 })}</span>{/if}
+            {#if tries > 1}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums" data-testid="workflow-timeline-attempts">{fmt(copy.runView.attempts, { count: tries })}</span>{/if}
             {#if step.carriedFromRunId}
               {@const hand = step.carriedFromRunId === byHand}
               <span class="text-muted-foreground shrink-0 text-2xs" title={hand ? copy.nodeRun.byHandMark : copy.runView.carriedMark} data-testid="workflow-timeline-carried">{hand ? copy.nodeRun.byHand : copy.runView.carried}</span>
-            {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-2xs tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
-            <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch)} />
+            {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-right text-2xs tabular-nums min-[900px]:min-w-14" data-testid="workflow-timeline-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
+            <span class="inline-flex shrink-0 min-[900px]:min-w-22"><StepStatus status={state} iconWhenNarrow={state === "succeeded"} /></span>
+            {#if detail}<ChevronDownIcon class={["text-muted-foreground size-3.5 motion-safe:transition-[rotate]", isOpen && "rotate-180"]} aria-hidden="true" />{/if}
           </Button>
           {#if inner.length > 0}
             <ol class="text-muted-foreground ms-[4.5rem] grid min-w-0 gap-0.5 border-s ps-2 text-2xs" data-testid="workflow-timeline-actions" aria-label={copy.runView.task.actions}>
@@ -219,32 +253,36 @@
               {#if decidedHeld}<li class="min-w-0 break-words" data-testid="workflow-timeline-decision-held">{decidedHeld}</li>{/if}
             </ol>
           {/if}
+          {#if isOpen && detail}
+            <div id={`step-${step.id}`} role="region" aria-label={fmt(copy.runView.rows.detail, { step: title })} class="min-w-0 pt-1 pe-2 pb-3 ps-[calc(4.5rem+1px)] text-xs">{@render detail(step)}</div>
+          {:else}
           {#if granted}
             <!-- Its own line, not the entry's: which permission went to which session is the whole sentence. -->
-            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-granted" data-node-id={step.nodeId}>
+            <p class="text-muted-foreground flex items-start gap-1.5 ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs break-words" data-testid="workflow-timeline-granted" data-node-id={step.nodeId}>
               <KeyRoundIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{grantedText(granted, copy.approval)}</span>
             </p>
           {/if}
           {#if timed?.reminded}
-            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-reminded" data-node-id={step.nodeId}>
+            <p class="text-muted-foreground flex items-start gap-1.5 ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs break-words" data-testid="workflow-timeline-reminded" data-node-id={step.nodeId}>
               <BellRingIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{timed.reminded}</span>
             </p>
           {/if}
           {#if timed?.timedOut}
-            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-timed-out" data-node-id={step.nodeId}>
+            <p class="text-muted-foreground flex items-start gap-1.5 ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs break-words" data-testid="workflow-timeline-timed-out" data-node-id={step.nodeId}>
               <TimerOffIcon class="mt-px size-3.5 shrink-0" aria-hidden="true" /><span class="min-w-0">{timed.timedOut}</span>
             </p>
           {/if}
           {#each stopped as line, index (index)}
-            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-stopped" data-node-id={step.nodeId}>
+            <p class="text-muted-foreground flex items-start gap-1.5 ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs break-words" data-testid="workflow-timeline-stopped" data-node-id={step.nodeId}>
               <PowerIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>
             </p>
           {/each}
           {#each claimed as line, index (index)}
-            <p class="text-muted-foreground flex items-start gap-1.5 px-2 pb-1 text-xs break-words" data-testid="workflow-timeline-claim" data-node-id={step.nodeId}>
+            <p class="text-muted-foreground flex items-start gap-1.5 ps-[calc(4.5rem+1px)] pe-2 pb-1 text-xs break-words" data-testid="workflow-timeline-claim" data-node-id={step.nodeId}>
               <FlagIcon class={["mt-px size-3.5 shrink-0", index > 0 && "invisible"]} aria-hidden="true" /><span class="min-w-0">{line}</span>
             </p>
           {/each}
+          {/if}
         </li>
         {/if}
       {/each}

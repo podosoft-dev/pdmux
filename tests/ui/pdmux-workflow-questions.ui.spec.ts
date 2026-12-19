@@ -1,7 +1,7 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
 
 /**
  * Who answers what the coding CLI asks while a task waits: the editor's panel offers an AI or a person, and with the
@@ -136,7 +136,8 @@ test("[TC-PDWEB-369] the panel says who answers the CLI and the run page lists t
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const response = await fetchRoute(route);
-      const body = (await response.json()) as { run: { status: string; steps: Array<Record<string, unknown>> } };
+      const body = await runInAnswer<{ run: { status: string; steps: Array<Record<string, unknown>> } }>(route, response);
+      if (!body) return;
       if (body.run.status === "cancelled") {
         const start = Date.now() - 120_000;
         body.run.steps.push({

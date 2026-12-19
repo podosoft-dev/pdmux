@@ -1,7 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
 
 /**
  * The workflow list's period and typical time, and a run's AI decision cost line.
@@ -116,7 +116,8 @@ test("[TC-PDWEB-353] a run's page draws one cost line only when its AI decisions
     // The same run as if a judge step had reported a cost; the page reads it again when a workflow changes.
     await page.route(`**/api/workflows/runs/${runId}`, async (route) => {
       const response = await fetchRoute(route);
-      const body = (await response.json()) as { run: Record<string, unknown> };
+      const body = await runInAnswer<{ run: Record<string, unknown> }>(route, response);
+      if (!body) return;
       await route.fulfill({ response, json: { ...body, run: { ...body.run, judgeCostUsd: 0.0423 } } });
     });
     const reread = page.waitForRequest((sent) => sent.url().endsWith(`/api/workflows/runs/${runId}`), { timeout: 20_000 });

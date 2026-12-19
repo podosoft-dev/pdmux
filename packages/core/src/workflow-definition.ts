@@ -574,6 +574,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			execTimeoutMs: { kind: 'number', min: 1_000, max: 600_000 },
 			// A command that only checks: a run that did nothing else is not announced (run-acts.ts).
 			readOnly: { kind: 'boolean' },
+			// ⚠ OFF UNLESS THE AUTHOR SAYS SO. Its `pdmux-report: ` lines are read for what its own AI cost and where that
+			// conversation is kept (exec-report.ts); a log that quotes such a line must not set either.
+			report: { kind: 'boolean' },
 			// The command may run twice: it is sent again, as `retry` says, when its answer is lost. `readOnly` does not imply it.
 			retryLost: { kind: 'boolean' },
 			// Branches by the command's own result (workflow-exec.ts); none, and it is `success` or `failure`.

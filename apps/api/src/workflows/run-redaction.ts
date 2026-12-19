@@ -1,5 +1,6 @@
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
+import { withoutTranscripts } from "./exec-attempts";
 import type { QueueReason } from "./workflow-engine";
 import type { PausedView } from "./workflow-pause";
 import type { ApprovalView, RunDetail, StepView } from "./workflows.service";
@@ -45,6 +46,8 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
     steps: run.steps.map(stepForReadKey),
     // What the steps reported is withheld, and so is the sum of it.
     ...("judgeCostUsd" in run ? { judgeCostUsd: null } : {}),
+    ...("judgeApiKey" in run ? { judgeApiKey: null } : {}),
+    ...("commandCostUsd" in run ? { commandCostUsd: null } : {}),
     // Which session somebody typed into, and how, came from a host.
     ...("stopped" in run ? { stopped: [] } : {}),
     ...("typedSinceEnd" in run ? { typedSinceEnd: [] } : {}),
@@ -107,7 +110,8 @@ function withoutOwnerFields(value: unknown): unknown {
  * A run as a member reads it through a team share (`GET /workflows/runs/:runId`): its definition as
  * `definitionForSharedReader` gives it, and no field of the owner's places (`OWNER_FIELD`) in any part of a step
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
- * typed into (`stopped`, `typedSinceEnd`). What the steps did and said, their states and the session's name stay,
+ * typed into (`stopped`, `typedSinceEnd`). Nor is the place in the line a command reported its conversation with
+ * (`withoutTranscripts`). What the steps did and said, their states and the session's name stay,
  * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`).
  * An answer that holds a run (`{ run }`) is given with its run so.
  *
@@ -120,7 +124,7 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
   return {
     ...value,
     definition: definitionForSharedReader(value.definition),
-    steps: value.steps.map((step) => withoutPeople({ ...(withoutOwnerFields(step) as StepView), hostId: null })),
+    steps: value.steps.map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output) }) as StepView), hostId: null })),
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),

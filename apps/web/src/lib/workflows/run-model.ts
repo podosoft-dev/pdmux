@@ -26,12 +26,23 @@ const ACTIVE_STEP_STATUSES: ReadonlySet<string> = new Set(["queued", "running", 
 /** The cap on the timeline: a long-lived run with retries keeps its newest steps on screen. */
 export const TIMELINE_LIMIT = 100;
 
+/** The nodes whose whole work is one command on the host: while it runs, the step is under way. */
+const COMMAND_TYPES: ReadonlySet<string> = new Set(["host.exec", "agent.judge"]);
+
 export function isRunActive(status: string): boolean {
   return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
 }
 
 export function isStepActive(status: string): boolean {
   return ACTIVE_STEP_STATUSES.has(status);
+}
+
+/**
+ * Whether a step's code and message tell how the attempt before went: the engine keeps them while the next one is under
+ * way and writes them again only when that one ends. Before it is taken up again they say why it waits.
+ */
+export function tellsEarlierAttempt(step: Pick<WorkflowStepView, "status" | "startedAt">): boolean {
+  return step.startedAt !== null && step.status !== "needs-attention" && isStepActive(step.status);
 }
 
 /** How a step's status is drawn: one tone per meaning, always beside the status word. */
@@ -52,6 +63,8 @@ export function stepShownStatus(status: string, nodeType: string | undefined, br
   // A repeat group that left by its out-of-passes branch did not succeed at what it repeated: it says so, in the
   // branch's own word. The run's state, not this chip, is what calls a person.
   if (nodeType === REPEAT_TYPE && status === "succeeded" && branch === "exhausted") return "out-of-passes";
+  // The engine waits for the answer; the command runs. In line for a place or the next try, such a step is "queued".
+  if (status === "waiting" && nodeType !== undefined && COMMAND_TYPES.has(nodeType)) return "running";
   return status;
 }
 
@@ -80,8 +93,8 @@ function time(value: string): number {
  * started counts from when it was created: the person reading "3 minutes" is asking how
  * long this node has held the run up.
  */
-export function stepElapsedMs(step: Pick<WorkflowStepView, "status" | "createdAt" | "startedAt" | "finishedAt">, now: number): number | null {
-  const start = step.startedAt ?? step.createdAt;
+export function stepElapsedMs(step: Pick<WorkflowStepView, "status" | "createdAt" | "firstStartedAt" | "startedAt" | "finishedAt">, now: number): number | null {
+  const start = step.firstStartedAt ?? step.startedAt ?? step.createdAt;
   if (!start) return null;
   const end = step.finishedAt ? time(step.finishedAt) : isStepActive(step.status) ? now : null;
   if (end === null) return null;

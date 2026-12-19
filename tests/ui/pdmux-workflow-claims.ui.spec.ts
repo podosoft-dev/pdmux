@@ -3,8 +3,9 @@ import { test, expect } from "../helpers/pdmux-test";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
 import { expectLabelsClear } from "../helpers/workflow-labels";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * The claim steps as a person meets them (docs/WORKFLOWS.md "Claims"): the editor's palette
@@ -94,7 +95,8 @@ async function claimingRun(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { run: { steps: Array<Record<string, unknown>> } };
+    const body = await runInAnswer<{ run: { steps: Array<Record<string, unknown>> } }>(route, response);
+    if (!body) return;
     const ask = body.run.steps.find((step) => step.nodeId === "ask");
     if (ask?.decision) {
       const kept = body.run.steps.filter((step) => !(String(step.nodeId) in OUTPUTS));
@@ -294,7 +296,7 @@ test("[TC-PDWEB-245] the run's record says what a claim step claimed, released a
     await expectLinesFit(page, lines, "timeline-1440.png");
 
     // The step's own detail names every overlap, and does not list them again as JSON.
-    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="claim"]').click();
+    await openStepLine(page, "claim");
     const said = page.getByTestId("workflow-step-claim");
     await expect(said).toHaveCount(4);
     await expect(said.nth(3)).toHaveText(`Overlaps with w3 on build-2 in acme/app: ${LONG_KEY}, Planning.`);
@@ -325,7 +327,7 @@ test.describe("on a small phone, in Korean", () => {
       const entry = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="claim"]');
       expect((await rect(entry)).height, "the timeline entry is not a fingertip target").toBeGreaterThanOrEqual(44);
       // The step's detail lists every overlap; the longest issue key breaks inside the screen.
-      await entry.click();
+      await openStepLine(page, "claim");
       const said = page.getByTestId("workflow-step-claim");
       await expect(said).toHaveCount(4);
       await said.last().scrollIntoViewIfNeeded();

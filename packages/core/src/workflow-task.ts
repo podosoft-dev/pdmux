@@ -224,6 +224,21 @@ export function cutText(value: string, max: number): string {
 	return kept.replace(LONE_SURROGATE, '\ufffd').replace(/\u0000/g, '');
 }
 
+/**
+ * The last `max` characters of a text (code points), clean as `cutText` leaves them: a program's verdict is at its end.
+ *
+ * Only the end is looked at: `max` code points are at most `2 * max` UTF-16 units. A cut inside a pair there leaves a half at
+ * the front, and the units behind it are then too many for `max` characters, so the half is never among those kept.
+ */
+export function cutTextEnd(value: string, max: number): string {
+	if (max <= 0) return '';
+	const near = cutText(value.slice(-2 * max), 2 * max);
+	// At most as many units as characters: nothing to count.
+	if (near.length <= max) return near;
+	const points = Array.from(near);
+	return points.length > max ? points.slice(-max).join('') : near;
+}
+
 /** Half of a surrogate pair with no other half beside it. */
 const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 

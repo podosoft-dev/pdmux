@@ -2,6 +2,7 @@ import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * Runs that only checked (`docs/WORKFLOWS.md` §3.13): the runs tab leaves them out and says how many, one control
@@ -208,7 +209,7 @@ test("[TC-PDWEB-284] the runs tab hides 300 runs that only checked and shows the
           await looks(page, theme, locale);
           for (const [name, id] of [["held", heldRun.id], ["sent", sentRun.id]] as const) {
             await ready(page, `/workflows/runs/${id}`);
-            await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="tell"]').click();
+            await openStepLine(page, "tell");
             await expect(page.getByTestId("workflow-step-notice-hold")).toBeVisible();
             await shoot(page, `notice-${name}-${width}-${theme}-${locale}`);
           }

@@ -3,7 +3,8 @@ import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type AgentDispatch, type ExecResult, type MuxAsk } from "@pdmux/protocol";
 import { maskValues } from "./ask-mask";
 import { COMMAND_ADVICE } from "./prompt-added";
-import { JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD, readCliResult } from "./judge";
+import { CLI_OUTPUT_FLAGS, JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD, readCliResult } from "./judge";
+import { signInOutput, type ApiKeySource } from "./judge-login";
 
 /**
  * `questions: { by: "ai" }` on an `agent.task` or `agent.wait`: what the CLI asks during the
@@ -64,7 +65,7 @@ export type AskAct =
   | { kind: "revise"; words: string }
   | { kind: "person" };
 
-export type AskVerdict = { ok: true; act: AskAct; reason: string; costUsd: number | null; durationMs: number | null } | { ok: false; message: string; costUsd: number | null; said?: string };
+export type AskVerdict = ({ ok: true; act: AskAct; reason: string; costUsd: number | null; durationMs: number | null } | { ok: false; message: string; costUsd: number | null; said?: string }) & { apiKeySource?: ApiKeySource };
 
 export const DECISIONS_MAX = 50;
 const QUESTION_MAX = 300;
@@ -152,7 +153,7 @@ export function decideSchema(ask: MuxAsk): string {
  * FLAGS: a CLI that does not know one fails, and the question goes to a person.
  */
 export function decideArgs(ask: MuxAsk, model: string | null): string[] {
-  return ["-p", "--output-format", "json", "--json-schema", decideSchema(ask), "--permission-prompts", "none", JUDGE_NO_RECORD, "--tools", "", "--strict-mcp-config", "--safe-mode", ...(model ? ["--model", model] : [])];
+  return ["-p", ...CLI_OUTPUT_FLAGS, "--json-schema", decideSchema(ask), "--permission-prompts", "none", JUDGE_NO_RECORD, "--tools", "", "--strict-mcp-config", "--safe-mode", ...(model ? ["--model", model] : [])];
 }
 
 /**
@@ -309,25 +310,29 @@ const UNKNOWN_FLAG = /unknown option|unknown argument|unrecognized option|unexpe
 
 /** Reads the judge's answer from the whole standard output of the exec, as `readVerdict` does. A failed judge's cost is kept. */
 export function readDecision(result: Pick<ExecResult, "exitCode" | "stdout"> & Partial<Pick<ExecResult, "stderr">>, ask: MuxAsk): AskVerdict {
-  const { body, failed, text: said, answer, costUsd, durationMs } = readCliResult(result);
-  if (result.exitCode !== 0 && UNKNOWN_FLAG.test(`${result.stdout}\n${result.stderr ?? ""}`)) {
+  const read = readCliResult(result);
+  const { body, failed, text: said, answer, costUsd, durationMs } = read;
+  const signIn = signInOutput(read);
+  // ⚠ ONLY WHERE THERE IS NO RESULT: a CLI that knows its flags prints its events, and a model's words among them may say the same.
+  if (result.exitCode !== 0 && !body && UNKNOWN_FLAG.test(`${result.stdout}\n${result.stderr ?? ""}`)) {
     return { ok: false, costUsd, message: "Claude Code on this host does not know a flag the judge needs (--tools, --strict-mcp-config, --safe-mode); update Claude Code there" };
   }
   if (result.exitCode === 125 && !body) return { ok: false, costUsd, message: "The host could not make an empty folder for the judge" };
   // ⚠ THE SENTENCE IS PDMUX'S OWN: what the CLI printed goes beside it (`said`), never into it.
   if (failed) {
     const words = cutText(said, 300);
-    return { ok: false, costUsd, message: result.exitCode === 0 ? "The CLI reported an error" : `The CLI ended in an error (exit code ${String(result.exitCode)})`, ...(words ? { said: words } : {}) };
+    return { ok: false, costUsd, ...signIn, message: result.exitCode === 0 ? "The CLI reported an error" : `The CLI ended in an error (exit code ${String(result.exitCode)})`, ...(words ? { said: words } : {}) };
   }
   if (!body) return { ok: false, costUsd, message: "The judge did not answer in JSON" };
   const act = answer ? actOf(ask, answer) : null;
-  if (!answer || !act) return { ok: false, costUsd, message: "The judge's answer did not fit the question" };
+  if (!answer || !act) return { ok: false, costUsd, ...signIn, message: "The judge's answer did not fit the question" };
   return {
     ok: true,
     act,
     reason: typeof answer.reason === "string" ? cutText(answer.reason, REASON_MAX) : "",
     costUsd,
     durationMs,
+    ...signIn,
   };
 }
 

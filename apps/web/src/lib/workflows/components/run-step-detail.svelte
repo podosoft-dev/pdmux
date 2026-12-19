@@ -1,24 +1,25 @@
 <script lang="ts">
   /**
-   * One node's step in a run: where it stands, how long it took, what it said, and — for
-   * a node that works on a session — the ways to reach that session.
+   * One step of a run under its open line: what it said, what can be done about it, what it left and what it cost. Its
+   * name, its state and its times are the line's. Above everything stands what a person reads first: why it stopped.
    *
-   * The output is shown as the API recorded it, bounded: a command's stdout or a screen's
-   * lines can be long, and the panel scrolls them in a box of their own rather than
-   * pushing the session buttons off the screen.
+   * The output is shown as the API recorded it, bounded: a command's stdout or a screen's lines can be long, and they
+   * scroll in a box of their own rather than pushing the rest of the timeline away.
    */
   import type { WorkflowNode } from "@pdmux/core";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
-  import { formatFlowDateTime } from "#lib/workflows/time.js";
+  import { formatFlowClock, formatFlowDateTime, sameFlowDay } from "#lib/workflows/time.js";
   import CircleCheckIcon from "@lucide/svelte/icons/circle-check";
   import CircleXIcon from "@lucide/svelte/icons/circle-x";
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
-  import { checkLines, nodeTitle, typeLabel } from "../node-form";
-  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, type FolderSentence, type RunSession } from "../run-model";
+  import { checkLines } from "../node-form";
+  import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepWaitingFor, tellsEarlierAttempt, type FolderSentence, type RunSession } from "../run-model";
   import type { WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { decisionHeldText, shownOutputKey, stepOutcomeText } from "../task-view";
-  import { commentUrlOf, issueLinkOf } from "../run-end";
+  import { commentUrlOf, issueLinkOf, shortReason } from "../run-end";
+  import { execResult, saidElsewhere } from "../exec-attempts";
+  import { lastAttempt, NO_OFFER, rowStart, type StepAct, type StepOffer } from "../run-rows";
   import { noticeHoldSentence } from "../notice-hold";
   import { heldBackWords, shownHeldBackKey, temporaryWords, wouldSendCut, wouldSendOf, wouldSendRows, type FilesRun } from "../dry-run-view";
   import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
@@ -31,9 +32,11 @@
   import { backgroundWaitText } from "../background-wait";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import ApprovalFacts from "./approval-facts.svelte";
+  import ExecAttempts from "./exec-attempts.svelte";
   import JudgeAttempts from "./judge-attempts.svelte";
-  import SessionActions from "./session-actions.svelte";
-  import StepStatus from "./step-status.svelte";
+  import OutputTail from "./output-tail.svelte";
+  import RunStepActions from "./run-step-actions.svelte";
+  import StepCosts from "./step-costs.svelte";
 
   let {
     step,
@@ -43,7 +46,12 @@
     carried = null,
     waitingSaidAbove = false,
     run = null,
-    unreached,
+    host = null,
+    since = null,
+    offer = NO_OFFER,
+    skippable = true,
+    busy = false,
+    onAct = () => {},
   }: {
     step: WorkflowStepView | null;
     node: WorkflowNode | null;
@@ -55,13 +63,19 @@
     waitingSaidAbove?: boolean;
     /** The run the step is of: whether a dry run's issue files are still on the host is the run's to say. */
     run?: FilesRun | null;
-    /** Why the node has no step, where "not yet" would be wrong. */
-    unreached?: string;
+    /** The name of the host it ran on, where the page knows it. */
+    host?: string | null;
+    /** When the run began: a step of another day says its date, which its line does not. */
+    since?: string | null;
+    /** What a person may do about it, and what each button asks the page. */
+    offer?: StepOffer;
+    skippable?: boolean;
+    busy?: boolean;
+    onAct?: (act: StepAct) => void;
   } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows);
-  const title = $derived(node ? nodeTitle(node, copy) : step ? typeLabel(step.nodeType, copy) : "");
   const hookNote = $derived(hookNoteView(step?.hookNote, copy.runView.hookNote));
   const granted = $derived(grantedOf(step?.output ?? null));
   const timed = $derived(step?.nodeType === "approval" ? approvalTimeText(step.output, copy.approval) : null);
@@ -72,7 +86,26 @@
   const failure = $derived(failureWords({ message: step?.message ?? null, code: step?.code ?? null }, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes));
   /** A start that left the folder-trust question to a person says why, and what a person can do, in the reader's words. */
   const refused = $derived(startWaitingText(step?.output ?? null, copy.runView, true, step?.code ?? null));
-  const elapsed = $derived(step ? stepElapsedMs(step, now) : null);
+  /** How a command ended, drawn as facts and its two streams in boxes of their own. */
+  const result = $derived(step ? execResult(step) : null);
+  /** "Open the step to read its output", said in the open step above that output: only what went wrong is left. */
+  const failureText = $derived(step?.code === "EXIT_NONZERO" ? shortReason(failure.text) : failure.text);
+  const last = $derived(step ? lastAttempt(step, now) : null);
+  const stepFacts = $derived.by((): { key: string; label: string; value: string }[] => {
+    const words = copy.runView.rows;
+    const shown: { key: string; label: string; value: string }[] = [];
+    if (last) {
+      const time = formatFlowClock(last.at, i18n.locale);
+      shown.push({ key: "attempt", label: words.lastAttempt, value: last.elapsedMs === null ? fmt(words.startedAt, { time }) : fmt(words.lastAttemptTook, { time, took: formatElapsed(last.elapsedMs, copy.elapsed) }) });
+    }
+    if (result?.ended) {
+      const code = result.timedOut && result.exitCode < 0 ? [] : [String(result.exitCode)];
+      shown.push({ key: "exit", label: words.exitCode, value: [...code, ...(result.timedOut ? [words.overTime] : [])].join(", ") });
+    }
+    // A step with its session's buttons names the host there.
+    if (host && !session) shown.push({ key: "host", label: words.host, value: host });
+    return shown;
+  });
 
   /** What a notify step sent, kept whole in the output: shown folded, as plain text, below the rows. */
   const sentBody = $derived(step?.nodeType === "notify" && typeof step.output?.message === "string" && step.output.message !== "" ? { text: step.output.message, cut: step.output.truncated === true } : null);
@@ -84,7 +117,8 @@
   function omitted(nodeType: string): (key: string) => boolean {
     const hidden = hiddenOutputKeys(nodeType);
     const said = saidKeys(nodeType);
-    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || SAID.has(key) || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
+    const elsewhere = saidElsewhere(nodeType, step?.output ?? null);
+    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || elsewhere.has(key) || SAID.has(key) || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
   }
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
@@ -108,6 +142,8 @@
   const heldWords = $derived(step ? decisionHeldText(step.output ?? null, copy) : null);
   const linked = (key: string): boolean => (issueLink !== null && (key === "key" || key === "url")) || (commentUrl !== null && key === "comment") || (heldWords !== null && key === "held");
   const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key) && !linked(row.key) && !(row.key === "facts" && facts.length > 0)));
+  /** Its line says the time of day. The date is said for a step of another day than the run's, and where there is nothing else to say. */
+  const startSaid = $derived(step !== null && step.startedAt !== null && ((since !== null && !sameFlowDay(since, rowStart(step), i18n.locale)) || (rows.length === 0 && stepFacts.length === 0 && !session && !step.message && !step.code)));
   const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -133,22 +169,17 @@
 <!-- A host folder inside a sentence: its direction isolated, so a path in another script cannot reorder the words around it. -->
 {#snippet withFolder(sentence: FolderSentence)}{sentence.before}{#if sentence.folder !== null}<bdi dir="ltr" class="font-mono" data-testid="workflow-step-folder">{sentence.folder}</bdi>{/if}{sentence.after}{/snippet}
 
-<section class="grid min-w-0 gap-2" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
-  {#if !step && !node}
-    <p class="text-muted-foreground text-sm">{copy.runView.stepHint}</p>
-  {:else}
-    <div class="flex min-w-0 flex-wrap items-center gap-2">
-      <h2 class="min-w-0 truncate text-sm font-medium" title={title}>{title}</h2>
-      {#if step}<StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch)} />{/if}
-      {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-step-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
-    </div>
-    {#if !step}
-      <p class="text-muted-foreground text-sm" data-testid="workflow-step-unreached">{unreached ?? copy.runView.notReached}</p>
-    {:else}
-      <div class="text-muted-foreground grid gap-0.5 text-xs">
+<section class="grid min-w-0 gap-3 text-xs" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
+  {#if step}
+      {#if (step.message || step.code) && !goesOnAfterLost(step) && (refused || !tellsEarlierAttempt(step))}
+        <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->
+        <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
+          {#if refused}{@render withFolder(refused)}{:else}{failureText}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
+        </p>
+      {/if}
+      <div class="text-muted-foreground grid min-w-0 gap-0.5 not-has-[*]:hidden">
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
-        {#if step.attempt > 1}<p>{fmt(copy.runView.attempt, { attempt: step.attempt })}</p>{/if}
-        {#if step.startedAt}<p>{fmt(copy.runView.started, { time: formatFlowDateTime(step.startedAt, i18n.locale) })}</p>{/if}
+        {#if startSaid}<p data-testid="workflow-step-started">{fmt(copy.runView.started, { time: formatFlowDateTime(rowStart(step), i18n.locale) })}</p>{/if}
         {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
@@ -167,12 +198,6 @@
         {#each stopped as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-stopped">{line}</p>{/each}
         {#each lost as line, index (index)}<p class="break-words" data-testid="workflow-step-lost">{line}</p>{/each}
       </div>
-      {#if (step.message || step.code) && !goesOnAfterLost(step)}
-        <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->
-        <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
-          {#if refused}{@render withFolder(refused)}{:else}{failure.text}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
-        </p>
-      {/if}
       {#if hookNote}
         <!-- Quiet on purpose: the step ran as it would have; this says why it may have taken longer. -->
         <div class="text-muted-foreground grid min-w-0 gap-1 text-xs" data-testid="workflow-step-hook-note">
@@ -183,10 +208,33 @@
           {/if}
         </div>
       {/if}
+      {#if stepFacts.length > 0}
+        <dl class="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 tabular-nums" data-testid="workflow-step-result">
+          {#each stepFacts as fact (fact.key)}
+            <div class="flex min-w-0 gap-1.5" data-key={fact.key}><dt class="text-muted-foreground shrink-0">{fact.label}</dt><dd class="min-w-0 wrap-anywhere">{fact.value}</dd></div>
+          {/each}
+        </dl>
+      {/if}
+      {#if issueLink || commentUrl}
+        <!-- Words and links, not the tracker's fields: the issue by its key, the comment by what a person does with it. -->
+        <ul class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-links">
+          {#if issueLink}
+            <li class="flex min-w-0 items-center gap-2">
+              <span class="text-muted-foreground shrink-0">{copy.runView.end.issue}</span>
+              <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={issueLink.url} target="_blank" rel="noopener noreferrer" data-testid="workflow-step-issue-link"><span class="min-w-0 wrap-anywhere">{issueLink.key}</span><ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" /></a>
+            </li>
+          {/if}
+          {#if commentUrl}
+            <li class="flex min-w-0 items-center">
+              <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={commentUrl} target="_blank" rel="noopener noreferrer" data-testid="workflow-step-comment-link">{copy.runView.end.comment}<ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" /></a>
+            </li>
+          {/if}
+        </ul>
+      {/if}
+      <RunStepActions {offer} {session} {skippable} {busy} {onAct} />
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
       {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}
-      {#if session}<SessionActions {session} />{/if}
       {#if wouldSend}
         <!-- Wrapped at word boundaries: a body or a comment is read, not scanned as a line. -->
         <div class="grid min-w-0 gap-1" data-testid="workflow-step-would-send" data-kind={wouldSend.kind}>
@@ -233,22 +281,6 @@
           <ApprovalFacts {facts} />
         </div>
       {/if}
-      {#if issueLink || commentUrl}
-        <!-- Words and links, not the tracker's fields: the issue by its key, the comment by what a person does with it. -->
-        <ul class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-links">
-          {#if issueLink}
-            <li class="flex min-w-0 items-center gap-2">
-              <span class="text-muted-foreground shrink-0">{copy.runView.end.issue}</span>
-              <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={issueLink.url} target="_blank" rel="noopener noreferrer" data-testid="workflow-step-issue-link"><span class="min-w-0 wrap-anywhere">{issueLink.key}</span><ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" /></a>
-            </li>
-          {/if}
-          {#if commentUrl}
-            <li class="flex min-w-0 items-center">
-              <a class="inline-flex min-w-0 items-center gap-1 underline-offset-4 hover:underline pointer-coarse:min-h-11" href={commentUrl} target="_blank" rel="noopener noreferrer" data-testid="workflow-step-comment-link">{copy.runView.end.comment}<ExternalLinkIcon class="size-3.5 shrink-0" aria-hidden="true" /></a>
-            </li>
-          {/if}
-        </ul>
-      {/if}
       {#if sentBody}
         <details class="grid min-w-0 gap-2 text-xs" data-testid="workflow-step-sent-body">
           <summary class="text-muted-foreground min-h-8 cursor-pointer text-xs font-medium">{copy.runView.sentBody}</summary>
@@ -257,9 +289,21 @@
           {#if sentBody.cut}<p class="text-muted-foreground" data-testid="workflow-step-sent-body-cut">{fmt(copy.runView.sentBodyCut, { kept: NOTIFY_BODY_KEPT.toLocaleString(i18n.locale) })}</p>{/if}
         </details>
       {/if}
+      {#if result?.ran}
+        {#each [{ key: "stderr", label: copy.runView.rows.stderr, text: result.stderr }, { key: "stdout", label: copy.runView.rows.stdout, text: result.stdout }] as stream (stream.key)}
+          {#if stream.text}
+            <div class="grid min-w-0 gap-1" data-testid="workflow-step-stream" data-stream={stream.key}>
+              <p class="text-muted-foreground"><span class="font-medium">{stream.label}</span> <span class="font-mono text-2xs">{stream.key}</span>{#if result.truncated}{" "}<span>({copy.runView.rows.tail})</span>{/if}</p>
+              <OutputTail text={stream.text} label={stream.label} />
+            </div>
+          {/if}
+        {/each}
+      {/if}
+      <ExecAttempts {step} />
+      <StepCosts {step} />
       {#if rows.length > 0}
         <div class="grid min-w-0 gap-1">
-          <p class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.output}</p>
+          <p class={["text-muted-foreground font-medium", !result && "uppercase"]}>{result ? copy.runView.rows.other : copy.runView.output}</p>
           <dl class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-output">
             {#each rows as row (row.key)}
               {#if row.whole}
@@ -277,13 +321,12 @@
               {:else}
                 <div class="flex min-w-0 gap-2">
                   <dt class="text-muted-foreground shrink-0 font-mono">{row.key}</dt>
-                  <dd class="min-w-0 truncate font-mono" title={row.text}>{row.text}</dd>
+                  <dd class="min-w-0 wrap-anywhere font-mono">{row.text}</dd>
                 </div>
               {/if}
             {/each}
           </dl>
         </div>
       {/if}
-    {/if}
   {/if}
 </section>

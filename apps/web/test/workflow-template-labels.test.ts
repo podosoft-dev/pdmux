@@ -3,8 +3,8 @@ import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import { TEMPLATE_RUNS, WORKFLOW_TEMPLATE_IDS, workflowTemplate, type TemplateAnswers } from "../src/lib/workflows/templates";
 
-/** Label-like names that are not labels: a folder on the host and the file a template is saved as. */
-const NOT_LABELS = new Set(["pdmux-tasks", "pdmux-template"]);
+/** Label-like names that are not labels: a folder on the host, the file a template is saved as, and the line a command reports its cost with. */
+const NOT_LABELS = new Set(["pdmux-tasks", "pdmux-template", "pdmux-report"]);
 
 function strings(value: unknown, key = "", found: Array<[string, string]> = []): Array<[string, string]> {
   if (typeof value === "string") found.push([key, value]);

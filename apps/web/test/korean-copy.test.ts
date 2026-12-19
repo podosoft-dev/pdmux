@@ -157,3 +157,24 @@ describe("[TC-PDCOORD-140] a note left for a session has one Korean name", () =>
     expect(glossaryProblems([["a", "메모 남기기"], ["b", "CPU와 메모리"], ["c", "새 메모"]])).toEqual(['a: 메모 in "메모 남기기"', 'c: 메모 in "새 메모"']);
   });
 });
+
+/**
+ * A run's AI cost is read as a bill if its words let it. These are the approved ones: an estimate at API prices with how
+ * the CLI was signed in, and a figure a command reported. No word on billing: a login may stand for a subscription, a
+ * token or a cloud provider, and only the account that pays knows.
+ */
+describe("the Korean words on what a run's AI cost", () => {
+  const copy = new Map(entriesOf(join(CATALOGS, "app/ko.json")));
+
+  it("[TC-PDAUTO-359] say an estimate and who reported it, and nothing of a bill", () => {
+    expect(copy.get("workflows.runView.judgeCost")).toBe("AI 사용량 추정 {cost} (API 단가 환산)");
+    expect(copy.get("workflows.runView.cost.noKey")).toBe("API 키 없이 실행, 구독 로그인이면 구독 사용량");
+    expect(copy.get("workflows.runView.cost.command")).toBe("명령이 알린 AI 비용 {cost}");
+    const said = [...copy].filter(([key]) => key.startsWith("workflows.")).filter(([, text]) => /AI 판단 비용|청구/.test(text));
+    expect(said).toEqual([]);
+  });
+
+  it("[TC-PDAUTO-370] say that the command's output is trusted where the report is turned on", () => {
+    expect(copy.get("workflows.fieldHints.report")).toContain("명령의 출력 그대로 믿습니다");
+  });
+});

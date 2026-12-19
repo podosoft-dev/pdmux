@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
 import { onceMoreAfterNetworkChange } from "../tests/helpers/pdmux-hydration.ts";
-import { continueRoute, fetchRoute, routeFailure } from "../tests/helpers/pdmux-route.ts";
+import { answerJson, continueRoute, fetchRoute, routeFailure, runInAnswer } from "../tests/helpers/pdmux-route.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const LOCK = JSON.parse(readFileSync(join(ROOT, ".podokit/files.lock"), "utf8"));
@@ -86,6 +86,23 @@ describe("[TC-PDWEB-414] a request left over at a test's end does not fail the t
     const refused = "route.fetch: connect ECONNREFUSED 127.0.0.1:1\nCall log:\n  - cookie: secret";
     expect(await settled(fetchRoute(refusing(refused)))).toBe("route.fetch failed: connect ECONNREFUSED 127.0.0.1:1");
     expect(await settled(continueRoute(refusing("route.continue: the test ended the route twice")))).toBe("route.continue failed: the test ended the route twice");
+  });
+
+  test("reading an answer that went with the page stays pending, and any other reading failure is told", async () => {
+    const answer = (message) => ({ json: () => Promise.reject(new Error(message)) });
+    expect(await settled(answerJson(answer("apiResponse.json: Response has been disposed")))).toBe("pending");
+    expect(await settled(answerJson(answer("Unexpected token '<'")))).toBe("response.json failed: Unexpected token '<'");
+  });
+
+  test("an answer with no run in it is passed on as it came, and one with a run is handed over", async () => {
+    const passed = [];
+    const route = { fulfill: async (options) => void passed.push(options) };
+    const gone = { json: async () => ({ success: false, error: { code: "NOT_FOUND", statusCode: 404 } }) };
+    expect(await runInAnswer(route, gone)).toBeNull();
+    expect(passed).toEqual([{ response: gone }]);
+    const body = { run: { id: "r1", steps: [] } };
+    expect(await runInAnswer(route, { json: async () => body })).toBe(body);
+    expect(passed).toHaveLength(1);
   });
 });
 

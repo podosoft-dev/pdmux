@@ -91,7 +91,7 @@ describe("a task that is tried again", () => {
     expect(end.kind === "done" && (end.output?.decisions as unknown[]).length).toBe(1);
     // One that cost nothing, and any other step, begin empty as before.
     expect(nextOutput("agent.task", { costUsd: 0, decisions: [] }, { at: new Date(), code: null, message: null })).toBeNull();
-    expect(nextOutput("host.exec", { costUsd: 0.4 }, { at: new Date(), code: null, message: null })).toBeNull();
+    expect(nextOutput("http.request", { costUsd: 0.4 }, { at: new Date(), code: null, message: null })).toBeNull();
   });
 });
 

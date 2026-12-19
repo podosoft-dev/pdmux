@@ -52,8 +52,8 @@ export function typicalText(outcomes: WorkflowOutcomes, copy: { typical: string;
   return ended === 0 ? copy.noEnded : null;
 }
 
-/** What a run's AI decisions cost, in US dollars for the reader's language; null when no step reported a cost. */
+/** What an AI is said to have cost, in US dollars: `$0.31` in every language, as the CLIs write it. Null when nothing reported a cost. */
 export function judgeCostText(usd: number | null | undefined, locale: string): string | null {
   if (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0) return null;
-  return new Intl.NumberFormat(locale, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(usd);
+  return new Intl.NumberFormat(locale, { style: "currency", currency: "USD", currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(usd);
 }

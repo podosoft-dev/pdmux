@@ -2,6 +2,7 @@ import { devices, type APIRequestContext, type Locator, type Page } from "@playw
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { openApprovalInbox } from "../helpers/attention";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * An approval's facts and named approvers, as a person meets them (docs/WORKFLOWS.md §3.7): the
@@ -234,7 +235,7 @@ test("[TC-PDWEB-376] the step's detail draws the approval's facts as the card do
   await withWaitingRun(request, {}, async ({ runId }) => {
     const detail = async (state: string): Promise<void> => {
       await ready(page, `/workflows/runs/${runId}`);
-      await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click({ timeout: 10_000 });
+      await openStepLine(page, "ask", { timeout: 10_000 });
       const facts = page.getByTestId("workflow-step-facts");
       await expect(facts.getByTestId("workflow-approval-fact-label"), state).toHaveText(["Verdict", "Shipped in", "Long"], { timeout: 10_000 });
       await expect(facts.getByTestId("workflow-approval-fact-value").nth(1), state).toHaveAttribute("data-empty", "true");

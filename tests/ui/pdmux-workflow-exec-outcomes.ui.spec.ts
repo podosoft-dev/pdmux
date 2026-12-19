@@ -3,6 +3,7 @@ import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { mockAppearance } from "../helpers/appearance";
 import { text, type Language } from "../helpers/catalogue";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A command that chooses a branch by its result (`host.exec` with `outcomes`), in the browser:
@@ -275,7 +276,7 @@ test("[TC-PDWEB-279] a real command on a real host takes three different branche
       await mockAppearance(page, { theme: "light", locale: "en" });
       await page.setViewportSize({ width: 1440, height: 900 });
       await ready(page, `/workflows/runs/${byCode.runId}`);
-      await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="probe"]').click();
+      await openStepLine(page, "probe");
       await expect(page.getByTestId("workflow-step-task-outcome")).toHaveText(text("en", "workflows.runView.execOutcome.taken", { outcome: "stale" }));
       // The values read the command's own result: continuing from it must not ask for what it is about to make.
       await expect(page.getByTestId("workflow-step-detail")).not.toContainText("which this run does not have");

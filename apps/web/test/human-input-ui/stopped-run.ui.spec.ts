@@ -22,9 +22,9 @@ for (const size of SIZES) {
       await expect(card.locator("time")).not.toBeEmpty();
       const button = card.getByTestId("workflow-run-let-go-on");
       await expect(button).toHaveText(words.workflows.runView.stopped.letGoOn);
-      // It leads the page: above the step in focus, with nothing cut on either size.
+      // It leads the page: above what runs now, with nothing cut on either size.
       const top = (await card.boundingBox())!;
-      expect(top.y + top.height).toBeLessThanOrEqual((await page.getByTestId("workflow-run-step").boundingBox())!.y);
+      expect(top.y + top.height).toBeLessThanOrEqual((await page.getByTestId("workflow-run-now").boundingBox())!.y);
       expect(await clipped(page)).toEqual([]);
       expect(await card.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
       await shot(page, `stopped-${size.name}-${lang}`);

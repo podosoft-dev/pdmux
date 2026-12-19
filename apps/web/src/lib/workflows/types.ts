@@ -142,6 +142,7 @@ export interface WorkflowStepView {
   nodeId: string;
   nodeType: string;
   status: WorkflowStepStatus;
+  /** How often it was tried again: 0 on a step that was tried once (`attemptsMade`). */
   attempt: number;
   branch: string | null;
   code: string | null;
@@ -165,6 +166,8 @@ export interface WorkflowStepView {
   /** The pass of its repeat group the step ran in, from 1; 0 or absent for a step of the run itself. */
   pass?: number;
   createdAt: string;
+  /** When its first attempt began; `startedAt` is the one it is on, or ended with. Absent on an older API. */
+  firstStartedAt?: string | null;
   startedAt: string | null;
   finishedAt: string | null;
 }
@@ -244,6 +247,10 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   changes: WorkflowRunChange[];
   /** What its AI decision steps reported they cost, in US dollars, every pass; null when none did, absent on an older API. */
   judgeCostUsd?: number | null;
+  /** Whether the answers that sum is of ran with an API key, as their CLI said; null when not known, absent on an older API. */
+  judgeApiKey?: "none" | "key" | "mixed" | null;
+  /** What its commands said they cost (`report: true`), apart from `judgeCostUsd`; null when none did, absent on an older API. */
+  commandCostUsd?: number | null;
   /** True while it waits only because its workflow is switched off; absent on an older API. */
   held?: boolean;
   /** The held sessions a person typed into; empty for a read-only key, absent on an older API. */

@@ -6,6 +6,15 @@
    * The graph is the editor's own canvas, read-only, coloured by `statuses` — and never
    * by colour alone: every reached node says its status in words and its time.
    *
+   * ONE STEP'S DETAIL IS OPEN AT A TIME, UNDER ITS OWN LINE OF THE TIMELINE (`openStep`, a step's id,
+   * so each pass of a repeat group opens its own). What goes on now stands above the timeline and no
+   * press changes it. A press on the graph opens that node's newest line; a node the run has not
+   * reached has none, and what can be done about it opens under the graph instead (`ahead`). A run
+   * that failed or was handed over opens with the line of the step that stopped it.
+   *
+   * WHAT A PERSON READS DOES NOT MOVE UNDER THEM: not when a line opens or closes, nor when the run
+   * is read again (`keep-place.ts`).
+   *
    * A PERSON CHANGES WHAT IS STILL AHEAD. Owner or fleet administrator, on a step the run
    * has not taken: edit its settings (the editor's own sheet), take it out, or put a manual
    * step before or after it; pause and resume; try again or skip the step that stopped the
@@ -26,7 +35,7 @@
    * carries no detail, docs/WORKFLOWS.md §8). A clock ticks only to advance the elapsed
    * times of steps still under way.
    */
-  import { onDestroy, onMount, untrack } from "svelte";
+  import { onDestroy, onMount, tick, untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { MediaQuery } from "svelte/reactivity";
   import { SHELL_STACK_MAX_WIDTH } from "@pdmux/core";
@@ -37,14 +46,8 @@
   import Maximize2Icon from "@lucide/svelte/icons/maximize-2";
   import Minimize2Icon from "@lucide/svelte/icons/minimize-2";
   import CircleStopIcon from "@lucide/svelte/icons/circle-stop";
-  import StepForwardIcon from "@lucide/svelte/icons/step-forward";
   import PauseIcon from "@lucide/svelte/icons/pause";
-  import PencilIcon from "@lucide/svelte/icons/pencil";
   import PlayIcon from "@lucide/svelte/icons/play";
-  import RotateCwIcon from "@lucide/svelte/icons/rotate-cw";
-  import SkipForwardIcon from "@lucide/svelte/icons/skip-forward";
-  import TrashIcon from "@lucide/svelte/icons/trash-2";
-  import ArrowUpToLineIcon from "@lucide/svelte/icons/arrow-up-to-line";
   import ArrowDownToLineIcon from "@lucide/svelte/icons/arrow-down-to-line";
   import HandHelpingIcon from "@lucide/svelte/icons/hand-helping";
   import type { WorkflowDefinition } from "@pdmux/core";
@@ -67,11 +70,15 @@
   import { changedNodes, editableNodes, editedStep, interruptNotices, recoverableStep } from "#lib/workflows/run-changes.js";
   import type { NodeRunMark } from "#lib/workflows/canvas-model.js";
   import ApprovalCard from "#lib/workflows/components/approval-card.svelte";
+  import RunAhead from "#lib/workflows/components/run-ahead.svelte";
+  import RunCosts from "#lib/workflows/components/run-costs.svelte";
   import RunGroupWait from "#lib/workflows/components/run-group-wait.svelte";
   import RunQueueReason from "#lib/workflows/components/run-queue-reason.svelte";
   import RunKindWord from "#lib/workflows/components/run-kind-word.svelte";
+  import RunNow from "#lib/workflows/components/run-now.svelte";
   import RunStatus from "#lib/workflows/components/run-status.svelte";
   import { resultLinks, stopStep } from "#lib/workflows/run-end.js";
+  import RunStepActions from "#lib/workflows/components/run-step-actions.svelte";
   import RunStepDetail from "#lib/workflows/components/run-step-detail.svelte";
   import RunStoppedLease from "#lib/workflows/components/run-stopped-lease.svelte";
   import RunTypedSince from "#lib/workflows/components/run-typed-since.svelte";
@@ -81,11 +88,13 @@
   import { takenDefaults } from "#lib/workflows/defaults.js";
   import { indexIssues } from "#lib/workflows/graph.js";
   import { shownInputs } from "#lib/workflows/empty-input.js";
-  import { judgeCostText } from "#lib/workflows/outcome-period.js";
-  import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus } from "#lib/workflows/run-model.js";
+  import { BetweenSteps } from "#lib/workflows/between-steps.svelte.js";
+  import { bringIntoSight, heldPlace, keepPlace, SLACK } from "#lib/workflows/keep-place.js";
+  import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus, TIMELINE_LIMIT } from "#lib/workflows/run-model.js";
+  import { linesBack, newestRow, NO_OFFER, openingRow, pressRow, stepOffer, stepsNow, type StepAct, type StepOffer } from "#lib/workflows/run-rows.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import { continueFailureWords, typedInRefusal, type ContinueFailure } from "#lib/workflows/continue-failure.js";
-  import type { WorkflowRunDetail, WorkflowTypedSinceEnd } from "#lib/workflows/types.js";
+  import type { WorkflowRunDetail, WorkflowStepView, WorkflowTypedSinceEnd } from "#lib/workflows/types.js";
   import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
   import { heldRunNote, pauseAtEnd } from "#lib/workflows/self-pause.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
@@ -105,35 +114,34 @@
   let graphWide = $state(false);
   /**
    * ⚠ THE FIRST VIEW IS THE WHOLE GRAPH WHEN IT FITS, ELSE THE MAIN PATH FROM THE TOP-LEFT, AND THEN THE
-   * STEP THE RUN IS ON IS BROUGHT WHOLE INTO THE CARD BY THE SMALLEST PAN. A step that waits for an answer
-   * must not be cut at the card's edge (2026-12-14, 19px); and the step in focus after a run ended (a
-   * hand-over far to the right) is NOT panned to on open, which cut the main path off at the left. A
-   * person's own pick is revealed. The card keeps its own opening view when it is widened (it is rebuilt).
+   * STEP THE RUN IS ON, OR THE ONE THAT FAILED IT, IS BROUGHT WHOLE INTO THE CARD BY THE SMALLEST PAN. A step
+   * that waits for an answer must not be cut at the card's edge (2026-12-14, 19px); and the step a
+   * hand-over ended on, far to the right, is NOT panned to on open, which cut the main path off at the left. A
+   * line a person opens is revealed, a closed one is not. The card keeps its own opening view when it is widened (it is rebuilt).
    */
   let revealKey = $state(0);
-  let focusMoved = $state(false);
-  let focusSeen: string | null | undefined;
+  let panTo = $state<string | null>(null);
+  function pan(nodeId: string): void {
+    panTo = nodeId;
+    revealKey++;
+  }
+  // With nothing opened by a person, the graph follows the run, over the gap between two steps too.
+  let onSeen: string | null | undefined;
   $effect(() => {
-    const now = focusNode;
+    const on = current[0]?.nodeId ?? null;
     untrack(() => {
-      if (focusSeen !== undefined && now !== focusSeen) {
-        focusMoved = true;
-        revealKey++;
-      }
-      focusSeen = now;
+      if (on !== null && onSeen !== undefined && on !== onSeen && openStep === null && ahead === null) pan(on);
+      onSeen = on ?? onSeen ?? null;
     });
   });
   $effect(() => {
     void graphWide;
     untrack(() => {
-      focusMoved = false;
+      panTo = null;
       revealKey++;
     });
   });
-  const revealTarget = $derived.by(() => {
-    if (focusMoved) return focusNode;
-    return current[0]?.nodeId ?? null;
-  });
+  const revealTarget = $derived.by(() => panTo ?? current[0]?.nodeId ?? (run.status === "failed" ? (stop?.nodeId ?? null) : null));
   let run = $state<WorkflowRunDetail>(untrack(() => data.run));
   const heldNote = $derived(heldRunNote(run, copy));
   $effect(() => {
@@ -141,7 +149,12 @@
     untrack(() => {
       if (loaded.id !== run.id) {
         run = loaded;
-        selected = null;
+        openStep = openingRow(loaded);
+        ahead = null;
+        panTo = null;
+        focusNode = null;
+        lineLimit = TIMELINE_LIMIT;
+        scroller?.style.removeProperty(SLACK);
       }
     });
   });
@@ -150,7 +163,18 @@
   const noIssues = indexIssues([]);
   let now = $state(Date.now());
   let stale = $state(false);
-  let selected = $state<string | null>(null);
+  /** The step whose line is open. */
+  let openStep = $state<string | null>(untrack(() => openingRow(data.run)));
+  /** The node a person picked that the run has not reached: it has no line, so its panel opens under the graph. */
+  let ahead = $state<string | null>(null);
+  /** How many lines the timeline draws: more once a person has opened an older one, so closing it takes nothing away. */
+  let lineLimit = $state(TIMELINE_LIMIT);
+  let scroller = $state<HTMLElement | null>(null);
+  /**
+   * The node a button was pressed for. ⚠ THE DIALOGS ASK ABOUT THIS ONE, whatever is opened or closed after, and
+   * however the run moves while they are open.
+   */
+  let focusNode = $state<string | null>(null);
   let cancelOpen = $state(false);
   // The cancel's choice, preset from the workflow's `onCancel` each time the confirmation opens.
   let interruptOnCancel = $state(false);
@@ -188,21 +212,15 @@
   const cleanupShown = $derived(cleanupStatus !== "none" || split.cleanup.length > 0);
   const current = $derived(currentSteps(run.steps));
   /**
-   * ⚠ AN ENDED RUN OPENS ON WHY IT ENDED, NOT ON ITS LAST LINE. A failed or handed-over run opens on the step
-   * that stopped it (the inner step of a repeat group), never on the clean-up that ran after it; any other
-   * ended run on its own last step. The run's data decides (`stopStep`), not a node's name.
+   * ⚠ AN ENDED RUN OPENS ON WHY IT ENDED. A failed or handed-over run opens the line of the step that stopped it (the
+   * inner step of a repeat group), never of the clean-up that ran after it. The run's data decides (`stopStep`), not a node's name.
    */
   const stop = $derived(active ? null : stopStep(run));
-  // Until a person picks a node, the panel follows the run: the step it is on, the step that stopped it, or its last.
-  const focusNode = $derived(selected ?? current[0]?.nodeId ?? stop?.nodeId ?? split.main.at(-1)?.nodeId ?? run.steps.at(-1)?.nodeId ?? null);
   const latest = $derived(latestSteps(run.steps));
-  const focusStep = $derived(focusNode ? (latest.get(focusNode) ?? null) : null);
-  /** The step card shows the step that stopped the run, and says why. */
-  const stopShown = $derived(stop !== null && focusStep?.id === stop.id);
   const stopSaid = $derived(stop && (stop.message || stop.code) ? failureWords(stop, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text : null);
   const runSaid = $derived((run.message || run.code) && !active ? runFailure.text : null);
-  /** Said once: the run's own sentence is left out when the step card above everything says the same. */
-  const runMessageShown = $derived(runSaid !== null && !(stopShown && stopSaid === runSaid));
+  /** Why the run ended, above everything: its own sentence, or the one of the step that stopped it. */
+  const endSaid = $derived(runSaid !== null ? runFailure : run.status === "failed" && stopSaid !== null ? { text: stopSaid, detail: null } : null);
   /** The sentences said whole at the top, which the timeline's rows then say short. */
   const saidAbove = $derived([runSaid, stopSaid].filter((text): text is string => text !== null));
   const focusDef = $derived(focusNode ? (definition?.nodes.find((node) => node.id === focusNode) ?? null) : null);
@@ -242,7 +260,6 @@
   const mayCancel = $derived(access.cancel);
   const editable = $derived(mayChange ? editableNodes(run, definition, run.steps) : new Set<string>());
   const recoverable = $derived(mayChange ? recoverableStep(run, definition, run.steps) : null);
-  const focusEditable = $derived(focusNode !== null && editable.has(focusNode));
   const focusRecoverable = $derived(recoverable !== null && recoverable.nodeId === focusNode ? recoverable : null);
   const focusTitle = $derived(focusDef ? nodeTitle(focusDef, copy) : (focusNode ?? ""));
   function titleOf(nodeId: string): string {
@@ -259,7 +276,6 @@
   const continueWords = $derived(focusContinueOk ? continueSummary(focusContinueOk, titleOf, focusSession, copy, cleanupStatus) : null);
   // Where this run came from, and the runs that continue it.
   const inputs = $derived(shownInputs(run.inputs ?? {}, definition?.inputs));
-  const judgeCost = $derived(judgeCostText(run.judgeCostUsd, i18n.locale));
   const continuedFromText = $derived.by(() => {
     const from = run.continuedFrom;
     if (!from) return null;
@@ -277,12 +293,72 @@
     });
     return fmt(copy.runView.handoff.from, { steps: steps.join(", ") });
   });
-  const carriedText = $derived.by(() => {
-    if (!focusStep?.carriedFromRunId) return null;
-    if (givenByHand(run, focusStep)) return copy.nodeRun.byHandMark;
-    const time = run.continuedFrom?.runId === focusStep.carriedFromRunId ? run.continuedFrom.createdAt : null;
+  function carriedText(step: WorkflowStepView): string | null {
+    if (!step.carriedFromRunId) return null;
+    if (givenByHand(run, step)) return copy.nodeRun.byHandMark;
+    const time = run.continuedFrom?.runId === step.carriedFromRunId ? run.continuedFrom.createdAt : null;
     return time ? fmt(copy.runView.carriedFrom, { time: formatFlowDateTime(time, i18n.locale) }) : copy.runView.carriedFromGone;
+  }
+  const defOf = (nodeId: string) => definition?.nodes.find((node) => node.id === nodeId) ?? null;
+  const sessionOf = (nodeId: string) => (definition ? sessionOfNode(definition, run.steps, nodeId) : null);
+  const hostOf = (step: WorkflowStepView): string | null => (step.hostId ? (data.hosts.find((host) => host.id === step.hostId)?.label ?? null) : null);
+  const offerOf = (nodeId: string, stepId: string | null): StepOffer => stepOffer(run, definition, { mayChange, editable, recoverable }, { nodeId, stepId }, { titleOf, copy });
+  /** The steps under way, but for those that wait for a person in a card of their own. */
+  const nowSteps = $derived(stepsNow(run, definition).filter((step) => !waiting.some((approval) => approval.stepId === step.id) && !heldQuestions.some((held) => held.step.id === step.id)));
+  const between = new BetweenSteps((apply) => void hold(apply));
+  $effect.pre(() => {
+    const on = nowSteps[0]?.id ?? null;
+    const gap = run.status === "running" && current.length === 0;
+    untrack(() => between.saw(on, gap));
   });
+  const cardSteps = $derived(between.kept === null ? nowSteps : run.steps.filter((step) => step.id === between.kept));
+  const aheadNode = $derived(ahead !== null && newestRow(run.steps, ahead) === null ? defOf(ahead) : null);
+  const lines = $derived(Math.max(lineLimit, linesBack(split.main, run.changes ?? [], openStep), linesBack(split.cleanup, [], openStep)));
+
+  /** Makes a change that no person asked for, with the open line, or what they scrolled to, held in its place. */
+  const hold = (change: () => void): Promise<void> => keepPlace(scroller, heldPlace(scroller, '[data-testid="workflow-timeline-open"]', "[data-step-id]"), change);
+
+  /** Opens a step's line, or closes it. The pressed line stays under the finger, whatever closes above it. */
+  async function toggleLine(stepId: string, line: HTMLElement): Promise<void> {
+    lineLimit = lines;
+    const next = pressRow(openStep, stepId);
+    await keepPlace(scroller, line, () => (openStep = next));
+    const node = next === null ? null : run.steps.find((step) => step.id === next)?.nodeId;
+    if (node) pan(node);
+  }
+
+  /** Opens a step's line from elsewhere on the page and brings it into sight, with the keyboard on it. */
+  async function showLine(step: WorkflowStepView): Promise<void> {
+    lineLimit = lines;
+    openStep = step.id;
+    ahead = null;
+    pan(step.nodeId);
+    await tick();
+    const item = scroller?.querySelector(`[data-step-id="${CSS.escape(step.id)}"]`) ?? null;
+    bringIntoSight(scroller, item);
+    item?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  }
+
+  /** A node of the graph, or of a change's line: its newest line, or its panel under the graph when the run has not reached it. */
+  async function pickNode(nodeId: string, again: "closes" | "stays" = "stays"): Promise<void> {
+    const row = newestRow(run.steps, nodeId);
+    if (row) return showLine(row);
+    ahead = again === "closes" && ahead === nodeId ? null : nodeId;
+    if (ahead === null) return;
+    pan(nodeId);
+    await tick();
+    bringIntoSight(scroller, scroller?.querySelector('[data-testid="workflow-run-ahead"]') ?? null);
+  }
+
+  function act(nodeId: string, what: StepAct): void {
+    focusNode = nodeId;
+    if (what === "retry") void askAgain(() => (retryOpen = true));
+    else if (what === "skip") void askAgain(() => (skipOpen = true));
+    else if (what === "continue") void askContinue();
+    else if (what === "edit") openEditor();
+    else if (what === "delete") deleteOpen = true;
+    else void insert(what === "insert-before" ? "before" : "after");
+  }
 
   let reading = false;
   let again = false;
@@ -302,8 +378,10 @@
           // the new run in this same component): an answer for a run that is no longer the
           // page's run is dropped, or it would put the old run back under the new run's address.
           if (run.id === asked) {
-            run = read;
-            stale = false;
+            await hold(() => {
+              run = read;
+              stale = false;
+            });
           }
         } catch {
           stale = true;
@@ -349,20 +427,11 @@
   }
 
   /**
-   * ⚠ PIN THE NODE BEFORE ASKING. Until a person picks one, the panel follows the run, and
-   * a run that moves on while a dialog is open would move the question to another step.
-   */
-  function pin(): void {
-    selected = focusNode;
-  }
-
-  /**
    * Opens the dialog that tries the step again or skips it. Nothing tells an open page that a person typed into a session
    * the run no longer holds, so a failed run is read again first.
    */
   async function askAgain(open: () => void): Promise<void> {
     if (busy) return;
-    pin();
     if (run.status === "failed") {
       busy = true;
       await reload();
@@ -380,7 +449,6 @@
   /** Opens the continue dialog on the run as it stands now, for the same reason (`askAgain`). */
   async function askContinue(): Promise<void> {
     if (busy) return;
-    pin();
     busy = true;
     await reload();
     busy = false;
@@ -391,7 +459,6 @@
 
   function openEditor(): void {
     if (!definition || !focusNode) return;
-    pin();
     editing = { editor: new WorkflowEditor(definition, data.programs, data.connections), nodeId: focusNode };
     sheetOpen = true;
   }
@@ -411,7 +478,7 @@
     const ok = await change(async () => {
       made = (await workflowsApi.editRun(run.id, run.revision, { action: "insert", nodeId, position, node })).nodeId;
     }, copy.runView.inserted);
-    if (ok && made) selected = made;
+    if (ok && made) await pickNode(made);
   }
 
   async function removeStep(): Promise<boolean> {
@@ -419,7 +486,7 @@
     const nodeId = focusNode;
     const ok = await change(() => workflowsApi.editRun(run.id, run.revision, { action: "delete", nodeId }), copy.runView.deleted);
     if (ok) {
-      selected = null;
+      ahead = null;
       sheetOpen = false;
     }
     return ok;
@@ -491,6 +558,7 @@
   });
   onDestroy(() => {
     stopListening?.();
+    between.stop();
     if (ticker) clearInterval(ticker);
   });
 </script>
@@ -549,12 +617,13 @@
   </header>
 
   <!--
-    What asks for a person comes first: the questions, the step in focus with what can be
-    changed, then the timeline. The graph is a 320px card beside them (2026-12 redesign) and
+    What asks for a person comes first: the questions, the step under way, then the timeline with
+    each step's detail under its line. The graph is a 320px card beside them (2026-12 redesign) and
     can be widened; below the shell's phone width everything is one column, graph last.
   -->
-  <div class="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4" data-testid="workflow-run-scroll">
-    <div class={["grid min-w-0 gap-4", graphWide ? "grid-cols-1" : "min-[900px]:grid-cols-[minmax(0,1fr)_320px]"]}>
+  <!-- `relative`: the words only a screen reader reads are placed absolutely, and without it they would make the page around the scroller taller. -->
+  <div bind:this={scroller} class="relative min-h-0 flex-1 overflow-y-auto p-3 [overflow-anchor:none] sm:p-4" data-testid="workflow-run-scroll">
+    <div class={["mb-[var(--keep-slack,0px)] grid min-w-0 gap-4", graphWide ? "grid-cols-1" : "min-[900px]:grid-cols-[minmax(0,1fr)_320px]"]}>
       <div class="grid min-w-0 content-start gap-4" data-testid="workflow-run-main">
       {#if stale}
         <Alert.Root variant="destructive" class="shrink-0" data-testid="workflow-run-stale"><Alert.Description>{copy.runView.loadFailed}</Alert.Description></Alert.Root>
@@ -589,18 +658,6 @@
           {#if continuedBy.length > 1}<span>{" "}{fmt(copy.runView.continuedByMore, { count: continuedBy.length - 1 })}</span>{/if}
         </p>
       {/if}
-      {#if inputs.shown.length > 0}
-        <!-- What the run was started with, on one quiet line. Empty text and no value are said in words: a blank could be either, and only the second fails a step that reads it. -->
-        <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-inputs">
-          {copy.settings.inputs}:
-          {#each inputs.shown as input, index (input.key)}{index > 0 ? ", " : ""}<span data-input={input.key}><span class="font-mono text-xs">{input.key}</span> {#if input.missing}<i class="not-italic" data-missing>({copy.runView.missingInput})</i>{:else if input.value === null}<i class="not-italic" data-empty>({copy.runView.emptyInput})</i>{:else}<span class="text-foreground">{input.value}</span>{/if}</span>{/each}
-          {#if inputs.more > 0}<span>{fmt(copy.runView.continuedByMore, { count: inputs.more })}</span>{/if}
-        </p>
-      {/if}
-      {#if judgeCost}
-        <!-- One quiet line, only when a judge step reported what it cost: every pass, not the steps carried over. -->
-        <p class="text-muted-foreground min-w-0 shrink-0 text-sm tabular-nums" data-testid="workflow-run-judge-cost">{fmt(copy.runView.judgeCost, { cost: judgeCost })}</p>
-      {/if}
       {#if handoff}
         <!-- The run's end, in the attention hue: a person takes it from here. -->
         <section class="bg-card grid min-w-0 shrink-0 gap-2 rounded-lg border p-3" aria-labelledby="workflow-run-handoff-title" data-testid="workflow-run-handoff" data-node-id={handoff.nodeId}>
@@ -609,15 +666,27 @@
           </h2>
           <p class={["text-sm break-words whitespace-pre-line select-text", !handoff.message && "text-muted-foreground"]} data-testid="workflow-run-handoff-message">{handoff.message || copy.runView.handoff.noMessage}</p>
           {#if handoffFrom}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-run-handoff-from">{handoffFrom}</p>{/if}
-          <!-- The step card below offers the same session when it shows the step that led here: one place, not two. -->
-          {#if handoff.session && !(stopShown && focusSession)}<SessionActions session={handoff.session} />{/if}
+          {#if handoff.session}<SessionActions session={handoff.session} />{/if}
+          {@render showStop()}
         </section>
       {/if}
-      {#if runMessageShown}
-        <p class={["shrink-0 text-sm", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">
-          {runFailure.text}{#if runFailure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{runFailure.detail}</span>{/if}
+      {#if endSaid}
+        <div class="flex min-w-0 shrink-0 flex-wrap items-center gap-2">
+          <p class={["min-w-0 text-sm break-words", run.status === "failed" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-run-message">
+            {endSaid.text}{#if endSaid.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{endSaid.detail}</span>{/if}
+          </p>
+          {#if !handoff}{@render showStop()}{/if}
+        </div>
+      {/if}
+      {#if inputs.shown.length > 0}
+        <!-- What the run was started with, on one quiet line. Empty text and no value are said in words: a blank could be either, and only the second fails a step that reads it. -->
+        <p class="text-muted-foreground min-w-0 shrink-0 text-sm break-words" data-testid="workflow-run-inputs">
+          {copy.settings.inputs}:
+          {#each inputs.shown as input, index (input.key)}{index > 0 ? ", " : ""}<span data-input={input.key}><span class="font-mono text-xs">{input.key}</span> {#if input.missing}<i class="not-italic" data-missing>({copy.runView.missingInput})</i>{:else if input.value === null}<i class="not-italic" data-empty>({copy.runView.emptyInput})</i>{:else}<span class="text-foreground">{input.value}</span>{/if}</span>{/each}
+          {#if inputs.more > 0}<span>{fmt(copy.runView.continuedByMore, { count: inputs.more })}</span>{/if}
         </p>
       {/if}
+      <RunCosts {run} />
       <!--
         A cancel answers before its interrupts do; each session's answer lands on the run as a
         change, and the fleet stream makes this page read it. One that did not stop the coding
@@ -668,49 +737,15 @@
           </ul>
         </section>
       {/if}
-        <section class="bg-card grid min-w-0 gap-3 rounded-lg border p-3" aria-label={copy.runView.step} data-testid="workflow-run-step" data-stop={stopShown ? "true" : undefined}>
-          <RunStepDetail {run} step={focusStep} node={focusDef} session={focusSession} {now} carried={carriedText} unreached={run.onlyNodeId ? copy.nodeRun.notRun : undefined} waitingSaidAbove={heldQuestions.some((held) => held.step.id === focusStep?.id)} />
-          {#if focusContinueRefusal}
-            <p class="text-muted-foreground border-t pt-3 text-xs break-words" data-testid="workflow-step-continue-refusal">{focusContinueRefusal}</p>
-          {/if}
-          {#if focusEditable || focusRecoverable || focusContinueOk}
-            <div class="flex min-w-0 flex-wrap gap-2 border-t pt-3" role="group" aria-label={copy.runView.changeActions} data-testid="workflow-step-actions">
-              {#if focusRecoverable}
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (retryOpen = true))} data-testid="workflow-step-retry">
-                  <RotateCwIcon class="size-4" aria-hidden="true" />{copy.runView.retry}
-                </Button>
-                {#if !run.onlyNodeId}
-                  <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void askAgain(() => (skipOpen = true))} data-testid="workflow-step-skip">
-                    <SkipForwardIcon class="size-4" aria-hidden="true" />{copy.runView.skip}
-                  </Button>
-                {/if}
-              {/if}
-              {#if focusContinueOk}
-                <!-- Quiet: an outline button among the step's own. The new run is the page that follows. -->
-                <Button size="sm" variant="outline" class="tap-target" disabled={busy} onclick={askContinue} data-testid="workflow-step-continue">
-                  <StepForwardIcon class="size-4" aria-hidden="true" />{copy.runView.continue}
-                </Button>
-              {/if}
-              {#if focusEditable}
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={openEditor} data-testid="workflow-step-edit">
-                  <PencilIcon class="size-4" aria-hidden="true" />{copy.runView.edit}
-                </Button>
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("before")} data-testid="workflow-step-insert-before">
-                  <ArrowUpToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertBefore}
-                </Button>
-                <Button size="sm" variant="outline" class="pointer-coarse:h-11" disabled={busy} onclick={() => void insert("after")} data-testid="workflow-step-insert-after">
-                  <ArrowDownToLineIcon class="size-4" aria-hidden="true" />{copy.runView.insertAfter}
-                </Button>
-                <Button size="sm" variant="destructive" class="pointer-coarse:h-11" disabled={busy} onclick={() => { pin(); deleteOpen = true; }} data-testid="workflow-step-delete">
-                  <TrashIcon class="size-4" aria-hidden="true" />{copy.runView.deleteStep}
-                </Button>
-              {/if}
-            </div>
-          {/if}
-        </section>
+      {#each cardSteps as step (step.id)}
+        {@const offer = { ...NO_OFFER, recover: offerOf(step.nodeId, step.id).recover }}
+        <RunNow {step} node={defOf(step.nodeId)} {now} host={hostOf(step)}>
+          {#snippet actions()}<RunStepActions {offer} session={sessionOf(step.nodeId)} skippable={!run.onlyNodeId} {busy} onAct={(what) => act(step.nodeId, what)} />{/snippet}
+        </RunNow>
+      {/each}
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
           <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-          <RunTimeline steps={split.main} changes={run.changes ?? []} byHand={run.onlyNodeId ? run.id : null} {definition} original={data.definition} selected={focusNode} {now} said={saidAbove} onSelect={(nodeId) => (selected = nodeId)} />
+          <RunTimeline steps={split.main} changes={run.changes ?? []} byHand={run.onlyNodeId ? run.id : null} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={aheadNode?.id ?? null} {now} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />
         </section>
         {#if cleanupShown}
           <!-- After the run ended, apart from it: its own outcome word, coloured only when it did not finish its work. -->
@@ -724,7 +759,7 @@
                 </Button>
               {/if}
             </div>
-            <RunTimeline steps={split.cleanup} {definition} original={data.definition} selected={focusNode} {now} said={saidAbove} onSelect={(nodeId) => (selected = nodeId)} />
+            <RunTimeline steps={split.cleanup} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={null} {now} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />
           </section>
         {/if}
       </div>
@@ -739,12 +774,18 @@
           <div class={["bg-background min-w-0", graphWide ? "h-[max(24rem,calc(100dvh-14rem))]" : "h-80"]} data-testid="workflow-run-canvas">
             {#if definition}
               {#key graphWide}
-                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} {taken} reveal={revealTarget ? { id: revealTarget, key: revealKey } : null} onNodeClick={(id) => (selected = id)} />
+                <WorkflowCanvas {definition} issues={noIssues} statuses={marks} {taken} reveal={revealTarget ? { id: revealTarget, key: revealKey } : null} onNodeClick={(id) => void pickNode(id, "closes")} />
               {/key}
             {:else}
               <p class="text-muted-foreground p-4 text-sm">{copy.loadFailed}</p>
             {/if}
           </div>
+          {#if aheadNode}
+            {@const node = aheadNode}
+            <RunAhead title={nodeTitle(node, copy)} nodeId={node.id} why={run.onlyNodeId ? copy.nodeRun.notRun : copy.runView.notReached}>
+              {#snippet actions()}<RunStepActions offer={offerOf(node.id, null)} {busy} onAct={(what) => act(node.id, what)} />{/snippet}
+            </RunAhead>
+          {/if}
         </section>
       </aside>
     </div>
@@ -777,6 +818,33 @@
   details={holdsSessions ? cancelInterrupt : undefined}
   onConfirm={cancel}
 />
+
+{#snippet detail(step: WorkflowStepView)}
+  <RunStepDetail
+    {run}
+    {step}
+    node={defOf(step.nodeId)}
+    session={sessionOf(step.nodeId)}
+    {now}
+    carried={carriedText(step)}
+    waitingSaidAbove={heldQuestions.some((held) => held.step.id === step.id)}
+    host={hostOf(step)}
+    since={run.createdAt}
+    offer={offerOf(step.nodeId, step.id)}
+    skippable={!run.onlyNodeId}
+    {busy}
+    onAct={(what) => act(step.nodeId, what)}
+  />
+{/snippet}
+
+<!-- To the line of the step that stopped the run: open already when the page opens, and often far down. -->
+{#snippet showStop()}
+  {#if stop}
+    <Button variant="outline" size="sm" class="tap-target justify-self-start" onclick={() => void showLine(stop)} data-testid="workflow-run-to-stop">
+      <ArrowDownToLineIcon class="size-4" aria-hidden="true" />{copy.runView.rows.showStop}
+    </Button>
+  {/if}
+{/snippet}
 
 {#snippet cancelInterrupt()}
   <Label class="flex items-center gap-2 py-1 font-normal pointer-coarse:min-h-11">

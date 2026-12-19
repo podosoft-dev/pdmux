@@ -1,7 +1,8 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A task step (`agent.task`): the editor shows its outcomes as branches and edits them in the
@@ -171,7 +172,8 @@ test("[TC-PDWEB-205] a run lists what a task did under its line and says what it
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const response = await fetchRoute(route);
-      const body = (await response.json()) as { run: { status: string; steps: Array<Record<string, unknown>> } };
+      const body = await runInAnswer<{ run: { status: string; steps: Array<Record<string, unknown>> } }>(route, response);
+      if (!body) return;
       if (body.run.status === "cancelled") {
         const start = Date.now() - 120_000;
         const at = (ms: number): string => new Date(start + ms).toISOString();
@@ -205,7 +207,7 @@ test("[TC-PDWEB-205] a run lists what a task did under its line and says what it
       // Words, never the engine's names for them.
       expect(await page.getByTestId("workflow-timeline-actions").innerText()).not.toMatch(/no-result|missing|nudge/);
 
-      await line.click();
+      await openStepLine(page, "task");
       const sentence = page.getByTestId("workflow-step-task-outcome");
       await expect(sentence).toBeVisible();
       await expect(sentence).toContainText("review");

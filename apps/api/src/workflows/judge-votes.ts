@@ -1,5 +1,6 @@
 import { judgeLeader, judgeOutcome, judgeSettled, judgeVoteRule, type JudgeVote } from "@pdmux/core";
 import { keptAttempts, nextAttemptOutput, type AttemptEnd } from "./judge-attempts";
+import { signInOutput } from "./judge-login";
 
 /**
  * A judge step that asks more than once (`config.votes`), one answer after another on the same step.
@@ -69,12 +70,12 @@ export function countVote<T extends Answered>(held: Output | null | undefined, a
     }
     return { end: { ...answered, output: { ...(mine ?? held), ...before, ...spentBefore } } };
   }
-  const votes = [...(before.votes ?? []), { choice: String(mine?.choice), reason: String(mine?.reason ?? "") }];
+  const votes = [...(before.votes ?? []), { choice: String(mine?.choice), reason: String(mine?.reason ?? ""), ...signInOutput(mine) }];
   const spent = { costUsd: total(before.costUsd, mine?.costUsd), durationMs: total(before.durationMs, mine?.durationMs) };
   const answers = votes.map((vote) => vote.choice);
   if (votes.length < rule.votes && !judgeSettled(answers, rule.votes - votes.length, rule)) return { again: { votes, ...spent, ...keptAttempts(held) } };
   const choice = judgeOutcome(answers, rule);
   // The reason of the first answer that named it. Where the answers decided nothing there is none to give: no answer chose it for this.
   const reason = judgeLeader(answers) === choice ? (votes.find((vote) => vote.choice === choice)?.reason ?? "") : "";
-  return { end: { ...answered, branch: choice, output: { choice, reason, ...spent, votes, ...keptAttempts(held) } } };
+  return { end: { ...answered, branch: choice, output: { choice, reason, ...spent, ...signInOutput(mine), votes, ...keptAttempts(held) } } };
 }

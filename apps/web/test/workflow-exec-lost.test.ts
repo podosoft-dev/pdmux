@@ -78,13 +78,16 @@ describe("[TC-PDAUTO-416] the run page says which attempts lost their answer", (
 
   it("tells a person to look at the host only when the step waits for them", () => {
     const lost = { code: "EXEC_UNCONFIRMED", message: "The agent went silent while the command ran", output: { lostAnswers: LOST } };
-    for (const status of ["queued", "running", "waiting"] as const) expect(count(drawn({ ...lost, status }), "workflow-step-message")).toBe(0);
+    // ⚠ IN LINE AGAIN, A STEP HAS NO START: the engine empties it, and that is when the code and the sentence would be shown.
+    const inLine = { ...lost, status: "queued", startedAt: null } as const;
+    expect(count(drawn(inLine), "workflow-step-message")).toBe(0);
+    for (const status of ["running", "waiting"] as const) expect(count(drawn({ ...lost, status }), "workflow-step-message")).toBe(0);
     expect(count(drawn({ ...lost, status: "needs-attention" }), "workflow-step-message")).toBe(1);
     // The step's line in the run's list says the same.
-    const line = (status: WorkflowStepView["status"]): string => render(RunTimeline, { props: { steps: [stepOf({ ...lost, status })], definition: null, now: Date.parse(at), selected: null, onSelect: () => undefined } }).body;
+    const line = (step: Partial<WorkflowStepView>): string => render(RunTimeline, { props: { steps: [stepOf({ ...lost, ...step })], definition: null, now: Date.parse(at), selected: null, onSelect: () => undefined } }).body;
     const unconfirmed = english.workflows.runView.codes.EXEC_UNCONFIRMED.slice(0, 20);
-    expect([line("queued").includes(unconfirmed), line("needs-attention").includes(unconfirmed)]).toEqual([false, true]);
+    expect([line(inLine).includes(unconfirmed), line({ status: "needs-attention" }).includes(unconfirmed)]).toEqual([false, true]);
     // Another failure between the attempts is still said.
-    expect(count(drawn({ ...lost, code: "HOST_OFFLINE", message: "Not connected", status: "queued" }), "workflow-step-message")).toBe(1);
+    expect(count(drawn({ ...inLine, code: "HOST_OFFLINE", message: "Not connected" }), "workflow-step-message")).toBe(1);
   });
 });

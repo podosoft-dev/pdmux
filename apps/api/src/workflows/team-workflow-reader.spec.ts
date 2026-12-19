@@ -99,6 +99,8 @@ describe("a shared reader of a run's steps", () => {
         files: [{ name: "01-log.txt", path: "pdmux-issues/ABC-1/01-log.txt", size: 10, mediaType: "text/plain" }] },
       skipped: [],
     }),
+    // A command that reported where its AI's conversation is kept (docs/WORKFLOWS.md 3.16.2), and printed it doing so.
+    stepRow(runId, "work", "host.exec", { exitCode: 0, stdout: `done\npdmux-report: {"costUsd": 0.42, "transcriptPath": "${HOME}.claude/t.jsonl"}\n`, stderr: "", truncated: false, timedOut: false, costUsd: 0.42, transcriptPath: `${HOME}.claude/t.jsonl` }),
   ];
   const leaks = (text: string) => ({ host: text.includes(BOX), home: text.includes(HOME.slice(0, -1) + "/pdmux") || text.includes(`${HOME}.claude`), folder: text.includes(FOLDER), saved: text.includes("pdmux-issues/"), task: text.includes("pdmux-tasks/") });
   const none = { host: false, home: false, folder: false, saved: false, task: false };
@@ -119,6 +121,8 @@ describe("a shared reader of a run's steps", () => {
     expect(byNode.get("build")?.output).toMatchObject({ text: REPLY, noteFolder: true });
     expect(byNode.get("build")?.hookNote).toMatchObject({ program: "claude", state: "absent" });
     expect(byNode.get("save")?.output).toMatchObject({ key: "ABC-1", saved: { bytes: 10, files: [{ name: "01-log.txt", size: 10 }] } });
+
+    expect(byNode.get("work")?.output).toMatchObject({ costUsd: 0.42, stdout: 'done\npdmux-report: {"costUsd": 0.42} [the rest is withheld]\n' });
 
     f.as("owner");
     expect(leaks(await (await f.request("GET", `/workflows/runs/${runId}`)).text())).toEqual({ host: true, home: true, folder: true, saved: true, task: true });

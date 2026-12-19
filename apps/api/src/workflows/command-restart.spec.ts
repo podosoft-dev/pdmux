@@ -34,3 +34,18 @@ describe("[TC-PDAUTO-283] a command step whose command ran across a restart", ()
     expect(h.execs).toHaveLength(1);
   });
 });
+
+describe("[TC-PDAUTO-394] what a command reported of itself, across a restart", () => {
+  it("[TC-PDAUTO-394] is read from the late answer, and only where the author asked for it", async () => {
+    const said = { costUsd: 0.25, transcriptPath: "/home/somebody/.claude/projects/x/1.jsonl" };
+    for (const report of [true, false]) {
+      const h = await harness();
+      const { runId } = await h.start(engineFlow([{ id: "ask", type: "host.exec", config: { hostId: HOST, command: "ask-an-ai", report } }], [["start", "ask"]]));
+      expect(await afterRestart(h, 0, { stdout: `pdmux-report: ${JSON.stringify(said)}\nbye\n` })).toBe(true);
+      const ask = (await h.steps(runId)).get("ask")!;
+      expect(ask.status).toBe("succeeded");
+      expect(ask.output?.costUsd).toBe(report ? said.costUsd : undefined);
+      expect(ask.output?.transcriptPath).toBe(report ? said.transcriptPath : undefined);
+    }
+  });
+});

@@ -36,9 +36,18 @@ export function formatFlowDateTime(value: string | number | Date, locale: string
   return formatDateTimeIn(new Date(value), locale, timeZone);
 }
 
-/** A time of day to the second, for a run's timeline. */
+/**
+ * A time of day to the second, for a run's timeline: 24 hours in every language, as the output beside it has its times.
+ * `h23`, not `hour12: false`, which some engines write midnight as 24 with.
+ */
 export function formatFlowClock(value: string | number | Date, locale: string): string {
-  return format(value, locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return format(value, locale, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+}
+
+/** Whether two instants are of one day, as the dates beside them are read. */
+export function sameFlowDay(one: string, other: string, locale: string): boolean {
+  const day: Intl.DateTimeFormatOptions = { year: "numeric", month: "2-digit", day: "2-digit" };
+  return format(one, locale, day) === format(other, locale, day);
 }
 
 /** A schedule's next run: the weekday matters more than the year. */

@@ -8,6 +8,9 @@
  *
  * So are the single answers of a judge that asks several times (`votes`): one of them is not what the step came to, and those
  * that lost, or that a failure cut short, were not followed. What the step came to is its `choice` and its `reason`.
+ *
+ * The earlier attempts of a command (`host.exec`) are read as a judge's are, whole: what a judge's leave out is an answer nobody
+ * followed, and a command gives none. Its output in an attempt is the same text as the `stdout` a step that failed for good has.
  */
 
 type Output = Record<string, unknown>;

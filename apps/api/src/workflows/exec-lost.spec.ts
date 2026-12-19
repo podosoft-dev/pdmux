@@ -283,8 +283,29 @@ describe("which attempts lost their answer", () => {
   it("[TC-PDAUTO-411] is not said of a command that lost none", async () => {
     const h = await host({ exitCode: 1 }, OK);
     const { id } = await h.f.start(job({}, twice));
-    expect((await stepOf(h, id)).output).toBeNull();
+    expect(lostOf(await stepOf(h, id))).toBeUndefined();
     await h.pass(10 * SECOND);
-    expect((await stepOf(h, id)).output).toEqual({ command: "job", argCount: 0, exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false });
+    const ended = await stepOf(h, id);
+    expect(ended.output).toMatchObject({ command: "job", argCount: 0, exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false });
+    expect(lostOf(ended)).toBeUndefined();
+  });
+
+  it("[TC-PDAUTO-418] stands beside the attempts a command keeps, when it succeeds and when a person is asked", async () => {
+    for (const last of [OK, "silent"] as const) {
+      const h = await host("silent", { exitCode: 75, stdout: "not yet" }, last);
+      const began = new Date(h.f.clock.now).toISOString();
+      const { id } = await h.f.start(job({}, twice));
+      await h.pass(0);
+      await h.pass(10 * SECOND);
+      await h.pass(20 * SECOND);
+      const ended = await stepOf(h, id);
+      expect(ended).toMatchObject(last === OK ? { status: "succeeded", output: { exitCode: 0 } } : ASKED);
+      expect(lostOf(ended)?.map((lost) => lost.attempt)).toEqual(last === OK ? [1] : [1, 3]);
+      const earlier = ended.output?.previousAttempts as Json[];
+      expect(earlier).toMatchObject([{ startedAt: began, code: "EXEC_UNCONFIRMED" }, { code: "EXIT_NONZERO", exitCode: 75, stdout: "not yet" }]);
+      // Nothing is known of a lost one: -1 would read like a command that failed.
+      expect(earlier[0]).not.toHaveProperty("exitCode");
+      expect(ended.output).toMatchObject({ firstStartedAt: began });
+    }
   });
 });

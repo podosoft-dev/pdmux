@@ -273,8 +273,9 @@ async function endedGroup(page: Page, runId: string, width: number, outcome: str
     await expect(message).toContainText("The clean-up ran out of time.");
     for (const text of [await row.innerText(), await message.innerText(), await group.innerText()]) expect(text, "an engine code is drawn").not.toMatch(/CLEANUP_[A-Z_]+/);
   }
-  const cut = await group.evaluate((element) => Array.from(element.querySelectorAll("*")).filter((node) => node instanceof HTMLElement && node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).textOverflow !== "ellipsis").length);
-  expect(cut, "something in the clean-up group is cut").toBe(0);
+  // A word that is only read out (`sr-only`, one pixel: the success chip's, on a phone) is not drawn, so it is not cut either.
+  const cut = await group.evaluate((element) => Array.from(element.querySelectorAll("*")).filter((node) => node instanceof HTMLElement && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1 && getComputedStyle(node).textOverflow !== "ellipsis").map((node) => node.outerHTML.slice(0, 120)));
+  expect(cut, "something in the clean-up group is cut").toEqual([]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 }
 

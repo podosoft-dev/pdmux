@@ -21,8 +21,8 @@ export function routeFailure(call: string, error: unknown): string {
   return `${call} failed: ${clean}`.slice(0, LINE);
 }
 
-/** Playwright's sentences for a call that outlived its test: the test ended, or its page is gone. */
-const OVER = /^(?:route\.\w+:\s*)?(?:Test ended\.?|Target page, context or browser has been closed)\s*$/;
+/** Playwright's sentences for a call that outlived its test: the test ended, its page is gone, or the answer with it. */
+const OVER = /^(?:(?:route|apiResponse)\.\w+:\s*)?(?:Test ended\.?|Target page, context or browser has been closed|Response has been disposed)\s*$/;
 
 /**
  * Throws the failure as one line, except for a call that outlived its test. A page still polls when the last
@@ -52,4 +52,24 @@ export async function continueRoute(route: Route, options?: ContinueOptions): Pr
   } catch (error) {
     return failed("route.continue", error);
   }
+}
+
+/** The answer's JSON. Reading it is a call of its own, so it can outlive the test as `route.fetch()` can. */
+export async function answerJson<T>(response: APIResponse): Promise<T> {
+  try {
+    return (await response.json()) as T;
+  } catch (error) {
+    return failed("response.json", error);
+  }
+}
+
+/**
+ * A run's answer, for a handler that changes the run in it; or null, with the answer passed on as it is. A page can
+ * read its run once more while the test deletes it, and that answer (a 404) holds no run to change.
+ */
+export async function runInAnswer<T extends { run: unknown }>(route: Route, response: APIResponse): Promise<T | null> {
+  const body = await answerJson<Partial<T>>(response);
+  if (body.run) return body as T;
+  await route.fulfill({ response });
+  return null;
 }

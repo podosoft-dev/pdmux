@@ -2,7 +2,8 @@ import { devices, type APIRequestContext, type Locator, type Page } from "@playw
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { openApprovalInbox } from "../helpers/attention";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { answerJson, fetchRoute, runInAnswer } from "../helpers/pdmux-route";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * An approval's answer that grants a permission to the run's session, as a person meets it:
@@ -92,7 +93,7 @@ async function grantingInbox(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === "/api/workflows/approvals", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { approvals: Array<{ runId: string; options: Array<Record<string, unknown>>; grantsTo?: unknown }> };
+    const body = await answerJson<{ approvals: Array<{ runId: string; options: Array<Record<string, unknown>>; grantsTo?: unknown }> }>(response);
     for (const approval of body.approvals) {
       if (approval.runId !== runId) continue;
       approval.options = approval.options.map((option) => (option.id === "ship" ? { ...option, grants: GRANTS } : option));
@@ -161,7 +162,8 @@ test("[TC-PDWEB-186] the run's timeline and step say which permission was grante
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const response = await fetchRoute(route);
-      const body = (await response.json()) as { run: { steps: Array<{ nodeId: string; decision: unknown; output: Record<string, unknown> | null }> } };
+      const body = await runInAnswer<{ run: { steps: Array<{ nodeId: string; decision: unknown; output: Record<string, unknown> | null }> } }>(route, response);
+      if (!body) return;
       for (const step of body.run.steps) {
         if (step.nodeId === "ask" && step.decision) step.output = { ...(step.output ?? {}), granted: { names: GRANTS, session: SESSION } };
       }
@@ -187,7 +189,7 @@ test("[TC-PDWEB-186] the run's timeline and step say which permission was grante
     expect(seen.cutX || seen.cutY, "the sentence is cut").toBe(false);
 
     // The step's own detail says the same.
-    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click();
+    await openStepLine(page, "ask");
     await expect(page.getByTestId("workflow-step-granted")).toContainText(SESSION.sessionName);
   });
 });

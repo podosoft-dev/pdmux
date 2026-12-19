@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { pickStepAhead } from "../helpers/workflow-step";
 
 /**
  * A person changes a run while it runs, from its screen: a step still ahead is edited in the
@@ -93,14 +94,15 @@ test("[TC-PDFLOW-017] a person edits, inserts before and deletes steps still ahe
     await select(page, "ask");
     await expect(page.getByTestId("workflow-step-actions")).toHaveCount(0);
 
-    // A step ahead offers every change, laid out inside the main column.
-    await select(page, "note");
-    const actions = page.getByTestId("workflow-step-actions");
+    // A step ahead offers every change, under the graph it was picked in: it has no line to open.
+    await pickStepAhead(page, "note");
+    const actions = page.getByTestId("workflow-run-ahead").getByTestId("workflow-step-actions");
+    await expect(page.getByTestId("workflow-step-actions")).toHaveCount(1);
     await expect(actions.getByRole("button")).toHaveCount(4);
     const box = await page.evaluate(() => {
       const rect = (selector: string): DOMRect => document.querySelector(selector)!.getBoundingClientRect().toJSON() as DOMRect;
       const buttons = [...document.querySelectorAll('[data-testid="workflow-step-actions"] button')].map((button) => button.getBoundingClientRect().toJSON() as DOMRect);
-      return { side: rect('[data-testid="workflow-run-main"]'), actions: rect('[data-testid="workflow-step-actions"]'), buttons, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
+      return { side: rect('[data-testid="workflow-run-side"]'), actions: rect('[data-testid="workflow-step-actions"]'), buttons, scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth };
     });
     expect(box.actions.width).toBeGreaterThan(200);
     expect(box.actions.left).toBeGreaterThanOrEqual(box.side.left);
@@ -124,11 +126,11 @@ test("[TC-PDFLOW-017] a person edits, inserts before and deletes steps still ahe
     await expect(card(page, "note").getByTestId("workflow-node-changed")).toBeVisible();
 
     // A manual step before it, then the last step taken out — the delete asks first.
-    await select(page, "note");
+    await pickStepAhead(page, "note");
     await page.getByTestId("workflow-step-insert-before").click();
     await expect(page.getByTestId("workflow-node")).toHaveCount(5);
     await expect(card(page, "approval")).toHaveAttribute("data-changed", "true");
-    await select(page, "tail");
+    await pickStepAhead(page, "tail");
     await page.getByTestId("workflow-step-delete").click();
     await page.getByTestId("workflow-step-delete-confirm-confirm").click();
     await expect(page.getByTestId("workflow-node")).toHaveCount(4);

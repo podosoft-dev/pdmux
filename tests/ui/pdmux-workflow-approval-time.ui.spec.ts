@@ -2,7 +2,8 @@ import { devices, type APIRequestContext, type Locator, type Page } from "@playw
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { openApprovalInbox } from "../helpers/attention";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { answerJson, fetchRoute } from "../helpers/pdmux-route";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * An approval's time limit and reminders, as a person meets them (docs/WORKFLOWS.md "Time limit
@@ -94,7 +95,7 @@ async function remindedInbox(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === "/api/workflows/approvals", async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { approvals: Array<{ runId: string; reminders?: unknown }> };
+    const body = await answerJson<{ approvals: Array<{ runId: string; reminders?: unknown }> }>(response);
     for (const approval of body.approvals) if (approval.runId === runId) approval.reminders = { sent: 1, of: 3 };
     await route.fulfill({ response, json: body });
   });
@@ -211,7 +212,7 @@ test("[TC-PDWEB-225] the run's record says it reminded and ran out of time, and 
     }
 
     // The step's own detail says the same.
-    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click();
+    await openStepLine(page, "ask");
     await expect(page.getByTestId("workflow-step-reminded")).toHaveText("Sent 1 of 1 reminders");
     await expect(page.getByTestId("workflow-step-timed-out")).toBeVisible();
   });

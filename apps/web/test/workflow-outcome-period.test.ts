@@ -51,6 +51,7 @@ describe("[TC-PDWEB-353] a run's AI decision cost, without a browser", () => {
     expect(judgeCostText(0.0423, "en")).toBe("$0.0423");
     expect(judgeCostText(1.5, "en")).toBe("$1.50");
     expect(judgeCostText(0, "en")).toBe("$0.00");
+    expect(judgeCostText(0.31, "ko")).toBe("$0.31");
     for (const absent of [null, undefined, Number.NaN, -1]) expect(judgeCostText(absent, "en")).toBeNull();
   });
 });

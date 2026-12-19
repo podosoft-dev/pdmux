@@ -1,7 +1,8 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A run a hand-over ended: the run page says so with its own word in the attention colour,
@@ -84,13 +85,14 @@ async function detailChecks(page: Page, runId: string, width: number): Promise<v
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { run: { steps: Array<{ nodeId: string; output: Record<string, unknown> | null }> } };
+    const body = await runInAnswer<{ run: { steps: Array<{ nodeId: string; output: Record<string, unknown> | null }> } }>(route, response);
+    if (!body) return;
     for (const step of body.run.steps) if (step.nodeId === "bad") step.output = { said: Array.from({ length: 30 }, (_, i) => `word${i}x`).join(" "), unbroken: "x".repeat(200) };
     await route.fulfill({ response, json: body });
   });
   await page.setViewportSize({ width, height: 844 });
   await ready(page, `/workflows/runs/${runId}`);
-  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click();
+  await openStepLine(page, "bad");
   const box = page.locator('[data-testid="workflow-step-output"] pre').first();
   await expect(box).toBeVisible();
   const broken = await box.evaluate((pre) => {
@@ -112,7 +114,7 @@ async function detailChecks(page: Page, runId: string, width: number): Promise<v
   // The one word wider than the box does break, inside the box.
   const lone = page.locator('[data-testid="workflow-step-output"] pre').nth(1);
   expect(await lone.evaluate((pre) => pre.scrollWidth <= pre.clientWidth + 1), "a single long word runs past the box").toBe(true);
-  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="person"]').click();
+  await openStepLine(page, "person");
   await expect(page.getByTestId("workflow-step-output")).toHaveCount(0);
 }
 
@@ -147,7 +149,7 @@ async function runPage(page: Page, runId: string, width: number): Promise<void> 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
   // On the step that led there: continue, never retry or skip.
-  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click();
+  await openStepLine(page, "bad");
   await expect(page.getByTestId("workflow-step-continue")).toBeVisible();
   await expect(page.getByTestId("workflow-step-retry")).toHaveCount(0);
   await expect(page.getByTestId("workflow-step-skip")).toHaveCount(0);

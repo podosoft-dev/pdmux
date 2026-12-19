@@ -6,6 +6,7 @@ import { personAnswerOutput } from "./person-answer";
 import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OUTSIDE_REASON, outsideWords, OWN_FILE_REASON, OWN_REFUSALS, ownRefusal, PARTIAL_REASON, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict, type OwnRefusal } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
+import { withAnswer, type JudgeApiKey } from "./judge-login";
 
 /**
  * The engine side of `questions: { by: "ai" }` (`ask-decide.ts` is the pure side). It wraps an
@@ -53,6 +54,8 @@ interface DeskState {
   heldWhy?: AskHeld | null;
   decisions: AskDecision[];
   costUsd: number;
+  /** How the judge was signed in over the answers `costUsd` sums; absent when that is not known of every one. */
+  judgeApiKey?: JudgeApiKey;
   since: DeskSince | null;
   /** When the turn first showed a question with no report from the CLI's hooks (ms); null while there is none (`unreported`). */
   noAskSince?: number | null;
@@ -185,7 +188,7 @@ export function deskState(output: Record<string, unknown> | null): DeskState {
 export function deskPublic(desk: DeskState): Record<string, unknown> {
   if (desk.decisions.length === 0 && desk.costUsd === 0) return {};
   const why = desk.held?.why ?? desk.heldWhy ?? null;
-  return { decisions: desk.decisions, costUsd: desk.costUsd, ...(why ? { held: why } : {}) };
+  return { decisions: desk.decisions, costUsd: desk.costUsd, ...(desk.judgeApiKey ? { judgeApiKey: desk.judgeApiKey } : {}), ...(why ? { held: why } : {}) };
 }
 
 function gateOf(desk: DeskState, reading: { last: MuxActivity | null }): AskGate {
@@ -495,7 +498,7 @@ class Desk<Run, Step extends DeskStep, Session> {
       return this.hold(ask, "judge-failed", "The judge did not answer in time");
     }
     // A failed judge's cost counts as much as an answering one's.
-    this.desk = { ...this.desk, costUsd: this.desk.costUsd + (verdict.costUsd ?? 0) };
+    this.desk = withAnswer(this.desk, verdict);
     // Read: the judge's raw words leave the step with the next save; its decision keeps them masked.
     const { deskResult: _read, ...unread } = this.step.output ?? {};
     this.step = { ...this.step, output: unread };

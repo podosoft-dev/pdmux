@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A run's screen: the graph marks each reached node with its status in words and its time,
@@ -109,8 +110,10 @@ test("[TC-PDFLOW-015] a run's screen shows each node's step and time, answers it
     expect(layout.side.left).toBeGreaterThanOrEqual(layout.main.right);
     expect(layout.scroll).toBeLessThanOrEqual(layout.client);
 
-    // The step the run is on is open in the panel, with what it waits for.
-    await expect(page.getByTestId("workflow-step-detail")).toHaveAttribute("data-node-id", "ask");
+    // The step the run is on leads the page without a press: its question, in the card that answers it. Its line says what it waits for.
+    await expect(page.locator(`[data-testid="workflow-run-approvals"] [data-testid="workflow-approval"][data-run-id="${first}"]`)).toBeVisible();
+    await expect(page.getByTestId("workflow-step-detail")).toHaveCount(0);
+    await openStepLine(page, "ask");
     await expect(page.getByTestId("workflow-step-waiting")).toHaveText("Waiting for an answer");
     await expect(page.getByTestId("workflow-timeline-entry")).toHaveCount(2);
 

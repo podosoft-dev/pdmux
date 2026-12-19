@@ -2,6 +2,7 @@ import { type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
 import { createHost } from "../helpers/vm-fleet";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * 「Run only this node」 (`docs/WORKFLOWS.md` §5.10) against the real server, with no AI asked: the judge's host has no agent, so
@@ -72,7 +73,7 @@ test("[TC-PDWEB-432] a judge runs by itself from its settings, and its run says 
     await ready(page, `/workflows/runs/${runs[0]!.id}`);
     await expect(page.getByTestId("workflow-run-header").getByTestId("workflow-run-only-word")).toBeVisible();
     await expect(page.locator('[data-testid="workflow-timeline-entry"][data-node-id="read"]').getByTestId("workflow-timeline-carried")).toHaveText("Filled in");
-    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="judge"]').click();
+    await openStepLine(page, "judge");
     await expect(page.getByTestId("workflow-step-retry")).toBeVisible();
     await expect(page.getByTestId("workflow-step-skip")).toHaveCount(0);
     for (const width of [1440, 390]) {

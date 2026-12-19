@@ -171,8 +171,11 @@ import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory, type NoticeClaim } fro
 import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
+import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
+import { execReportOutput } from "./exec-report";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
+import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
@@ -212,6 +215,8 @@ const DRY_FILES_SLICE = 50;
 /** How often, and how far apart, a late answer's cost waits for a step that is being worked on (`addLateCost`). */
 const LATE_COST_TRIES = 50;
 const LATE_COST_WAIT_MS = 100;
+/** How often a command's answer is written against the row as it was read, before it is written whatever moved (`writeAnswer`). */
+const ANSWER_TRIES = 10;
 const MISSED_WAKE_MS = 60_000;
 /** A loop that took a step and never put it down died with it. */
 const STALE_RUNNING_MS = 2 * 60_000;
@@ -2354,7 +2359,7 @@ export class WorkflowEngine {
       await this.enqueue(FLOW_ADVANCE_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${expected + 1}` });
     } else {
       await this.repos.steps.update({ id: step.id, status: step.status }, stepPatch({
-        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: nextOutput(step.nodeType, step.output, { at: step.finishedAt ?? this.date(), code: step.code, message: step.message, commandId: step.dispatchId }), code: null, message: null, branch: null, decision: null,
+        status: "queued", attempt: step.attempt + 1, dispatchId: null, output: nextOutput(step.nodeType, step.output, { at: step.finishedAt ?? (step.nodeType === "host.exec" ? step.updatedAt : this.date()), startedAt: step.startedAt, code: step.code, message: step.message, commandId: step.dispatchId }), code: null, message: null, branch: null, decision: null,
         wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, startedAt: null, finishedAt: null, updatedAt: this.date(),
       }));
       await this.wake(step.id);
@@ -2646,7 +2651,8 @@ export class WorkflowEngine {
       this.logger.warn(`Run workflow step failed step=${step.id} node=${node.id}: ${String(error)}`);
       result = fail(code, error instanceof Error ? error.message : String(error), RETRYABLE.has(code) ? "auto" : "never");
     }
-    await this.apply(run, node, claimed, result);
+    // A first start has told the open pages (`markStarted`); any other way out of the queue has not.
+    await this.apply(run, node, claimed, result, step.status === "queued" && (cleanup || !first));
   }
 
   /**
@@ -3735,7 +3741,7 @@ export class WorkflowEngine {
     const args = filled.rendered.fields.filter((item) => item.field.startsWith("args.")).map((item) => item.value);
     const cwd = fieldOf(filled.rendered, "cwd");
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
-    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, execOutcomes(node.config).length > 0 ? { line: true } : {});
+    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { line: execOutcomes(node.config).length > 0, report: node.config.report === true });
   }
 
   /**
@@ -3751,7 +3757,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: { stdin?: string; judge?: readonly string[]; line?: boolean; read?: (result: ExecResult) => unknown } = {},
+    extra: { stdin?: string; judge?: readonly string[]; line?: boolean; report?: boolean; read?: (result: ExecResult) => unknown } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
@@ -3760,7 +3766,10 @@ export class WorkflowEngine {
       { id: commandId, organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
     );
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
-    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, { dispatchId: commandId, hostId, updatedAt: this.date() });
+    // ⚠ ONTO WHAT THE STEP HOLDS NOW, NOT WHEN THIS LOOK BEGAN: an earlier attempt's cost may have come before the claim. From the
+    // claim on it waits (`addLateCost`).
+    const launched = step.nodeType === "host.exec" ? { output: launchedOutput((await this.repos.steps.findOne({ where: { id: step.id } }))?.output, this.date()) } : {};
+    const recorded = await this.repos.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: commandId, hostId, ...launched, updatedAt: this.date() }));
     if (!recorded.affected) {
       // ⚠ THE PLACE TAKEN HERE, NOT THE STEP'S: the step holds the place of the command that the other loop has just sent.
       await this.wakeSlotWaiters(await this.deps.slots.releaseClaim(commandId));
@@ -3769,7 +3778,7 @@ export class WorkflowEngine {
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
     // ⚠ THE STEP'S ID FOR THE COMMAND GOES TO THE AGENT: after a restart its answer is matched to the step by it (`takeExecResult`).
     void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId } })
-      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read))
+      .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read, extra.report))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
         return this.finishExec(run, step.id, commandId, hostId, command, args.length, {
@@ -3777,7 +3786,7 @@ export class WorkflowEngine {
           message: error instanceof Error ? error.message : String(error),
           // Thrown before the frame left (offline, too old, disabled): the host saw nothing.
           sent: false,
-        }, extra.judge, extra.line, extra.read);
+        }, extra.judge, extra.line, extra.read, extra.report);
       })
       .catch((error: unknown) => this.logger.warn(`Record command result failed step=${step.id}: ${String(error)}`));
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
@@ -3801,11 +3810,11 @@ export class WorkflowEngine {
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
     if (!node || !sendsCommands(node, step.output)) return false;
     const reading = execReading(node, step.output);
-    await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, { ...result, sent: true }, reading.judge, reading.line, reading.read);
+    await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, { ...result, sent: true }, reading.judge, reading.line, reading.read, reading.report);
     return true;
   }
 
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false, read?: (result: ExecResult) => unknown): Promise<void> {
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, judge?: readonly string[], line = false, read?: (result: ExecResult) => unknown, report = false): Promise<void> {
     const summary = {
       sent: result.sent,
       exitCode: result.exitCode,
@@ -3821,18 +3830,18 @@ export class WorkflowEngine {
     };
     if (read) {
       // ⚠ A JUDGE INSIDE A TASK OR A WAIT (`questions`) KEEPS THE STEP'S OWN STATE: its answer is added beside it, never in its place.
-      const current = await this.repos.steps.findOne({ where: { id: stepId } });
       const verdict = read(result);
-      const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, { output: { ...(current?.output ?? {}), deskResult: { commandId, verdict } }, updatedAt: this.date() });
-      if (!kept.affected && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict.costUsd);
+      const kept = await this.writeAnswer(stepId, commandId, (held) => ({ output: { ...held, deskResult: { commandId, verdict } } }));
+      if (!kept && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict);
     } else {
-      // A judge's earlier attempts, and the answers it has when it asks several times, stay on its step: this answer is written beside them.
-      // A command's keeps which attempts before this one lost their answer.
-      const held = (await this.repos.steps.findOne({ where: { id: stepId } }))?.output;
-      const earlier = judge ? { ...keptVotes(held), ...keptAttempts(held) } : keptLost(held);
+      // ⚠ READ FROM THE WHOLE OUTPUT, as the first line is.
+      const reported = report ? execReportOutput(result.stdout) : {};
       const verdict = judge ? readVerdict(result, judge) : null;
-      const kept = await this.repos.steps.update({ id: stepId, dispatchId: commandId }, stepPatch({ output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...earlier }, updatedAt: this.date() }));
-      if (verdict && !kept.affected) await this.addLateCost(stepId, commandId, verdict.costUsd);
+      // The earlier attempts, and the answers a judge has when it asks several times, stay on the step: this answer is written beside them.
+      const kept = await this.writeAnswer(stepId, commandId, (held) => ({
+        output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...reported, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held) }) },
+      }));
+      if (!kept) await this.addLateCost(stepId, commandId, verdict ?? reported);
     }
     // ⚠ THIS COMMAND'S PLACE, NOT THE STEP'S: when a person tried the step again, or a judge has asked its next question, the
     // step holds the place of the command that runs now. Giving that back, the host would run one more than it has places for.
@@ -3862,11 +3871,28 @@ export class WorkflowEngine {
   }
 
   /**
-   * An AI's answer that came after its step had given it up, or after a person tried the step again: what it cost still
-   * counts. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
+   * Writes a command's answer onto the step that waits for it, beside what the step holds; false when it no longer waits for it.
+   *
+   * ⚠ ONTO THE ROW AS IT WAS READ, AND READ AGAIN WHEN THAT MOVED: what an earlier attempt cost may come in between (`addLateCost`)
+   * and would be written over. The answer itself goes in whatever moves: without it the step would wait for good.
+   */
+  private async writeAnswer(stepId: string, commandId: string, answer: (held: WorkflowStep["output"]) => { output: Record<string, unknown> }): Promise<boolean> {
+    for (let tries = 1; ; tries++) {
+      const step = await this.repos.steps.findOne({ where: { id: stepId, dispatchId: commandId } });
+      if (!step) return false;
+      const asRead = tries < ANSWER_TRIES ? { updatedAt: step.updatedAt } : {};
+      const moved = await this.repos.steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answer(step.output), updatedAt: this.date() }));
+      if (moved.affected) return true;
+    }
+  }
+
+  /**
+   * An AI's answer, or a command's report, that came after its step had given it up, or after a person tried the step again:
+   * what it cost still counts. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
    * without what came since: the cost waits for it.
    */
-  private async addLateCost(stepId: string, commandId: string, costUsd: unknown): Promise<void> {
+  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown }): Promise<void> {
+    const { costUsd } = late;
     if (typeof costUsd !== "number") return;
     for (let tries = 0; tries < LATE_COST_TRIES; tries++) {
       const step = await this.repos.steps.findOne({ where: { id: stepId } });
@@ -3875,7 +3901,7 @@ export class WorkflowEngine {
         await new Promise((next) => setTimeout(next, LATE_COST_WAIT_MS));
         continue;
       }
-      const output = step.nodeType === "agent.judge" ? withLateCost(step.output, commandId, costUsd) : withLateAnswer(step.output, costUsd);
+      const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
       const moved = await this.repos.steps.update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
       if (moved.affected) return;
     }
@@ -3893,11 +3919,12 @@ export class WorkflowEngine {
    * and `unconnected: true` says no line left it.
    */
   private async awaitExecOutcomes(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
-    const base = this.awaitExec(step);
-    if (base.kind === "attention" && base.lost && node.config.retryLost === true) {
-      const lost = lostOutput(step.output, { attempt: step.attempt + 1, at: this.date().toISOString(), reason: base.lost });
-      return { ...base, again: true, output: { ...base.output, ...lost } };
+    const waited = this.awaitExec(step);
+    if (waited.kind === "attention" && waited.lost && node.config.retryLost === true) {
+      const lost = lostOutput(step.output, { attempt: step.attempt + 1, at: this.date().toISOString(), reason: waited.lost });
+      return withExecKept({ ...waited, again: true, output: { ...waited.output, ...lost } }, step.output);
     }
+    const base = withExecKept(waited, step.output);
     const outcomes = execOutcomes(node.config);
     if (outcomes.length === 0 || base.kind !== "done" || !base.output) return base;
     const result = isRecord(step.output?.result) ? step.output.result : null;
@@ -4214,10 +4241,10 @@ export class WorkflowEngine {
     const verdict = isRecord(step.output?.verdict) ? step.output.verdict : null;
     if (!verdict) return fail("JUDGE_NO_ANSWER", "No answer was recorded");
     if (verdict.ok === true && typeof verdict.choice === "string") {
-      return done("succeeded", { branch: verdict.choice, output: { choice: verdict.choice, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs, ...keptAttempts(step.output) } });
+      return done("succeeded", { branch: verdict.choice, output: { choice: verdict.choice, reason: verdict.reason, costUsd: verdict.costUsd, durationMs: verdict.durationMs, ...signInOutput(verdict), ...keptAttempts(step.output) } });
     }
-    const { failure, costUsd, durationMs, ...said } = verdict;
-    const output = { ...step.output, verdict: said, costUsd, durationMs, failure };
+    const { failure, costUsd, durationMs, apiKeySource: _signIn, ...said } = verdict;
+    const output = { ...step.output, verdict: said, costUsd, durationMs, ...signInOutput(verdict), failure };
     return fail(String(said.code ?? "JUDGE_NO_ANSWER"), String(said.message ?? ""), "policy", output);
   }
 
@@ -5169,7 +5196,8 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- applying a result
 
-  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote): Promise<void> {
+  /** `begun`: this look took the step out of the queue and no page has heard of it yet. */
+  private async apply(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, came: StepResult | NextVote, begun: boolean): Promise<void> {
     // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
     const outcome = await this.lostAgain(node, step, came);
     if (!outcome) return;
@@ -5178,7 +5206,11 @@ export class WorkflowEngine {
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
     switch (result.kind) {
       case "done": {
-        if (result.status === "failed" && (await this.retry(node, step, result))) break;
+        if (result.status === "failed" && (await this.retry(node, step, result))) {
+          // The next attempt may be minutes away: the open pages show this one as over now, and not when that one begins.
+          this.changed(run.organizationId);
+          break;
+        }
         const moved = await this.repos.steps.update(
           { id: step.id, status: "running" },
           stepPatch({
@@ -5227,11 +5259,11 @@ export class WorkflowEngine {
         // A deadline is queued once, when it is first set; a recheck when the last one came due.
         if (first && result.deadlineAt) await this.wake(step.id, Math.max(1_000, result.deadlineAt.getTime() - this.now()), false);
         if (due && result.wakeAt) await this.wake(step.id, Math.max(1_000, result.wakeAt.getTime() - this.now()), false);
-        if (result.output && (backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)))) this.changed(run.organizationId);
-        if (result.wakeKind === "approval") {
-          if (first) this.event((events) => events.approval(run, { ...step, deadlineAt: result.deadlineAt ?? step.deadlineAt }, result.output ?? null));
-          this.changed(run.organizationId);
-        }
+        const shown = result.output && (backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)));
+        if (result.wakeKind === "approval" && first) this.event((events) => events.approval(run, { ...step, deadlineAt: result.deadlineAt ?? step.deadlineAt }, result.output ?? null));
+        // ⚠ `begun` IS TOLD HERE, NOT WHEN THE STEP IS CLAIMED: one that finds no free place is claimed at every
+        // look and goes back in line as it was, and one that waits is looked at again and again.
+        if (begun || shown || result.wakeKind === "approval") this.changed(run.organizationId);
         break;
       }
       case "blocked": {
@@ -5331,7 +5363,7 @@ export class WorkflowEngine {
     const base = node.retry?.delayMs ?? AUTO_RETRY_DELAY_MS;
     const delayMs = Math.min(10 * 60_000, Math.max(1_000, base * 2 ** step.attempt));
     const output = result.output ?? step.output;
-    const end = { at: this.date(), code: result.code, message: result.message };
+    const end = { at: this.date(), startedAt: step.startedAt, code: result.code, message: result.message };
     const moved = await this.repos.steps.update(
       { id: step.id, status: "running" },
       stepPatch({
@@ -6096,7 +6128,7 @@ function sendsCommands(node: WorkflowNode, output: Record<string, unknown> | nul
   return (node.type === "agent.wait" || node.type === TASK_TYPE) && deskState(output).ask !== null && isRecord(node.config.questions);
 }
 
-function execReading(node: WorkflowNode, output: Record<string, unknown> | null): { command: string; argCount: number; judge?: readonly string[]; line?: boolean; read?: (result: ExecResult) => unknown } {
+function execReading(node: WorkflowNode, output: Record<string, unknown> | null): { command: string; argCount: number; judge?: readonly string[]; line?: boolean; report?: boolean; read?: (result: ExecResult) => unknown } {
   if (node.type === "agent.judge") {
     const ids = ((Array.isArray(node.config.choices) ? node.config.choices : []) as JudgeChoice[]).map((choice) => choice.id);
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
@@ -6108,5 +6140,5 @@ function execReading(node: WorkflowNode, output: Record<string, unknown> | null)
     const exec = judgeExec(ask, model, 0);
     return { command: exec.command, argCount: exec.args.length, read: (result) => readDecision(result, ask) };
   }
-  return { command: String(node.config.command), argCount: Array.isArray(node.config.args) ? node.config.args.length : 0, ...(execOutcomes(node.config).length > 0 ? { line: true } : {}) };
+  return { command: String(node.config.command), argCount: Array.isArray(node.config.args) ? node.config.args.length : 0, ...(execOutcomes(node.config).length > 0 ? { line: true } : {}), report: node.config.report === true };
 }

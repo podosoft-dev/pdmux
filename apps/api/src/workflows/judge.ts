@@ -1,5 +1,7 @@
 import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type ExecResult } from "@pdmux/protocol";
+import { parseJson, readCliStdout } from "./cli-output";
+import { signInOutput, type ApiKeySource } from "./judge-login";
 
 /**
  * `agent.judge`: one headless run of the Claude Code CLI whose structured answer picks the
@@ -35,16 +37,20 @@ export function judgeSchema(ids: readonly string[]): string {
  */
 export const JUDGE_NO_RECORD = "--no-session-persistence";
 
+/** An event a line: the first says how the CLI was signed in, and the last is the result (`cli-output.ts`). */
+export const CLI_OUTPUT_FLAGS = ["--output-format", "stream-json", "--verbose"] as const;
+
 /**
  * The arguments, nothing else. The flags and the result fields read below were checked against
- * a real run of Claude Code 2.1.345 on 2026-12-13 (fixtures/judge-result.json), not only
- * against `claude --help`, which lists: `-p/--print`, `--output-format json` ("single
- * result"), `--json-schema <schema>` ("JSON Schema for structured output"),
+ * a real run of Claude Code 2.1.345 on 2026-12-13 (fixtures/judge-result.json) and of 2.1.352 on
+ * 2026-12-18 (fixtures/judge-stream.jsonl), not only
+ * against `claude --help`, which lists: `-p/--print`, `--output-format stream-json` (an event a
+ * line; with `-p` it needs `--verbose`), `--json-schema <schema>` ("JSON Schema for structured output"),
  * `--permission-prompts none` ("anything that would prompt is denied automatically") and
  * `--model`. The prompt is not here: it goes on standard input, where `ps` cannot see it.
  */
 export function judgeArgs(ids: readonly string[], model: string | undefined): string[] {
-  return ["-p", "--output-format", "json", "--json-schema", judgeSchema(ids), "--permission-prompts", "none", JUDGE_NO_RECORD, ...(model ? ["--model", model] : [])];
+  return ["-p", ...CLI_OUTPUT_FLAGS, "--json-schema", judgeSchema(ids), "--permission-prompts", "none", JUDGE_NO_RECORD, ...(model ? ["--model", model] : [])];
 }
 
 /** The prompt, a blank line, and the fixed instruction listing the answers. `null` when it exceeds what an exec may carry. */
@@ -72,22 +78,22 @@ export interface JudgeFailure {
   apiErrorStatus: number | null;
   numTurns: number | null;
   hadStructuredOutput: boolean;
-  /** The host cut the command's output, so its JSON could not be read to the end. */
+  /** The host cut the command's output, and no result could be read from what was left. */
   truncated?: true;
   /** The answer that was not used, when it names one of the choices. */
   answer?: { choice: string; reason: string };
 }
 
 export type Verdict =
-  | { ok: true; choice: string; reason: string; costUsd: number | null; durationMs: number | null }
-  | { ok: false; code: "JUDGE_FAILED" | "JUDGE_NO_ANSWER"; message: string; costUsd: number | null; durationMs: number | null; failure: JudgeFailure };
+  | { ok: true; choice: string; reason: string; costUsd: number | null; durationMs: number | null; apiKeySource?: ApiKeySource }
+  | { ok: false; code: "JUDGE_FAILED" | "JUDGE_NO_ANSWER"; message: string; costUsd: number | null; durationMs: number | null; apiKeySource?: ApiKeySource; failure: JudgeFailure };
 
 /** What a read needs of a command's result. */
 export type CliOutcome = Pick<ExecResult, "exitCode" | "stdout"> & Partial<Pick<ExecResult, "stderr" | "truncated">>;
 
-/** One run of `claude -p --output-format json`, read once for everyone who asks it something: a judge, and the answers to a CLI's questions (`ask-decide.ts`). */
+/** One run of `claude -p`, read once for everyone who asks it something: a judge, and the answers to a CLI's questions (`ask-decide.ts`). */
 export interface CliResult {
-  /** The JSON object the CLI printed; null when it printed none. */
+  /** The CLI's result object (`readCliStdout`); null when it printed none. */
   body: Record<string, unknown> | null;
   /** The CLI said it ended in an error, or its command exited non-zero. An answer beside that is not to be used. */
   failed: boolean;
@@ -97,23 +103,17 @@ export interface CliResult {
   answer: Record<string, unknown> | null;
   costUsd: number | null;
   durationMs: number | null;
+  /** How the CLI says it was signed in; null when it did not say, or said something unknown. */
+  apiKeySource: ApiKeySource | null;
 }
 
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-}
-
 /** Reads the CLI's result from the whole standard output of the exec. */
 export function readCliResult(result: CliOutcome): CliResult {
-  const body = record(parseJson(result.stdout.trim()));
+  const { body, apiKeySource } = readCliStdout(result.stdout);
   const text = typeof body?.result === "string" ? body.result : "";
   return {
     body,
@@ -122,6 +122,7 @@ export function readCliResult(result: CliOutcome): CliResult {
     answer: record(body?.structured_output) ?? record(parseJson(text)),
     costUsd: typeof body?.total_cost_usd === "number" ? body.total_cost_usd : null,
     durationMs: typeof body?.duration_ms === "number" ? body.duration_ms : null,
+    apiKeySource,
   };
 }
 
@@ -151,10 +152,11 @@ function failedMessage(result: CliOutcome, read: CliResult, kept: boolean): stri
 export function readVerdict(result: CliOutcome, ids: readonly string[]): Verdict {
   const read = readCliResult(result);
   const { body, costUsd, durationMs } = read;
+  const signIn = signInOutput(read);
   const choice = read.answer?.choice;
   const reason = read.answer?.reason;
   const answer = typeof choice === "string" && ids.includes(choice) ? { choice, reason: typeof reason === "string" ? cutText(reason, JUDGE_REASON_MAX) : "" } : null;
-  if (answer && !read.failed) return { ok: true, ...answer, costUsd, durationMs };
+  if (answer && !read.failed) return { ok: true, ...answer, costUsd, durationMs, ...signIn };
   const failure: JudgeFailure = {
     exitCode: whole(result.exitCode, Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER),
     isError: typeof body?.is_error === "boolean" ? body.is_error : null,
@@ -164,10 +166,10 @@ export function readVerdict(result: CliOutcome, ids: readonly string[]): Verdict
     apiErrorStatus: whole(body?.api_error_status, 100, 599),
     numTurns: whole(body?.num_turns, 0, Number.MAX_SAFE_INTEGER),
     hadStructuredOutput: record(body?.structured_output) !== null,
-    ...(result.truncated === true ? { truncated: true } : {}),
+    ...(result.truncated === true && !body ? { truncated: true } : {}),
     ...(answer ? { answer } : {}),
   };
-  if (read.failed) return { ok: false, code: "JUDGE_FAILED", message: failedMessage(result, read, answer !== null), costUsd, durationMs, failure };
+  if (read.failed) return { ok: false, code: "JUDGE_FAILED", message: failedMessage(result, read, answer !== null), costUsd, durationMs, ...signIn, failure };
   const message = body ? "The answer did not name one of the choices" : result.truncated === true ? "The host cut the command's output, so its answer could not be read" : "The command did not answer in JSON";
-  return { ok: false, code: "JUDGE_NO_ANSWER", message, costUsd, durationMs, failure };
+  return { ok: false, code: "JUDGE_NO_ANSWER", message, costUsd, durationMs, ...signIn, failure };
 }

@@ -3,7 +3,8 @@ import { test, expect } from "../helpers/pdmux-test";
 import { mockAppearance } from "../helpers/appearance";
 import { text } from "../helpers/catalogue";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A run step that began on a host whose hooks were behind shows one quiet line under the step
@@ -83,7 +84,8 @@ async function notedRun(page: Page, runId: string): Promise<void> {
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { run: { steps: Array<Record<string, unknown>> } };
+    const body = await runInAnswer<{ run: { steps: Array<Record<string, unknown>> } }>(route, response);
+    if (!body) return;
     const ask = body.run.steps.find((step) => step.nodeId === "ask");
     if (ask?.decision) {
       const kept = body.run.steps.filter((step) => !(String(step.nodeId) in STEPS));
@@ -100,7 +102,7 @@ async function openWait(page: Page, runId: string, answer: boolean): Promise<Loc
   if (answer) await page.locator('[data-testid="workflow-approval-option"][data-option="ship"]').first().click();
   const entry = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="wait"]');
   await expect(entry).toBeVisible({ timeout: 15_000 });
-  await entry.click();
+  await openStepLine(page, "wait");
   const note = page.getByTestId("workflow-step-hook-note");
   await expect(note).toBeVisible();
   return note;

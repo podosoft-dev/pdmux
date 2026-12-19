@@ -29,7 +29,7 @@ describe("[TC-PDWEB-119] every date in the app follows the site's timezone", () 
   });
 
   it("the run clock and the dock's compact formats use the same zone", () => {
-    expect(formatFlowClock(AT, "en")).toContain("06:53");
+    expect(formatFlowClock(AT, "en")).toBe("18:53:53");
     expect(siteDateFormat("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(AT))).toBe("18:53");
   });
 });

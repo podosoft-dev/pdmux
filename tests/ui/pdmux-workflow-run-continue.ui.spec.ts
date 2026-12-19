@@ -1,7 +1,8 @@
 import { devices, type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
+import { expectOpenStep, openStepLine } from "../helpers/workflow-step";
 
 /**
  * Continuing an ended run from one of its steps: a quiet button among the step's own, a
@@ -100,8 +101,8 @@ async function oneLine(page: Page, selector: string): Promise<void> {
 async function continueFlow(page: Page, runId: string, width: number, touch: boolean, slowRead: (() => Promise<void>) | null = null): Promise<void> {
   await ready(page, `/workflows/runs/${runId}`);
   await expect(page.getByTestId("workflow-run-page")).toHaveAttribute("data-status", "failed");
-  // The panel follows the run to its last step, the failed check; pick it to be sure.
-  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click();
+  // The page of a failed run opens with the line of the step that stopped it open.
+  await expectOpenStep(page, "bad");
   const button = page.getByTestId("workflow-step-continue");
   await expect(button).toBeVisible();
   await button.scrollIntoViewIfNeeded();
@@ -115,7 +116,7 @@ async function continueFlow(page: Page, runId: string, width: number, touch: boo
   const mine = buttons.find((entry) => entry.name === "workflow-step-continue")!.rect;
   if (touch) expect(mine.height, "the button is under 44px on touch").toBeGreaterThanOrEqual(44);
   else expect(mine.height, "the button is taller than one line").toBeLessThanOrEqual(36);
-  const card = (await rects(page, { card: '[data-testid="workflow-run-step"]' })).card!;
+  const card = (await rects(page, { card: '[data-testid="workflow-timeline-open"]' })).card!;
   expect(mine.left).toBeGreaterThanOrEqual(card.left - 0.5);
   expect(mine.right).toBeLessThanOrEqual(card.right + 0.5);
   expect(await button.evaluate((element) => element.className)).not.toMatch(/bg-primary\b/);
@@ -173,6 +174,8 @@ async function continueFlow(page: Page, runId: string, width: number, touch: boo
   expect(headFit.cutRight || headFit.ellipsis, "the head line cuts the step's name").toBe(false);
   if (!touch) await oneLine(page, '[data-testid="workflow-run-continued-from"]');
   // Path order: the trigger, what was carried, then what this run did.
+  // The page can open before the continued step has begun, so its line is waited for; the order is read of all three.
+  await expect(page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]')).toBeVisible({ timeout: 15_000 });
   const order = await page.locator('[data-testid="workflow-timeline-entry"]').evaluateAll((elements) => elements.map((element) => element.getAttribute("data-node-id")));
   expect(order.slice(0, 3), "the timeline is not in path order").toEqual(["start", "note", "bad"]);
   const carriedRow = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="note"]');
@@ -183,12 +186,14 @@ async function continueFlow(page: Page, runId: string, width: number, touch: boo
   const box = await rects(page, {
     head: '[data-testid="workflow-run-continued-from"]',
     main: '[data-testid="workflow-run-main"]',
-    step: '[data-testid="workflow-run-step"]',
+    timeline: '[data-testid="workflow-run-timeline"]',
+    step: '[data-testid="workflow-timeline-entry"][data-node-id="bad"]',
     carried: '[data-testid="workflow-timeline-entry"][data-node-id="note"]',
     ran: '[data-testid="workflow-timeline-entry"][data-node-id="start"]',
   });
   expect(box.head!.left).toBeGreaterThanOrEqual(box.main!.left - 0.5);
   expect(box.head!.right).toBeLessThanOrEqual(box.main!.right + 0.5);
+  expect(box.head!.bottom).toBeLessThanOrEqual(box.timeline!.top);
   expect(box.head!.bottom).toBeLessThanOrEqual(box.step!.top);
   // A carried row is as tall as a row that ran: the word takes the time's place, on the same line.
   expect(Math.abs(box.carried!.height - box.ran!.height), "the carried row is taller than a row that ran").toBeLessThanOrEqual(1);
@@ -241,7 +246,8 @@ async function sessionConfirm(page: Page, request: APIRequestContext, runId: str
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { run: { status: string; finishedAt?: string | null; steps: Array<Record<string, unknown>> } };
+    const body = await runInAnswer<{ run: { status: string; finishedAt?: string | null; steps: Array<Record<string, unknown>> } }>(route, response);
+    if (!body) return;
     const at = new Date().toISOString();
     const base = { attempt: 1, branch: "success", waitingFor: null, deadlineAt: null, decision: null, started: true, createdAt: at, startedAt: at, finishedAt: at, code: null, message: null };
     const kept = body.run.steps.filter((step) => step.nodeId === "start");
@@ -258,7 +264,7 @@ async function sessionConfirm(page: Page, request: APIRequestContext, runId: str
     await ready(page, `/workflows/runs/${runId}`);
     // Another run of the workflow is a change the page hears about, and it reads this run again.
     await request.post(`/api/workflows/${workflowId}/runs`, { data: { inputs: {} } });
-    await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="ask"]').click({ timeout: 20_000 });
+    await openStepLine(page, "ask", { timeout: 20_000 });
     await page.getByTestId("workflow-step-continue").click();
     const note = page.getByTestId("workflow-step-continue-session");
     await expect(note).toBeVisible();
@@ -318,7 +324,7 @@ async function heldRefusal(page: Page, runId: string, width: number): Promise<vo
   await page.route(`**/api/workflows/runs/${runId}/continue`, (route) => route.request().method() === "POST"
     ? route.fulfill({ status: 409, json: { success: false, error: { code: "CONTINUE_SUBJECT_HELD", message: "Another run is working on acme/app#1; continue once it has ended", statusCode: 409, path: `/workflows/runs/${runId}/continue`, timestamp: new Date().toISOString(), details: { subject: "acme/app#1", runId: HOLDER } } } })
     : route.fallback());
-  await page.locator('[data-testid="workflow-timeline-entry"][data-node-id="bad"]').click({ timeout: 10_000 });
+  await openStepLine(page, "bad", { timeout: 10_000 });
   await page.getByTestId("workflow-step-continue").click({ timeout: 10_000 });
   const confirm = page.getByTestId("workflow-step-continue-confirm-confirm");
   await confirm.click({ timeout: 10_000 });

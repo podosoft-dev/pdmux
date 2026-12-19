@@ -3753,7 +3753,7 @@ describe("[TC-PDFLOW-064] agent.judge asks the CLI once and branches on its answ
       const sent = h.execs[0]!;
       expect(sent.command).toBe("claude");
       expect(sent.args).toEqual([
-        "-p", "--output-format", "json",
+        "-p", "--output-format", "stream-json", "--verbose",
         "--json-schema", '{"type":"object","properties":{"choice":{"enum":["accept","revise"]},"reason":{"type":"string","maxLength":600}},"required":["choice","reason"],"additionalProperties":false}',
         "--permission-prompts", "none", "--no-session-persistence", "--model", "sonnet",
       ]);
@@ -9800,7 +9800,7 @@ describe("[TC-PDFLOW-358] a command takes the branch its own result names", () =
     await h.answer(0, { exitCode: 0, stdout: "AHEAD" });
     const cmd = (await h.steps(runId)).get("cmd");
     expect(cmd?.status).toBe("succeeded");
-    expect(Object.keys(cmd?.output ?? {}).sort()).toEqual(["argCount", "command", "exitCode", "stderr", "stdout", "timedOut", "truncated"]);
+    expect(Object.keys(cmd?.output ?? {}).sort()).toEqual(["argCount", "command", "exitCode", "launchedAt", "stderr", "stdout", "timedOut", "truncated"]);
     const failing = await harness();
     const failed = await started(failing, definition([{ id: "cmd", type: "host.exec", config: { hostId: HOST, command: "false" } }], [["start", "cmd"]]));
     await failing.answer(0, { exitCode: 1 });

@@ -215,7 +215,8 @@ workflow step's output. pdmux never writes it to a log line, an audit row or a n
 step whose message names `transcriptPath` does put it in that notice, as it would a command's
 output. The tier filter removes the path from what pdmux answers, not from where an author's own
 step copies it: a later step that writes it into a command's arguments, a notice or its own output
-shows it to whoever reads that.
+shows it to whoever reads that. The one copy pdmux does take the path out of is the line a command
+reports it with ([WORKFLOWS.md](WORKFLOWS.md) §3.16.2).
 
 **What a person's input was** (`humanInputBy`, beside `humanInputAt`): `source` is `keys` for
 keys typed through a pdmux terminal (below) or `prompt` for a prompt submitted in the CLI, and the

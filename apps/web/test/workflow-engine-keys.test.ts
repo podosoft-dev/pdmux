@@ -85,7 +85,7 @@ describe("the engine's own keys of a step's output", () => {
 
 /** A task waiting on a question it handed to a person, its output as the engine saves it while it waits (`ask-desk.ts`, `taskOutput`). */
 const held: WorkflowStepView = {
-  id: "s-work", nodeId: "work", nodeType: "agent.task", status: "waiting", waitingFor: "session", attempt: 1, branch: null, code: null, message: null, decision: null, deadlineAt: null, hostId: "h1",
+  id: "s-work", nodeId: "work", nodeType: "agent.task", status: "waiting", waitingFor: "session", attempt: 0, branch: null, code: null, message: null, decision: null, deadlineAt: null, hostId: "h1",
   startedAt: "2026-12-15T12:00:00.000Z", finishedAt: null,
   output: {
     desk: { phase: "turn", held: { id: "occ-1", why: "judge", since: 1, kind: "permission" }, decisions: [{ kind: "permission", question: "Bash: npm test", answer: "", reason: "A person decides 😀", by: "person" }], costUsd: 0.01 },

@@ -9,6 +9,8 @@ export async function clipped(page: Page, within = "main"): Promise<string[]> {
       if (element.closest(".sr-only") || element.children.length > 0 || !element.textContent?.trim()) return false;
       const box = element.getBoundingClientRect();
       const style = getComputedStyle(element);
+      // A word for a screen reader alone (`sr-only`, also from a breakpoint on) is a 1px box on purpose.
+      if (style.position === "absolute" && box.width <= 1 && box.height <= 1) return false;
       return box.right > innerWidth + 0.5 || box.height < 1 || (element.scrollWidth > element.clientWidth + 1 && style.overflow !== "visible" && style.textOverflow !== "ellipsis");
     }).map((element) => element.textContent!.trim().slice(0, 40));
     return [...wide, ...cut];

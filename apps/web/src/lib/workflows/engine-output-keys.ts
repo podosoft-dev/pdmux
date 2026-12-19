@@ -22,6 +22,11 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   deskResult: "engine",
   // What a judge's attempts cost that are no longer listed: in the run's own sum.
   earlierCostUsd: "engine",
+  earlierApiKey: "engine",
+  // When a command's first attempt began: the step itself says it (`firstStartedAt`).
+  firstStartedAt: "engine",
+  // When the command of the attempt it is on was sent: the step's own `startedAt`.
+  launchedAt: "engine",
   askUnseen: "engine",
   sawWork: "engine",
   // What the CLI left running: said as a sentence where the step waits for it (`background-wait.ts`).
@@ -53,6 +58,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   transcriptPath: "shown", permissionModeShown: "shown", autoModeOff: "shown", autoModeByDefault: "shown", account: "shown", granted: "shown",
   localized: "shown", grantsTo: "shown", timeLimit: "shown",
   // Results: listed as output, unless the page says them another way (`hiddenOutputKeys`, `saidKeys`, `shownOutputKey`).
+  // How the CLI behind an AI's answer was signed in, the attempts before a command's last, and what it reported that was not used.
+  apiKeySource: "shown", earlierAttempts: "shown", judgeApiKey: "shown", reportProblem: "shown",
   actions: "shown", added: "shown", adopted: "shown", alreadyStopped: "shown", approvers: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
   bytes: "shown", changed: "shown", choice: "shown", claimId: "shown", claims: "shown", code: "shown", command: "shown", comment: "shown",
   continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",

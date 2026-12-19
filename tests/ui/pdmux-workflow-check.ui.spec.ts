@@ -1,9 +1,10 @@
 import { devices, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
-import { fetchRoute } from "../helpers/pdmux-route";
+import { fetchRoute, runInAnswer } from "../helpers/pdmux-route";
 import { mockAppearance } from "../helpers/appearance";
 import { LANGUAGES, text, type Language } from "../helpers/catalogue";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A `session.check` in the browser: the editor's rule list (a box per field the rule's kind
@@ -171,7 +172,8 @@ test("[TC-PDWEB-214] the check's rules are edited per kind and said as one sente
     await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
       if (route.request().method() !== "GET") return route.fallback();
       const response = await fetchRoute(route);
-      const body = (await response.json()) as { run: { steps: Array<Record<string, unknown>> } };
+      const body = await runInAnswer<{ run: { steps: Array<Record<string, unknown>> } }>(route, response);
+      if (!body) return;
       const first = body.run.steps[0]!;
       body.run.steps = [
         ...body.run.steps.filter((step) => step.nodeId !== "check"),
@@ -204,7 +206,7 @@ test("[TC-PDWEB-214] the check's rules are edited per kind and said as one sente
         await ready(page, `/workflows/runs/${runId}`);
         const entry = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="check"]');
         await expect(entry).toBeVisible();
-        await entry.click();
+        await openStepLine(page, "check");
         const lines = page.getByTestId("workflow-check-verdict");
         await expect(lines).toHaveCount(4);
         await expect(lines.nth(0)).toHaveAttribute("data-passed", "false");
@@ -231,7 +233,8 @@ async function substituteCheck(page: Page, runId: string, output: Record<string,
   await page.route((url) => url.pathname === `/api/workflows/runs/${runId}`, async (route) => {
     if (route.request().method() !== "GET") return route.fallback();
     const response = await fetchRoute(route);
-    const body = (await response.json()) as { run: { steps: Array<Record<string, unknown>> } };
+    const body = await runInAnswer<{ run: { steps: Array<Record<string, unknown>> } }>(route, response);
+    if (!body) return;
     const first = body.run.steps[0]!;
     body.run.steps = [
       ...body.run.steps.filter((step) => step.nodeId !== "check"),
@@ -295,7 +298,7 @@ async function runScope(page: Page, request: APIRequestContext, baseURL: string,
         await ready(page, `/workflows/runs/${runId}`);
         const entry = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="check"]');
         await expect(entry).toBeVisible();
-        await entry.click();
+        await openStepLine(page, "check");
         const lines = page.getByTestId("workflow-check-verdict");
         await expect(lines).toHaveCount(3);
         await expect(lines.nth(0)).toContainText(t("workflows.check.sentences.run-unpushed", { count: 2 }));

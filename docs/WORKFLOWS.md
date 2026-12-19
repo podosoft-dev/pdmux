@@ -223,7 +223,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.check` | asks the session's host whether the CLI ran what the rules name after a prompt, and measures the session's git folder or what the run changed in it; see 3.9 | `branch`, `passed`, `verdicts` (`id`, `passed`, `reason`, `count`, and `wholeFolder` or `dryRun` on a run rule the host could not answer as asked); the branch is `pass`, `fail` or `no-record` |
 | `lease.release` | gives the session back | `released` |
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
-| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `retryLost`, also `lostAnswers` when an attempt lost its answer |
+| `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). `report: true` reads what the command says its own AI cost (§3.16.2). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `report: true`, what the command says of its own AI: `costUsd`, `transcriptPath`, `reportProblem` (§3.16.2); after a retry, the attempts before: `previousAttempts`, `earlierAttempts`, `firstStartedAt` (§3.16.1); with `retryLost`, also `lostAnswers` when an attempt lost its answer |
 | `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`; the output is `title` and the sent `message`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
@@ -723,6 +723,10 @@ project and repository are placeholders to change.
 
 A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `judgeCostUsd`: the sum of the `costUsd` its judge steps reported, every attempt at them (one that failed cost money too), and of what the AI's answers to the CLI's questions cost in its `agent.task` and `agent.wait` steps (3.6.1), every pass and every attempt counted, and `null` when neither reported one (the run page then draws no line). An AI whose answer comes after its step stopped waiting for it (a timeout, a question a person answered meanwhile, a cancel, a person who tried the step again) is counted when it arrives, for a judge on the attempt it belongs to; its answer is not used. So are a judge's attempts past the ten its step lists. Steps carried over from the run it continues are not added again; that run's own page has them. A read-tier key gets `null`, as it gets no step outputs.
 
+**It is an estimate, not a bill.** The number is the CLI's own `total_cost_usd`, what the tokens would cost at API prices, whatever the account pays. `judgeApiKey` says how those answers were signed in, as the CLI says it: `none` when every one ran without an API key, `key` when every one ran with one, `mixed` when at least one ran with a key and another without or not known, and `null` when nothing of that kind can be said (an answer that did not say takes `none` away). ⚠ **`none` is not "a subscription"**: it says that no API key was used, and a claude.ai login, a bearer token or a cloud provider can stand behind it.
+
+What a run's commands cost is a separate sum, `commandCostUsd` (§3.16.2): never in `judgeCostUsd`, counted over every attempt in the same way, without the steps carried over, and `null` when no command reported one. A read-tier key gets `null` for all three.
+
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
 acceptable. It runs the Claude Code CLI, headless, on a host and reads its structured answer: once,
 or as many times as `votes` says.
@@ -765,8 +769,9 @@ or as many times as `votes` says.
 - **Branches.** Each choice `id` is a branch of the node, drawn and connected like an approval's
   options. The step follows the edge named by the chosen `id`.
 - **Output.** `choice`, `reason` (at most 600 characters), `costUsd` (the CLI's `total_cost_usd`, or
-  null) and `durationMs`. With `votes` of 2 or more also `votes`, every answer in order as
-  `{ choice, reason }`, for a person on the run page: no template and no condition reads it, only the
+  null), `durationMs` and, when the CLI said how it was signed in, `apiKeySource` (`ANTHROPIC_API_KEY`,
+  `apiKeyHelper`, `/login managed key` or `none`; any other word is not kept). With `votes` of 2 or more also `votes`, every answer in order as
+  `{ choice, reason }` with its `apiKeySource`, for a person on the run page: no template and no condition reads it, only the
   `choice` and `reason` it came to. `costUsd` and `durationMs` are then the sums, and `reason` is that
   of the first answer that named the choice, **empty when the answers decided nothing**: a comment or
   a notice that gives the reason needs words of its own for that branch. The prompt and the CLI's
@@ -782,7 +787,7 @@ or as many times as `votes` says.
 - **What a failed judge keeps.** `output.failure` says how the CLI ended: `exitCode`, `isError`,
   `subtype`, `terminalReason`, `stopReason` (`refusal` when the model refused), `apiErrorStatus`,
   `numTurns` and `hadStructuredOutput`, each null when the CLI did not give it, and `truncated` when
-  the host cut its output. `costUsd` and `durationMs` are there as on a success. When the CLI had
+  the host cut its output and no result could be read from what was left. `costUsd` and `durationMs` are there as on a success. When the CLI had
   answered with one of the choices and then ended in an error, `failure.answer` has that `choice` and
   its `reason`. A step that failed after some of its `votes` keeps those, and what all of them cost.
   **Such an answer is shown and never used**: the run takes the failure's way, as
@@ -792,7 +797,7 @@ or as many times as `votes` says.
   notification. The step's sentence says only that there is one.
 - **Attempts before.** A retry, the node's own `retry` or a person's, keeps what was there before:
   `output.previousAttempts` has the ten newest, oldest first, each with `at`, `code`, `message`,
-  `costUsd`, `durationMs`, `failure` and the `votes` it had. The run page shows both on the step. They go with the run
+  `costUsd`, `apiKeySource`, `durationMs`, `failure` and the `votes` it had. The run page shows both on the step. They go with the run
   (§6), and a read-tier key gets neither: no step output, and not the sentence of a `JUDGE_FAILED`
   or `JUDGE_NO_ANSWER`, on the step or on the run, which may be the CLI's own words.
 - **Needs.** Agent 0.1.47 or newer, and the Claude Code CLI installed and signed in on the host
@@ -801,12 +806,16 @@ or as many times as `votes` says.
   of looking steps stays quiet.
 - **Inside a task or a wait.** The same judge answers what the CLI asks during a turn when the step
   has `questions` (§3.6.1), with its own answer shape and no branch of its own.
-- **Flags.** The CLI is run with `-p`, `--output-format json`, `--json-schema`,
+- **Flags.** The CLI is run with `-p`, `--output-format stream-json --verbose` (an event a line: the first says how the
+  CLI was signed in, the last is the result; of the first only that one word is kept, and an output the host cut in the middle
+  still has both, unless the result line alone is longer than 31,968 bytes, the end the host keeps of an output over 64,000: the step
+  then fails, its answer and its cost are lost, and `failure.truncated` is `true`), `--json-schema`,
   `--permission-prompts none` (anything that would prompt is denied, so the run cannot hang on a
   question), `--no-session-persistence` (the CLI keeps no transcript of the question on the host)
   and, when set, `--model`. They are the ones Claude Code 2.1.345 lists in
   `claude --help`, and the flags and the answer's fields were checked against a real run of
-  Claude Code 2.1.345 on 2026-12-13.
+  Claude Code 2.1.345 on 2026-12-13 and, with `stream-json`, of 2.1.352 on 2026-12-18. A node that names its own `command` may
+  still print the result alone or the events as one JSON array: both are read.
 
 ### 3.6 Giving the CLI a task: `agent.task`
 
@@ -1167,7 +1176,7 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   of a flag that names a secret such as `--token x`, a secret header such as `Authorization: …` and
   the credentials of an address become `***`), `answer` (what was pressed, in words),
   `reason`, `by` (`ai`, `pdmux` for its own result file or its own refusal, `held` when it was handed to a person who has not answered, `person` once they did: the `held` record becomes theirs, at the time the agent saw their keys; a run of before recorded `person` on the hand-over), `refused` (on a refusal by `pdmux`: `partial`, a command shown in part, or `outside`, a write outside the working folder; a run of before has none, and its refusals were `partial`), `why` (the code of `held` below, when pdmux wrote the reason; the run page words it in its reader's language, and `reason` keeps the English; absent when the reason is the AI's own), `detail` (what those words leave out: the value the rules name, the judge program's own words, where `reason` says only how it ended), `costUsd`, `durationMs`. `costUsd` on
-  the step is the sum of the judges' cost; `held` says why the last question went to a person
+  the step is the sum of the judges' cost, with `judgeApiKey` beside it as for a run (§3.5); `held` says why the last question went to a person
   (`no-hooks`, `multi`, `truncated`, `shape`, `judge`, `judge-failed`, `repeated`, `max`,
   `agent-too-old`, `moved`, `not-pressed`, `auto-mode`, `dry-run`, `rules`, `unseen`, `unreported`, `partial`, `outside`; the
   run page says each in a sentence). `no-hooks` is given only when the host reports the CLI's hooks
@@ -2126,6 +2135,63 @@ The `probe` step takes `stale` on exit 2, `missing` when the first line starts w
 empty first line, and `success` or `failure` otherwise (those two have no line here, so a run that gets them ends there).
 `page` is reached by three lines; whichever came first, it reads the same `outcome` and `values` (a `values.title` the taken
 outcome did not set would be an unknown reference, so each outcome that leads to `page` sets it).
+
+#### 3.16.1 A command that is tried again
+
+A step's `retry`, or a person's *Try again*, runs the command once more, and the step then holds the last attempt's result. What
+was there before stays beside it:
+
+- **`output.previousAttempts`**: the ten newest attempts before this one, oldest first, each with `startedAt` (when the command was sent),
+  `at` (when it ended), `code`, `message`, `exitCode`, `timedOut`, `durationMs` (from one to the other) and the last 2048 characters of `stdout` and of `stderr` (never half an
+  emoji), and what it reported (§3.16.2). An attempt whose command did not run (the host was offline or busy, or does not know the command) has its
+  times, `code` and `message` only.
+- **`output.earlierAttempts`**: how many older ones are no longer listed; absent when there are none. What they reported to have cost stays in the
+  run's sum.
+- **On the step itself**: `firstStartedAt` is when the first attempt began, also once that attempt is no longer listed, and
+  `startedAt` is when the last one did. A command begins when it is sent to its host, and its time limit (`execTimeoutMs`) is set
+  then and counts from there. The time it waited for a free place on the host is in neither; until it has one, the two say when the
+  run took the step up. `attempt` counts the tries after the first: 0 on the first, 3 on the fourth.
+- **Every kind of step has the three**, but only a command keeps its first start. Of another step that was tried again
+  `firstStartedAt` is the earliest start that is known: an `agent.judge`'s oldest listed attempt (when that ended, less the time its
+  CLI says it took), and the last attempt's for any other. It is never when the step got in line, which a pause can make hours earlier.
+- **Who reads them.** Another step may (`{{ nodes.work.output.previousAttempts.0.exitCode }}`), as it reads a judge's attempts. They are
+  a command's output: a read-tier key gets none of them, and a member who reads the run through a team share gets them as they get the
+  step's own `stdout`.
+
+#### 3.16.2 A command that reports what its own AI cost: `report`
+
+A script that runs an AI CLI of its own can tell pdmux what that cost and where the conversation is kept. Set `report: true` on the
+step, and have the command print a line like this to standard output:
+
+```
+pdmux-report: {"costUsd": 0.42, "transcriptPath": "/home/me/.claude/projects/app/1f0c.jsonl"}
+```
+
+- **The line** starts with `pdmux-report: ` (with the space) at its very beginning, holds one JSON object and is at most 4096 characters.
+  It may be printed as often as you like, with one key or both: **the last good value of each key counts**. It is read from all
+  the output the host sent, not from the 16 KiB kept in `stdout`, and whether the command exits 0 or not.
+- **`costUsd`**: a number from 0 to 10000, US dollars. **`transcriptPath`**: an absolute path that ends in `.jsonl`, at most 1024
+  characters, with no `..` and no control character. pdmux keeps the path and does not read the file.
+- **A value that does not fit is dropped**, the others are taken, and `output.reportProblem` says the first reason:
+  `{ code, message }` with `REPORT_COST_INVALID`, `REPORT_PATH_INVALID`, `REPORT_KEY_UNKNOWN`, `REPORT_NOT_JSON` or `REPORT_LINE_TOO_LONG`.
+  It never changes how the step ends: the exit code decides, as before.
+- **On the step**: `output.costUsd`, `output.transcriptPath` and `output.reportProblem`, beside `exitCode`; on an earlier attempt, under
+  the same names.
+- **Who reads the path.** A reader at `operate` or above. One below it, and one who reads the run through a team share, gets no
+  `transcriptPath`, and of a line that begins with `pdmux-report: ` only its cost: `pdmux-report: {"costUsd": 0.42} [the rest is withheld]`.
+  That goes for every such line in a step's output, a good report or not, with `report` on or off: in `stdout`, in an earlier attempt's, and where another
+  step's output holds a copy of the line on a line of its own. Where the kept end of `stdout` begins inside a line, and after the
+  place where the host cut a long output, a line that ends as a report does is taken for the rest of one. ⚠ **Nothing else is withheld**: a path
+  the command prints in any other way stays in its output, and so does a copy that a template puts in the middle of a line. What an
+  approval asks and what a notice says are sent as the author wrote them, with whatever their templates took from this step.
+- **On the run**: `commandCostUsd`, the sum over every command step, every pass and every attempt, also those no longer listed. It is
+  not part of `judgeCostUsd` (§3.5), and steps carried over from the run it continues are that run's.
+- ⚠ **`costUsd` is what this attempt cost**, because attempts are added up. A script that resumes one conversation on every try must report
+  only what is new since its last report: the CLI's total for the whole conversation, reported four times, is counted four times.
+- ⚠ **It is an estimate.** Pass on the CLI's `total_cost_usd` and it is what the tokens would cost at API prices, not a bill.
+- ⚠ **Off by default, because a command's output is untrusted text.** Anything that can print such a line sets these values: a log, an
+  issue's text, a file the command shows. Turn it on for your own script, whose output you know. `report` is for `host.exec` alone
+  (`UNKNOWN_FIELD` on another node) and is `true` or `false`, never a template.
 
 ### 3.17 Ending the CLI: `agent.stop`
 
@@ -3378,7 +3444,7 @@ answers held in the API process.
 | `/workflows/:id` — a judge's settings | at their end, *Run only this node*: a past run to take the values from, a box for each value the prompt reads, and the AI's answer with its reason, time and cost (§5.10). Such a run says *One node only* in the lists and on its page, and a value typed in says *Filled in* |
 | Settings → AI programs | the built-in and the organization's programs, what each can be asked for, and add, change and delete for administrators ([AUTOMATION.md](AUTOMATION.md) §2.1) |
 | Settings → Connections | the organization's HTTP connections: name, base URL, methods, header names; add, change and delete for administrators. A saved header value is never shown |
-| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; the step panel; a timeline of the newest 100 steps and changes; pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions, the step in focus); the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out. A run that waits for its lock group says so, with a link to each run ahead, how long it has waited and *Start without waiting* (§5.8) |
+| `/workflows/runs/:runId` | the run on its graph (the version it started from, or its own once changed): every reached node shows its status **in words** and its time, never colour alone; the waiting question inline; a timeline of the newest 100 steps and changes, each step's detail opening under its own line (below); pause, resume and cancel, the cancel asked first. The page leads with what asks for a person (the questions) and the step under way; the graph is a 320 px card beside them on a wide screen that can be widened, and last in one column on a phone. A default branch the run took is drawn on its graph as a dotted line, routed around the cards like the rest, with its label saying it is the default; the defaults it did not take are not drawn. A clean-up (§5.3) is its own group under the timeline, with its steps and one outcome word, coloured only when it failed or ran out of time, and an outline button that stops it while it runs, asked first; the run's own timeline leaves its steps out. A run that waits for its lock group says so, with a link to each run ahead, how long it has waited and *Start without waiting* (§5.8) |
 | approval inbox | the approvals waiting on this person, answerable in place: on home they lead the page, the terminals toolbar holds the inbox, and on a phone it is in the head of the home tab |
 
 - **Live without polling.** The screens listen to `workflows.changed` on the shell's one stream and
@@ -3389,14 +3455,25 @@ answers held in the API process.
   *Open in dashboard* goes to the terminals page (`/terminals`) first and reveals the cell already showing the session, and otherwise asks before adding
   it to the first empty cell — the layout is shared by every screen of the account; *New window* is
   the same `/terminal` address a pane's detach opens.
+- **A step of a run opens under its own line.** One is open at a time; the line and its detail are one
+  band, and the line stays at the top while a long detail scrolls. A line is one step, not one node:
+  each pass of a repeat group opens its own state, output and error. It says when the step first
+  started (24 hours, in every language), how often it was tried when that was more than once, and the
+  whole time; its detail has the last attempt's own times, what it printed, the earlier attempts and
+  what its AI is said to have cost (§3.5, §3.16). A failed or handed-over run opens with the line of
+  the step that stopped it open, and a button at the top brings that line into sight. What is under way
+  stands above the timeline in a card no press changes; the card stays through the moment between two
+  steps, so the lines under it do not move. A press on the graph opens that node's newest
+  line and brings it into sight. The pressed line stays where it is when another closes, as far as the page can
+  scroll, and a live update keeps the open line open and in its place.
 - **Changing a run happens on the run's screen**, for its owner or a fleet administrator. A step
   the run has not started offers *Edit* (the editor's own settings sheet, applying to this run
   only), *Insert before*, *Insert after* (a manual approval with one answer, *Done*) and *Delete*,
-  asked first. The step that stopped the run offers *Try again* and *Skip*, both asked first; the question
+  asked first; it has no line yet, so they are under the graph once its node is pressed. The step that stopped the run offers *Try again* and *Skip*, both asked first; the question
   names each session of the run a person typed into, and when (§5.1), as *Continue from this step* does. What
   a person changed is marked on its node and in the timeline, by name, with an icon and a word as
   well as the colour. A refusal because the run moved on reads it again.
-- **Continuing an ended run happens on its screen too** (§5.2). The step card offers *Continue from
+- **Continuing an ended run happens on its screen too** (§5.2). A step's newest line offers *Continue from
   this step* where the API would take it, and says in a sentence why not where it would not. The
   confirmation says what is carried over, what runs again and, for a step that types into a
   session, which session; then the new run opens. Its page says which run and step it continued

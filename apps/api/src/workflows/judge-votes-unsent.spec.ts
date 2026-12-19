@@ -124,11 +124,16 @@ describe("[TC-PDAUTO-260] a question that never reached the host", () => {
     }
   });
 
-  it("[TC-PDAUTO-260] leaves every other step as it was: a command that was refused starts over with nothing on it", async () => {
+  it("[TC-PDAUTO-260] leaves every other step as it was: a command that was refused starts over with that refusal alone on it", async () => {
     const h = await harness();
     const { runId } = await h.start(engineFlow([{ id: "build", type: "host.exec", config: { hostId: HOST, command: "build", args: [] } }], [["start", "build"]]));
     await h.answerExec(0, busy);
-    expect((await h.steps(runId)).get("build")).toMatchObject({ status: "queued", attempt: 1, output: null });
+    expect((await h.steps(runId)).get("build")).toMatchObject({
+      status: "queued", attempt: 1,
+      // As a question that was not sent: its code and its sentence, and no result that would read like a command that failed.
+      output: { firstStartedAt: expect.any(String), previousAttempts: [{ startedAt: expect.any(String), at: expect.any(String), code: "EXEC_BUSY", message: "The host was already running its maximum of commands" }] },
+    });
+    expect((await h.steps(runId)).get("build")?.output).not.toHaveProperty("previousAttempts.0.exitCode");
     await later(h);
     expect(h.execs.map((one) => one.command)).toEqual(["build", "build"]);
   });

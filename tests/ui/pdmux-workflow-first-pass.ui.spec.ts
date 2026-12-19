@@ -1,6 +1,7 @@
 import { type APIRequestContext } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A repeat group whose first step is a command that reads what the group's last step said. In the first pass nothing has said
@@ -72,8 +73,7 @@ test("[TC-PDAUTO-163] [TC-PDAUTO-173] a command in the first pass is held, and t
       await page.setViewportSize({ width, height });
       await ready(page, `/workflows/runs/${runId}`);
       await expect(page.getByTestId("workflow-run-handoff-message")).toHaveText("The checks said: —");
-      const entry = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="clean"]');
-      await entry.click();
+      await openStepLine(page, "clean");
       // The sentence of the reader's language names what was missing and the condition to add.
       const main = page.getByTestId("workflow-run-main");
       await expect(main).toContainText("nodes.check.output.stdout");

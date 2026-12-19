@@ -8,7 +8,10 @@ import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
 import { assertTraceCaller } from "./trace-input";
+import { firstStartedAt, launchedAt, withoutTranscripts } from "./exec-attempts";
 import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
+import type { JudgeApiKey } from "./judge-login";
+import { commandCost, judgeApiKey } from "./run-costs";
 import type { DryRunFiles } from "./dry-run-files";
 import { assertFilled, assertNodeRunPerson, onlyNode, putIn, type NodeRunInput } from "./node-run";
 import { tracedInputs } from "./trace-inputs";
@@ -176,6 +179,7 @@ export interface StepView {
   nodeId: string;
   nodeType: string;
   status: string;
+  /** How often it was tried again: 0 on the first try, 1 on the second. */
   attempt: number;
   branch: string | null;
   code: string | null;
@@ -201,6 +205,9 @@ export interface StepView {
   /** On an approval waiting for its answer, for the person reading the run: whether they may answer it, and who may. */
   answer?: ApprovalAnswerView;
   createdAt: string;
+  /** When its first attempt began, or the earliest start that is known (`firstStartedAt`); as `startedAt` on a step that was tried once. */
+  firstStartedAt: string | null;
+  /** When the attempt it is on, or ended with, began: what its time limit counts from. */
   startedAt: string | null;
   finishedAt: string | null;
 }
@@ -228,6 +235,17 @@ export interface RunDetail extends RunView {
    * step reported one. Steps carried over from the run this one continues are not in it: that run's own page has them.
    */
   judgeCostUsd: number | null;
+  /**
+   * Whether the answers `judgeCostUsd` sums ran with an API key, as their CLI said: `none` when every one ran without (a
+   * subscription, or another way of signing in: not a word on billing), `key` when every one ran with one, `mixed` when some
+   * did; null when that is not known. Null for a read-tier key.
+   */
+  judgeApiKey: JudgeApiKey | null;
+  /**
+   * The sum of what the run's commands said they cost (`report: true` on a `host.exec`), every attempt and every pass counted,
+   * in US dollars; null when none did. Not in `judgeCostUsd`; carried-over steps are left out as there. Null for a read-tier key.
+   */
+  commandCostUsd: number | null;
   /** True while it waits only because its workflow is switched off: it goes on when a person switches that on. */
   held: boolean;
   /**
@@ -337,20 +355,14 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: 
 }
 
 /**
- * A run as a reader below `operate` gets it (`readsHostPaths`): a session step's
- * `transcriptPath`, where the AI CLI keeps its conversation on the host, is left out, and the
- * conversation's id stays. Takes a run, or an answer that holds one as `run`.
+ * A run as a reader below `operate` gets it (`readsHostPaths`): a step's
+ * `transcriptPath`, where the AI CLI keeps its conversation on the host, is left out, in a
+ * command's earlier attempts and in the line it reported it with too, and the conversation's id stays. Takes a run, or an answer that holds one as `run`.
  */
 export function runForReader<T extends { steps: StepView[] } | { run: RunDetail }>(value: T, hostPaths: boolean): T {
   if (hostPaths) return value;
   if (!("steps" in value)) return { ...value, run: runForReader(value.run, false) };
-  if (!value.steps.some((step) => step.output && "transcriptPath" in step.output)) return value;
-  const steps = value.steps.map((step) => {
-    if (!step.output || !("transcriptPath" in step.output)) return step;
-    const { transcriptPath: _path, ...output } = step.output;
-    return { ...step, output };
-  });
-  return { ...value, steps };
+  return { ...value, steps: value.steps.map((step) => (step.output ? { ...step, output: withoutTranscripts(step.output) } : step)) };
 }
 
 /**
@@ -424,7 +436,8 @@ function stepView(step: WorkflowStep): StepView {
     cleanup: step.cleanup === true,
     pass: step.pass ?? 0,
     createdAt: step.createdAt.toISOString(),
-    startedAt: step.startedAt?.toISOString() ?? null,
+    firstStartedAt: firstStartedAt(step),
+    startedAt: (launchedAt(step) ?? step.startedAt)?.toISOString() ?? null,
     finishedAt: step.finishedAt?.toISOString() ?? null,
   };
 }
@@ -870,6 +883,8 @@ export class WorkflowsService {
       definition: run.definition ? (JSON.parse(run.definition) as WorkflowDefinition) : null,
       changes: run.changes ?? [],
       judgeCostUsd: judgeCost(read.steps),
+      judgeApiKey: judgeApiKey(read.steps),
+      commandCostUsd: commandCost(read.steps),
       held: run.status === "queued" && (await heldBack(this.repos.runs, run.id)),
       stopped: await this.engine.stoppedLeases(run),
       typedSinceEnd: await this.engine.typedSinceEnd(run, steps),

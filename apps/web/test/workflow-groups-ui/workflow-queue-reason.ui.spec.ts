@@ -58,7 +58,9 @@ for (const size of [{ name: "desktop", width: 1440, height: 900 }, { name: "phon
   test(`[TC-PDAUTO-278] the judge's unanswered question and a queued reason do not collide, ${size.name}`, async ({ page }) => {
     await page.setViewportSize(size);
     await runPage(page, "lang=en", run("run-1", { status: "needs-attention", startedAt: at, steps: [judge] }));
-    const line = page.getByText(en.workflows.runView.judge.unanswered.replace("{question}", "2"));
+    // The card above says that no answer came; which question it was is in the step, opened from its own line.
+    await page.getByTestId("workflow-timeline-entry").click();
+    const line = page.getByTestId("workflow-timeline-open").getByText(en.workflows.runView.judge.unanswered.replace("{question}", "2"));
     await expect(line).toBeVisible();
     const box = (await line.boundingBox())!;
     expect(box.x + box.width).toBeLessThanOrEqual(size.width + 0.5);

@@ -1,6 +1,7 @@
 import { type APIRequestContext, type Page } from "@playwright/test";
 import { test, expect } from "../helpers/pdmux-test";
 import { ready } from "../helpers/pdmux-hydration";
+import { openStepLine } from "../helpers/workflow-step";
 
 /**
  * A dry run (`docs/WORKFLOWS.md` §dry runs): the run dialog's switch says what still runs for
@@ -140,7 +141,7 @@ test("[TC-PDWEB-232] a step a dry run held back says so, and what it would have 
       await ready(page, `/workflows/runs/${runId}`);
       const line = page.locator('[data-testid="workflow-timeline-entry"][data-node-id="tell"]');
       await expect(line.getByTestId("workflow-timeline-not-sent")).toBeVisible();
-      await line.click();
+      await openStepLine(page, "tell");
       const detail = page.getByTestId("workflow-step-would-send");
       await expect(detail).toHaveAttribute("data-kind", "notify");
       await expect(page.getByTestId("workflow-step-not-sent")).toBeVisible();
