@@ -104,18 +104,19 @@ test.describe("[TC-PDWEB-254] a person reads and leaves a session's notes from i
       const row = await sidebarRow(page);
       const mark = row.locator("[data-pdmux-notes]");
       await expect(mark).toHaveAttribute("data-pdmux-notes", "1");
-      // Quiet: the muted colour of the row's other marks, never a status colour, and not a row
-      // in the needs-you group.
+      // Quiet: the muted colour of the row's other marks, or the name's while nothing goes on
+      // there (the note then waits for somebody). Never a status colour, and not a row in the
+      // needs-you group.
       const colours = await row.evaluate((element) => {
         const notes = element.querySelector("[data-pdmux-notes]")!;
-        const muted = document.createElement("span");
-        muted.className = "text-muted-foreground";
-        element.append(muted);
-        const pair = [getComputedStyle(notes).color, getComputedStyle(muted).color];
-        muted.remove();
+        const quiet = document.createElement("span");
+        quiet.className = notes.getAttribute("data-pdmux-notes-waiting") === "true" ? "text-foreground" : "text-muted-foreground";
+        element.append(quiet);
+        const pair = [getComputedStyle(notes).color, getComputedStyle(quiet).color];
+        quiet.remove();
         return pair;
       });
-      expect(colours[0], "the count is not muted").toBe(colours[1]);
+      expect(colours[0], "the count is not quiet").toBe(colours[1]);
       await expect(mark).not.toHaveClass(/text-status-/);
       await expect(page.getByTestId("session-list-attention").locator(`[data-pdmux-session='${workerSession()}']`)).toHaveCount(0);
 

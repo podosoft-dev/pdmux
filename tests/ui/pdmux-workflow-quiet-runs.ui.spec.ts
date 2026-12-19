@@ -53,14 +53,22 @@ async function create(request: APIRequestContext, definition: Record<string, unk
   return { id, token: ((await hook.json()) as { token: string }).token };
 }
 
+// A server reads the workflows switch again only every 3 seconds.
+const SWITCH_LAG_MS = 5_000;
 let delivery = 0;
 async function fire(request: APIRequestContext, token: string, times: number): Promise<void> {
   const stamp = Date.now().toString(36);
+  const switchedBy = Date.now() + SWITCH_LAG_MS;
   for (let done = 0; done < times; done += 1) {
     delivery += 1;
     for (let attempt = 0; ; attempt += 1) {
       const sent = await request.post(`/api/workflows/hooks/${token}`, { headers: { "x-pdmux-delivery": `quiet-${stamp}-${delivery}` }, data: { n: delivery } });
       if (sent.status() < 300) break;
+      if (sent.status() === 403 && (await sent.text()).includes("WORKFLOWS_DISABLED") && Date.now() < switchedBy) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        attempt -= 1;
+        continue;
+      }
       // The route's own limit (60 a minute for a token): wait the window out, and give up after a few.
       expect(sent.status(), await sent.text()).toBe(429);
       expect(attempt, "the webhook limit did not lift").toBeLessThan(3);

@@ -119,7 +119,7 @@ test.describe("personal notices in a browser", () => {
     await expect(device).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("notice-bell")).toHaveAttribute("aria-checked", "false");
     await page.getByTestId("notice-kind-finished").click();
-    await expect.poll(() => stored(page)).toEqual({ enabled: true, kinds: { waiting: true, finished: false, approval: true, program: true }, bell: false });
+    await expect.poll(() => stored(page)).toEqual({ enabled: true, kinds: { waiting: true, finished: false, approval: true, program: true, note: true }, bell: false });
 
     // Kept: a reload reads the same switches.
     await openTab(page);
