@@ -139,7 +139,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
 import { agentRunCommand, agentRunWouldSend, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
-import { AgentRunJobs, conversationBusy, heldJob, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
+import { AgentRunJobs, conversationBusy, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -339,7 +339,7 @@ function patternRetry(code: string): Retry {
   return code === "PATTERN_BUSY" ? "auto" : "never";
 }
 
-const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
+const RETRYABLE = new Set(["HOST_OFFLINE", "AGENT_BUSY", "SESSION_BUSY", "EXEC_BUSY", "JOB_LIMIT", "QUEUE_EXPIRED", "AUTOMATION_PAUSED", "DISPATCH_NOT_SENT"]);
 
 const ACTIVE_STEP: readonly WorkflowStepStatus[] = ["queued", "running", "waiting"];
 /** The `wakeKind` of a failed step nobody took (`failuresDropped`): until it is told, and from then on, so that it is told once (`tellDropped`). */
@@ -1232,14 +1232,14 @@ export class WorkflowEngine {
       wake: (stepId, delayMs) => this.wake(stepId, delayMs),
       wakeWaiting: (key) => this.wakeWaiting("job", key),
       wakePlaces: (resources) => this.wakeSlotWaiters(resources),
-      closed: async (step) => {
-        await this.letGo(step.id);
+      closed: (step) => this.jobStepClosed(step),
+      answered: async (step, hostId, result) => {
         const run = await this.repos.runs.findOne({ where: { id: step.runId } });
-        if (!run) return;
-        this.changed(run.organizationId);
-        if (run.cleanupStatus === "running") await this.bumpCleanup(run);
-        // Its job kept the run's place and its lock group (`hasPlace`): the next run may start now.
-        else if (FINAL_RUN.includes(run.status)) await this.wakeNext(run);
+        if (!run) return false;
+        const node = (await this.runDefinition(run)).definition.nodes.find((candidate) => candidate.id === step.nodeId);
+        const reading = node ? execReading(node, step.output) : { command: heldJob(step)?.command ?? "", argCount: 0 };
+        await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, result, reading);
+        return true;
       },
       lateCost: (stepId, jobId, said) => this.addLateCost(stepId, jobId, totalOfJob(said)),
       counted: async (step, said, write) => {
@@ -1251,6 +1251,17 @@ export class WorkflowEngine {
       },
       runOf: (runId) => this.repos.runs.findOne({ where: { id: runId } }),
     });
+  }
+
+  /** A step was closed whose job its ended run had waited for: its places and its live output go, and what waited goes on. */
+  private async jobStepClosed(step: WorkflowStep): Promise<void> {
+    await this.letGo(step.id);
+    const run = await this.repos.runs.findOne({ where: { id: step.runId } });
+    if (!run) return;
+    this.changed(run.organizationId);
+    if (run.cleanupStatus === "running") await this.bumpCleanup(run);
+    // Its job kept the run's place and its lock group (`hasPlace`): the next run may start now.
+    else if (FINAL_RUN.includes(run.status)) await this.wakeNext(run);
   }
 
   /** Wires what other parts of pdmux report later; a port left out keeps its null default. */
@@ -1658,14 +1669,14 @@ export class WorkflowEngine {
   }
 
   /**
-   * ⚠ NO SECOND CLAUDE BESIDE THE FIRST: an ended run goes on, in itself or in another, only once its job is gone or its host could not
+   * ⚠ NO SECOND CLAUDE BESIDE THE FIRST, nor a second command that runs detached: an ended run goes on, in itself or in another, only once its job is gone or its host could not
    * confirm that (`AgentRunJobs.close`, 45 s at most). After that the run may go on, and an `agent.run` in it still waits until the host
    * has said that the old job is gone (`AgentRunJobs.earlier`). The sentence holds for a step that is tried again too: after the stop, that is
    * refused for good (`RUN_NOT_RESUMABLE`), and continuing is what is left.
    */
   private jobsGone(run: WorkflowRun, steps: readonly WorkflowStep[]): void {
     if (!FINAL_RUN.includes(run.status) || !steps.some((step) => heldJob(step) && ACTIVE_STEP.includes(step.status))) return;
-    throw new AppException("AGENT_RUN_STOPPING", "Claude, which this run started, is still being stopped; continue the run from a step once it has stopped", 409, { revision: run.revision });
+    throw new AppException("AGENT_RUN_STOPPING", "What this run started on a host is still being stopped; continue the run from a step once it has stopped", 409, { revision: run.revision });
   }
 
   /** What continuing `from` at `nodeId` would carry over and run again; refused as `continueRun` would. Writes nothing. */
@@ -2921,7 +2932,7 @@ export class WorkflowEngine {
       const stopped = step.pass > 0 ? group?.status === "failed" ? group.nodeId : null : step.nodeId;
       if (stopped !== null && workflowFrontier(definition, ownStates(steps)).unhandled.includes(stopped)) {
         // A branch the failure cut off may have sent something; opening the run would leave it cancelled half-way.
-        if (steps.some((candidate) => candidate.code === "RUN_ENDED" || (candidate.nodeType === "agent.run" && candidate.status === "cancelled"))) {
+        if (steps.some((candidate) => candidate.code === "RUN_ENDED" || (JOB_STEPS.includes(candidate.nodeType) && candidate.status === "cancelled"))) {
           throw new AppException("RUN_NOT_RESUMABLE", "Other steps were stopped when this run failed; start a new run instead", 409, { revision: run.revision });
         }
         return steps;
@@ -3059,7 +3070,9 @@ export class WorkflowEngine {
       return;
     }
     if (!cleanup && FINAL_RUN.includes(run.status)) {
-      await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
+      const ended = await this.closeStep(step, "cancelled", "RUN_ENDED", "The run ended before this step finished");
+      // A command that ran detached and has been stopped now: the clean-up and the next run waited for that.
+      if (ended && step.nodeType === "host.exec") await this.jobStepClosed(step);
       return;
     }
     // ⚠ HERE, NOT ONLY IN THE SWEEP: the last attempt's deadline job is still queued, and a resume wakes every step.
@@ -4329,7 +4342,9 @@ export class WorkflowEngine {
   }
 
   private async exec(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult | NotYet> {
-    if (step.dispatchId) {
+    const job = heldJob(step);
+    if (job && !startsJob(step)) return this.agentRuns.look(step);
+    if (step.dispatchId && !job) {
       const result = await this.awaitExecOutcomes(run, definition, node, step);
       // What the command answered takes the output's place; which attempts lost their answer stays beside it.
       return "output" in result && result.output ? { ...result, output: { ...keptLost(step.output), ...result.output } } : result;
@@ -4348,8 +4363,36 @@ export class WorkflowEngine {
     const tooLong = commandTextProblem(node.type, filled.rendered.fields);
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
+    if (node.config.detached === true) return this.launchDetached(run, node, step, hostId, args, cwd);
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
     return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { ...execReading(node, null), live: true });
+  }
+
+  /**
+   * The same as a job of its host (`detached`), which goes on without its agent, its connection and this server (`agent-run-jobs.ts`). Its end is
+   * read as any command's answer, so the step ends, is tried again and is asked again later as one that does not run detached.
+   */
+  private async launchDetached(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, hostId: string, args: string[], cwd: string | undefined): Promise<StepResult | NotYet> {
+    const { jobs } = this.deps;
+    if (!jobs) return fail("EXEC_DETACHED_UNSUPPORTED", "This server does not run jobs on hosts");
+    const call = { command: String(node.config.command), args, cwd, timeoutMs: Number(node.config.timeLimitMinutes) * 60_000 };
+    if (step.dispatchId !== null) return this.agentRuns.start(run, step, hostId, call);
+    const host = await this.deps.hosts.getView(run.organizationId, hostId);
+    if (!host.enabled) return fail("HOST_DISABLED", "This host is disabled");
+    const ability = jobs.ability(hostId);
+    if (ability === "none") {
+      if (host.os?.toLowerCase().startsWith("windows")) return fail("EXEC_DETACHED_UNSUPPORTED", "A command cannot run detached on a Windows host, so nothing was started. Choose a Linux or macOS host, or take detached out");
+      return fail(AGENT_TOO_OLD, "This host's agent cannot run a command detached yet, so nothing was started. Update the agent from the dashboard and try again");
+    }
+    if (ability === "away") {
+      // As of any command that could not be sent: a wait for "not finished yet" goes on, and `retry` asks again.
+      const later = node.retry?.pending ? nextUnsentCall(step.output, node.retry.pending, this.now()) : null;
+      const message = "The host is not connected, so nothing was started";
+      return later ? { kind: "later", ...later, code: "HOST_OFFLINE", message } : fail("HOST_OFFLINE", message, "auto");
+    }
+    // Beside an earlier job of the workflow that may still run there nothing starts: in line until its place is free.
+    if (await this.agentRuns.earlier(hostId, run.workflowId)) return { kind: "blocked", wakeKey: `host:${hostId}:job`, hostId };
+    return this.agentRuns.start(run, step, hostId, call);
   }
 
   /**
@@ -4538,7 +4581,9 @@ export class WorkflowEngine {
       const answered = answer(step.output);
       if (!answered) return "there";
       const asRead = tries < ANSWER_TRIES ? { updatedAt: step.updatedAt } : {};
-      const moved = await steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answered, updatedAt: this.date() }));
+      // Of a job the step may still have hours to wait: the sweep looks at it soon, should the wake that follows be lost.
+      const soon = heldJob(step) ? { wakeAt: this.date() } : {};
+      const moved = await steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answered, ...soon, updatedAt: this.date() }));
       if (moved.affected) return "written";
     }
   }
@@ -4641,9 +4686,12 @@ export class WorkflowEngine {
     }
     const output = { ...base, exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated, timedOut: result.timedOut };
     const code = typeof result.code === "string" ? result.code : null;
+    // A command whose folder is not there, for one, ended with -1 where it does not run detached, and the node's `retry` is for both.
+    if (result.sent === false && code === JOB_START_FAILED) return fail(code, String(result.message ?? ""), "policy", output);
     if (result.sent === false) return fail(code ?? "EXEC_NOT_SENT", String(result.message ?? ""), code && RETRYABLE.has(code) ? "auto" : "never", output);
     if (code === "AGENT_SILENT") return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "The agent went silent while the command ran", output, lost: "silent" };
     if (code === "EXEC_BUSY") return fail(code, "The host was already running its maximum of commands", "auto", output);
+    if (code === JOB_LOST) return { kind: "attention", code: "EXEC_UNCONFIRMED", message: "The host can no longer say how the command ended: it restarted, or what watched the command was ended. The command may have done its work", output, lost: "no-result" };
     if (code) return fail(code, String(result.message ?? code), "never", output);
     if (result.timedOut === true) return fail("EXEC_TIMEOUT", "The command ran past its time limit", "policy", output);
     if (result.exitCode === 0) return done("succeeded", { output });
@@ -4997,7 +5045,7 @@ export class WorkflowEngine {
     }
     // ⚠ A PERSON MAY HAVE OPENED IT MEANWHILE (`claude --resume` in a session): two that work in one conversation lose each other's turns.
     if (resumed && !resent && (host.sessions ?? []).some((session) => session.activity?.conversation?.id === resumed)) return conversationBusy("a session on the host has it open");
-    const started = await this.agentRuns.start(run, step, host.id, command, prompt, cwd, resumed);
+    const started = await this.agentRuns.start(run, step, host.id, { ...command, stdin: prompt, cwd, resumed });
     const inLine = started.kind === "blocked" ? standsInLine(step.output, this.now()) : null;
     return started.kind === "blocked" && inLine ? { ...started, output: inLine } : started;
   }
@@ -6229,8 +6277,8 @@ export class WorkflowEngine {
 
   /** Ends an open step from outside its own look; false when it was not this call that ended it. */
   private async closeStep(step: WorkflowStep, status: WorkflowStepStatus, code: string, message: string): Promise<boolean> {
-    // ⚠ NOT BEFORE ITS JOB IS GONE: Claude would work on in a step that says it was stopped.
-    if (step.nodeType === "agent.run" && (await this.agentRuns.close(step, { status, code, message }))) return false;
+    // ⚠ NOT BEFORE ITS JOB IS GONE: Claude, or a command that runs detached, would work on in a step that says it was stopped.
+    if (JOB_STEPS.includes(step.nodeType) && (await this.agentRuns.close(step, { status, code, message }))) return false;
     const moved = await this.repos.steps.update(
       { id: step.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) },
       { status, code, message, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date() },
@@ -6471,7 +6519,7 @@ export class WorkflowEngine {
       return;
     }
     // A job the run started is being stopped: what cleans up after it waits until it is gone (`AgentRunJobs.close`, 45 s at most).
-    if (await this.repos.steps.count({ where: { runId, cleanup: false, nodeType: "agent.run", status: In(ACTIVE_STEP as WorkflowStepStatus[]) } })) return;
+    if (await this.repos.steps.count({ where: { runId, cleanup: false, nodeType: In([...JOB_STEPS]), status: In(ACTIVE_STEP as WorkflowStepStatus[]) } })) return;
     const { definition } = await this.runDefinition(run);
     const entry = cleanupEntryOf(definition);
     if (!entry) {

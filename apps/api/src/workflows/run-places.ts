@@ -20,15 +20,15 @@ const PLACED_RUN: readonly WorkflowRunStatus[] = ["running", "paused", "needs-at
 const HOLDERS_NAMED = 10;
 
 /**
- * The runs with a job on a host (`agent.run`) that is not over: in an ended run, one that is being stopped. The step leaves these
+ * The runs with a job on a host (`agent.run`, and a `host.exec` that runs detached) that is not over: in an ended run, one that is being stopped. The step leaves these
  * statuses when its host says the job is gone, or when that could not be confirmed (`AgentRunJobs.close`), so nobody waits for ever.
  * ⚠ NOT TIED TO THE OUTER ROW: the database reads it once, not once for every run a workflow ever had.
  */
-export const WITH_JOB = `SELECT "j"."runId" FROM "workflow_steps" "j" WHERE "j"."status" IN ('queued', 'running', 'waiting') AND "j"."nodeType" = 'agent.run' AND "j"."dispatchId" IS NOT NULL`;
+export const WITH_JOB = `SELECT "j"."runId" FROM "workflow_steps" "j" WHERE "j"."status" IN ('queued', 'running', 'waiting') AND "j"."nodeType" IN ('agent.run', 'host.exec') AND "j"."dispatchId" IS NOT NULL`;
 
 /**
  * True of a row that has a place. A run in clean-up has one too: it is undoing what it did on the same host. So has an ended one whose
- * job is still being stopped: Claude may be writing in the folder the next run works in. A run of one node
+ * job is still being stopped: it may be writing in the folder the next run works in. A run of one node
  * (`onlyNodeId`) has none: a person trying a prompt must not make a schedule's run wait, or be skipped.
  */
 export function hasPlace(alias: string): string {

@@ -583,6 +583,10 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			args: { kind: 'templates', maxLength: 64 },
 			cwd: { kind: 'template', maxLength: 1024 },
 			execTimeoutMs: { kind: 'number', min: 1_000, max: 600_000 },
+			// Runs as a job of its host, which outlives the connection, the agent and the server, for longer than `execTimeoutMs`
+			// goes. ⚠ ITS LIMIT HAS NO DEFAULT, as an agent.run's has none.
+			detached: { kind: 'boolean' },
+			timeLimitMinutes: { kind: 'number', min: 1, max: AGENT_RUN_MINUTES_MAX },
 			// A command that only checks: a run that did nothing else is not announced (run-acts.ts).
 			readOnly: { kind: 'boolean' },
 			// ⚠ OFF UNLESS THE AUTHOR SAYS SO. Its `pdmux-report: ` lines are read for what its own AI cost and where that
@@ -2237,6 +2241,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if ((node.type === 'agent.start' || node.type === 'agent.run') && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass: true on the workflow, which only a fleet administrator can save', at);
 		}
+		if (node.type === 'host.exec') detachedIssues(node, cleanup.has(node.id), path, at, issues);
 		if (node.type === 'agent.run' && node.config.resume !== undefined) resumeIssues(node, byId, ancestors, path, at, issues);
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
@@ -2296,6 +2301,18 @@ function taskIssues(config: Record<string, unknown>, path: string, at: { nodeId:
 			issues.add(`${path}.text`, 'TASK_PATH_UNNAMED', 'Name {{ task.resultPath }} in the prompt, so the CLI knows where to write its result', at);
 		}
 	}
+}
+
+/** A `host.exec` with `detached: true` has a time limit of its own, and one without has none. */
+function detachedIssues(node: WorkflowNode, inCleanup: boolean, path: string, at: { nodeId: string }, issues: Issues): void {
+	const { detached, timeLimitMinutes, execTimeoutMs } = node.config;
+	if (detached !== true) {
+		if (timeLimitMinutes !== undefined) issues.add(`${path}.timeLimitMinutes`, 'EXEC_DETACHED_LIMIT', 'timeLimitMinutes is the limit of a command that runs detached: add detached: true, or use execTimeoutMs (10 minutes at most)', at);
+		return;
+	}
+	if (inCleanup) issues.add(`${path}.detached`, 'CLEANUP_DETACHED', 'A clean-up has one short time limit for all of its steps, so a command in it cannot run detached: take detached out', at);
+	if (timeLimitMinutes === undefined) issues.add(`${path}.timeLimitMinutes`, 'FIELD_REQUIRED', 'A command that runs detached says how long it may run (timeLimitMinutes)', at);
+	if (execTimeoutMs !== undefined) issues.add(`${path}.execTimeoutMs`, 'EXEC_DETACHED_LIMIT', 'A command that runs detached has timeLimitMinutes as its one limit: take execTimeoutMs out', at);
 }
 
 /**

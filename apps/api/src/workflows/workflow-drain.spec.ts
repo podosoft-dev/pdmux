@@ -324,11 +324,11 @@ describe("[TC-PDAUTO-526] ready, and who still waits", () => {
     expect(await h.serverDrain.view()).toMatchObject({ state: "ready", waitingForPerson: 1 });
   });
 
-  it("[TC-PDAUTO-526] a job of an ended run that is still being stopped counts as clean-up", async () => {
+  it.each(["agent.run", "host.exec"])("[TC-PDAUTO-526] a job of an ended run that is still being stopped counts as clean-up: %s", async (nodeType) => {
     const h = await drainFixture();
     const id = await go(h, await make(h, running("Work", "echo")));
     await h.answer("echo");
-    await h.db.getRepository(WorkflowStep).update({ runId: id, nodeId: "cmd" }, { nodeType: "agent.run", status: "waiting", wakeKind: "job", dispatchId: crypto.randomUUID() });
+    await h.db.getRepository(WorkflowStep).update({ runId: id, nodeId: "cmd" }, { nodeType, status: "waiting", wakeKind: "job", dispatchId: crypto.randomUUID() });
     await on(h);
     expect(await h.serverDrain.view()).toMatchObject({ state: "draining", running: 0, cleanups: 1 });
   });

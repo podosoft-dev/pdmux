@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import type { AgentJobStart, AgentJobState } from "@pdmux/protocol";
+import type { AgentJobStart, AgentJobState, ExecResult } from "@pdmux/protocol";
 import { In, IsNull, type Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
@@ -9,13 +9,16 @@ import type { AutomationSlots } from "../automation/automation-slots";
 import type { AgentJobsService } from "../agents/agent-jobs.service";
 import type { LiveOutputs } from "../agents/live-output";
 import { ProductLogger } from "../logging/product-logger";
-import { AGENT_RUN_GRACE_MS, AGENT_RUN_REMEMBERED_MS, AGENT_RUN_STOP_WAIT_MS, HOST_JOB_CAPACITY, HOST_SAID, jobTimeLeft, readAgentRunEnd, waitStands, type AgentRunCommand, type AgentRunEnd } from "./agent-run";
+import { AGENT_RUN_GRACE_MS, AGENT_RUN_REMEMBERED_MS, AGENT_RUN_STOP_WAIT_MS, HOST_JOB_CAPACITY, HOST_SAID, jobTimeLeft, readAgentRunEnd, waitStands, type AgentRunEnd } from "./agent-run";
+import { launchedOutput } from "./exec-attempts";
 import { keptAttempts } from "./judge-attempts";
 import type { StepResult } from "./workflow-engine";
 import type { WorkflowRun, WorkflowStep, WorkflowStepStatus } from "./workflow.entity";
 
 /**
- * The jobs of `agent.run` steps: sent, waited for, stopped, and found again after a restart of this server or of an agent.
+ * The jobs of `agent.run` steps, and of `host.exec` steps that run detached: sent, waited for, stopped, and found again after a
+ * restart of this server or of an agent. The end of a command's job is read as any command's answer is (`WorkflowEngine.finishExec`), and from then on the
+ * step keeps nothing of the job.
  *
  * ⚠ A JOB'S PLACE ON ITS HOST IS ITS RECORD. The row (`automation_slots`, kind `job`, its id the job's, its holder the step) is there before
  * anything is sent and goes only when the host says the job is gone. So a job whose step has ended, was tried again or was
@@ -33,6 +36,17 @@ export interface Closing {
   status: WorkflowStepStatus;
   code: string;
   message: string;
+}
+
+/** What a job is told to do. */
+export interface JobCall {
+  command: string;
+  args: string[];
+  timeoutMs: number;
+  cwd?: string | undefined;
+  stdin?: string;
+  /** The conversation it goes on in. */
+  resumed?: string | null;
 }
 
 /** What a step keeps of its job while it waits. */
@@ -69,6 +83,8 @@ export interface AgentRunDeps {
   /** A step was closed here: its places and its live output go, and its run goes on. */
   closed(step: WorkflowStep): Promise<void>;
   lateCost(stepId: string, jobId: string, said: Output): Promise<void>;
+  /** A command's job is over: its answer goes onto the step, or counts as what came too late, and its place goes back. False when its run is gone. */
+  answered(step: WorkflowStep, hostId: string, result: ExecResult & { sent: boolean }): Promise<boolean>;
   /** Runs `write`, which puts an end onto the step, with what this job cost of all that its conversation did (`countingTotal`). */
   counted(step: Pick<WorkflowStep, "runId">, said: Output, write: (said: Output, steps: Repository<WorkflowStep>) => Promise<boolean>): Promise<void>;
   runOf(runId: string): Promise<WorkflowRun | null>;
@@ -87,17 +103,27 @@ const UNCONFIRMED = "JOB_STOP_UNCONFIRMED";
 const fail = (code: string, message: string, retry: "auto" | "policy" | "never" = "never", output?: Output): StepResult => ({ kind: "done", status: "failed", code, message, retry, ...(output ? { output } : {}) });
 const attention = (code: string, message: string, output: Output, asRead?: Date): StepResult => ({ kind: "attention", code, message, output, ...(asRead ? { asRead } : {}) });
 
+/** The kinds of step whose work can be a job. */
+export const JOB_STEPS: readonly string[] = ["agent.run", "host.exec"];
+const isCommand = (step: Pick<WorkflowStep, "nodeType">): boolean => step.nodeType === "host.exec";
+/** What an output of `step` has beside its job, for a write that takes the job away or changes it. */
+const besideJob = (step: Pick<WorkflowStep, "nodeType" | "output">): Output => {
+  if (!isCommand(step)) return { ...keptAttempts(step.output) };
+  const { job: _job, ...rest } = step.output ?? {};
+  return rest;
+};
+
 /** The job a step waits for; null when it has none. */
 export function heldJob(step: Pick<WorkflowStep, "nodeType" | "output" | "dispatchId">): HeldJob | null {
-  const job = step.nodeType === "agent.run" && isOutput(step.output?.job) ? (step.output.job as unknown as HeldJob) : null;
+  const job = JOB_STEPS.includes(step.nodeType) && isOutput(step.output?.job) ? (step.output.job as unknown as HeldJob) : null;
   return job && step.dispatchId === job.id ? job : null;
 }
 
-/** Whether this step's next look may start Claude: it has no job yet, or one its host never had. */
+/** Whether this step's next look may start its job: an `agent.run` has none yet, or its host never had the one it has. */
 export function startsJob(step: Pick<WorkflowStep, "nodeType" | "output" | "dispatchId">): boolean {
-  if (step.nodeType !== "agent.run") return false;
   const job = heldJob(step);
-  return step.dispatchId === null || Boolean(job?.again && !job.stop && !job.end);
+  if (job) return Boolean(job.again && !job.stop && !job.end);
+  return !isCommand(step) && JOB_STEPS.includes(step.nodeType) && step.dispatchId === null;
 }
 
 /** The key a step waits under until its host is there. */
@@ -113,10 +139,10 @@ export class AgentRunJobs {
   }
 
   /** Takes a place on the host, records the job on the step and sends it; or sends again, under its id, one the host never had. */
-  async start(run: WorkflowRun, step: WorkflowStep, hostId: string, command: AgentRunCommand, prompt: string, cwd: string | undefined, resumed: string | null = null): Promise<StepResult> {
+  async start(run: WorkflowRun, step: WorkflowStep, hostId: string, { command, args, timeoutMs: limitMs, cwd, stdin, resumed = null }: JobCall): Promise<StepResult> {
     const before = heldJob(step);
     const jobId = before?.id ?? randomUUID();
-    const deadlineAt = before ? new Date(before.deadlineAt) : this.date(command.timeoutMs + AGENT_RUN_GRACE_MS);
+    const deadlineAt = before ? new Date(before.deadlineAt) : this.date(limitMs + AGENT_RUN_GRACE_MS);
     if (!before) {
       const family = `host:${hostId}:job`;
       const place = await this.deps.slots.claimOne(
@@ -124,8 +150,8 @@ export class AgentRunJobs {
         { id: jobId, organizationId: run.organizationId, hostId, kind: "job", holderId: step.id, expiresAt: new Date(deadlineAt.getTime() + AGENT_RUN_REMEMBERED_MS) },
       );
       if (!place) return { kind: "blocked", wakeKey: family, hostId };
-      const job: HeldJob = { id: jobId, command: command.command, cwd: cwd ?? null, ...(resumed ? { resumed } : {}), deadlineAt: deadlineAt.toISOString() };
-      const recorded = await this.deps.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: jobId, hostId, output: { ...keptAttempts(step.output), job }, updatedAt: this.date() }));
+      const job: HeldJob = { id: jobId, command, ...(isCommand(step) ? {} : { cwd: cwd ?? null }), ...(resumed ? { resumed } : {}), deadlineAt: deadlineAt.toISOString() };
+      const recorded = await this.deps.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: jobId, hostId, output: { ...(await this.launched(step)), job }, updatedAt: this.date() }));
       if (!recorded.affected) {
         await this.release(jobId);
         return fail("STEP_CONFLICT", "Another loop changed this step");
@@ -137,16 +163,16 @@ export class AgentRunJobs {
         await this.release(jobId);
         return conversationBusy("another step works in it on the host", keptAttempts(step.output));
       }
-      this.audit(run, step, hostId, { phase: "started", command: command.command, argCount: command.args.length });
+      if (!isCommand(step)) this.audit(run, step, hostId, { phase: "started", command, argCount: args.length });
     } else {
       await this.patch(step.id, jobId, (held) => ({ ...held, again: false }));
     }
-    const timeoutMs = jobTimeLeft(command.timeoutMs, deadlineAt.getTime(), this.deps.now());
+    const timeoutMs = jobTimeLeft(limitMs, deadlineAt.getTime(), this.deps.now());
     if (timeoutMs !== null) {
       const stream = this.deps.jobs.streams(hostId);
       if (!before) this.deps.live?.begin(jobId, hostId, step.id, stream);
       const job: AgentJobStart = {
-        jobId, command: command.command, args: command.args, cwd: cwd ?? null, timeoutMs, stdin: prompt,
+        jobId, command, args, cwd: cwd ?? null, timeoutMs, ...(stdin !== undefined ? { stdin } : {}),
         context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId },
         ...(stream ? { stream } : {}),
       };
@@ -156,8 +182,14 @@ export class AgentRunJobs {
     return this.waiting(jobId, hostId, deadlineAt, deadlineAt);
   }
 
+  /** What the output holds as the job is sent. ⚠ A COMMAND'S AS IT IS NOW, not when this look began: an earlier attempt's cost may have come since. */
+  private async launched(step: WorkflowStep): Promise<Output> {
+    if (!isCommand(step)) return besideJob(step);
+    return launchedOutput((await this.deps.steps.findOne({ where: { id: step.id } }))?.output, this.date());
+  }
+
   /**
-   * A step whose next look would start Claude, while its run or the organization's automation is paused. Its wait for a host
+   * A step whose next look would start its job, while its run or the organization's automation is paused. Its wait for a host
    * stands still. ⚠ A JOB ITS HOST NEVER HAD IS GIVEN UP, with its place: a pause can outlast the job's time and the place's.
    * After the pause the step makes a new one, with its whole time; should the old start turn up after all, it is stopped (`take`).
    */
@@ -170,9 +202,9 @@ export class AgentRunJobs {
       if (output) await this.deps.steps.update(here, stepPatch({ output, updatedAt: this.date() }));
       return;
     }
-    const given = await this.deps.steps.update(here, stepPatch({
-      dispatchId: null, deadlineAt: null, wakeAt: null, wakeKind: "job", wakeKey: step.hostId ? jobHostKey(step.hostId) : null, output: { ...keptAttempts(step.output) }, updatedAt: this.date(),
-    }));
+    // A command waits for no host: it goes back in line, as one that was not sent yet.
+    const then: Partial<WorkflowStep> = isCommand(step) ? { status: "queued", wakeKind: null, wakeKey: null } : { wakeKind: "job", wakeKey: step.hostId ? jobHostKey(step.hostId) : null };
+    const given = await this.deps.steps.update(here, stepPatch({ ...then, dispatchId: null, deadlineAt: null, wakeAt: null, output: besideJob(step), updatedAt: this.date() }));
     if (!given.affected) return;
     if (step.hostId) this.deps.live?.forget(step.hostId, job.id);
     await this.release(job.id);
@@ -211,9 +243,11 @@ export class AgentRunJobs {
   private async notConfirmed(step: WorkflowStep, why: "timeout" | "host-removed" | "ended"): Promise<StepResult> {
     const now = await this.deps.steps.findOneOrFail({ where: { id: step.id } });
     const job = heldJob(now);
+    // A command's answer came meanwhile, and took the job's place: the wake it sent looks again.
+    if (!job && isCommand(now) && now.dispatchId) return { kind: "wait", wakeKind: "job", wakeKey: now.dispatchId, hostId: now.hostId };
     if (!job) return fail("STEP_ERROR", "The job of this step is not recorded");
     if (job.end) return settled(now, job, job.end);
-    return attention(UNCONFIRMED, unconfirmedMessage(why, job), { ...keptAttempts(now.output), job: { ...job, stop: { ...job.stop, at: job.stop?.at ?? this.date().toISOString(), why, unconfirmed: true } } }, now.updatedAt);
+    return attention(unconfirmedCode(now), unconfirmedMessage(now, why, job), { ...besideJob(now), job: { ...job, stop: { ...job.stop, at: job.stop?.at ?? this.date().toISOString(), why, unconfirmed: true } } }, now.updatedAt);
   }
 
   /**
@@ -250,8 +284,8 @@ export class AgentRunJobs {
     const known = end && !(end.state === "unknown" && job.seen) && end.state !== "lost";
     const output: Output = end
       ? { ...end.said, ...jobFacts(job, end), ...keptAttempts(step.output) }
-      : { ...keptAttempts(step.output), job: { ...job, stop: { at: job.stop?.at ?? this.date().toISOString(), why: "ended", close: closing, unconfirmed: true } } };
-    const said = known ? closing : end ? { ...closing, code: "AGENT_RUN_LOST", message: LOST } : { ...closing, code: UNCONFIRMED, message: unconfirmedMessage("ended", job) };
+      : { ...besideJob(step), job: { ...job, stop: { at: job.stop?.at ?? this.date().toISOString(), why: "ended", close: closing, unconfirmed: true } } };
+    const said = known ? closing : end ? { ...closing, code: "AGENT_RUN_LOST", message: LOST } : { ...closing, code: unconfirmedCode(step), message: unconfirmedMessage(step, "ended", job) };
     const moved = await this.deps.steps.update(
       { id: step.id, dispatchId: job.id, status: In(ACTIVE), updatedAt: step.updatedAt },
       stepPatch({ ...said, output, finishedAt: this.date(), wakeKind: null, wakeKey: null, wakeAt: null, updatedAt: this.date() }),
@@ -298,6 +332,12 @@ export class AgentRunJobs {
       // The start never got there. The step sends it again, with its prompt, which is kept nowhere.
       await this.patch(stepId, jobId, (held) => (held.seen || held.end ? held : { ...held, again: true }));
       await this.deps.wake(stepId);
+      return;
+    }
+    if (step && isCommand(step) && (await this.deps.answered(step, hostId, commandAnswer(jobId, state, heldJob(step))))) {
+      this.deps.live?.forget(hostId, jobId);
+      await this.deps.wakeWaiting(jobHostKey(hostId));
+      this.deps.changed(step.organizationId);
       return;
     }
     const end = readAgentRunEnd(state);
@@ -381,7 +421,7 @@ export class AgentRunJobs {
   }
 
   /**
-   * Whether a Claude that this workflow started on the host is to stop and may still work there: it is being stopped, or that could not
+   * Whether a job that this workflow started on the host is to stop and may still work there: it is being stopped, or that could not
    * be confirmed. ⚠ NOTHING OF THE WORKFLOW STARTS BESIDE IT, as it may write in the same folder; its host is told to stop it whenever
    * it answers (`tell`). Over when the host says that it is gone or not known, and when the host is removed.
    */
@@ -453,11 +493,37 @@ export class AgentRunJobs {
 
 const LOST = "The host can no longer say how Claude's run ended: it restarted, or what watched the run was ended. Claude may have done its work. Look at the host before trying again";
 
-function unconfirmedMessage(why: "timeout" | "host-removed" | "ended", job: HeldJob): string {
-  const then = "It could not be confirmed that Claude stopped";
+const unconfirmedCode = (step: Pick<WorkflowStep, "nodeType">): string => (isCommand(step) ? "EXEC_STOP_UNCONFIRMED" : UNCONFIRMED);
+
+function unconfirmedMessage(step: Pick<WorkflowStep, "nodeType">, why: "timeout" | "host-removed" | "ended", job: HeldJob): string {
+  const who = isCommand(step) ? "the command" : "Claude";
+  const then = `It could not be confirmed that ${who} stopped`;
   if (why === "host-removed") return `${then}: the host was removed. It may still work there until its time limit`;
   const again = "pdmux asks the host again when it answers";
-  return why === "timeout" ? `The time limit passed${job.seen ? "" : ", and the host never said that Claude started"}. ${then}; ${again}` : `The run ended before this step finished. ${then}; ${again}`;
+  return why === "timeout" ? `The time limit passed${job.seen ? "" : `, and the host never said that ${who} started`}. ${then}; ${again}` : `The run ended before this step finished. ${then}; ${again}`;
+}
+
+/** The host could not start the job: no such folder, for one. Nothing ran. */
+export const JOB_START_FAILED = "JOB_START_FAILED";
+
+/** The host can no longer say how a command's job ended. */
+export const JOB_LOST = "JOB_LOST";
+
+/** How a command's job ended, as the answer of a command that did not run detached would have said it. */
+function commandAnswer(jobId: string, state: AgentJobState, held: HeldJob | null): ExecResult & { sent: boolean } {
+  const { stdout, stderr, truncated, timedOut } = state;
+  const answer = { commandId: jobId, exitCode: state.exitCode ?? -1, stdout, stderr, truncated, timedOut, code: null, message: "", sent: true };
+  const why = held?.stop?.why;
+  if (state.state === "lost" || (state.state === "unknown" && !state.code && held?.seen)) return { ...answer, code: JOB_LOST };
+  if (state.state === "unknown") {
+    const unsent = { ...answer, sent: false };
+    if (state.code === "JOB_LIMIT") return { ...unsent, code: state.code, message: "The host already runs as many jobs as it takes" };
+    if (state.code === "JOBS_UNSUPPORTED") return { ...unsent, code: "EXEC_DETACHED_UNSUPPORTED", message: "This host cannot run a command detached, so nothing was started" };
+    if (state.code) return { ...unsent, code: state.code, message: state.message || "The host started nothing" };
+    return { ...unsent, message: why === "host-removed" ? "The host was removed before the command started" : "The host did not start the command within its time limit" };
+  }
+  if (state.state === "exited" || why === "timeout") return { ...answer, timedOut: timedOut || state.state === "stopped" };
+  return { ...answer, code: "EXEC_STOPPED", message: why === "host-removed" ? "The command was stopped because its host was removed" : "The command was stopped on the host" };
 }
 
 /** A step that would go on in a conversation somebody works in. Its own `retry` may ask again. */
