@@ -139,7 +139,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
 import { agentRunCommand, agentRunWouldSend, hadConversation, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
-import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
+import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobFamily, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -4398,8 +4398,12 @@ export class WorkflowEngine {
       const message = "The host is not connected, so nothing was started";
       return later ? { kind: "later", ...later, code: "HOST_OFFLINE", message } : fail("HOST_OFFLINE", message, "auto");
     }
-    // Beside an earlier job of the workflow that may still run there nothing starts: in line until its place is free.
-    if (await this.agentRuns.earlier(hostId, run.workflowId)) return { kind: "blocked", wakeKey: `host:${hostId}:job`, hostId };
+    // Beside an earlier job of the workflow that may still run there nothing starts. ⚠ IN LINE FOR THAT JOB TO BE GONE, not for a
+    // place: one that came free would wake this step, which cannot use it, and not the one behind it, which can.
+    if (await this.agentRuns.earlier(hostId, run.workflowId)) {
+      await this.passPlaceOn(step, hostId);
+      return { kind: "blocked", wakeKey: jobHostKey(hostId), hostId };
+    }
     return this.agentRuns.start(run, step, hostId, call);
   }
 
@@ -5065,6 +5069,7 @@ export class WorkflowEngine {
     }
     // A look of its own every half minute: the old job can go between this question and the write that makes the step wait for it.
     if (!resent && (await this.agentRuns.earlier(host.id, run.workflowId))) {
+      await this.passPlaceOn(step, host.id);
       return { kind: "wait", wakeKind: "job", wakeKey: jobHostKey(host.id), hostId: host.id, wakeAt: this.date(LOAD_RECHECK_MS), output: waitsForEarlier(step.output, this.now()) };
     }
     const held = resent ? null : aiStartBlocked({ load1: host.resource?.load1 ?? null, cores: this.ports.coresOf(host.id), cpuPct: host.resource?.cpuPct ?? null, memPct: host.resource?.memPct ?? null });
@@ -6802,6 +6807,12 @@ export class WorkflowEngine {
     }
   }
 
+  /** A step that stood in line for one of the host's places for jobs and does not take it: the next in line is told, which would wait for the sweep else. */
+  private async passPlaceOn(step: WorkflowStep, hostId: string): Promise<void> {
+    const family = jobFamily(hostId);
+    if (step.wakeKind === "slot" && step.wakeKey === family) await this.wakeSlotWaiters([`${family}#0`]);
+  }
+
   /** A session dispatch reached its outcome: the step that sent it looks again. */
   async noteDispatch(row: SessionDispatch): Promise<void> {
     if (row.via !== "flow") return;
@@ -6837,7 +6848,9 @@ export class WorkflowEngine {
   }
 
   private async wakeWaiting(kind: WorkflowWakeKind, key: string): Promise<void> {
-    const steps = await this.repos.steps.find({ where: { status: "waiting", wakeKind: kind, wakeKey: key }, order: { createdAt: "ASC" }, take: 50 });
+    // A command that an earlier job holds back stands in line under its host's key (`launchDetached`).
+    const inLine = kind === "job" ? [{ status: "queued" as const, wakeKind: "slot" as const, wakeKey: key }] : [];
+    const steps = await this.repos.steps.find({ where: [{ status: "waiting", wakeKind: kind, wakeKey: key }, ...inLine], order: { createdAt: "ASC" }, take: 50 });
     for (const step of steps) await this.wake(step.id, 0, false);
   }
 

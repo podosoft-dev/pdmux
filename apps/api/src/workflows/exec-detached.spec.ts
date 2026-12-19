@@ -1,7 +1,7 @@
 import type { ExecResult } from "@pdmux/protocol";
 import { describe, expect, it } from "bun:test";
 
-import { runHarnesses, type RunHarness } from "./agent-run.fixture";
+import { refusing, runHarnesses, type RunHarness } from "./agent-run.fixture";
 import { engineFlow, HOST, ORG, OWNER } from "./engine.fixture";
 
 /** A `host.exec` that runs as a job of its host (`detached`): its end means what any command's end means, whatever restarts meanwhile. */
@@ -20,6 +20,9 @@ const ends = async (h: RunHarness, fields: Answer = {}): Promise<void> => {
   h.host.end(jobOf(h), { stdout: "", ...fields });
   await h.hear();
 };
+/** What the audit has of a command that began to run detached, and of its end. */
+const audited = (h: RunHarness): Json[] => h.audits.filter((entry) => entry.action === "workflow.exec").map((entry) => entry.metadata as Json);
+const phases = (h: RunHarness): unknown[] => audited(h).map((row) => row.phase);
 
 describe("a command that runs detached", () => {
   it("[TC-PDAUTO-520] is a job with its arguments, folder and limit, and waits past ten minutes for its end", async () => {
@@ -39,7 +42,63 @@ describe("a command that runs detached", () => {
     expect(step?.output).not.toHaveProperty("job");
     expect((await h.run(runId)).status).toBe("succeeded");
     expect(h.host.starts).toHaveLength(1);
-    expect(h.audits.filter((entry) => entry.action === "workflow.exec")).toHaveLength(1);
+    expect(phases(h)).toEqual(["started", "ended"]);
+  });
+
+  it("[TC-PDAUTO-570] is in the audit from its start on, without what its arguments say, once for each attempt and once for a wait", async () => {
+    const h = await made();
+    const { runId } = await h.start(flow(long({ args: ["--key", "s3cret"], cwd: "app" }, { retry: { attempts: 1, delayMs: 5_000, pending: { exitCodes: [75], everySec: 60, limitMinutes: 600 } } })));
+    const start = { phase: "started", command: "suite", argCount: 2, runId, workflowId: (await h.run(runId)).workflowId, nodeId: "suite" };
+    expect(h.audits.filter((entry) => entry.action === "workflow.exec")).toEqual([expect.objectContaining({ actorId: OWNER.id, targetType: "host", targetId: HOST, metadata: start })]);
+    await h.hear();
+    for (let calls = 0; calls < 3; calls++) {
+      await ends(h, { exitCode: 75 });
+      await h.later(2 * MINUTE);
+    }
+    expect(h.host.starts).toHaveLength(4);
+    // "Not finished yet" three times: one start, and of the answers the first; the last of them comes with what ends the wait.
+    expect(phases(h)).toEqual(["started", "ended"]);
+    await ends(h, { exitCode: 1 });
+    await h.later(5 * MINUTE);
+    expect(phases(h)).toEqual(["started", "ended", "ended", "ended", "started"]);
+    expect(JSON.stringify(h.audits)).not.toContain("s3cret");
+  });
+
+  it("[TC-PDAUTO-571] a place that comes free goes to the step that can use it, not to one that an earlier job of its workflow holds back", async () => {
+    const other = (id: string): Json => engineFlow([command(id, { detached: true, timeLimitMinutes: 240 })], [["start", id]]);
+    const by = { id: OWNER.id, name: OWNER.name, person: true };
+    for (const waits of ["two, from their start", "one that stood in line before"]) {
+      const h = await made();
+      const { runId, workflowId } = await h.start(flow());
+      await h.hear();
+      const held = jobOf(h);
+      await h.start(other("beside"));
+      await h.hear();
+      h.host.stubborn = true;
+      const back: string[] = [];
+      if (waits === "one that stood in line before") back.push(await h.again(workflowId));
+      await h.engine.cancel(await h.run(runId), by);
+      await h.hear();
+      // ⚠ TWO: one after the other in line for the place, they would only ever wake each other.
+      if (back.length === 0) back.push(await h.again(workflowId), await h.again(workflowId));
+      const stay = async (): Promise<void> => { for (const one of back) expect(await stepOf(h, one), waits).toMatchObject({ status: "queued", dispatchId: null }); };
+      await h.hear();
+      await stay();
+      await h.start(other("next"));
+      await h.hear();
+      expect(h.host.starts.map((start) => start.command), waits).toEqual(["suite", "beside"]);
+      h.host.stubborn = false;
+      h.host.end(h.host.starts[1]!.jobId);
+      await h.hear();
+      expect(h.host.starts.map((start) => start.command), waits).toEqual(["suite", "beside", "next"]);
+      // And what is held back starts as soon as that job is gone, without a look of the sweep.
+      h.host.end(h.host.starts[2]!.jobId);
+      await h.hear();
+      await stay();
+      h.host.end(held);
+      await h.hear();
+      expect(h.host.starts.map((start) => start.command), waits).toEqual(["suite", "beside", "next", ...back.map(() => "suite")]);
+    }
   });
 
   it("[TC-PDAUTO-520] ends as the same command ends that does not: its output, outcomes, report, retries and codes", async () => {
@@ -122,7 +181,7 @@ describe("a restart while a detached command runs", () => {
     }
   });
 
-  it("[TC-PDAUTO-521] a start the host never had is sent again under the same id, and the same end twice counts once", async () => {
+  it("[TC-PDAUTO-521] a start the host never had is sent again under the same id, and its end counts once, also said again when the host is asked", async () => {
     const h = await made();
     h.host.deaf = true;
     const { runId } = await h.start(flow(long({ report: true })));
@@ -132,21 +191,28 @@ describe("a restart while a detached command runs", () => {
     await h.back();
     expect(h.host.starts.map((start) => start.jobId)).toEqual([job!]);
     h.host.end(job!, { stdout: 'pdmux-report: {"conversationId": "7c1f0000-2222-4222-8222-000000000002", "totalCostUsd": 1.5}\n' });
-    h.host.outbox.push(...h.host.outbox);
+    // ⚠ BOTH ARE READ WHILE THE JOB HAS ITS PLACE: one after the other, the second would find the place gone and prove nothing.
+    const [end] = h.host.outbox.splice(0);
+    await Promise.all([h.engine.agentRuns.take(HOST, end!), h.engine.agentRuns.take(HOST, end!)]);
     await h.hear();
     expect(await stepOf(h, runId)).toMatchObject({ status: "succeeded", output: { costUsd: 1.5 } });
-    expect(h.audits.filter((entry) => entry.action === "workflow.exec")).toHaveLength(1);
+    expect(phases(h)).toEqual(["started", "ended"]);
   });
 
-  it("[TC-PDAUTO-521] an answer that was written down as the server went away is found by the sweep, not only at the limit", async () => {
-    const h = await made();
-    const { runId } = await h.start(flow());
-    await h.hear();
-    h.host.end(jobOf(h), { stdout: "done\n" });
-    await h.engine.agentRuns.take(HOST, h.host.outbox.splice(0)[0]!);
-    h.loseQueue();
-    await h.later(MINUTE);
-    expect((await h.run(runId)).status).toBe("succeeded");
+  it("[TC-PDAUTO-521] an answer that came as the server went away is there once the host is asked again, and none of it is half written", async () => {
+    for (const write of ["UPDATE ON workflow_steps", "DELETE ON automation_slots"] as const) {
+      const h = await made();
+      const { runId } = await h.start(flow());
+      await h.hear();
+      h.host.end(jobOf(h), { stdout: "done\n" });
+      const again = await refusing(h, write);
+      await expect(h.engine.agentRuns.take(HOST, h.host.outbox.splice(0)[0]!), write).rejects.toThrow("went away");
+      await again();
+      h.loseQueue();
+      expect(await stepOf(h, runId), write).toMatchObject({ status: "waiting", output: { job: { id: jobOf(h) } } });
+      await h.later(MINUTE);
+      expect(await stepOf(h, runId), write).toMatchObject({ status: "succeeded", output: { stdout: "done\n" } });
+    }
   });
 
   it("[TC-PDAUTO-521] a host that restarted cannot say how it ended: a person looks, or it runs again where that is allowed", async () => {
@@ -283,6 +349,22 @@ describe("where a command cannot run detached", () => {
       h.host.refuse = null;
       await h.later(5 * MINUTE);
       expect(h.host.starts, refuse).toHaveLength(refuse === "JOB_LIMIT" ? 1 : 0);
+    }
+  });
+
+  it("[TC-PDAUTO-569] one whose folder is not there follows the step's own retry, as it does when it does not run detached", async () => {
+    for (const attempts of [0, 1]) {
+      const h = await made();
+      h.host.refuse = "JOB_START_FAILED";
+      const { runId } = await h.start(flow(long({}, attempts > 0 ? { retry: { attempts, delayMs: 5_000 } } : {})));
+      await h.hear();
+      expect(await stepOf(h, runId)).toMatchObject({ status: attempts > 0 ? "queued" : "failed", attempt: attempts, code: "JOB_START_FAILED" });
+      h.host.refuse = null;
+      await h.later(5 * MINUTE);
+      expect(h.host.starts).toHaveLength(attempts);
+      if (attempts === 0) continue;
+      await ends(h);
+      expect(await stepOf(h, runId)).toMatchObject({ status: "succeeded", attempt: 1 });
     }
   });
 
