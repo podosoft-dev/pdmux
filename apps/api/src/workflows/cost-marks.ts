@@ -12,6 +12,9 @@ export interface ConversationTotal {
   totalCostUsd: number;
 }
 
+/** The same with the workflow that hears of it. */
+export type ReportedTotal = ConversationTotal & { workflowId: string };
+
 /** What a total adds to what was counted before. `below`: it is less than that, so it adds nothing. */
 export interface Growth {
   costUsd: number;
@@ -37,14 +40,13 @@ const cents = (costUsd: number): number => Math.round(costUsd * 1e9) / 1e9;
  */
 export async function countingTotal(
   manager: EntityManager,
-  workflowId: string,
-  total: ConversationTotal | null,
+  total: ReportedTotal | null,
   at: Date,
   write: (growth: Growth | null, manager: EntityManager) => Promise<boolean>,
 ): Promise<boolean> {
   if (!total) return write(null, manager);
   const postgres = manager.connection.options.type === "postgres";
-  const { conversationId, totalCostUsd } = total;
+  const { workflowId, conversationId, totalCostUsd } = total;
   const counted = async (within: EntityManager): Promise<boolean> => {
     const marks = within.getRepository(WorkflowCostMark);
     // ⚠ A ROW TO LOCK, THERE FOR THE FIRST TOTAL TOO: of two first ones, the second waits here until the first is written.

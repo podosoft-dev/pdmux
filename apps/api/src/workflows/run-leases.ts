@@ -58,6 +58,21 @@ export function heldPicks(steps: readonly WorkflowStep[]): HeldPick[] {
 const passOf = (pick: Pick<WorkflowStep, "pass">): { pass?: number } => (pick.pass > 0 ? { pass: pick.pass } : {});
 
 /**
+ * The row of the node `nodeId` that `step` reads, when that must be one that `fits`: of the same pass for a step beside it in its
+ * repeat group, and then also the one that decides when it does not fit. Where the pass went round the node, so that it has no row, and for a step
+ * outside the group, the last pass's that fits.
+ */
+export function passRowOf(definition: Pick<WorkflowDefinition, "nodes">, rows: readonly WorkflowStep[], nodeId: string, step: Pick<WorkflowStep, "nodeId" | "pass">, fits: (row: WorkflowStep) => boolean): WorkflowStep | null {
+  const groupOf = (id: string): string | undefined => definition.nodes.find((node) => node.id === id)?.group;
+  const own = rows.filter((row) => row.nodeId === nodeId);
+  const group = groupOf(nodeId);
+  const beside = group !== undefined && groupOf(step.nodeId) === group;
+  const same = beside ? own.find((row) => row.pass === step.pass) : undefined;
+  if (same) return fits(same) ? same : null;
+  return own.filter((row) => fits(row) && (!beside || row.pass < step.pass)).reduce<WorkflowStep | null>((last, row) => (last === null || row.pass > last.pass ? row : last), null);
+}
+
+/**
  * The row of the pick `pickId` whose session `step` works in, or null when there is none.
  *
  * ⚠ A STEP IN A REPEAT GROUP WORKS IN ITS OWN PASS'S SESSION. Each pass of a pick in the group is a row of its own, and each may have
@@ -66,13 +81,7 @@ const passOf = (pick: Pick<WorkflowStep, "pass">): { pass?: number } => (pick.pa
  * goes on in the session that was picked last, as does a step outside the group and a clean-up.
  */
 export function pickRowOf(definition: Pick<WorkflowDefinition, "nodes">, rows: readonly WorkflowStep[], pickId: string, step: Pick<WorkflowStep, "nodeId" | "pass">): WorkflowStep | null {
-  const groupOf = (id: string): string | undefined => definition.nodes.find((node) => node.id === id)?.group;
-  const picks = rows.filter((row) => row.nodeId === pickId);
-  const group = groupOf(pickId);
-  const beside = group !== undefined && groupOf(step.nodeId) === group;
-  const own = beside ? picks.find((row) => row.pass === step.pass) : undefined;
-  if (own) return own.status === "succeeded" ? own : null;
-  return lastPick(beside ? picks.filter((row) => row.pass < step.pass) : picks);
+  return passRowOf(definition, rows, pickId, step, (row) => row.status === "succeeded");
 }
 
 /**

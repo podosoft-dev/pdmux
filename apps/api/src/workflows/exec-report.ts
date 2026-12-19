@@ -164,7 +164,7 @@ const problemOf = (code: ReportProblemCode): { code: ReportProblemCode; message:
 
 /** The conversation's total that a report or a finished job says, when it says one. */
 export function conversationTotal({ conversationId, totalCostUsd }: { conversationId?: unknown; totalCostUsd?: unknown }): ConversationTotal | null {
-  return typeof conversationId === "string" && UUID.test(conversationId) && isReportedCost(totalCostUsd) ? { conversationId, totalCostUsd } : null;
+  return typeof conversationId === "string" && UUID.test(conversationId) && isReportedCost(totalCostUsd) ? { conversationId: conversationId.toLowerCase(), totalCostUsd } : null;
 }
 
 /** A report with what its attempt cost: as the command said, else what the conversation's total grew by (`countingTotal`). */

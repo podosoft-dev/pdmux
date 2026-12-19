@@ -39,6 +39,10 @@ export interface Closing {
 interface HeldJob {
   id: string;
   command: string;
+  /** The folder it was given; a step that goes on in its conversation works there too. */
+  cwd?: string | null;
+  /** The conversation it goes on in. */
+  resumed?: string;
   /** When the server gives the job up (`AGENT_RUN_GRACE_MS`). Set once. */
   deadlineAt: string;
   /** The host has said that it runs, or ran. */
@@ -65,6 +69,8 @@ export interface AgentRunDeps {
   /** A step was closed here: its places and its live output go, and its run goes on. */
   closed(step: WorkflowStep): Promise<void>;
   lateCost(stepId: string, jobId: string, said: Output): Promise<void>;
+  /** Runs `write`, which puts an end onto the step, with what this job cost of all that its conversation did (`countingTotal`). */
+  counted(step: Pick<WorkflowStep, "runId">, said: Output, write: (said: Output, steps: Repository<WorkflowStep>) => Promise<boolean>): Promise<void>;
   runOf(runId: string): Promise<WorkflowRun | null>;
   /** How long the removal of a host waits for its jobs to be gone. */
   leavingMs?: number;
@@ -107,7 +113,7 @@ export class AgentRunJobs {
   }
 
   /** Takes a place on the host, records the job on the step and sends it; or sends again, under its id, one the host never had. */
-  async start(run: WorkflowRun, step: WorkflowStep, hostId: string, command: AgentRunCommand, prompt: string, cwd: string | undefined): Promise<StepResult> {
+  async start(run: WorkflowRun, step: WorkflowStep, hostId: string, command: AgentRunCommand, prompt: string, cwd: string | undefined, resumed: string | null = null): Promise<StepResult> {
     const before = heldJob(step);
     const jobId = before?.id ?? randomUUID();
     const deadlineAt = before ? new Date(before.deadlineAt) : this.date(command.timeoutMs + AGENT_RUN_GRACE_MS);
@@ -118,11 +124,18 @@ export class AgentRunJobs {
         { id: jobId, organizationId: run.organizationId, hostId, kind: "job", holderId: step.id, expiresAt: new Date(deadlineAt.getTime() + AGENT_RUN_REMEMBERED_MS) },
       );
       if (!place) return { kind: "blocked", wakeKey: family, hostId };
-      const job: HeldJob = { id: jobId, command: command.command, deadlineAt: deadlineAt.toISOString() };
+      const job: HeldJob = { id: jobId, command: command.command, cwd: cwd ?? null, ...(resumed ? { resumed } : {}), deadlineAt: deadlineAt.toISOString() };
       const recorded = await this.deps.steps.update({ id: step.id, status: "running", dispatchId: IsNull() }, stepPatch({ dispatchId: jobId, hostId, output: { ...keptAttempts(step.output), job }, updatedAt: this.date() }));
       if (!recorded.affected) {
         await this.release(jobId);
         return fail("STEP_CONFLICT", "Another loop changed this step");
+      }
+      // ⚠ ASKED AFTER THIS JOB IS WRITTEN DOWN, so that of two steps that begin at once at least one sees the other. Both may: then neither
+      // starts, which is better than two.
+      if (resumed && (await this.goesOn(hostId, resumed, jobId))) {
+        await this.deps.steps.update({ id: step.id, dispatchId: jobId }, stepPatch({ dispatchId: null, output: { ...keptAttempts(step.output) }, updatedAt: this.date() }));
+        await this.release(jobId);
+        return conversationBusy("another step works in it on the host", keptAttempts(step.output));
       }
       this.audit(run, step, hostId, { phase: "started", command: command.command, argCount: command.args.length });
     } else {
@@ -289,7 +302,14 @@ export class AgentRunJobs {
     }
     const end = readAgentRunEnd(state);
     if (!end) return;
-    const kept = waited !== null && await this.patch(stepId, jobId, (held) => (held.end ? held : { ...held, ...(held.startedAt === undefined && state.startedAt ? { startedAt: isoOf(state.startedAt) } : {}), end: { ...end, endedAt: state.endedAt ? isoOf(state.endedAt) : null } }));
+    let kept = false;
+    if (step && waited) {
+      await this.deps.counted(step, end.said, async (said, steps) => {
+        const put = await this.put(stepId, jobId, (held) => (held.end ? held : { ...held, ...(held.startedAt === undefined && state.startedAt ? { startedAt: isoOf(state.startedAt) } : {}), end: { ...end, said, endedAt: state.endedAt ? isoOf(state.endedAt) : null } }), steps);
+        kept = put !== "gone";
+        return put === "written";
+      });
+    }
     // ⚠ ASKED OF THE ROW, NOT OF WHAT WAS READ ABOVE: the step can have given the job up since.
     if (!kept && step) await this.gone(step, jobId, end);
     this.deps.live?.forget(hostId, jobId);
@@ -315,8 +335,12 @@ export class AgentRunJobs {
       if (!now) return this.deps.lateCost(step.id, jobId, end.said);
       // The same end, twice: the step has ended by it.
       if (!heldJob(now)) return;
-      const moved = await this.deps.steps.update({ id: step.id, dispatchId: jobId, updatedAt: now.updatedAt }, stepPatch({ output: { ...now.output, ...end.said, goneAt: this.date().toISOString() }, updatedAt: this.date() }));
-      if (moved.affected) return;
+      let moved = false;
+      await this.deps.counted(now, end.said, async (said, steps) => {
+        moved = ((await steps.update({ id: step.id, dispatchId: jobId, updatedAt: now.updatedAt }, stepPatch({ output: { ...now.output, ...said, goneAt: this.date().toISOString() }, updatedAt: this.date() }))).affected ?? 0) > 0;
+        return moved;
+      });
+      if (moved) return;
     }
   }
 
@@ -349,6 +373,11 @@ export class AgentRunJobs {
       const job = step && ACTIVE.includes(step.status) ? heldJob(step) : null;
       return { id, step, waited: job?.id === id && !job.stop };
     });
+  }
+
+  /** Whether another job on the host goes on in this conversation. Two at once would each write their turns into the one file of it. */
+  private async goesOn(hostId: string, conversationId: string, jobId: string): Promise<boolean> {
+    return (await this.jobsOn(hostId)).some(({ id, step }) => id !== jobId && step !== null && heldJob(step)?.resumed === conversationId);
   }
 
   /**
@@ -397,20 +426,22 @@ export class AgentRunJobs {
     return released;
   }
 
-  /**
-   * Changes what an active step keeps of its job; false when it is not active, or not with this job. ⚠ READ AGAIN WHEN THE ROW MOVED: a
-   * loop and a host's word write it at once.
-   */
+  /** Changes what an active step keeps of its job; false when it is not active, or not with this job. */
   private async patch(stepId: string, jobId: string, change: (held: HeldJob) => HeldJob): Promise<boolean> {
+    return (await this.put(stepId, jobId, change, this.deps.steps)) !== "gone";
+  }
+
+  /** `same`: `change` left it as it was. ⚠ READ AGAIN WHEN THE ROW MOVED: a loop and a host's word write it at once. */
+  private async put(stepId: string, jobId: string, change: (held: HeldJob) => HeldJob, steps: Repository<WorkflowStep>): Promise<"written" | "same" | "gone"> {
     for (let tries = 1; ; tries++) {
-      const step = await this.deps.steps.findOne({ where: { id: stepId, dispatchId: jobId, status: In(ACTIVE) } });
+      const step = await steps.findOne({ where: { id: stepId, dispatchId: jobId, status: In(ACTIVE) } });
       const held = step && heldJob(step);
-      if (!step || !held) return false;
+      if (!step || !held) return "gone";
       const next = change(held);
-      if (next === held) return true;
+      if (next === held) return "same";
       const asRead = tries < PATCH_TRIES ? { updatedAt: step.updatedAt } : {};
-      const moved = await this.deps.steps.update({ id: stepId, dispatchId: jobId, status: In(ACTIVE), ...asRead }, stepPatch({ output: { ...step.output, job: next }, updatedAt: this.date() }));
-      if (moved.affected) return true;
+      const moved = await steps.update({ id: stepId, dispatchId: jobId, status: In(ACTIVE), ...asRead }, stepPatch({ output: { ...step.output, job: next }, updatedAt: this.date() }));
+      if (moved.affected) return "written";
     }
   }
 
@@ -429,9 +460,13 @@ function unconfirmedMessage(why: "timeout" | "host-removed" | "ended", job: Held
   return why === "timeout" ? `The time limit passed${job.seen ? "" : ", and the host never said that Claude started"}. ${then}; ${again}` : `The run ended before this step finished. ${then}; ${again}`;
 }
 
+/** A step that would go on in a conversation somebody works in. Its own `retry` may ask again. */
+export const conversationBusy = (by: string, output?: Output): StepResult =>
+  fail("AGENT_RUN_CONVERSATION_BUSY", `Claude was not started, because the conversation it would go on in is in use: ${by}`, "policy", output);
+
 /** What a finished step keeps of its job. */
 function jobFacts(job: HeldJob, end: HeldJob["end"]): Output {
-  return { jobId: job.id, command: job.command, ...(job.startedAt ? { startedAt: job.startedAt } : {}), ...(end?.endedAt ? { endedAt: end.endedAt } : {}), timedOut: end?.timedOut === true };
+  return { jobId: job.id, command: job.command, ...(job.cwd !== undefined ? { cwd: job.cwd } : {}), ...(job.startedAt ? { startedAt: job.startedAt } : {}), ...(end?.endedAt ? { endedAt: end.endedAt } : {}), timedOut: end?.timedOut === true };
 }
 
 /** What a step comes to by its job's end. */

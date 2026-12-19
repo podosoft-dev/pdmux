@@ -138,8 +138,8 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
-import { agentRunCommand, agentRunWouldSend, promptFits, standsInLine, waitsForEarlier, waitsForHost, type AgentRunCommand } from "./agent-run";
-import { AgentRunJobs, heldJob, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
+import { agentRunCommand, agentRunWouldSend, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
+import { AgentRunJobs, conversationBusy, heldJob, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -179,7 +179,7 @@ import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
 import { phaseOf } from "./step-phase";
-import { acknowledgedUpTo, heldPicks, lastPick, leasesToRelease, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
+import { acknowledgedUpTo, heldPicks, lastPick, leasesToRelease, passRowOf, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { drainEndOf, drainRefusal, NEVER_DRAINED, NOT_DRAINING, type DrainState, type DrainSwitch } from "./drain-switch";
 import { leaveLines } from "./workflow-drain";
@@ -1241,7 +1241,14 @@ export class WorkflowEngine {
         // Its job kept the run's place and its lock group (`hasPlace`): the next run may start now.
         else if (FINAL_RUN.includes(run.status)) await this.wakeNext(run);
       },
-      lateCost: (stepId, jobId, said) => this.addLateCost(stepId, jobId, said),
+      lateCost: (stepId, jobId, said) => this.addLateCost(stepId, jobId, totalOfJob(said)),
+      counted: async (step, said, write) => {
+        const total = conversationTotal(totalOfJob(said));
+        const run = total ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
+        await countingTotal(this.repos.steps.manager, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), (growth, manager) =>
+          // What the conversation cost in all is said where it is more than this job did.
+          write(growth && growth.costUsd !== total?.totalCostUsd ? { ...said, costUsd: growth.costUsd, totalCostUsd: total?.totalCostUsd } : said, manager.getRepository(this.repos.steps.target)));
+      },
       runOf: (runId) => this.repos.runs.findOne({ where: { id: runId } }),
     });
   }
@@ -4475,8 +4482,9 @@ export class WorkflowEngine {
         audited = rows;
         return { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...counted, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) } };
       };
+      const total = conversationTotal(reported);
       let kept = false;
-      await countingTotal(this.repos.steps.manager, run.workflowId, conversationTotal(reported), this.date(), async (growth, manager) => {
+      await countingTotal(this.repos.steps.manager, total && { ...total, workflowId: run.workflowId }, this.date(), async (growth, manager) => {
         const written = await this.writeAnswer(stepId, commandId, (held) => answer(held, withGrowth(reported, growth)), manager);
         kept = written !== "gone";
         return written === "written";
@@ -4551,7 +4559,7 @@ export class WorkflowEngine {
         continue;
       }
       const run = total ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
-      const written = await countingTotal(this.repos.steps.manager, run?.workflowId ?? "", run ? total : null, this.date(), async (growth, manager) => {
+      const written = await countingTotal(this.repos.steps.manager, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), async (growth, manager) => {
         const costUsd = typeof late.costUsd === "number" ? late.costUsd : (growth?.costUsd ?? 0);
         const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" || step.nodeType === "agent.run" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
         const moved = await manager.getRepository(this.repos.steps.target).update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
@@ -4909,7 +4917,9 @@ export class WorkflowEngine {
     if (asksBeforeNothing(node.config.permissionMode) && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
       return fail("BYPASS_NOT_ALLOWED", "Running a CLI that asks before nothing needs a fleet administrator's allowBypass");
     }
-    const target = await this.execTarget(run, definition, node, step);
+    const resumes = typeof node.config.resume === "string" ? await this.resumed(run, definition, node, step) : null;
+    if (resumes && "result" in resumes) return resumes.result;
+    const target = resumes ? resumes : await this.execTarget(run, definition, node, step);
     if ("result" in target) return target.result;
     const { hostId } = target;
     const host = await this.deps.hosts.getView(run.organizationId, hostId);
@@ -4919,20 +4929,42 @@ export class WorkflowEngine {
     if (!promptFits(prompt)) return fail("AGENT_RUN_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
     const tooLong = commandTextProblem(node.type, filled.rendered.fields);
     if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
-    const cwd = fieldOf(filled.rendered, "cwd");
-    const command = agentRunCommand(node.config);
+    const conversation = resumes?.conversation ?? null;
+    const cwd = resumes ? (conversation?.cwd ?? undefined) : fieldOf(filled.rendered, "cwd");
+    const command = agentRunCommand(node.config, conversation?.conversationId);
     const { runJob } = this.outward(run, node);
     const wouldSend = agentRunWouldSend(host.label, node.config, command, cwd, prompt);
     try {
-      return await runJob(wouldSend, () => this.startAgentRun(run, step, host, command, prompt, cwd));
+      return await runJob(wouldSend, () => this.startAgentRun(run, step, host, command, prompt, cwd, conversation?.conversationId ?? null));
     } catch (error: unknown) {
       if (!(error instanceof NotSent)) throw error;
       return done("succeeded", { output: { answer: "", conversationId: null, turns: null, costUsd: null, sent: false, wouldSend: error.wouldSend } });
     }
   }
 
+  /**
+   * Where a step that goes on in another's conversation works: that step's host, still in the workflow's scope, and its folder. Read from that step
+   * each time, so that a start which is sent again is the same. In a dry run no step has a conversation, so the host is the one that step would have had.
+   */
+  private async resumed(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<{ hostId: string; conversation: ResumedConversation | null } | { result: StepResult }> {
+    const from = String(node.config.resume);
+    if (run.dryRun) {
+      const byId = new Map(definition.nodes.map((one) => [one.id, one]));
+      let first: WorkflowNode | undefined = node;
+      // A stored definition was saved without a circle: every `resume` names a step that runs before.
+      while (first && typeof first.config.resume === "string") first = byId.get(first.config.resume);
+      const target = first ? await this.execTarget(run, definition, first, { ...step, nodeId: first.id }) : null;
+      return target && "hostId" in target ? { hostId: target.hostId, conversation: null } : target ?? { result: fail("NODE_MISSING", `${from} is not in this run's definition`) };
+    }
+    const rows = await this.repos.steps.find({ where: { runId: run.id, nodeId: from } });
+    const left = leftConversation(passRowOf(definition, rows, from, step, (row) => leftConversation(row) !== null));
+    if (!left) return { result: fail("AGENT_RUN_NO_CONVERSATION", `${from} left no conversation in this run that this step could go on in, so nothing was started`) };
+    const target = await this.execTarget(run, definition, { ...node, config: { hostId: left.hostId } }, step);
+    return "result" in target ? target : { hostId: target.hostId, conversation: { conversationId: left.conversationId, cwd: left.cwd } };
+  }
+
   /** The host's side of it: there, able to, not too busy, and with a place. */
-  private async startAgentRun(run: WorkflowRun, step: WorkflowStep, host: HostView, command: AgentRunCommand, prompt: string, cwd: string | undefined): Promise<StepResult> {
+  private async startAgentRun(run: WorkflowRun, step: WorkflowStep, host: HostView, command: AgentRunCommand, prompt: string, cwd: string | undefined, resumed: string | null): Promise<StepResult> {
     const { jobs } = this.deps;
     if (!jobs) return fail("JOBS_UNSUPPORTED", "This server does not run jobs on hosts");
     if (!host.enabled) return fail("HOST_DISABLED", "This host is disabled");
@@ -4963,7 +4995,9 @@ export class WorkflowEngine {
       const { late, result } = waits(held);
       return late ? fail("HOST_BUSY", `The host stayed too busy to start an AI CLI (${held})`, "policy") : result;
     }
-    const started = await this.agentRuns.start(run, step, host.id, command, prompt, cwd);
+    // ⚠ A PERSON MAY HAVE OPENED IT MEANWHILE (`claude --resume` in a session): two that work in one conversation lose each other's turns.
+    if (resumed && !resent && (host.sessions ?? []).some((session) => session.activity?.conversation?.id === resumed)) return conversationBusy("a session on the host has it open");
+    const started = await this.agentRuns.start(run, step, host.id, command, prompt, cwd, resumed);
     const inLine = started.kind === "blocked" ? standsInLine(step.output, this.now()) : null;
     return started.kind === "blocked" && inLine ? { ...started, output: inLine } : started;
   }

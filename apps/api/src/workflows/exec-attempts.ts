@@ -150,20 +150,21 @@ function withoutPlaces(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "stdout" && typeof item === "string" ? withoutReportedPlaces(item, cut(item)) : withoutPlaces(item)]));
 }
 
-/** The end of a job stays under `job` until its step is settled, which a run that waits for a person puts off. */
+/** A job's folder, and its end, which stays under `job` until its step is settled: a run that waits for a person puts that off. */
 function withoutJobPlace(output: Output): Output {
-  const { job } = output;
-  if (!isOutput(job) || !isOutput(job.end) || !isOutput(job.end.said)) return output;
+  if (!isOutput(output.job)) return output;
+  const { cwd: _folder, ...job } = output.job;
+  if (!isOutput(job.end) || !isOutput(job.end.said)) return { ...output, job };
   const { transcriptPath: _path, ...said } = job.end.said;
   return { ...output, job: { ...job, end: { ...job.end, said } } };
 }
 
-/** One attempt without where its conversation is kept, and of a command that reported it, without which one it was: its line says neither. */
-function withoutConversation(attempt: Output, command: boolean): Output {
-  const { transcriptPath: _path, ...kept } = attempt;
-  if (!command) return kept;
-  const { conversationId: _id, ...rest } = kept;
-  return rest;
+/** What of an attempt says where its conversation is kept, by the kind of step. A command's line does not even say which one it was. */
+const PLACES: Readonly<Record<string, readonly string[]>> = { "host.exec": ["transcriptPath", "conversationId"], "agent.run": ["transcriptPath", "cwd"] };
+
+function withoutConversation(attempt: Output, nodeType: string | undefined): Output {
+  const places = PLACES[nodeType ?? ""] ?? ["transcriptPath"];
+  return Object.fromEntries(Object.entries(attempt).filter(([key]) => !places.includes(key)));
 }
 
 /**
@@ -171,13 +172,12 @@ function withoutConversation(attempt: Output, command: boolean): Output {
  * not in the line a command reported it with (`withoutReportedPlaces`). `nodeType` is the step's.
  */
 export function withoutTranscripts(output: Output, nodeType?: string): Output {
-  const command = nodeType === "host.exec";
-  const held = withoutConversation(withoutPlaces(output) as Output, command);
+  const held = withoutConversation(withoutPlaces(output) as Output, nodeType);
   // The folder a dry run of `agent.run` would have worked in.
   const rest: Output = isOutput(held.wouldSend) && held.wouldSend.kind === "agent-run" ? { ...held, wouldSend: { ...held.wouldSend, cwd: null } } : withoutJobPlace(held);
   if (!Array.isArray(rest.previousAttempts)) return rest;
   return {
     ...rest,
-    previousAttempts: rest.previousAttempts.map((attempt: unknown) => (isOutput(attempt) ? withoutConversation(attempt, command) : attempt)),
+    previousAttempts: rest.previousAttempts.map((attempt: unknown) => (isOutput(attempt) ? withoutConversation(attempt, nodeType) : attempt)),
   };
 }

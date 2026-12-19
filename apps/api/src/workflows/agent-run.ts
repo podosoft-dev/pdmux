@@ -5,6 +5,7 @@ import { CLI_OUTPUT_FLAGS, JUDGE_DEFAULT_COMMAND, readCliResult } from "./judge"
 import { signInOutput } from "./judge-login";
 import { readCliStdout } from "./cli-output";
 import type { AgentRunNotSent } from "./dry-run";
+import { conversationTotal } from "./exec-report";
 
 /**
  * `agent.run`: Claude without a screen, from its prompt to its end. Everything here is pure: the argument list, the limits and
@@ -40,18 +41,39 @@ export interface AgentRunCommand {
   timeoutMs: number;
 }
 
+/** The conversation a step goes on in (`resume`), as its job is told of it: the folder it began in, as that step was given it. */
+export interface ResumedConversation {
+  conversationId: string;
+  cwd: string | null;
+}
+
+/**
+ * The conversation that `row`, the step named by a `resume`, left on its host; null when it left none, or not on a known host.
+ * ⚠ ONLY OF A STEP THAT RAN: one a person put a value in for has no host, and what it says could name anybody's conversation.
+ */
+export function leftConversation(row: { nodeType: string; hostId: string | null; output: Output | null } | null): (ResumedConversation & { hostId: string }) | null {
+  const { conversationId, cwd } = row?.output ?? {};
+  // An older server did not write down where the step worked, and without a folder the CLI would go on in the home folder.
+  if (row?.nodeType !== "agent.run" || !row.hostId || cwd === undefined || !isText(conversationId) || !UUID.test(conversationId)) return null;
+  return { hostId: row.hostId, conversationId, cwd: isText(cwd) ? cwd : null };
+}
+
 /**
  * The command of a node. ⚠ THE PROMPT IS NOT HERE: it goes on standard input, where `ps` cannot see it.
  * `--permission-prompts none`: what would ask is denied, as nobody is there to answer. The conversation is kept on the host
- * (no `--no-session-persistence`, unlike a judge): a person goes on from it by its id.
+ * (no `--no-session-persistence`, unlike a judge): a person goes on from it by its id, and so does a later step (`resumed`).
+ *
+ * ⚠ THE MODE IS THIS STEP'S OWN: the CLI takes the one it is started with, whatever the conversation had before (2.1.353).
+ * ⚠ NO `--fork-session`, ALSO WHEN THE STEP IS TRIED AGAIN. The attempt before may have worked for hours, and its turns say what it
+ * did in the folder; a fork of the older state would begin that work anew, and count what the conversation had cost once more.
  */
-export function agentRunCommand(config: Output): AgentRunCommand {
+export function agentRunCommand(config: Output, resumed: string | null = null): AgentRunCommand {
   const mode = config.permissionMode;
   const text = (key: string, flag: string): string[] => (typeof config[key] === "string" ? [flag, config[key]] : []);
   const permission = mode === "bypass" ? ["--dangerously-skip-permissions"] : typeof mode === "string" && mode !== "cli" ? ["--permission-mode", mode] : [];
   return {
     command: typeof config.command === "string" ? config.command : JUDGE_DEFAULT_COMMAND,
-    args: ["-p", ...CLI_OUTPUT_FLAGS, "--permission-prompts", "none", ...permission, ...text("model", "--model"), ...text("effort", "--effort")],
+    args: ["-p", ...(resumed ? ["--resume", resumed] : []), ...CLI_OUTPUT_FLAGS, "--permission-prompts", "none", ...permission, ...text("model", "--model"), ...text("effort", "--effort")],
     timeoutMs: Number(config.timeLimitMinutes) * 60_000,
   };
 }
@@ -61,7 +83,7 @@ export function agentRunWouldSend(host: string, config: Output, command: AgentRu
   const text = (key: string): string | null => (typeof config[key] === "string" ? config[key] : null);
   return {
     kind: "agent-run", host, command: command.command, cwd: cwd ?? null, model: text("model"), effort: text("effort"), permissionMode: text("permissionMode"),
-    timeLimitMinutes: command.timeoutMs / 60_000, promptLength: textLength(prompt),
+    timeLimitMinutes: command.timeoutMs / 60_000, promptLength: textLength(prompt), ...(typeof config.resume === "string" ? { resume: config.resume } : {}),
   };
 }
 
@@ -116,6 +138,15 @@ export const HELD_BY_EARLIER = "earlier";
 
 /** The output of such a step. ⚠ ITS OWN LIMITS STAND STILL: the wait is not its doing, nor its host's. */
 export const waitsForEarlier = (output: Output | null | undefined, now: number): Output => ({ ...(standsInLine(output, now) ?? output), heldFor: HELD_BY_EARLIER });
+
+/**
+ * What a job's end says, its cost as the total of its conversation, which is what the CLI's number is (Claude Code 2.1.277 and later).
+ * Without a conversation it is this job's own.
+ */
+export function totalOfJob(said: Output): Output {
+  const { costUsd, ...rest } = said;
+  return conversationTotal({ conversationId: said.conversationId, totalCostUsd: costUsd }) ? { ...rest, totalCostUsd: costUsd } : said;
+}
 
 /** How a job's end reads: kept on the step, and the step is settled by it. */
 export interface AgentRunEnd {

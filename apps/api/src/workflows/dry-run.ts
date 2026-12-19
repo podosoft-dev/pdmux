@@ -51,6 +51,8 @@ export interface AgentRunNotSent {
   permissionMode: string | null;
   timeLimitMinutes: number;
   promptLength: number;
+  /** The step whose conversation it would have gone on in; its folder is that step's. */
+  resume?: string;
 }
 
 /**

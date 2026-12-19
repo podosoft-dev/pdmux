@@ -632,6 +632,9 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			permissionMode: { kind: 'enum', values: AGENT_RUN_PERMISSION_MODES },
 			cwd: { kind: 'template', maxLength: 1024 },
 			command: { kind: 'string', maxLength: 256, pattern: /^[^{}\0]+$/ },
+			// An earlier agent.run whose conversation this one goes on in, on its host and in its folder. ⚠ A STEP'S NAME AND NEVER A
+			// CONVERSATION'S ID: any id would do for the CLI, also that of somebody else's conversation under the same account.
+			resume: { kind: 'string', maxLength: 64, pattern: ID_PATTERN },
 			// ⚠ NO DEFAULT: how long Claude may work without anybody looking is for the author to say.
 			timeLimitMinutes: { kind: 'number', required: true, min: 1, max: AGENT_RUN_MINUTES_MAX },
 		},
@@ -845,6 +848,11 @@ export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, 
 
 /** Node types that run on a host named by `hostId` or by a session. */
 export const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge', 'agent.run'];
+
+/** Whether a command step runs on a session's host: it names no host, and no step whose host it would take (`resume`). */
+export function onSessionHost(node: Pick<WorkflowNode, 'type' | 'config'>): boolean {
+	return HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined && node.config.resume === undefined;
+}
 
 /** A node that works on a session's host only when it is asked to save there: `issue.get` with a `save` block and no `hostId`. */
 function savesToSession(node: WorkflowNode): boolean {
@@ -2208,7 +2216,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 				// kind the clean-up refuses has already been told so (CLEANUP_KIND).
 				cleanupSessionIssues(node, cleanup, byId, path, at, issues);
 			}
-		} else if (spec.session || grants || savesToSession(node) || (HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined)) {
+		} else if (spec.session || grants || savesToSession(node) || onSessionHost(node)) {
 			const named = node.config.session;
 			const resolved = sessionNodeOf(graph, node);
 			if (typeof named === 'string' && (byId.get(named)?.type !== 'session.pick' || !ancestors.has(named))) {
@@ -2229,6 +2237,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if ((node.type === 'agent.start' || node.type === 'agent.run') && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass: true on the workflow, which only a fleet administrator can save', at);
 		}
+		if (node.type === 'agent.run' && node.config.resume !== undefined) resumeIssues(node, byId, ancestors, path, at, issues);
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
 		if (node.type === 'agent.judge') judgeVoteIssues(node.config, path, at, issues);
@@ -2286,6 +2295,28 @@ function taskIssues(config: Record<string, unknown>, path: string, at: { nodeId:
 		if (parsed.ok && !parsed.paths.some(([root]) => root === 'task')) {
 			issues.add(`${path}.text`, 'TASK_PATH_UNNAMED', 'Name {{ task.resultPath }} in the prompt, so the CLI knows where to write its result', at);
 		}
+	}
+}
+
+/**
+ * An `agent.run`'s `resume`: another `agent.run` that runs before it. Its conversation is on one host and began in one folder, so
+ * this step takes both from there and may not name its own.
+ */
+function resumeIssues(
+	node: WorkflowNode,
+	byId: ReadonlyMap<string, WorkflowNode>,
+	ancestors: ReadonlySet<string>,
+	path: string,
+	at: { nodeId: string },
+	issues: Issues,
+): void {
+	const { resume } = node.config;
+	if (typeof resume !== 'string') return;
+	if (byId.get(resume)?.type !== 'agent.run' || !ancestors.has(resume)) {
+		issues.add(`${path}.resume`, 'AGENT_RUN_RESUME_INVALID', `${resume} is not an agent.run that runs before this node`, at);
+	}
+	for (const key of ['hostId', 'session', 'cwd']) {
+		if (node.config[key] !== undefined) issues.add(`${path}.${key}`, 'AGENT_RUN_RESUME_PLACE', `A step that goes on in the conversation of another (resume) works on its host and in its folder: leave ${key} out`, at);
 	}
 }
 

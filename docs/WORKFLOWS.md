@@ -2579,6 +2579,7 @@ background and asks for it every few minutes. It is one attempt, whatever restar
 | `timeLimitMinutes` | 1 to 240. **It must be set** |
 | `cwd`, `model`, `effort`, `command` | as in `agent.start` and `agent.judge` (`command` is `claude` unless set, and takes no template). A `cwd` of more than 1024 characters once filled in fails the step before anything starts (`SETTING_TOO_LONG`) |
 | `permissionMode` | as in `agent.start`, without `planBypass`: its plan waits for an answer. `bypass` needs the workflow's `allowBypass`, saved by a fleet administrator who still is one. What would ask is denied, because nobody is there |
+| `resume` | the id of an `agent.run` before this one, in whose conversation this one goes on; see below. Then no `hostId`, `session` or `cwd` |
 
 **A job, not a command.** The CLI runs as a job of the host's agent (`CONTRACTS.md` C6-9), which goes on while the agent or this server
 restarts. The job's id is on the step before anything is sent, and one attempt has one id: a start the host never got is
@@ -2617,18 +2618,42 @@ waits for the host, with that wait's limit. Other workflows on the host are not 
 | `JOB_STOP_UNCONFIRMED` | see above. Needs attention, unless its run is over | never |
 | `AGENT_RUN_STOPPED`, `AGENT_RUN_HOST_REMOVED` | something on the host, or the host's removal, stopped it | never |
 | `JOB_LIMIT` | the host runs as many jobs as it takes; nothing started | yes |
+| `AGENT_RUN_NO_CONVERSATION` | the step named by `resume` left no conversation in this run. Nothing started | never |
+| `AGENT_RUN_CONVERSATION_BUSY` | another step or an open session works in the conversation. Nothing started | with `retry` |
 | `AGENT_TOO_OLD`, `JOBS_UNSUPPORTED` | the agent has to be updated; a Windows host cannot run jobs. Nothing started | never |
 | `COMMAND_NOT_FOUND`, `JOB_START_FAILED` | no such program, or folder. Nothing started | never; with `retry` |
 
+**Plan, ask, then work in one conversation: `resume`.** A step with `resume: "plan"` starts the CLI with `--resume` and the conversation the step
+`plan` of the same run had, and gives it a new prompt. Three steps make a plan that a person reads before anything is changed:
+
+```json
+{ "id": "plan", "type": "agent.run", "config": { "hostId": "…", "cwd": "app", "prompt": "Plan the fix of {{ inputs.issue }}", "permissionMode": "plan", "timeLimitMinutes": 30 } },
+{ "id": "ask", "type": "approval", "config": { "title": "Work on this plan?", "message": "{{ nodes.plan.output.answer }}", "options": [{ "id": "go", "label": "Go" }, { "id": "stop", "label": "Stop" }] } },
+{ "id": "work", "type": "agent.run", "config": { "resume": "plan", "prompt": "The plan is approved. Do it.", "permissionMode": "bypass", "timeLimitMinutes": 240 } }
+```
+
+- **The host and the folder are that step's**, and this step may not name its own (`AGENT_RUN_RESUME_PLACE` when it is saved). The host still has to be in
+  the workflow's `hostScope`. The prompt, `permissionMode`, `model`, `effort`, `command` and the time limit are this step's: the mode before does not go with the conversation.
+- **In plan mode the answer is the plan**, as text in `answer`. Without a screen the CLI has no tool that leaves plan mode, so it ends its turn there (Claude Code 2.1.353).
+- **`resume` names a step, never a conversation's id**, and is no template: an id could be that of anybody's conversation under the same account. The step must be an `agent.run` that
+  runs before this one (`AGENT_RUN_RESUME_INVALID`). It may have failed, as long as it had a conversation, and may itself have resumed another. Beside it in a repeat group, the same
+  pass's conversation is meant; outside the group the last pass's. A run that continues another (§5.2) goes on in the conversation of the step it took over.
+- **`bypass` is checked as ever**, in the step that has it: when the workflow is saved and again when the step runs.
+- **One at a time.** The step is refused with `AGENT_RUN_CONVERSATION_BUSY` while another job on the host goes on in that conversation, and while a session there has it open, as the CLI's hooks
+  say. With `retry` it asks again. Without hooks an open session is not seen.
+- **Tried again, it goes on in the same conversation**, with its prompt once more, and not in a fork: the attempt before may have worked for hours, and its turns say what it did in the folder.
+- **What it cost** is what the conversation's total grew by. `costUsd` is this step's part, and `totalCostUsd` what the conversation has cost in all, where that is more. The total is remembered per workflow, with
+  the ones that commands report, and the same limits hold (§3.16.2).
+
 **The output** is read from the first and the last line of what the CLI printed: `answer` (at most 16,384 characters; `answerCut`),
-`conversationId`, `turns`, `costUsd` (the CLI's estimate), `durationMs`, `apiKeySource`, `exitCode`, `jobId`, `startedAt`, `endedAt`, `timedOut`,
+`conversationId`, `cwd` (the folder the step was given), `turns`, `costUsd` (the CLI's estimate), `durationMs`, `apiKeySource`, `exitCode`, `jobId`, `startedAt`, `endedAt`, `timedOut`,
 the end of `stderr` of a failure, and `previousAttempts`. A failure keeps the cost and the conversation where they are known, and so does `AGENT_RUN_LOST`, from what the job had printed.
 
 **Where the conversation is kept** (`transcriptPath`, `~/.claude/projects/<folder>/<conversationId>.jsonl`) is worked out when the job ends, not said by the
 CLI: its first line names its working folder and the conversation, and `<folder>` is that path with every character but a letter or a digit as `-` (2.1.352).
 `~` is the home of the account the agent runs as. No place is given where the rule is not known to hold: no first line, an id that is no UUID, a
 folder name over 200 characters. Where it is wrong (a CLI with another config folder), the page says that the file is not there. An earlier attempt has its own. It is
-read through every check of §3.20, and who may not learn a command's place does not learn this one. While it runs, its output is shown as a command's (§3.19), except to a reader
+read through every check of §3.20, and who may not learn a command's place does not learn this one, nor the `cwd`. While it runs, its output is shown as a command's (§3.19), except to a reader
 who may not learn where a conversation is kept.
 
 A read-tier key gets none of this output, no sentence in the host's words, and neither the `prompt`, the `hostId` nor the `cwd` of an `agent.run`: not from a workflow, a version, an
