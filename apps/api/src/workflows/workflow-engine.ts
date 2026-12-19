@@ -17,6 +17,7 @@ import {
   cleanupEntryOf,
   cleanupGraph,
   cleanupLimitMs,
+  cleanupNodeIds,
   cleanupRunsAfter,
   claimBranch,
   commandTextProblem,
@@ -3034,6 +3035,16 @@ export class WorkflowEngine {
   }
 
   /**
+   * The host the pick a clean-up step names chose, the last time it picked; null when it never did. Its lease ended with the
+   * run, so nothing but the host is read: the step types into no session.
+   */
+  private async pickedHost(run: WorkflowRun, node: WorkflowNode): Promise<string | null> {
+    if (typeof node.config.session !== "string") return null;
+    const pick = await this.repos.steps.findOne({ where: { runId: run.id, nodeId: node.config.session, nodeType: "session.pick", status: "succeeded" }, order: { pass: "DESC" } });
+    return typeof pick?.output?.hostId === "string" ? pick.output.hostId : null;
+  }
+
+  /**
    * Records, as a step that rests on the AI CLI's hooks begins, what it falls back on when its
    * host reported those hooks partial or absent (`stepHookNote`, docs/AUTOMATION.md section 2.2).
    * ⚠ ONLY A RECORD: the step then runs, branches and times out exactly as without it. A read or
@@ -3895,25 +3906,32 @@ export class WorkflowEngine {
   /**
    * The host a command-running node runs on, or the failure to report: its own, or its session's, inside the workflow's host
    * scope. ⚠ A HOST THE NODE NAMES WAS HELD TO NO SCOPE YET, so its tags are read here, as they are now. A session's host was
-   * held to them when the session was picked.
+   * held to them when the session was picked. A clean-up holds no session: it runs on the host its run's pick chose, which is
+   * looked up and held to the scope again, for it may have left the organization or lost its tags since.
    */
   private async execTarget(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode): Promise<{ hostId: string } | { result: StepResult }> {
     let hostId: string;
+    const named = typeof node.config.hostId === "string";
+    const ofPick = !named && cleanupNodeIds(definition).has(node.id);
     if (typeof node.config.hostId === "string") {
       hostId = node.config.hostId;
+    } else if (ofPick) {
+      const picked = await this.pickedHost(run, node);
+      if (!picked) return { result: fail("SESSION_NOT_PICKED", `${String(node.config.session)} picked no session in this run, so there is no host to run this on`) };
+      hostId = picked;
     } else {
       const session = await this.held(run, definition, node);
       if (!session) return { result: fail("SESSION_NOT_PICKED", "The session this step works on was not picked") };
       hostId = session.hostId;
     }
     const { hostIds, tags: wanted } = definition.hostScope ?? {};
-    const byTag = typeof node.config.hostId === "string" && (wanted ?? []).length > 0;
+    const byTag = (named || ofPick) && (wanted ?? []).length > 0;
     let tags: readonly string[] = [];
-    if (byTag) {
+    if (byTag || ofPick) {
       try {
         ({ tags } = await this.deps.hosts.getView(run.organizationId, hostId));
       } catch (error: unknown) {
-        if (error instanceof AppException) return { result: fail("HOST_NOT_FOUND", "The host this step names is not known") };
+        if (error instanceof AppException) return { result: fail("HOST_NOT_FOUND", ofPick ? "The host the run worked on is not known any more" : "The host this step names is not known") };
         throw error;
       }
     }

@@ -1022,7 +1022,7 @@ export function cleanupKindRefusal(type: string): string | null {
 	if (type.startsWith('session.') || type.startsWith('agent.') || type === 'lease.release') {
 		return type === 'agent.judge' || type === 'agent.run'
 			? `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`
-			: 'A clean-up cannot use a session: the run gives its sessions back when it ends. Run a command on a host (host.exec with hostId) instead';
+			: 'A clean-up cannot use a session: the run gives its sessions back when it ends. Run a command on a host (host.exec with hostId, or with session for the host of one of the run\'s picks) instead';
 	}
 	return `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`;
 }
@@ -1030,7 +1030,7 @@ export function cleanupKindRefusal(type: string): string | null {
 /**
  * A clean-up step's `session`: required where the step reads a session, and then a
  * `session.pick` of the run, never of the clean-up. The run gave the session back when it ended,
- * so the step reads it by name only: `claim.check` compares its claims, with no lease.
+ * so the step reads it by name only: `claim.check` compares its claims, and `host.exec` runs on its host, with no lease.
  */
 function cleanupSessionIssues(
 	node: WorkflowNode,
@@ -2176,9 +2176,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		}
 		const grants = node.type === 'approval' && (approvalGrants(node.config).size > 0 || node.config.session !== undefined);
 		if (cleanup.has(node.id)) {
-			// No session reaches a clean-up (CLEANUP_KIND says so for the session kinds), so a command names its host.
-			if (node.type === 'host.exec' && node.config.hostId === undefined) {
-				issues.add(`${path}.hostId`, 'CLEANUP_HOST_REQUIRED', 'A clean-up command names its host (hostId): the run gives its sessions back before the clean-up starts', at);
+			// No session reaches a clean-up (CLEANUP_KIND says so for the session kinds), so a command names its host, or the run's
+			// pick that chose it. ⚠ NEVER A TEMPLATE: what started the run would then choose the machine.
+			if (node.type === 'host.exec' && node.config.hostId === undefined && node.config.session === undefined) {
+				issues.add(`${path}.hostId`, 'CLEANUP_HOST_REQUIRED', 'A clean-up command names its host (hostId), or the run\'s session.pick whose host it runs on (session): the run gives its sessions back before the clean-up starts', at);
 			} else if (cleanupKindRefusal(node.type) === null && (spec.session || node.config.session !== undefined)) {
 				// No pick runs in a clean-up, so a step that reads a session names one of the run's; a
 				// kind the clean-up refuses has already been told so (CLEANUP_KIND).

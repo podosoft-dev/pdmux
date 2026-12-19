@@ -2907,12 +2907,18 @@ same definition.
 - **The definition.** At most one entry node, `cleanup.start`, with no edge into it
   (`CLEANUP_MULTIPLE`, `CLEANUP_NOT_ROOT`), and ordinary steps after it. No edge joins a clean-up
   step and a step of the run (`CLEANUP_CROSSES`). After the entry, only `host.exec` (with its own
-  `hostId`, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
+  `hostId`, or the `session` below, since a clean-up holds no session: `CLEANUP_HOST_REQUIRED`), `http.request`, `notify`,
   `condition`, `delay`, `issue.update` and `claim.check`; anything else is refused with a sentence that says what to use instead
   (`CLEANUP_KIND`). An approval cannot ask a person after the run ended, and a session step cannot
   use a session the run already gave back. A `claim.check` names one of the run's picks in
   `session` (`SESSION_REF_REQUIRED`, `SESSION_REF_INVALID`), as does any clean-up step that takes
   a session; `claim.set` and `claim.release` are refused (§3.11).
+- **A command on the host the run worked on.** A clean-up `host.exec` may set `session: "<a session.pick of the run>"` instead of
+  `hostId`, for a workflow whose pick chooses among hosts. It runs on the host that pick chose (its latest pass, in a repeat
+  group), in no session and without the lease, which ended with the run. The host is looked up again when the step runs: one
+  that left the organization (`HOST_NOT_FOUND`) or the workflow's `hostScope`, by id or by tag as they are then
+  (`HOST_OUT_OF_SCOPE`), is sent nothing, and neither is any when the owner lost authority. When the pick never picked a session the step
+  fails with `SESSION_NOT_PICKED`; it never goes to another host. `hostId` takes no template, so what started the run cannot name the machine.
 - **What it reads.** The inputs, the trigger data, the output of any step of the run that finished,
   and how the run ended: `{{ end.status }}` (`failed` or `cancelled`), `{{ end.code }}`,
   `{{ end.message }}` and `{{ end.nodeId }}` (the step that ended it, empty when none did). `end`

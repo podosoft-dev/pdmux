@@ -104,6 +104,20 @@ describe('[TC-PDFLOW-080] a workflow holds at most one clean-up, a graph of its 
 		for (const kind of ['host.exec', 'http.request', 'notify', 'condition', 'delay', 'issue.update']) expect(cleanupKindRefusal(kind), kind).toBeNull();
 	});
 
+	it('[TC-PDAUTO-506] takes a pick of the run in the place of a host, and nothing that a trigger could choose', () => {
+		const onPick = (config: Record<string, unknown>): string[] => codes(changed((d) => {
+			d.nodes.push({ id: 'pick', type: 'session.pick', config: { want: 'shell' }, position: at });
+			d.edges.push({ id: 'e3', from: 'tests', to: 'pick', when: 'success' });
+			node(d, 'reset').config = { command: 'git', ...config };
+		}));
+		expect(onPick({ session: 'pick' })).toEqual([]);
+		expect(onPick({})).toEqual(['CLEANUP_HOST_REQUIRED']);
+		// Not a pick, not there, or one of the clean-up's own steps.
+		for (const session of ['build', 'nowhere', 'said']) expect(onPick({ session }), session).toEqual(['SESSION_REF_INVALID']);
+		expect(onPick({ session: 'pick', hostId: HOST })).toEqual(['FIELD_INVALID']);
+		for (const config of [{ hostId: '{{ inputs.branch }}' }, { session: '{{ inputs.branch }}' }]) expect(onPick(config), JSON.stringify(config)).not.toEqual([]);
+	});
+
 	it('asks a clean-up command for its host, and keeps end to the clean-up', () => {
 		const hostless = issuesOf(changed((d) => delete node(d, 'reset').config.hostId));
 		expect(hostless.map((issue) => issue.code)).toEqual(['CLEANUP_HOST_REQUIRED']);
