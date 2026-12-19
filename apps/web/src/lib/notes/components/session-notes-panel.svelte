@@ -1,11 +1,13 @@
 <script lang="ts">
   /**
    * A session's notes (`docs/SESSION-NOTES.md` §2) in the edit panel: what it received and what it
-   * sent as one thread, the switch that turns its notes off, and a form to leave one. One for the
-   * shell (`shell.notePanel`): the session's menu and the page of every exchange open it.
+   * sent as one thread, the switch that turns its notes off, a button that has the session read what
+   * waits, and a form to leave one. One for the shell (`shell.notePanel`): the session's menu, the
+   * page of every exchange and the notice of a waiting note open it.
    *
-   * ⚠ NOTHING HERE TYPES INTO THE TERMINAL. A note is not terminal input: it does not move the
-   * session's last input time and does not stop a lease (`[TC-PDCOORD-071]` pins the routes).
+   * ⚠ NO NOTE IS TYPED INTO THE TERMINAL. A note is not terminal input: it does not move the
+   * session's last input time and does not stop a lease (`[TC-PDCOORD-071]` pins the routes). Only
+   * the button has pdmux type there, its own fixed sentence (§9), and the panel says what came of it.
    * ⚠ OPENING MARKS NOTHING READ. The count says what the SESSION has not read; a person reading
    * it here is not the session reading it. "Mark all read" is the person's own choice, and the
    * thread says it was a person.
@@ -26,8 +28,10 @@
   import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { notesApi } from "../api";
+  import { mayNudge, nudgeHold, type NudgeHost } from "../note-nudge";
   import { noteDraftProblem, noteSendFailure } from "../notes-model";
   import { rereadInLanguage } from "../reread-in-language.svelte";
+  import { SessionNudge } from "../session-nudge.svelte";
   import { SessionThread } from "../session-thread.svelte";
   import { keptWords } from "../thread-model";
   import type { Note, SessionNote } from "../types";
@@ -51,6 +55,12 @@
   const writable = $derived(ref !== null && accepting && !ended);
   const unread = $derived(count?.unread ?? 0);
 
+  let nudge = $state.raw<SessionNudge | null>(null);
+  const host: NudgeHost | undefined = $derived(shell.feed.hosts.find((one) => one.id === ref?.hostId));
+  const hold = $derived(ref ? nudgeHold(host, ref) : null);
+  const asking = $derived(nudge !== null && nudge.phase !== "none");
+  const askable = $derived(unread > 0 && mayNudge(host));
+
   let box = $state<NoteThreadBox | null>(null);
   let draft = $state("");
   let sending = $state(false);
@@ -65,6 +75,7 @@
     if (!panel.open || !ref) return;
     const reading = new SessionThread(ref, notesApi.session);
     opened = reading;
+    nudge = new SessionNudge(ref);
     draft = "";
     sendError = "";
     toolError = "";
@@ -72,7 +83,14 @@
     return shell.feed.onNotesChanged(() => void reading.refresh());
   });
 
-  $effect(() => opened?.reported(shell.feed.hosts.find((host) => host.id === opened?.ref.hostId)?.sessions));
+  $effect(() => opened?.reported(shell.feed.hosts.find((one) => one.id === opened?.ref.hostId)?.sessions));
+
+  /** A note that came since is not among those the answer was about. */
+  let counted = 0;
+  $effect(() => {
+    if (unread > counted) nudge?.forget();
+    counted = unread;
+  });
 
   rereadInLanguage(() => {
     if (panel.open) void opened?.refresh();
@@ -114,6 +132,12 @@
     }
   }
 
+  async function askToRead(): Promise<void> {
+    await nudge?.ask();
+    // "No unread note waits" may be news to this page too.
+    await shell.notes.refresh();
+  }
+
   async function markRead(): Promise<void> {
     if (!ref || marking) return;
     marking = true;
@@ -127,6 +151,9 @@
       marking = false;
     }
   }
+
+  /** Read, refused and not known never look alike; the words say it too. */
+  const OUTCOME_COLOR = { reading: "text-foreground", refused: "text-status-danger", unsure: "text-status-warning" } as const;
 
   const sent = (note: Note): boolean => (note as SessionNote).direction === "sent";
 </script>
@@ -156,6 +183,23 @@
     {/if}
     {#if toolError}<p class="text-status-danger pb-2 text-xs" role="alert">{toolError}</p>{/if}
   </div>
+{/snippet}
+
+{#snippet readThem()}
+  {#if !ended && (askable || asking || nudge?.outcome)}
+    <div class="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1.5 pt-3" data-testid="session-notes-nudge">
+      {#if askable || asking}
+        <Button variant="outline" size="sm" class="tap-target shrink-0" disabled={hold !== null || asking} onclick={() => void askToRead()} aria-describedby="session-notes-nudge-said" data-testid="session-notes-nudge-ask">{copy.nudge.ask}</Button>
+      {/if}
+      <!-- Beside the button, not in a tooltip: a disabled button shows none, and a finger never does. -->
+      <div id="session-notes-nudge-said" class="flex min-h-7 min-w-0 flex-1 basis-40 flex-col justify-center pointer-coarse:min-h-11 text-xs leading-4 wrap-anywhere">
+        <p role="status" class={nudge?.outcome ? OUTCOME_COLOR[nudge.outcome.kind] : "text-muted-foreground"} data-pdmux-nudge={nudge?.outcome?.kind ?? nudge?.phase}>
+          {#if nudge?.phase === "asking"}{copy.nudge.asking}{:else if nudge?.phase === "sent"}{copy.nudge.sent}{:else if nudge?.outcome}{copy.nudge.said[nudge.outcome.said]}{:else if !hold}{copy.nudge.what}{/if}
+        </p>
+        {#if askable && hold && !asking && nudge?.outcome?.kind !== "reading"}<p class="text-muted-foreground" data-pdmux-nudge-hold={hold}>{copy.nudge.hold[hold]}</p>{/if}
+      </div>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet write()}
@@ -196,7 +240,7 @@
 >
   {#if thread}
     {#key thread}
-      <NoteThreadBox bind:this={box} {thread} own second={sent} label={fmt(copy.threadOf, { name: panel.target?.name ?? "" })} now={shell.feed.now} class="px-5 max-[899px]:px-4">
+      <NoteThreadBox bind:this={box} {thread} own second={sent} label={fmt(copy.threadOf, { name: panel.target?.name ?? "" })} now={shell.feed.now} class="px-5 max-[899px]:px-4" after={readThem}>
         {#snippet empty()}
           <p class="text-ui leading-5">{copy.empty}</p>
           {#if thread?.retentionDays !== null && thread?.retentionDays !== undefined}<p class="text-muted-foreground pt-2 text-xs leading-4">{keptWords(thread.retentionDays, copy)}</p>{/if}

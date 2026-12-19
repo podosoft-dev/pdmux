@@ -428,6 +428,12 @@
         "run": {
           "intervened": "A person typed here, so the run stopped typing into this session. The run's page can let it go on. If you release the session, the run cannot type here again.",
           "stopped": "So the run stopped typing into this session. The run's page can let it go on. If you release the session, the run cannot type here again."
+        },
+        "wake": {
+          "allow": "Wake it when a note arrives",
+          "what": "Other sessions can then make this one work, at most 3 times until somebody types here.",
+          "needs": "Allow automated input first.",
+          "failed": "Could not change whether notes wake this session"
         }
       },
       "phase": {
@@ -4751,6 +4757,9 @@
     "claim_set": "Set a work claim",
     "claim_release": "Released a work claim",
     "claim_release_force": "Released another session's work claim",
+    "note_send": "Left a note for a session",
+    "note_mute": "Turned off new notes for a session",
+    "note_accept": "Turned on new notes for a session",
     "note_nudge": "Asked a session to read its notes",
     "note_wake": "Woke a session for its notes",
     "note_wake_enable": "Let notes wake a session",
@@ -4991,7 +5000,46 @@
     "keepZero": "With 0 a note stays for 24 hours at most, and goes when its session ends.",
     "keepZeroNow": "Saving also deletes the ones already kept.",
     "keepLess": "Saving deletes notes older than {days} days.",
-    "keepLessOne": "Saving deletes notes older than 1 day."
+    "keepLessOne": "Saving deletes notes older than 1 day.",
+    "nudge": {
+      "ask": "Ask it to read its notes",
+      "what": "pdmux types one fixed sentence into the terminal and sends it.",
+      "asking": "Waiting for the session to answer…",
+      "sent": "It went out. Waiting to hear whether it arrived…",
+      "hold": {
+        "offline": "The host is not connected.",
+        "leased": "A workflow or a tool holds this session.",
+        "working": "The session is working. You can ask once it is done.",
+        "subagents": "The session's subagents are still working. You can ask once they are done.",
+        "asks": "The session asks a question. Answer it first.",
+        "typing": "Somebody is typing in this session.",
+        "noCli": "No AI CLI runs in this session, so nothing there can read the notes.",
+        "unknown": "pdmux does not know what this session is doing."
+      },
+      "said": {
+        "reading": "The session started to read its notes.",
+        "unsure": "Nobody can tell whether it arrived. Look at the terminal before you ask again.",
+        "refused": "Nothing was sent: the request was refused.",
+        "noneUnread": "Nothing was sent: no unread note waits any more.",
+        "noCli": "Nothing was sent: no AI CLI runs in this session.",
+        "working": "Nothing was sent: the session was working.",
+        "asks": "Nothing was sent: the session was asking a question.",
+        "typing": "Nothing was sent: somebody was typing in this session.",
+        "changed": "Nothing was sent: the session was no longer idle.",
+        "notInTime": "Nothing was sent: the session could not be reached in time.",
+        "gone": "Nothing was sent: the session is not running.",
+        "notAllowed": "Nothing was sent: you may not type into this session.",
+        "leased": "Nothing was sent: a workflow or a tool holds this session.",
+        "serverOff": "Nothing was sent: automated input is turned off on this server.",
+        "paused": "Nothing was sent: automated input is paused.",
+        "hostOff": "Nothing was sent: automated input is turned off on this host.",
+        "hostDisabled": "Nothing was sent: this host is disabled.",
+        "offline": "Nothing was sent: the host is not connected.",
+        "oldAgent": "Nothing was sent: the host's agent is too old. Update it first.",
+        "oldSession": "Nothing was sent: this session was opened before the agent was updated. Open a new one.",
+        "tooMany": "Nothing was sent: there were too many requests. Try again in a minute."
+      }
+    }
   },
   "teamShares": {
     "list": {"open": "Open", "filterLabel": "Show entries from", "filters": {"all": "All", "mine": "Mine", "organization": "Organization", "team": "Team"}, "teamLabel": "Team", "allTeams": "All teams", "badge": "{team} · {level}", "badgeTitle": "Shared by team {team} at {level}. Open the team's sharing tab.", "shared": "Shared", "sharedMany": "Shared with {count} teams", "sharedTitle": "You share this with {teams}. Open the team's sharing tab.", "session": "Session {id}", "sharedSession": "Shared session {id}"},

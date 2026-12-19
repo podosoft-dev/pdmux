@@ -1,8 +1,23 @@
 <script lang="ts">
-  /** The page of every exchange and the panel of one session's notes, as the shell mounts them, over what the spec answers. */
+  /**
+   * The page of every exchange and the panel of one session's notes, as the shell mounts them, over what the spec
+   * answers; and what else says something about a session's notes: its row, its pane's menu and a personal notice.
+   */
+  import type { TerminalPaneActionContext } from "@pdmux/ui";
   import NotesPage from "../../src/routes/(shell)/terminals/notes/+page.svelte";
   import SessionNotesPanel from "../../src/lib/notes/components/session-notes-panel.svelte";
   import NotesKeptHint from "../../src/lib/notes/components/notes-kept-hint.svelte";
+  import PhoneTerminalHead from "../../src/lib/dashboard/components/phone-terminal-head.svelte";
+  import ShellSessionList from "../../src/lib/dashboard/components/shell-session-list.svelte";
+  import TerminalPaneActions from "../../src/lib/dashboard/components/terminal-pane-actions.svelte";
+  import { provideHostRows, type ShellHostRow } from "../../src/lib/dashboard/host-rows.svelte";
+  import { sessionListGroups } from "../../src/lib/dashboard/session-list";
+  import { managedSessions } from "../../src/lib/dashboard/session-manager";
+  import { provideHostEditor } from "../../src/lib/hosts/host-editor.svelte";
+  import NoticePresenter from "../../src/lib/notifications/notice-presenter.svelte";
+  import NotificationSettings from "../../src/lib/settings/notification-settings.svelte";
+  import { Toaster } from "../../src/lib/components/ui/sonner/index.js";
+  import * as Tooltip from "../../src/lib/components/ui/tooltip/index.js";
   import { useShellState } from "./shell.svelte.ts";
 
   const query = new URLSearchParams(location.search);
@@ -12,13 +27,37 @@
     shell.notePanel.show({ ref: { hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: "$3" }, name: query.get("name") ?? "checkout-api", host: "build-01" });
   }
   let typed = $state("30");
+
+  const rows = $derived(
+    shell.feed.hosts.map((view) => ({ view, host: { id: view.id, name: view.label }, agents: [], resources: { cpuPct: 22, memPct: 41 }, history: null, services: [], prefs: {}, collapsed: false, panes: [], activity: null }) as unknown as ShellHostRow),
+  );
+  provideHostRows(() => rows);
+  provideHostEditor();
+  const listed = $derived.by(() => {
+    const groups = sessionListGroups(rows, (row) => row.host.id, managedSessions(shell.feed.hosts, "", "", shell.feed.now), { slots: [], focusId: null });
+    return [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)];
+  });
+  const none = (): void => undefined;
+  const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: "$3", session: "checkout-api" }, index: 0, zoomed: false, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
 </script>
 
-{#if part === "page"}
-  <main class={["bg-background text-foreground h-dvh min-w-0", shell.notePanel.open ? "min-[1200px]:pe-[480px]" : ""]} data-testid="part"><NotesPage params={{}} data={{} as never} form={null} /></main>
-{:else if part === "kept"}
-  <main class="p-4" data-testid="part"><input aria-label="days" bind:value={typed} /><NotesKeptHint {typed} saved={30} /></main>
-{:else}
-  <main class="bg-background h-dvh" data-testid="part"></main>
-{/if}
-<SessionNotesPanel />
+<Tooltip.Provider>
+  {#if part === "page"}
+    <main class={["bg-background text-foreground h-dvh min-w-0", shell.notePanel.open ? "min-[1200px]:pe-[480px]" : ""]} data-testid="part"><NotesPage params={{}} data={{} as never} form={null} /></main>
+  {:else if part === "kept"}
+    <main class="p-4" data-testid="part"><input aria-label="days" bind:value={typed} /><NotesKeptHint {typed} saved={30} /></main>
+  {:else if part === "list"}
+    <main class="bg-background text-foreground flex h-dvh min-w-0 *:w-60" data-testid="part"><ShellSessionList {rows} connection="online" canManage={false} power={{} as never} t={(_key, fallback) => fallback ?? ""} onUpdateAgent={none} onToggleCollapse={none} onMove={none} /></main>
+  {:else if part === "head"}
+    <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><PhoneTerminalHead current={listed[0] ?? null} sessions={listed} view="terminal" onView={none} onPick={none} onAdd={none} /></main>
+  {:else if part === "pane"}
+    <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><TerminalPaneActions {actions} host={shell.feed.hosts[0]} slim compact={innerWidth < 900} onRenameSession={none} onEditPresentation={none} /></main>
+  {:else if part === "notices"}
+    <main class="bg-background text-foreground h-dvh min-w-0 overflow-y-auto" data-testid="part"><NotificationSettings /></main>
+    <NoticePresenter userId="anonymous" waiting={0} />
+  {:else}
+    <main class="bg-background h-dvh" data-testid="part"></main>
+  {/if}
+  <SessionNotesPanel />
+</Tooltip.Provider>
+<Toaster />

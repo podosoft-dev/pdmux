@@ -1,0 +1,417 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { announce, API, CART, everyKind, hostSays, idle, left, notify, read, serve, type Found, type Server } from "./server";
+import type { HostState } from "./shell.svelte";
+
+/**
+ * What the dashboard does about a note that waits in an idle session: the panel's button that has the session read
+ * them, the switch that lets a note wake it, its row and the notice. The routes refuse what the real ones refuse.
+ */
+const HOST = "11111111-1111-4111-8111-111111111111";
+const SIZES = { wide: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
+const IDLE: HostState = { session: { activity: { state: "idle", profile: "claude" } } };
+const says = (state: string, more: object = {}): HostState => ({ session: { activity: { state, profile: "claude" }, ...more } }) as HostState;
+const query = (host: HostState): string => `&host=${encodeURIComponent(JSON.stringify(host))}`;
+
+const panel = (page: Page): Locator => page.getByTestId("session-notes-panel");
+const ask = (page: Page): Locator => page.getByTestId("session-notes-nudge-ask");
+const answer = (page: Page): Locator => page.locator("[data-pdmux-nudge]");
+const reason = (page: Page): Locator => page.locator("[data-pdmux-nudge-hold]");
+
+async function shot(page: Page, name: string): Promise<void> {
+  if (!process.env.SHOTS) return;
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
+}
+
+async function openPanel(page: Page, host: HostState = IDLE, more = ""): Promise<void> {
+  await page.goto(`/?part=panel${query(host)}${more}`);
+  await expect(page.getByTestId("session-notes-thread")).toHaveAttribute("data-pdmux-notes-state", "shown");
+}
+
+/** Nothing in `root` is cut, sticks out of the window, or lies on its neighbour. */
+async function faults(page: Page, root: string): Promise<string[]> {
+  return page.evaluate((selector) => {
+    const out = document.documentElement.scrollWidth > innerWidth ? ["the page scrolls sideways"] : [];
+    const box = document.querySelector<HTMLElement>(selector);
+    if (!box) return [`no ${selector}`];
+    const texts = [...box.querySelectorAll<HTMLElement>("button, p, [role^='menuitem'], [data-pdmux-wake-note]")].filter((element) => element.textContent?.trim() && element.getBoundingClientRect().width > 0);
+    for (const element of texts) {
+      const { left: from, right, top, bottom } = element.getBoundingClientRect();
+      const words = element.textContent!.trim().slice(0, 40);
+      if (from < 0 || right > innerWidth + 0.5 || top < 0 || bottom > innerHeight + 0.5) out.push(`outside: ${words}`);
+      if (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1) out.push(`cut: ${words}`);
+    }
+    texts.forEach((one, at) => {
+      const a = one.getBoundingClientRect();
+      for (const other of texts.slice(at + 1)) {
+        if (one.contains(other) || other.contains(one)) continue;
+        const b = other.getBoundingClientRect();
+        if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) out.push(`overlap: ${one.textContent?.trim().slice(0, 24)} / ${other.textContent?.trim().slice(0, 24)}`);
+      }
+    });
+    return out;
+  }, root);
+}
+const NUDGE = "[data-testid='session-notes-nudge']";
+
+test("[TC-PDCOORD-183] an idle session is asked with one press, and the panel says that it reads them", async ({ page }) => {
+  await page.setViewportSize(SIZES.wide);
+  const server = await serve(page, everyKind());
+  await openPanel(page);
+  await expect(ask(page)).toBeEnabled();
+  await expect(answer(page)).toHaveText("pdmux types one fixed sentence into the terminal and sends it.");
+  let go = (): void => {};
+  server.hold = new Promise((resolve) => (go = resolve));
+  await ask(page).click();
+  await expect(answer(page)).toHaveText("Waiting for the session to answer…");
+  await expect(ask(page)).toBeDisabled();
+  go();
+  await expect(answer(page)).toHaveText("The session started to read its notes.");
+  expect(server.writes).toEqual([{ method: "POST", path: "/notes/nudge", body: { hostId: HOST, backend: "tmux", tmuxId: "$3" } }]);
+  // It read them: nothing is left to ask for, and what came of it stays.
+  server.notes = server.notes.map((note) => (note.to === API && !note.readAt ? { ...note, ...read("02:09") } : note));
+  await announce(page);
+  await expect(ask(page)).toHaveCount(0);
+  await expect(answer(page)).toHaveText("The session started to read its notes.");
+  // A note that came since is not among those: the button is back, and the old answer is gone.
+  server.notes = [...server.notes, left("02:10", CART, API, "One more thing.")];
+  await announce(page);
+  await expect(ask(page)).toBeEnabled();
+  await expect(answer(page)).toHaveText("pdmux types one fixed sentence into the terminal and sends it.");
+});
+
+test("[TC-PDCOORD-183] with nothing unread there is nothing to ask for", async ({ page }) => {
+  await serve(page, everyKind().map((note) => ({ ...note, ...read("02:05") })));
+  await openPanel(page);
+  await expect(page.getByTestId("session-notes-nudge")).toHaveCount(0);
+});
+
+test("[TC-PDCOORD-186] a session that cannot be asked now has the button off and the reason beside it, in words", async ({ page }) => {
+  const server = await serve(page, everyKind());
+  await openPanel(page);
+  const held: [HostState, string][] = [
+    [says("busy"), "The session is working. You can ask once it is done."],
+    [says("idle", { activity: { state: "idle", background: { agents: 2, others: 0 } } }), "The session's subagents are still working. You can ask once they are done."],
+    [says("waiting"), "The session asks a question. Answer it first."],
+    [says("draft"), "Somebody is typing in this session."],
+    [says("shell"), "No AI CLI runs in this session, so nothing there can read the notes."],
+    [says("idle", { automation: { enabled: true, pending: null, lease: { leaseId: "l1", expiresAt: "2026-12-18T03:00:00Z", intervenedAt: null } } }), "A workflow or a tool holds this session."],
+    [{ ...IDLE, connected: false }, "The host is not connected."],
+    [{ session: {} }, "pdmux does not know what this session is doing."],
+  ];
+  for (const [state, words] of held) {
+    await hostSays(page, state);
+    await expect(reason(page)).toHaveText(words);
+    await expect(ask(page)).toBeDisabled();
+    expect((await reason(page).boundingBox())!.x).toBeGreaterThan((await ask(page).boundingBox())!.x);
+  }
+  await hostSays(page, IDLE);
+  await expect(ask(page)).toBeEnabled();
+  await expect(reason(page)).toHaveCount(0);
+  expect(server.writes).toEqual([]);
+});
+
+test("[TC-PDCOORD-186] who may only look at a team's session is offered no button", async ({ page }) => {
+  await serve(page, everyKind());
+  const share = (level: string): HostState => ({ ...IDLE, sharing: { origin: "team", share: { teamId: "t1", teamName: "Core", level } } });
+  await openPanel(page, share("view"));
+  await expect(page.getByTestId("session-notes-mark-read")).toBeVisible();
+  await expect(page.getByTestId("session-notes-nudge")).toHaveCount(0);
+  await hostSays(page, share("operate"));
+  await expect(ask(page)).toBeEnabled();
+});
+
+/** The Korean sentences, by the catalogue's keys. */
+const KOREAN = (JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { notes: { nudge: { said: Record<string, string> } } }).notes.nudge.said;
+
+const OUTCOMES: [string, Partial<Found>, string, string, string][] = [
+  ["busy", { state: "busy" }, "refused", "Nothing was sent: the session was working.", "working"],
+  ["draft", { state: "draft" }, "refused", "Nothing was sent: somebody was typing in this session.", "typing"],
+  ["changed", { agent: "NOT_READY" }, "refused", "Nothing was sent: the session was no longer idle.", "changed"],
+  ["leased", { gate: "leased" }, "refused", "Nothing was sent: a workflow or a tool holds this session.", "leased"],
+  ["old-agent", { gate: "oldAgent" }, "refused", "Nothing was sent: the host's agent is too old. Update it first.", "oldAgent"],
+  ["not-allowed", { caller: "view" }, "refused", "Nothing was sent: you may not type into this session.", "notAllowed"],
+  ["not-in-time", { agent: "AGENT_BUSY" }, "refused", "Nothing was sent: the session could not be reached in time.", "notInTime"],
+  ["unsure", { agent: "SUBMIT_UNCONFIRMED" }, "unsure", "Nobody can tell whether it arrived. Look at the terminal before you ask again.", "unsure"],
+];
+for (const [name, found, kind, english, key] of OUTCOMES) {
+  test(`[TC-PDCOORD-${found.state === "draft" ? "185" : name === "unsure" ? "190" : "186"}] ${name}: what came of it is said in both languages, and never as a success`, async ({ page }) => {
+    // The page still thinks that the session is idle: the server knows better.
+    await serve(page, everyKind(), { session: idle(found) });
+    for (const [lang, words] of [["en", english], ["ko", KOREAN[key]!]] as const) {
+      await openPanel(page, IDLE, `&lang=${lang}`);
+      await ask(page).click();
+      await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", kind);
+      await expect(answer(page)).toHaveText(words);
+      const [said, plain] = await Promise.all([answer(page), page.getByTestId("session-notes-session")].map((one) => one.evaluate((element) => getComputedStyle(element).color)));
+      expect(said).not.toBe(plain);
+      await expect(ask(page)).toBeEnabled();
+    }
+  });
+}
+
+test("[TC-PDCOORD-190] one nobody has heard of yet says that it went out, and then what came of it", async ({ page }) => {
+  const server: Server = await serve(page, everyKind(), { session: idle({ agent: null }) });
+  await openPanel(page);
+  await ask(page).click();
+  await expect(answer(page)).toHaveText("It went out. Waiting to hear whether it arrived…");
+  await expect(ask(page)).toBeDisabled();
+  server.session.agent = "ok";
+  await expect(answer(page)).toHaveText("The session started to read its notes.");
+  // A server that cannot be reached says nothing about the session either.
+  await page.unroute("**/api/**");
+  await page.route("**/api/notes/nudge", (route) => route.abort());
+  await ask(page).click();
+  await expect(answer(page)).toHaveText("Nobody can tell whether it arrived. Look at the terminal before you ask again.");
+});
+
+/** Every state of the button, with the page's host and the server's as they are then. */
+const STATES: [string, HostState, Partial<Found> | null, string?][] = [
+  ["idle", IDLE, null],
+  ["busy", says("busy"), null],
+  ["subagents", says("idle", { activity: { state: "idle", background: { agents: 2, others: 0 } } }), null],
+  ["leased", says("idle", { automation: { enabled: true, pending: null, lease: { leaseId: "l1", expiresAt: "2026-12-18T03:00:00Z", intervenedAt: null } } }), null],
+  ["shell", says("shell"), null],
+  ["waiting", IDLE, { agent: null }],
+  ["done", IDLE, {}],
+  ["refused", IDLE, { state: "busy" }],
+  ["refused-old-session", IDLE, { gate: "oldAgent" }],
+  ["unknown", IDLE, { agent: "SUBMIT_UNCONFIRMED" }],
+];
+for (const [size, viewport] of Object.entries({ ...SIZES, small: { width: 320, height: 568 } })) {
+  for (const lang of ["en", "ko"]) {
+    test(`[TC-PDCOORD-190] the button and every answer are whole at ${viewport.width}px, ${lang}`, async ({ browser, baseURL }) => {
+      const finger = viewport.width < 600;
+      const context = await browser.newContext({ viewport, baseURL, hasTouch: finger, isMobile: finger, locale: "en-US", timezoneId: "UTC" });
+      const page = await context.newPage();
+      const server = await serve(page, everyKind());
+      for (const [name, host, found] of STATES) {
+        server.session = idle(found ?? {});
+        await openPanel(page, host, `&lang=${lang}`);
+        if (found) {
+          await ask(page).click();
+          await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", { waiting: "sent", done: "reading", unknown: "unsure" }[name] ?? "refused");
+        }
+        expect(await faults(page, NUDGE), `${name} ${size} ${lang}`).toEqual([]);
+        // One left edge: the button starts where the notes, the session's name and the switch do.
+        const [button, name_] = await Promise.all([ask(page), page.getByTestId("session-notes-session")].map((one) => one.boundingBox()));
+        expect(Math.abs(button!.x - name_!.x)).toBeLessThan(1);
+        if (finger) expect(button!.height).toBeGreaterThanOrEqual(44);
+        // Under the newest note, at the end the thread opened at and stays at as the answer grows.
+        await expect.poll(() => page.getByTestId("session-notes-thread").evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight)).toBeLessThan(2);
+        await shot(page, `nudge-${name}-${size}-${lang}`);
+      }
+      // Who may not operate the session sees the panel without it.
+      await openPanel(page, { ...IDLE, sharing: { origin: "team", share: { teamId: "t1", teamName: "Core", level: "view" } } }, `&lang=${lang}`);
+      await expect(page.getByTestId("session-notes-nudge")).toHaveCount(0);
+      await shot(page, `nudge-no-permission-${size}-${lang}`);
+      await context.close();
+    });
+  }
+}
+
+test("[TC-PDCOORD-190] the panel has one filled button, and reads the same in the dark", async ({ page }) => {
+  await serve(page, everyKind(), { session: idle({ state: "busy" }) });
+  for (const [size, viewport] of Object.entries(SIZES)) {
+    await page.setViewportSize(viewport);
+    await openPanel(page, IDLE, "&dark");
+    const filled = await panel(page).getByRole("button").evaluateAll((buttons) => {
+      const primary = getComputedStyle(document.querySelector("[data-testid='session-notes-send']")!).backgroundColor;
+      return buttons.filter((button) => getComputedStyle(button).backgroundColor === primary).map((button) => (button as HTMLElement).dataset.testid);
+    });
+    expect(filled).toEqual(["session-notes-send"]);
+    await ask(page).click();
+    await expect(answer(page)).toHaveAttribute("data-pdmux-nudge", "refused");
+    expect(await faults(page, NUDGE)).toEqual([]);
+    await shot(page, `nudge-refused-${size}-dark`);
+  }
+});
+
+test("[TC-PDCOORD-190] what comes under the notes shows, also when it comes before the event of the last scroll", async ({ page }) => {
+  await page.setViewportSize(SIZES.wide);
+  await serve(page, everyKind());
+  await page.goto(`/?part=panel${query(says("idle"))}`);
+  await expect(page.getByTestId("session-notes-nudge-ask")).toBeEnabled();
+  const thread = page.getByTestId("session-notes-thread");
+  const below = (): Promise<number> => thread.evaluate((box) => box.scrollHeight - box.scrollTop - box.clientHeight);
+  await expect.poll(below).toBeLessThan(2);
+  const grow = (px: number): Promise<void> => page.getByTestId("session-notes-nudge").evaluate((block, height) => {
+    block.style.paddingBottom = `${height}px`;
+    block.closest("[data-testid='session-notes-thread']")!.dispatchEvent(new Event("scroll"));
+  }, px);
+  await grow(80);
+  await expect.poll(below).toBeLessThan(2);
+  // A person who scrolled away is left where they are.
+  await thread.evaluate((box) => box.scrollTo({ top: 0 }));
+  await page.waitForTimeout(100);
+  await grow(160);
+  await page.waitForTimeout(100);
+  expect(await thread.evaluate((box) => box.scrollTop)).toBe(0);
+});
+
+test("[TC-PDCOORD-198] the switch that lets a note wake the session says what it allows, and waits for automated input", async ({ page }) => {
+  const server = await serve(page, everyKind());
+  const automation = (): HostState => says("idle", { automation: server.automation.enabled ? { ...server.automation, lease: null, pending: null } : undefined });
+  const open = async (): Promise<void> => {
+    await page.locator("[data-pdmux-pane-more]").click();
+    await expect(page.getByTestId("pane-actions-menu")).toBeVisible();
+  };
+  const wake = page.locator("[data-pdmux-wake-switch]");
+  const note = page.locator("[data-pdmux-wake-note]");
+  await page.goto(`/?part=pane${query(automation())}`);
+  await open();
+  await expect(wake).toHaveAttribute("aria-disabled", "true");
+  await expect(wake).toHaveAttribute("aria-checked", "false");
+  await expect(note).toHaveText("Allow automated input first.");
+  await page.locator("[data-pdmux-automation-switch]").click();
+  await expect.poll(() => server.automation).toEqual({ enabled: true, wakeOnNotes: false });
+  await hostSays(page, automation());
+  await open();
+  // Off until a person turns it on, also once automated input is allowed.
+  await expect(wake).toHaveAttribute("aria-checked", "false");
+  await expect(note).toHaveText("Other sessions can then make this one work, at most 3 times until somebody types here.");
+  await expect(wake).toHaveAttribute("aria-describedby", (await note.getAttribute("id"))!);
+  await wake.click();
+  await expect.poll(() => server.automation).toEqual({ enabled: true, wakeOnNotes: true });
+  await hostSays(page, automation());
+  await open();
+  await expect(wake).toHaveAttribute("aria-checked", "true");
+  expect(server.writes.map((write) => write.body)).toEqual([
+    { backend: "tmux", tmuxId: "$3", enabled: true },
+    { backend: "tmux", tmuxId: "$3", wakeOnNotes: true },
+  ]);
+  // Turned off elsewhere since: the page says that it did not work, and the switch is as it was.
+  server.automation = { enabled: false, wakeOnNotes: false };
+  await hostSays(page, says("idle", { automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null } }));
+  await wake.click();
+  await expect(page.getByText("Could not change whether notes wake this session")).toBeVisible();
+});
+
+test("[TC-PDCOORD-198] the switch is not there for a team's session, nor from a server that does not know it", async ({ page }) => {
+  await serve(page, everyKind());
+  const allowed = { automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null } };
+  for (const host of [
+    { ...says("idle", allowed), sharing: { origin: "team", share: { teamId: "t1", teamName: "Core", level: "operate" } } },
+    says("idle", { automation: { enabled: true, lease: null, pending: null } }),
+  ]) {
+    await page.goto(`/?part=pane${query(host)}`);
+    await page.locator("[data-pdmux-pane-more]").click();
+    await expect(page.locator("[data-pdmux-automation-switch]")).toBeVisible();
+    await expect(page.locator("[data-pdmux-wake-switch]")).toHaveCount(0);
+    await expect(page.locator("[data-pdmux-wake-note]")).toHaveCount(0);
+  }
+});
+
+for (const [size, viewport] of Object.entries(SIZES)) {
+  test(`[TC-PDCOORD-198] the pane's menu is whole with the switch at ${viewport.width}px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await serve(page, everyKind());
+    for (const lang of ["en", "ko"]) {
+      for (const [name, automation] of [["off", undefined], ["allowed", { enabled: true, wakeOnNotes: false, lease: null, pending: null }], ["on", { enabled: true, wakeOnNotes: true, lease: null, pending: null }]] as const) {
+        await page.goto(`/?part=pane${query(says("idle", { automation }))}&lang=${lang}${name === "on" ? "&dark" : ""}`);
+        await page.locator("[data-pdmux-pane-more]").click();
+        await expect(page.locator("[data-pdmux-wake-switch]")).toBeVisible();
+        await page.waitForTimeout(200);
+        expect(await faults(page, "[data-testid='pane-actions-menu']"), `${name} ${lang}`).toEqual([]);
+        // What the switch means starts where its name does, not under its icon.
+        const [label, said] = await page.evaluate(() => ["[data-pdmux-wake-switch]", "[data-pdmux-wake-note]"].map((selector) => {
+          const text = [...document.querySelector(selector)!.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!;
+          const range = document.createRange();
+          range.selectNodeContents(text);
+          return range.getBoundingClientRect().left;
+        }));
+        expect(Math.abs(label! - said!), `${name} ${lang}`).toBeLessThan(1);
+        await shot(page, `wake-${name}-${size}-${lang}`);
+      }
+    }
+  });
+}
+
+test("[TC-PDCOORD-181] a row's note count is in the text's colour while the session rests, and calls nobody", async ({ page }) => {
+  await serve(page, everyKind());
+  const count = page.locator("[data-pdmux-notes]");
+  const color = (one: Locator): Promise<string> => one.evaluate((element) => getComputedStyle(element).color);
+  for (const [part, viewport] of [["list", SIZES.wide], ["head", SIZES.phone]] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/?part=${part}${query(says("busy"))}`);
+    if (part === "head") await page.getByTestId("phone-session-button").click();
+    await expect(count).toHaveAttribute("data-pdmux-notes", "2");
+    const name = part === "head" ? page.getByTestId("phone-session-list").getByText("checkout-api", { exact: true }) : page.locator("[data-pdmux-session-name]", { hasText: "checkout-api" });
+    const quiet = await color(count);
+    expect(quiet).not.toBe(await color(name));
+    await shot(page, `row-busy-${part}`);
+    await hostSays(page, IDLE);
+    await expect.poll(() => color(count)).toBe(await color(name));
+    await shot(page, `row-idle-${part}`);
+    // Not among the sessions that need a person.
+    await expect(page.getByTestId("session-list-attention")).toHaveCount(0);
+  }
+});
+
+/** `note.waiting` as the server's feed gives it (`note-waiting.ts`, `notice-copy.ts`). */
+const waits = (id: string): unknown => ({
+  id, kind: "note.waiting", at: "2026-12-18T02:09:00.000Z", hostId: HOST, hostName: "build-01", session: { key: "$3", name: "checkout-api", program: "claude" }, url: "/terminals",
+  text: { en: { title: "A note waits for checkout-api on build-01", body: "web-cart left it." }, ko: { title: "checkout-api", body: "web-cart" } },
+});
+
+test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the session's notes, and goes once they are read", async ({ page }) => {
+  // The browser's notifications, kept where the spec can see and press them.
+  await page.addInitScript(() => {
+    const made: { tag: string; title: string; open: boolean; press: () => void }[] = [];
+    class Shown {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      private readonly entry;
+      constructor(title: string, options: { tag: string }) {
+        this.entry = { tag: options.tag, title, open: true, press: () => this.onclick?.() };
+        made.push(this.entry);
+      }
+      close(): void {
+        this.entry.open = false;
+      }
+    }
+    Object.assign(window, { Notification: Shown, made });
+  });
+  type Made = { made: { tag: string; title: string; open: boolean; press: () => void }[] };
+  const made = (): Promise<[string, boolean][]> => page.evaluate(() => (window as unknown as Made).made.map(({ tag, open }) => [tag, open]));
+  const server = await serve(page, everyKind());
+  await page.goto(`/?part=notices${query(IDLE)}`);
+  const device = page.getByTestId("notice-device");
+  const own = page.getByTestId("notice-kind-note");
+  await expect(own).toBeDisabled();
+  await device.click();
+  await expect(own).toBeEnabled();
+  await expect(own).toHaveAttribute("aria-checked", "true");
+  await expect(page.locator("[data-notice-kind='note']")).toContainText("A note waits for an idle session");
+  await shot(page, "notice-settings");
+  const tell = async (entry: Server["feed"][number]): Promise<void> => {
+    server.feed.push(entry);
+    const before = server.reads.length;
+    await notify(page);
+    await expect.poll(() => server.reads.length).toBeGreaterThan(before);
+  };
+
+  await tell({ items: [waits("n1")] });
+  await expect.poll(made).toEqual([["n1", true]]);
+  await expect(panel(page)).toHaveCount(0);
+  await page.evaluate(() => (window as unknown as Made).made[0]!.press());
+  await expect(panel(page)).toBeVisible();
+  await expect(page.getByTestId("session-notes-session")).toContainText("checkout-api");
+  await expect(ask(page)).toBeEnabled();
+
+  // Looking at those notes: nothing new to call for. Closed again, the next one is shown, and goes when it was read.
+  await tell({ items: [waits("n2")] });
+  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(panel(page)).toHaveCount(0);
+  await tell({ items: [waits("n3")] });
+  await expect.poll(made).toEqual([["n1", false], ["n3", true]]);
+  await tell({ items: [], withdrawn: ["n3"] });
+  await expect.poll(made).toEqual([["n1", false], ["n3", false]]);
+
+  await own.click();
+  await tell({ items: [waits("n4")] });
+  await page.waitForTimeout(200);
+  expect((await made()).map(([tag]) => tag)).toEqual(["n1", "n3"]);
+});

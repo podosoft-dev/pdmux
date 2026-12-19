@@ -1,4 +1,4 @@
-import { type ActivityTone, type ActivityView, type SessionRun, type TerminalSlot, describeActivity, sessionRun } from "@pdmux/core";
+import { type ActivityTone, type ActivityView, type BackgroundCount, type SessionActivity, type SessionRun, type TerminalSlot, backgroundLeft, describeActivity, sessionRun } from "@pdmux/core";
 import type { HostView } from "./types";
 import { ownerOffline } from "./map";
 
@@ -13,6 +13,14 @@ export type SessionStatusFilter = "" | "free" | "attention" | "working";
 const STATUS_RANK: Record<ActivityTone, number> = { attention: 0, working: 1, typing: 2, ready: 3, ai: 4, program: 5, free: 6 };
 const UNREPORTED_RANK = 7;
 
+/**
+ * Nothing goes on in the session, so a note that waits there waits until somebody types: an idle CLI with no subagent at
+ * work, a shell, another program. The server tells a person by the same rule (`apps/api/src/notes/note-waiting.ts`).
+ */
+function atRest(activity: (SessionActivity & { background?: BackgroundCount }) | null | undefined): boolean {
+  return activity?.state === "shell" || activity?.state === "program" || (activity?.state === "idle" && backgroundLeft(activity, "agents") === 0);
+}
+
 export interface ManagedSession {
   key: string;
   hostId: string;
@@ -24,6 +32,8 @@ export interface ManagedSession {
   slot: TerminalSlot;
   /** What the session is doing, or null when its host is offline or its agent did not say. */
   activity: ActivityView | null;
+  /** Nothing goes on there (`atRest`). False when its host is offline or its agent did not say. */
+  resting: boolean;
   /** The workflow run holding the session, unless a person took it over; null otherwise (`sessionRun`). */
   run: SessionRun | null;
   statusRank: number;
@@ -44,6 +54,7 @@ export function managedSessions(hosts: readonly HostView[], search = "", status:
       online,
       slot: { id: key, hostId: host.id, kind: "attach" as const, session: session.name, backend, ...(session.sessionId ? { sessionId: session.sessionId } : {}), ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}) },
       activity,
+      resting: online && atRest(session.activity),
       run: online ? sessionRun(session.automation?.lease) : null,
       statusRank: activity ? STATUS_RANK[activity.tone] : UNREPORTED_RANK,
     };

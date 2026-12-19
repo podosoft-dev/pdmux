@@ -55,3 +55,18 @@ describe("[TC-PDHOST-045] a desktop-shared host reached by its own agent keeps i
     expect(managedSessions([host({ readOnly: true, direct: false })])[0]?.online).toBe(false);
   });
 });
+
+describe("[TC-PDCOORD-181] a session in which nothing goes on", () => {
+  const NOW = 1_800_000_000_000;
+  const host = (sessions: unknown[], more: object = {}) => ({ id: "one", label: "Build host", enabled: true, online: true, connected: true, sessions, ...more }) as unknown as HostView;
+  const resting = (activity: unknown, more: object = {}): boolean | undefined => managedSessions([host([{ name: "w", attached: 0, activity }], more)], "", "", NOW)[0]?.resting;
+
+  it("is an idle CLI whose subagents are done, a shell or another program, as the server's notice has it", () => {
+    for (const activity of [{ state: "idle" }, { state: "idle", background: { agents: 0, others: 3 } }, { state: "shell" }, { state: "program", program: "vim" }]) expect(resting(activity)).toBe(true);
+    for (const activity of [{ state: "busy" }, { state: "waiting" }, { state: "draft" }, { state: "idle", background: { agents: 1, others: 0 } }, { state: "a-newer-state" }, undefined]) expect(resting(activity)).toBe(false);
+  });
+
+  it("is not claimed of a host that does not answer", () => {
+    expect(resting({ state: "idle" }, { connected: false })).toBe(false);
+  });
+});

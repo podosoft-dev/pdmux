@@ -1,15 +1,34 @@
+import type { HostView } from "../../src/lib/dashboard/types";
 import { NotePanel } from "../../src/lib/notes/note-panel.svelte";
 import { NoteCounts } from "../../src/lib/notes/notes-counts.svelte";
 
+/** What a spec says about the panel's host and the fixture's first session on it; the rest stays as it was. */
+export interface HostState {
+  connected?: boolean;
+  sharing?: unknown;
+  session?: Partial<HostView["sessions"][number]>;
+}
+
 /** The shell the notes' screens read, with no server behind it: its real counts and panel, and a change only when the test announces one. */
 const listeners = new Set<() => void>();
+const noticed = new Set<() => void>();
 const notes = new NoteCounts();
 const layout = $state({ sidebarOpen: true, slots: [] });
-/** What the panel's host reports: the sessions of the fixture that run on it. */
-let hosts = $state.raw(reports(["$3", "$5"]));
-function reports(tmuxIds: string[]): { id: string; sessions: { backend: "tmux"; tmuxId: string }[] }[] {
-  return [{ id: "11111111-1111-4111-8111-111111111111", sessions: tmuxIds.map((tmuxId) => ({ backend: "tmux", tmuxId })) }];
-}
+/** What the panel's host reports: the sessions of the fixture that run on it, and what the spec says of it. */
+let tmuxIds = $state.raw(["$3", "$5"]);
+let given = $state.raw<HostState>(JSON.parse(new URLSearchParams(location.search).get("host") ?? "{}") as HostState);
+const NAMES: Record<string, string> = { $3: new URLSearchParams(location.search).get("name") ?? "checkout-api", $5: "fix-42-coupon" };
+const hosts = $derived([
+  {
+    id: "11111111-1111-4111-8111-111111111111",
+    label: "build-01",
+    enabled: true,
+    online: true,
+    connected: given.connected ?? true,
+    sharing: given.sharing,
+    sessions: tmuxIds.map((tmuxId) => ({ name: NAMES[tmuxId] ?? tmuxId, backend: "tmux", tmuxId, attached: 1, ...(tmuxId === "$3" ? given.session : {}) })),
+  } as unknown as HostView,
+]);
 const shell = {
   feed: {
     // Ten minutes after the newest note of the fixture, on one clock whatever the machine's says.
@@ -21,8 +40,15 @@ const shell = {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    onNotificationsChanged(listener: () => void): () => void {
+      noticed.add(listener);
+      return () => noticed.delete(listener);
+    },
+    keepStreamWhileHidden: (): boolean => false,
+    refresh: async (): Promise<void> => undefined,
   },
   layout,
+  listFloating: false,
   notes,
   notePanel: new NotePanel(),
   toggleList(): void {
@@ -33,4 +59,6 @@ notes.listen(shell.feed);
 void notes.refresh();
 export const useShellState = (): typeof shell => shell;
 addEventListener("notes-changed", () => listeners.forEach((listener) => listener()));
-addEventListener("host-reported", (event) => (hosts = reports((event as CustomEvent<string[]>).detail)));
+addEventListener("notifications-changed", () => noticed.forEach((listener) => listener()));
+addEventListener("host-reported", (event) => (tmuxIds = (event as CustomEvent<string[]>).detail));
+addEventListener("host-state", (event) => (given = (event as CustomEvent<HostState>).detail));

@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+import type { HostState } from "./shell.svelte";
 
 /**
  * The note routes, answered from one list of notes the way `apps/api/src/notes/note-exchange.ts` answers
@@ -74,8 +75,61 @@ export function everyKind(): FixtureNote[] {
 const key = (end: End): string => ("key" in end ? end.key : "hidden");
 const PAGE = { notes: 50, pairs: 30 };
 
+/**
+ * The session `API` as the server finds it when it is asked to read its notes, which a page may not know yet.
+ * The codes, their order and their words are `note-nudge.ts` and the gate of `session-dispatch.service.ts`.
+ */
+export interface Found {
+  /** Its host's last report: absent when the session is not in it. */
+  state: "idle" | "busy" | "waiting" | "draft" | "shell" | "program" | "gone";
+  /** Subagents still at work in an idle session. */
+  agents: number;
+  /** Who asks: an API key and a view-only team share may not. */
+  caller: "person" | "key" | "view";
+  gate: "open" | "serverOff" | "paused" | "disabled" | "leased" | "offline" | "oldAgent" | "hostOff";
+  /** What the host's agent answers once it was sent: `ok`, its refusal, or nothing for as long as the page waits. */
+  agent: "ok" | "NOT_READY" | "SUBMIT_UNCONFIRMED" | "AGENT_BUSY" | null;
+}
+const REFUSALS = {
+  key: [403, "FORBIDDEN", "Only a person signed in through the browser can ask a session to read its notes"],
+  view: [403, "SHARE_LEVEL_TOO_LOW", "Your team's share does not allow this"],
+  gone: [404, "NOTE_SESSION_NOT_FOUND", "The session is not in its host's last report."],
+  read: [409, "NUDGE_NOTHING_UNREAD", "No unread note waits in this session."],
+  shell: [409, "NUDGE_NO_CLI", "No AI CLI runs in this session, so nothing there can read the notes."],
+  program: [409, "NUDGE_NO_CLI", "No AI CLI runs in this session, so nothing there can read the notes."],
+  busy: [409, "NUDGE_SESSION_BUSY", "The session is working. It can be asked once it is idle."],
+  waiting: [409, "NUDGE_SESSION_ASKS", "The session asks a question. Answer it first."],
+  draft: [409, "NUDGE_SESSION_DRAFT", "Somebody is typing in this session, so nothing was sent."],
+  agents: [409, "NUDGE_SESSION_BUSY", "The session's subagents are still working. It can be asked once they are done."],
+  serverOff: [403, "AUTOMATION_DISABLED", "Automated input is turned off on this server"],
+  paused: [409, "AUTOMATION_PAUSED", "Automated input is paused for this fleet"],
+  disabled: [409, "HOST_DISABLED", "This host is disabled"],
+  leased: [409, "SESSION_LEASED", "Another workflow or tool holds this session"],
+  offline: [409, "HOST_OFFLINE", "This host's agent is not connected"],
+  oldAgent: [409, "HOST_DISPATCH_UNSUPPORTED", "This host's agent is too old to take automated input. Update it from the dashboard."],
+  hostOff: [409, "DISPATCH_DISABLED", "Automated input is turned off on this host"],
+  automationOff: [409, "SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it first; then notes can wake it."],
+  both: [400, "VALIDATION_FAILED", "Notes can wake a session only while automated input is allowed in it"],
+} as const;
+const refuse = (route: Route, why: keyof typeof REFUSALS): Promise<void> => {
+  const [status, code, message] = REFUSALS[why];
+  return route.fulfill({ status, json: { success: false, error: { code, message } } });
+};
+/** A dispatch as the routes give it, by what the agent answered (`outcomeOf`). */
+const dispatched = (agent: Found["agent"]): { id: string; status: string; code: string | null } => ({
+  id: "d0000000-0000-4000-8000-000000000001",
+  status: agent === null ? "sent" : agent === "ok" ? "done" : agent === "SUBMIT_UNCONFIRMED" ? "needs-attention" : agent === "AGENT_BUSY" ? "expired" : "refused",
+  code: agent,
+});
+
 export interface Server {
   notes: FixtureNote[];
+  session: Found;
+  /** Holds the answer to the request until the spec lets it go. */
+  hold: Promise<void> | null;
+  automation: { enabled: boolean; wakeOnNotes: boolean };
+  /** The personal feed: each read gives the pages after the cursor's. */
+  feed: { items: unknown[]; withdrawn?: string[] }[];
   retentionDays: number;
   /** The time the routes answer at. */
   now: string;
@@ -88,7 +142,8 @@ export interface Server {
 }
 
 export async function serve(page: Page, notes: FixtureNote[], given: Partial<Server> = {}): Promise<Server> {
-  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], ...given };
+  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], session: idle(), hold: null, automation: { enabled: false, wakeOnNotes: false }, feed: [], ...given };
+  const unreadNow = (): number => server.notes.filter((note) => key(note.to) === key(API) && note.deliverable && !note.readAt).length;
   const newest = (): FixtureNote[] => [...server.notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cut = <T>(rows: T[], id: (row: T) => string, cursor: string | null, size: number) => {
     const start = cursor ? rows.findIndex((row) => id(row) === cursor) + 1 : 0;
@@ -102,16 +157,43 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
     if (request.method() !== "GET") {
       const body = request.postDataJSON() as { text?: string; accepting?: boolean };
       server.writes.push({ method: request.method(), path, body });
+      if (path === "/notes/nudge") {
+        if (server.hold) await server.hold;
+        const { state, agents, caller, gate, agent } = server.session;
+        if (caller !== "person") return refuse(route, caller);
+        if (state === "gone") return refuse(route, "gone");
+        if (unreadNow() === 0) return refuse(route, "read");
+        if (state !== "idle") return refuse(route, state);
+        if (agents > 0) return refuse(route, "agents");
+        if (gate !== "open") return refuse(route, gate);
+        return route.fulfill({ status: agent === null ? 202 : 200, json: { dispatch: dispatched(agent) } });
+      }
+      if (path === `/terminal/${HOST_A}/sessions/automation`) {
+        const input = body as { enabled?: boolean; wakeOnNotes?: boolean };
+        if (server.hold) await server.hold;
+        if (input.enabled === false && input.wakeOnNotes) return refuse(route, "both");
+        if (input.enabled !== undefined) server.automation = { enabled: input.enabled, wakeOnNotes: input.enabled && server.automation.wakeOnNotes };
+        if (input.wakeOnNotes && !server.automation.enabled) return refuse(route, "automationOff");
+        if (input.wakeOnNotes !== undefined) server.automation = { ...server.automation, wakeOnNotes: input.wakeOnNotes };
+        return route.fulfill({ json: server.automation });
+      }
       if (path === "/notes/accepting") server.muted = !body.accepting;
       if (path === "/notes/ack") server.notes = server.notes.map((note) => (key(note.to) === key(API) && note.deliverable && !note.readAt ? { ...note, ...read("02:09", "person") } : note));
       if (path === "/notes") server.notes = [...server.notes, left("02:08", PAT, API, body.text ?? "")];
       return route.fulfill({ json: {} });
     }
     server.reads.push(`${path}${url.search}`);
+    if (path.startsWith("/terminal/dispatches/")) return route.fulfill({ json: { dispatch: dispatched(server.session.agent) } });
+    if (path === "/notifications") {
+      const after = url.searchParams.get("after");
+      const unseen = after === null ? [] : server.feed.slice(Number(after.slice(2)));
+      const withdrawn = unseen.flatMap((entry) => entry.withdrawn ?? []);
+      return route.fulfill({ json: { items: unseen.flatMap((entry) => entry.items), cursor: `e.${server.feed.length}`, ...(withdrawn.length > 0 ? { withdrawn } : {}) } });
+    }
     const korean = url.searchParams.get("locale") === "ko";
     const answered = ({ textKo, ...note }: FixtureNote): Omit<FixtureNote, "textKo"> => ({ ...note, text: (korean && textKo) || note.text });
     if (path === "/notes") {
-      const unread = server.notes.filter((note) => key(note.to) === key(API) && note.deliverable && !note.readAt).length;
+      const unread = unreadNow();
       return route.fulfill({ json: { sessions: unread > 0 || server.muted ? [{ hostId: HOST_A, backend: "tmux", sessionKey: "$3", unread, muted: server.muted }] : [] } });
     }
     if (server.broken) return route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "down" } } });
@@ -143,6 +225,14 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
   });
   return server;
 }
+
+export const idle = (more: Partial<Found> = {}): Found => ({ state: "idle", agents: 0, caller: "person", gate: "open", agent: "ok", ...more });
+
+/** What the stream says when the personal feed grew or took something back. */
+export const notify = (page: Page): Promise<void> => page.evaluate(() => void dispatchEvent(new Event("notifications-changed")));
+
+/** What the panel's host reports of itself and of the session `API`, instead of what it said before. */
+export const hostSays = (page: Page, state: HostState): Promise<void> => page.evaluate((detail) => void dispatchEvent(new CustomEvent("host-state", { detail })), state);
 
 /** What the stream says when a note was left, read or marked. */
 export const announce = (page: Page): Promise<void> => page.evaluate(() => void dispatchEvent(new Event("notes-changed")));

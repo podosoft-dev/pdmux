@@ -550,6 +550,8 @@ export interface FsFileView {
  */
 export interface SessionAutomation {
   enabled: boolean;
+  /** Whether a note from another session or a run wakes this one. Never true while `enabled` is false; absent from a server older than it. */
+  wakeOnNotes?: boolean;
   /** `intervenedBy`: what the typing that stopped the lease was (`human-input.ts`); null when not known. `run`: the workflow run holding the session, with its chip's text and the tags it set (`sessionRun`). */
   lease: { leaseId: string; expiresAt: string; intervenedAt: string | null; intervenedBy?: { source: string; tag?: string; origin?: string } | null; run?: SessionRun } | null;
   pending: { id: string; action: "send" | "start" | "screen" | "keys" | "interrupt"; status: string } | null;

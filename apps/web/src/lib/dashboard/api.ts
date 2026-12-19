@@ -310,6 +310,9 @@ export const terminalApi = {
   /** Allow or stop automated input into one session. Stopping also ends its lease. */
   setAutomation: (hostId: string, enabled: boolean, sessionId?: string, tmuxId?: string): Promise<{ enabled: boolean }> =>
     api.post<{ enabled: boolean }>(`/terminal/${hostId}/sessions/automation`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), enabled }),
+  /** Whether a note that waits in the session may wake it; only where automated input is allowed (409 `SESSION_AUTOMATION_OFF`). */
+  setWakeOnNotes: (hostId: string, wakeOnNotes: boolean, sessionId?: string, tmuxId?: string): Promise<{ wakeOnNotes: boolean }> =>
+    api.post<{ wakeOnNotes: boolean }>(`/terminal/${hostId}/sessions/automation`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), wakeOnNotes }),
   releaseLease: (leaseId: string): Promise<{ released: boolean }> => api.del<{ released: boolean }>(`/terminal/leases/${leaseId}`),
   copyMode: (hostId: string, session: string, action: "enter" | "exit"): Promise<{ ok: true }> =>
     api.post<{ ok: true }>(`/terminal/${hostId}/copy-mode`, { session, action }),

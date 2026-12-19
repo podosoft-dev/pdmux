@@ -86,16 +86,17 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
 ## 2. What a person sees
 
 - **The session's row** in the session list and in the phone's session sheet shows the unread
-  count beside a note icon, in the muted colour. A note is information, not a request for a
-  person: it is not in the needs-you group or its count.
-- **The session's menu** has *Notes* (with the count). It opens the session's notes in the edit
-  panel as one thread: what it received and what it sent, oldest first, opened at the newest. The
-  two voices differ by a tint, and each note says which way it went, who the other end is and on
-  which host, when it was left, and what became of it. The panel also has the switch that turns the
-  session's notes off, *Mark all read*, which marks every unread note of the session, and a form to
-  leave a note, fixed under the thread. When the session ends while its panel is open, the panel keeps
-  that session's notes and says it ended; nothing can be left there any more, and the next session with
-  its tmux id does not take its place.
+  count beside a note icon, in the muted colour. While nothing goes on in the session (§9) the count
+  has the normal text colour, because the notes then wait until somebody types. A note is
+  information, not a request for a person: it is in neither the needs-you group nor its count.
+- **The session's menu** has *Notes* (with the count). It opens the session's notes in the edit panel
+  as one thread: what it received and what it sent, oldest first, opened at the newest. The two voices
+  differ by a tint, and each note says which way it went, who the other end is and on which host, when
+  it was left, and what became of it. The panel also has the switch that turns the session's notes off,
+  *Mark all read*, which marks every unread note of the session, *Ask it to read its notes* (§9) while
+  some are unread, and a form to leave a note, fixed under the thread. When the session ends while its
+  panel is open, the panel keeps that session's notes and says it ended; nothing can be left there any
+  more, and the next session with its tmux id does not take its place.
 - **Exchanged notes** (`/terminals/notes`) lists every pair of ends that exchanged notes, the last
   to write first, and shows the thread of the one that is open. It is a page of the terminals: the
   row under the session list opens it, and so does the last row of the phone's session sheet. The
@@ -464,9 +465,23 @@ pdmux: this session has unread notes (2). Read them with `pdmux-agent note list`
   what had, but is not answered yet, comes with status 202 and is read with
   `GET /terminal/dispatches/:dispatchId`. A server that restarts in between sends it no later either.
 
+The button is *Ask it to read its notes*, under the newest note in the session's note panel, while notes are
+unread there and the person may operate the session. It can be pressed while the AI CLI is idle by its
+host's last report; otherwise it is off, and the reason stands beside it. After a press the panel says that
+it waits, and then one of three things:
+
+- **The session started to read its notes.** Only when the agent saw the sentence accepted.
+- **Nothing was sent**, and why, in a sentence for each reason.
+- **Nobody can tell whether it arrived**: the agent could not confirm it (`SUBMIT_UNCONFIRMED` and the
+  like), no answer came within about two minutes, or the server could not be reached. It may have been
+  typed, so the panel asks to look at the terminal first.
+
 **pdmux wakes the session** with the same sentence, where a person turned that on for the session:
 `wakeOnNotes` on `POST /terminal/:hostId/sessions/automation`. It is off for every session until then, it
 needs automated input to be allowed there, and it goes off with it. An API key can turn it off and not on.
+The switch is *Wake it when a note arrives* in the pane's menu, under *Allow automated input*; it says what it
+allows, and it is not there for a session of a team's share, which only the session's own organization can
+switch.
 
 | Bound | Value |
 |---|---|

@@ -201,7 +201,7 @@
               </span>
               {#if rowPhase !== "idle"}<SessionPhaseMark phase={rowPhase} age={session.activity?.age} />{/if}
               {#if notes > 0}
-                <span class="text-muted-foreground flex shrink-0 items-center gap-0.5 text-xs tabular-nums" data-pdmux-notes={notes}>
+                <span class={["flex shrink-0 items-center gap-0.5 text-xs tabular-nums", session.resting ? "text-foreground" : "text-muted-foreground"]} data-pdmux-notes={notes} data-pdmux-notes-waiting={session.resting}>
                   <StickyNoteIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{notes}</span><span class="sr-only">{notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })}</span>
                 </span>
               {/if}

@@ -29,6 +29,7 @@
     listClass = "",
     olderClass = "mx-auto",
     empty,
+    after,
   }: {
     thread: NoteThread;
     /** Whether a note is the second voice's. */
@@ -43,6 +44,8 @@
     olderClass?: string;
     /** What the thread says when it has no notes. */
     empty: Snippet;
+    /** Something about the notes, under the newest one. It scrolls with them, so it takes no room from them. */
+    after?: Snippet;
   } = $props();
 
   const i18n = getI18n();
@@ -59,10 +62,13 @@
   });
 
   let box = $state<HTMLElement | null>(null);
+  let tail = $state<HTMLElement | null>(null);
   /** Close enough to the end to count as there: less than a note. */
   const NEAR = 40;
   /** The end is on screen, so the box follows it. A press on "older" is about the start, not the end. */
   let follows = true;
+  /** Where `toEnd` left the box. */
+  let placed = -1;
 
   const atEnd = (): boolean => !box || box.scrollHeight - box.scrollTop - box.clientHeight < NEAR;
 
@@ -70,6 +76,7 @@
   export function toEnd(): void {
     if (!box) return;
     box.scrollTop = box.scrollHeight;
+    placed = box.scrollTop;
     follows = true;
     thread.seen();
   }
@@ -102,17 +109,20 @@
     });
   });
 
-  // The box shrinks when the draft under it grows or a keyboard opens; its end stays in view.
+  // The box shrinks when the draft under it grows or a keyboard opens, and what is under the notes grows; its end stays in view.
   $effect(() => {
     if (!box) return;
     const observer = new ResizeObserver(() => {
       if (follows) toEnd();
     });
     observer.observe(box);
+    if (tail) observer.observe(tail);
     return () => observer.disconnect();
   });
 
   function scrolled(): void {
+    // The event of `toEnd` comes a frame late. What grew under the notes since is not a person who scrolled away.
+    if (follows && box?.scrollTop === placed) return;
     follows = atEnd();
     if (follows) thread.seen();
   }
@@ -165,6 +175,7 @@
           <NoteCard {note} second={second(note)} {own} {now} {times} />
         {/each}
       </ol>
+      {#if after}<div bind:this={tail} class={listClass}>{@render after()}</div>{/if}
     {/if}
   </div>
   <div class="pointer-events-none absolute inset-x-0 bottom-2 flex justify-center" aria-live="polite">

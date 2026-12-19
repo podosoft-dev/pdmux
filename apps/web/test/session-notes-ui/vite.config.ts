@@ -10,7 +10,7 @@ export default defineConfig({
   optimizeDeps: { force: true },
   plugins: [
     // The shell's state needs the live fleet stream; `shell.svelte.ts` has what these parts read of it.
-    { name: "shell-stub", enforce: "pre", resolveId: (id) => (id.includes("dashboard/shell-state.svelte") ? here("./shell.svelte.ts") : null) },
+    { name: "shell-stub", enforce: "pre", resolveId: (id) => (/(^|\/)shell-state\.svelte/.test(id) ? here("./shell.svelte.ts") : null) },
     svelte(),
     tailwindcss(),
   ],

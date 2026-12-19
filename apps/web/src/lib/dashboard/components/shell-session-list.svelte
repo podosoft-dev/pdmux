@@ -268,8 +268,9 @@
   {/if}
   {@const notes = shell.notes.unread(session.slot)}
   {#if notes > 0}
-    <!-- Muted: a note is information, not a person being asked for something (not in the needs-you count). -->
-    <span class="text-muted-foreground flex shrink-0 items-center gap-0.5 text-2xs tabular-nums" title={notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })} data-pdmux-notes={notes}>
+    <!-- Muted: a note is information, not a person being asked for something (not in the needs-you count).
+         In the name's colour while nothing goes on there, since it then waits until somebody types. -->
+    <span class={["flex shrink-0 items-center gap-0.5 text-2xs tabular-nums", session.resting ? "text-foreground" : "text-muted-foreground"]} title={notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })} data-pdmux-notes={notes} data-pdmux-notes-waiting={session.resting}>
       <StickyNoteIcon class="size-3" aria-hidden="true" /><span aria-hidden="true">{notes}</span><span class="sr-only">{notes === 1 ? i18n.t.notes.rowMarkOne : fmt(i18n.t.notes.rowMark, { n: notes })}</span>
     </span>
   {/if}

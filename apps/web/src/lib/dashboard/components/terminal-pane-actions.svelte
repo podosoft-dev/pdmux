@@ -20,6 +20,7 @@
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import TagsIcon from "@lucide/svelte/icons/tags";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
+  import BellRingIcon from "@lucide/svelte/icons/bell-ring";
   import LockIcon from "@lucide/svelte/icons/lock";
   import HandIcon from "@lucide/svelte/icons/hand";
   import UnlockIcon from "@lucide/svelte/icons/lock-open";
@@ -34,6 +35,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { HostView } from "#lib/dashboard/types.js";
   import VmPowerMenu from "#lib/vm/vm-power-menu.svelte";
+  import { isTeamEntry, sharingOf } from "#lib/team-shares/list-origin.js";
   import { registerPaneOutput } from "../pane-output.js";
 
   let {
@@ -64,6 +66,8 @@
   } = $props();
 
   const i18n = getI18n();
+  const uid = $props.id();
+  const wakeNoteId = `${uid}-wake`;
   // A session's row asks for this pane's output by slot (`pane-output.ts`): on a phone the output
   // is a menu item here, not a button a row could find.
   $effect(() => registerPaneOutput(actions.slot.id, actions.showOutput));
@@ -78,6 +82,13 @@
   /** The switch's own value while the request runs; the next host read replaces it. */
   let pending = $state<boolean | null>(null);
   const allowed = $derived(pending ?? automation?.enabled ?? false);
+  /**
+   * "Wake it when a note arrives". Not where this person cannot turn it on: a session of a team's share (the server asks
+   * for the organization's own people), or a server too old to know it, which answers an allowed session without the field.
+   */
+  const wakeShown = $derived(!isTeamEntry(sharingOf(host ?? {})) && !(automation?.enabled && automation.wakeOnNotes === undefined));
+  let wakePending = $state<boolean | null>(null);
+  const wakes = $derived(allowed && (wakePending ?? automation?.wakeOnNotes ?? false));
   const automationNow = $derived(automationState(automation));
   /** The run holding this session: its chip is on the head, and the menu opens it. */
   const holdingRun = $derived(sessionRun(automation?.lease));
@@ -119,6 +130,18 @@
       toast.error(i18n.t.pdmux.pane.automation.failed, { description: errorCode(cause) });
     } finally {
       pending = null;
+    }
+  }
+
+  async function setWake(next: boolean): Promise<void> {
+    if (!host) return;
+    wakePending = next;
+    try {
+      await terminalApi.setWakeOnNotes(host.id, next, actions.slot.sessionId, actions.slot.tmuxId);
+    } catch (cause) {
+      toast.error(i18n.t.pdmux.pane.automation.wake.failed, { description: errorCode(cause) });
+    } finally {
+      wakePending = null;
     }
   }
 
@@ -340,6 +363,20 @@
           >
             <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.allow}
           </DropdownMenu.CheckboxItem>
+          {#if wakeShown}
+            <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
+              checked={wakes}
+              disabled={!allowed || pending !== null || wakePending !== null}
+              onCheckedChange={(next) => void setWake(next)}
+              aria-describedby={wakeNoteId}
+              data-pdmux-wake-switch
+            >
+              <BellRingIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.wake.allow}
+            </DropdownMenu.CheckboxItem>
+            <DropdownMenu.Label id={wakeNoteId} class="pt-0 pl-9 text-xs font-normal break-words whitespace-normal text-muted-foreground" data-pdmux-wake-note>
+              {allowed ? i18n.t.pdmux.pane.automation.wake.what : i18n.t.pdmux.pane.automation.wake.needs}
+            </DropdownMenu.Label>
+          {/if}
           {#if holdingRun}
             <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => void goto(`/workflows/runs/${encodeURIComponent(holdingRun.runId)}`)} data-pdmux-open-run>
               <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.openRun}

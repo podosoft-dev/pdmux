@@ -2,6 +2,7 @@
 import { untrack } from "svelte";
 import { api } from "#lib/api.js";
 import { getI18n } from "#lib/i18n/index.js";
+import type { NudgeDispatch } from "./note-nudge";
 import type { ExchangePage, NoteCount, NotePage, NoteSessionRef } from "./types";
 
 /** `?a=1&b=2` of the values that are there, or nothing. */
@@ -30,4 +31,8 @@ export const notesApi = {
   ackAll: (ref: NoteSessionRef): Promise<{ marked: number }> => api.post<{ marked: number }>("/notes/ack", { ...ref, all: true }),
   setAccepting: (ref: NoteSessionRef, accepting: boolean): Promise<{ accepting: boolean }> =>
     api.put<{ accepting: boolean }>("/notes/accepting", { ...ref, accepting }),
+  /** Has pdmux type its one sentence about the notes into the session. Answers once it knows what came of it, or after 20 seconds. */
+  nudge: async (ref: NoteSessionRef): Promise<NudgeDispatch> => (await api.post<{ dispatch: NudgeDispatch }>("/notes/nudge", ref)).dispatch,
+  /** What became of one that had no answer yet. */
+  dispatch: async (id: string): Promise<NudgeDispatch> => (await api.get<{ dispatch: NudgeDispatch }>(`/terminal/dispatches/${encodeURIComponent(id)}`)).dispatch,
 };
