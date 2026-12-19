@@ -191,6 +191,11 @@ func (a *Agent) askServer(ctx context.Context, request local.Request, session pr
 	if _, err := protocol.EncodeUpstream(frame); err != nil {
 		return local.Refuse(local.CodeRequestInvalid, clip("The request is outside the contract's bounds: "+err.Error(), 400))
 	}
+	// The caller has been told that time ran out. A question sent now would do what it asks
+	// with nobody to hear that it did, and the caller leaves its note a second time.
+	if ctx.Err() != nil {
+		return local.Refuse(local.CodeTimeout, "The agent did not get an answer in time.")
+	}
 	if !a.client.Connected() {
 		return local.Refuse(local.CodeNotConnected, "The agent is not connected to its server right now; ask again once it is.")
 	}

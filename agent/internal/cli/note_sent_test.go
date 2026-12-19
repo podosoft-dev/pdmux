@@ -116,6 +116,18 @@ func TestNoteReply(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDCOORD-201] when time ran out a send says that the note may have been left, and a list does not", func(t *testing.T) {
+		late := func(local.Request) (local.Response, error) {
+			return local.Refuse(local.CodeTimeout, "No answer in time."), nil
+		}
+		for _, argv := range [][]string{{"reply", sentID, "x"}, {"send", "--to", "$3", "x"}, {"list"}} {
+			run := runNote(t, "", late, argv...)
+			if warned := strings.Contains(run.stderr, "may have been left all the same: `") && strings.Contains(run.stderr, " note sent` says"); run.code == 0 || warned != (argv[0] != "list") {
+				t.Errorf("%v: exit %d, %q", argv, run.code, run.stderr)
+			}
+		}
+	})
+
 	t.Run("[TC-PDCOORD-173] without an id or a text nothing is sent", func(t *testing.T) {
 		for _, argv := range [][]string{{"reply"}, {"reply", sentID}, {"reply", sentID, "  "}, {"reply", "web", "x"}, {"reply", "--to", "$3", sentID, "x"}, {"reply", sentID, strings.Repeat("x", noteTextMax+1)}} {
 			if run := runNote(t, "", leftFor(nil), argv...); run.code != 2 || len(run.asked) != 0 || run.stderr == "" {

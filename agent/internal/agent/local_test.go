@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/local"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	nativeSession "github.com/podosoft-dev/pdmux/agent/internal/session"
@@ -441,6 +443,41 @@ func TestLocalFreshSession(t *testing.T) {
 			if first, again := localFrames(h)[0].Local.NoteSend, localFrames(h)[1].Local.NoteSend; *again.To.TmuxID != *first.To.TmuxID || again.Text != first.Text {
 				t.Errorf("asked again for something else: %+v", again)
 			}
+		}
+	})
+
+	t.Run("[TC-PDCOORD-201] nothing is sent after the caller was told that time ran out: the note would be left with nobody to hear it", func(t *testing.T) {
+		to := "$3"
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var late atomic.Bool
+		h := start(t, func(options *Options) {
+			options.LocalAnswerWait = waitFor
+			options.LocalSessions = func(context.Context, int) (protocol.LocalSession, bool) { return *tmuxSession("$3"), true }
+			deps := *options.HeartbeatDeps
+			// The look at the sessions that outlasts the caller's time.
+			deps.Sessions = func(context.Context) collect.SessionReading {
+				if late.Load() {
+					cancel()
+				}
+				return collect.SessionReading{}
+			}
+			options.HeartbeatDeps = &deps
+		})
+		h.welcome(nil)
+		settle(h)
+		late.Store(true)
+		answer := make(chan local.Response, 1)
+		go func() {
+			answer <- h.agent.answerLocal(ctx, local.Peer{}, local.Request{Op: "noteSend", NoteSend: &protocol.LocalNoteSend{To: protocol.LocalNoteTarget{TmuxID: &to}, Text: "hi"}})
+		}()
+		answerWith(h, 0, "NOTE_SESSION_NOT_FOUND")
+		if response := <-answer; response.Code != local.CodeTimeout {
+			t.Errorf("code %q", response.Code)
+		}
+		time.Sleep(200 * time.Millisecond)
+		if frames := localFrames(h); len(frames) != 1 {
+			t.Errorf("%d questions sent, want 1", len(frames))
 		}
 	})
 

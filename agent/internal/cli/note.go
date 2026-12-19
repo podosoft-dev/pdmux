@@ -244,6 +244,9 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 	}
 	if response.Code != local.CodeOK {
 		fmt.Fprintf(deps.Stderr, "pdmux-agent note: %s: %s\n", response.Code, response.Message)
+		if response.Code == local.CodeTimeout && (action == "send" || action == "reply") {
+			fmt.Fprintf(deps.Stderr, "The note may have been left all the same: `%s note sent` says. Look there before you send it again.\n", ownCommand(deps))
+		}
 		if response.NoteTargets != nil {
 			for _, target := range response.NoteTargets.Targets {
 				fmt.Fprintf(deps.Stderr, "  %q on %q%s: %s note send %s '<text>'\n", target.Name, target.HostLabel, pick(target.Self, " (this session)", ""), ownCommand(deps), addressWords(target))
