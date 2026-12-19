@@ -16,8 +16,13 @@ export const COMMAND_FITS = { lines: 10, characters: 70 } as const;
  */
 export const FILE_FITS = { lines: 10, changed: 6 } as const;
 
-/** How to keep a command checkable: what the refusal advises and what a prompt answered by an AI is told first. */
-export const COMMAND_ADVICE = `Keep each command within ${COMMAND_FITS.lines} lines of at most ${COMMAND_FITS.characters} characters; write a longer script into a file inside the working folder first, then run it, one command at a time.`;
+/**
+ * How to keep a command checkable: what the refusal advises and what a prompt answered by an AI is told first.
+ * ⚠ THE FILE IT SENDS THE CLI TO HAS A SIZE OF ITS OWN: told only to write the script first, a CLI wrote it whole, and
+ * that Write was refused in turn (`partialRefusal`). One line, and with the refusal's first sentence within what a
+ * decision's record keeps (`QUESTION_MAX`).
+ */
+export const COMMAND_ADVICE = `Keep each command within ${COMMAND_FITS.lines} lines of at most ${COMMAND_FITS.characters} characters; write a longer script into a file inside the working folder first (Write at most ${FILE_FITS.lines} such lines, then Edit in at most ${FILE_FITS.changed} at a time), then run it, one command at a time.`;
 
 /**
  * What pdmux adds after the person's own text of a prompt whose questions an AI answers: a

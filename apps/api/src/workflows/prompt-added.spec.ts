@@ -1,7 +1,8 @@
 import { describe, expect, it } from "bun:test";
 import type { WorkflowNode } from "@pdmux/core";
-import { PARTIAL_WORDS } from "./ask-decide";
-import { COMMAND_FITS, PROMPT_ADDED, promptAdded, withAdded } from "./prompt-added";
+import type { MuxAsk } from "@pdmux/protocol";
+import { askPress, PARTIAL_WORDS, partialRefusal } from "./ask-decide";
+import { COMMAND_FITS, FILE_FITS, PROMPT_ADDED, promptAdded, withAdded } from "./prompt-added";
 
 const at = { x: 0, y: 0 };
 const ai = { questions: { by: "ai" } };
@@ -36,5 +37,23 @@ describe("[TC-PDFLOW-697] pdmux adds its lines only to a prompt whose questions 
     expect(PARTIAL_WORDS).toContain(said);
     expect(PROMPT_ADDED).toContain("into a file inside the working folder first");
     expect(PROMPT_ADDED).toContain("one command at a time");
+  });
+});
+
+describe("[TC-PDAUTO-459] the script a long command is sent to write fits its own question", () => {
+  const ask = (tool: string): MuxAsk => ({ kind: "permission", tool, text: "deploy.sh", questions: [], id: "q" });
+
+  it("the refusal of a long command and the lines added to a prompt name the size of a Write and of an Edit, the sizes a refused file is told", () => {
+    const script = `into a file inside the working folder first (Write at most ${FILE_FITS.lines} such lines, then Edit in at most ${FILE_FITS.changed} at a time)`;
+    expect(partialRefusal(ask("Bash"), null).words).toContain(script);
+    expect(PROMPT_ADDED).toContain(script);
+    const file = partialRefusal(ask("Write"), null).words;
+    expect(file).toContain(`write at most ${FILE_FITS.lines} lines of at most ${COMMAND_FITS.characters} characters first`);
+    expect(file).toContain(`at most ${FILE_FITS.changed} lines at a time`);
+  });
+
+  it("each is one line, and the refusal's record keeps all of it", () => {
+    for (const words of [PARTIAL_WORDS, PROMPT_ADDED]) expect(words).not.toMatch(/[\r\n]/);
+    expect(askPress({ kind: "refuse", words: PARTIAL_WORDS }, ask("Bash"), "manual").answerText).toBe(`refuse: ${PARTIAL_WORDS}`);
   });
 });

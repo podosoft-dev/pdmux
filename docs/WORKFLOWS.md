@@ -922,7 +922,8 @@ with that branch drawn; `interrupted`; `intervened` when a person typed).
   `agent.wait` follows, is sent the person's text and then, after a blank line, pdmux's own: keep
   each command within 10 lines of at most 70 characters (what a question shows whole at 80 × 24,
   the same numbers as the refusal of a command shown in part), write a longer script into a file in
-  the working folder first, run one command at a time. The step's output keeps them as `added`, so
+  the working folder first (a Write of at most 10 such lines, then Edits of at most 6, the sizes of
+  the refusal of a file shown in part), run one command at a time. The step's output keeps them as `added`, so
   the run page shows them. A definition saved before keeps working as it is: its comments name no
   `words`.
 - **What stays on the step.** The file's words are kept on the step's output only, like a
@@ -1058,7 +1059,8 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   cost); the refusal is pressed on what the screen shows, so where another command with the same
   visible end stands there, that one is refused, never allowed: "pdmux can check a command only when its question shows all of it. Keep each command
   within 10 lines of at most 70 characters; write a longer script into a file inside the working
-  folder first, then run it, one command at a time." That size fits a terminal of 80 × 24. The agent
+  folder first (Write at most 10 such lines, then Edit in at most 6 at a time), then run it, one
+  command at a time." That size fits a terminal of 80 × 24. The agent
   presses that refusal only when every screen line above the dialog's bottom fence is a line of the
   command and together they are exactly its end, from the start of one of its lines; when only the
   CLI's question is between that fence and the rows; with one `↑ N more lines` below the rows; and
