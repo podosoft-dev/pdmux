@@ -1,7 +1,8 @@
 import type { TerminalSlot } from "@pdmux/core";
 import { notesApi } from "./api";
-import { countsByKey, unreadFor } from "./notes-model";
-import type { NoteCount } from "./types";
+import { countsByKey, noteKey, unreadFor } from "./notes-model";
+import { ReadQueue } from "./read-queue";
+import type { NoteCount, NoteSessionRef } from "./types";
 
 /**
  * The organization's unread note counts, read again on every `notes.changed` (and the stream's
@@ -10,8 +11,9 @@ import type { NoteCount } from "./types";
  */
 export class NoteCounts {
   counts = $state<ReadonlyMap<string, NoteCount>>(new Map());
-  private reading = false;
-  private again = false;
+  /** Whether they were read at all: before that, "takes notes" would be a guess. */
+  known = $state(false);
+  private readonly queue = new ReadQueue();
 
   constructor(private readonly read: () => Promise<NoteCount[]> = notesApi.counts) {}
 
@@ -20,23 +22,21 @@ export class NoteCounts {
     return feed.onNotesChanged(() => void this.refresh());
   }
 
-  async refresh(): Promise<void> {
-    if (this.reading) {
-      this.again = true;
-      return;
-    }
-    this.reading = true;
-    try {
-      this.counts = countsByKey(await this.read());
-    } catch {
-      // The next notice reads them again.
-    } finally {
-      this.reading = false;
-      if (this.again) {
-        this.again = false;
-        void this.refresh();
+  /** Resolves once a read that started after this call is in. */
+  refresh(): Promise<void> {
+    return this.queue.refresh(async () => {
+      try {
+        this.counts = countsByKey(await this.read());
+        this.known = true;
+      } catch {
+        // The next notice reads them again.
       }
-    }
+    });
+  }
+
+  /** The session's line, or undefined when it has no unread note and takes them. */
+  of(ref: NoteSessionRef): NoteCount | undefined {
+    return this.counts.get(noteKey(ref));
   }
 
   unread(slot: Pick<TerminalSlot, "hostId" | "backend" | "sessionId" | "tmuxId">): number {

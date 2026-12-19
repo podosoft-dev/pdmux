@@ -6,6 +6,7 @@ import { AppException } from "../common/app-exception";
 import { HEARTBEAT_SESSIONS_MAX } from "../claims/claims.service";
 import { HOST_A, HOST_B, HOST_X, NATIVE_1, native, ORG, OTHER_ORG, tmux } from "../claims/testing/claims-harness";
 import { AddSessionNotes1792860000000 } from "../migrations/1792860000000-AddSessionNotes";
+import { KeepSessionNotes1797400600000 } from "../migrations/1797400600000-KeepSessionNotes";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
 import type { NoteSender } from "./session-notes.service";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
@@ -58,26 +59,30 @@ describe("[TC-PDCOORD-064] the migration builds the tables the entities declare"
     const queries: string[] = [];
     const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
     await new AddSessionNotes1792860000000().up(runner);
+    const first = queries.join("\n");
+    // What a later migration adds to the table is the entity's too.
+    await new KeepSessionNotes1797400600000().up(runner);
     const sql = queries.join("\n");
+    const added = [...sql.matchAll(/ADD COLUMN "(\w+)"/g)].map((match) => match[1] ?? "");
     const created = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1] ?? "").sort();
     const declared = getMetadataArgsStorage().indices.filter((index) => index.target === SessionNote).map((index) => index.name ?? "").sort();
     expect(created).toEqual(declared);
     expect(getMetadataArgsStorage().indices.find((index) => index.name === "IDX_session_notes_dedupe")?.unique).toBe(true);
     expect(sql).toContain('CREATE UNIQUE INDEX "IDX_session_notes_dedupe"');
     const checks = getMetadataArgsStorage().checks.filter((check) => check.target === SessionNote).map((check) => check.name).sort();
-    expect(checks).toEqual(["CHK_session_notes_kind", "CHK_session_notes_sender"]);
+    expect(checks).toEqual(["CHK_session_notes_kind", "CHK_session_notes_read_by", "CHK_session_notes_sender"]);
     for (const name of checks) expect(sql).toContain(`CONSTRAINT "${name}" CHECK`);
     expect(sql).toMatch(/CONSTRAINT "FK_session_notes_host" FOREIGN KEY \("hostId"\) REFERENCES "hosts"\("id"\) ON DELETE CASCADE/);
     expect(sql).toMatch(/CONSTRAINT "FK_session_note_mutes_host" FOREIGN KEY \("hostId"\) REFERENCES "hosts"\("id"\) ON DELETE CASCADE/);
-    const columns = [...sql.matchAll(/^\s+"(\w+)" /gm)].map((match) => match[1]);
+    const columns = [...first.matchAll(/^\s+"(\w+)" /gm)].map((match) => match[1]);
     expect(columns).toEqual([
       "id", "organizationId", "hostId", "backend", "sessionKey", "senderKind", "senderKey", "senderName", "kind", "text", "dedupeKey", "createdAt", "readAt", "expiresAt",
       "hostId", "backend", "sessionKey", "organizationId", "createdAt",
     ]);
     // The entity's columns are the migration's, so SQLite (built from the entity) and PostgreSQL agree.
-    for (const [target, from, to] of [[SessionNote, 0, 14], [SessionNoteMute, 14, 19]] as const) {
+    for (const [target, from, to, later] of [[SessionNote, 0, 14, added], [SessionNoteMute, 14, 19, []]] as const) {
       const entity = getMetadataArgsStorage().columns.filter((column) => column.target === target).map((column) => column.propertyName).sort();
-      expect(entity).toEqual(columns.slice(from, to).map(String).sort());
+      expect(entity).toEqual([...columns.slice(from, to).map(String), ...later].sort());
     }
     queries.length = 0;
     await new AddSessionNotes1792860000000().down(runner);

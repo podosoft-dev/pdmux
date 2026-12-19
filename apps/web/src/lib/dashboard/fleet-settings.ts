@@ -32,6 +32,7 @@ export const FLEET_NUMBER_KEYS = [
   "metricRetentionDays",
   "staleHostRetentionDays",
   "workflowQuietRunRetentionDays",
+  "sessionNoteRetentionDays",
 ] as const;
 export type FleetNumberKey = (typeof FLEET_NUMBER_KEYS)[number];
 
@@ -79,6 +80,8 @@ export const FLEET_NUMBER_BOUNDS: Record<FleetNumberKey, NumberBounds> = {
   metricRetentionDays: { min: 1, max: 3650 },
   staleHostRetentionDays: { min: 0, max: 3650 },
   workflowQuietRunRetentionDays: { min: 1, max: 30 },
+  // 0 keeps a note only while a session can receive it.
+  sessionNoteRetentionDays: { min: 0, max: 90 },
 };
 
 /**
@@ -89,7 +92,7 @@ export const FLEET_NUMBER_BOUNDS: Record<FleetNumberKey, NumberBounds> = {
  * `staleHostRetentionDays` has a value to compare against rather than an `undefined`
  * that every caller would have to re-decide the meaning of.
  */
-export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDays: number; workflowQuietRunRetentionDays: number } = {
+export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDays: number; workflowQuietRunRetentionDays: number; sessionNoteRetentionDays: number } = {
   heartbeatSec: 5,
   gitIntervalSec: 120,
   gitRoots: [],
@@ -107,6 +110,7 @@ export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDay
   // machines nobody pointed at on the schedule of an upgrade. See the API's comment.
   staleHostRetentionDays: 0,
   workflowQuietRunRetentionDays: 1,
+  sessionNoteRetentionDays: 30,
   // Off for the same reason as the line above: an upgrade must not hand a fleet a
   // credential shape it never asked for.
   mcpUserTokens: false,
@@ -137,7 +141,7 @@ export interface FleetGroup {
  */
 export const FLEET_FIELD_GROUPS: readonly FleetGroup[] = [
   { id: "cadence", keys: ["heartbeatSec", "gitIntervalSec", "usageIntervalSec", "probeTimeoutMs"] },
-  { id: "history", keys: ["metricStepSec", "metricRetentionDays", "workflowQuietRunRetentionDays"] },
+  { id: "history", keys: ["metricStepSec", "metricRetentionDays", "workflowQuietRunRetentionDays", "sessionNoteRetentionDays"] },
   { id: "caps", keys: ["gitLimit", "gitDetailBudget", "statusFileCap", "bodyMaxChars", "terminalBufferBytes"] },
   { id: "lists", keys: ["gitRoots", "usageProviders"] },
   { id: "sweep", keys: ["staleHostRetentionDays"] },
@@ -210,6 +214,7 @@ export function draftFrom(settings: FleetSettingsView): FleetDraft {
     metricRetentionDays: String(settings.metricRetentionDays),
     staleHostRetentionDays: String(savedNumber(settings, "staleHostRetentionDays")),
     workflowQuietRunRetentionDays: String(settings.workflowQuietRunRetentionDays ?? FLEET_SETTING_FALLBACK.workflowQuietRunRetentionDays),
+    sessionNoteRetentionDays: String(savedNumber(settings, "sessionNoteRetentionDays")),
     // Booleans ride as text so the draft stays one shape; the API stores them the
     // same way (`String(value)` out, `value === "true"` in).
     mcpUserTokens: String(settings.mcpUserTokens),
@@ -221,7 +226,7 @@ export function draftFrom(settings: FleetSettingsView): FleetDraft {
   };
 }
 
-/** The stored value, with the one optional field falling back to OFF (see `types.ts`). */
+/** The stored value; a field an older API does not answer reads as the shipped default (see `types.ts`). */
 export function savedNumber(settings: FleetSettingsView, key: FleetNumberKey): number {
   return settings[key] ?? FLEET_SETTING_FALLBACK[key];
 }

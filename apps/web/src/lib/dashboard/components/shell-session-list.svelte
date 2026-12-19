@@ -20,6 +20,7 @@
    */
   import type { LucideIcon } from "@lucide/svelte";
   import { goto } from "$app/navigation";
+  import { page } from "$app/state";
   import ArrowDownIcon from "@lucide/svelte/icons/arrow-down";
   import ArrowUpIcon from "@lucide/svelte/icons/arrow-up";
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
@@ -60,7 +61,8 @@
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
   import SessionRenameForm from "./session-rename-form.svelte";
   import SessionRowMenu from "./session-row-menu.svelte";
-  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
+  import AllNotesLink from "#lib/notes/components/all-notes-link.svelte";
+  import { NOTES_PATH } from "../shell-paths.js";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import ReachDot from "./reach-dot.svelte";
   import { barTone, pctWords } from "../load-bar";
@@ -136,11 +138,15 @@
   // The row menu's handlers, shared with the phone's session sheet.
   const rowActions = new SessionRowActions(shell, () => i18n.t.sessionRename, () => false);
 
+  /** On the page of every exchange no pane is on screen, so no row is the selected one. */
+  const onNotes = $derived(page.url.pathname === NOTES_PATH);
+  const chosen = (session: ListedSession): boolean => session.selected && !onNotes;
+
   // The focused pane's row is the one selected row; keep it in view on arrival and whenever focus
   // moves ("nearest": a row already on screen does not move).
   let listElement = $state<HTMLElement | null>(null);
   const selectedKey = $derived(
-    [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)].find((session) => session.selected)?.key ?? null,
+    [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)].find(chosen)?.key ?? null,
   );
   $effect(() => {
     if (!selectedKey || !listElement) return;
@@ -238,9 +244,13 @@
       <NeverConnectedFold count={hostGroups.folded.length} class="mt-1 h-7.5 gap-1.5 ps-5 pe-2 text-2xs pointer-coarse:h-11" />
     {/if}
   </div>
+  <!-- Fixed under the list, whatever its length: one place for every session's notes. It counts
+       nothing: a note is for a session, and the numbers of a person are what a person must answer. -->
+  <div class="border-line-soft shrink-0 border-t px-2 py-1" data-testid="session-list-foot">
+    <AllNotesLink current={onNotes} class="h-7.5 rounded-md px-2 pointer-coarse:h-11" onclick={() => (shell.listFloating = false)} />
+  </div>
 </aside>
 
-<SessionNotesPanel bind:open={rowActions.notesOpen} session={rowActions.notesFor?.name ?? ""} ref={rowActions.notesFor ? rowActions.noteRef(rowActions.notesFor) : null} now={shell.feed.now} listen={rowActions.onNotesChanged} />
 <SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={() => shell.feed.refresh()} />
 
 {#snippet statusMark(session: ListedSession)}
@@ -278,7 +288,7 @@
   {@const rowClass = [
     "group/row relative flex w-full items-center rounded-md",
     waiting ? "min-h-11" : ROW,
-    session.selected ? "bg-state-selected" : "hover:bg-state-hover",
+    chosen(session) ? "bg-state-selected" : "hover:bg-state-hover",
   ]}
   {#if rowActions.renaming === session.key}
     <SessionRenameForm {session} actions={rowActions} icon={Icon} class={[...rowClass, "gap-2 ps-5 pe-1"]} noteClass="ps-10.5 pe-2 text-2xs" />
@@ -288,7 +298,7 @@
       <button
         type="button"
         class={["focus-visible:ring-ring/50 flex h-full min-h-[inherit] w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2", waiting ? "py-1" : ""]}
-        aria-current={session.selected ? "true" : undefined}
+        aria-current={chosen(session) ? "true" : undefined}
         onclick={() => void revealSession(shell, session.slot, false)}
         onkeydown={(event) => {
           if (event.key === "F2" && session.online && canRename(session.slot)) {
@@ -299,12 +309,12 @@
         data-pdmux-session={session.name}
         data-pdmux-session-key={session.key}
         data-pdmux-item="session"
-        data-pdmux-selected={session.selected ? "true" : "false"}
+        data-pdmux-selected={chosen(session) ? "true" : "false"}
       >
         <Icon class="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
         <span class="flex min-w-0 flex-1 flex-col" data-pdmux-session-text>
           <span class="flex min-w-0 items-center gap-1.5">
-            <span class={["min-w-0 truncate text-ui", session.selected || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
+            <span class={["min-w-0 truncate text-ui", chosen(session) || waiting || session.pane ? "font-medium" : ""]} title={session.name} data-pdmux-session-name>{session.name}</span>
             {#if run}
               <!-- A label, not a control, on the name's own line: the row keeps the height it has without a run, so the list does not move when a run takes or lets go. -->
               <span class="text-muted-foreground flex max-w-[45%] min-w-0 shrink-0 items-center gap-1 text-2xs" title={runTitle(run)} data-pdmux-session-run>
@@ -327,7 +337,7 @@
         <SessionRowMenu
           {session}
           actions={rowActions}
-          triggerClass={["absolute end-1 top-1/2 -translate-y-1/2", session.selected ? "bg-state-selected" : "bg-sidebar group-hover/row:bg-state-hover", REVEAL]}
+          triggerClass={["absolute end-1 top-1/2 -translate-y-1/2", chosen(session) ? "bg-state-selected" : "bg-sidebar group-hover/row:bg-state-hover", REVEAL]}
         />
       {/if}
     </div>

@@ -116,6 +116,7 @@ import { PrefsService } from "../prefs/prefs.service";
 import { notifyAdminTools } from "../mcp/notify-admin";
 import { HeadlessTerminal } from "../terminal/headless-terminal";
 import { TerminalRelayService } from "../terminal/terminal-relay.service";
+import { hostListChanged } from "./host-change";
 import { HostEvents } from "./host-events";
 import { TerminalMuxController } from "../terminal/terminal-mux.controller";
 import { SessionRenames, isSessionRenamedEvent } from "../terminal/session-renames";
@@ -209,16 +210,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   // Late-bound: the claims service needs the notices, which are built further down.
   let claimsOf: ClaimsService | null = null;
   let notesOf: SessionNotesService | null = null;
-  hosts.setListChangeListener((change) => {
-    events.publish(change);
-    // A claim never leaves its organization: a host that moves to another scope ends its
-    // claims in the old one, and a removed host's claims went with the row.
-    if (change.type === "host.moved") {
-      void claimsOf?.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
-      void notesOf?.hostLeft(change.hostId, change.scopeId).catch(() => undefined);
-    }
-    else if (change.type === "host.removed" || change.type === "host.edited") events.publishClaimsChanged(change.scopeId);
-  });
+  hosts.setListChangeListener((change) => hostListChanged(change, events, claimsOf, notesOf));
   const hostServices = new HostServicesService(dataSource.getRepository(HostService), hosts);
   const hostGitRoots = new HostGitRootsService(dataSource.getRepository(HostGitRoot), hosts);
   const aiPrograms = new AiProgramsService(dataSource.getRepository(AiProgram));
@@ -439,6 +431,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     dataSource.getRepository(SessionNoteMute),
     { get: (organizationId, hostId) => hosts.get(organizationId, hostId) },
     events,
+    async (organizationId) => (await fleetSettings.resolve(organizationId)).sessionNoteRetentionDays,
   );
   notesOf = notes;
   claims.setNotes(notes);

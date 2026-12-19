@@ -336,6 +336,8 @@ const PATTERN_ALLOW = [
 	{ file: 'packages/core/test/workflow-definition.test.ts', ids: ['korean'] },
 	{ file: 'apps/api/src/workflows/workflow-engine.spec.ts', ids: ['korean'] },
 	{ file: 'apps/web/test/workflow-editor.test.ts', ids: ['korean'] },
+	// pdmux's overlap notice as the API answers it on a Korean screen: the recorded sentence.
+	{ file: 'apps/web/test/session-notes-ui/server.ts', ids: ['korean'] },
 	// PodoKit-managed specs (`podo update` / `podo add notifier`): the Korean is a
 	// multi-byte fixture or the translated string under assertion, and the private
 	// addresses are what the notifier's delivery guard must refuse.

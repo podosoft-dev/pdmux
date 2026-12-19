@@ -18,7 +18,8 @@ export function claimSessionOf(input: { hostId?: string; backend?: "native" | "t
   if (!input.hostId || !input.backend || !sessionKey) {
     throw new AppException("VALIDATION_ERROR", "Name the session: hostId, backend, and sessionId (native) or tmuxId (tmux).", 400);
   }
-  return { hostId: input.hostId, backend: input.backend, sessionKey };
+  // Any case names the host, and its key (`session:<host>/...`) is text: one spelling, the stored one.
+  return { hostId: input.hostId.toLowerCase(), backend: input.backend, sessionKey };
 }
 
 /**

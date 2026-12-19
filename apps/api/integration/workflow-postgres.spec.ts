@@ -89,6 +89,7 @@ import { fakeAgentReleases } from "../src/testing/fake-agent-releases";
 import { FakeStorage } from "../src/testing/fake-storage";
 import { AddClaimLeases1792850000000 } from "../src/migrations/1792850000000-AddClaimLeases";
 import { AddSessionNotes1792860000000 } from "../src/migrations/1792860000000-AddSessionNotes";
+import { KeepSessionNotes1797400600000 } from "../src/migrations/1797400600000-KeepSessionNotes";
 import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
 import { noteLockKey, SessionNotesService, type NoteSender, type NoteSessionRef } from "../src/notes/session-notes.service";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "../src/workflows/workflow-engine";
@@ -1123,7 +1124,8 @@ async function coordination(sessions: string[], db?: DataSource) {
     null,
     () => clock.now,
   );
-  const notes = (): SessionNotesService => new SessionNotesService(source.getRepository(SessionNote), source.getRepository(SessionNoteMute), lookup, { publishNotesChanged: () => undefined }, () => clock.now);
+  const retention = { days: FLEET_SETTING_DEFAULTS.sessionNoteRetentionDays };
+  const notes = (): SessionNotesService => new SessionNotesService(source.getRepository(SessionNote), source.getRepository(SessionNoteMute), lookup, { publishNotesChanged: () => undefined }, async () => retention.days, () => clock.now);
   const slots = new AutomationSlots(source, source.getRepository(AutomationSlot), () => clock.now);
   const ref = (tmuxId: string): NoteSessionRef => ({ hostId, backend: "tmux", sessionKey: tmuxId });
   const lease = async (tmuxId: string): Promise<{ holderId: string; slotId: string }> => {
@@ -1134,7 +1136,7 @@ async function coordination(sessions: string[], db?: DataSource) {
     return { holderId, slotId: slot.id };
   };
   const claimRows = () => source.getRepository(WorkClaim).find({ where: { organizationId: org } });
-  return { db: source, org, hostId, clock, claims, notes, slots, ref, lease, claimRows };
+  return { db: source, org, hostId, clock, retention, claims, notes, slots, ref, lease, claimRows };
 }
 
 const refusalOf = async (promise: Promise<unknown>): Promise<string> => {
@@ -1327,6 +1329,7 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
       expect(cascade).toEqual([{ confdeltype: "c" }]);
       expect(await indexes("work_claims")).toContain("IDX_work_claims_lease_slot");
       await new AddSessionNotes1792860000000().up(runner);
+      await new KeepSessionNotes1797400600000().up(runner);
       expect(await indexes("session_notes")).toEqual(expect.arrayContaining(["IDX_session_notes_dedupe", "IDX_session_notes_expires", "IDX_session_notes_sender", "IDX_session_notes_target"]));
       // What the entities declare works on the tables the migration made again.
       const sent = await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "after the round trip \u{1f600}");
@@ -1337,6 +1340,149 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
       await runner.release();
       await db.destroy();
     }
+  });
+});
+
+describe("[TC-PDCOORD-139] the migration that keeps notes goes down and up again, on PostgreSQL", () => {
+  it("[TC-PDCOORD-139] with notes in place: each keeps its life, its text and its reading, and sessions receive what they did", async () => {
+    const db = await newMigrated("pdmux_note_migration");
+    const runner = db.createQueryRunner();
+    const migration = new KeepSessionNotes1797400600000();
+    const before = `"id", "organizationId", "hostId", "backend", "sessionKey", "senderKind", "senderKey", "senderName", "kind", "text", "dedupeKey", "createdAt", "readAt", "expiresAt"`;
+    const rows = (): Promise<Record<string, unknown>[]> => runner.query(`SELECT ${before} FROM "session_notes" ORDER BY "createdAt", "id"`);
+    const shape = async (): Promise<unknown> => [
+      await runner.query(`SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = 'session_notes' ORDER BY column_name`),
+      await runner.query(`SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'session_notes' ORDER BY indexname`),
+      await runner.query(`SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conrelid = 'session_notes'::regclass ORDER BY conname`),
+    ];
+    try {
+      const c = await coordination(["$3", "$4"], db);
+      const upgraded = await shape();
+      await migration.down(runner);
+      const earlier = await shape();
+      expect(earlier).not.toEqual(upgraded);
+      // What a server of the release before wrote: unread, read, pushed out, an overlap note, one that ran out, and a sender that was no session.
+      const at = (seconds: number): Date => new Date(c.clock.now + seconds * 1000);
+      const insert = (values: { to: string; key: string | null; kind?: string; name: string; text: string; dedupe?: string; age: number; read?: Date; expires: Date; what?: string }): Promise<unknown> =>
+        runner.query(
+          `INSERT INTO "session_notes" ("organizationId", "hostId", "backend", "sessionKey", "senderKind", "senderKey", "senderName", "kind", "text", "dedupeKey", "createdAt", "readAt", "expiresAt")
+           VALUES ($1, $2, 'tmux', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+          [c.org, c.hostId, values.to, values.kind ?? "session", values.key, values.name, values.what ?? "text", values.text, values.dedupe ?? null, at(-values.age), values.read ?? null, values.expires],
+        );
+      const w4 = `session:${c.hostId}/tmux/$4`;
+      await insert({ to: "$3", key: w4, name: "w4 (build-01)", text: "unread \u{1f600}", age: 50, expires: at(3600) });
+      await insert({ to: "$3", key: w4, name: "w4 (build-01)", text: "read", age: 40, read: at(-30), expires: at(3600) });
+      await insert({ to: "$3", key: w4, name: "w4 (build-01)", text: "", age: 45, expires: at(-20) });
+      await insert({ to: "$3", key: "person:u1", kind: "person", name: "Pat", text: "from Pat", age: 35, expires: at(3600) });
+      await insert({ to: "$3", key: null, kind: "pdmux", name: "pdmux", text: "w4 overlaps you", dedupe: `overlap:${w4}`, age: 30, expires: at(3600), what: "overlap" });
+      await insert({ to: "$4", key: "session:not a host/tmux/$1", name: "odd", text: "a key no server wrote", age: 25, expires: at(3600) });
+      const old = await rows();
+      expect(old).toHaveLength(6);
+
+      await migration.up(runner);
+      expect(await rows()).toEqual(old);
+      expect(await shape()).toEqual(upgraded);
+      expect(await runner.query(`SELECT DISTINCT "sessionName", "sessionEndedAt", "senderSessionName", "senderEndedAt", "senderUnreported", "readBy", "textKo" FROM "session_notes"`)).toEqual([
+        { sessionName: null, sessionEndedAt: null, senderSessionName: null, senderEndedAt: null, senderUnreported: null, readBy: null, textKo: null },
+      ]);
+      const listed = await c.notes().list(c.org, c.ref("$3"));
+      expect([listed.unread, listed.notes.map((note) => [note.text, note.read])]).toEqual([3, [["unread \u{1f600}", false], ["read", true], ["from Pat", false], ["w4 overlaps you", false]]]);
+      // People read them too, the note that was read before with nobody named.
+      const page = await c.notes().exchange(c.org, c.ref("$3"));
+      expect(page.notes.map((note) => [note.text, note.from.kind === "session" && note.from.hidden ? "?" : note.from.name, note.readAt !== null, note.readBy])).toEqual([
+        ["w4 overlaps you", "pdmux", false, null], ["from Pat", "Pat", false, null], ["read", "w4", true, null], ["unread \u{1f600}", "w4", false, null],
+      ]);
+      // An overlap notice from before has one sentence, and a Korean screen shows it.
+      expect((await c.notes().exchange(c.org, c.ref("$3"), { locale: "ko" })).notes.map((note) => note.text)).toEqual(page.notes.map((note) => note.text));
+      expect(await c.notes().sweep()).toBe(0);
+      await c.notes().noteHeartbeat(c.hostId, [{ name: "w3", tmuxId: "$3", attached: 0, windows: 1 }, { name: "w4", tmuxId: "$4", attached: 0, windows: 1 }]);
+      expect(await rows()).toEqual(old);
+
+      // Down with notes the release after wrote: they stay as the release before reads them.
+      await c.notes().ack(c.org, c.ref("$3"), [page.notes[1]?.id ?? ""], "session");
+      const after = await rows();
+      await migration.down(runner);
+      expect(await shape()).toEqual(earlier);
+      expect(await rows()).toEqual(after);
+      await migration.up(runner);
+      expect(await shape()).toEqual(upgraded);
+      await expect(runner.query(`UPDATE "session_notes" SET "readBy" = 'somebody'`)).rejects.toThrow("CHK_session_notes_read_by");
+    } finally {
+      await runner.release();
+      await db.destroy();
+    }
+  });
+});
+
+describe("[TC-PDCOORD-126] the exchanged notes people read, on PostgreSQL", () => {
+  it("[TC-PDCOORD-126] groups by the two ends, searches text and names literally, and pages through notes of one time", async () => {
+    const c = await coordination(["$3", "$4", "$5"]);
+    const say = async (from: string, to: string, text: string): Promise<string> => {
+      c.clock.now += 1000;
+      return (await c.notes().send(c.org, c.ref(to), await c.notes().sessionSender(c.org, c.ref(from)), text)).id;
+    };
+    await say("$3", "$4", "Rebase \u{1f600} src/API first");
+    await say("$4", "$3", "\ub2e4\uc74c\uc5d0 100% a_b, not a\\b");
+    await say("$5", "$3", "'; DROP TABLE session_notes; --");
+    const found = async (q: string): Promise<string[]> => (await c.notes().exchanges(c.org, { q })).exchanges.map((entry) => `${entry.last.text.slice(0, 4)} ${entry.notes}/${entry.unread}`);
+    expect(await found("")).toEqual(["'; D 1/1", "\ub2e4\uc74c\uc5d0  2/2"]);
+    for (const q of ["rebase \u{1f600} SRC", "\uc74c\uc5d0 100%", "a_b", "a\\b", "%", "W4"]) expect([q, await found(q)]).toEqual([q, ["\ub2e4\uc74c\uc5d0  2/2"]]);
+    expect(await found("drop table")).toEqual(["'; D 1/1"]);
+    for (const q of ["1_0", "a%b", "\\\\", "' OR '1'='1", "build-01"]) expect([q, await found(q)]).toEqual([q, []]);
+
+    const sender = await c.notes().sessionSender(c.org, c.ref("$5"));
+    await c.db.getRepository(SessionNote).insert(Array.from({ length: 103 }, (_, index) => ({
+      organizationId: c.org, ...c.ref("$4"), senderKind: "session" as const, senderKey: sender.key, senderName: sender.name, senderSessionName: "w5",
+      kind: "text" as const, text: `n${index}`, createdAt: new Date(c.clock.now - 3_600_000 - Math.floor(index / 3) * 1000), readAt: null, expiresAt: new Date(c.clock.now + 60_000),
+    })));
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await c.notes().exchange(c.org, c.ref("$5"), cursor === undefined ? {} : { cursor });
+      seen.push(...page.notes.map((note) => note.text));
+      cursor = page.next ?? undefined;
+    } while (cursor !== undefined);
+    expect([seen.length, new Set(seen).size]).toEqual([104, 104]);
+  });
+
+  it("[TC-PDCOORD-142] an overlap notice is read and found in Korean on a Korean screen, refreshed in place, and the session's copy is the English one", async () => {
+    const c = await coordination(["$3", "$4"]);
+    const [w3, w4] = [c.ref("$3"), c.ref("$4")];
+    const texts = async (locale?: "en" | "ko"): Promise<string[]> => (await c.notes().exchange(c.org, w3, { ...(locale ? { locale } : {}) })).notes.map((note) => note.text);
+    const found = async (q: string, locale: "en" | "ko"): Promise<string[]> => (await c.notes().exchanges(c.org, { q, locale })).exchanges.map((entry) => entry.last.text);
+    for (const round of ["first", "second"]) {
+      await c.notes().leaveOverlap(c.org, w3, `w4 overlaps you \u{1f600} ${round}`, "overlap:same", `session:${w4.hostId}/tmux/$4`, `w4 \uc138\uc158\uacfc 100% \uacb9\uce69\ub2c8\ub2e4 \u{1f600} ${round}`);
+    }
+    const [english, korean] = ["w4 overlaps you \u{1f600} second", "w4 \uc138\uc158\uacfc 100% \uacb9\uce69\ub2c8\ub2e4 \u{1f600} second"];
+    expect([await texts("ko"), await texts("en"), await texts()]).toEqual([[korean], [english], [english]]);
+    expect((await c.notes().list(c.org, w3)).notes.map((note) => note.text)).toEqual([english]);
+    expect([await found("100% \uacb9\uce69", "ko"), await found("100% \uacb9\uce69", "en"), await found("overlaps YOU \u{1f600}", "ko"), await found("\uc138\uc158%\uacb9", "ko")]).toEqual([[korean], [], [korean], []]);
+  });
+
+  it("[TC-PDCOORD-136] an ended session's notes stay for people and reach no later session, and go with the retention", async () => {
+    const c = await coordination(["$3", "$4"]);
+    await c.notes().send(c.org, c.ref("$3"), await c.notes().sessionSender(c.org, c.ref("$4")), "kept");
+    const report = (names: [string, string][]): MuxSession[] => names.map(([tmuxId, name]) => ({ name, tmuxId, attached: 0, windows: 1 }));
+    const beat = async (names: [string, string][]): Promise<void> => {
+      c.clock.now += 1000;
+      await c.db.getRepository(Host).update({ id: c.hostId }, { lastHeartbeat: { sessions: report(names) } as never });
+      await c.notes().noteHeartbeat(c.hostId, report(names));
+    };
+    await beat([["$9", "w9"]]);
+    const endedAt = new Date(c.clock.now);
+    await beat([["$3", "the next"], ["$4", "w4"]]);
+    expect(await c.notes().list(c.org, c.ref("$3"))).toEqual({ notes: [], unread: 0, more: 0 });
+    expect((await c.notes().exchange(c.org, c.ref("$3"))).notes).toEqual([]);
+    expect((await c.notes().exchange(c.org, c.ref("$3"), { endedAt })).notes).toMatchObject([
+      { text: "kept", direction: "received", deliverable: false, from: { name: "w4", endedAt: endedAt.toISOString() }, to: { name: "w3", endedAt: endedAt.toISOString() } },
+    ]);
+    const rows = (): Promise<number> => c.db.getRepository(SessionNote).countBy({ organizationId: c.org });
+    c.clock.now += 29 * 24 * 60 * 60 * 1000;
+    await c.notes().sweep();
+    expect(await rows()).toBe(1);
+    c.retention.days = 7;
+    await c.notes().sweep();
+    expect(await rows()).toBe(0);
   });
 });
 

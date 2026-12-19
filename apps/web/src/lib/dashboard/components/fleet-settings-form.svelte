@@ -41,6 +41,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
+  import NotesKeptHint from "#lib/notes/components/notes-kept-hint.svelte";
   import CloudflareIntegrationCard from "#lib/dashboard/components/cloudflare-integration-card.svelte";
   import { errorCode, fleetApi } from "#lib/dashboard/api.js";
   import {
@@ -488,6 +489,9 @@
            value, but a toast that says "something went wrong" three fields away from
            the one that is wrong is not a message about this field. -->
       <p class="text-status-danger text-xs" data-testid={`fleet-error-${key}`}>{errorText(key, reason)}</p>
+    {/if}
+    {#if key === "sessionNoteRetentionDays" && reason === undefined}
+      <NotesKeptHint typed={draft[key]} saved={savedNumber(saved, key)} />
     {/if}
   </div>
 {/snippet}

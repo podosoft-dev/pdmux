@@ -167,6 +167,8 @@ const WORK = lines(`
   POST /hosts/:hostId/files/upload
   POST /hosts/:hostId/vm/power
   GET /notes
+  GET /notes/exchanges
+  GET /notes/session
   POST /notes
   PUT /notes/accepting
   POST /notes/ack

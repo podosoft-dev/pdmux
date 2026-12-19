@@ -5,6 +5,8 @@ export const NOTES_HTTP_ROUTES = [
   "POST /notes/read",
   "POST /notes/ack",
   "PUT /notes/accepting",
+  "GET /notes/session",
+  "GET /notes/exchanges",
 ] as const;
 
 export const NOTES_DOCUMENTED_HTTP_ROUTES: readonly string[] = NOTES_HTTP_ROUTES;

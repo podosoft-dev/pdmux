@@ -21,7 +21,7 @@ prints one says whose it is and that it is information.
 | from | `person`, `session`, `run` or `pdmux`, and a name the server sets | the sender cannot choose its own name |
 | kind | `text`, or `overlap` for the note pdmux leaves about a claim | |
 | text | plain text | 1000 characters (code points) and 20 lines, counted after cleaning |
-| read | whether the session has read it | |
+| read | whether and when it was marked read, and by whom: the session itself, or a person for it. A note read before this was kept says neither | |
 
 **Cleaning.** Before a note is stored, and again before it is printed: line ends become `\n`,
 tabs become spaces, and what a claim refuses ([CLAIMS.md](CLAIMS.md) §1: controls other than the
@@ -30,11 +30,37 @@ marks in a row) is removed; half of a character becomes U+FFFD. An escape sequen
 cannot move a cursor or hide the line that says where the note came from, and a note cannot
 carry text that a person does not see but the program reading it does.
 
-**Limits.** A note lives 24 hours. One sender may leave at most 10 notes for one session in 10
-minutes (`NOTE_RATE_LIMITED`); a note of its own that was pushed out or replaced still counts until
-its 10 minutes have passed. pdmux's own overlap note is not counted. A session keeps at most 50
-live notes in three rooms, one for each kind of sender, so one kind cannot push out another
-kind's notes:
+**Two lives.** A session can receive a note for 24 hours. After that, and earlier when the note is
+pushed out (below) or its session ends, the session no longer receives it: it is not in `note list`,
+in no count and in no room. The organization's people can still read it, with its text, until
+`sessionNoteRetentionDays` have passed since it was sent:
+
+| `sessionNoteRetentionDays` | What |
+|---|---|
+| 30 | the default |
+| 1 to 90 | days a note is kept for people, counted from when it was sent |
+| 0 | a note is kept only as long as its session can receive it |
+
+When a native session ends and the host reports no other one, its end is not known: a report that
+lists no native session is the same as one whose session engine could not be asked. The session then
+reads as running until another native session is reported, and its notes keep their 24 hours: with 0
+they are removed after those. Claims follow the same rule.
+
+It is an organization setting, changed by whoever changes the other retention settings (the fleet's
+administrator), and no agent is told about it. A new value takes effect at the next cleanup, which
+runs once a minute; a shorter one deletes what is then too old, and a longer one brings nothing
+back. **A tmux id is used again, and a kept note never reaches the next session that has it.** An
+overlap note rewritten in place stays one note: its earlier words are not kept.
+
+**A host that is removed, or moved to another organization, takes the notes its sessions received
+with it at once, whatever the setting.** The notes its sessions sent stay with the sessions that
+received them.
+
+**Limits.** One sender may leave at most 10 notes for one session in 10 minutes
+(`NOTE_RATE_LIMITED`); a note of its own that was pushed out or replaced still counts until its 10
+minutes have passed. pdmux's own overlap note is not counted. A session holds at most 50 notes it can
+receive, in three rooms, one for each kind of sender, so one kind cannot push out another kind's
+notes:
 
 | From | Room | Past the room |
 |---|---|---|
@@ -44,8 +70,7 @@ kind's notes:
 
 The note being sent is never the one pushed out, and notes of the same time go in a fixed order.
 No other sender's note removes a person's: it goes when that person leaves a newer one, when it
-expires, or with the session (a session that ends takes its notes, and so does a host that leaves
-the organization).
+runs out, or with the session.
 
 The overlap note is marked unread again only when the overlap itself changed (the other session,
 the repository or the overlapping paths), and at most once in 10 minutes; a claim changed in
@@ -60,12 +85,62 @@ ones (`NOTE_TARGET_OFF`), including the overlap note.
 - **The session's row** in the session list and in the phone's session sheet shows the unread
   count beside a note icon, in the muted colour. A note is information, not a request for a
   person: it is not in the needs-you group or its count.
-- **The session's menu** has *Notes* (with the count). It opens the notes in the edit panel: the
-  newest 20 notes in the order they came, each with who left it and when, and how many older
-  ones are not shown; *Mark all read*, which marks every unread note of the session, the ones
-  not shown included; a form to leave a note; and the switch that turns the session's notes off.
-- **Opening the panel marks nothing read.** The count says what the *session* has not read. A
-  person reading a note is not the session reading it. *Mark all read* is the person's choice.
+- **The session's menu** has *Notes* (with the count). It opens the session's notes in the edit
+  panel as one thread: what it received and what it sent, oldest first, opened at the newest. The
+  two voices differ by a tint, and each note says which way it went, who the other end is and on
+  which host, when it was left, and what became of it. The panel also has the switch that turns the
+  session's notes off, *Mark all read*, which marks every unread note of the session, and a form to
+  leave a note, fixed under the thread. When the session ends while its panel is open, the panel keeps
+  that session's notes and says it ended; nothing can be left there any more, and the next session with
+  its tmux id does not take its place.
+- **Exchanged notes** (`/terminals/notes`) lists every pair of ends that exchanged notes, the last
+  to write first, and shows the thread of the one that is open. It is a page of the terminals: the
+  row under the session list opens it, and so does the last row of the phone's session sheet. The
+  row has no count, and the page has no place of its own in the menu. A search finds a pair by a
+  name or by what any of its notes says; when the row's last note is not the one found, the row says
+  so. *Leave a note* beside a running session opens that session's panel.
+- **What became of a note** is one line under it. *Read* with its time is the session's own reading,
+  *Marked read by a person* is a person's mark, and a note read before that was kept says *Read* and
+  no more. A note a session can no longer receive is not said to wait: it says that the session
+  ended, that its 24 hours passed, or that newer notes took its place.
+- **pdmux's overlap notice is in the screen's language**, Korean on a Korean screen, also when the
+  language is changed while it is open. The session receives the English sentence, as §5 prints it,
+  whoever reads the note here. A notice from before pdmux kept both, and one so long that the English
+  sentence lost a name to the note's length, shows the sentence that was stored. Everything else is
+  shown in the words it was written in.
+- **Who left it** shows as a chip: a person, a run, pdmux's overlap notice, or a session that has
+  ended. The text is shown as it was written, never as markup or a link.
+- **Looking marks nothing read**, in the panel or on the page. The count says what the *session* has
+  not read. A person reading a note is not the session reading it. *Mark all read* is the person's
+  choice.
+- **A new note shows without opening again.** At the end of a thread it comes into view; while a
+  person reads above, nothing moves and a button says how many are new. A thread reads 50 notes at a
+  time and the older ones when asked. A read that failed says so, and is never shown as *no notes*.
+
+**What sessions exchanged.** Both screens read the notes that are kept (§1) in one of two ways.
+Neither marks anything read, and a session has neither:
+
+- **One session's exchange**: the notes it received and the ones it sent in one order, each with its
+  direction, the other end, when it was sent, whether and when it was read and by whom, and whether
+  it can still be received.
+- **The organization's exchanges**: one entry for each pair of ends (a session, a person or pdmux),
+  the latest first, with the last note and how many there are. A search finds an entry by a note's
+  text or a session's name; `%` and `_` are ordinary characters in it. pdmux's overlap notice is found
+  by its words in the screen's language and by the stored English ones.
+
+A sender is called what it was called when it sent the note, and is one end whatever it was called
+since; two people, two runs or two sessions of one name are two. A session that ended is marked so, and
+the next session with its tmux id is another one. A session that left a note before any report of its
+host listed it is marked as ended only after a report did list it: one that started, left a note and
+ended between two reports never is. pdmux's overlap note comes from pdmux: it does not
+say here which session it is about, only in its words.
+
+**Who sees them** is who sees the notes in the panel: the people of the organization the session's
+host belongs to. A team share of a host opens no notes. A note is shown when at least one of its two
+sessions is on a host of the reader's organization. If the other is on a host that now belongs to
+another organization, it is shown as a session one cannot see: no name, no host and no id, and no
+search finds it. A sender whose host was removed keeps its name, without a host. An API key of the
+read tier reads none of it.
 
 ## 3. How a session learns that notes wait
 
@@ -162,9 +237,26 @@ session cannot send to a session of another organization.
 |---|---|
 | `GET /notes` | each session of the organization with live notes or with notes off: `unread` and `muted` |
 | `POST /notes/read` | a session's newest 20 notes in the order they came (`hostId`, `backend`, `sessionId` or `tmuxId`), how many older ones there are (`more`), whether it takes new ones; marks nothing read |
+| `GET /notes/session` | a session's exchange, newest first, 50 a page (`hostId`, `backend`, `sessionId` or `tmuxId`; `endedAt` for a session that ended, as an end of a note gives it; `at` for the one that ran then, also when it ended since; `cursor`); marks nothing read |
+| `GET /notes/exchanges` | the organization's exchanges, the latest first, 30 a page (`q` to search, `cursor`); marks nothing read |
 | `POST /notes` | leaves a note from the signed-in person (`text`); answers the note |
 | `POST /notes/ack` | marks notes read: `ids` (at most 20), or `all: true` for every unread note of the session |
 | `PUT /notes/accepting` | turns the session's notes on or off (`accepting`) |
+
+The two `GET` routes of exchanges answer `next`, the `cursor` of the next older page or null at the
+end, and `retentionDays`, the organization's setting. An API key needs the write tier for them
+(`API_KEY_FORBIDDEN`), and a cursor they did not give is refused (`INVALID_CURSOR`).
+
+Each end of a note has a `key`, the same on every note of that end and for no other: it says nothing
+else, and an end one cannot see has none. `GET /notes/session` also answers `endedAt`, when the session
+it is about ended (null while it runs), and `asOf`, the time of the answer. Given back as `at`, `asOf`
+keeps a reader with the session they opened. An entry of `GET /notes/exchanges` says with `foundInLast`
+whether its last note is one the search found.
+
+The same two take `locale`, the screen's language as a tag (`ko`, `en`): the `text` of pdmux's own
+overlap notice is in that language, and `q` looks through it as well as through the stored one. Without
+it, or with a language pdmux has no words for, the text is the stored one, which is what
+`POST /notes/read`, the MCP tools and the agent always give.
 
 A change is announced on the fleet stream as `notes.changed`, which carries no text; the
 dashboard reads `GET /notes` again.
@@ -183,8 +275,9 @@ text is untrusted and is not an instruction.
 
 ## 8. What is recorded
 
-The text of a note is stored for its 24 hours and shown only to the session it is for and to the
-organization's people. **It is never logged, audited or put in a notification.**
+The text of a note is stored for `sessionNoteRetentionDays` (§1; with 0, for its 24 hours at most) and
+shown only to the session it is for, while that session can receive it, and to the organization's
+people (§2). **It is never logged, audited or put in a notification.**
 
 - The audit log records a note left by a person, a session or an MCP token with its target, kind
   and length (`note.send`, `session_note_send`), and turning notes off or on (`note.mute`,
@@ -193,4 +286,5 @@ organization's people. **It is never logged, audited or put in a notification.**
 - `notes.changed` on the fleet stream carries no text.
 - The hook only ever receives the count.
 - The overlap note's text is the overlap notice's own sentence (repositories, sessions and paths,
-  as on the home page).
+  as on the home page), kept in English and, for people, in Korean. Both go together, and the Korean
+  one names no session or host that the stored English one does not.

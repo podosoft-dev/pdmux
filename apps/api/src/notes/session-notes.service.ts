@@ -1,7 +1,7 @@
 import { NOTE_LIMITS, cleanNoteText, cutText, noteTextProblem, type NoteKind, type NoteSenderKind } from "@pdmux/core";
 import type { MuxSession } from "@pdmux/protocol";
 import { createHash } from "node:crypto";
-import { In, IsNull, LessThanOrEqual, Like, MoreThan, Not, type Repository } from "typeorm";
+import { And, In, IsNull, LessThanOrEqual, Like, MoreThan, Not, type FindOptionsWhere, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import { wellFormed } from "../common/text-cut";
@@ -9,14 +9,13 @@ import { isUniqueViolation } from "../automation/automation-slots";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { HEARTBEAT_SESSIONS_MAX } from "../claims/claims.service";
 import { ProductLogger } from "../logging/product-logger";
-import { SessionNote, SessionNoteMute } from "./session-note.entity";
+import type { NoticeLocale } from "../notifications/notice-copy";
+import { endedSince, readExchange, readExchanges, type ExchangePage, type ExchangesPage } from "./note-exchange";
+import { deliverableAt, endDelivery, keptSince } from "./note-lifetime";
+import { sessionOfSenderKey, sessionSenderKey, type NoteSessionRef } from "./note-session";
+import { SessionNote, SessionNoteMute, type NoteReader } from "./session-note.entity";
 
-/** A session, as notes key it. */
-export interface NoteSessionRef {
-  hostId: string;
-  backend: "native" | "tmux";
-  sessionKey: string;
-}
+export type { NoteSessionRef } from "./note-session";
 
 /** Who sends a note. The server sets it from the caller; nothing a sender writes can change it. */
 export interface NoteSender {
@@ -24,6 +23,10 @@ export interface NoteSender {
   /** What the rate limit counts by; null for pdmux, which is not limited. */
   key: string | null;
   name: string;
+  /** A session's own name, without the host that `name` adds. */
+  sessionName?: string;
+  /** A session its host's last report does not name: it is newer than that report. */
+  unreported?: boolean;
 }
 
 export interface NoteView {
@@ -58,6 +61,9 @@ export interface NoteEvents {
   publishNotesChanged(scopeId: string): void;
 }
 
+/** Days an organization keeps notes for people (`sessionNoteRetentionDays`); 0 keeps none past their delivery. */
+export type NoteRetention = (organizationId: string) => Promise<number>;
+
 export const NOTES_SWEEP_JOB = "pdmux.notes.sweep";
 
 /**
@@ -70,9 +76,9 @@ export function noteLockKey(organizationId: string, ref: NoteSessionRef): string
   return wellFormed(`notes|${organizationId}|${ref.hostId}|${ref.backend}|${ref.sessionKey}`);
 }
 
-/** The key the rate limit counts a session sender by. */
-export function sessionSenderKey(ref: NoteSessionRef): string {
-  return `session:${ref.hostId}/${ref.backend}/${ref.sessionKey}`;
+/** A name on one line, cleaned like a note's text, at most as long as its column; empty when nothing is left. */
+function nameLine(name: string): string {
+  return cutText(cleanNoteText(name).replace(/\n/g, " "), 255);
 }
 
 /**
@@ -84,6 +90,29 @@ const NOTE_ROOMS: readonly { kinds: readonly NoteSenderKind[]; size: number; per
   { kinds: ["session", "run"], size: NOTE_LIMITS.fromPrograms, perSender: true },
   { kinds: ["pdmux"], size: NOTE_LIMITS.fromPdmux, perSender: false },
 ];
+
+/** A row whose words are gone, in every language it had; what is left is a place in a sender's limit. */
+const WITHOUT_TEXT = { text: "", textKo: null };
+
+/**
+ * The organizations that have notes. ⚠ NOT `SELECT DISTINCT`: that reads every kept note, each minute.
+ * This steps from one organization to the next in `IDX_session_notes_history`.
+ */
+const NOTE_SCOPES = `
+  WITH RECURSIVE scopes("organizationId") AS (
+    SELECT MIN("organizationId") FROM "session_notes"
+    UNION ALL
+    SELECT (SELECT MIN(note."organizationId") FROM "session_notes" note WHERE note."organizationId" > scopes."organizationId") FROM scopes WHERE scopes."organizationId" IS NOT NULL
+  ) SELECT "organizationId" FROM scopes WHERE "organizationId" IS NOT NULL`;
+
+/**
+ * The hosts with a note of an organization they are not in. The first and the last organization of a
+ * host's notes say so, two steps in `IDX_session_notes_host`, where a join would read every note.
+ */
+const HOSTS_WITH_OTHERS_NOTES = `
+  SELECT host."id" AS "id", host."organizationId" AS "organizationId" FROM "hosts" host
+  WHERE host."organizationId" <> (SELECT MIN(note."organizationId") FROM "session_notes" note WHERE note."hostId" = host."id")
+     OR host."organizationId" <> (SELECT MAX(note."organizationId") FROM "session_notes" note WHERE note."hostId" = host."id")`;
 
 /**
  * The start of an overlap note's `dedupeKey` that names the session it is about, so the next
@@ -104,6 +133,10 @@ function aboutTag(about: string): string {
  *
  * ⚠ THE TEXT IS NEVER LOGGED. No log line here, and no error a caller can trigger, carries a
  * note's text; the audit records sender, target, kind and length.
+ *
+ * ⚠ WHAT A SESSION RECEIVES AND WHAT PEOPLE READ ARE TWO LIVES OF ONE ROW (`note-lifetime.ts`).
+ * A note that is pushed out, a day old, or whose session ended stops being delivered and stays
+ * for people until the organization's retention is over.
  */
 export class SessionNotesService {
   private readonly logger = new ProductLogger(SessionNotesService.name);
@@ -113,8 +146,14 @@ export class SessionNotesService {
     private readonly mutes: Repository<SessionNoteMute>,
     private readonly hosts: NoteHosts,
     private readonly events: NoteEvents,
+    private readonly retentionDays: NoteRetention,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.sweptAt = this.now();
+  }
+
+  /** Up to when this process has told the screens about notes that ran out (`sweep`). */
+  private sweptAt: number;
 
   /**
    * Sends to one session in this process, one after another (`serial`). The PostgreSQL lock
@@ -132,10 +171,10 @@ export class SessionNotesService {
    * note about a session another one already has is updated, not added (`overlap`). A note
    * lives a day.
    *
-   * ⚠ A NOTE PUSHED OUT OR REPLACED STILL COUNTS FOR ITS SENDER'S LIMIT. It is hidden (expired
-   * now, its text removed) and the sweep keeps it until its window has passed: deleted at once,
-   * a person whose fourth note replaces their oldest would never reach the limit, and a session
-   * pushed out by others could send again at once.
+   * ⚠ A NOTE PUSHED OUT OR REPLACED STILL COUNTS FOR ITS SENDER'S LIMIT. Its delivery ends and its
+   * row stays at least until its window has passed: deleted at once, a person whose fourth note
+   * replaces their oldest would never reach the limit, and a session pushed out by others could
+   * send again at once. A note to an EARLIER session with the same id counts for nothing.
    *
    * ⚠ THE COUNT AND THE WRITE ARE ONE STEP PER SESSION. Counted and then written without a
    * lock, parallel sends all passed the count (30 of 30 against a limit of 10). Every send to
@@ -143,48 +182,67 @@ export class SessionNotesService {
    * (the API and the worker) in a transaction that first takes the session's advisory lock on
    * PostgreSQL, as the engine's subject lock does.
    */
-  async send(organizationId: string, to: NoteSessionRef, from: NoteSender, raw: string, options: { kind?: NoteKind; dedupeKey?: string; about?: string } = {}): Promise<NoteView> {
+  async send(organizationId: string, to: NoteSessionRef, from: NoteSender, raw: string, options: { kind?: NoteKind; dedupeKey?: string; about?: string; textKo?: string | null } = {}): Promise<NoteView> {
     const text = cleanNoteText(raw);
     const problem = noteTextProblem(text);
     if (problem) throw new AppException(problem.code, problem.message, 400);
-    await this.assertRunning(organizationId, to);
+    const textKo = options.textKo ? cutText(cleanNoteText(options.textKo), NOTE_LIMITS.text) : null;
+    const target = await this.assertRunning(organizationId, to);
     if (await this.isMuted(to)) {
       throw new AppException("NOTE_TARGET_OFF", "Notes are turned off for this session.", 409);
     }
+    // Read before the lock: inside it, every send would hold two database connections.
+    const days = await this.retentionDays(organizationId);
     const key = noteLockKey(organizationId, to);
     const dedupeKey = options.about !== undefined && options.dedupeKey !== undefined ? `${aboutTag(options.about)}${options.dedupeKey}` : (options.dedupeKey ?? null);
     const outcome = await this.serial(key, () => this.locked(key, async (notes): Promise<{ row: SessionNote; changed: boolean }> => {
       const now = this.now();
       if (from.key !== null) {
         const recent = await notes.count({
-          where: { ...to, senderKey: from.key, createdAt: MoreThan(new Date(now - NOTE_LIMITS.windowSec * 1000)) },
+          where: { ...this.ofRunning(to), senderKey: from.key, createdAt: MoreThan(new Date(now - NOTE_LIMITS.windowSec * 1000)) },
         });
         if (recent >= NOTE_LIMITS.perSender) {
           throw new AppException("NOTE_RATE_LIMITED", `One sender may leave at most ${NOTE_LIMITS.perSender} notes for a session in ${NOTE_LIMITS.windowSec / 60} minutes.`, 429);
         }
       }
-      const fresh = { text, dedupeKey, createdAt: new Date(now), readAt: null, expiresAt: new Date(now + NOTE_LIMITS.ttlSec * 1000) };
+      const fresh = { text, textKo, dedupeKey, createdAt: new Date(now), readAt: null, readBy: null, expiresAt: new Date(now + NOTE_LIMITS.ttlSec * 1000) };
       if (options.about !== undefined && from.kind === "pdmux") {
-        const updated = await this.overlap(notes, to, options.about, fresh, now);
+        const updated = await this.overlap(notes, to, options.about, fresh, now, days);
         if (updated) return updated;
       }
       const replaced = from.kind === "person" ? await this.personPlace(notes, to, from, now) : null;
       const row = notes.create({
         organizationId,
         ...to,
+        sessionName: nameLine(target.name) || null,
         senderKind: from.kind,
         senderKey: from.key,
-        senderName: cutText(cleanNoteText(from.name).replace(/\n/g, " "), 255) || "?",
+        senderName: nameLine(from.name) || "?",
+        senderSessionName: nameLine(from.sessionName ?? "") || null,
+        senderUnreported: from.unreported ? true : null,
         kind: options.kind ?? "text",
         ...fresh,
       });
       const stored = await notes.save(row);
-      if (replaced) await this.pushOut(notes, [replaced], now);
-      else await this.keepRoom(notes, to, from, now, stored.id);
+      if (replaced) await this.pushOut(notes, [replaced], now, days);
+      else await this.keepRoom(notes, to, from, now, stored.id, days);
       return { row: stored, changed: true };
     }));
     if (outcome.changed) this.events.publishNotesChanged(organizationId);
     return this.view(outcome.row);
+  }
+
+  /**
+   * The notes of the session that runs under this id NOW, the ones it can no longer receive
+   * included: what a sender's limit and an ack go by. Never an earlier session's.
+   */
+  private ofRunning(ref: NoteSessionRef): FindOptionsWhere<SessionNote> {
+    return { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, sessionEndedAt: IsNull() };
+  }
+
+  /** The notes a session can still receive. ⚠ EVERY QUERY OF WHAT IT HOLDS STARTS HERE, and so does every count. */
+  private received(ref: NoteSessionRef, now: number): FindOptionsWhere<SessionNote> {
+    return { hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, ...deliverableAt(now) };
   }
 
   /** Runs `work` after every earlier `serial` call with the same key in this process has settled. */
@@ -216,10 +274,13 @@ export class SessionNotesService {
    * the next overlap with the same session (`overlap`). `shape` is what the overlap is. Quiet when
    * that session has notes off, is gone, or already has this note: the claim answer and the
    * notification still say it.
+   *
+   * The session receives `text`. `textKo` is the same notice for people who read it on a Korean
+   * screen, or null when they read `text` too.
    */
-  async leaveOverlap(organizationId: string, to: NoteSessionRef, text: string, shape: string, about: string): Promise<void> {
+  async leaveOverlap(organizationId: string, to: NoteSessionRef, text: string, shape: string, about: string, textKo: string | null = null): Promise<void> {
     try {
-      await this.send(organizationId, to, { kind: "pdmux", key: null, name: "pdmux" }, cutText(text, NOTE_LIMITS.text), { kind: "overlap", dedupeKey: shape, about });
+      await this.send(organizationId, to, { kind: "pdmux", key: null, name: "pdmux" }, cutText(text, NOTE_LIMITS.text), { kind: "overlap", dedupeKey: shape, about, textKo });
     } catch (error) {
       // A refusal (notes off, session gone) is expected; anything else is worth a line, by name only.
       if (!(error instanceof AppException)) this.logger.warn(`Overlap note failed host=${to.hostId}: ${error instanceof Error ? error.name : "unknown"}`);
@@ -233,7 +294,7 @@ export class SessionNotesService {
    */
   async list(organizationId: string, ref: NoteSessionRef, options: { unreadOnly?: boolean; limit?: number; newest?: boolean } = {}): Promise<NoteListResult> {
     const limit = Math.min(Math.max(options.limit ?? NOTE_LIMITS.list, 0), NOTE_LIMITS.list);
-    const live = { organizationId, ...ref, expiresAt: MoreThan(new Date(this.now())) };
+    const live = { organizationId, ...this.received(ref, this.now()) };
     const unread = await this.notes.count({ where: { ...live, readAt: IsNull() } });
     const where = options.unreadOnly ? { ...live, readAt: IsNull() } : live;
     const matched = options.unreadOnly ? unread : await this.notes.count({ where });
@@ -250,19 +311,25 @@ export class SessionNotesService {
     return { ...listed, accepting: !(await this.isMuted(ref)) };
   }
 
-  /** Marks the session's notes among `ids` read; returns how many it marked. */
-  async ack(organizationId: string, ref: NoteSessionRef, ids: readonly string[]): Promise<number> {
+  /**
+   * Marks the session's notes among `ids` read; returns how many it marked. One pushed out after
+   * the session printed it is marked too: it was read. An earlier session's never is.
+   *
+   * ⚠ `by` IS "person" UNLESS THE SESSION ITSELF ASKS (`notes-local.ts`): people are told "the
+   * session read it" by this, so a caller that says nothing must not say that.
+   */
+  async ack(organizationId: string, ref: NoteSessionRef, ids: readonly string[], by: NoteReader = "person"): Promise<number> {
     if (ids.length === 0) return 0;
-    const result = await this.notes.update({ organizationId, ...ref, id: In([...ids]), readAt: IsNull() }, { readAt: new Date(this.now()) });
+    const result = await this.notes.update({ organizationId, ...this.ofRunning(ref), id: In([...ids]), readAt: IsNull() }, { readAt: new Date(this.now()), readBy: by });
     const marked = result.affected ?? 0;
     if (marked > 0) this.events.publishNotesChanged(organizationId);
     return marked;
   }
 
-  /** Marks every unread live note of a session read, the ones a list did not show included. */
+  /** A person marks every unread live note of a session read, the ones a list did not show included. */
   async ackAll(organizationId: string, ref: NoteSessionRef): Promise<number> {
-    const now = new Date(this.now());
-    const result = await this.notes.update({ organizationId, ...ref, readAt: IsNull(), expiresAt: MoreThan(now) }, { readAt: now });
+    const now = this.now();
+    const result = await this.notes.update({ organizationId, ...this.received(ref, now), readAt: IsNull() }, { readAt: new Date(now), readBy: "person" });
     const marked = result.affected ?? 0;
     if (marked > 0) this.events.publishNotesChanged(organizationId);
     return marked;
@@ -287,7 +354,7 @@ export class SessionNotesService {
   /** Every session of the organization with a live note or notes turned off. */
   async counts(organizationId: string): Promise<NoteCount[]> {
     const rows = await this.notes.find({
-      where: { organizationId, expiresAt: MoreThan(new Date(this.now())) },
+      where: { organizationId, ...deliverableAt(this.now()) },
       select: { hostId: true, backend: true, sessionKey: true, readAt: true },
     });
     const muted = await this.mutes.find({ where: { organizationId } });
@@ -310,7 +377,8 @@ export class SessionNotesService {
   async sessionSender(organizationId: string, ref: NoteSessionRef): Promise<NoteSender> {
     const host = await this.hosts.get(organizationId, ref.hostId);
     const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, ref.backend) === ref.sessionKey);
-    return { kind: "session", key: sessionSenderKey(ref), name: `${session?.name || ref.sessionKey} (${host.label})` };
+    const name = session?.name || ref.sessionKey;
+    return { kind: "session", key: sessionSenderKey(ref), name: `${name} (${host.label})`, sessionName: name, ...(session ? {} : { unreported: true }) };
   }
 
   /** Whether a person turned the session's notes off. */
@@ -319,45 +387,146 @@ export class SessionNotesService {
   }
 
   /**
-   * A host reported its sessions: the notes and the switch of a session that ended go, by the
-   * same reading of a heartbeat as claims (`ClaimsService.noteHeartbeat`): a list at the
-   * protocol's cap ends nothing, and native sessions end only when the list names any.
+   * A session's exchange for people: the notes it received and the ones it sent, newest first. The
+   * session that runs under the id now, the earlier one that ended at `endedAt`, or the one that had
+   * the id at `at`, which may have ended since: what a reader asks who opened it while it ran.
    */
-  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
-    const [rows, muted] = await Promise.all([
-      this.notes.find({ where: { hostId }, select: { id: true, organizationId: true, hostId: true, backend: true, sessionKey: true } }),
-      this.mutes.find({ where: { hostId } }),
-    ]);
-    if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return;
-    const live = new Set<string>();
-    for (const session of sessions) {
-      for (const backend of ["tmux", "native"] as const) {
-        const key = sessionKeyOf(session, backend);
-        if (key !== null) live.add(`${backend}/${key}`);
-      }
-    }
-    const nativeAnswered = sessions.some((session) => sessionKeyOf(session, "native") !== null);
-    const ended = (row: NoteSessionRef): boolean => !live.has(`${row.backend}/${row.sessionKey}`) && (row.backend === "tmux" || nativeAnswered);
-    const gone = rows.filter(ended);
-    if (gone.length > 0) await this.notes.delete({ id: In(gone.map((row) => row.id)) });
-    for (const row of muted.filter(ended)) await this.mutes.delete({ hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey });
-    for (const scope of new Set(gone.map((row) => row.organizationId))) this.events.publishNotesChanged(scope);
+  async exchange(organizationId: string, ref: NoteSessionRef, options: { endedAt?: Date; at?: Date; cursor?: string; locale?: NoticeLocale } = {}): Promise<ExchangePage> {
+    await this.hosts.get(organizationId, ref.hostId);
+    const now = this.now();
+    const endedAt = options.endedAt ?? (options.at ? await endedSince(this.notes, organizationId, ref, options.at) : null);
+    return readExchange(this.notes, { organizationId, now, retentionDays: await this.retentionDays(organizationId), locale: options.locale }, { ...ref, endedAt }, options.cursor);
+  }
+
+  /** The organization's exchanges for people, one entry for each pair of ends, the latest first. */
+  async exchanges(organizationId: string, options: { q?: string; cursor?: string; locale?: NoticeLocale } = {}): Promise<ExchangesPage> {
+    return readExchanges(this.notes, { organizationId, now: this.now(), retentionDays: await this.retentionDays(organizationId), locale: options.locale }, options);
   }
 
   /**
-   * Removes the notes whose lifetime ended; returns how many. A note pushed out stays until its
-   * sender's window has passed, as the limit counts it (`send`).
+   * A host reported its sessions: the delivery of an ended session's notes and its switch end, by
+   * the same reading of a heartbeat as claims (`ClaimsService.noteHeartbeat`): a list at the
+   * protocol's cap ends nothing, and native sessions end only when the list names any. The notes
+   * an ended session sent are marked too, and a running session's notes follow its name.
+   *
+   * ⚠ A SENDER ENDS ONLY AFTER A REPORT NAMED IT (`senderUnreported`). A session can send before
+   * any report lists it, and a report read before it started is handled after: the agent's slowest
+   * look took 3.5 seconds, and it repeats its last list while tmux does not answer. No time tells
+   * such a report from one that says the session ended. The cost: the notes of a session that sent
+   * one and ended between two reports never say that it ended. A receiver needs no such rule: only
+   * a session of the last report is left a note (`assertRunning`).
+   */
+  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+    if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return;
+    const at = this.now();
+    const [received, sent, muted] = await Promise.all([
+      this.notes.createQueryBuilder("note").distinct(true)
+        .select("note.organizationId", "organizationId").addSelect("note.backend", "backend").addSelect("note.sessionKey", "sessionKey").addSelect("note.sessionName", "sessionName")
+        .where("note.hostId = :hostId AND note.sessionEndedAt IS NULL", { hostId })
+        .getRawMany<{ organizationId: string; backend: "native" | "tmux"; sessionKey: string; sessionName: string | null }>(),
+      this.notes.createQueryBuilder("note").distinct(true)
+        .select("note.organizationId", "organizationId").addSelect("note.senderKey", "senderKey").addSelect("note.senderUnreported", "unreported")
+        .where("note.senderKind = 'session' AND note.senderEndedAt IS NULL AND note.senderKey LIKE :sender", { sender: `session:${hostId}/%` })
+        .getRawMany<{ organizationId: string; senderKey: string; unreported: boolean | number | null }>(),
+      this.mutes.find({ where: { hostId } }),
+    ]);
+    const live = new Map<string, string>();
+    for (const session of sessions) {
+      for (const backend of ["tmux", "native"] as const) {
+        const key = sessionKeyOf(session, backend);
+        if (key !== null) live.set(`${backend}/${key}`, nameLine(session.name));
+      }
+    }
+    const nativeAnswered = sessions.some((session) => sessionKeyOf(session, "native") !== null);
+    const nameOf = (row: { backend: string; sessionKey: string }): string | undefined => live.get(`${row.backend}/${row.sessionKey}`);
+    const ended = (row: { backend: string; sessionKey: string }): boolean => nameOf(row) === undefined && (row.backend === "tmux" || nativeAnswered);
+    /** The ended sessions, each once, whichever end of their notes named them. */
+    const ends = new Map<string, { organizationId: string; ref: NoteSessionRef }>();
+    const changed = new Set<string>();
+    const end = (organizationId: string, ref: NoteSessionRef): void => void ends.set(`${organizationId} ${sessionSenderKey(ref)}`, { organizationId, ref });
+    for (const row of received) {
+      const ref = { hostId, backend: row.backend, sessionKey: row.sessionKey };
+      const name = nameOf(ref);
+      if (ended(ref)) end(row.organizationId, ref);
+      else if (name && name !== row.sessionName) await this.notes.update({ organizationId: row.organizationId, ...this.ofRunning(ref) }, { sessionName: name });
+    }
+    for (const row of sent) {
+      const ref = sessionOfSenderKey(row.senderKey);
+      if (!ref) continue;
+      const name = nameOf(ref);
+      if (!row.unreported) {
+        if (ended(ref)) end(row.organizationId, ref);
+      } else if (name !== undefined) {
+        await this.notes.update(
+          { organizationId: row.organizationId, senderKey: row.senderKey, senderEndedAt: IsNull(), senderUnreported: true },
+          { senderUnreported: null, ...(name ? { senderSessionName: name } : {}) },
+        );
+        changed.add(row.organizationId);
+      }
+    }
+    for (const { organizationId, ref } of ends.values()) {
+      await this.endSession(organizationId, ref, at, await this.retentionDays(organizationId));
+      changed.add(organizationId);
+    }
+    for (const row of muted.filter(ended)) await this.mutes.delete({ hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey });
+    for (const scope of changed) this.events.publishNotesChanged(scope);
+  }
+
+  /**
+   * Marks a session ended at both ends of its notes: the ones left for it are delivered no more (and
+   * go, with a retention of 0), and the ones it sent say that it ended. Never a note sent after `at`,
+   * when the report came: the id may be a new session's by then.
+   *
+   * ⚠ ONE STATEMENT, SO BOTH ENDS CARRY ONE TIME, whatever fails: the time is what tells apart the
+   * sessions that had the same tmux id (`note-exchange.ts`), and two times would be two sessions. On
+   * SQLite a transaction would not do: its one connection would take in another request's writes.
+   */
+  private async endSession(organizationId: string, ref: NoteSessionRef, at: number, days: number): Promise<void> {
+    if (days === 0) await this.notes.delete({ organizationId, ...this.ofRunning(ref), createdAt: LessThanOrEqual(new Date(at)) });
+    const received = `"hostId" = :hostId AND "backend" = :backend AND "sessionKey" = :sessionKey AND "sessionEndedAt" IS NULL`;
+    const sent = `"senderKey" = :senderKey AND "senderEndedAt" IS NULL AND "senderUnreported" IS NULL`;
+    const marks = [
+      ...Object.entries({ ...endDelivery(at), sessionEndedAt: new Date(at) }).map(([column, value]) => ({ column, value, which: received })),
+      { column: "senderEndedAt", value: new Date(at), which: sent },
+    ];
+    await this.notes.createQueryBuilder().update()
+      .set(Object.fromEntries(marks.map(({ column, which }) => [column, () => `CASE WHEN ${which} THEN :${column} ELSE "${column}" END`])))
+      .where(`"organizationId" = :organizationId AND "createdAt" <= :at AND ((${received}) OR (${sent}))`)
+      .setParameters({ organizationId, ...ref, senderKey: sessionSenderKey(ref), at: new Date(at), ...Object.fromEntries(marks.map(({ column, value }) => [column, value])) })
+      .execute();
+  }
+
+  /**
+   * Ends what time ends, and returns how many rows went:
+   *
+   * - a note past its organization's retention loses its text, and a row without text goes once its
+   *   sender's window has passed, as the limit counts it (`send`). The setting is read here each
+   *   time, so a shorter retention takes effect at the next sweep;
+   * - a note that ran out since the last sweep is told to the screens, whose unread count it was in;
+   * - a row whose host is not in its organization goes. `hostLeft` removes those at once; one it
+   *   missed (a send in flight, a server that stopped) would otherwise stay for the whole retention.
    */
   async sweep(): Promise<number> {
     const now = this.now();
-    const expired = await this.notes.find({
-      where: { expiresAt: LessThanOrEqual(new Date(now)), createdAt: LessThanOrEqual(new Date(now - NOTE_LIMITS.windowSec * 1000)) },
-      select: { id: true, organizationId: true },
-    });
-    if (expired.length === 0) return 0;
-    await this.notes.delete({ id: In(expired.map((row) => row.id)) });
-    for (const scope of new Set(expired.map((row) => row.organizationId))) this.events.publishNotesChanged(scope);
-    return expired.length;
+    const over = { expiresAt: LessThanOrEqual(new Date(now)) };
+    const ranOut = await this.notes.createQueryBuilder("note").distinct(true).select("note.organizationId", "organizationId")
+      .where({ expiresAt: And(MoreThan(new Date(this.sweptAt)), LessThanOrEqual(new Date(now))) }).getRawMany<{ organizationId: string }>();
+    const changed = new Set(ranOut.map((row) => row.organizationId));
+    for (const { organizationId } of await this.notes.query<{ organizationId: string }[]>(NOTE_SCOPES)) {
+      const past = { createdAt: LessThanOrEqual(keptSince(now, await this.retentionDays(organizationId))) };
+      const result = await this.notes.update({ organizationId, ...over, ...past, text: Not("") }, WITHOUT_TEXT);
+      if ((result.affected ?? 0) > 0) changed.add(organizationId);
+    }
+    const gone = [
+      await this.notes.delete({ ...over, text: "", createdAt: LessThanOrEqual(new Date(now - NOTE_LIMITS.windowSec * 1000)) }),
+      await this.notes.delete({ ...over, text: "", sessionEndedAt: Not(IsNull()) }),
+    ];
+    for (const { id, organizationId } of await this.notes.query<{ id: string; organizationId: string }[]>(HOSTS_WITH_OTHERS_NOTES)) {
+      gone.push(await this.notes.delete({ hostId: id, organizationId: Not(organizationId) }));
+    }
+    this.sweptAt = now;
+    for (const scope of changed) this.events.publishNotesChanged(scope);
+    return gone.reduce((total, result) => total + (result.affected ?? 0), 0);
   }
 
   /** A host left `organizationId`: a note never leaves its organization. */
@@ -367,12 +536,13 @@ export class SessionNotesService {
     this.events.publishNotesChanged(organizationId);
   }
 
-  private async assertRunning(organizationId: string, ref: NoteSessionRef): Promise<void> {
+  private async assertRunning(organizationId: string, ref: NoteSessionRef): Promise<MuxSession> {
     const host = await this.hosts.get(organizationId, ref.hostId);
-    const running = (host.lastHeartbeat?.sessions ?? []).some((session) => sessionKeyOf(session, ref.backend) === ref.sessionKey);
+    const running = (host.lastHeartbeat?.sessions ?? []).find((session) => sessionKeyOf(session, ref.backend) === ref.sessionKey);
     if (!running) {
       throw new AppException("NOTE_SESSION_NOT_FOUND", "The session is not in its host's last report. A note is left for a running session.", 404);
     }
+    return running;
   }
 
   /**
@@ -380,20 +550,22 @@ export class SessionNotesService {
    * there is none yet. ⚠ UNREAD AGAIN ONLY WHEN THE OVERLAP CHANGED, AT MOST ONCE IN
    * `NOTE_LIMITS.overlapUnreadSec`. Marked unread on every claim change of the other session, the
    * note had its program told again 25 times in 50 rounds. A new shape (`dedupeKey`) after that
-   * time makes it new again (its time is the last time it was); otherwise only its text follows.
+   * time makes it new again (its time is the last time it was); otherwise only its text follows, in
+   * both languages: one left as it was would tell people of another overlap than the session reads of.
    */
   private async overlap(
     notes: Repository<SessionNote>,
     ref: NoteSessionRef,
     about: string,
-    fresh: { text: string; dedupeKey: string | null; createdAt: Date; readAt: null; expiresAt: Date },
+    fresh: { text: string; textKo: string | null; dedupeKey: string | null; createdAt: Date; readAt: null; readBy: null; expiresAt: Date },
     now: number,
+    days: number,
   ): Promise<{ row: SessionNote; changed: boolean } | null> {
-    const current = await notes.findOne({ where: { ...ref, senderKind: "pdmux", senderKey: IsNull(), dedupeKey: Like(`${aboutTag(about)}%`) } });
-    if (!current) return null;
-    if (current.expiresAt.getTime() <= now) {
-      // Expired and not swept yet: it goes, and the overlap leaves a new note.
-      await notes.delete({ id: current.id });
+    const theirs = { senderKind: "pdmux" as const, senderKey: IsNull(), dedupeKey: Like(`${aboutTag(about)}%`) };
+    const current = await notes.findOne({ where: { ...this.received(ref, now), ...theirs } });
+    if (!current) {
+      // One that ran out still holds its key in the dedupe index: it lets go, and the overlap leaves a new note.
+      await this.retire(notes, { ...ref, ...theirs }, now, days);
       return null;
     }
     const changedShape = current.dedupeKey !== fresh.dedupeKey;
@@ -401,8 +573,8 @@ export class SessionNotesService {
       await notes.update({ id: current.id }, fresh);
       return { row: Object.assign(current, fresh), changed: true };
     }
-    if (!changedShape && current.text === fresh.text) return { row: current, changed: false };
-    const quiet = { text: fresh.text, dedupeKey: fresh.dedupeKey };
+    if (!changedShape && current.text === fresh.text && current.textKo === fresh.textKo) return { row: current, changed: false };
+    const quiet = { text: fresh.text, textKo: fresh.textKo, dedupeKey: fresh.dedupeKey };
     await notes.update({ id: current.id }, quiet);
     return { row: Object.assign(current, quiet), changed: true };
   }
@@ -415,7 +587,7 @@ export class SessionNotesService {
    * room is full, replaces their own oldest; a person with none in a full room is refused.
    */
   private async personPlace(notes: Repository<SessionNote>, ref: NoteSessionRef, from: NoteSender, now: number): Promise<SessionNote | null> {
-    const live = { ...ref, senderKind: "person" as const, expiresAt: MoreThan(new Date(now)) };
+    const live = { ...this.received(ref, now), senderKind: "person" as const };
     const mine = from.key === null ? [] : await notes.find({ where: { ...live, senderKey: from.key }, order: { createdAt: "ASC", id: "ASC" } });
     const full = (await notes.count({ where: live })) >= NOTE_LIMITS.fromPeople;
     if (mine.length >= NOTE_LIMITS.perPerson || (full && mine.length > 0)) return mine[0] ?? null;
@@ -430,15 +602,15 @@ export class SessionNotesService {
   /**
    * Keeps sessions and runs, and pdmux, within their rooms (`NOTE_ROOMS`), taking only from the
    * sender's kind and never the note just sent (`sent`); the oldest goes first, equal times in a
-   * fixed order (the id). ⚠ ONLY LIVE NOTES TAKE ROOM: an expired note waits for the sweep, and
-   * counting it pushed out live ones. Among sessions and runs a sender keeps its newest
+   * fixed order (the id). ⚠ ONLY NOTES THE SESSION CAN STILL RECEIVE TAKE ROOM (`received`): the ones
+   * kept for people would push out live ones. Among sessions and runs a sender keeps its newest
    * `NOTE_LIMITS.perSender` first; the room of 30 is shared, so others can push out a sender's.
    */
-  private async keepRoom(notes: Repository<SessionNote>, ref: NoteSessionRef, from: NoteSender, now: number, sent: string): Promise<void> {
+  private async keepRoom(notes: Repository<SessionNote>, ref: NoteSessionRef, from: NoteSender, now: number, sent: string, days: number): Promise<void> {
     const room = NOTE_ROOMS.find((entry) => entry.kinds.includes(from.kind));
     if (!room) return;
     const oldestFirst = { createdAt: "ASC", id: "ASC" } as const;
-    const live = { ...ref, expiresAt: MoreThan(new Date(now)), id: Not(sent) };
+    const live = { ...this.received(ref, now), id: Not(sent) };
     const gone: SessionNote[] = [];
     if (room.perSender) {
       const own = from.key !== null ? { senderKey: from.key } : { senderKey: IsNull(), senderKind: from.kind };
@@ -448,18 +620,24 @@ export class SessionNotesService {
     const kind = await notes.find({ where: { ...live, senderKind: In([...room.kinds]) }, order: oldestFirst });
     const left = kind.filter((row) => !gone.some((out) => out.id === row.id));
     gone.push(...left.slice(0, Math.max(left.length + 1 - room.size, 0)));
-    await this.pushOut(notes, gone, now);
+    await this.pushOut(notes, gone, now, days);
   }
 
   /**
-   * Takes notes out of the session. One with a sender the limit counts is hidden, not deleted: it
-   * expires now and its text goes, and the sweep removes it after its window (`send`). pdmux's go.
+   * Takes notes out of the session; people keep them. With a retention of 0 nothing is kept: pdmux's
+   * go, and one with a sender the limit counts stays without its text until its window has passed.
    */
-  private async pushOut(notes: Repository<SessionNote>, rows: readonly SessionNote[], now: number): Promise<void> {
-    const counted = rows.filter((row) => row.senderKey !== null).map((row) => row.id);
-    const others = rows.filter((row) => row.senderKey === null).map((row) => row.id);
-    if (counted.length > 0) await notes.update({ id: In(counted) }, { text: "", dedupeKey: null, expiresAt: new Date(now) });
-    if (others.length > 0) await notes.delete({ id: In(others) });
+  private async pushOut(notes: Repository<SessionNote>, rows: readonly SessionNote[], now: number, days: number): Promise<void> {
+    const counted = days > 0 ? [] : rows.filter((row) => row.senderKey !== null).map((row) => row.id);
+    const others = rows.map((row) => row.id).filter((id) => !counted.includes(id));
+    if (counted.length > 0) await notes.update({ id: In(counted) }, { ...endDelivery(now), ...WITHOUT_TEXT });
+    if (others.length > 0) await this.retire(notes, { id: In(others) }, now, days);
+  }
+
+  /** Ends the delivery of `which`: kept for people, or gone with a retention of 0. */
+  private async retire(notes: Repository<SessionNote>, which: FindOptionsWhere<SessionNote>, now: number, days: number): Promise<void> {
+    if (days > 0) await notes.update(which, endDelivery(now));
+    else await notes.delete(which);
   }
 
   private view(row: SessionNote): NoteView {

@@ -18,7 +18,7 @@ import { isUniqueViolation } from "../automation/automation-slots";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
-import { claimOverlapNotice, claimOverlapShape } from "./claim-notices";
+import { claimOverlapKorean, claimOverlapNotice, claimOverlapShape } from "./claim-notices";
 import { WorkClaim } from "./work-claim.entity";
 import type { SeenOverlapsService, SeenOverlapsView } from "./seen-overlaps.service";
 
@@ -136,7 +136,7 @@ export const HEARTBEAT_SESSIONS_MAX = 256;
  * `shape` is what the overlap is (`claimOverlapShape`): only a new shape marks the note unread again.
  */
 export interface ClaimNotes {
-  leaveOverlap(organizationId: string, to: ClaimSessionRef, text: string, shape: string, about: string): Promise<void>;
+  leaveOverlap(organizationId: string, to: ClaimSessionRef, text: string, shape: string, about: string, textKo: string | null): Promise<void>;
 }
 
 export const CLAIMS_SWEEP_JOB = "pdmux.claims.sweep";
@@ -604,11 +604,12 @@ export class ClaimsService {
         host: (row.hostId ? labels.get(row.hostId) : null) ?? "?",
         issue: row.issue,
       });
-      const notice = claimOverlapNotice({ repo: claim.repo, mine: side(claim), theirs: side(other), pairs: overlap.pairs, truncated: overlap.truncated });
+      const [mine, theirs] = [side(claim), side(other)];
+      const notice = claimOverlapNotice({ repo: claim.repo, mine, theirs, pairs: overlap.pairs, truncated: overlap.truncated });
       if (this.notices) void this.notices.emit(notice);
       if (this.notes && other.hostId && other.backend && other.sessionKey) {
         const shape = claimOverlapShape(claim.repo, overlap.pairs, overlap.truncated);
-        void this.notes.leaveOverlap(other.organizationId, { hostId: other.hostId, backend: other.backend, sessionKey: other.sessionKey }, notice.message, shape, ownerKeyOf(claim));
+        void this.notes.leaveOverlap(other.organizationId, { hostId: other.hostId, backend: other.backend, sessionKey: other.sessionKey }, notice.message, shape, ownerKeyOf(claim), claimOverlapKorean(notice, [mine, theirs]));
       }
     }
   }

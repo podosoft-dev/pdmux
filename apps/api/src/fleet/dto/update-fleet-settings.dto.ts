@@ -79,6 +79,13 @@ export class UpdateFleetSettingsDto {
   @Max(30)
   workflowQuietRunRetentionDays?: number;
 
+  // Days session notes are kept for people. 0 keeps none past their delivery.
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(90)
+  sessionNoteRetentionDays?: number;
+
   @IsOptional()
   @IsInt()
   @Min(1)

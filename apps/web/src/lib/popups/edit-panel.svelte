@@ -9,6 +9,10 @@
    * and the footer, the panel stays.
    *
    * With no `primary` the footer is one Close button (a step that only shows something).
+   *
+   * A panel whose body is a list with a form that must stay in reach (a session's notes) fixes both
+   * ends with `top` and `foot` and scrolls its own box between them (`fill`). On a phone the form is
+   * then at the very edge the keyboard covers, so such a panel says what is left to see (`visible`).
    */
   import type { Snippet } from "svelte";
   import { Dialog as DialogPrimitive } from "bits-ui";
@@ -31,6 +35,10 @@
     cancelLabel,
     onClose,
     head,
+    top,
+    foot,
+    fill = false,
+    visible = null,
     children,
   }: {
     open?: boolean;
@@ -49,6 +57,14 @@
     onClose?: () => void;
     /** Drawn under the title, above the scrolling body (a step indicator). */
     head?: Snippet;
+    /** Fixed under the title, across the panel, with a line under it. */
+    top?: Snippet;
+    /** Fixed above the footer, across the panel, with a line over it. */
+    foot?: Snippet;
+    /** The body scrolls nothing and pads nothing: what is in it does. In a low window the panel takes all of it. */
+    fill?: boolean;
+    /** The part of the window the on-screen keyboard leaves: its height, and what is covered below it. Null without one. */
+    visible?: { height: number; covered: number } | null;
     children: Snippet;
   } = $props();
 
@@ -70,7 +86,8 @@
   <Dialog.Portal>
     <Dialog.Overlay class={PANEL_SCRIM} data-pdmux-popup-scrim="panel" />
     <DialogPrimitive.Content
-      class={PANEL_CONTENT}
+      class={[PANEL_CONTENT, fill ? "max-[899px]:[@media(max-height:480px)]:h-dvh" : ""].join(" ")}
+      style={visible ? `height:${visible.height}px;bottom:${visible.covered}px` : undefined}
       data-testid={testId}
       data-pdmux-popup="panel"
       onEscapeKeydown={(event) => {
@@ -82,7 +99,7 @@
     >
       <!-- The handle says "this came up from below" on a phone; it is not a control. -->
       <div class="bg-track mx-auto mt-2 hidden h-1 w-9 shrink-0 rounded-full max-[899px]:block" aria-hidden="true"></div>
-      <header class="border-line-soft flex h-14 shrink-0 items-center gap-2 border-b ps-5 pe-3 max-[899px]:h-12">
+      <header class={["border-line-soft flex h-14 shrink-0 items-center gap-2 border-b ps-5 pe-3 max-[899px]:h-12", fill ? "max-[899px]:ps-4" : ""]}>
         <Dialog.Title class="min-w-0 flex-1 truncate text-base font-semibold">{title}</Dialog.Title>
         {#if description}<Dialog.Description class="sr-only">{description}</Dialog.Description>{/if}
         <Button variant="ghost" size="icon" class="pointer-coarse:size-11" disabled={busy} aria-label={i18n.t.popups.close} onclick={close} data-pdmux-popup-close>
@@ -90,10 +107,12 @@
         </Button>
       </header>
       {#if head}<div class="shrink-0 px-5 pt-4">{@render head()}</div>{/if}
-      <div class="min-h-0 flex-1 overflow-y-auto px-5 py-4" data-pdmux-popup-body>
+      {#if top}<div class="border-line-soft shrink-0 border-b px-5 pt-3 pb-1 max-[899px]:px-4" data-pdmux-popup-top>{@render top()}</div>{/if}
+      <div class={["min-h-0 flex-1", fill ? "flex flex-col" : "overflow-y-auto px-5 py-4"]} data-pdmux-popup-body>
         {@render children()}
       </div>
-      <footer class="border-line-soft flex shrink-0 items-center gap-2 border-t px-5 py-3 max-[899px]:pb-[calc(0.75rem+env(safe-area-inset-bottom))]" data-pdmux-popup-footer>
+      {#if foot}<div class="border-line-soft shrink-0 border-t px-5 pt-3 pb-2 max-[899px]:px-4" data-pdmux-popup-foot>{@render foot()}</div>{/if}
+      <footer class={["border-line-soft flex shrink-0 items-center gap-2 border-t px-5 py-3 max-[899px]:pb-[calc(0.75rem+env(safe-area-inset-bottom))]", fill ? "max-[899px]:px-4" : ""]} data-pdmux-popup-footer>
         {#if remove}
           <Button
             variant="destructive"

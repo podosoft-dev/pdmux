@@ -3,6 +3,7 @@ import { ready } from "../helpers/pdmux-hydration";
 import { clickUntil } from "../helpers/pdmux-hydration";
 import { openSidebar, openUserMenu, openSettings } from "../helpers/shell";
 import { continueRoute } from "../helpers/pdmux-route";
+import { text } from "../helpers/catalogue";
 
 /** A marker written onto a live element; it survives only if the element does. */
 type Marked = HTMLElement & { __pdmuxMark?: number };
@@ -120,9 +121,9 @@ test.describe.serial("pdmux fleet settings", () => {
       // Visible ones only: the other tabs stay in the page, hidden, so a draft survives a switch.
       fields += await page.locator("[data-testid^='fleet-field-']:visible").count();
     }
-    // ⚠ THE COUNT IS THE POINT. Thirteen numbers and two lists; a setting missing from
+    // ⚠ THE COUNT IS THE POINT. Fourteen numbers and two lists; a setting missing from
     // the screen is a setting that is still curl-only.
-    expect(fields).toBe(15);
+    expect(fields).toBe(16);
     await page.locator("[data-testid='fleet-tab-collection']").click();
 
     // Supporting explanations live behind the field's information button.
@@ -295,6 +296,35 @@ test.describe.serial("pdmux fleet settings", () => {
       await expect.poll(() => bodies.length, { message: "the save never left the browser" }).toBe(1);
       // Exactly one key: the one that was typed over. Not fourteen.
       expect(bodies[0]).toEqual({ heartbeatSec: target });
+    } finally {
+      await request.dispose();
+    }
+  });
+
+  test("[TC-PDCOORD-135] how long notes are kept is a field of the stored history, and says what fewer days delete", async ({ page, playwright, baseURL, e2eState }) => {
+    const request = await playwright.request.newContext({ baseURL, storageState: e2eState });
+    try {
+      const baseline = (await (await request.get("/api/fleet/settings")).json()) as Record<string, unknown>;
+      expect(baseline.sessionNoteRetentionDays).toEqual(expect.any(Number));
+      const bodies: Record<string, unknown>[] = [];
+      await page.route("**/api/fleet/settings", async (route) => {
+        if (route.request().method() !== "PUT") return continueRoute(route);
+        const sent = route.request().postDataJSON() as Record<string, unknown>;
+        bodies.push(sent);
+        return route.fulfill({ json: { ...baseline, ...sent } });
+      });
+      await ready(page, "/settings");
+      const field = page.getByTestId("fleet-group-history").getByTestId("fleet-field-sessionNoteRetentionDays");
+      await expect(field).toHaveValue(String(baseline.sessionNoteRetentionDays));
+      await expect(page.getByTestId("fleet-bounds-sessionNoteRetentionDays")).toContainText("90");
+      await expect(page.getByTestId("fleet-notes-kept")).toHaveCount(0);
+      await field.fill("91");
+      await expect(page.getByTestId("fleet-error-sessionNoteRetentionDays")).toBeVisible();
+      await expect(page.getByTestId("settings-save")).toBeDisabled();
+      await field.fill("0");
+      await expect(page.getByTestId("fleet-notes-kept")).toContainText(text("en", "notes.keepZero"));
+      await page.getByTestId("settings-save").click();
+      await expect.poll(() => bodies).toEqual([{ sessionNoteRetentionDays: 0 }]);
     } finally {
       await request.dispose();
     }

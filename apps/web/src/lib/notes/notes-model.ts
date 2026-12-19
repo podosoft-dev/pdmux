@@ -2,7 +2,7 @@ import { cleanNoteText, NOTE_LIMITS, noteTextProblem, type TerminalSlot } from "
 import { ApiError } from "@podosoft/podokit-api-client";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
-import type { NoteCount, NoteSessionRef, NoteView } from "./types";
+import type { NoteCount, NoteSessionRef } from "./types";
 
 /**
  * A session as the notes routes name it, or null when the slot has no stable id: a tmux session
@@ -26,13 +26,6 @@ export function countsByKey(counts: readonly NoteCount[]): Map<string, NoteCount
 export function unreadFor(counts: ReadonlyMap<string, NoteCount>, slot: Pick<TerminalSlot, "hostId" | "backend" | "sessionId" | "tmuxId">): number {
   const ref = noteRef(slot);
   return ref ? (counts.get(noteKey(ref))?.unread ?? 0) : 0;
-}
-
-/** Who left a note, in the panel's words: a person by name, a session or a run as one, pdmux as itself. */
-export function noteFromWords(from: NoteView["from"], copy: Pick<Messages["notes"], "fromSession" | "fromRun" | "fromPdmux">): string {
-  if (from.kind === "pdmux") return copy.fromPdmux;
-  if (from.kind === "run") return fmt(copy.fromRun, { name: from.name });
-  return from.kind === "session" ? fmt(copy.fromSession, { name: from.name }) : from.name;
 }
 
 /** What stops the draft from being sent, as the server would count it (after cleaning); "" when nothing. */

@@ -1,0 +1,154 @@
+import type { Page } from "@playwright/test";
+
+/**
+ * The note routes, answered from one list of notes the way `apps/api/src/notes/note-exchange.ts` answers
+ * them: pages newest first, a cursor, one row a pair with its last note, and nothing marked by a read.
+ * Ends are told apart by `key` alone, so two of one name are two.
+ */
+export type End =
+  | { kind: "session"; hidden: false; key: string; hostId: string | null; hostLabel: string | null; backend: "tmux" | "native" | null; sessionKey: string | null; name: string; ended: boolean; endedAt: string | null }
+  | { kind: "session"; hidden: true }
+  | { kind: "person" | "run" | "pdmux"; key: string; name: string };
+export interface FixtureNote {
+  id: string;
+  from: End;
+  to: End;
+  kind: "text" | "overlap";
+  text: string;
+  /** pdmux's notice in Korean, which the routes give in place of `text` and never beside it. */
+  textKo?: string;
+  createdAt: string;
+  readAt: string | null;
+  readBy: "session" | "person" | null;
+  deliverable: boolean;
+}
+
+const HOST_A = "11111111-1111-4111-8111-111111111111";
+const HOST_B = "22222222-2222-4222-8222-222222222222";
+const session = (name: string, sessionKey: string, hostId = HOST_A, hostLabel = "build-01", endedAt: string | null = null): End => ({ kind: "session", hidden: false, key: `${hostId}/${sessionKey}/${endedAt ?? ""}`, hostId, hostLabel, backend: "tmux", sessionKey, name, ended: endedAt !== null, endedAt });
+export const API = session("checkout-api", "$3");
+export const CART = session("web-cart", "$2", HOST_B, "build-02");
+export const DOCS = session("docs", "$4", HOST_B, "build-02");
+export const LONG = session("fix-42-coupon-total-negative-after-the-same-coupon-was-used-twice", "$5");
+export const NIGHTLY = session("nightly-build", "$9", HOST_B, "build-02", "2026-12-18T00:30:00.000Z");
+export const HIDDEN: End = { kind: "session", hidden: true };
+export const PAT: End = { kind: "person", key: "person-1", name: "Pat" };
+export const RUN: End = { kind: "run", key: "run-1", name: "Fix an issue" };
+export const PDMUX: End = { kind: "pdmux", key: "pdmux", name: "pdmux" };
+/** `API`, once its host no longer reported it. */
+export const ended = (end: End, time: string): End => ("hostId" in end ? session(end.name, end.sessionKey!, end.hostId!, end.hostLabel!, moment(time)) : end);
+
+/** `time` is the clock on 2026-12-18, or a whole moment. */
+export const moment = (time: string): string => (time.includes("T") ? time : `2026-12-18T${time}:00.000Z`);
+let serial = 0;
+export function left(time: string, from: End, to: End, text: string, more: Partial<FixtureNote> = {}): FixtureNote {
+  serial += 1;
+  return { id: `00000000-0000-4000-8000-${String(serial).padStart(12, "0")}`, from, to, kind: "text", text, createdAt: moment(time), readAt: null, readBy: null, deliverable: true, ...more };
+}
+export const read = (time: string, readBy: "session" | "person" | null = "session"): Partial<FixtureNote> => ({ readAt: moment(time), readBy, deliverable: false });
+
+export const TWENTY_LINES = ["The coupon total changes.", ...Array.from({ length: 18 }, (_, i) => `${i + 2}. src/cart/part-${i + 2}.ts copies the basket first`), "I commit at eleven."].join("\n");
+
+/** What pdmux says of an overlap: the two sentences `claim.overlap` had in the routes' own answers (2026-12-18). */
+export const OVERLAP = {
+  text: "Two sessions claimed overlapping paths in acme/shop: web-cart on build-02 (PD-42) and checkout-api on build-01. Overlapping: src/cart/** \u2194 src/cart/total.ts. A claim is only a signal; nothing was stopped.",
+  textKo: "acme/shop 저장소에서 두 세션이 맡은 경로가 겹칩니다: build-02 호스트의 web-cart 세션(PD-42), build-01 호스트의 checkout-api 세션. 겹치는 경로: src/cart/** \u2194 src/cart/total.ts. 알리기만 하고 아무것도 막지 않았습니다.",
+};
+
+/** Every kind of sender, every way a note ends, a long name and a note of twenty lines. */
+export function everyKind(): FixtureNote[] {
+  return [
+    left("2026-12-17T01:00:00.000Z", NIGHTLY, API, "The build of yesterday is green.", { deliverable: false }),
+    left("2026-12-17T23:50:00.000Z", API, NIGHTLY, "Nothing to publish today. Start as you are.", { deliverable: false }),
+    left("01:02", RUN, API, "Issue 42 is yours. The folder is /srv/work/shop-42.", read("01:03")),
+    left("01:05", LONG, API, TWENTY_LINES, read("01:09", null)),
+    left("01:10", PDMUX, API, OVERLAP.text, { kind: "overlap", textKo: OVERLAP.textKo, ...read("01:11") }),
+    left("01:20", API, CART, "I am editing src/cart/total.ts first.", read("01:25", "person")),
+    left("01:30", CART, API, "Fine. I only touch src/cart/view.ts. <b>First</b>: https://git.example.test/shop/pull/128", read("01:31")),
+    left("01:40", PAT, API, "One commit, please."),
+    left("01:50", HIDDEN, API, "The schema changed. orders has a coupon_id column."),
+    left("02:00", API, CART, "total.ts is done. It is yours now."),
+  ];
+}
+
+const key = (end: End): string => ("key" in end ? end.key : "hidden");
+const PAGE = { notes: 50, pairs: 30 };
+
+export interface Server {
+  notes: FixtureNote[];
+  retentionDays: number;
+  /** The time the routes answer at. */
+  now: string;
+  muted: boolean;
+  /** Answers every read of notes with 500 while it is set. */
+  broken: boolean;
+  /** Every request that is not a read. */
+  writes: { method: string; path: string; body: unknown }[];
+  reads: string[];
+}
+
+export async function serve(page: Page, notes: FixtureNote[], given: Partial<Server> = {}): Promise<Server> {
+  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], ...given };
+  const newest = (): FixtureNote[] => [...server.notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const cut = <T>(rows: T[], id: (row: T) => string, cursor: string | null, size: number) => {
+    const start = cursor ? rows.findIndex((row) => id(row) === cursor) + 1 : 0;
+    const slice = rows.slice(start, start + size);
+    return { slice, next: start + size < rows.length ? id(slice.at(-1)!) : null };
+  };
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname.replace(/^\/api/, "");
+    if (request.method() !== "GET") {
+      const body = request.postDataJSON() as { text?: string; accepting?: boolean };
+      server.writes.push({ method: request.method(), path, body });
+      if (path === "/notes/accepting") server.muted = !body.accepting;
+      if (path === "/notes/ack") server.notes = server.notes.map((note) => (key(note.to) === key(API) && note.deliverable && !note.readAt ? { ...note, ...read("02:09", "person") } : note));
+      if (path === "/notes") server.notes = [...server.notes, left("02:08", PAT, API, body.text ?? "")];
+      return route.fulfill({ json: {} });
+    }
+    server.reads.push(`${path}${url.search}`);
+    const korean = url.searchParams.get("locale") === "ko";
+    const answered = ({ textKo, ...note }: FixtureNote): Omit<FixtureNote, "textKo"> => ({ ...note, text: (korean && textKo) || note.text });
+    if (path === "/notes") {
+      const unread = server.notes.filter((note) => key(note.to) === key(API) && note.deliverable && !note.readAt).length;
+      return route.fulfill({ json: { sessions: unread > 0 || server.muted ? [{ hostId: HOST_A, backend: "tmux", sessionKey: "$3", unread, muted: server.muted }] : [] } });
+    }
+    if (server.broken) return route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "down" } } });
+    if (path === "/notes/session") {
+      // An end's key, as `session` above makes it: the id, then when it ended.
+      const id = `${url.searchParams.get("hostId")}/${url.searchParams.get("tmuxId")}/`;
+      const at = url.searchParams.get("at");
+      const ends = newest().flatMap((note) => [note.from, note.to]).map(key).filter((one) => one.startsWith(id) && one > id).map((one) => one.slice(id.length));
+      const endedAt = url.searchParams.get("endedAt") ?? (at ? (ends.filter((end) => end >= at).sort()[0] ?? null) : null);
+      const asked = `${id}${endedAt ?? ""}`;
+      const rows = newest().filter((note) => key(note.from) === asked || key(note.to) === asked);
+      const { slice, next } = cut(rows, (note) => note.id, url.searchParams.get("cursor"), PAGE.notes);
+      return route.fulfill({ json: { notes: slice.map((note) => ({ ...answered(note), direction: key(note.from) === asked ? "sent" : "received" })), next, retentionDays: server.retentionDays, endedAt, asOf: server.now } });
+    }
+    if (path === "/notes/exchanges") {
+      const words = (url.searchParams.get("q") ?? "").toLowerCase();
+      const pairs = new Map<string, FixtureNote[]>();
+      for (const note of newest()) {
+        const pair = [key(note.from), key(note.to)].sort().join(" > ");
+        pairs.set(pair, [...(pairs.get(pair) ?? []), note]);
+      }
+      const named = (end: End): string => ("name" in end ? end.name : "");
+      const found = (note: FixtureNote): boolean => [note.text, answered(note).text, named(note.from), named(note.to)].some((text) => text.toLowerCase().includes(words));
+      const rows = [...pairs.values()].filter((pair) => pair.some(found));
+      const { slice, next } = cut(rows, (pair) => pair[0]!.id, url.searchParams.get("cursor"), PAGE.pairs);
+      return route.fulfill({ json: { exchanges: slice.map((pair) => ({ last: answered(pair[0]!), notes: pair.length, unread: pair.filter((note) => note.deliverable && !note.readAt).length, foundInLast: found(pair[0]!) })), next, retentionDays: server.retentionDays } });
+    }
+    return route.fulfill({ status: 404, json: {} });
+  });
+  return server;
+}
+
+/** What the stream says when a note was left, read or marked. */
+export const announce = (page: Page): Promise<void> => page.evaluate(() => void dispatchEvent(new Event("notes-changed")));
+
+/** The panel's host reports these sessions, by tmux id. */
+export const report = (page: Page, tmuxIds: string[]): Promise<void> => page.evaluate((detail) => void dispatchEvent(new CustomEvent("host-reported", { detail })), tmuxIds);
+
+/** The person picks a language in the app's own menu. */
+export const chooseLanguage = (page: Page, locale: "en" | "ko"): Promise<void> => page.evaluate((detail) => void dispatchEvent(new CustomEvent("choose-language", { detail })), locale);

@@ -34,10 +34,11 @@
   import HostEditPanel from "#lib/hosts/host-edit-panel.svelte";
   import { provideHostEditor } from "#lib/hosts/host-editor.svelte.js";
   import ShellSessionList from "#lib/dashboard/components/shell-session-list.svelte";
+  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
   import ShellRail from "#lib/dashboard/components/shell-rail.svelte";
   import { rememberShell } from "#lib/dashboard/shell-cookie.js";
   import { selectView, syncViewFromHistory } from "#lib/dashboard/mobile-view.svelte.ts";
-  import { DASHBOARD_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
+  import { DASHBOARD_PATH, NOTES_PATH, TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import PhoneTabs, { type PhoneTab } from "#lib/dashboard/components/phone-tabs.svelte";
   import { needsYouCount } from "#lib/dashboard/overview/overview-model.js";
   import { type ShellHostRow, provideHostRows } from "#lib/dashboard/host-rows.svelte.js";
@@ -275,6 +276,8 @@
   // The terminal grid (`/terminals`, 2026-12-10; it was `/`) is the one route with regions of
   // its own; every other route, the overview dashboard included, is a page in the main area.
   const onTerminals = $derived(page.url.pathname === TERMINALS_PATH);
+  // Every exchange of notes is a page of the terminals: no grid, but their session list and their place.
+  const onNotes = $derived(page.url.pathname === NOTES_PATH);
 
   // --- narrow screens: one region at a time ---------------------------------
   // Three regions side by side need about 1000px. Below that they were stacked and the
@@ -303,7 +306,7 @@
    * The list is the terminal page's: at desktop widths the other places have no column (Home and
    * Hosts list their own things; Workflows draws its own list). A phone keeps its servers view.
    */
-  const listShown = $derived(onTerminals && shell.listOpen);
+  const listShown = $derived((onTerminals || onNotes) && shell.listOpen);
   /** A floating list closes on Escape and on a press outside it and its button. */
   function closeFloating(event: PointerEvent | KeyboardEvent): void {
     if (!shell.listFloating) return;
@@ -319,7 +322,7 @@
   const phoneTab = $derived.by((): PhoneTab | null => {
     const path = page.url.pathname;
     if (path === DASHBOARD_PATH) return "home";
-    if (onTerminals) return "terminal";
+    if (onTerminals || onNotes) return "terminal";
     if (path === "/workflows" || path.startsWith("/workflows/")) return "workflows";
     if (path === "/hosts" || path.startsWith("/hosts/")) return "hosts";
     return null;
@@ -423,7 +426,12 @@
    */
   const hostEditor = provideHostEditor();
   // An open settings dialog or edit panel keeps the toasts above its footer (`toast-offset.ts`).
-  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode), shell.keyRowHeight));
+  const toastPlacement = $derived(toastOffsets(settingsDialog.open, tabBarHeight, Boolean(hostEditor.mode) || shell.notePanel.open, shell.keyRowHeight));
+  /**
+   * The edit panel takes its 480px beside the page from 1200px. Over the terminals a session's notes
+   * cover instead: narrowing the panes would resize the sessions in them.
+   */
+  const panelBeside = $derived(Boolean(hostEditor.mode) || (onNotes && shell.notePanel.open));
 
 
   /**
@@ -465,14 +473,14 @@
        Collapsing the sidebar is a dashboard choice; other pages keep the fleet visible. -->
   <main
   bind:this={shellElement}
-  class={["pdmux pdmux-shell min-h-0 flex-1", hostEditor.mode ? "min-[1200px]:pe-[480px]" : ""]}
+  class={["pdmux pdmux-shell min-h-0 flex-1", panelBeside ? "min-[1200px]:pe-[480px]" : ""]}
   data-testid="dashboard-shell"
   data-pdmux-shell={stacked.current ? "stacked" : "wide"}
   data-sidebar={listShown ? "open" : "hidden"}
-  data-list-float={onTerminals && shell.overlay && shell.listFloating ? "open" : "closed"}
+  data-list-float={(onTerminals || onNotes) && shell.overlay && shell.listFloating ? "open" : "closed"}
   data-dock={dockOpen ? "open" : "closed"}
   data-view={view}
-  data-edit-panel={hostEditor.mode ? "open" : "closed"}
+  data-edit-panel={panelBeside ? "open" : "closed"}
   data-keyboard={keyboard.open ? "open" : "closed"}
   style="height:auto;--pdmux-rail:56px;--pdmux-left:{LIST_WIDTH}px;--pdmux-dock-top:{toolbarHeight}px;--pdmux-right:{layout.dockWidth}px"
 >
@@ -519,6 +527,9 @@
      never move the screen underneath. The hosts page, the host page and the list column's host
      menu all open it through `HostEditor`. A host deleted from its own page leaves that page. -->
 <HostEditPanel editor={hostEditor} onDeleted={(id) => { if (page.url.pathname === `/hosts/${id}`) void goto("/hosts"); }} />
+
+<!-- The one panel of a session's notes: the session menus and the page of every exchange open it. -->
+<SessionNotesPanel />
 
 <FileViewer viewer={fileLinks.viewer} {t} onShowInFiles={showInFiles} />
 

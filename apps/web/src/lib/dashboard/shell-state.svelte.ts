@@ -43,6 +43,7 @@ import { type UnsavedStorage, forgetUnsavedLayout, keepUnsavedLayout, markUnsave
 export type ShellView = "terminal" | "git" | "files" | "page";
 import { FleetFeed } from "./fleet-feed.svelte";
 import { NoteCounts } from "#lib/notes/notes-counts.svelte.js";
+import { NotePanel } from "#lib/notes/note-panel.svelte.js";
 import { FilesDock } from "./files-dock.svelte";
 import { GitDock } from "./git-dock.svelte";
 import { gridHosts } from "./map";
@@ -190,6 +191,8 @@ export class ShellState {
   }
   /** Unread session notes, for the session rows and menus (`docs/SESSION-NOTES.md`). */
   readonly notes = new NoteCounts();
+  /** Whose notes the shell's one panel shows. */
+  readonly notePanel = new NotePanel();
   private stopNotes: (() => void) | null = null;
   readonly dock = new GitDock();
   readonly files = new FilesDock();

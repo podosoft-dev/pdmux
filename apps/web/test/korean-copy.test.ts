@@ -41,6 +41,8 @@ const DEVELOPER_WORDS: Array<[string, RegExp]> = [
   ["홀드", /홀드/],
   // One word for one state: a session a run is on is "held" (잡고 있다), never the Sino-Korean noun for occupying.
   ["점유", /점유/],
+  // Text left for a session is a 쪽지 on every screen. 메모리 (memory) is another word.
+  ["메모", /메모(?!리)/],
 ];
 
 /**
@@ -135,5 +137,23 @@ describe("[TC-PDWEB-071] pdmux's Korean copy follows the plain-Korean glossary",
   it("has no dot-joined words and none of the glossary's hard words", () => {
     const problems = sources().flatMap((path) => glossaryProblems(entriesOf(path)).map((problem) => `${relative(ROOT, path)} ${problem}`));
     expect(problems).toEqual([]);
+  });
+});
+
+describe("[TC-PDCOORD-140] a note left for a session has one Korean name", () => {
+  /** The public Korean page is not a catalogue, so its lines are read as they are. */
+  const readme = (): string[] => readFileSync(join(ROOT, "README-ko.md"), "utf8").split("\n");
+
+  it("calls it 쪽지 wherever the notes' own copy names it, and nothing on screen 메모", () => {
+    const entries = sources().flatMap((path) => entriesOf(path));
+    expect(entries.filter(([, text]) => /메모(?!리)/.test(text))).toEqual([]);
+    expect(readme().filter((line) => /메모(?!리)/.test(line))).toEqual([]);
+    const notes = entries.filter(([key]) => key.startsWith("notes."));
+    expect(notes.length).toBeGreaterThan(60);
+    for (const key of ["notes.menu", "notes.title", "notes.all", "notes.write"]) expect(new Map(notes).get(key), key).toContain("쪽지");
+  });
+
+  it("flags the old word and lets memory through", () => {
+    expect(glossaryProblems([["a", "메모 남기기"], ["b", "CPU와 메모리"], ["c", "새 메모"]])).toEqual(['a: 메모 in "메모 남기기"', 'c: 메모 in "새 메모"']);
   });
 });

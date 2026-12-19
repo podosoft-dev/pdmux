@@ -1,7 +1,7 @@
-import type { ClaimPatternPair } from "@pdmux/core";
+import { cutText, NOTE_LIMITS, type ClaimPatternPair } from "@pdmux/core";
 import { createHash } from "node:crypto";
 
-import { fill, noticeText, type NoticeCopy } from "../notifications/notice-copy";
+import { fill, NOTICE_COPY, noticeText, type NoticeCopy } from "../notifications/notice-copy";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 
 /** Pattern pairs a notice names; the screen has the rest. */
@@ -35,6 +35,22 @@ export function claimOverlapShape(repo: string, pairs: readonly ClaimPatternPair
   return `overlap:${createHash("sha256").update(JSON.stringify([repo, set, truncated])).digest("hex").slice(0, 32)}`;
 }
 
+/** One side in the words of a language: the session, its host, and its issue when it has one. */
+function sideWords(copy: NoticeCopy, side: ClaimNoticeSide): string {
+  return fill(side.issue ? copy.claim.sideIssue : copy.claim.side, { session: side.session, host: side.host, issue: side.issue ?? "" });
+}
+
+/**
+ * The notice's sentence in Korean for the note it leaves, which people read; null when the note's
+ * length cuts a side out of the English one it stores. ⚠ KOREAN SAYS THE NAMES EARLIER, SO IT WOULD
+ * STILL HAVE THE ONE THAT WAS CUT: who reads the note may no longer see that session, and its name
+ * would come from here alone.
+ */
+export function claimOverlapKorean(notice: PdmuxNotice, sides: readonly ClaimNoticeSide[]): string | null {
+  const stored = cutText(notice.message, NOTE_LIMITS.text);
+  return sides.every((side) => stored.includes(sideWords(NOTICE_COPY.en, side))) ? notice.localized.ko.message : null;
+}
+
 /**
  * `claim.overlap`: two sessions claimed paths that can be the same file in one repository.
  *
@@ -49,15 +65,13 @@ export function claimOverlapNotice(input: {
   pairs: readonly ClaimPatternPair[];
   truncated: boolean;
 }): PdmuxNotice {
-  const side = (copy: NoticeCopy, value: ClaimNoticeSide): string =>
-    fill(value.issue ? copy.claim.sideIssue : copy.claim.side, { session: value.session, host: value.host, issue: value.issue ?? "" });
   const pairs = (copy: NoticeCopy): string => {
     const named = input.pairs.slice(0, NOTICE_PAIRS).map((pair) => `${pair.mine} ↔ ${pair.theirs}`);
     if (input.truncated || input.pairs.length > NOTICE_PAIRS) named.push(copy.claim.more);
     return named.join(", ");
   };
   const words = noticeText((copy) => {
-    const params = { repo: input.repo, first: side(copy, input.mine), second: side(copy, input.theirs), pairs: pairs(copy) };
+    const params = { repo: input.repo, first: sideWords(copy, input.mine), second: sideWords(copy, input.theirs), pairs: pairs(copy) };
     return { title: fill(copy.claim.overlap.title, params), message: fill(copy.claim.overlap.message, params) };
   });
   return {

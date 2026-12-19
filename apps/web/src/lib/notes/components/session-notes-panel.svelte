@@ -1,97 +1,98 @@
 <script lang="ts">
   /**
-   * A session's notes (`docs/SESSION-NOTES.md`) in the edit panel: what is waiting for it, a
-   * form to leave one, and the switch that turns its notes off. Opened from the session's menu.
+   * A session's notes (`docs/SESSION-NOTES.md` §2) in the edit panel: what it received and what it
+   * sent as one thread, the switch that turns its notes off, and a form to leave one. One for the
+   * shell (`shell.notePanel`): the session's menu and the page of every exchange open it.
    *
    * ⚠ NOTHING HERE TYPES INTO THE TERMINAL. A note is not terminal input: it does not move the
    * session's last input time and does not stop a lease (`[TC-PDCOORD-071]` pins the routes).
    * ⚠ OPENING MARKS NOTHING READ. The count says what the SESSION has not read; a person reading
-   * it here is not the session reading it. "Mark all read" is the person's own choice.
+   * it here is not the session reading it. "Mark all read" is the person's own choice, and the
+   * thread says it was a person.
+   * ⚠ IT STAYS WITH THE SESSION IT WAS OPENED FOR (`SessionThread`). Once that one ended, the count, the
+   * switch and the form would be about whichever session has its id next, so they go.
    */
   import { NOTE_LIMITS, textLength } from "@pdmux/core";
-  import BotIcon from "@lucide/svelte/icons/bot";
+  import CheckCheckIcon from "@lucide/svelte/icons/check-check";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
-  import UserIcon from "@lucide/svelte/icons/user";
-  import WorkflowIcon from "@lucide/svelte/icons/workflow";
   import EditPanel from "#lib/popups/edit-panel.svelte";
+  import StatusChip from "#lib/components/status-chip.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
-  import { agoWords } from "#lib/dashboard/disconnected.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
+  import { trackVisualViewport } from "#lib/dashboard/visual-viewport.svelte.ts";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { notesApi } from "../api";
-  import { noteDraftProblem, noteFromWords, noteSendFailure } from "../notes-model";
-  import type { NoteRead, NoteSessionRef } from "../types";
+  import { noteDraftProblem, noteSendFailure } from "../notes-model";
+  import { rereadInLanguage } from "../reread-in-language.svelte";
+  import { SessionThread } from "../session-thread.svelte";
+  import { keptWords } from "../thread-model";
+  import type { Note, SessionNote } from "../types";
+  import NoteThreadBox from "./note-thread.svelte";
 
-  let {
-    open = $bindable(false),
-    session,
-    ref,
-    now,
-    listen,
-  }: {
-    open?: boolean;
-    /** The session's name, for the title. */
-    session: string;
-    /** Null for a session with no stable id; the panel then has nothing to read. */
-    ref: NoteSessionRef | null;
-    now: number;
-    /** `notes.changed` on the shell's stream: the panel reads again while it is open. */
-    listen: (listener: () => void) => () => void;
-  } = $props();
-
+  const shell = useShellState();
+  const panel = shell.notePanel;
   const i18n = getI18n();
   const copy = $derived(i18n.t.notes);
-  const ago = $derived({ ago: i18n.t.overview.home.approvalAge, justNow: i18n.t.overview.terminals.justNow, days: i18n.t.shellNav.list.days, hours: i18n.t.pdmux.pane.activity.hours, minutes: i18n.t.pdmux.pane.activity.minutes });
   const FORM = "session-notes-form";
-  const SENDER_ICONS = { person: UserIcon, session: SquareTerminalIcon, run: WorkflowIcon, pdmux: BotIcon } as const;
+  const keyboard = trackVisualViewport();
+  /** Below this the keyboard leaves room for the notes and the draft, and not for the switch too. */
+  const ROOMY = 420;
 
-  let data = $state<NoteRead | null>(null);
-  let failed = $state(false);
+  const ref = $derived(panel.target?.ref ?? null);
+  const count = $derived(ref ? shell.notes.of(ref) : undefined);
+  let opened = $state.raw<SessionThread | null>(null);
+  const thread = $derived(opened?.thread ?? null);
+  const ended = $derived(opened?.ended ?? false);
+  const accepting = $derived(!count?.muted);
+  const writable = $derived(ref !== null && accepting && !ended);
+  const unread = $derived(count?.unread ?? 0);
+
+  let box = $state<NoteThreadBox | null>(null);
   let draft = $state("");
   let sending = $state(false);
   let sendError = $state("");
   let switching = $state(false);
-  let switchError = $state("");
+  let toolError = $state("");
   let marking = $state(false);
 
   const problem = $derived(noteDraftProblem(draft, copy));
-  const accepting = $derived(data?.accepting ?? true);
-  // The session's unread count, the notes older than the list included.
-  const unread = $derived(data?.unread ?? 0);
-
-  // The panel is modal: its session changes only while it is closed, so a read always belongs to it.
-  async function load(target: NoteSessionRef): Promise<void> {
-    try {
-      data = await notesApi.read(target);
-      failed = false;
-    } catch {
-      failed = true;
-    }
-  }
 
   $effect(() => {
-    if (!open || !ref) return;
-    const target = ref;
-    data = null;
-    failed = false;
+    if (!panel.open || !ref) return;
+    const reading = new SessionThread(ref, notesApi.session);
+    opened = reading;
     draft = "";
     sendError = "";
-    switchError = "";
-    void load(target);
-    return listen(() => void load(target));
+    toolError = "";
+    void reading.refresh();
+    return shell.feed.onNotesChanged(() => void reading.refresh());
   });
+
+  $effect(() => opened?.reported(shell.feed.hosts.find((host) => host.id === opened?.ref.hostId)?.sessions));
+
+  rereadInLanguage(() => {
+    if (panel.open) void opened?.refresh();
+  });
+
+  /** The notes and the counts, after something this panel did. */
+  async function reread(): Promise<void> {
+    await Promise.all([opened?.refresh(), shell.notes.refresh()]);
+  }
 
   async function send(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    if (!ref || sending || problem.empty || problem.message || !accepting) return;
+    if (!ref || sending || problem.empty || problem.message || !writable) return;
     sending = true;
     sendError = "";
     try {
       await notesApi.send(ref, draft);
       draft = "";
-      await load(ref);
+      await reread();
+      box?.toEnd();
     } catch (cause: unknown) {
       sendError = noteSendFailure(cause, copy);
     } finally {
@@ -102,109 +103,105 @@
   async function setAccepting(next: boolean): Promise<void> {
     if (!ref || switching) return;
     switching = true;
-    switchError = "";
+    toolError = "";
     try {
       await notesApi.setAccepting(ref, next);
-      await load(ref);
+      await shell.notes.refresh();
     } catch {
-      switchError = copy.switchFailed;
+      toolError = copy.switchFailed;
     } finally {
       switching = false;
     }
   }
 
   async function markRead(): Promise<void> {
-    if (!ref) return;
+    if (!ref || marking) return;
     marking = true;
+    toolError = "";
     try {
       await notesApi.ackAll(ref);
-      await load(ref);
+      await reread();
     } catch {
-      // The list stays as it was; the next notice reads it again.
+      toolError = copy.switchFailed;
     } finally {
       marking = false;
     }
   }
+
+  const sent = (note: Note): boolean => (note as SessionNote).direction === "sent";
 </script>
 
-<EditPanel
-  bind:open
-  title={fmt(copy.title, { session })}
-  description={copy.description}
-  testId="session-notes-panel"
-  primary={{ label: copy.send, form: FORM, disabled: !ref || sending || problem.empty || problem.message !== "" || !accepting, testId: "session-notes-send" }}
-  cancelLabel={i18n.t.popups.close}
->
-  <div class="flex flex-col gap-5">
-    <p class="text-muted-foreground text-xs leading-relaxed" data-testid="session-notes-hint">{copy.hint}</p>
-
-    <div class="flex items-center justify-between gap-3 pointer-coarse:min-h-11">
-      <Label for="session-notes-accepting" class="text-ui">{copy.accepting}</Label>
-      <Switch
-        id="session-notes-accepting"
-        class="tap-area"
-        checked={accepting}
-        disabled={!ref || !data || switching}
-        onCheckedChange={(next) => void setAccepting(next)}
-        data-testid="session-notes-accepting"
-      />
-    </div>
-    {#if switchError}<p class="text-status-danger -mt-3 text-xs" role="alert">{switchError}</p>{/if}
-
-    <section class="flex flex-col gap-2" aria-labelledby="session-notes-list-title">
-      <div class="flex min-h-8 items-center justify-between gap-2">
-        <h3 id="session-notes-list-title" class="text-ui font-medium">{copy.list}</h3>
+{#snippet tools()}
+  <div class="flex flex-col [@media(max-height:480px)]:flex-row [@media(max-height:480px)]:flex-wrap [@media(max-height:480px)]:items-center [@media(max-height:480px)]:gap-x-6">
+    <p class={["text-ui flex min-w-0 gap-2 leading-5", ended ? "pb-2" : ""]} data-testid="session-notes-session">
+      <SquareTerminalIcon class="text-muted-foreground mt-[3px] size-3.5 shrink-0" aria-hidden="true" />
+      <span class="min-w-0 wrap-anywhere"><bdi class="font-medium">{panel.target?.name}</bdi>{#if panel.target?.host}{" "}<bdi class="text-muted-foreground text-xs">{panel.target.host}</bdi>{/if}{#if ended}{" "}<StatusChip class="relative -top-px h-4 rounded-sm px-1 align-middle"><span data-testid="session-notes-ended">{copy.endedSession}</span></StatusChip>{/if}</span>
+    </p>
+    {#if !ended}
+      <div class="flex min-h-9 flex-1 flex-wrap items-center pointer-coarse:min-h-11">
+        <Label for="session-notes-accepting" class="text-ui pe-2 font-normal pointer-coarse:h-11">{copy.accepting}</Label>
+        <Switch
+          id="session-notes-accepting"
+          class="tap-area"
+          checked={accepting}
+          disabled={!ref || !shell.notes.known || switching}
+          onCheckedChange={(next) => void setAccepting(next)}
+          data-testid="session-notes-accepting"
+        />
+        <span class="ms-1.5 inline-flex"><InfoHint label={copy.accepting} text={copy.hint} /></span>
         {#if unread > 0}
-          <Button variant="ghost" size="sm" class="pointer-coarse:h-11" disabled={marking} onclick={() => void markRead()} data-testid="session-notes-mark-read">{copy.markRead}</Button>
+          <Button variant="ghost" size="sm" class="-me-2.5 ms-auto tap-target" disabled={marking} onclick={() => void markRead()} data-testid="session-notes-mark-read"><CheckCheckIcon class="size-3.5" aria-hidden="true" />{copy.markRead}</Button>
         {/if}
       </div>
-      {#if failed && !data}
-        <p class="text-status-danger text-xs" role="alert" data-pdmux-notes-state="failed">{copy.readFailed}</p>
-      {:else if !data}
-        <p class="text-muted-foreground text-xs" data-pdmux-notes-state="reading">{copy.reading}</p>
-      {:else if data.notes.length === 0}
-        <p class="text-muted-foreground text-xs" data-pdmux-notes-state="empty">{copy.empty}</p>
-      {:else}
-        <ul class="flex flex-col gap-2" data-testid="session-notes-list">
-          {#each data.notes as note (note.id)}
-            {@const Icon = SENDER_ICONS[note.from.kind]}
-            {@const from = noteFromWords(note.from, copy)}
-            <li class="border-line-soft flex flex-col gap-1 rounded-md border px-3 py-2" data-testid="session-note" data-pdmux-note-read={note.read ? "yes" : "no"}>
-              <div class="text-muted-foreground flex min-w-0 items-center gap-1.5 text-xs">
-                <Icon class="size-3.5 shrink-0" aria-hidden="true" />
-                <!-- A long name gives way to the time; the whole name is the title. -->
-                <span class={["min-w-0 truncate", note.read ? "" : "text-foreground font-medium"]} title={from} data-pdmux-note-from>{from}</span>
-                <span class="shrink-0 tabular-nums">{agoWords(note.createdAt, now, ago)}</span>
-                {#if !note.read}<span class="ms-auto shrink-0" data-pdmux-note-unread>{copy.unread}</span>{/if}
-              </div>
-              <!-- Plain text, as written: never markup, never a link. -->
-              <p class="text-ui wrap-anywhere whitespace-pre-wrap" data-pdmux-note-text>{note.text}</p>
-            </li>
-          {/each}
-        </ul>
-        {#if data.more > 0}<p class="text-muted-foreground text-xs">{fmt(copy.more, { n: data.more })}</p>{/if}
-      {/if}
-    </section>
-
-    <form id={FORM} class="flex flex-col gap-2" onsubmit={(event) => void send(event)}>
-      <Label for="session-notes-text" class="text-ui">{copy.write}</Label>
-      {#if data && !accepting}
-        <p class="text-muted-foreground text-xs" data-pdmux-notes-state="off">{copy.acceptingOff}</p>
-      {/if}
-      <Textarea
-        id="session-notes-text"
-        rows={4}
-        class="text-ui max-h-60"
-        placeholder={copy.placeholder}
-        disabled={!ref || !accepting || sending}
-        bind:value={draft}
-        aria-invalid={problem.message ? "true" : undefined}
-        data-testid="session-notes-text"
-      />
-      <div class="flex items-start justify-between gap-3 text-xs">
-        <span class={problem.message || sendError ? "text-status-danger" : ""} role={problem.message || sendError ? "alert" : undefined} data-testid="session-notes-error">{problem.message || sendError}</span>
-        <span class="text-muted-foreground shrink-0 tabular-nums" data-testid="session-notes-length">{fmt(copy.length, { n: textLength(draft), max: NOTE_LIMITS.text })}</span>
-      </div>
-    </form>
+    {/if}
+    {#if toolError}<p class="text-status-danger pb-2 text-xs" role="alert">{toolError}</p>{/if}
   </div>
+{/snippet}
+
+{#snippet write()}
+  <form id={FORM} class="grid grid-cols-1 gap-1" onsubmit={(event) => void send(event)}>
+    {#if ended}
+      <p class="text-muted-foreground pb-1 text-xs leading-4" data-pdmux-notes-state="ended">{copy.sessionGone}</p>
+    {:else if !accepting}
+      <p class="text-muted-foreground pb-1 text-xs leading-4" data-pdmux-notes-state="off">{copy.acceptingOff}</p>
+    {/if}
+    <Textarea
+      rows={2}
+      class="max-h-40 min-h-[58px] resize-none text-base! leading-5 min-[900px]:text-sm! [@media(max-height:480px)]:max-h-20 [@media(max-height:480px)]:min-h-11"
+      placeholder={copy.placeholder}
+      aria-label={copy.draft}
+      disabled={!writable || sending}
+      bind:value={draft}
+      aria-invalid={problem.message ? "true" : undefined}
+      data-testid="session-notes-text"
+    />
+    <div class="flex items-start justify-between gap-3 text-xs leading-4">
+      <span class={problem.message || sendError ? "text-status-danger" : ""} role={problem.message || sendError ? "alert" : undefined} data-testid="session-notes-error">{problem.message || sendError}</span>
+      <span class="text-muted-foreground shrink-0 tabular-nums" data-testid="session-notes-length">{fmt(copy.length, { n: textLength(draft), max: NOTE_LIMITS.text })}</span>
+    </div>
+  </form>
+{/snippet}
+
+<EditPanel
+  bind:open={panel.open}
+  title={copy.title}
+  description={copy.description}
+  testId="session-notes-panel"
+  primary={{ label: copy.send, form: FORM, disabled: !writable || sending || problem.empty || problem.message !== "", testId: "session-notes-send" }}
+  cancelLabel={i18n.t.popups.close}
+  fill
+  visible={keyboard.open ? { height: keyboard.height, covered: keyboard.keyboard } : null}
+  top={keyboard.open && keyboard.height < ROOMY ? undefined : tools}
+  foot={write}
+>
+  {#if thread}
+    {#key thread}
+      <NoteThreadBox bind:this={box} {thread} own second={sent} label={fmt(copy.threadOf, { name: panel.target?.name ?? "" })} now={shell.feed.now} class="px-5 max-[899px]:px-4">
+        {#snippet empty()}
+          <p class="text-ui leading-5">{copy.empty}</p>
+          {#if thread?.retentionDays !== null && thread?.retentionDays !== undefined}<p class="text-muted-foreground pt-2 text-xs leading-4">{keptWords(thread.retentionDays, copy)}</p>{/if}
+        {/snippet}
+      </NoteThreadBox>
+    {/key}
+  {/if}
 </EditPanel>

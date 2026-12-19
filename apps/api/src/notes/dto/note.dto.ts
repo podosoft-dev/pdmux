@@ -1,6 +1,7 @@
 import { NOTE_LIMITS } from "@pdmux/core";
-import { ArrayMaxSize, ArrayMinSize, Equals, IsArray, IsBoolean, IsOptional, IsString, IsUUID, MaxLength, ValidateIf } from "class-validator";
+import { ArrayMaxSize, ArrayMinSize, Equals, IsArray, IsBoolean, IsISO8601, IsOptional, IsString, IsUUID, MaxLength, ValidateIf } from "class-validator";
 
+import { LOCALE_MAX_LENGTH } from "../../auth/account-locale";
 import { ClaimSessionDto } from "../../claims/dto/claim.dto";
 
 /**
@@ -36,4 +37,51 @@ export class NoteAckDto extends NoteSessionDto {
 export class NoteAcceptingDto extends NoteSessionDto {
   @IsBoolean()
   accepting!: boolean;
+}
+
+/** Longer than any cursor the server gives. */
+const CURSOR_MAX = 128;
+/** A search is a few words; longer than a session's name is never one. */
+const SEARCH_MAX = 200;
+
+/** The query of one session's exchange. `endedAt` names an earlier session with the same id, as an end gives it. */
+export class NoteExchangeDto extends NoteSessionDto {
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  endedAt?: string;
+
+  /** A moment the session ran, as an earlier answer's `asOf` gave it: the same session, though it ended since. */
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  at?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(CURSOR_MAX)
+  cursor?: string;
+
+  /** The screen's language, for what pdmux itself wrote (`noticeLocale`). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(LOCALE_MAX_LENGTH)
+  locale?: string;
+}
+
+/** The query of the organization's exchanges. */
+export class NoteExchangesDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(SEARCH_MAX)
+  q?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(CURSOR_MAX)
+  cursor?: string;
+
+  /** The screen's language: what the notes read in, and what `q` is looked for in. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(LOCALE_MAX_LENGTH)
+  locale?: string;
 }

@@ -47,6 +47,14 @@ export interface FleetSettings {
    */
   workflowQuietRunRetentionDays: number;
   /**
+   * Days the text of a session note is kept for people after it was sent (`docs/SESSION-NOTES.md`).
+   * A session still receives a note for a day at most, whatever this says. `0` keeps nothing past
+   * that: a note is gone once no session can receive it.
+   *
+   * ⚠ NOT PUSHED TO AGENTS: a server-side retention rule, like the one above.
+   */
+  sessionNoteRetentionDays: number;
+  /**
    * Days a host may stay silent before the sweep DELETES IT. `0` disables the
    * sweep entirely, and that is the default.
    *
@@ -133,6 +141,7 @@ export const FLEET_SETTING_DEFAULTS: FleetSettings = {
   metricStepSec: 30,
   metricRetentionDays: 7,
   workflowQuietRunRetentionDays: 1,
+  sessionNoteRetentionDays: 30,
   // 0 = never remove a host automatically. See the field's comment: this is the
   // one default whose other values delete data the operator did not point at.
   staleHostRetentionDays: 0,
@@ -161,7 +170,9 @@ const NUMBER_BOUNDS: Record<string, { min: number; max: number }> = {
   metricStepSec: { min: 5, max: 3600 },
   metricRetentionDays: { min: 1, max: 3650 },
   workflowQuietRunRetentionDays: { min: 1, max: 30 },
-  // ⚠ `min: 0` IS LOAD-BEARING, and it is the only key here where 0 is a value
+  // 0 is a value here too: keep no history of notes.
+  sessionNoteRetentionDays: { min: 0, max: 90 },
+  // ⚠ `min: 0` IS LOAD-BEARING: like the key above, this is one where 0 is a value
   // rather than a stale client's mistake: it is the off switch. Clamping it to 1
   // the way `metricRetentionDays` is clamped would turn "never remove a host" into
   // "remove every host silent for a day" — the exact accident this setting is
@@ -219,6 +230,7 @@ export function resolveFleetSettings(rows: { key: string; value: string }[]): Fl
       case "metricStepSec":
       case "metricRetentionDays":
       case "workflowQuietRunRetentionDays":
+      case "sessionNoteRetentionDays":
       case "staleHostRetentionDays":
         out[row.key] = clampNumber(row.key, Number(row.value), FLEET_SETTING_DEFAULTS[row.key]);
         break;

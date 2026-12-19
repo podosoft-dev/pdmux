@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { renderError } from "../app";
 import { refuseUnstorableInput } from "./refuse-unstorable-input";
 
-const PLUGINS = ["automation/automation.http.ts", "claims/claims.http.ts", "pdmux/pdmux.http.ts", "vm/vm.http.ts", "workflows/workflow.http.ts"];
+const PLUGINS = ["automation/automation.http.ts", "claims/claims.http.ts", "notes/notes.http.ts", "pdmux/pdmux.http.ts", "vm/vm.http.ts", "workflows/workflow.http.ts"];
 
 describe("[TC-PDFLOW-527] a NUL or a lone surrogate in a filter or a path parameter is a typed 400 on an app route, not a 500", () => {
   const app = new Elysia()

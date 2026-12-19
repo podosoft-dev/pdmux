@@ -2,7 +2,7 @@ import { NOTE_LIMITS } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { describe, expect, it } from "vitest";
 import { loadMessages } from "#lib/i18n/messages.js";
-import { countsByKey, noteDraftProblem, noteFromWords, noteKey, noteRef, noteSendFailure, unreadFor } from "./notes-model";
+import { countsByKey, noteDraftProblem, noteKey, noteRef, noteSendFailure, unreadFor } from "./notes-model";
 
 const HOST = "11111111-1111-4111-8111-111111111111";
 const SESSION = "22222222-2222-4222-8222-222222222222";
@@ -55,10 +55,6 @@ describe("[TC-PDWEB-252] the panel's words come from the catalogue, in both lang
       expect(refused("NOTE_TOO_MANY_LINES")).toBe(copy.tooManyLines.replace("{max}", String(NOTE_LIMITS.lines)));
       expect(refused("SOMETHING_ELSE")).toBe(copy.sendFailed);
       expect(noteSendFailure(new Error("network"), copy)).toBe(copy.sendFailed);
-      expect(noteFromWords({ kind: "person", name: "Pat" }, copy)).toBe("Pat");
-      expect(noteFromWords({ kind: "session", name: "docs (build-01)" }, copy)).toBe(copy.fromSession.replace("{name}", "docs (build-01)"));
-      expect(noteFromWords({ kind: "run", name: "Fix issue 42" }, copy)).toBe(copy.fromRun.replace("{name}", "Fix issue 42"));
-      expect(noteFromWords({ kind: "pdmux", name: "anything" }, copy)).toBe("pdmux");
     }
   });
 });

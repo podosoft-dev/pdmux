@@ -73,7 +73,7 @@ export function registerNoteOperations(local: AgentLocalService, notes: NoteOps,
 
   local.register("noteAck", async (caller, request) => {
     const input = payload(request.noteAck, "noteAck");
-    const marked = await notes.ack(caller.organizationId, refOf(caller), input.ids);
+    const marked = await notes.ack(caller.organizationId, refOf(caller), input.ids, "session");
     return { code: "ok", message: "", noteAck: { marked } };
   });
 

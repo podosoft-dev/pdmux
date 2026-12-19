@@ -635,6 +635,7 @@ every event with its default severity; the names are a contract with saved rules
 | resource samples | 7 days (30-second interval) | admin settings → a cleanup job deletes periodically |
 | commit metadata | a window per repository (300 commits by default) | anything outside the window is cleanup fodder |
 | commit patch bodies | the same lifetime as the metadata | object storage; deleted with the metadata |
+| session notes ([SESSION-NOTES.md](SESSION-NOTES.md)) | 30 days for people to read; a session receives a note for 24 hours at most | `sessionNoteRetentionDays`, 0 to 90 for each organization; 0 keeps a note only while its session can receive it |
 | audit log | indefinite (recommendation: archive per your policy) | admin settings |
 
 A sense of size (estimated from measurements): a commit patch averages around 24 KB. Two hosts × 15

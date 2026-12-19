@@ -69,6 +69,15 @@
   --font-sans: "Pretendard Variable", Pretendard, ui-sans-serif, system-ui, sans-serif;
 }
 
+/* Muted text on a tinted band (a note the second voice left, a chosen row): the plain muted grey falls
+   under 4.5:1 there. Declared where the theme's two ends are, so a band's own `--muted-foreground`
+   can take it without naming itself. */
+:root,
+.dark,
+[data-theme-scope] {
+  --muted-on-band: color-mix(in oklab, var(--foreground) 12%, var(--muted-foreground));
+}
+
 /* The docked edit panel (`popups/popup-classes.ts`, PANEL_SCRIM): from 1200px it sits beside the
    page, so nothing behind it is dimmed. PodoKit's managed `app.css` gives every `*-overlay` slot
    the scrim outside any layer, which beats the utility on the element; this rule names the

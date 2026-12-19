@@ -21,9 +21,6 @@ export class SessionRowActions {
   renameBusy = $state(false);
   terminating = $state<ListedSession | null>(null);
   terminateOpen = $state(false);
-  /** The session whose notes panel is open (`docs/SESSION-NOTES.md`). */
-  notesFor = $state<ListedSession | null>(null);
-  notesOpen = $state(false);
 
   constructor(
     private readonly shell: ShellState,
@@ -89,12 +86,9 @@ export class SessionRowActions {
   }
 
   openNotes(session: ListedSession): void {
-    this.notesFor = session;
-    this.notesOpen = true;
+    const ref = this.noteRef(session);
+    if (ref) this.shell.notePanel.show({ ref, name: session.name, host: session.hostName });
   }
-
-  /** `notes.changed` on the shell's stream, for the open panel. */
-  readonly onNotesChanged = (listener: () => void): (() => void) => this.shell.feed.onNotesChanged(listener);
 
   terminate(session: ListedSession): void {
     this.terminating = session;

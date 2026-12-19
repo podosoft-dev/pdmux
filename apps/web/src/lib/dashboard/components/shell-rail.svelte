@@ -27,7 +27,7 @@
   import { useSettings } from "#lib/settings/settings-state.svelte.js";
   import type { DesktopStatusView } from "#lib/desktop.js";
   import type { SessionUser } from "../../../app.d.ts";
-  import { DASHBOARD_PATH, TERMINALS_PATH } from "../shell-paths.js";
+  import { DASHBOARD_PATH, NOTES_PATH, TERMINALS_PATH } from "../shell-paths.js";
   import AttentionCount from "./attention-count.svelte";
   import ShellUserMenu from "./shell-user-menu.svelte";
 
@@ -56,7 +56,7 @@
   type Entry = { id: "dashboard" | "terminals" | "workflows" | "hosts"; label: string; icon: LucideIcon; href: string; current: boolean; count?: number };
   const entries = $derived.by((): Entry[] => [
     { id: "dashboard", label: copy.rail.home, icon: LayoutDashboardIcon, href: DASHBOARD_PATH, current: path === DASHBOARD_PATH, count: waiting },
-    { id: "terminals", label: copy.terminals, icon: SquareTerminalIcon, href: TERMINALS_PATH, current: path === TERMINALS_PATH },
+    { id: "terminals", label: copy.terminals, icon: SquareTerminalIcon, href: TERMINALS_PATH, current: path === TERMINALS_PATH || path === NOTES_PATH },
     ...(workflows
       ? [{ id: "workflows" as const, label: copy.workflows, icon: WorkflowIcon, href: "/workflows", current: path === "/workflows" || path.startsWith("/workflows/") }]
       : []),

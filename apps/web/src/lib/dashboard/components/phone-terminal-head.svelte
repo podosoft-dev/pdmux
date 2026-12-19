@@ -30,7 +30,7 @@
   import PhoneHeadLabel from "./phone-head-label.svelte";
   import { joinIsolated, sessionRun, type TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
-  import SessionNotesPanel from "#lib/notes/components/session-notes-panel.svelte";
+  import AllNotesLink from "#lib/notes/components/all-notes-link.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import { useShellState } from "../shell-state.svelte.js";
 
@@ -172,7 +172,7 @@
         <XIcon class="size-5" aria-hidden="true" />
       </Button>
     </Sheet.Header>
-    <div class="min-h-0 flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]" data-testid="phone-session-scroll">
+    <div class="min-h-0 flex-1 overflow-y-auto" data-testid="phone-session-scroll">
     <ul class="py-1" data-testid="phone-session-list">
       {#each sessions as session (session.key)}
         {@const rowPhase = sessionPhase(session.activity)}
@@ -247,8 +247,11 @@
       </section>
     {/if}
     </div>
+    <!-- The sheet's last row, fixed under its list as the desktop column's is. -->
+    <div class="border-line-soft shrink-0 border-t py-1 pb-[calc(0.25rem+env(safe-area-inset-bottom))]">
+      <AllNotesLink class="active:bg-state-hover h-11 gap-3 px-4 [&>svg]:size-4" onclick={() => (open = false)} />
+    </div>
   </Sheet.Content>
 </Sheet.Root>
 
-<SessionNotesPanel bind:open={rowActions.notesOpen} session={rowActions.notesFor?.name ?? ""} ref={rowActions.notesFor ? rowActions.noteRef(rowActions.notesFor) : null} now={shell.feed.now} listen={rowActions.onNotesChanged} />
 <SessionTerminateDialog bind:open={rowActions.terminateOpen} slot={rowActions.terminating?.slot ?? null} hostName={rowActions.terminating?.hostName} onTerminated={() => shell.feed.refresh()} />
