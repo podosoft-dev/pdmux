@@ -194,6 +194,10 @@ pdmux-agent claim release --repo org/app
 | `--session` | optional: the id this shell believes it runs in; the agent refuses the request when it finds another |
 | `--json` | print the whole answer as JSON instead of a summary |
 
+A value no request can carry (a `--ttl` below 60, an empty `--path`, a name that is too long) is
+refused before anything is sent, with exit code 2 and one line that names the option and its
+bounds.
+
 | Exit | Meaning |
 |---|---|
 | 0 | done; for `check`, no overlap |

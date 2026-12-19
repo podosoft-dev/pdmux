@@ -76,6 +76,9 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 		if len(rest) == 0 || *all || *peek || *to != "" || *host != "" || *claim != "" {
 			return usage("ack takes the ids of notes, --json and --session")
 		}
+		if problem := noteAckProblem(rest); problem != "" {
+			return refuseValue(deps, "note ack", problem)
+		}
 		request.Op, request.NoteAck = "noteAck", &protocol.LocalNoteAck{IDs: rest}
 	case "send":
 		if *all || *peek {
@@ -84,6 +87,9 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 		target, problem := noteTarget(*to, *host, *claim)
 		if problem != "" {
 			return usage(problem)
+		}
+		if problem := noteTargetProblem(*to, *host, *claim); problem != "" {
+			return refuseValue(deps, "note send", problem)
 		}
 		text := strings.Join(rest, " ")
 		if len(rest) == 1 && rest[0] == "-" {
@@ -96,6 +102,9 @@ func commandNote(ctx context.Context, argv []string, deps Deps, ask LocalAsk) in
 		}
 		if strings.TrimSpace(text) == "" {
 			return usage("the note has no text")
+		}
+		if problem := noteTextProblem(text); problem != "" {
+			return refuseValue(deps, "note send", problem)
 		}
 		request.Op, request.NoteSend = "noteSend", &protocol.LocalNoteSend{To: target, Text: text}
 	}
