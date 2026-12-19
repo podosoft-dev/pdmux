@@ -63,6 +63,54 @@ func TestNoteReceiver(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-519] send says when pdmux wakes the session for the note, promises no more, and says nothing of it otherwise", func(t *testing.T) {
+		const limits = " nobody has typed there for 2 minutes, unless something stands in the way, and at most once in 10 minutes."
+		const hears = "\"web\" on \"build-02\" is idle: it hears of this note when somebody next types there, or at once if it runs `note wait`."
+		woken := func(state string, connected, told, wakes bool) string {
+			r := receiver(state, connected, told)
+			r.Wakes = &wakes
+			return said(t, r)
+		}
+		if got := woken("idle", true, true, true); got != hears+" Without that, pdmux asks it to read its notes once"+limits {
+			t.Errorf("idle: %s", got)
+		}
+		if got := woken("idle", true, false, true); got != `"web" on "build-02" is idle, and nothing there tells it that a note waits. pdmux asks it to read its notes once`+limits {
+			t.Errorf("idle, told nothing: %s", got)
+		}
+		for state, is := range map[string]string{"busy": "is working", "waiting": "waits for a person's answer", "draft": "has somebody typing in it"} {
+			if got := woken(state, true, false, true); got != `"web" on "build-02" `+is+`, and nothing there tells it that a note waits. Once it is idle, pdmux asks it to read its notes when`+limits {
+				t.Errorf("%s, told nothing: %s", state, got)
+			}
+		}
+		// A server that says it does not wake the session, and one that does not say, change no
+		// word; nor does a wake where the line already says how the session hears of the note, or
+		// where no AI CLI is there to wake.
+		for _, state := range []string{"idle", "busy", "waiting", "draft", "shell", "program", ""} {
+			for _, connected := range []bool{true, false} {
+				for _, told := range []bool{true, false} {
+					before := said(t, receiver(state, connected, told))
+					if got := woken(state, connected, told, false); got != before {
+						t.Errorf("%q connected %v told %v, not woken: %s", state, connected, told, got)
+					}
+					cli := state == "idle" || !told && (state == "busy" || state == "waiting" || state == "draft")
+					if got := woken(state, connected, told, true); (got == before) != (!connected || !cli) {
+						t.Errorf("%q connected %v told %v, woken: %s", state, connected, told, got)
+					}
+				}
+			}
+		}
+		// A script reads the same from the JSON.
+		wakes := true
+		r := receiver("idle", true, true)
+		r.Wakes = &wakes
+		if run := runNote(t, "", leftFor(r), "send", "--json", "--to", "$4", "hi"); !strings.Contains(run.stdout, `"wakes":true`) && !strings.Contains(run.stdout, `"wakes": true`) {
+			t.Errorf("json %q", run.stdout)
+		}
+		if run := runNote(t, "", leftFor(receiver("idle", true, true)), "send", "--json", "--to", "$4", "hi"); strings.Contains(run.stdout, "wakes") {
+			t.Errorf("json of a server that does not say: %q", run.stdout)
+		}
+	})
+
 	t.Run("[TC-PDCOORD-170] a server that does not say how the session is: the command says that, and guesses nothing", func(t *testing.T) {
 		if got := said(t, nil); got != "The server did not say how that session is, or whether it hears of notes (a server before 0.27.0 does not)." {
 			t.Errorf("%s", got)

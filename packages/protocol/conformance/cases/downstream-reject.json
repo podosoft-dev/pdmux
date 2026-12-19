@@ -477,6 +477,31 @@
 					"sessionCreatedAt": 1797218304.5
 				}
 			}
+		},
+		{
+			"id": "local-result-note-send-receiver-wakes-text",
+			"direction": "downstream",
+			"expect": "reject",
+			"why": "Yes or no, not a word: a text would read as yes whatever it says.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSend",
+					"code": "ok",
+					"noteSend": {
+						"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+						"receiver": {
+							"name": "plan",
+							"hostLabel": "build-2",
+							"state": "idle",
+							"connected": true,
+							"told": true,
+							"wakes": "no"
+						}
+					}
+				}
+			}
 		}
 	]
 }

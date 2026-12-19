@@ -1648,13 +1648,16 @@ type LocalNoteAckResult struct {
 
 // LocalNoteReceiver is the session a note went to, as the server saw it when it
 // took the note: a snapshot, not a promise. State is nil when nothing there reports
-// one; Told says the program there hears of notes without looking for them.
+// one; Told says the program there hears of notes without looking for them. Wakes says
+// that pdmux asks a resting session there to read them; nil from a server that does not
+// say.
 type LocalNoteReceiver struct {
 	Name      string  `json:"name"`
 	HostLabel string  `json:"hostLabel"`
 	State     *string `json:"state,omitempty"`
 	Connected bool    `json:"connected"`
 	Told      bool    `json:"told"`
+	Wakes     *bool   `json:"wakes,omitempty"`
 }
 
 // LocalNoteSendResult answers `noteSend` with the new note's id. Receiver is nil

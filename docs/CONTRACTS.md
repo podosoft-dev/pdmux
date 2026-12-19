@@ -996,8 +996,10 @@ server -> agent   { type: 'localResult', result: { requestId, op, code, message,
   `noteList` answers `newestAt`, the time of the newest unread note. `noteSend.to` also takes
   `noteId`, a note the asking session received, and the note goes to the session that left it; an
   older server drops the field and answers `NOTE_TARGET_INVALID`. `noteSend` answers `receiver`
-  (`{ name, hostLabel, state?, connected, told }`): how that session was, and `told` whether its
-  program hears of notes by itself.
+  (`{ name, hostLabel, state?, connected, told, wakes? }`): how that session was, and `told` whether
+  its program hears of notes by itself. `wakes` says that a person lets pdmux wake the session for
+  notes ([`SESSION-NOTES.md`](SESSION-NOTES.md) §9); a server that does not say leaves it out, and the
+  agent then prints what it printed before the field.
 - `noteSent` carries `{ ids? }` (at most 20) and answers `{ notes[], more }`, what became of the
   notes the asking session left: `{ id, toName, toHost, createdAt, fate, at? }`. `fate` is an open
   string. An id that is not one of its own is left out. With `ids` it spends the count's budget
