@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-named";
 import { And, In, Like, MoreThan, Not, type Repository } from "typeorm";
 
@@ -550,7 +551,8 @@ export class WorkflowsService {
     await this.checkPrograms(organizationId, definition);
     await this.checkApprovers(organizationId, definition);
     if (actor.person !== true) assertGrantsKept(current.definition, definition);
-    if (current.version.definition === JSON.stringify(definition)) return this.detail(workflow);
+    // ⚠ BY WHAT IT SAYS, NOT BY ITS TEXT: a client may write the keys of an object in another order. That of a list counts.
+    if (isDeepStrictEqual(JSON.parse(current.version.definition), JSON.parse(JSON.stringify(definition)))) return this.detail(workflow);
     const trigger = triggerOf(definition);
     const next = { ...workflow, triggerType: trigger?.type ?? workflow.triggerType };
     await this.schedule(next, definition);
