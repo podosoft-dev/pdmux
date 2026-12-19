@@ -204,6 +204,9 @@ type MuxSession struct {
 	Name      string  `json:"name"`
 	Attached  int     `json:"attached"`
 	Windows   int     `json:"windows"`
+	// CreatedAt is when a tmux session was created, in seconds: with TmuxID it tells
+	// a session from one a restarted tmux server gave the same id.
+	CreatedAt *int64 `json:"createdAt,omitempty"`
 	// Activity is what the session is doing. Absent — not "unknown" — when the
 	// agent did not look, so an older server and a platform without process
 	// reading both see the same thing as before.

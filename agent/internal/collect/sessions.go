@@ -33,8 +33,32 @@ import (
 // The last field names the server, not the session: its pid and when it started.
 // tmux numbers sessions from `$0` on every server, so `$0` before a restart and
 // `$0` after it are two sessions, and this is how the agent tells them apart
-// (TmuxServer below).
-const SessionFormat = "#{session_name}|#{session_attached}|#{session_windows}|#{session_id}|#{session_alerts}|#{pid}:#{start_time}"
+// (TmuxServer below). session_created tells a server of pdmux the same of one
+// session (MuxSession.CreatedAt).
+const SessionFormat = "#{session_name}|#{session_attached}|#{session_windows}|#{session_id}|#{session_alerts}|#{session_created}|#{pid}:#{start_time}"
+
+// sessionFields is how many fields SessionFormat has.
+var sessionFields = strings.Count(SessionFormat, "|") + 1
+
+// sessionParts splits one line of SessionFormat. Only the name can hold the
+// separator, so a field too many is the name's; a variable this tmux does not know
+// prints nothing between its separators and moves no field.
+func sessionParts(line string) []string {
+	parts := strings.Split(line, "|")
+	if extra := len(parts) - sessionFields; extra > 0 {
+		parts = append([]string{strings.Join(parts[:extra+1], "|")}, parts[extra+1:]...)
+	}
+	return parts
+}
+
+// sessionCreated reads session_created, nil for anything that is not a time.
+func sessionCreated(value string) *int64 {
+	at, err := strconv.ParseInt(value, 10, 64)
+	if err != nil || at <= 0 || at > math.MaxUint32 {
+		return nil
+	}
+	return &at
+}
 
 var tmuxAlertsPattern = regexp.MustCompile(`^[0-9!#~,]*$`)
 
@@ -84,7 +108,7 @@ func parseSessions(text string) []protocol.MuxSession {
 		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, "|")
+		parts := sessionParts(line)
 		name := truncateRunes(parts[0], sessionNameMax)
 		// The contract requires a non-empty name; a nameless row would fail the
 		// whole heartbeat, so it is dropped instead.
@@ -95,6 +119,7 @@ func parseSessions(text string) []protocol.MuxSession {
 		session.Name = name
 		if id := partAt(parts, 3); tmuxIDPattern.MatchString(id) {
 			session.TmuxID = &id
+			session.CreatedAt = sessionCreated(partAt(parts, 5))
 		}
 		session.Attached = toCount(partAt(parts, 1))
 		session.Windows = toCount(partAt(parts, 2))
@@ -199,7 +224,7 @@ func parseServer(text string) string {
 func parseBells(text string) map[string][]string {
 	bells := map[string][]string{}
 	for _, raw := range strings.Split(text, "\n") {
-		parts := strings.Split(strings.TrimSpace(raw), "|")
+		parts := sessionParts(strings.TrimSpace(raw))
 		id, alerts := partAt(parts, 3), partAt(parts, 4)
 		if !tmuxIDPattern.MatchString(id) || len(alerts) > 4096 || !tmuxAlertsPattern.MatchString(alerts) {
 			continue

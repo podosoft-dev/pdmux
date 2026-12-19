@@ -835,6 +835,28 @@
 					"nativeListed": true
 				}
 			}
+		},
+		{
+			"id": "heartbeat-tmux-session-created",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "The time a tmux session was created tells it from one a restarted tmux server gave the same id.",
+			"frame": {
+				"type": "heartbeat",
+				"heartbeat": {
+					"ts": 1797218400,
+					"sessions": [
+						{
+							"name": "main",
+							"backend": "tmux",
+							"tmuxId": "$0",
+							"attached": 1,
+							"windows": 1,
+							"createdAt": 1797218304
+						}
+					]
+				}
+			}
 		}
 	]
 }
