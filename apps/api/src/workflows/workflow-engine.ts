@@ -17,6 +17,7 @@ import {
   cleanupEntryOf,
   cleanupGraph,
   cleanupLimitMs,
+  cleanSubject,
   cleanupNodeIds,
   cleanupRunsAfter,
   claimBranch,
@@ -168,7 +169,7 @@ import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-sa
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
 import { removeSavedOf, removesSaved, savedGone, SavedFilesLook } from "./saved-files";
 import { enabledWindow, type EnabledWindow } from "./workflow-enabled";
-import { cleanSubject, findFirst, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
+import { findFirst, QueueMemory, skipIsActive, skipRuleOf, SkipReport, subjectLockKey, type SkipRule } from "./issue-queue";
 import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseOf, lockOf, NO_RUN, noRoomRefusal, startInGroup, startPastLine, waitingSince } from "./run-groups";
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";

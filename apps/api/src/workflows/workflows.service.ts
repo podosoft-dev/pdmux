@@ -74,6 +74,8 @@ export interface TraceInput {
   given?: TraceGiven[];
   inputs?: Record<string, unknown>;
   trigger?: Record<string, unknown>;
+  /** The issue the run would be about: over the past run's, and not replaced by one a step finds or reads. */
+  subject?: { key: string; url: string | null };
   maxVisits?: number;
   /** Work out `matches` conditions too (`traceWithPatterns`); left out, no pattern is run. */
   evaluatePatterns?: boolean;
@@ -834,7 +836,7 @@ export class WorkflowsService {
       inputsNotGiven: traced.notGiven,
       // ⚠ UNCHANGED: a trigger the caller did not give is NOT GIVEN to the trace, not an empty one (a key of `{}` would be absent).
       ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
-      subject,
+      subject: input.subject ?? subject,
       past,
       given: input.given ?? [],
       ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),

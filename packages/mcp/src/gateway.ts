@@ -643,6 +643,9 @@ export interface WorkflowTraceInput {
   outputs?: Array<{ nodeId: string; pass?: number; branch?: string; output?: Record<string, unknown> }>;
   inputs?: Record<string, unknown>;
   trigger?: Record<string, unknown>;
+  /** The issue the run would be about, by the tracker's key, and its page. */
+  subject?: string;
+  subjectUrl?: string;
   maxVisits?: number;
   /** Work out the conditions that match a pattern too. */
   evaluatePatterns?: boolean;

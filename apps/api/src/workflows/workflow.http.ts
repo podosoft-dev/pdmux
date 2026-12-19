@@ -23,7 +23,7 @@ import { liveStepView } from "./live-step";
 import { conversationQuery, StepConversations } from "./step-conversation";
 import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
-import { assertTraceSize, traceGivenOf } from "./trace-input";
+import { assertTraceSize, subjectGiven, traceGivenOf } from "./trace-input";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
 import { LEASE_NEEDS_PERSON, runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
@@ -493,6 +493,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
         ...(input.trigger !== undefined ? { trigger: input.trigger } : {}),
         ...(input.maxVisits !== undefined ? { maxVisits: input.maxVisits } : {}),
         ...(input.evaluatePatterns !== undefined ? { evaluatePatterns: input.evaluatePatterns } : {}),
+        ...subjectGiven(input.subject, input.subjectUrl),
         given: traceGivenOf(input.outputs),
       }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) };
     })
@@ -505,7 +506,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       // ⚠ WHICH NODE AND WHETHER IT WAS A DRAFT, NEVER A VALUE: the prompt and the values put in are an issue's text.
       return audit(pdmux, request, session, "workflow.node-run",
         async () => ({ run: await service.runNode(resolveScopeId(session), params.workflowId, actorOf(session), {
-          ...input, given: traceGivenOf(outputs), ...(subject?.trim() ? { subject: { key: cutText(subject.trim(), 200), url: subjectUrl ?? null } } : {}),
+          ...input, given: traceGivenOf(outputs), ...subjectGiven(subject, subjectUrl),
         }, { hostPaths: readsHostPaths(readerTierOf(session)), readKey: isReadKey(session) }) }),
         (result) => ({ type: "workflow", id: params.workflowId, metadata: { runId: result.run.id, nodeId: input.nodeId, draft: input.definition !== undefined, ...(input.fromRunId ? { fromRunId: input.fromRunId } : {}) } }));
     })

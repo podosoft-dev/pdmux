@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { In, type DataSource } from "typeorm";
 
-import { isTriggerType, layoutPositions, parseWorkflow, prepareMatch, traceWorkflow, WORKFLOW_ANSWER_KEYS, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
+import { cleanSubject, isTriggerType, layoutPositions, parseWorkflow, prepareMatch, traceWorkflow, WORKFLOW_ANSWER_KEYS, WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA, type WorkflowDefinition } from "@pdmux/core";
 import { DISPATCH_KEYS, dispatchResultSchema, EXEC_STDIN_MAX, execResultSchema, muxActivitySchema, type ExecResult, type FsDir, type FsFile, type SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
@@ -39,7 +39,6 @@ import { createPatternEvaluator, type PatternEvaluator } from "./pattern-evaluat
 import { approvalDecided, EVENT_CHAIN_LIMIT, EVENT_RUNS_PER_HOUR, FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, HTTP_RESPONSE_MAX, OWNER_RUN_CAP, requiredTier, WorkflowEngine, type EngineDependencies, type WorkflowNotice } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { runChipResolver } from "./run-chips";
-import { cleanSubject } from "./issue-queue";
 import { ACTS_ON_PURPOSE, LOOKING_TYPES, nodeActs, runOnlyChecked, stepActs } from "./run-acts";
 import { claimNotice, NOTIFY_KEYS_MAX, sweepNoticeMemory } from "./notify-hold";
 import { readVerdict } from "./judge";

@@ -1385,6 +1385,8 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         outputs: z.array(z.object({ nodeId: z.string().min(1).max(64), pass: z.number().int().min(0).max(10).optional(), branch: z.string().min(1).max(64).optional(), output: z.record(z.string(), z.unknown()).optional() })).max(200).optional().describe("Outputs given by hand; they win over the past run's"),
         inputs: z.record(z.string(), z.unknown()).optional().describe("The workflow's inputs, over the run's. Given, even {}, it is the whole of them, as a run takes them: one left out takes its default or is absent, and what a start refuses is refused here the same way (WORKFLOW_INVALID). Left out, a workflow a schedule, webhook or event starts is followed with what that start has (an INPUTS_FROM_TRIGGER note says so), and one started by hand leaves each input with no default not given"),
         trigger: z.record(z.string(), z.unknown()).optional().describe("The trigger's payload"),
+        subject: z.string().min(1).max(200).optional().describe("The issue the run would be about, by the tracker's key ({{ subject.key }}), over the past run's. Without either, the first issue an issue.find finds or an issue.get reads, as in a run"),
+        subjectUrl: z.string().max(2048).regex(/^https?:\/\/\S+$/).optional().describe("The page a person opens for it ({{ subject.url }})"),
         maxVisits: z.number().int().min(1).max(300).optional(),
         evaluatePatterns: z.boolean().optional().describe("Work out the conditions that match a pattern too: at most 20 patterns and 3 seconds in all. Needs a key above read"),
       },

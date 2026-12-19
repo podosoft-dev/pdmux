@@ -16,6 +16,8 @@
  * tracker is written beside it.
  */
 
+import { textLength } from './workflow-task.js';
+
 /** What a named connection reaches. `http` is a plain connection for `http.request`. */
 export const HTTP_CONNECTION_KINDS = ['http', 'github', 'jira'] as const;
 export type HttpConnectionKind = (typeof HTTP_CONNECTION_KINDS)[number];
@@ -278,6 +280,14 @@ export interface RunSubject {
 }
 export const RUN_SUBJECT_KEY_MAX = 200;
 export const RUN_SUBJECT_URL_MAX = 2_048;
+
+/** A subject as a run stores it, from an issue's `key` and `url`: a key and a URL that fit their columns, or nothing. */
+export function cleanSubject(subject: { key?: unknown; url?: unknown } | null | undefined): RunSubject | null {
+	const key = typeof subject?.key === 'string' ? subject.key.trim() : '';
+	if (key === '' || textLength(key) > RUN_SUBJECT_KEY_MAX) return null;
+	const url = typeof subject?.url === 'string' && subject.url.length > 0 && subject.url.length <= RUN_SUBJECT_URL_MAX ? subject.url : null;
+	return { key, url };
+}
 
 /** The longest a step waits, in all, for a tracker that says it is rate limited, before it fails and leaves the retry to the node's policy. */
 export const ISSUE_RATE_LIMIT_WAIT_MAX_MS = 60_000;

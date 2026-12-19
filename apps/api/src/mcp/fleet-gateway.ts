@@ -68,7 +68,7 @@ import type { WorkflowRunStatus } from "../workflows/workflow.entity";
 import { approvalForReadKey, definitionForReadKey, runForReadKey, runsForReader, workflowForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
-import { assertTraceCaller, MCP_TRACE_METER, traceGivenOf } from "../workflows/trace-input";
+import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
 
 /** How long a session tool waits for its outcome before answering with the dispatch id. */
@@ -948,8 +948,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     // ⚠ FIRST: the walk over what the caller gave and the key's own budget, before the service does anything with either.
     assertTraceCaller(input);
     MCP_TRACE_METER.take(this.identity.keyId);
-    const { outputs, ...rest } = input;
-    return { trace: await this.workflows.service.trace(this.scope, workflowId, { ...rest, given: traceGivenOf(outputs) }, { hostPaths: readsHostPaths(this.tier), readKey: this.tier === "read" }) };
+    const { outputs, subject, subjectUrl, ...rest } = input;
+    return { trace: await this.workflows.service.trace(this.scope, workflowId, { ...rest, ...subjectGiven(subject, subjectUrl), given: traceGivenOf(outputs) }, { hostPaths: readsHostPaths(this.tier), readKey: this.tier === "read" }) };
   }
 
   /**

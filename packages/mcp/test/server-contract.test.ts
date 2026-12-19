@@ -1068,6 +1068,16 @@ describe("[TC-PDMCP-154] workflow_trace is a read tool that says it sends nothin
     expect(gateway.calls.filter((call) => call.startsWith("workflowTrace:")).map((call) => call.replace(/^workflowTrace:w1:/, "")).map((text) => JSON.parse(text))).toEqual([{ fromRunId: "run-1", version: 3, outputs: [{ nodeId: "tests", branch: "failure", output: { exitCode: 2 } }] }]);
   });
 
+  it("[TC-PDAUTO-510] hands on the issue the run would be about, and refuses a page that is no web address", async () => {
+    const { client, gateway } = await connectFleet("read");
+    const about = { subject: "AB-12", subjectUrl: "https://tracker.test/AB-12" };
+    await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", ...about } });
+    for (const refused of [{ subject: "AB-12", subjectUrl: "javascript:alert(1)" }, { subject: "x".repeat(201) }]) {
+      expect((await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", ...refused } })).isError).toBe(true);
+    }
+    expect(gateway.calls.filter((call) => call.startsWith("workflowTrace:"))).toEqual([`workflowTrace:w1:${JSON.stringify(about)}`]);
+  });
+
   it("refuses an output without a node and a visit cap above the server's", async () => {
     const { client } = await connectFleet("read");
     const bad = await client.callTool({ name: "workflow_trace", arguments: { workflowId: "w1", outputs: [{ branch: "x" }] } });

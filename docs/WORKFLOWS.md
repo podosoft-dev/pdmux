@@ -3297,7 +3297,8 @@ same afterwards (`[TC-PDFLOW-402]`).
 - **What goes in.** A saved version (`version`, the current one by default) or a draft (`definition`, which the editor
   sends, saved or not, and which is checked as a save checks it); optionally `fromRunId`, a past run **of this workflow**
   (a run of another workflow is not found), of **any version** of it; optionally `outputs` given by hand; optionally `inputs` and `trigger`
-  (a run's own are the base). The past run's outputs are matched to steps by node id, and inside a repeat group by pass.
+  (a run's own are the base); optionally `subject` (an issue's key, at most 200 characters) and `subjectUrl` (its page, an
+  `http` or `https` address of at most 2,048). The past run's outputs are matched to steps by node id, and inside a repeat group by pass.
   Outputs given by hand win over the run's. An output is `{ nodeId, pass?, branch?, output? }`: the name of the edge to
   take (`failure` makes a step fail), an object like the step's output, or both. A `pass` left out means every pass.
 - **What is worked out and what is taken.** A trigger, `cleanup.start`, `condition`, `delay`, `handoff` and `repeat`
@@ -3313,6 +3314,10 @@ same afterwards (`[TC-PDFLOW-402]`).
   choice when the step has a way for it, as a run asks (`branchLeaves`): its own edge, one a default gives, or, for a
   step inside a repeat group, the group's (§5.5). So a wait whose `interrupted` comes only from `defaults.any`, or from
   its group, stops the path there too, as a run could take it (`[TC-PDFLOW-637]`).
+- **The subject is a run's.** `{{ subject.key }}` and `{{ subject.url }}` are the issue given with `subject`, else the past run's, else
+  the first issue an `issue.find` was given as found or an `issue.get` was given as read (its output's `key` and `url`), as a real
+  run takes it (§3.4). One that is there is not replaced by a later step. A `subject` whose `subjectUrl` is left out has no page, also
+  with a past run. Like everything given to a trace it is not stored, logged or audited.
 - **The inputs are a run's.** `inputs`, even `{}`, is the whole of what the run would start with, by the rules of §2: one left
   out takes its default or is absent, a step that reads an absent one fails (`fails: true`), and inputs a start would refuse
   are refused with the same `400 WORKFLOW_INVALID` and the same reasons. With `fromRunId` alone they are that run's, less what

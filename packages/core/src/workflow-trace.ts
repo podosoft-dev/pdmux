@@ -34,6 +34,7 @@ import {
 } from './workflow-definition.js';
 import { answerKeys, edgeConditions } from './workflow-definition.js';
 import { findOnlyLooks } from './issue-find.js';
+import { cleanSubject } from './issue-tracker.js';
 import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { execOutcomes } from './workflow-exec.js';
 import { commandTextProblem, dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type ConditionOutcome, type FieldProblem } from './workflow-inputs.js';
@@ -91,7 +92,7 @@ export interface TracePastStep {
 
 export interface TraceRequest {
 	definition: WorkflowDefinition;
-	/** The issue the run is about (`{{ subject.key }}`): a past run's. A trace also takes one from an `issue.find` that finds an issue. */
+	/** The issue the run is about (`{{ subject.key }}`): given, or a past run's. Without one a trace takes the first issue an `issue.find` finds or an `issue.get` reads. */
 	subject?: { key: string; url: string | null } | null;
 	/** The workflow's inputs; one left out reads its default, unless `inputsNotGiven` says what is missing. */
 	inputs?: Record<string, unknown>;
@@ -664,10 +665,10 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		else known.delete(node.id);
 		visitedThisPass.add(node.id);
 		passed.visited(node.id);
-		// A search that finds an issue makes it the run's subject, the first one only (the engine's `takeSubject`); one that only looks does not.
-		if (node.type === 'issue.find' && !findOnlyLooks(node.config) && status === 'succeeded' && branch === 'found' && context.subject === undefined && typeof visit.output.key === 'string' && visit.output.key.trim() !== '') {
-			context.subject = { key: visit.output.key.trim(), url: typeof visit.output.url === 'string' ? visit.output.url : null };
-		}
+		// The first issue a search finds, or a step reads, is the run's subject (the engine's `takeSubject`); a search that only looks takes none.
+		const reads = node.type === 'issue.get' || (node.type === 'issue.find' && branch === 'found' && !findOnlyLooks(node.config));
+		const subject = reads && status === 'succeeded' && context.subject === undefined ? cleanSubject(visit.output) : null;
+		if (subject) context.subject = { ...subject };
 		if (node.type !== REPEAT_TYPE) {
 			visit.edges = takenEdges(definition, node, state).edges;
 			for (const id of visit.edges) followedEdgeIds.add(id);

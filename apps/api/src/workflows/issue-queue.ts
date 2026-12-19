@@ -14,11 +14,7 @@ import {
   type IssueSkipHeld,
   type IssueSkipped,
   type IssueSkipReason,
-  type RunSubject,
   type TrackedIssue,
-  RUN_SUBJECT_KEY_MAX,
-  RUN_SUBJECT_URL_MAX,
-  textLength,
 } from "@pdmux/core";
 
 import type { IssueQuery, IssueTrackerClient } from "../issue-trackers";
@@ -182,14 +178,6 @@ export async function findFirst(client: Pick<IssueTrackerClient, "find">, query:
   const report = new SkipReport();
   const issue = await client.find(query, (filtered) => report.reachedBound(filtered));
   return { issue, output: issue ? { found: true, ...issue } : { found: false, ...report.toOutput() } };
-}
-
-/** A subject as a run stores it: a key and a URL that fit their columns, or nothing. */
-export function cleanSubject(subject: { key?: unknown; url?: unknown } | null | undefined): RunSubject | null {
-  const key = typeof subject?.key === "string" ? subject.key.trim() : "";
-  if (key === "" || textLength(key) > RUN_SUBJECT_KEY_MAX) return null;
-  const url = typeof subject?.url === "string" && subject.url.length > 0 && subject.url.length <= RUN_SUBJECT_URL_MAX ? subject.url : null;
-  return { key, url };
 }
 
 /**

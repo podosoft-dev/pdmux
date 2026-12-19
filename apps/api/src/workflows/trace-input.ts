@@ -1,4 +1,4 @@
-import { CALLER_LIMITS, inspectCaller, type TraceGiven } from "@pdmux/core";
+import { CALLER_LIMITS, cutText, inspectCaller, RUN_SUBJECT_KEY_MAX, type RunSubject, type TraceGiven } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
 
@@ -87,3 +87,9 @@ export class TraceMeter {
 
 /** One meter for the process: every gateway made for a call shares it. */
 export const MCP_TRACE_METER = new TraceMeter();
+
+/** The issue a caller says a run is about, as a run keeps it. Nothing without a key: a page's address alone names no issue. */
+export function subjectGiven(key: string | undefined, url: string | undefined): { subject?: RunSubject } {
+  const trimmed = cutText(key?.trim() ?? "", RUN_SUBJECT_KEY_MAX);
+  return trimmed === "" ? {} : { subject: { key: trimmed, url: url ?? null } };
+}

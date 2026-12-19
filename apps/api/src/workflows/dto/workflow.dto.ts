@@ -252,6 +252,18 @@ export class WorkflowTraceDto {
   @IsObject()
   trigger?: Record<string, unknown>;
 
+  /** The issue the run would be about, as when a run is started; over the past run's. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  subject?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2048)
+  @Matches(/^https?:\/\/\S+$/)
+  subjectUrl?: string;
+
   @IsOptional()
   @IsInt()
   @Min(1)
