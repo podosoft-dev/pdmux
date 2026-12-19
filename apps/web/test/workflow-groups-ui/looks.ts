@@ -7,11 +7,14 @@ export async function clipped(page: Page, within = "main"): Promise<string[]> {
     const wide = document.documentElement.scrollWidth > innerWidth ? ["the page scrolls sideways"] : [];
     const cut = [...document.querySelectorAll<HTMLElement>(`${part} *`)].filter((element) => {
       if (element.closest(".sr-only") || element.children.length > 0 || !element.textContent?.trim()) return false;
-      const box = element.getBoundingClientRect();
-      const style = getComputedStyle(element);
+      // Words inside a line that ends with an ellipsis: the line is what is cut, and it says so.
+      const around = getComputedStyle(element).display === "inline" ? element.parentElement : null;
+      const line = around && getComputedStyle(around).textOverflow === "ellipsis" ? around : element;
+      const box = line.getBoundingClientRect();
+      const style = getComputedStyle(line);
       // A word for a screen reader alone (`sr-only`, also from a breakpoint on) is a 1px box on purpose.
       if (style.position === "absolute" && box.width <= 1 && box.height <= 1) return false;
-      return box.right > innerWidth + 0.5 || box.height < 1 || (element.scrollWidth > element.clientWidth + 1 && style.overflow !== "visible" && style.textOverflow !== "ellipsis");
+      return box.right > innerWidth + 0.5 || box.height < 1 || (line.scrollWidth > line.clientWidth + 1 && style.overflow !== "visible" && style.textOverflow !== "ellipsis");
     }).map((element) => element.textContent!.trim().slice(0, 40));
     return [...wide, ...cut];
   }, within);

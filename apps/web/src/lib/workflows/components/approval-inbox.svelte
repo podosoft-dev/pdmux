@@ -13,9 +13,15 @@
    *
    * The panel ends in a way into the workflow list: the inbox is the one workflow control a
    * person sees on every screen, so it is where "where do I find these?" gets its answer.
+   *
+   * A CLI that asks something waits for the person too, and is no approval. The panel says how many
+   * sessions do and lists them as home does (`needsYou`, `HomeNeeds`), so "no approvals" never stands
+   * alone over a question. The badge and the button's name count approvals only: home's badge has both.
    */
+  import { MediaQuery } from "svelte/reactivity";
   import InboxIcon from "@lucide/svelte/icons/inbox";
   import WorkflowIcon from "@lucide/svelte/icons/workflow";
+  import { SHELL_STACKED_QUERY, type TerminalSlot } from "@pdmux/core";
   import PopupIcon from "#lib/components/popup-icon.svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Popover from "#lib/components/ui/popover/index.js";
@@ -23,15 +29,30 @@
   import { useWorkflowApprovals } from "../approvals.svelte";
   import ApprovalCard from "./approval-card.svelte";
   import AttentionCount from "#lib/dashboard/components/attention-count.svelte";
+  import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
+  import HomeNeeds from "#lib/dashboard/overview/home-needs.svelte";
+  import { needsYou, overviewSessions } from "#lib/dashboard/overview/overview-model.js";
+  import { revealSession } from "#lib/dashboard/reveal-session.js";
+  import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
 
   /** `start` where the trigger sits at the left of the screen (the sidebar's brand row). */
   let { align = "end" }: { align?: "start" | "end" } = $props();
   const approvals = useWorkflowApprovals();
+  const shell = useShellState();
+  const hostRows = useHostRows();
+  const stacked = new MediaQuery(SHELL_STACKED_QUERY);
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.approval);
   let open = $state(false);
   const count = $derived(approvals?.items.length ?? 0);
   const label = $derived(count > 0 ? fmt(copy.inboxCount, { count }) : copy.inbox);
+  /** The sessions among home's "needs you"; the approvals are the cards above them. */
+  const asking = $derived(needsYou([], overviewSessions(hostRows(), "", shell.feed.now)));
+
+  function openSession(slot: TerminalSlot): void {
+    open = false;
+    void revealSession(shell, slot, stacked.current);
+  }
 </script>
 
 {#if approvals}
@@ -55,7 +76,7 @@
       {#if approvals.state === "failed"}
         <p class="text-status-danger px-1 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
       {/if}
-      {#if count === 0 && approvals.state === "ok"}
+      {#if count === 0 && asking.length === 0 && approvals.state === "ok"}
         <div class="text-muted-foreground flex flex-col items-center gap-2 px-1 py-3 text-center text-sm" data-testid="workflow-inbox-empty">
           <InboxIcon class="size-6" aria-hidden="true" />
           <p>{copy.none}</p>
@@ -64,6 +85,12 @@
       {#each approvals.items as approval (approval.stepId)}
         <ApprovalCard {approval} showWorkflow runLink compact onAnswered={(stepId) => approvals.answered(stepId)} />
       {/each}
+      {#if asking.length > 0}
+        <section class="-mx-2 grid min-w-0 gap-1" data-testid="workflow-inbox-sessions" data-count={asking.length}>
+          <p class="px-4 text-ui">{asking.length === 1 ? copy.sessionsWaitingOne : fmt(copy.sessionsWaiting, { count: asking.length })}</p>
+          <HomeNeeds items={asking} variant="rows" now={shell.feed.now} onOpenSession={openSession} onAnswered={(stepId) => approvals.answered(stepId)} />
+        </section>
+      {/if}
       <Button href="/workflows" variant="ghost" size="sm" class="justify-start" onclick={() => (open = false)} data-testid="workflow-inbox-open-list">
         <PopupIcon icon={WorkflowIcon} />{copy.openList}
       </Button>

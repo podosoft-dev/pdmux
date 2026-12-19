@@ -3691,6 +3691,8 @@
       "inbox": "Approvals",
       "inboxCount": "{count} approvals waiting",
       "none": "No approvals are waiting for you.",
+      "sessionsWaiting": "{count} sessions are waiting for your answer.",
+      "sessionsWaitingOne": "1 session is waiting for your answer.",
       "failed": "Could not load the approvals. The list may be out of date.",
       "openRun": "Open run",
       "answered": "Answered “{option}”.",

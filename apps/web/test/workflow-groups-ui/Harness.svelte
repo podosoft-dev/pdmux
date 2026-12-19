@@ -1,7 +1,11 @@
 <script lang="ts">
-  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the workflow list, the run page, the trace panel, a judge's settings with the button that runs only it, and the new-workflow window, with nothing behind them. */
+  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the workflow list, the run page, the trace panel, a judge's settings with the button that runs only it, the new-workflow window and the approvals inbox, with nothing behind them. */
   import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowConcurrency, type WorkflowPauseEnd } from "@pdmux/core";
+  import { provideHostRows } from "#lib/dashboard/host-rows.svelte.js";
+  import { provideWorkflowApprovals, WorkflowApprovals } from "#lib/workflows/approvals.svelte.js";
+  import ApprovalInbox from "../../src/lib/workflows/components/approval-inbox.svelte";
   import TemplateGallery from "../../src/lib/workflows/components/template-gallery.svelte";
+  import { waitingRows } from "./inbox.fixture";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
   import NodePanel from "../../src/lib/workflows/components/node-panel.svelte";
   import PauseSettings from "../../src/lib/workflows/components/pause-settings.svelte";
@@ -50,6 +54,13 @@
   const nothing = (): void => undefined;
   let pauseOn = $state<WorkflowPauseEnd[] | undefined>(["failed"]);
   let started = $state(0);
+  if (query.get("part") === "inbox") {
+    const approvals = new WorkflowApprovals({ onWorkflowsChanged: () => () => undefined });
+    approvals.start();
+    provideWorkflowApprovals(approvals);
+    const rows = waitingRows(Number(query.get("waiting")), now);
+    provideHostRows(() => rows);
+  }
   let galleryOpen = $state(true);
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
 </script>
@@ -68,6 +79,9 @@
   <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><ListColumn current="w2" /></main>
 {:else if query.get("part") === "gallery"}
   <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><TemplateGallery bind:open={galleryOpen} /></main>
+{:else if query.get("part") === "inbox"}
+  <!-- At the end of its row, as in the terminals toolbar and in the head of the phone's home. -->
+  <main class="bg-background text-foreground flex h-dvh min-w-0 items-start justify-end p-2" data-testid="part"><ApprovalInbox /></main>
 {:else if query.get("part") === "trace"}
   {#await fetch("/api/test/trace").then((answer) => answer.json()) then definition}
     <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><TracePanel workflowId="w1" {definition} dirty={false} placement={innerWidth < 900 ? "bottom" : "side"} onClose={() => undefined} onResult={() => undefined} /></main>

@@ -3,13 +3,18 @@ const listeners = new Set<() => void>();
 const shell = {
   feed: {
     hosts: [],
+    now: Date.parse("2026-12-16T03:21:07Z"),
     onWorkflowsChanged(listener: () => void): () => void {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   },
-  layout: { sidebarOpen: new URLSearchParams(location.search).has("list-open"), slots: [] },
+  layout: { sidebarOpen: new URLSearchParams(location.search).has("list-open"), slots: [] as unknown[] },
+  view: "page",
   toggleList(): void {},
+  /** What opening a session asks of the grid, for the test to read: the cell, and what was put into it. */
+  apply(layout: { sidebarOpen: boolean; slots: unknown[] }): void { shell.layout = layout; },
+  revealPane(index: number): void { document.documentElement.dataset.revealed = JSON.stringify([index, shell.layout.slots[index] ?? null]); },
 };
 export const useShellState = (): typeof shell => shell;
 addEventListener("workflows-changed", () => listeners.forEach((listener) => listener()));
