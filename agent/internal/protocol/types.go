@@ -1033,9 +1033,11 @@ type AgentTerminalAbility struct {
 	RenameSessions *bool `json:"renameSessions,omitempty"`
 	// Dispatch says this agent takes dispatch frames; false when the host's owner
 	// turned them off in the local config.
-	Dispatch       *bool `json:"dispatch,omitempty"`
-	NativeSessions bool  `json:"nativeSessions"`
-	ScreenProtocol int   `json:"screenProtocol"`
+	Dispatch *bool `json:"dispatch,omitempty"`
+	// StartClearsLine says a `start` empties the shell's line before it types.
+	StartClearsLine *bool `json:"startClearsLine,omitempty"`
+	NativeSessions  bool  `json:"nativeSessions"`
+	ScreenProtocol  int   `json:"screenProtocol"`
 }
 
 // UpdateStatus is progress AND outcome of a remote update, in one type.

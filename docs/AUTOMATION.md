@@ -76,6 +76,21 @@ still in a state where writing is safe, and writes nothing otherwise:
   reports `START_WAITING` when it stops to ask something first (a trust dialog, for example).
   The only questions it may answer itself are the CLI's first-time bypass warning and its question
   about trusting the folder the start named, for a workflow whose owner allowed bypass (§5).
+  ⚠ **An empty shell is not an empty line.** Half a command left at the prompt would run as one with the
+  CLI's, so the agent first presses Ctrl-C there, which drops the text and leaves it readable on the
+  screen, and types only when the screen then shows one more prompt right below that line, with
+  nothing after it. Ctrl-C can close a search or a menu of the shell's and leave the text, so the agent
+  presses it up to three times. The key goes in only while the shell reads key by key, as its line
+  editor does: one that still runs its start file is waited for, and a loop or a `wait` of the shell's
+  own is neither stopped nor typed into. ⚠ **A bash `read -n1` that waits for one key looks the same
+  from outside: the Ctrl-C ends it**, with the function it stands in, where the command used to be
+  typed into it. Where the agent cannot be sure of the line it types nothing and answers `NOT_SHELL`:
+  a shell that ignores the key, a person typing, jobs that keep printing, bash without its line editor
+  (`bash --noediting`), or a prompt whose last row is empty in a shell that does not show `^C`.
+  A native session whose engine is from agent 0.1.43 to 0.1.46 takes automated text and Enter but no
+  Ctrl-C, and a `start` there answers `SESSION_ENGINE_UPDATE_REQUIRED` with nothing typed. The engine
+  stays until its last session ends, so the way out is to open a new session, which runs in the
+  current engine, and to start the CLI there.
   It judges only the CLI's own rows: the shell output above the command line it typed, which an
   inline CLI such as Claude Code leaves on the screen, is left out until the CLI's output pushes
   it away.

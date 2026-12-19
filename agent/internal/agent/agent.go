@@ -575,6 +575,10 @@ func New(options Options) *Agent {
 	// agent that predates dispatch.
 	dispatch := options.Activity != nil && !options.DispatchOff
 	hello.Terminal.Dispatch = &dispatch
+	if dispatch {
+		clears := true
+		hello.Terminal.StartClearsLine = &clears
+	}
 	// False on Windows, where a job's processes cannot all be found (internal/jobs).
 	hello.Commands.Jobs = a.jobs.store != nil
 	a.client = net.New(net.Options{

@@ -47,6 +47,9 @@ type dispatchTarget interface {
 	// the session moved since seen (the program's output may move: a key is
 	// what changes a choice on screen).
 	press(ctx context.Context, seen dispatchLook, key string) error
+	// clear empties the command line of the shell in front and looks at the fresh
+	// one, refusing NOT_SHELL when it cannot be sure of it (clearLine).
+	clear(ctx context.Context) (dispatchLook, error)
 }
 
 type dispatchLook struct {
@@ -63,10 +66,16 @@ type dispatchLook struct {
 	// paste says a multi-line text arrives as one paste.
 	paste bool
 	// guardOutput has press refuse SEND_OUTPUT_CHANGED when the program wrote
-	// since this look (pressQueued).
+	// since this look (pressQueued), and a paste too where tmux keeps no count of
+	// the output (clearLine).
 	guardOutput bool
 	// pane is the tmux pane the look read; empty for a native session.
 	pane string
+	// scrolled is how many rows have left the top of the screen: a tmux pane's history, or
+	// what the session engine counted, 0 from one that does not say.
+	scrolled int
+	// shellPID is the session's first process.
+	shellPID int
 	// key names the terminal for the observer (activity.NativeKey, TmuxKey).
 	key string
 	// aiPID is the AI CLI in front that the session's shell started
@@ -789,8 +798,8 @@ func plainTool(tool string) bool {
 	return true
 }
 
-// start types a CLI's command line into an empty shell and waits until the CLI
-// asks for a prompt.
+// start empties the shell's line (clearLine), types a CLI's command line into it and
+// waits until the CLI asks for a prompt.
 //
 // With the consent, in a mode that asks before nothing, it answers the CLI's own
 // first-time warning about that mode and its question about trusting the folder
@@ -847,7 +856,13 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	}
 	d.noted(ctx, cwd)
 	d.marked(seen, program)
-	if seen, err = d.paste(ctx, target, seen, line, lookFor(target, emptyShell)); err != nil {
+	// ⚠ AN EMPTY SHELL IS NOT AN EMPTY LINE. The processes say that nothing runs, not
+	// that nobody left half a command at the prompt: `rm -rf x ` there and this line
+	// ran as one command. The look the line is cleared by is the one it is typed under.
+	if seen, err = target.clear(ctx); err != nil {
+		return seen, err
+	}
+	if seen, err = d.paste(ctx, target, seen, line, target.clear); err != nil {
 		return seen, err
 	}
 	// The shell's rows stay above an inline CLI: they are not the CLI's screen.
@@ -1659,7 +1674,11 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 	if early != nil {
 		aiBefore = early.FrontAI(activity.Target{Key: target.Key, ShellPID: *info.PID})
 	}
-	return dispatchLook{activity: judged, screen: screen, drawn: drawnBy(reply), pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
+	return dispatchLook{activity: judged, screen: screen, drawn: drawnBy(reply), pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, scrolled: int(facts.Scrolled), paste: facts.BracketedPaste, shellPID: *info.PID, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
+}
+
+func (n nativeDispatch) clear(ctx context.Context) (dispatchLook, error) {
+	return clearLine(ctx, n, n.observer, lineWaits)
 }
 
 // drawnBy is dispatchLook.drawn of a helper's answer, read with the screen itself;
@@ -1685,7 +1704,7 @@ func (n nativeDispatch) press(ctx context.Context, seen dispatchLook, key string
 	}
 	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
 	if err != nil && err.Error() == "SEND_INVALID_KEY" && bytes != "\r" {
-		return refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session runs in an older session engine, which presses no key but Enter")
+		return refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session runs in an older session engine, which presses no key but Enter. A session opened now runs in the new one")
 	}
 	return err
 }

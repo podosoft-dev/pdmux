@@ -925,6 +925,37 @@
 			},
 			"type": "heartbeat"
 		},
+		"hello-start-clears-line": {
+			"hello": {
+				"address": "",
+				"agentVersion": "0.2.0",
+				"arch": "amd64",
+				"capabilities": [
+					"terminal"
+				],
+				"commands": {
+					"execOutput": false,
+					"jobs": false
+				},
+				"connectors": {
+					"cloudflared": false
+				},
+				"hostname": "build-01",
+				"os": "linux",
+				"protocolVersion": 1,
+				"terminal": {
+					"dispatch": true,
+					"nativeSessions": true,
+					"screenProtocol": 1,
+					"startClearsLine": true
+				},
+				"update": {
+					"canRestart": false,
+					"restartMode": "none"
+				}
+			},
+			"type": "hello"
+		},
 		"heartbeat-tmux-session-created": {
 			"heartbeat": {
 				"cloudflared": {
