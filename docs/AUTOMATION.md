@@ -742,7 +742,8 @@ All under the authenticated API. Targets are named by id: `{ backend: "native", 
 the dispatch when it has not arrived yet. A refused request is still a 200 with
 `status: "refused"` and a `code`: the request was handled, the session was not ready. Starting a
 CLI in `bypass` mode, where it asks before nothing, needs a fleet administrator, and so does
-`planBypass`: the CLI starts in plan mode, and in this mode choice 1 of the plan dialog approves
+a mode that the stored definition of the program turns into one that skips approvals
+([WORKFLOWS.md](WORKFLOWS.md)), and `planBypass`: the CLI starts in plan mode, and in this mode choice 1 of the plan dialog approves
 the plan and switches the session to bypass (Claude Code 2.1.346 starts it with
 `--permission-mode plan --allow-dangerously-skip-permissions`). Without that flag, choice 1 of the
 same dialog is `Yes, and use auto mode`.
