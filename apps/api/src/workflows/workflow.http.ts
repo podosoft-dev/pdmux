@@ -1,4 +1,4 @@
-import { cutText } from "@pdmux/core";
+import { cutText, withoutPositions } from "@pdmux/core";
 import { refuseUnstorableInput } from "../common/refuse-unstorable-input";
 import { Elysia } from "elysia";
 
@@ -94,6 +94,16 @@ function importOf(body: unknown): { document: unknown; enabled: boolean } {
   const { enabled, ...document } = body as Record<string, unknown>;
   if (typeof enabled !== "boolean") throw new AppException("VALIDATION_ERROR", "enabled must be true or false", 400);
   return { document, enabled };
+}
+
+/**
+ * A definition as a read asked for it: whole, or with `positions=omit` without where its cards stand, for a
+ * comparison with a file that names no position. ⚠ LAST, on what this reader may see (a share, a read-tier key).
+ */
+function positionsAsked(query: Record<string, unknown>): <T extends { nodes: readonly object[] }>(definition: T) => T {
+  if (query.positions === undefined) return (definition) => definition;
+  if (query.positions !== "omit") throw new AppException("VALIDATION_ERROR", "positions is omit, or left out", 400);
+  return withoutPositions;
 }
 
 function stringOf(value: unknown): string | undefined {
@@ -407,13 +417,15 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       set.status = 202;
       return { runId: run.id, status: run.status, duplicate };
     }, { parse: "none" })
-    .get("/workflows/:workflowId", async ({ request, params }) => {
+    .get("/workflows/:workflowId", async ({ request, params, query }) => {
       const session = await sessionFor(pdmux, request);
+      const asked = positionsAsked(query);
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId");
       const found = await service.get(reach.scope, params.workflowId);
       // Through a share: the definition without the owner's places and people, and the team and level that let the caller in.
       const workflow = reach.shared ? { ...found, definition: definitionForSharedReader(found.definition), sharing: await sharesFor(context, pdmux).sharingFor(session, reach.shared) } : found;
-      return { workflow: isReadKey(session) ? workflowForReadKey(workflow) : workflow };
+      const shown = isReadKey(session) ? workflowForReadKey(workflow) : workflow;
+      return { workflow: { ...shown, definition: asked(shown.definition) } };
     })
     .put("/workflows/:workflowId", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
@@ -457,21 +469,23 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/versions");
       return { versions: await service.versions(reach.scope, params.workflowId) };
     })
-    .get("/workflows/:workflowId/versions/:version", async ({ request, params }) => {
+    .get("/workflows/:workflowId/versions/:version", async ({ request, params, query }) => {
       const session = await sessionFor(pdmux, request);
+      const asked = positionsAsked(query);
       const version = Number(params.version);
       if (!Number.isInteger(version) || version < 1) throw new AppException("VALIDATION_ERROR", "A version is a positive whole number", 400);
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/versions/:version");
       const definition = await service.definition(reach.scope, params.workflowId, version);
       const shown = reach.shared ? definitionForSharedReader(definition) : definition;
-      return { definition: isReadKey(session) ? definitionForReadKey(shown) : shown };
+      return { definition: asked(isReadKey(session) ? definitionForReadKey(shown) : shown) };
     })
-    .get("/workflows/:workflowId/export", async ({ request, params, set }) => {
+    .get("/workflows/:workflowId/export", async ({ request, params, query, set }) => {
       const session = await sessionFor(pdmux, request);
+      const asked = positionsAsked(query);
       const definition = await service.definition(await ownWorkflowScope(pdmux.access, session, params.workflowId), params.workflowId);
       set.headers["content-disposition"] = `attachment; filename="workflow-${params.workflowId}.json"`;
       // The document as saved: importing it gives the same workflow. Not to a read-tier key (`definitionForReadKey`).
-      return isReadKey(session) ? definitionForReadKey(definition) : definition;
+      return asked(isReadKey(session) ? definitionForReadKey(definition) : definition);
     })
     .post("/workflows/:workflowId/webhook", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);

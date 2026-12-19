@@ -714,8 +714,8 @@ export interface PdmuxFleetGateway {
   workflowsList(period?: number): Promise<unknown>;
   /** The workflow, its current definition and its versions. */
   workflowGet(workflowId: string): Promise<unknown>;
-  /** A version's definition exactly as saved; importing it gives the same workflow. */
-  workflowExport(workflowId: string, version?: number): Promise<unknown>;
+  /** A version's definition exactly as saved; importing it gives the same workflow. `positions: "omit"` leaves out every node's position. */
+  workflowExport(workflowId: string, version?: number, positions?: "omit"): Promise<unknown>;
   /** Where the workflow would go with the outputs given, and the text each step would send. Reads only. */
   workflowTrace(workflowId: string, input: WorkflowTraceInput): Promise<unknown>;
   workflowCreate(input: { definition: Record<string, unknown>; schedule?: WorkflowScheduleInput }): Promise<unknown>;

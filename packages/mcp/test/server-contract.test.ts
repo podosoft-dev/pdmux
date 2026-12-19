@@ -1046,6 +1046,33 @@ describe("[TC-PDMCP-105] runs through a fleet token", () => {
     expect(sent).toEqual([{ definition: document }]);
   });
 
+  it("[TC-PDAUTO-514] workflow_export passes positions: omit on, takes no other value, and says what it is for", async () => {
+    const gateway = fakeFleetGateway();
+    const asked: unknown[][] = [];
+    gateway.workflowExport = (...args) => (asked.push(args), Promise.resolve({ nodes: [] }));
+    const server = createPdmuxMcpServer({ mode: "fleet", gateway, scopeLabel: "my fleet", origin: "https://pdmux.example.test", tier: "read" });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: "contract", version: "1.0.0" });
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    await client.callTool({ name: "workflow_export", arguments: { workflowId: "w1" } });
+    await client.callTool({ name: "workflow_export", arguments: { workflowId: "w1", version: 2, positions: "omit" } });
+    const refused = await client.callTool({ name: "workflow_export", arguments: { workflowId: "w1", positions: "keep" } }).then((result) => result.isError === true, () => true);
+    expect(refused).toBe(true);
+    expect(asked).toEqual([["w1", undefined, undefined], ["w1", 2, "omit"]]);
+    const tool = (await client.listTools()).tools.find((candidate) => candidate.name === "workflow_export");
+    expect(tool?.description).toMatch(/positions: "omit" to leave out every node's position and nothing else/);
+  });
+
+  it("[TC-PDAUTO-515] tells a builder that an update without positions leaves the cards that are there", async () => {
+    const { client } = await connectFleet("operate");
+    const tools = (await client.listTools()).tools;
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const definition = (tools.find((tool) => tool.name === name)?.inputSchema.properties as Record<string, { description?: string }>).definition?.description ?? "";
+      expect(definition, name).toMatch(/an update without positions leaves the cards that are already there \(same node id\) where they stand/);
+      expect(definition, name).toMatch(/places only the new ones beside them/);
+    }
+  });
+
   it("[TC-PDMCP-105] says a run that waits for its start approval waits for a person, and where", async () => {
     const { client } = await connectFleet("operate");
     const gated = body(await client.callTool({ name: "workflow_run_start", arguments: { workflowId: "gated" } }));

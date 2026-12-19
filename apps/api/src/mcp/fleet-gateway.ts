@@ -40,7 +40,7 @@ import type {
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hooksForTier, hostHooksReport } from "./host-hooks-report";
-import { backgroundLeft, cutText, isTimeZone, startAsksNothing, storeSchedule, textLength } from "@pdmux/core";
+import { backgroundLeft, cutText, isTimeZone, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -938,9 +938,10 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return { workflow: this.tier === "read" ? workflowForReadKey(workflow) : workflow, versions: await service.versions(this.scope, workflowId) };
   }
 
-  async workflowExport(workflowId: string, version?: number): Promise<unknown> {
+  async workflowExport(workflowId: string, version?: number, positions?: "omit"): Promise<unknown> {
     const definition = await this.workflows.service.definition(this.scope, workflowId, version);
-    return this.tier === "read" ? definitionForReadKey(definition) : definition;
+    const shown = this.tier === "read" ? definitionForReadKey(definition) : definition;
+    return positions === "omit" ? withoutPositions(shown) : shown;
   }
 
   /** Reads only: the service's trace touches no engine but, asked to, its pattern evaluator, writes nothing and audits nothing, as the route's. */

@@ -3,7 +3,7 @@ import { factsOf, namedApproversOf, type WorkflowMembers } from "./approval-name
 import { And, In, Like, MoreThan, Not, type Repository } from "typeorm";
 
 import { decryptSecret, encryptSecret } from "@podosoft/podokit-auth";
-import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue } from "@pdmux/core";
+import { agentStartIssues, applyRunEdit, approvalApprovers, type ApprovalFact, cutText, givenBranchProblem, parseWorkflow, resolveInputs, RUN_SUBJECT_KEY_MAX, startAsksNothing, stepHasStarted, traceWorkflow, triggerOf, WORKFLOW_JSON_DEPTH, type ProgramCaps, type RunEdit, type RunEditNode, type TraceGiven, type TracePastStep, type TraceRequest, type TraceResult, type WorkflowDefinition, type WorkflowIssue, type WorkflowNode } from "@pdmux/core";
 import { assertStorable, type StorableWalk } from "../common/text-cut";
 
 import { AppException } from "../common/app-exception";
@@ -536,18 +536,21 @@ export class WorkflowsService {
     return this.get(organizationId, workflow.id);
   }
 
-  /** Saves a definition as the next version; an unchanged one saves nothing. */
+  /**
+   * Saves a definition as the next version; an unchanged one saves nothing. One without positions keeps the cards of
+   * the current version where they are and places only its new ones, so a file that names none is unchanged too.
+   */
   async update(organizationId: string, id: string, actor: WorkflowActor, raw: unknown): Promise<WorkflowDetail> {
     const workflow = await this.find(organizationId, id);
     this.assertMay(workflow, actor);
-    const definition = this.check(raw, actor);
+    const current = await this.current(workflow);
+    const definition = this.check(raw, actor, current.definition.nodes);
     // A definition is typed text: one string that cannot be stored, anywhere in it, is refused with its path.
     assertStorable({ definition }, DEFINITION_WALK);
     await this.checkPrograms(organizationId, definition);
     await this.checkApprovers(organizationId, definition);
-    const current = await this.repos.versions.findOneOrFail({ where: { workflowId: id, version: workflow.currentVersion } });
-    if (actor.person !== true) assertGrantsKept(JSON.parse(current.definition) as WorkflowDefinition, definition);
-    if (current.definition === JSON.stringify(definition)) return this.detail(workflow);
+    if (actor.person !== true) assertGrantsKept(current.definition, definition);
+    if (current.version.definition === JSON.stringify(definition)) return this.detail(workflow);
     const trigger = triggerOf(definition);
     const next = { ...workflow, triggerType: trigger?.type ?? workflow.triggerType };
     await this.schedule(next, definition);
@@ -1234,15 +1237,15 @@ export class WorkflowsService {
   // ---------------------------------------------------------------- internals
 
   /**
-   * The definition parsed, plus the rules that depend on who saves it.
+   * The definition parsed, plus the rules that depend on who saves it. `placed`: the nodes of the version it replaces.
    *
    * ⚠ BYPASS AND UNATTENDED WEBHOOKS ARE A FLEET ADMINISTRATOR'S. A version that lets a
    * CLI ask before nothing, or lets a stranger's request start a run without anyone
    * approving it, is saved only by somebody who may change the fleet — and every later
    * version that keeps it on is too, or editing the prompt would inherit the permission.
    */
-  private check(raw: unknown, actor: WorkflowActor): WorkflowDefinition {
-    const parsed = parseWorkflow(raw);
+  private check(raw: unknown, actor: WorkflowActor, placed: readonly WorkflowNode[] = []): WorkflowDefinition {
+    const parsed = parseWorkflow(raw, { placed });
     if (!parsed.ok) throw invalid(parsed.issues);
     const definition = parsed.definition;
     const trigger = triggerOf(definition);

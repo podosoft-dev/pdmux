@@ -147,18 +147,66 @@ fills in a form for it.
 
 A card needs no `position`. Where a definition says nothing, the server places every card with the
 same rule as the editor's **Tidy up** (`layoutPositions` in `@pdmux/core`), so a script that writes
-a definition does not have to know the card size or how lines are routed. Four cases, decided when the
+a definition does not have to know the card size or how lines are routed. Five cases, decided when the
 definition is saved, imported or edited through MCP or a run edit:
 
 | The definition has | What happens |
 |---|---|
 | a `position` on every node, no `layout` | stored as given |
-| no `position` on any node, no `layout` | every card is placed once; no `layout` is added, so a person can move cards afterwards and keep that |
+| no `position` on any node, no `layout`, a new workflow | every card is placed once; no `layout` is added, so a person can move cards afterwards and keep that |
+| the same, saved over a workflow that exists (`PUT`, MCP `workflow_update`) | a card that is already there stays where it is, also where a person moved it; only the new ones are placed (below) |
 | `"layout": "auto"` (the only value) | every save places every card again and ignores the positions given; the key is stored and exported, and the editor shows the workflow as arranged automatically (cards cannot be dragged, Tidy up is not offered) |
 | some positions and not others, no `layout` | refused: `POSITION_MISSING` on each node without one, with the three ways out (give all, give none, or set `layout` to `"auto"`) |
 
 A stored definition therefore always has a position on every node. `layout` and `main` do not exist before the release after 0.22.0: an exported definition that carries either is refused by an older server (`UNKNOWN_FIELD`). Turning **Arrange automatically**
 off in the editor's settings drops `layout` and keeps the cards where they are.
+
+**Saving a file that names no position over a workflow somebody arranged** moves no card. A card is the same card when its
+node id is, whatever else about the node changed. Saving the same file again makes no version. Each new card goes next to
+the card it is joined to, as far from it as **Tidy up** would put it, or where that place is taken, at the nearest one
+where it touches no card and no repeat group's frame. A step put between two others therefore usually stands beside them;
+**Tidy up** makes one column of it. Two cases about repeat groups:
+
+- A step that goes into a repeat group, comes out of one or changes to another one keeps its place too, unless the group's
+  frame would then cover a card or the step would stand on one. It is then placed like a new card.
+- A new step in a group makes its frame bigger, and the frame grows to where nothing stands. Where cards stand close
+  around it on all four sides there is no such place; the frame then covers one of them, and the editor says that cards
+  overlap.
+
+**The stored form.** What the server stores and gives back is the definition as the parser reads it. Compared as JSON
+values (the order of keys in an object does not count, the order of lists does) it is the document that was saved, except
+for these:
+
+| In the document | Stored |
+|---|---|
+| no `position` on the nodes | a `position` on every node (above); left out of a read with `positions=omit` |
+| `position` under `"layout": "auto"` | the position the server chose |
+| `name` with space around it | without that space |
+| no `inputs`, no `edges`, no `config` on a node | `"inputs": []`, `"edges": []`, `"config": {}` |
+| a `defaults` that names no branch, or an empty `any`, `kinds` or kind in it | left out |
+
+Everything else comes back as it was written: an optional key that was left out stays out (no default is filled in), one
+that says what the default would be stays (`"required": false`, `"allowBypass": false`), and the texts and settings in
+`config` are not touched. An unknown key is refused, so none is dropped unseen. Saving compares the stored text, so a
+document whose `config` has its keys in another order does make a version, though nothing in it changed.
+
+**To compare a file with the server**, read it without positions: `positions=omit` on `GET /workflows/:workflowId`,
+`GET …/versions/:version` and `GET …/export` (and `positions: "omit"` in MCP's `workflow_export`) leaves out every node's
+`position` and nothing else. Any other value is refused (400 `VALIDATION_ERROR`). With a file that writes out its
+`inputs`, `edges` and `config`:
+
+```bash
+# deploy.json is the file in git; jq -S sorts the keys of every object. The key goes in by stdin, so no process list shows it.
+printf 'x-api-key: %s\n' "$PDMUX_API_KEY" |
+  curl -fsS -H @- "$PDMUX_URL/api/workflows/$WORKFLOW_ID/export?positions=omit" | jq -S . > server.json
+jq -S 'del(.nodes[].position)' deploy.json | diff - server.json && echo "the same"
+```
+
+Use a key that may operate: a read-tier key does not get the prompt, the host and the folder of an `agent.run` (§3.21),
+with `positions=omit` or without it, so for it such a step always differs. Both came with the release after 0.27.0: an
+older server ignores `positions=omit` and answers with the positions, and it stored an input's `"required": false` as no
+`required` at all. A workflow it saved reads back without the key until a document that has it is saved over it, which makes
+one version.
 
 **The main path** is the straight column the rule stands in the first column; every other card steps
 out to its right. From the trigger, each node's main edge is, in order:
@@ -3656,7 +3704,7 @@ audit row with `refused`. A person signed in is not asked.
 | `GET /workflows` · `POST /workflows` `{ definition }` | list; create |
 | `POST /workflows/import` | create from an exported document, saved turned off; the body may carry `enabled: true` beside the document to save it turned on |
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
-| `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file |
+| `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file. `positions=omit` on the last two, and on `GET /workflows/:workflowId`, leaves out where the cards stand (§2.1) |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
 | `POST /workflows/:workflowId/trace` `{ version? \| definition?, fromRunId?, outputs?, inputs?, trigger?, maxVisits?, evaluatePatterns? }` | where the workflow would go and the text each step would send (200, `{ trace }`); reads only, sends and stores nothing, not audited (§5.7). MCP `workflow_trace` |
 | `POST /workflows/:workflowId/node-runs` `{ nodeId, definition?, fromRunId?, outputs?, inputs?, trigger?, subject?, subjectUrl?, hostId? }` | run one `agent.judge` by itself (202, `{ run }`); asks the AI for real (§5.10). A signed-in person only: an API key gets `NODE_RUN_NEEDS_PERSON` (403). Ten a minute; no MCP tool |

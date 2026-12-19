@@ -563,7 +563,7 @@ administrator's key can save that: without the setting the refusal is `BYPASS_NO
 key gets `FLEET_ADMIN_REQUIRED` with `details.setting`: `allowBypass`, or `requireStartApproval` for a webhook workflow
 that turns its start approval off.
 
-`workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1).
+`workflow_create` and `workflow_update` tell a builder to leave every `position` out and, to keep the cards arranged on every save, to set `"layout": "auto"` ([WORKFLOWS.md](WORKFLOWS.md) §2.1). Without it, `workflow_update` leaves the cards that are there where they stand and places only the new ones. `workflow_export` with `positions: "omit"` gives the definition without any node's position, to compare it with a file that has none.
 
 A definition may carry a clean-up ([WORKFLOWS.md](WORKFLOWS.md) §5.3): one `cleanup.start` entry
 with nothing leading into it, and after it only `host.exec` (with its `hostId`), `http.request`,

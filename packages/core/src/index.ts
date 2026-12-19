@@ -61,6 +61,7 @@ export * from './workflow-pause-on.js';
 export * from './workflow-definition.js';
 export * from './approval-facts.js';
 export * from './workflow-layout.js';
+export * from './workflow-layout-kept.js';
 export * from './workflow-language.js';
 export * from './http-connections.js';
 export * from './issue-tracker.js';

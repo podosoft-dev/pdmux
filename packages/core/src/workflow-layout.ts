@@ -1,6 +1,7 @@
 /**
  * Where the tidy-up puts each card. The editor's Tidy up and the server (a definition saved
- * without positions) run this one rule.
+ * without positions) run this one rule. Where an earlier version has positions, the server
+ * places only what is new (`workflow-layout-kept.ts`).
  *
  * ⚠ THE MAIN PATH IS ONE STRAIGHT COLUMN AND EVERY BRANCH STEPS OUT TO THE RIGHT. A
  * general graph layout (dagre, before 2026-12-12) balanced the cards around their
@@ -51,12 +52,20 @@ export type Rect = { x: number; y: number; width: number; height: number };
 export function frameBox(definition: Pick<WorkflowDefinition, 'nodes'>, group: WorkflowNode): Rect {
 	const inside = definition.nodes.filter((node) => node.group === group.id);
 	if (inside.length === 0) return { x: group.position.x, y: group.position.y, width: NODE_WIDTH + FRAME_PAD * 2, height: FRAME_HEADER + NODE_HEIGHT + FRAME_PAD };
-	const x = Math.min(...inside.map((node) => node.position.x)) - FRAME_PAD;
-	const y = Math.min(...inside.map((node) => node.position.y)) - FRAME_HEADER;
-	const right = Math.max(...inside.map((node) => node.position.x + NODE_WIDTH)) + FRAME_PAD;
-	const bottom = Math.max(...inside.map((node) => node.position.y + NODE_HEIGHT)) + FRAME_PAD;
+	return frameAround(inside.map(cardRect));
+}
+
+/** The frame around steps that stand where `steps` says (at least one). */
+export function frameAround(steps: readonly Rect[]): Rect {
+	const x = Math.min(...steps.map((step) => step.x)) - FRAME_PAD;
+	const y = Math.min(...steps.map((step) => step.y)) - FRAME_HEADER;
+	const right = Math.max(...steps.map((step) => step.x + step.width)) + FRAME_PAD;
+	const bottom = Math.max(...steps.map((step) => step.y + step.height)) + FRAME_PAD;
 	return { x, y, width: right - x, height: bottom - y };
 }
+
+/** Whether two boxes touch or overlap: meeting along an edge or a corner counts. */
+export const boxesMeet = (a: Rect, b: Rect): boolean => a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
 
 /** Where each node is drawn: a card's own box, a repeat group's frame. */
 export function boxesOf(definition: Pick<WorkflowDefinition, 'nodes'>): Map<string, Rect> {
@@ -81,7 +90,7 @@ export function crowdedCards(definition: Pick<WorkflowDefinition, 'nodes'>): str
 			const a = boxes.get(left.id);
 			const b = boxes.get(right.id);
 			if (!a || !b) continue;
-			if (a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height) {
+			if (boxesMeet(a, b)) {
 				crowded.add(left.id);
 				crowded.add(right.id);
 			}
@@ -363,3 +372,11 @@ function placeGraph(definition: WorkflowDefinition): Map<string, Point> {
 
 /** Where a card stands, at the size the canvas draws it. */
 export const cardRect = (node: Pick<WorkflowNode, 'position'>): Rect => ({ x: node.position.x, y: node.position.y, width: NODE_WIDTH, height: NODE_HEIGHT });
+
+/** A definition with no `position` on any node and nothing else left out, as `positions=omit` reads it. */
+export function withoutPositions<T extends { nodes: readonly object[] }>(definition: T): T {
+	return {
+		...definition,
+		nodes: definition.nodes.map((node) => Object.fromEntries(Object.entries(node).filter(([key]) => key !== 'position'))),
+	};
+}

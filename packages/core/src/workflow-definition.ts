@@ -49,6 +49,7 @@ import {
 import { readExecPending, type ExecPending } from './workflow-exec-pending.js';
 import { APPROVAL_APPROVERS_MAX, APPROVAL_FACT_TEMPLATE_MAX, APPROVAL_FACTS_MAX, APPROVER_ID_PATTERN } from './approval-facts.js';
 import { layoutPositions } from './workflow-layout.js';
+import { placeNewNodes } from './workflow-layout-kept.js';
 import { templatePaths } from './workflow-template.js';
 import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { matchPatternProblem } from './workflow-match.js';
@@ -2549,8 +2550,11 @@ function parseDefaults(value: unknown, issues: Issues): WorkflowDefaults | undef
 /**
  * Parses and checks a definition. On success the result holds only the fields this
  * schema knows; on failure every issue found, each tied to its node or edge.
+ *
+ * `placed`: the nodes of the version this one replaces. A definition without positions then keeps
+ * theirs, by node id, and only its new nodes are placed (`placeNewNodes`).
  */
-export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}): WorkflowParseResult {
+export function parseWorkflow(value: unknown, options: { stored?: boolean; placed?: readonly WorkflowNode[] } = {}): WorkflowParseResult {
 	const issues = new Issues();
 	// ⚠ A SAVE CHECK MAY GET STRICTER ONLY TOGETHER WITH A WAY FOR WHAT WAS SAVED TO LOAD AND RUN. A stored version is
 	// read without the pattern guard; the step that would run a pattern the guard refuses fails with a sentence.
@@ -2630,7 +2634,7 @@ export function parseWorkflow(value: unknown, options: { stored?: boolean } = {}
 	checkReferences(definition, issues);
 	if (issues.list.length > 0) return { ok: false, issues: issues.list };
 	if (auto || (unplaced.size > 0 && unplaced.size === nodes.length)) {
-		const places = layoutPositions(definition);
+		const places = auto ? layoutPositions(definition) : placeNewNodes(definition, options.placed ?? []);
 		for (const node of definition.nodes) node.position = places.get(node.id) ?? node.position;
 	}
 	return { ok: true, definition };
