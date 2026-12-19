@@ -14,7 +14,7 @@ import { DesktopLink, DesktopLinkBlock } from "./desktop-link.entity";
 import { DesktopLinks, fleetManagerCheck } from "./desktop-links";
 import { DesktopService, hostsLockKey, prefsLockKey } from "./desktop.service";
 import { DesktopClient } from "./desktop-client";
-import { relayedNotice } from "./notice-relay";
+import { relayedNotice, relayPage } from "./notice-relay";
 import { refuseKeyOnBridge } from "../auth/key-surface";
 import { DesktopBridge } from "./bridge";
 import { DesktopRouter, desktopManagedVersion, requireCurrentScope } from "./desktop-router";
@@ -34,17 +34,14 @@ export const desktopModule: PodokitModule = {
     const service = new DesktopService(pdmux, pdmux.dataSource.getRepository(DesktopRecord));
     const client = isDesktopRuntime() ? new DesktopClient(service, pdmux.dataSource.getRepository(DesktopConnection), {
       // A server host's notices are produced by the server; the desktop brings them into its own feed.
-      serverNotices: async (session, items, hostIds) => {
+      serverNotices: async (session, items, hostIds, withdrawn) => {
         const serverToKey = new Map(Object.entries(hostIds).map(([key, id]) => [id, key]));
         const hosts = (await service.bindings(session)).filter((row) => row.kind === "host");
         const keyToLocal = new Map(hosts.flatMap((row) => (row.hostId ? [[row.key, row.hostId] as const] : [])));
         // This device's own hosts: the embedded API notices for them already.
         const ownKeys = new Set(hosts.filter((row) => row.origin === service.origin).map((row) => row.key));
         const scope = resolveScopeId(session);
-        for (const raw of items) {
-          const item = relayedNotice(raw, serverToKey, keyToLocal, ownKeys);
-          if (item) pdmux.personalFeed.add(scope, item);
-        }
+        relayPage(pdmux.personalFeed, scope, items, withdrawn, (raw) => relayedNotice(raw, serverToKey, keyToLocal, ownKeys));
       },
     }) : null;
     // The server link lives on the server only: a desktop runtime never hosts another desktop's agent.

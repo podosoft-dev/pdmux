@@ -1,8 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PersonalNotice, PersonalNoticePage } from "@pdmux/core";
 import { decideNotice, noticeTarget, type NoticeContext } from "../src/lib/notifications/notice-decision";
 import { NoticePresenter } from "../src/lib/notifications/notice-presenter";
 import { defaultNoticeSettings, parseNoticeSettings, type NoticeSettings } from "../src/lib/notifications/notice-settings";
+import { closeNotice, presentNotice } from "../src/lib/notifications/notice-sink";
 
 function notice(overrides: Partial<PersonalNotice> = {}): PersonalNotice {
   return {
@@ -97,6 +98,7 @@ describe("[TC-PDNOTIFY-023] the presenter reads from now and shows each item onc
       inFront: () => false,
       onScreen: () => false,
       show: (item) => { shown.push(item.id); },
+      close: () => {},
     });
     await presenter.start();
     expect(shown).toEqual([]);
@@ -106,5 +108,98 @@ describe("[TC-PDNOTIFY-023] the presenter reads from now and shows each item onc
     expect(asked).toEqual([null, "e.1", "e.3"]);
     expect(shown).toEqual(["a", "b"]);
     expect(presenter.item("a")?.id).toBe("a");
+  });
+});
+
+describe("[TC-PDCOORD-182] the notice of a note that waits for an idle session", () => {
+  const waits = (overrides: Partial<PersonalNotice> = {}): PersonalNotice => notice({ kind: "note.waiting", ...overrides });
+  const slot = { id: "h1:tmux:$3", hostId: "h1", kind: "attach" as const, session: "w1-renamed", backend: "tmux" as const, tmuxId: "$3" };
+
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("has a switch of its own on each device, on with the others", () => {
+    expect(decideNotice(waits(), context()).show).toBe(true);
+    const off: NoticeSettings = { ...defaultNoticeSettings(true), kinds: { ...defaultNoticeSettings(true).kinds, note: false } };
+    expect(decideNotice(waits(), context({ settings: off }))).toEqual({ show: false, reason: "kind" });
+    expect(decideNotice(notice(), context({ settings: off })).show).toBe(true);
+  });
+
+  it("opens that session's notes on a click, under the name it has now", () => {
+    const ref = { hostId: "h1", backend: "tmux", tmuxId: "$3" };
+    expect(noticeTarget(waits(), [{ hostId: "h1", slot }])).toEqual({ kind: "notes", panel: { ref, name: "w1-renamed", host: "build-1" } });
+    expect(noticeTarget(waits(), [])).toEqual({ kind: "notes", panel: { ref, name: "w1", host: "build-1" } });
+  });
+
+  it("never opens the notes of another session that has the name now", () => {
+    const other = { ...slot, id: "h1:tmux:$9", tmuxId: "$9", session: "w1" };
+    expect(noticeTarget(waits(), [{ hostId: "h1", slot: other }])).toMatchObject({ kind: "notes", panel: { ref: { tmuxId: "$3" } } });
+  });
+
+  it("opens the session itself where its notes are on another server, or it has no id", () => {
+    expect(noticeTarget(waits(), [{ hostId: "h1", slot, notesElsewhere: true }])).toEqual({ kind: "session", slot });
+    expect(noticeTarget(waits({ session: { key: "w1", name: "w1" } }), [])).toMatchObject({ kind: "session", slot: { session: "w1" } });
+  });
+
+  /** A presenter over `pages`, with what it showed and closed in order. */
+  function presenter(pages: PersonalNoticePage[], close: (id: string) => void = () => {}): { run: NoticePresenter; did: string[] } {
+    const did: string[] = [];
+    const run = new NoticePresenter({
+      read: async () => pages.shift()!,
+      listen: () => () => {},
+      settings: () => defaultNoticeSettings(true),
+      locale: () => "en",
+      inFront: () => false,
+      onScreen: () => false,
+      show: (item) => { did.push(`show ${item.id}`); },
+      close: (id) => { did.push(`close ${id}`); close(id); },
+    });
+    return { run, did };
+  }
+
+  it("closes what was taken back, and one that fails does not keep the next", async () => {
+    const { run, did } = presenter([
+      { items: [], cursor: "e.1" },
+      { items: [waits({ id: "a" }), waits({ id: "b" })], cursor: "e.3" },
+      { items: [waits({ id: "c" })], cursor: "e.6", withdrawn: ["a", "b"] },
+      { items: [], cursor: "e.6" },
+    ], (id) => { if (id === "a") throw new Error("gone"); });
+    await run.start();
+    await run.pull();
+    await run.pull();
+    await run.pull();
+    expect(did).toEqual(["show a", "show b", "show c", "close a", "close b"]);
+  });
+
+  it("does not show one that was over before it was read", async () => {
+    const { run, did } = presenter([{ items: [], cursor: "e.1" }, { items: [waits({ id: "a" }), waits({ id: "b" })], cursor: "e.4", withdrawn: ["a"] }]);
+    await run.start();
+    await run.pull();
+    expect(did).toEqual(["show b", "close a"]);
+  });
+
+  it("closes the browser's notification, and only that one", async () => {
+    const made: { tag: string; closed: boolean }[] = [];
+    class FakeNotification {
+      static permission = "granted";
+      onclick: (() => void) | null = null;
+      private readonly entry: { tag: string; closed: boolean };
+      constructor(_title: string, options: { tag: string }) { this.entry = { tag: options.tag, closed: false }; made.push(this.entry); }
+      close(): void { this.entry.closed = true; }
+    }
+    vi.stubGlobal("window", {});
+    vi.stubGlobal("Notification", FakeNotification);
+    for (const id of ["a", "b"]) expect(await presentNotice({ id, title: "t", body: "b", path: "/terminals" }, () => {})).toBe(true);
+    await closeNotice("a");
+    await closeNotice("never-shown");
+    expect(made).toEqual([{ tag: "a", closed: true }, { tag: "b", closed: false }]);
+  });
+
+  it("asks the desktop app to close its own, and does without in an app that cannot", async () => {
+    const closed: string[] = [];
+    vi.stubGlobal("window", { pdmuxDesktop: { notifications: { close: async (id: string) => { closed.push(id); } } } });
+    await closeNotice("a");
+    expect(closed).toEqual(["a"]);
+    vi.stubGlobal("window", { pdmuxDesktop: { notifications: {} } });
+    await expect(closeNotice("a")).resolves.toBeUndefined();
   });
 });

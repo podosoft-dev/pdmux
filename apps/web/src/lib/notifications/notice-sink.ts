@@ -7,6 +7,8 @@
 /** The preload bridge `apps/desktop/src/preload.cts` exposes as `pdmuxDesktop.notifications`. */
 export interface DesktopNoticeBridge {
   show(notice: ShownNotice): Promise<unknown>;
+  /** Absent in a desktop app older than it: the notification stays until the person dismisses it. */
+  close?(id: string): Promise<unknown>;
   status(): Promise<unknown>;
   badge(count: number): Promise<unknown>;
   onOpen(listener: (target: { id: string; path: string }) => void): () => void;
@@ -39,6 +41,10 @@ export async function requestBrowserPermission(): Promise<BrowserPermission> {
   return Notification.requestPermission();
 }
 
+/** Browser notifications this page put up and may have to close, oldest first. */
+const shownHere = new Map<string, Notification>();
+const SHOWN_KEPT = 200;
+
 /**
  * Shows `notice`; `onClick` runs when the person clicks a browser notification (the desktop's
  * click comes back through `DesktopNoticeBridge.onOpen` instead). False when nothing could show.
@@ -54,10 +60,30 @@ export async function presentNotice(notice: ShownNotice, onClick: () => void): P
   }
   if (browserPermission() !== "granted") return false;
   const shown = new Notification(notice.title, { body: notice.body, tag: notice.id });
+  shownHere.set(notice.id, shown);
+  for (const oldest of shownHere.keys()) {
+    if (shownHere.size <= SHOWN_KEPT) break;
+    shownHere.delete(oldest);
+  }
   shown.onclick = () => {
     window.focus();
     onClick();
     shown.close();
   };
   return true;
+}
+
+/**
+ * Closes the notification of a notice that is over; nothing when there is none.
+ *
+ * ⚠ ONLY THE PAGE THAT PUT IT UP CAN. A browser gives no other page its handle, so one from before a reload stays.
+ */
+export async function closeNotice(id: string): Promise<void> {
+  const desktop = desktopNotices();
+  if (desktop) {
+    await desktop.close?.(id);
+    return;
+  }
+  shownHere.get(id)?.close();
+  shownHere.delete(id);
 }

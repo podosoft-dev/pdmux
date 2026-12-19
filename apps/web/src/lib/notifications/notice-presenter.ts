@@ -17,6 +17,8 @@ export interface NoticePresenterDeps {
   inFront(): boolean;
   onScreen(item: PersonalNotice): boolean;
   show(item: PersonalNotice, decision: Extract<NoticeDecision, { show: true }>): void | Promise<void>;
+  /** Closes what `show` put up for this id, if it is still there. */
+  close(id: string): void | Promise<void>;
 }
 
 /** Items kept for a click that comes back later (the desktop's), and ids remembered as handled. */
@@ -77,6 +79,7 @@ export class NoticePresenter {
     const first = this.cursor === null;
     this.cursor = page.cursor;
     if (first) return;
+    const over = new Set(page.withdrawn);
     for (const item of page.items) {
       const decision = decideNotice(item, {
         settings: this.deps.settings(),
@@ -86,12 +89,20 @@ export class NoticePresenter {
         seen: this.seen,
       });
       this.remember(item);
-      if (decision.show) {
+      if (decision.show && !over.has(item.id)) {
         try {
           await this.deps.show(item, decision);
         } catch {
           // One notice that cannot show does not stop the next.
         }
+      }
+    }
+    // What these were about is over. The item is kept: a notification that cannot be closed can still be clicked.
+    for (const id of over) {
+      try {
+        await this.deps.close(id);
+      } catch {
+        // One that cannot be closed does not stop the next.
       }
     }
   }

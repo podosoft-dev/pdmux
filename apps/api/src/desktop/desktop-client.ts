@@ -59,9 +59,10 @@ export interface DesktopClientOptions {
   bridgeTimeoutMs?: number;
   /**
    * The server's new personal notices, after each sync: the desktop shows its server hosts'
-   * notices from its own feed. `hostIds` maps a sync key to the server's host id.
+   * notices from its own feed. `hostIds` maps a sync key to the server's host id; `withdrawn` are
+   * the ids of notices the server took back.
    */
-  serverNotices?: (session: AuthSession, items: unknown[], hostIds: Readonly<Record<string, string>>) => Promise<void>;
+  serverNotices?: (session: AuthSession, items: unknown[], hostIds: Readonly<Record<string, string>>, withdrawn: readonly string[]) => Promise<void>;
 }
 
 export class DesktopClient {
@@ -344,7 +345,9 @@ export class DesktopClient {
     const first = this.noticeCursor === null;
     this.noticeCursor = page.data.cursor;
     // The first read only learns where now is; an item in it would be a replay.
-    if (!first && page.data.items.length > 0) await this.options.serverNotices?.(this.session, page.data.items, account.hostIds);
+    if (first) return;
+    const { items, withdrawn = [] } = page.data;
+    if (items.length + withdrawn.length > 0) await this.options.serverNotices?.(this.session, items, account.hostIds, withdrawn);
   }
   private openBridge(): void {
     if (this.stopped || (this.socket && this.socket.readyState !== WebSocket.CLOSED)) return;

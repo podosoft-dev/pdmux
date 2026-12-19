@@ -359,6 +359,7 @@ async function initialize(): Promise<void> {
     openExternal: (url) => void shell.openExternal(url),
   });
   ipcMain.handle("pdmux:notifications:show", (event, value: unknown) => { requireSender(event); return notifications.show(value); });
+  ipcMain.handle("pdmux:notifications:close", (event, value: unknown) => { requireSender(event); return notifications.close(value); });
   ipcMain.handle("pdmux:notifications:status", event => { requireSender(event); return notifications.status(); });
   ipcMain.handle("pdmux:notifications:badge", (event, value: unknown) => { requireSender(event); return notifications.badge(value); });
   autoUpdater.on("error", (error: Error) => logError("Update desktop application", error));

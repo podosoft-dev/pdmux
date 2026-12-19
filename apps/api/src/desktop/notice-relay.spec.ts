@@ -6,7 +6,7 @@ import { DesktopClient } from "./desktop-client";
 import type { DesktopConnection } from "./desktop-connection.entity";
 import type { DesktopService } from "./desktop.service";
 import { KeyedMutex } from "./keyed-mutex";
-import { relayedNotice } from "./notice-relay";
+import { relayedNotice, relayPage } from "./notice-relay";
 
 afterEach(() => mock.restore());
 
@@ -67,16 +67,17 @@ describe("[TC-PDNOTIFY-016] a server's notices in the desktop's feed", () => {
 });
 
 /** A desktop client against a fake server: `feed` is the server's `/api/notifications`, null for an older server. */
-function connected(feed: ((after: string | null) => Response) | null): { client: DesktopClient; relayed: unknown[][]; asked: () => number; batches: unknown[] } {
+function connected(feed: ((after: string | null) => Response) | null): { client: DesktopClient; relayed: unknown[][]; withdrawn: string[][]; asked: () => number; batches: unknown[] } {
   const service = { origin: "local-device", connectionKey: "", lock: new KeyedMutex(), syncKeys: () => ["hosts:test", "prefs:test"], snapshot: async () => [] } as unknown as DesktopService;
   const store = { findOneBy: async () => null, save: async (value: unknown) => value } as unknown as Repository<DesktopConnection>;
   const relayed: unknown[][] = [];
+  const withdrawn: string[][] = [];
   const batches: unknown[] = [];
   let asked = 0;
   const client = new DesktopClient(service, store, {
     syncIntervalMs: 60_000,
     createSocket: () => { throw new Error("no bridge in this test"); },
-    serverNotices: async (_session, items) => { relayed.push(items); },
+    serverNotices: async (_session, items, _hostIds, ids) => { relayed.push(items); withdrawn.push([...ids]); },
   });
   spyOn(globalThis, "fetch").mockImplementation(Object.assign(async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
@@ -92,8 +93,41 @@ function connected(feed: ((after: string | null) => Response) | null): { client:
     }
     throw new Error(`Unexpected request ${url.pathname}`);
   }, { preconnect: (): void => {} }));
-  return { client, relayed, asked: () => asked, batches };
+  return { client, relayed, withdrawn, asked: () => asked, batches };
 }
+
+describe("[TC-PDCOORD-182] a notice the server took back", () => {
+  it("leaves this desktop's feed, which then names it to the page that may show it", () => {
+    const feed = new PersonalFeed({ epoch: "e1" });
+    const place = (raw: unknown) => relayedNotice(raw, new Map([[SERVER_HOST, KEY]]), new Map([[KEY, LOCAL_HOST]]), new Set());
+    relayPage(feed, "local", [serverItem("n1", { kind: "note.waiting" }), serverItem("n2")], [], place);
+    const { cursor, items } = feed.page("local", "e1.0");
+    expect(items.map((item) => item.id)).toEqual(["n1", "n2"]);
+    relayPage(feed, "local", [], ["n1", "never-relayed"], place);
+    expect(feed.page("local", cursor)).toMatchObject({ items: [], withdrawn: ["n1"] });
+  });
+
+  /** What the desktop hands on after its first read, for the page the server answers then. */
+  async function handedOn(page: Record<string, unknown>): Promise<{ relayed: unknown[][]; withdrawn: string[][] }> {
+    const f = connected((after) => Response.json(after === null ? { items: [], cursor: "s.5", withdrawn: ["before"] } : page));
+    try {
+      await f.client.attach({ user: { id: "local" }, session: {} } as never, "local-cookie");
+      await f.client.connect("https://server.example.test", "cloud-cookie");
+      await f.client.sync();
+      return { relayed: f.relayed, withdrawn: f.withdrawn };
+    } finally { f.client.disconnect(); }
+  }
+
+  it("is handed on by its id, also when nothing new came with it", async () => {
+    expect(await handedOn({ items: [], cursor: "s.6", withdrawn: ["n1"] })).toEqual({ relayed: [[]], withdrawn: [["n1"]] });
+  });
+
+  it("costs the closing and not the notices when the list cannot be read, or is absent", async () => {
+    for (const withdrawn of [undefined, "n1", [7]]) {
+      expect(await handedOn({ items: [serverItem("n2")], cursor: "s.6", withdrawn })).toEqual({ relayed: [[serverItem("n2")]], withdrawn: [[]] });
+    }
+  });
+});
 
 describe("[TC-PDNOTIFY-017] the desktop reads its server's feed once per sync, in both protocol directions", () => {
   it("new desktop, new server: starts from now, then relays what came after", async () => {

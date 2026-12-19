@@ -2,8 +2,9 @@
   /**
    * The shell's presenter of personal notices (docs/NOTIFICATIONS.md). It draws nothing: it reads
    * the feed when the stream says it grew, shows what this device's settings allow (the desktop
-   * app's OS notification, else the browser's), opens a clicked notice's session the way the
-   * home screen's waiting list does, and keeps the desktop app icon's count equal to the rail's.
+   * app's OS notification, else the browser's) and closes what is over, opens a clicked notice's
+   * session the way the home screen's waiting list does (its note panel for a note that waits),
+   * and keeps the desktop app icon's count equal to the rail's.
    */
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
@@ -17,10 +18,11 @@
   import { managedSessions } from "#lib/dashboard/session-manager.js";
   import { TERMINALS_PATH } from "#lib/dashboard/shell-paths.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.js";
-  import { noticeTarget } from "./notice-decision";
+  import { noteKey } from "#lib/notes/notes-model.js";
+  import { noticeTarget, type KnownSession } from "./notice-decision";
   import { NoticePresenter } from "./notice-presenter";
   import { noticeSettingsFor } from "./notice-settings.svelte";
-  import { desktopNotices, presentNotice } from "./notice-sink";
+  import { closeNotice, desktopNotices, presentNotice } from "./notice-sink";
 
   /** `waiting`: the shell's one attention count (`needsYouCount`), which the rail shows too. */
   let { userId, waiting }: { userId: string; waiting: number } = $props();
@@ -34,15 +36,20 @@
   const settings = noticeSettingsFor(untrack(() => userId), desktop !== undefined);
 
   /** The sessions the shell lists, for a click to find its pane. */
-  function known(): { hostId: string; slot: ReturnType<typeof managedSessions>[number]["slot"] }[] {
-    return managedSessions(rows().map((row) => row.view), "", "", shell.feed.now);
+  function known(): KnownSession[] {
+    const views = rows().map((row) => row.view);
+    const mirrors = new Set(views.filter((view) => view.origin?.kind === "server").map((view) => view.id));
+    return managedSessions(views, "", "", shell.feed.now).map(({ hostId, slot }) => ({ hostId, slot, notesElsewhere: mirrors.has(hostId) }));
   }
 
-  /** The item's session has a pane this window shows now. */
+  /** This window shows what the item is about: its session's pane, or the session's notes for a note that waits. */
   function onScreen(item: PersonalNotice): boolean {
-    if (page.url.pathname !== TERMINALS_PATH) return false;
     const target = noticeTarget(item, known());
-    if (target.kind !== "session") return false;
+    if (target.kind === "notes") {
+      const { open, target: shown } = shell.notePanel;
+      return open && shown !== null && noteKey(shown.ref) === noteKey(target.panel.ref);
+    }
+    if (target.kind !== "session" || page.url.pathname !== TERMINALS_PATH) return false;
     if (stacked.current) {
       if (shell.view !== "terminal") return false;
       const cell = shell.layout.slots[soloIndex(shell.layout)];
@@ -54,6 +61,7 @@
   async function open(item: PersonalNotice): Promise<void> {
     const target = noticeTarget(item, known());
     if (target.kind === "session") await revealSession(shell, target.slot, stacked.current);
+    else if (target.kind === "notes") shell.notePanel.show(target.panel);
     else await goto(target.path);
   }
 
@@ -68,6 +76,7 @@
       // A relayed approval names a page of the connected server; the desktop opens it in the browser.
       await presentNotice({ id: item.id, title: decision.title, body: decision.body, path: decision.path, ...(item.opens === "server" ? { server: true } : {}) }, () => void open(item));
     },
+    close: closeNotice,
   });
 
   // A hidden page keeps its stream only while this device wants notifications.

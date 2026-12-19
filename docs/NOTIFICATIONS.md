@@ -139,8 +139,9 @@ cursor, one request per sync period, and adds the items to its local feed:
   other than http and https).
 
 A server older than the desktop answers 404 for `/notifications`; the desktop stops asking
-until it connects again and shows its local hosts' notices only. The relay reads the items and not
-`withdrawn`: a notice taken back on the server stays in the desktop's local feed. An older desktop never asks.
+until it connects again and shows its local hosts' notices only. What the server took back
+(`withdrawn`) is taken back from the local feed too, under the same id, so the desktop closes it. A desktop
+from before 0.27 reads only the items, and one older still never asks.
 The sync protocol (`@pdmux/desktop-protocol`) is unchanged in both directions.
 
 ## The presenter
@@ -151,7 +152,12 @@ it reads the feed after its cursor and decides for each item (`decideNotice`, a 
 1. an id this window already handled is skipped;
 2. the device's switches: notifications on this device, the item's kind, the bell;
 3. when this window is focused and visible and the item's session has a pane on screen, it is
-   not shown: the person is already looking at it. Otherwise it is shown.
+   not shown: the person is already looking at it. Otherwise it is shown. A pane shows no notes, so
+   for `note.waiting` it is the session's open note panel that counts, and not its pane.
+
+It also closes what it showed for each id in `withdrawn`. Only the page that put up a browser
+notification can close it, so one from before a reload stays until the person dismisses it; the same
+holds for the desktop app after a restart, and for a desktop app from before 0.27.
 
 Where it shows:
 
@@ -159,11 +165,14 @@ Where it shows:
   Electron main process validates the sender and the same-origin relative path, caps the
   text, and shows one notification per id however many windows ask (it remembers the last
   200). A click shows and focuses the main window and tells the page which notice it was.
+  `close(id)` closes one it showed.
 - **Browser**: `new Notification(title, { body, tag: id })` when permission is granted. Tabs
   that show the same id replace each other through the tag.
 
 A click opens the notice's session the way the home screen's waiting list does
-(`revealSession`), or the run's page for an approval.
+(`revealSession`), or the run's page for an approval. `note.waiting` opens the session's note panel
+([SESSION-NOTES.md](SESSION-NOTES.md) §2). In the desktop app a server's host has its notes on the server,
+so there the click opens the session instead.
 
 The desktop app's icon carries the number the rail's attention badge shows: sessions waiting
 and approvals waiting, nothing else. The shell layout computes it once (`needsYouCount`) and
@@ -181,6 +190,7 @@ tab stays quiet.
 | Notifications on this device | On | Off until the person turns it on; that click asks the browser for permission |
 | A program waits for you | On | On |
 | Work finished | On | On |
+| A note waits for an idle session | On | On |
 | Approval requested | On | On |
 | Notifications from programs | On | On |
 | … also for the terminal bell | Off | Off |

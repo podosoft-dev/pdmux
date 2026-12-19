@@ -1,6 +1,6 @@
 import { PERSONAL_NOTICE_KINDS } from "@pdmux/core";
 import { z } from "zod";
-import type { PersonalNoticeInput } from "../notifications/personal-feed";
+import type { PersonalFeed, PersonalNoticeInput } from "../notifications/personal-feed";
 
 const text = z.object({ title: z.string().max(400), body: z.string().max(1_000) });
 
@@ -33,6 +33,8 @@ function relayedApproval(item: z.infer<typeof serverNoticeSchema>): PersonalNoti
 export const serverNoticePageSchema = z.object({
   items: z.array(z.unknown()).max(500),
   cursor: z.string().min(1).max(64),
+  // Absent from a server older than it. One this cannot read costs the closing, not the page.
+  withdrawn: z.array(z.string().min(1).max(64)).max(500).optional().catch(undefined),
 });
 
 /**
@@ -69,4 +71,22 @@ export function relayedNotice(raw: unknown, serverToKey: ReadonlyMap<string, str
     ...(item.source ? { source: item.source } : {}),
     text: item.text,
   };
+}
+
+/**
+ * One page of the server's feed in this desktop's: what is new, then what the server took back. A relayed item keeps its
+ * id, so that id names it here; an id that was not relayed names nothing, and the server knows none of this desktop's own.
+ */
+export function relayPage(
+  feed: Pick<PersonalFeed, "add" | "withdraw">,
+  scope: string,
+  items: readonly unknown[],
+  withdrawn: readonly string[],
+  relayed: (raw: unknown) => PersonalNoticeInput | null,
+): void {
+  for (const raw of items) {
+    const item = relayed(raw);
+    if (item) feed.add(scope, item);
+  }
+  for (const id of withdrawn) feed.withdraw(scope, id);
 }

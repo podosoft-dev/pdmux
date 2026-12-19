@@ -3,18 +3,18 @@ import { DesktopNotifications, REMEMBERED_IDS, TITLE_MAX, readRequest, sameOrigi
 
 const APP = "http://127.0.0.1:41234";
 
-function harness(supported = true, server: string | null = null): { notifications: DesktopNotifications; made: Array<{ title: string; body: string; click: () => void; shown: boolean }>; opened: Array<{ id: string; path: string }>; badges: number[]; external: string[] } {
+function harness(supported = true, server: string | null = null): { notifications: DesktopNotifications; made: Array<{ title: string; body: string; click: () => void; shown: boolean; closed: boolean }>; opened: Array<{ id: string; path: string }>; badges: number[]; external: string[] } {
   const external: string[] = [];
-  const made: Array<{ title: string; body: string; click: () => void; shown: boolean }> = [];
+  const made: Array<{ title: string; body: string; click: () => void; shown: boolean; closed: boolean }> = [];
   const opened: Array<{ id: string; path: string }> = [];
   const badges: number[] = [];
   const notifications = new DesktopNotifications({
     appUrl: () => APP,
     supported: () => supported,
     factory: ({ title, body }): NotificationHandle => {
-      const entry = { title, body, click: (): void => {}, shown: false };
+      const entry = { title, body, click: (): void => {}, shown: false, closed: false };
       made.push(entry);
-      return { on: (_event, listener) => { entry.click = listener; }, show: () => { entry.shown = true; } };
+      return { on: (_event, listener) => { entry.click = listener; }, show: () => { entry.shown = true; }, close: () => { entry.closed = true; } };
     },
     open: (request) => opened.push(request),
     setBadge: (count) => { badges.push(count); return true; },
@@ -80,6 +80,26 @@ describe("[TC-PDNOTIFY-019] the desktop's OS notifications", () => {
     expect(h.notifications.badge(1.5)).toBe(false);
     expect(h.notifications.badge("2")).toBe(false);
     expect(h.badges).toEqual([3]);
+  });
+});
+
+describe("[TC-PDCOORD-182] a notice that was taken back", () => {
+  it("closes its own notification, and a window that asks late does not put it up again", () => {
+    const h = harness();
+    const request = { id: "n-1", title: "A note waits for w1", body: "", path: "/terminals" };
+    h.notifications.show(request);
+    h.notifications.show({ ...request, id: "n-2" });
+    expect(h.notifications.close("n-1")).toBe(true);
+    expect(h.made.map((entry) => entry.closed)).toEqual([true, false]);
+    expect(h.notifications.show(request)).toBe("duplicate");
+    expect(h.made).toHaveLength(2);
+  });
+
+  it("closes nothing for an id it never showed, or for what is no id", () => {
+    const h = harness();
+    h.notifications.show({ id: "n-1", title: "t", body: "", path: "/" });
+    for (const value of ["n-9", undefined, 3, { id: "n-1" }]) expect(h.notifications.close(value)).toBe(false);
+    expect(h.made[0]?.closed).toBe(false);
   });
 });
 

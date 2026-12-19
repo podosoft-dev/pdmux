@@ -1,7 +1,8 @@
 /**
  * The desktop app's presenter for personal notices (docs/NOTIFICATIONS.md): the page decides
  * what to show and asks here; this turns the request into an OS notification, once per id
- * however many windows ask, and brings the app forward on a click.
+ * however many windows ask, brings the app forward on a click, and closes it when the page says
+ * that what it was about is over.
  *
  * Electron-free so it can be tested: the notification factory, the support probe, the badge
  * setter and the click handler are injected by `main.ts`.
@@ -10,6 +11,7 @@
 export interface NotificationHandle {
   on(event: "click", listener: () => void): unknown;
   show(): void;
+  close(): void;
 }
 
 export type NotificationFactory = (options: { title: string; body: string }) => NotificationHandle;
@@ -121,6 +123,16 @@ export class DesktopNotifications {
     }
     notification.show();
     return "shown";
+  }
+
+  /**
+   * Closes the notification of `id`; false when this app put none up. The id stays remembered, so a window that
+   * asks late does not put it up again. One from before a restart of the app has no handle and stays.
+   */
+  close(value: unknown): boolean {
+    const notification = typeof value === "string" ? this.shown.get(value) : undefined;
+    notification?.close();
+    return notification !== undefined;
   }
 
   /**

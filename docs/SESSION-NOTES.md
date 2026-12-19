@@ -436,6 +436,11 @@ when it ended, the notice is taken back from the notification feed; a message al
 target stays there. Nobody is told about pdmux's own overlap note, about a note a person left, for a
 session whose notes are off, or for one whose agent does not report what it is doing.
 
+Each device has a switch for this notice (Settings → Notifications). A click opens the session's notes. It
+is shown also while the session's pane is on screen, since a pane does not show notes, and not while the
+session's note panel is open in front. A notice that was taken back is closed, by the page or the desktop app
+that put it up.
+
 **A person asks the session to read them** with `POST /notes/nudge`. pdmux then types one fixed sentence
 into the session and submits it:
 

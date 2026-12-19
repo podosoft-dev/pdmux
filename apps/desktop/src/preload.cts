@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld("pdmuxDesktop", Object.freeze({
   } : {}),
   notifications: Object.freeze({
     show: (notice: { id: string; title: string; body: string; path: string; server?: boolean }): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:show", notice),
+    close: (id: string): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:close", id),
     status: (): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:status"),
     badge: (count: number): Promise<unknown> => ipcRenderer.invoke("pdmux:notifications:badge", count),
     onOpen: (listener: (target: { id: string; path: string }) => void): (() => void) => {
