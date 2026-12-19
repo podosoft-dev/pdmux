@@ -84,6 +84,11 @@ export interface PersonalNotice {
 export interface PersonalNoticePage {
 	items: PersonalNotice[];
 	cursor: string;
+	/**
+	 * Ids of items taken back since the cursor: what they were about is over (the note was read). A client closes
+	 * what it still shows of them. Absent when there are none, and from an older server.
+	 */
+	withdrawn?: string[];
 }
 
 /** How long a session must have worked before going idle reads as "finished". */

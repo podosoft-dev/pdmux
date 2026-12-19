@@ -31,6 +31,8 @@ export interface PersonalTarget {
   hostId: string | null;
   hostName: string | null;
   session: PersonalNoticeSession | null;
+  /** The item's own id (a UUID), for a sender that may take it back (`withdraw`); the feed makes one otherwise. */
+  id?: string;
   /** `session.notification` only: how the program raised it. */
   source?: string;
   /** An approval: who may read it in the feed (`PersonalAudience`). */
@@ -133,6 +135,14 @@ export class PdmuxNotices {
     } catch (error: unknown) {
       this.logger.warn(`Send notification failed event=${notice.event}: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /**
+   * Takes a personal notice back by the `id` it was sent with: what it was about is over. The feed and the clients
+   * that show it only; what went to a chat target stays there.
+   */
+  withdraw(organizationId: string, id: string): void {
+    this.feed?.withdraw(organizationId, id);
   }
 
   private toFeed(notice: PdmuxNotice): void {

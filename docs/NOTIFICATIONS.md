@@ -30,7 +30,7 @@ client ◄── GET /notifications?after=<cursor> ◄──┘
 |---|---|---|
 | `session.waiting` | A program in a session asks the person and waits, once per waiting period. A wait that began more than 5 minutes before the API first saw it is not reported. | Yes (existing event) |
 | `session.finished` | A session that was busy for at least 10 seconds becomes idle, once per busy period. Waiting → idle is not "finished"; an idle CLI whose subagents still work is not either, and is reported once when the last has ended ([WORKFLOWS.md](WORKFLOWS.md) §3.6.2); the first sight of a session after an API restart reports nothing. | **No**, personal only |
-| `note.waiting` | A note from another session or a workflow run is unread in a session that has been idle for a minute, once per note. Not for pdmux's own overlap note, nor for a note a person left. It names the two sessions and never carries the note's text. | Yes (`info`) |
+| `note.waiting` | A note from another session or a workflow run is unread in a session that has been idle for a minute, once per note. Not for pdmux's own overlap note, nor for a note a person left. It names the two sessions and never carries the note's text. Taken back once the notes are read ([SESSION-NOTES.md](SESSION-NOTES.md) §9). | Yes (`info`) |
 | `workflow.approval.requested` | A workflow run waits for an approval. Only the people who may answer it read it: the run's owner and fleet administrators, the rule `GET /workflows/approvals` uses (`mayAnswerApproval`). | Yes (existing event) |
 | `session.notification` | A program in a terminal raised a notification: OSC 9, OSC 777 (`notify`), OSC 99, or the bell. | **No**, personal only |
 
@@ -94,6 +94,10 @@ the newest 200 items of the last 24 hours. Each item is:
 - `GET /notifications?after=<cursor>` returns `{ items, cursor }`, oldest first. Without
   `after` it returns no items and the cursor of now, so a client starts from now and never
   replays. A cursor from before an API restart behaves the same.
+- **An item can be taken back** when what it was about is over before anybody looked: today only
+  `note.waiting`, once its notes were read. The item then leaves the feed, and the answer carries
+  `withdrawn`, the ids taken back since the cursor (absent when there are none), so a client that
+  already showed one can close it. The stream says `notifications.changed` for it as well.
 - Access follows the host routes: the caller's scope (`resolveScopeId`); another organization's
   items are never returned. An approval's item is returned only to a caller who may answer it;
   the feed keeps the run's owner beside the item for that check and never sends it.
@@ -135,7 +139,8 @@ cursor, one request per sync period, and adds the items to its local feed:
   other than http and https).
 
 A server older than the desktop answers 404 for `/notifications`; the desktop stops asking
-until it connects again and shows its local hosts' notices only. An older desktop never asks.
+until it connects again and shows its local hosts' notices only. The relay reads the items and not
+`withdrawn`: a notice taken back on the server stays in the desktop's local feed. An older desktop never asks.
 The sync protocol (`@pdmux/desktop-protocol`) is unchanged in both directions.
 
 ## The presenter

@@ -5,6 +5,8 @@ import { mayAnswerApproval, type ApprovalReader } from "../workflows/approval-ac
 /** What a new feed item becomes besides a feed item: the event stream today, a phone's push channel later. */
 export interface PersonalChannel {
   deliver(scopeId: string, item: PersonalNotice): void;
+  /** An item it was handed is about nothing any more (`PersonalFeed.withdraw`). */
+  withdraw?(scopeId: string, id: string): void;
 }
 
 /**
@@ -35,6 +37,9 @@ interface Entry {
   addedAt: number;
 }
 
+/** An item taken back, at its own place in the sequence. */
+type Withdrawn = Omit<Entry, "item"> & { id: string };
+
 export const PERSONAL_FEED_MAX = 200;
 export const PERSONAL_FEED_MAX_AGE_MS = 24 * 60 * 60_000;
 
@@ -53,6 +58,7 @@ export const PERSONAL_FEED_MAX_AGE_MS = 24 * 60 * 60_000;
  */
 export class PersonalFeed {
   private readonly scopes = new Map<string, Entry[]>();
+  private readonly withdrawn = new Map<string, Withdrawn[]>();
   private readonly channels = new Set<PersonalChannel>();
   private seq = 0;
   private readonly max: number;
@@ -99,6 +105,32 @@ export class PersonalFeed {
   }
 
   /**
+   * Takes an item back: what it was about is over before the person looked (a note was read). A client that has not
+   * read it yet never gets it, and one that has reads its id in `withdrawn` and closes what it showed. False when
+   * the feed no longer has it.
+   */
+  withdraw(scopeId: string, id: string): boolean {
+    const now = this.now();
+    const entries = this.prune(scopeId, now);
+    const at = entries.findIndex((entry) => entry.item.id === id);
+    const [taken] = at < 0 ? [] : entries.splice(at, 1);
+    if (!taken) return false;
+    if (entries.length === 0) this.scopes.delete(scopeId);
+    this.seq += 1;
+    const kept = (this.withdrawn.get(scopeId) ?? []).filter((entry) => now - entry.addedAt <= this.maxAgeMs);
+    kept.push({ seq: this.seq, id, audience: taken.audience, addedAt: now });
+    this.withdrawn.set(scopeId, kept.slice(-this.max));
+    for (const channel of this.channels) {
+      try {
+        channel.withdraw?.(scopeId, id);
+      } catch {
+        // A channel never stops the feed or another channel.
+      }
+    }
+    return true;
+  }
+
+  /**
    * Items of `scopeId` after `after` that `reader` may see, oldest first. No cursor, or one this
    * process did not give out: none, and the current cursor. Without a reader, only the items
    * every member may see.
@@ -107,9 +139,10 @@ export class PersonalFeed {
     const cursor = this.cursor;
     const since = this.position(after);
     if (since === null) return { items: [], cursor };
-    const visible = (entry: Entry): boolean => !entry.audience || (reader !== undefined && mayAnswerApproval(entry.audience.approvalOwnerId, reader));
+    const visible = (entry: Pick<Entry, "audience">): boolean => !entry.audience || (reader !== undefined && mayAnswerApproval(entry.audience.approvalOwnerId, reader));
     const items = this.prune(scopeId, this.now()).filter((entry) => entry.seq > since && visible(entry)).map((entry) => entry.item);
-    return { items, cursor };
+    const withdrawn = (this.withdrawn.get(scopeId) ?? []).filter((entry) => entry.seq > since && visible(entry)).map((entry) => entry.id);
+    return { items, cursor, ...(withdrawn.length > 0 ? { withdrawn } : {}) };
   }
 
   /** The sequence number in a cursor this process gave out, else null. */
