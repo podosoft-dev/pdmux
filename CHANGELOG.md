@@ -134,6 +134,8 @@
   written into a commit no longer hide a worktree the run made.
 - A program in a session no longer hears that it lost the focus when the terminal size changes hands,
   and a view-only pane no longer brings back a native session that has ended.
+- **An update no longer ends the sessions and jobs of an agent whose systemd service has a name of its
+  own** and lacks `KillMode=process`. The update is refused, and the host page says what to set.
 - An agent updated by hand is not sent the same version again, and its systemd unit no longer names
   the version that installed it.
 - Typing in a new workflow's form is no longer interrupted when the connections have loaded.
