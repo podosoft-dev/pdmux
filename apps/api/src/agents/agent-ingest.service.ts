@@ -31,7 +31,8 @@ export interface IngestDispatches {
 
 /** The work claims (`claims/claims.service.ts`): a claim ends with its session. */
 export interface IngestClaims {
-  noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
+  /** `nativeListed` is the beat's own word: its list holds every native session, none included. */
+  noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void>;
 }
 
 /** The local requests (`agent-local.service.ts`): every one is answered. */
@@ -195,11 +196,11 @@ export class AgentIngestService {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
         });
         // A claim ends with its session; the same rules as the automation above, and best effort too.
-        await this.claims?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+        await this.claims?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed).catch((error: unknown) => {
           this.logger.warn(`Check claims failed host=${hostId}: ${String(error)}`);
         });
         // A session's notes go with it; best effort, like the claims.
-        await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+        await this.notes?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], frame.heartbeat.nativeListed).catch((error: unknown) => {
           this.logger.warn(`Check notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
         });
         // Best effort too: a notification is never worth a heartbeat.

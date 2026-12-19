@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import type { MuxSession } from "@pdmux/protocol";
 
-import { HOST_A, HOST_B, ORG, tmux } from "../claims/testing/claims-harness";
+import { AgentIngestService } from "../agents/agent-ingest.service";
+import { HOST_A, HOST_B, native, NATIVE_1, ORG, tmux } from "../claims/testing/claims-harness";
 import { Host } from "../hosts/host.entity";
 import type { ExchangeEnd } from "./note-exchange";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
@@ -16,6 +17,7 @@ afterEach(async () => {
 });
 
 const A3 = ref(HOST_A, "tmux", "$3");
+const AN = ref(HOST_A, "native", NATIVE_1);
 const B5 = ref(HOST_B, "tmux", "$5");
 const B6 = ref(HOST_B, "tmux", "$6");
 const deploy = tmux("$5", "deploy");
@@ -98,6 +100,39 @@ describe("[TC-PDCOORD-143] a report read before a session started does not end i
     const texts = async (options: { endedAt?: Date }): Promise<string[]> => (await h.notes.exchange(ORG, B5, options)).notes.map((note) => note.text);
     expect(await texts({})).toEqual(["to the next", "from the next"]);
     expect(await texts({ endedAt: new Date(endedAt) })).toEqual(["to the first", "from the first"]);
+  });
+});
+
+describe("[TC-PDCOORD-199] a host's last native session takes its notes and its claims with it", () => {
+  /** The host's frame, through the code that reads every agent's: what a beat says must reach both. */
+  async function reported(h: NotesHarness, over: { sessions: MuxSession[]; nativeListed?: boolean }): Promise<void> {
+    const ingest = new AgentIngestService(
+      { getById: async () => ({ id: HOST_A, organizationId: ORG, label: "build-01" }), applyHeartbeat: (hostId: string, beat: { sessions?: MuxSession[] }) => h.report(hostId, beat.sessions ?? []) } as never,
+      { recordHeartbeat: async () => null } as never, {} as never, { resolve: async () => ({ metricStepSec: 10 }) } as never,
+      { publish: () => undefined } as never, {} as never, {} as never, {} as never, {} as never,
+    );
+    ingest.setClaims(h.service);
+    ingest.setNotes(h.notes);
+    h.clock.now += 5000;
+    const heartbeat = { ts: Math.floor(h.clock.now / 1000), resource: {}, ...over };
+    expect(await ingest.handle(HOST_A, { type: "heartbeat", heartbeat })).toMatchObject({ ok: true, type: "heartbeat" });
+  }
+  const left = async (h: NotesHarness): Promise<unknown> => ({ notes: (await h.notes.list(ORG, AN)).unread, claims: (await h.rows()).length });
+
+  it("[TC-PDCOORD-199] on the next report whose engine answered, and not on one that does not say so", async () => {
+    const h = await harness();
+    const billing = tmux("$3", "billing");
+    await reported(h, { sessions: [billing, native(NATIVE_1, "agent")], nativeListed: true });
+    await say(h, A3, AN, "for the last native session");
+    await h.service.set(ORG, AN, { repo: "acme/app", paths: ["src/**"], stage: "implement" });
+    expect(await left(h)).toEqual({ notes: 1, claims: 1 });
+    // An older agent, or an engine that did not answer: nothing is known, so nothing ends.
+    await reported(h, { sessions: [billing] });
+    await reported(h, { sessions: [billing], nativeListed: false });
+    expect(await left(h)).toEqual({ notes: 1, claims: 1 });
+    await reported(h, { sessions: [billing], nativeListed: true });
+    expect(await left(h)).toEqual({ notes: 0, claims: 0 });
+    expect((await h.notes.exchange(ORG, A3)).notes.map((note) => end(note.to))).toEqual([["agent", true, new Date(h.clock.now).toISOString()]]);
   });
 });
 

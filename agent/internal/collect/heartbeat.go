@@ -168,6 +168,9 @@ func Heartbeat(ctx context.Context, config protocol.AgentConfig, deps Deps) prot
 	// nonNil on each: an injected collector may hand back a nil slice, and the
 	// frame that carries it is rejected whole.
 	out.Sessions = nonNil(sessions.Sessions)
+	if sessions.NativeListed {
+		out.NativeListed = &sessions.NativeListed
+	}
 	out.Usage = nonNil(usage)
 	out.Services = nonNil(services)
 	// Always set, never left nil: nil means "this agent does not report ports",
@@ -180,11 +183,17 @@ func Heartbeat(ctx context.Context, config protocol.AgentConfig, deps Deps) prot
 
 // SessionsAgain reads the sessions alone, as Heartbeat does, for a beat whose
 // own reading is too old to send. A reader that panics leaves what a failed
-// collector leaves in Heartbeat: no sessions.
-func SessionsAgain(ctx context.Context, deps Deps) (sessions []protocol.MuxSession) {
-	sessions = []protocol.MuxSession{}
+// collector leaves in Heartbeat: no sessions, and nothing known of the native ones.
+// It replaces what beat says of its sessions whole: a list and NativeListed are one
+// reading's, and the first reading's word must not stand beside the second's list.
+func SessionsAgain(ctx context.Context, deps Deps, beat *protocol.Heartbeat) {
+	beat.Sessions, beat.NativeListed = []protocol.MuxSession{}, nil
 	defer deps.recoverCollector("sessions")
-	return nonNil(deps.sessionReader()(ctx).Sessions)
+	reading := deps.sessionReader()(ctx)
+	beat.Sessions = nonNil(reading.Sessions)
+	if reading.NativeListed {
+		beat.NativeListed = &reading.NativeListed
+	}
 }
 
 func (d Deps) sessionReader() func(ctx context.Context) SessionReading {

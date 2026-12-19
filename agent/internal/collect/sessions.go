@@ -70,6 +70,9 @@ type SessionReading struct {
 	// (agent/tmux_server.go). TmuxError says why.
 	TmuxUnknown bool
 	TmuxError   string
+	// NativeListed says the session engine answered for this reading, so Sessions
+	// holds every native session there is, none included. False is "not known".
+	NativeListed bool
 }
 
 // parseSessions reads `name|attached|windows` per line; unparsable counts fall

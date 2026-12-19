@@ -511,6 +511,7 @@ func New(options Options) *Agent {
 					reading.Sessions = append(reading.Sessions, entry)
 				}
 			}
+			reading.NativeListed = err == nil && allNatives(ctx, options.NativeSessions, reply.Sessions)
 			if len(reading.Sessions) > 256 {
 				reading.Sessions = reading.Sessions[len(reading.Sessions)-256:]
 			}

@@ -103,7 +103,7 @@ func (a *Agent) sendHeartbeat(ctx context.Context, beat protocol.Heartbeat, answ
 	a.answerOrder.Lock()
 	defer a.answerOrder.Unlock()
 	if a.answered.Load() != answered {
-		beat.Sessions = collect.SessionsAgain(ctx, a.deps)
+		collect.SessionsAgain(ctx, a.deps, &beat)
 	}
 	notices, ids := a.notices.take(time.Now())
 	if dropped := a.notices.takeDropped(); dropped > 0 {

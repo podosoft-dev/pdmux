@@ -85,10 +85,11 @@ carries the pattern pairs that meet, at most five.
   automation permissions use ([`AUTOMATION.md`](AUTOMATION.md) §1):
   - a tmux claim ends on the first heartbeat that does not list the session. A tmux that does
     not answer ends nothing, because the agent keeps sending the last list it read;
-  - a native claim ends only on a heartbeat that lists at least one other native session. The
-    agent leaves native sessions out when the session engine does not answer, without saying
-    so, so a heartbeat without any native session proves nothing. Otherwise a native claim
-    ends with its lifetime;
+  - a native claim ends on the first heartbeat that does not list the session and either says
+    that the session engine answered (`nativeListed`, agent 0.1.54) or lists another native
+    session. The agent leaves native sessions out when the engine does not answer, so without
+    that word a heartbeat without any native session proves nothing, and the claim ends with
+    its lifetime;
   - a heartbeat at the protocol's limit of 256 sessions may have been cut, and ends nothing.
 - **It is released** by its session, or by an administrator (§5).
 - **Its host goes.** Deleting a host deletes its claims. A host moved to another organization

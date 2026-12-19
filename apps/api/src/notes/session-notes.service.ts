@@ -420,7 +420,8 @@ export class SessionNotesService {
   /**
    * A host reported its sessions: the delivery of an ended session's notes and its switch end, by
    * the same reading of a heartbeat as claims (`ClaimsService.noteHeartbeat`): a list at the
-   * protocol's cap ends nothing, and native sessions end only when the list names any. The notes
+   * protocol's cap ends nothing, and native sessions end only when the list names any or the report
+   * says that the session engine answered (`nativeListed`; an older agent never says so). The notes
    * an ended session sent are marked too, and a running session's notes follow its name.
    *
    * ⚠ A SENDER ENDS ONLY AFTER A REPORT NAMED IT (`senderUnreported`). A session can send before
@@ -430,7 +431,7 @@ export class SessionNotesService {
    * one and ended between two reports never say that it ended. A receiver needs no such rule: only
    * a session of the last report is left a note (`receiver`).
    */
-  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+  async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void> {
     if (sessions.length >= HEARTBEAT_SESSIONS_MAX) return;
     const at = this.now();
     const [received, sent, muted] = await Promise.all([
@@ -451,7 +452,7 @@ export class SessionNotesService {
         if (key !== null) live.set(`${backend}/${key}`, nameLine(session.name));
       }
     }
-    const nativeAnswered = sessions.some((session) => sessionKeyOf(session, "native") !== null);
+    const nativeAnswered = nativeListed === true || sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const nameOf = (row: { backend: string; sessionKey: string }): string | undefined => live.get(`${row.backend}/${row.sessionKey}`);
     const ended = (row: { backend: string; sessionKey: string }): boolean => nameOf(row) === undefined && (row.backend === "tmux" || nativeAnswered);
     /** The ended sessions, each once, whichever end of their notes named them. */

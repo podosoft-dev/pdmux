@@ -41,10 +41,12 @@ in no count and in no room. The organization's people can still read it, with it
 | 1 to 90 | days a note is kept for people, counted from when it was sent |
 | 0 | a note is kept only as long as its session can receive it |
 
-When a native session ends and the host reports no other one, its end is not known: a report that
-lists no native session is the same as one whose session engine could not be asked. The session then
-reads as running until another native session is reported, and its notes keep their 24 hours: with 0
-they are removed after those. Claims follow the same rule.
+When the last native session of a host ends, its notes end on the host's next report: an agent of
+0.1.54 says in the report that its session engine answered, so a list without a native session means
+that there is none. Without that word (an older agent, or an engine that could not be asked) a report
+that lists no native session proves nothing: the session then reads as running until another native
+session is reported, and its notes keep their 24 hours; with 0 they are removed after those. Claims
+follow the same rule.
 
 It is an organization setting, changed by whoever changes the other retention settings (the fleet's
 administrator), and no agent is told about it. A new value takes effect at the next cleanup, which

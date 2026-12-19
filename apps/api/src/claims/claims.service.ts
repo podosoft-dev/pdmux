@@ -501,14 +501,14 @@ export class ClaimsService {
    *   stalled tmux ends nothing, and a list without the session means it ended (a replaced
    *   tmux server reuses `$0`, so its old claims must not pass to the new session).
    * - native: the agent leaves native sessions out of a beat when the engine does not
-   *   answer, with nothing to say so. A beat proves the engine answered only when it lists
-   *   at least one native session; only such a beat ends a native claim. Otherwise the
-   *   claim ends with its lifetime.
+   *   answer. A beat proves the engine answered only when it lists at least one native
+   *   session or says so (`nativeListed`, from agent 0.1.54); only such a beat ends a native
+   *   claim. Otherwise the claim ends with its lifetime.
    * - a list at the protocol's cap (256) may have been cut, so it ends nothing.
    *
    * It also keeps the session's name current: a renamed session's claims show the new name.
    */
-  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+  async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void> {
     const rows = await this.claims.find({ where: { hostId } });
     if (rows.length === 0) return;
     const live = new Map<string, MuxSession>();
@@ -519,7 +519,7 @@ export class ClaimsService {
       }
     }
     const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
-    const nativeAnswered = sessions.some((session) => sessionKeyOf(session, "native") !== null);
+    const nativeAnswered = nativeListed === true || sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const ended: WorkClaim[] = [];
     const renamed: WorkClaim[] = [];
     for (const row of rows) {
