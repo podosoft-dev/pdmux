@@ -546,10 +546,12 @@ func (s *HookStore) Remove(key string) error {
 }
 
 // NoteMark is what a terminal's CLI was last told about its session's notes: the
-// unread count, and when the hook last asked (Unix milliseconds).
+// unread count, when the hook last asked, and when the newest note it has told of
+// arrived (Unix milliseconds). A mark written before NewestAt was kept has none.
 type NoteMark struct {
-	Unread  int   `json:"unread"`
-	AskedAt int64 `json:"askedAt"`
+	Unread   int   `json:"unread"`
+	AskedAt  int64 `json:"askedAt"`
+	NewestAt int64 `json:"newestAt,omitempty"`
 }
 
 func notePath(record string) string { return strings.TrimSuffix(record, ".json") + ".notes" }
@@ -570,7 +572,7 @@ func (s *HookStore) ReadNoteMark(key string) NoteMark {
 		return NoteMark{}
 	}
 	var mark NoteMark
-	if json.Unmarshal(data, &mark) != nil || mark.Unread < 0 {
+	if json.Unmarshal(data, &mark) != nil || mark.Unread < 0 || mark.NewestAt < 0 {
 		return NoteMark{}
 	}
 	return mark

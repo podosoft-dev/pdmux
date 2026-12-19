@@ -42,6 +42,8 @@ export interface NoteListResult {
   notes: NoteView[];
   /** Unread live notes of the session, listed or not. */
   unread: number;
+  /** When the newest of them arrived; absent with none. */
+  newestAt?: string;
   /** Notes the filter matched beyond `notes`. */
   more: number;
 }
@@ -309,20 +311,24 @@ export class SessionNotesService {
   async list(organizationId: string, ref: NoteSessionRef, options: { unreadOnly?: boolean; limit?: number; newest?: boolean } = {}): Promise<NoteListResult> {
     const limit = Math.min(Math.max(options.limit ?? NOTE_LIMITS.list, 0), NOTE_LIMITS.list);
     const live = { organizationId, ...this.received(ref, this.now()) };
-    const unread = await this.notes.count({ where: { ...live, readAt: IsNull() } });
+    // One read for the count and the newest one's time (a session holds at most the rooms' fifty): read apart, a
+    // note between the two gives a time with no count, and the hook would take it for one it has told.
+    const waiting = await this.notes.find({ where: { ...live, readAt: IsNull() }, select: { id: true, createdAt: true }, order: { createdAt: "DESC" } });
+    const unread = waiting.length;
     const where = options.unreadOnly ? { ...live, readAt: IsNull() } : live;
     const matched = options.unreadOnly ? unread : await this.notes.count({ where });
     // `take: 0` is a LIMIT 0 to TypeORM: the counts alone, as the hook asks.
     const rows = await this.notes.find({ where, order: options.newest ? { createdAt: "DESC", id: "DESC" } : { createdAt: "ASC", id: "ASC" }, take: limit });
     if (options.newest) rows.reverse();
-    return { notes: rows.map((row) => this.view(row)), unread, more: Math.max(0, matched - rows.length) };
+    const newest = waiting[0];
+    return { notes: rows.map((row) => this.view(row)), unread, ...(newest ? { newestAt: newest.createdAt.toISOString() } : {}), more: Math.max(0, matched - rows.length) };
   }
 
   /** What a person sees of a session of the organization: its notes and whether it takes new ones. */
-  async read(organizationId: string, ref: NoteSessionRef, options: { unreadOnly?: boolean; newest?: boolean } = {}): Promise<NoteListResult & { accepting: boolean }> {
+  async read(organizationId: string, ref: NoteSessionRef, options: { unreadOnly?: boolean; newest?: boolean } = {}): Promise<Omit<NoteListResult, "newestAt"> & { accepting: boolean }> {
     await this.hosts.get(organizationId, ref.hostId);
-    const listed = await this.list(organizationId, ref, options);
-    return { ...listed, accepting: !(await this.isMuted(ref)) };
+    const { notes, unread, more } = await this.list(organizationId, ref, options);
+    return { notes, unread, more, accepting: !(await this.isMuted(ref)) };
   }
 
   /**

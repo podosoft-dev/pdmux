@@ -79,7 +79,7 @@ export function registerNoteOperations(local: AgentLocalService, notes: NoteOps,
       ...(input.unreadOnly !== undefined ? { unreadOnly: input.unreadOnly } : {}),
       ...(input.limit !== undefined ? { limit: input.limit } : {}),
     });
-    return { code: "ok", message: "", noteList: { notes: listed.notes.map(noteOf), unread: listed.unread, more: listed.more } };
+    return { code: "ok", message: "", noteList: { notes: listed.notes.map(noteOf), unread: listed.unread, more: listed.more, ...(listed.newestAt === undefined ? {} : { newestAt: listed.newestAt }) } };
   });
 
   local.register("noteAck", async (caller, request) => {

@@ -548,7 +548,7 @@ describe("[TC-PDCOORD-068] a session lists its live notes oldest first, and mark
     const first = await h.notes.list(ORG, A3);
     expect(first.notes.map((note) => note.text)).toEqual(Array.from({ length: 20 }, (_, index) => `n${index}`));
     expect(first).toMatchObject({ unread: 25, more: 5 });
-    expect(await h.notes.list(ORG, A3, { limit: 0 })).toEqual({ notes: [], unread: 25, more: 25 });
+    expect(await h.notes.list(ORG, A3, { limit: 0 })).toEqual({ notes: [], unread: 25, newestAt: new Date(h.clock.now).toISOString(), more: 25 });
     expect(await h.notes.list(ORG, A3, { limit: 99 })).toMatchObject({ more: 5 });
 
     expect(await h.notes.ack(ORG, A3, first.notes.slice(0, 3).map((note) => note.id))).toBe(3);

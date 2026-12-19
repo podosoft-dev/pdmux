@@ -502,7 +502,7 @@ describe("[TC-PDCOORD-142] pdmux's overlap notice reads in the reader's language
   it("[TC-PDCOORD-142] the session receives the English sentence and nothing more, through its agent, the panel's old read and MCP's", async () => {
     const h = await overlapped();
     const view = { id: (await row(h)).id, from: { kind: "pdmux", name: "pdmux" }, kind: "overlap", text: ENGLISH, createdAt: new Date(h.clock.now).toISOString(), read: false };
-    expect(await h.notes.list(ORG, A3)).toEqual({ notes: [view], unread: 1, more: 0 } as never);
+    expect(await h.notes.list(ORG, A3)).toEqual({ notes: [view], unread: 1, newestAt: view.createdAt, more: 0 } as never);
     expect((await h.notes.read(ORG, A3)).notes).toEqual([view] as never);
   });
 

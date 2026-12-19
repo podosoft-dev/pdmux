@@ -51,7 +51,7 @@ describe("[TC-PDCOORD-073] a session sends, lists and marks notes through its ag
     expect((await ask(HOST_A, { op: "noteAck", session: inTmux("$3"), noteAck: { ids: [sent.noteSend?.id ?? ""] } })).noteAck).toEqual({ marked: 1 });
     // The count alone, as the hook asks: no note in the answer.
     await ask(HOST_A, send({ tmuxId: "$3" }, "one more"));
-    expect((await ask(HOST_A, { op: "noteList", session: inTmux("$3"), noteList: { unreadOnly: true, limit: 0 } })).noteList).toEqual({ notes: [], unread: 1, more: 1 });
+    expect((await ask(HOST_A, { op: "noteList", session: inTmux("$3"), noteList: { unreadOnly: true, limit: 0 } })).noteList).toEqual({ notes: [], unread: 1, more: 1, newestAt: new Date(h.clock.now).toISOString() });
     expect((await h.noteRows()).every((row) => row.senderKey === `session:${HOST_A}/tmux/$4`)).toBe(true);
   });
 

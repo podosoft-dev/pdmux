@@ -167,11 +167,20 @@ two ways:
    | Event | Told | When |
    |---|---|---|
    | `SessionStart` | yes | the unread count is above 0 |
-   | `UserPromptSubmit` | yes | the unread count went up since the session was last told |
+   | `UserPromptSubmit` | yes | a note came since the session was last told |
    | `PostToolUse` | yes | as above, and at most once every 30 seconds |
    | `Stop`, `SessionEnd` | never | extra context on `Stop` makes Claude Code continue its turn |
+   | any event of a subagent | never | the line would reach the subagent alone; the conversation's own next event is told |
 
-   The hook asks the agent for the count only (`noteList` with `limit: 0`), waits at most one
+   **A note came** means that the newest unread note is later than the newest one the session was
+   told of, or that the count went up. So one new note is told after the first was read, though the
+   count is 1 again, and no note is told twice: not when a newer one was read before it, and not
+   after a question that got no answer. A server before 0.27.0 gives the count alone. The hook then
+   tells when the count went up, as it did before: a note that takes the place of a read one is not
+   told there until the next one comes.
+
+   The hook asks the agent for the count and the newest note's time only (`noteList` with
+   `limit: 0`), waits at most one
    second, and on any failure says nothing and exits 0: a hook never blocks or changes the
    session's turn. Measured with Claude Code 2.1.346 (2026-12-14).
 

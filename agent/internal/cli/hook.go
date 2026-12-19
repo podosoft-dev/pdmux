@@ -84,7 +84,9 @@ func commandHook(ctx context.Context, argv []string, deps Deps) int {
 		}
 	}
 	// The session's notes are the agent's to find, from this process: no CLI pid needed.
-	if parsed && adapter == "claude" {
+	// ⚠ NOT ON A SUBAGENT'S EVENT. A note is told once, and what a subagent's tool call is
+	// told is the subagent's alone: the conversation the note is for would never hear of it.
+	if parsed && adapter == "claude" && !update.Sub {
 		if line := hookNotes(ctx, update.Event, key, store, deps.LocalAsk, local.SocketPath(deps.Env), now, ownCommand(deps)); line != "" {
 			fmt.Fprintln(deps.Stdout, line)
 		} else if ok && len(argv) == 1 {

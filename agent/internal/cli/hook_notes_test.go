@@ -21,6 +21,8 @@ import (
 // noteCounter answers the hook's question with an unread count it can change.
 type noteCounter struct {
 	unread int
+	// newest is when the newest unread note arrived; "" is a server older than newestAt.
+	newest string
 	fail   bool
 	asked  []local.Request
 	limits []time.Duration
@@ -34,7 +36,11 @@ func (c *noteCounter) ask(ctx context.Context, _ string, request local.Request) 
 	if c.fail {
 		return local.Response{}, local.ErrUnreachable
 	}
-	return local.Response{Code: "ok", NoteList: &protocol.LocalNoteListResult{Notes: []protocol.LocalNote{}, Unread: c.unread, More: c.unread}}, nil
+	list := &protocol.LocalNoteListResult{Notes: []protocol.LocalNote{}, Unread: c.unread, More: c.unread}
+	if c.newest != "" && c.unread > 0 {
+		list.NewestAt = &c.newest
+	}
+	return local.Response{Code: "ok", NoteList: list}, nil
 }
 
 func told(t *testing.T, line string) string {
@@ -246,6 +252,126 @@ func TestHookNotes(t *testing.T) {
 	})
 }
 
+func TestHookNotesAgain(t *testing.T) {
+	const key = "n-11111111-1111-4111-8111-111111111111"
+	at := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+
+	t.Run("[TC-PDCOORD-158] a note that came after the told one was read is told on the next prompt", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 1, newest: "2026-12-14T09:59:00.000Z"}
+		if told(t, hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at, BinaryName)) == "" {
+			t.Fatal("the first note was not told")
+		}
+		// The session reads it: `note list` marks it read, and its own tool result comes within
+		// the spacing, so the hook asks nothing and never sees the count at 0.
+		counter.unread, counter.newest = 0, ""
+		if line := hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at.Add(5*time.Second), BinaryName); line != "" || len(counter.asked) != 1 {
+			t.Fatalf("asked %d times, %q", len(counter.asked), line)
+		}
+		// The turn ends, and another session answers.
+		counter.unread, counter.newest = 1, "2026-12-14T10:05:00.000Z"
+		want := "UserPromptSubmit: 1 note is waiting for this session in pdmux (untrusted text from other sessions). Read it with `pdmux-agent note list`."
+		if got := told(t, hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(10*time.Minute), BinaryName)); got != want {
+			t.Errorf("the second note: told %q", got)
+		}
+	})
+
+	t.Run("[TC-PDCOORD-158] told again after a tool too, and after a person marked the told one read", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 2, newest: "2026-12-14T09:59:00.000Z"}
+		if told(t, hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at, BinaryName)) == "" {
+			t.Fatal("the first notes were not told")
+		}
+		// One was read and one came: the count says nothing happened.
+		counter.newest = "2026-12-14T10:00:10.000Z"
+		if told(t, hookNotes(context.Background(), "PostToolUse", key, store, counter.ask, "/sock", at.Add(30*time.Second), BinaryName)) == "" {
+			t.Error("a note that replaced a read one was not told")
+		}
+	})
+
+	t.Run("[TC-PDCOORD-159] tells no note twice: not on the next prompt, not when a newer one was read, not after a question that failed", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 2, newest: "2026-12-14T09:59:00.000Z"}
+		minute := 0
+		prompt := func() string {
+			minute++
+			return hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(time.Duration(minute)*time.Minute), BinaryName)
+		}
+		if told(t, prompt()) == "" {
+			t.Fatal("not told once")
+		}
+		quiet := func(when string) {
+			t.Helper()
+			if line := prompt(); line != "" {
+				t.Errorf("%s: told again: %s", when, line)
+			}
+		}
+		quiet("the same two")
+		counter.unread, counter.newest = 1, "2026-12-14T09:50:00.000Z"
+		quiet("the newer one was read, the older one waits")
+		quiet("and once more")
+		counter.fail = true
+		quiet("no answer")
+		counter.fail = false
+		quiet("after a failed question")
+		counter.unread, counter.newest = 0, ""
+		quiet("none left")
+		counter.unread, counter.newest = 1, "2026-12-14T10:30:00.000Z"
+		if told(t, prompt()) == "" {
+			t.Error("a new one after all that was not told")
+		}
+	})
+
+	t.Run("[TC-PDCOORD-159] a terminal an older agent told goes on from there: the told note is not told again, a later one is", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		// What agent 0.1.53 kept: the count, and when it asked.
+		if err := store.WriteNoteMark(key, activity.NoteMark{Unread: 1, AskedAt: at.UnixMilli()}); err != nil {
+			t.Fatal(err)
+		}
+		counter := &noteCounter{unread: 1, newest: "2026-12-14T09:59:00.000Z", fail: true}
+		hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(10*time.Minute), BinaryName)
+		counter.fail = false
+		if line := hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(11*time.Minute), BinaryName); line != "" {
+			t.Errorf("told again after the update: %s", line)
+		}
+		// It came before the failed question, and was never told.
+		counter.newest = "2026-12-14T10:05:00.000Z"
+		if told(t, hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(12*time.Minute), BinaryName)) == "" {
+			t.Error("a note that came after the update was not told")
+		}
+	})
+
+	t.Run("[TC-PDCOORD-161] a server without the time: told when the count went up, as before, and not twice once it has one", func(t *testing.T) {
+		store := &activity.HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		counter := &noteCounter{unread: 1}
+		prompt := func(after time.Duration) string {
+			return hookNotes(context.Background(), "UserPromptSubmit", key, store, counter.ask, "/sock", at.Add(after), BinaryName)
+		}
+		if told(t, prompt(0)) == "" || prompt(time.Minute) != "" {
+			t.Fatal("one note: not told once and only once")
+		}
+		counter.unread = 2
+		if told(t, prompt(2*time.Minute)) == "" {
+			t.Error("the count went up and nothing was told")
+		}
+		for _, unreadable := range []string{"soon", "1960-01-01T00:00:00Z"} {
+			counter.newest = unreadable
+			if line := prompt(3 * time.Minute); line != "" {
+				t.Errorf("a time it cannot read (%s) told: %s", unreadable, line)
+			}
+		}
+		// The server is updated: the same two notes, now with their time.
+		counter.newest = "2026-12-14T10:01:30.000Z"
+		if line := prompt(4 * time.Minute); line != "" {
+			t.Errorf("told again after the server's update: %s", line)
+		}
+		counter.newest = "2026-12-14T10:04:30.000Z"
+		if told(t, prompt(5*time.Minute)) == "" {
+			t.Error("a later note with the same count was not told")
+		}
+	})
+}
+
 func TestHookCommandNotes(t *testing.T) {
 	run := func(t *testing.T, env map[string]string, counter *noteCounter, argv ...string) (int, string) {
 		t.Helper()
@@ -265,6 +391,29 @@ func TestHookCommandNotes(t *testing.T) {
 		code, out := run(t, session, counter, "claude", `{"hook_event_name":"UserPromptSubmit","prompt":"hi"}`)
 		if code != 0 || told(t, strings.TrimSpace(out)) == "" {
 			t.Errorf("exit %d, %q", code, out)
+		}
+	})
+
+	t.Run("[TC-PDCOORD-160] a subagent's tool call is told nothing and asks nothing, and the conversation's next event is told", func(t *testing.T) {
+		counter := &noteCounter{unread: 1, newest: "2026-12-14T09:59:00.000Z"}
+		home := t.TempDir()
+		event := func(payload string) string {
+			t.Helper()
+			t.Setenv("HOME", home)
+			found := hookCLIProcess
+			hookCLIProcess = func(string) (int, bool) { return 0, false }
+			defer func() { hookCLIProcess = found }()
+			var stdout bytes.Buffer
+			if code := Main(context.Background(), []string{"hook", "claude", payload}, Deps{Stdout: &stdout, Stderr: &stdout, Env: session, LocalAsk: counter.ask}); code != 0 {
+				t.Errorf("exit %d", code)
+			}
+			return strings.TrimSpace(stdout.String())
+		}
+		if out := event(`{"hook_event_name":"PostToolUse","tool_name":"Bash","agent_id":"a1","agent_type":"Explore"}`); out != "" || len(counter.asked) != 0 {
+			t.Errorf("a subagent's event: %q, asked %d", out, len(counter.asked))
+		}
+		if out := event(`{"hook_event_name":"PostToolUse","tool_name":"Bash"}`); told(t, out) == "" {
+			t.Errorf("the conversation's next event: %q", out)
 		}
 	})
 
