@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseWorkflow, planRunContinue, renderTemplate, RUN_KEYS, traceWorkflow, WORKFLOW_SCHEMA, type WorkflowDefinition } from '../src/index.js';
 
 const HOST = '00000000-0000-4000-8000-000000000001';
-const run = { id: '00000000-0000-4000-8000-0000000000a1', workflowId: '00000000-0000-4000-8000-0000000000b1', dryRun: true };
+const run = { id: '00000000-0000-4000-8000-0000000000a1', workflowId: '00000000-0000-4000-8000-0000000000b1', dryRun: true, continuedFromRunId: null };
 
 /** start → label (a command given `args`) → choose (reads whether the run only tries) → real. */
 const raw = (args: string[]): Record<string, unknown> => ({
@@ -29,8 +29,8 @@ function parsed(args: string[]): WorkflowDefinition {
 }
 
 describe('a run\'s own values in a template', () => {
-	it('[TC-PDFLOW-990] id, workflowId and dryRun are the three, and any other name is refused where it is written', () => {
-		expect([...RUN_KEYS]).toEqual(['id', 'workflowId', 'dryRun']);
+	it('[TC-PDFLOW-990] id, workflowId, dryRun and continuedFromRunId are the four, and any other name is refused where it is written', () => {
+		expect([...RUN_KEYS]).toEqual(['id', 'workflowId', 'dryRun', 'continuedFromRunId']);
 		const context = { inputs: {}, trigger: {}, nodes: {}, run };
 		expect(renderTemplate('{{ run.id }}/{{ run.workflowId }}/{{ run.dryRun }}', context)).toMatchObject({ ok: true, value: `${run.id}/${run.workflowId}/true` });
 		expect(parseWorkflow(raw(['--run', '{{ run.id }}', '{{ run.workflowId }}', '{{ run.dryRun }}'])).ok).toBe(true);
@@ -42,7 +42,16 @@ describe('a run\'s own values in a template', () => {
 			expect(refused.issues, name).toEqual([expect.objectContaining({ code: 'TEMPLATE_SYNTAX', nodeId: 'label', path: expect.stringContaining('config.args') })]);
 		}
 		const named = parseWorkflow(raw(['{{ run.secret }}']));
-		expect(named.ok ? '' : named.issues[0]?.message).toContain('id, workflowId, dryRun');
+		expect(named.ok ? '' : named.issues[0]?.message).toContain('id, workflowId, dryRun, continuedFromRunId');
+	});
+
+	it('[TC-PDAUTO-495] the run it continues is empty text and does not exist in a run that continues none', () => {
+		const at = (continuedFromRunId: string | null) => renderTemplate('from={{ run.continuedFromRunId }}', { inputs: {}, trigger: {}, nodes: {}, run: { ...run, continuedFromRunId } });
+		expect(at(null)).toEqual({ ok: true, value: 'from=', emptyParts: 1 });
+		expect(at(run.id)).toEqual({ ok: true, value: `from=${run.id}`, emptyParts: 0 });
+		// A run can be continued from a step that reads it, also one that was an ordinary run.
+		const definition = parsed(['{{ run.continuedFromRunId }}']);
+		expect(planRunContinue(definition, { steps: [], inputs: {}, trigger: null }, 'label').ok).toBe(true);
 	});
 
 	it('[TC-PDFLOW-991] a trace makes no id up: it says the value is settled when the run starts', () => {

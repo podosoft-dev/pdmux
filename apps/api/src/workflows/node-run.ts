@@ -117,7 +117,7 @@ export interface NodeRunValues {
 /** Refuses a run whose node would ask with a hole in its text, and names every hole, so nothing is sent and all are filled at once. */
 export function assertFilled(workflow: Pick<Workflow, "id">, node: WorkflowNode, values: NodeRunValues): void {
   const { problems } = renderNodeFields(node, {
-    run: { id: "", workflowId: workflow.id, dryRun: true },
+    run: { id: "", workflowId: workflow.id, dryRun: true, continuedFromRunId: null },
     inputs: values.inputs,
     trigger: values.trigger ?? {},
     nodes: Object.fromEntries(values.steps.map((step) => [step.nodeId, { output: step.output }])),

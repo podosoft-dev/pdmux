@@ -3000,7 +3000,7 @@ export class WorkflowEngine {
     const subject = run.subjectKey !== null && run.subjectKey !== undefined
       ? { key: run.subjectKey, url: run.subjectUrl ?? null }
       : await this.repos.runs.findOne({ where: { id: run.id }, select: { subjectKey: true, subjectUrl: true } }).then((row) => (row?.subjectKey ? { key: row.subjectKey, url: row.subjectUrl ?? null } : null));
-    const own = { id: run.id, workflowId: run.workflowId, dryRun: run.dryRun };
+    const own = { id: run.id, workflowId: run.workflowId, dryRun: run.dryRun, continuedFromRunId: run.continuedFromRunId ?? null };
     const groups = steps.filter((step) => step.pass === 0 && !step.cleanup && step.nodeType === REPEAT_TYPE);
     if (groups.length === 0) return { run: own, inputs: run.inputs, trigger: run.triggerData ?? {}, nodes, ...(end ? { end } : {}), ...(subject ? { subject } : {}) };
     const { definition } = await this.runDefinition(run);

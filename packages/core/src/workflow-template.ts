@@ -56,9 +56,11 @@ export interface RunValues {
 	id: string;
 	workflowId: string;
 	dryRun: boolean;
+	/** The run this one continues, the one right before it; null in any other run, which reads as empty (`exists` is false). */
+	continuedFromRunId: string | null;
 }
 
-export const RUN_KEYS = ['id', 'workflowId', 'dryRun'] as const satisfies ReadonlyArray<keyof RunValues>;
+export const RUN_KEYS = ['id', 'workflowId', 'dryRun', 'continuedFromRunId'] as const satisfies ReadonlyArray<keyof RunValues>;
 
 /** Whether a missing `path` reads as empty in `context` (`TemplateContext.loose`). */
 function looseMiss(context: TemplateContext, path: readonly string[]): boolean {

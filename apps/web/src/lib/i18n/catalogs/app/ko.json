@@ -2215,7 +2215,7 @@
       "constraintNumber": "{min}~{max} 사이의 정수",
       "constraintText": "최대 {max}자",
       "constraintChoice": "목록에 있는 값 중 하나",
-      "templateHint": "글을 넣는 칸에는 실행의 값을 쓸 수 있습니다:\n{{ inputs.name }} — 입력\n{{ trigger.body.field }} — 웹훅 본문\n{{ trigger.event.field }} — 이벤트\n{{ nodes.ID.output.field }} — 앞 단계의 결과\n{{ run.id }} — 이 실행의 번호\n{{ run.workflowId }} — 이 워크플로의 번호\n{{ run.dryRun }} — 시험 실행이면 true, 아니면 false",
+      "templateHint": "글을 넣는 칸에는 실행의 값을 쓸 수 있습니다:\n{{ inputs.name }} — 입력\n{{ trigger.body.field }} — 웹훅 본문\n{{ trigger.event.field }} — 이벤트\n{{ nodes.ID.output.field }} — 앞 단계의 결과\n{{ run.id }} — 이 실행의 번호\n{{ run.workflowId }} — 이 워크플로의 번호\n{{ run.dryRun }} — 시험 실행이면 true, 아니면 false\n{{ run.continuedFromRunId }} — 이어서 실행한 것이면 앞 실행의 번호, 아니면 비어 있음",
       "programPlaceholder": "프로그램 선택",
       "programSearch": "검색하거나 새 프로그램 ID 입력",
       "programDefine": "“{program}”을(를) 새 프로그램으로 정의…",

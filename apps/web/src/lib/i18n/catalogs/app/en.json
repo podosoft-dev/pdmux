@@ -2215,7 +2215,7 @@
       "constraintNumber": "A whole number from {min} to {max}",
       "constraintText": "Up to {max} characters",
       "constraintChoice": "One of the listed choices",
-      "templateHint": "Fields that take text can use values from the run:\n{{ inputs.name }} — an input\n{{ trigger.body.field }} — the webhook body\n{{ trigger.event.field }} — the event\n{{ nodes.ID.output.field }} — an earlier step\n{{ run.id }} — this run's id\n{{ run.workflowId }} — this workflow's id\n{{ run.dryRun }} — true in a dry run, false otherwise",
+      "templateHint": "Fields that take text can use values from the run:\n{{ inputs.name }} — an input\n{{ trigger.body.field }} — the webhook body\n{{ trigger.event.field }} — the event\n{{ nodes.ID.output.field }} — an earlier step\n{{ run.id }} — this run's id\n{{ run.workflowId }} — this workflow's id\n{{ run.dryRun }} — true in a dry run, false otherwise\n{{ run.continuedFromRunId }} — the id of the run this one continues, empty otherwise",
       "programPlaceholder": "Choose a program",
       "programSearch": "Search, or type a new program id",
       "programDefine": "Define “{program}” as a new program…",

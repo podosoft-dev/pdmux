@@ -100,7 +100,7 @@ whether a laptop should act on hosts unattended is a decision of its own.
   `WORKFLOW_INVALID` with the list in `details.issues`.
 - **Templates are path substitution, nothing else**: `{{ inputs.x }}`, `{{ trigger.body.x }}`,
   `{{ nodes.<id>.output.y }}`, `{{ repeat.<id>.pass }}` and `{{ repeat.<id>.max }}` (§5.5), `{{ run.id }}`,
-  `{{ run.workflowId }}` and `{{ run.dryRun }}` (§3.18), and in a
+  `{{ run.workflowId }}`, `{{ run.dryRun }}` and `{{ run.continuedFromRunId }}` (§3.18), and in a
   clean-up step `{{ end.status }}` and the rest of §5.3. No expressions, no functions, no code. A path that does not resolve
   is an error and the step does nothing.
 - **An input left empty** is one of two things, and the definition says which. An optional `string` or `text` input with a
@@ -2368,6 +2368,9 @@ a folder) names the run it belongs to.
   reads the same values, and so does the clean-up. Any other name under `run` is refused when the workflow is saved
   (`TEMPLATE_SYNTAX`). A trace has no run, so it makes none of them up: it lists them as not filled in and says that they
   are settled when the run starts, and a condition on one is not decided there.
+- **Whether it continues another run**: `{{ run.continuedFromRunId }}` is the id of the run this one continues (§5.2), the
+  one right before it when that one continued another. In any other run it is empty text, not an error, and a condition's
+  `exists` on it is false. A script that keeps its work under the run's id finds the earlier run's work with it.
 - **In the environment of a command**: every command a run starts (`host.exec` and `agent.judge`, in the clean-up and in a
   dry run too) gets `PDMUX_RUN_ID`, `PDMUX_WORKFLOW_ID` and `PDMUX_NODE_ID`. A command started any other way, such as
   MCP's `run_command`, has none of the three, even if the agent's own environment has them.
@@ -2891,6 +2894,13 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   from. Its row in the new run keeps its status, output and branch and names the run it came from
   (`carriedFromRunId`); templates that read its output resolve as in the old run. A cancelled step
   or a failure that ended the run is not carried.
+- **One value is new: the `leaseId` of a carried `session.pick`.** The old run's lease ended with that run, and the new
+  run takes the same session under a lease of its own, so `{{ nodes.<pick>.output.leaseId }}` is the new one while the
+  host, the session and the rest of that output stay as they were. A late release of the old lease therefore never lets go
+  of the session under the new run. Do not keep a lease id to recognise a session by: use its `hostId` and `sessionKey`,
+  and `{{ run.continuedFromRunId }}` (§3.18) for the run. Trying a step of a failed run again (§5.1) takes the run's
+  sessions again in the same way, so its picks have a new `leaseId` too. A pick that had let its session go
+  (`lease.release`) keeps its old one, which holds nothing.
 - **Run again**: the chosen step and every step after it, from the start.
 - **Refused, and nothing is made** (409 unless said):
   - the run has not ended (`RUN_NOT_FINISHED`); the step is the trigger (`NODE_IS_TRIGGER`, 400) or

@@ -1164,7 +1164,7 @@ describe("[TC-PDMCP-139] a dry run through a fleet token", () => {
     expect(schema).toMatch(/sessions are leased and typed into, coding CLIs run, host\.exec runs/);
     // The dry state is a run's, not a definition's: the definition's description names it only as a value a step reads.
     const create = JSON.stringify((await client.listTools()).tools.find((tool) => tool.name === "workflow_create"));
-    expect(create).toContain("{{ run.id }}, {{ run.workflowId }} and {{ run.dryRun }}");
+    expect(create).toContain("{{ run.id }}, {{ run.workflowId }}, {{ run.dryRun }} (true in a dry run) and {{ run.continuedFromRunId }}");
     expect(create.replaceAll("{{ run.dryRun }}", "")).not.toMatch(/dryRun/);
   });
 
