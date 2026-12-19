@@ -511,6 +511,48 @@ func TestLocalGrantCheck(t *testing.T) {
 	})
 }
 
+func TestLocalNoteSent(t *testing.T) {
+	t.Run("[TC-PDCOORD-171] hands the server's word on sent notes, a reply's target and the receiver through whole", func(t *testing.T) {
+		h, path := localHarness(t, waitFor, tmuxSession("$3"))
+		id, at, idle := testHostID, "2026-12-14T10:07:00.000Z", "idle"
+		exchanges := []struct {
+			request local.Request
+			result  protocol.AgentLocalResult
+		}{
+			{
+				local.Request{Op: "noteSent", NoteSent: &protocol.LocalNoteSent{IDs: &[]string{id}}},
+				protocol.AgentLocalResult{Op: "noteSent", Code: "ok", NoteSent: &protocol.LocalNoteSentResult{Notes: []protocol.LocalNoteFate{{ID: id, ToName: "web", ToHost: "build-02", CreatedAt: at, Fate: "read", At: &at}}}},
+			},
+			{
+				local.Request{Op: "noteSend", NoteSend: &protocol.LocalNoteSend{To: protocol.LocalNoteTarget{NoteID: &id}, Text: "yes"}},
+				protocol.AgentLocalResult{Op: "noteSend", Code: "ok", NoteSend: &protocol.LocalNoteSendResult{ID: id, Receiver: &protocol.LocalNoteReceiver{Name: "web", HostLabel: "build-02", State: &idle, Connected: true, Told: true}}},
+			},
+			{
+				local.Request{Op: "noteList", NoteList: &protocol.LocalNoteList{}},
+				protocol.AgentLocalResult{Op: "noteList", Code: "ok", NoteList: &protocol.LocalNoteListResult{Notes: []protocol.LocalNote{}, Unread: 1, More: 1, NewestAt: &at}},
+			},
+		}
+		for i, exchange := range exchanges {
+			answer := ask(path, exchange.request)
+			waitUntil(t, "the note frame", func() bool { return len(localFrames(h)) == i+1 })
+			frame := localFrames(h)[i].Local
+			sent, _ := json.Marshal([]any{frame.Op, frame.NoteSent, frame.NoteSend})
+			want, _ := json.Marshal([]any{exchange.request.Op, exchange.request.NoteSent, exchange.request.NoteSend})
+			if string(sent) != string(want) {
+				t.Errorf("frame %d carries %s, want %s", i, sent, want)
+			}
+			exchange.result.RequestID = frame.RequestID
+			h.session.send(&protocol.LocalResultFrame{Result: exchange.result})
+			response := <-answer
+			got, _ := json.Marshal([]any{response.Code, response.NoteSent, response.NoteSend, response.NoteList})
+			want, _ = json.Marshal([]any{"ok", exchange.result.NoteSent, exchange.result.NoteSend, exchange.result.NoteList})
+			if string(got) != string(want) {
+				t.Errorf("answer %d %s, want %s", i, got, want)
+			}
+		}
+	})
+}
+
 func TestLocalNotes(t *testing.T) {
 	t.Run("[TC-PDAGENT-237] asks the server for a session's notes as that session, and hands back each answer", func(t *testing.T) {
 		h, path := localHarness(t, waitFor, tmuxSession("$3"))

@@ -91,6 +91,7 @@ type Request struct {
 	NoteAck      *protocol.LocalNoteAck      `json:"noteAck,omitempty"`
 	NoteSend     *protocol.LocalNoteSend     `json:"noteSend,omitempty"`
 	NoteTargets  *protocol.LocalNoteTargets  `json:"noteTargets,omitempty"`
+	NoteSent     *protocol.LocalNoteSent     `json:"noteSent,omitempty"`
 }
 
 // Response is the answer: Code is "ok", one of the agent's codes above, or the
@@ -107,6 +108,7 @@ type Response struct {
 	NoteAck      *protocol.LocalNoteAckResult      `json:"noteAck,omitempty"`
 	NoteSend     *protocol.LocalNoteSendResult     `json:"noteSend,omitempty"`
 	NoteTargets  *protocol.LocalNoteTargetsResult  `json:"noteTargets,omitempty"`
+	NoteSent     *protocol.LocalNoteSentResult     `json:"noteSent,omitempty"`
 }
 
 // Refuse is a response with a code and a message.

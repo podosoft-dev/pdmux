@@ -177,7 +177,7 @@ func TestNoteSendAndAck(t *testing.T) {
 			{[]string{"send", "--claim", noteClaimID, "wait for me"}, "- - - - " + noteClaimID},
 		} {
 			run := runNote(t, "", sent, c.argv...)
-			if run.code != 0 || run.stdout != "left note n9\n" || run.asked[0].Op != "noteSend" || run.asked[0].NoteSend.Text != "wait for me" {
+			if run.code != 0 || run.stdout != "left note n9\n"+receiverLine(nil)+"\n" || run.asked[0].Op != "noteSend" || run.asked[0].NoteSend.Text != "wait for me" {
 				t.Fatalf("%v: exit %d, %q %q, %+v", c.argv, run.code, run.stdout, run.stderr, run.asked)
 			}
 			if got := target(run); got != c.want {

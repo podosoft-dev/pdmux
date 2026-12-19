@@ -28,6 +28,8 @@ func Ask(ctx context.Context, path string, request Request) (Response, error) {
 	if deadline, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(deadline)
 	}
+	// A caller that stops (Ctrl-C) does not sit out an answer that is not coming.
+	defer context.AfterFunc(ctx, func() { conn.SetDeadline(time.Now()) })()
 	raw, err := json.Marshal(request)
 	if err != nil {
 		return Response{}, err

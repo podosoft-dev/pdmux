@@ -20,7 +20,7 @@ import (
 // zod and the JSON schema count them. What the server decides (a stage's name, a note's 1000
 // characters after cleaning) stays the server's.
 const (
-	noteAckMax        = 20
+	noteIDsMax        = 20
 	noteTextMax       = 2000
 	noteNameMax       = 255
 	claimRepoMax      = 200
@@ -71,10 +71,10 @@ func noteNameProblem(asked protocol.LocalNoteTargets) string {
 	return ""
 }
 
-// noteAckProblem says why ids cannot be the notes of one ack, or "".
-func noteAckProblem(ids []string) string {
-	if len(ids) > noteAckMax {
-		return fmt.Sprintf("ack takes at most %d ids at once", noteAckMax)
+// noteIDsProblem says why ids cannot be the notes of one ack, or "".
+func noteIDsProblem(action string, ids []string) string {
+	if len(ids) > noteIDsMax {
+		return fmt.Sprintf("%s takes at most %d ids at once", action, noteIDsMax)
 	}
 	for i, id := range ids {
 		if !uuidShape.MatchString(id) {

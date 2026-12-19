@@ -115,7 +115,7 @@ func TestNoteSendByName(t *testing.T) {
 			{"$3@build-02", "$3", "build-02", "$7"},
 		} {
 			run := runNote(t, "", targetsAnswering(0, entry(c.name, c.host, c.session)), "send", "--session", "$1", "--to", c.to, "wait", "for me")
-			if run.code != 0 || run.stdout != "left note n9\n" || len(run.asked) != 2 {
+			if run.code != 0 || run.stdout != "left note n9\n"+receiverLine(nil)+"\n" || len(run.asked) != 2 {
 				t.Fatalf("%s: exit %d, %q %q, asked %d", c.to, run.code, run.stdout, run.stderr, len(run.asked))
 			}
 			if asked := run.asked[0]; asked.Op != "noteTargets" || *asked.NoteTargets.Name != c.name || *asked.NoteTargets.HostLabel != c.host || asked.Session != "$1" {
