@@ -89,7 +89,9 @@ carries the pattern pairs that meet, at most five.
     that the session engine answered (`nativeListed`, agent 0.1.54) or lists another native
     session. The agent leaves native sessions out when the engine does not answer, so without
     that word a heartbeat without any native session proves nothing, and the claim ends with
-    its lifetime;
+    its lifetime. A host can run several engines after an update; when one of them does not
+    answer the agent says so (`nativeListed: false`), and no native claim ends, whatever the
+    others listed;
   - a heartbeat at the protocol's limit of 256 sessions may have been cut, and ends nothing.
 - **It is released** by its session, or by an administrator (§5).
 - **Its host goes.** Deleting a host deletes its claims. A host moved to another organization

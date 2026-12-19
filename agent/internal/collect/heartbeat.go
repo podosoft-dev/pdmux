@@ -168,9 +168,7 @@ func Heartbeat(ctx context.Context, config protocol.AgentConfig, deps Deps) prot
 	// nonNil on each: an injected collector may hand back a nil slice, and the
 	// frame that carries it is rejected whole.
 	out.Sessions = nonNil(sessions.Sessions)
-	if sessions.NativeListed {
-		out.NativeListed = &sessions.NativeListed
-	}
+	out.NativeListed = sessions.NativeListed
 	out.Usage = nonNil(usage)
 	out.Services = nonNil(services)
 	// Always set, never left nil: nil means "this agent does not report ports",
@@ -190,10 +188,7 @@ func SessionsAgain(ctx context.Context, deps Deps, beat *protocol.Heartbeat) {
 	beat.Sessions, beat.NativeListed = []protocol.MuxSession{}, nil
 	defer deps.recoverCollector("sessions")
 	reading := deps.sessionReader()(ctx)
-	beat.Sessions = nonNil(reading.Sessions)
-	if reading.NativeListed {
-		beat.NativeListed = &reading.NativeListed
-	}
+	beat.Sessions, beat.NativeListed = nonNil(reading.Sessions), reading.NativeListed
 }
 
 func (d Deps) sessionReader() func(ctx context.Context) SessionReading {

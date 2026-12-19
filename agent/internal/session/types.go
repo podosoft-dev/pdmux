@@ -209,6 +209,9 @@ type Reply struct {
 	NoticeSeq      uint64   `json:"noticeSeq,omitempty"`
 	NoticeEpoch    string   `json:"noticeEpoch,omitempty"`
 	NoticesDropped uint64   `json:"noticesDropped,omitempty"`
+	// Partial says that a merged list left out an engine that may be running: its
+	// sessions are not in Sessions. The client sets it; it never crosses the socket.
+	Partial bool `json:"-"`
 	// Clipboard is what a program copied (OSC 52), in a reply of type
 	// ReplyClipboard to the viewer a person is using. Older agents pass over a
 	// reply of a type they do not know.

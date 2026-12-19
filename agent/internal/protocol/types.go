@@ -455,6 +455,7 @@ type Heartbeat struct {
 	Notices *[]SessionNotice `json:"notices,omitempty"`
 	// NativeListed says the native engine answered for this beat, so Sessions holds
 	// every native session there is, none included. nil is "not known", never "none".
+	// false: Sessions names some, and an engine that may hold others did not answer.
 	NativeListed *bool `json:"nativeListed,omitempty"`
 }
 

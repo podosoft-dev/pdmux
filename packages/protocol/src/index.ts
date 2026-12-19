@@ -609,6 +609,9 @@ export const heartbeatSchema = z.object({
 	 * the host has, none included. ⚠ ABSENT IS "NOT KNOWN", never "none": an agent older than
 	 * 0.1.54, or an engine that did not answer. Without it a host whose last native session ended
 	 * looks like one that could not be asked, and what belongs to that session waits for a day.
+	 *
+	 * `false`: `sessions` names some, and an engine that may hold others did not answer (after an
+	 * update a host can run several). It overrules the list: a session it does not name may live.
 	 */
 	nativeListed: z.boolean().optional(),
 });

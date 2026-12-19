@@ -503,7 +503,8 @@ export class ClaimsService {
    * - native: the agent leaves native sessions out of a beat when the engine does not
    *   answer. A beat proves the engine answered only when it lists at least one native
    *   session or says so (`nativeListed`, from agent 0.1.54); only such a beat ends a native
-   *   claim. Otherwise the claim ends with its lifetime.
+   *   claim. Otherwise the claim ends with its lifetime. `nativeListed: false` overrules the
+   *   list: one of the host's engines answered and another, which may hold the session, did not.
    * - a list at the protocol's cap (256) may have been cut, so it ends nothing.
    *
    * It also keeps the session's name current: a renamed session's claims show the new name.
@@ -519,7 +520,7 @@ export class ClaimsService {
       }
     }
     const cut = sessions.length >= HEARTBEAT_SESSIONS_MAX;
-    const nativeAnswered = nativeListed === true || sessions.some((session) => sessionKeyOf(session, "native") !== null);
+    const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const ended: WorkClaim[] = [];
     const renamed: WorkClaim[] = [];
     for (const row of rows) {

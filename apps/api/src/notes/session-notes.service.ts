@@ -480,7 +480,7 @@ export class SessionNotesService {
         if (key !== null) live.set(`${backend}/${key}`, nameLine(session.name));
       }
     }
-    const nativeAnswered = nativeListed === true || sessions.some((session) => sessionKeyOf(session, "native") !== null);
+    const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const nameOf = (row: { backend: string; sessionKey: string }): string | undefined => live.get(`${row.backend}/${row.sessionKey}`);
     const ended = (row: { backend: string; sessionKey: string }): boolean => nameOf(row) === undefined && (row.backend === "tmux" || nativeAnswered);
     /** The ended sessions, each once, whichever end of their notes named them. */

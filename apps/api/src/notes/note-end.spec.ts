@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { MuxSession } from "@pdmux/protocol";
 
 import { AgentIngestService } from "../agents/agent-ingest.service";
-import { HOST_A, HOST_B, native, NATIVE_1, ORG, tmux } from "../claims/testing/claims-harness";
+import { HOST_A, HOST_B, native, NATIVE_1, NATIVE_2, ORG, tmux } from "../claims/testing/claims-harness";
 import { Host } from "../hosts/host.entity";
 import type { ExchangeEnd } from "./note-exchange";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
@@ -133,6 +133,19 @@ describe("[TC-PDCOORD-199] a host's last native session takes its notes and its 
     await reported(h, { sessions: [billing], nativeListed: true });
     expect(await left(h)).toEqual({ notes: 0, claims: 0 });
     expect((await h.notes.exchange(ORG, A3)).notes.map((note) => end(note.to))).toEqual([["agent", true, new Date(h.clock.now).toISOString()]]);
+  });
+
+  it("[TC-PDCOORD-200] a report that says an engine did not answer ends nothing, though it names another native session", async () => {
+    const h = await harness();
+    const billing = tmux("$3", "billing");
+    await reported(h, { sessions: [billing, native(NATIVE_1, "agent"), native(NATIVE_2, "other")], nativeListed: true });
+    await say(h, A3, AN, "for a session of the engine that stalls");
+    await h.service.set(ORG, AN, { repo: "acme/app", paths: ["src/**"], stage: "implement" });
+    await reported(h, { sessions: [billing, native(NATIVE_2, "other")], nativeListed: false });
+    expect(await left(h)).toEqual({ notes: 1, claims: 1 });
+    // An older agent says nothing: a list that names a native session is the engine's answer, as before.
+    await reported(h, { sessions: [billing, native(NATIVE_2, "other")] });
+    expect(await left(h)).toEqual({ notes: 0, claims: 0 });
   });
 });
 

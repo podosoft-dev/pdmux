@@ -153,9 +153,11 @@ Carries resources, sessions, agent usage and service probes in one frame.
   discriminated union on an older server, while an unknown field is stripped.
 - `nativeListed` (optional, in `heartbeat` only, agent 0.1.54) is `true` when the session engine
   answered for this report, so that `sessions[]` holds every native session there is, none
-  included. It is never sent as `false`: absent, from an older agent or from one whose engine did
-  not answer, it says nothing, and a list without native sessions then ends nothing. On it the
-  server ends the notes and claims of a native session the list does not name.
+  included. On it the server ends the notes and claims of a native session the list does not name.
+  `false` says that one of the host's engines did not answer (an update can leave several running):
+  `sessions[]` may lack native sessions, and none ends, whatever the list names. Absent, from an
+  older agent or from one whose only engine did not answer, it says nothing, and a list without
+  native sessions then ends nothing.
 - `hookState` (optional, in `heartbeat` only) says whether each coding CLI the agent supports
   hooks for (`claude`, `codex`, `opencode`) has the hooks pdmux relies on:
   `{ checkedAt, programs: [{ id, state, found?, expected?, version }] }`. `state` is `installed`,

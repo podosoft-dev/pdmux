@@ -511,7 +511,13 @@ func New(options Options) *Agent {
 					reading.Sessions = append(reading.Sessions, entry)
 				}
 			}
-			reading.NativeListed = err == nil && allNatives(ctx, options.NativeSessions, reply.Sessions)
+			if err == nil {
+				// On this word the server ends what belongs to the sessions the beat does not
+				// name. An engine that did not answer may hold some, and a list past the
+				// protocol's cap is cut below.
+				listed := !reply.Partial && len(reply.Sessions) <= 256
+				reading.NativeListed = &listed
+			}
 			if len(reading.Sessions) > 256 {
 				reading.Sessions = reading.Sessions[len(reading.Sessions)-256:]
 			}

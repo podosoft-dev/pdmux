@@ -45,8 +45,9 @@ When the last native session of a host ends, its notes end on the host's next re
 0.1.54 says in the report that its session engine answered, so a list without a native session means
 that there is none. Without that word (an older agent, or an engine that could not be asked) a report
 that lists no native session proves nothing: the session then reads as running until another native
-session is reported, and its notes keep their 24 hours; with 0 they are removed after those. Claims
-follow the same rule.
+session is reported, and its notes keep their 24 hours; with 0 they are removed after those. After an
+update a host can run several engines: when one of them does not answer, the report says that too, and
+no native session ends on it. Claims follow the same rule.
 
 It is an organization setting, changed by whoever changes the other retention settings (the fleet's
 administrator), and no agent is told about it. A new value takes effect at the next cleanup, which

@@ -4,11 +4,15 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"syscall"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/semver"
 )
@@ -104,29 +108,53 @@ type engineList struct {
 
 // lists asks every engine for its sessions, Root's shown by catalog name.
 func (c *Client) lists(ctx context.Context) ([]engineList, error) {
-	return c.listsWith(ctx, false)
+	lists, _, err := c.listsWith(ctx, false)
+	return lists, err
 }
 
 // listsWith is lists, asking for each session's Activity when activity is set.
 // An engine older than Activity answers without it.
-func (c *Client) listsWith(ctx context.Context, activity bool) ([]engineList, error) {
-	var lists []engineList
+//
+// partial says that an engine left out of the answer may be running: what it holds is
+// unknown, which is not the same as nothing.
+func (c *Client) listsWith(ctx context.Context, activity bool) (lists []engineList, partial bool, err error) {
 	for _, dir := range engineDirs(c.Root) {
 		reply, err := c.requestAt(ctx, dir, Request{Action: "list", Activity: activity})
 		if err != nil {
 			if c.skippable(dir, err) {
+				partial = partial || !engineGone(ctx, dir)
 				continue
 			}
-			return nil, err
+			return nil, false, err
 		}
 		if dir == c.Root {
 			if err := c.applyNames(&reply); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 		}
 		lists = append(lists, engineList{dir: dir, reply: reply})
 	}
-	return lists, nil
+	return lists, partial, nil
+}
+
+// engineGone says that nothing serves in dir: no endpoint there, or one that nothing listens
+// on. Any other failure to connect (no time left, a full queue) is an engine that may be there,
+// and so is one that takes a connection now and did not answer a moment ago.
+func engineGone(ctx context.Context, dir string) bool {
+	raw, err := os.ReadFile(filepath.Join(dir, "endpoint.json"))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	var metadata endpoint
+	if json.Unmarshal(raw, &metadata) != nil || metadata.Address == "" {
+		return false
+	}
+	connection, err := dial(ctx, metadata.Address)
+	if err == nil {
+		connection.Close()
+		return false
+	}
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func (c *Client) Request(ctx context.Context, r Request) (Reply, error) {
@@ -163,14 +191,14 @@ func (c *Client) Request(ctx context.Context, r Request) (Reply, error) {
 }
 
 func (c *Client) listAll(ctx context.Context, activity bool) (Reply, error) {
-	lists, err := c.listsWith(ctx, activity)
+	lists, partial, err := c.listsWith(ctx, activity)
 	if err != nil {
 		return Reply{}, err
 	}
 	if len(lists) == 0 {
 		return Reply{}, fmt.Errorf("SESSION_ENGINE_NOT_RUNNING")
 	}
-	merged := Reply{Protocol: Protocol, Type: "result"}
+	merged := Reply{Protocol: Protocol, Type: "result", Partial: partial}
 	seen := make(map[string]bool)
 	for _, list := range lists {
 		if merged.Version == "" || newerVersion(list.reply.Version, merged.Version) {

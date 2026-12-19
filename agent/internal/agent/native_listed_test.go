@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/collect"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
@@ -88,7 +87,7 @@ func TestNativeListed(t *testing.T) {
 		}
 	})
 
-	t.Run("[TC-PDCOORD-199] not while an older engine that may hold sessions does not answer, though the new one says none", func(t *testing.T) {
+	t.Run("[TC-PDCOORD-200] not while an older engine that may hold sessions does not answer, whatever the new one names", func(t *testing.T) {
 		root := t.TempDir()
 		client, _ := engineAt(t, root)
 		slot := filepath.Join(root, "slots", strings.Repeat("ab", 12))
@@ -123,54 +122,52 @@ func TestNativeListed(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(slot, "endpoint.json"), endpoint, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		list := func() bool {
+		// partial is the list's own word, read past the beat's bounds.
+		partial := func() bool {
 			t.Helper()
 			reply, err := client.Request(context.Background(), nativeSession.Request{Action: "list"})
-			if err != nil || len(reply.Sessions) != 0 {
-				t.Fatalf("the client's own list: %+v, %v: this test is about a list that leaves the slot out", reply.Sessions, err)
+			if err != nil {
+				t.Fatal(err)
 			}
-			return allNatives(context.Background(), client, reply.Sessions)
+			return reply.Partial
 		}
-		if beat := read(t, client, 1); beat.NativeListed != nil {
-			t.Errorf("a slot did not answer: listed %v", *beat.NativeListed)
+		if beat := read(t, client, 1); beat.NativeListed == nil || *beat.NativeListed || len(natives(beat)) != 0 {
+			t.Errorf("a slot did not answer: listed %v, %v", beat.NativeListed, natives(beat))
 		}
-		// Passed over by the list, and back a moment later with a session the list does not name.
-		asked.Store(0)
-		says.Store(func(n int32) string {
-			if n == 1 {
-				return ""
-			}
-			return `{"protocol":1,"sessions":[{"id":"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa","name":"old"}]}`
-		})
-		if list() || asked.Load() < 2 {
-			t.Errorf("a session the list left out was not seen (%d questions)", asked.Load())
+		// The same with a session of the engine that does answer: what the beat names is not all there is.
+		attachment, err := client.Attach(context.Background(), nativeSession.Request{Action: "create", Name: "new", Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		attachment.Close()
+		if beat := read(t, client, 1); beat.NativeListed == nil || *beat.NativeListed || len(natives(beat)) != 1 {
+			t.Errorf("one engine answered and one did not: listed %v, %v", beat.NativeListed, natives(beat))
 		}
 		says.Store(func(int32) string { return `{"protocol":1,"sessions":[]}` })
-		if !list() {
-			t.Error("an older engine that has none kept the list unknown")
+		if beat := read(t, client, 1); !listed(beat) || len(natives(beat)) != 1 {
+			t.Errorf("an older engine that has none: listed %v, %v", beat.NativeListed, natives(beat))
 		}
 		// No time left is not "nothing there".
 		expired, cancel := context.WithCancel(context.Background())
 		cancel()
-		if noEngineHasOne(expired, client) {
+		if reply, err := client.Request(expired, nativeSession.Request{Action: "list"}); err == nil && !reply.Partial {
 			t.Error("without the time to ask, none was said to be all")
 		}
-		// An engine that takes the question and is silent: the beat does not wait for it.
-		says.Store(func(int32) string { time.Sleep(3 * time.Second); return "" })
-		if began := time.Now(); allNatives(context.Background(), client, nil) || time.Since(began) > 2*time.Second {
-			t.Errorf("a silent engine: said to have none, or waited for %s", time.Since(began))
-		}
-		// Its engine was killed and left both files behind: nothing runs there, so "none" is the answer.
+		// Its engine was killed and left both files behind: nothing runs there.
 		listener.Close()
-		if beat := read(t, client, 1); !listed(beat) {
+		if partial() {
 			t.Error("a stopped engine's leftover kept the list unknown")
+		}
+		if beat := read(t, client, 1); !listed(beat) {
+			t.Error("a stopped engine's leftover kept the beat's word back")
 		}
 	})
 
 	t.Run("[TC-PDCOORD-199] a beat that reads its sessions again says what the second reading knows", func(t *testing.T) {
-		answered := true
+		yes := true
+		answered := &yes
 		deps := collect.Deps{Sessions: func(context.Context) collect.SessionReading {
-			defer func() { answered = !answered }()
+			defer func() { answered = nil }()
 			return collect.SessionReading{NativeListed: answered}
 		}}
 		beat := protocol.NewHeartbeat()
