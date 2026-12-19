@@ -51,7 +51,7 @@ const definition = (name: string): Record<string, unknown> => ({
 });
 
 /** Starts a run that waits on its question, and cleans the run, the workflow and the flag up. */
-async function withWaitingRun(request: APIRequestContext, body: (runId: string) => Promise<void>): Promise<void> {
+async function withWaitingRun(page: Page, request: APIRequestContext, body: (runId: string) => Promise<void>): Promise<void> {
   const capabilities = (await (await request.get("/api/account/capabilities")).json()) as { appFlags?: { workflowsEnabled?: boolean } };
   const flagWas = capabilities.appFlags?.workflowsEnabled ?? false;
   let workflowId = "";
@@ -73,9 +73,20 @@ async function withWaitingRun(request: APIRequestContext, body: (runId: string) 
       .toBe("waiting");
     await body(runId);
   } finally {
-    if (runId) await request.post(`/api/workflows/runs/${runId}/cancel`, { data: {} });
-    if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
-    await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+    // Nobody reads the run while it is deleted: an open page reads again when a workflow changes, and gets a 404.
+    await page.goto("about:blank").catch(() => undefined);
+    try {
+      if (runId) {
+        await request.post(`/api/workflows/runs/${runId}/cancel`, { data: {} });
+        // The answered run goes on by itself, and a workflow with an open run cannot be deleted.
+        await expect
+          .poll(async () => ((await (await request.get(`/api/workflows/runs/${runId}`)).json()) as { run?: { status: string } }).run?.status ?? "gone", { timeout: 20_000 })
+          .toMatch(/^(?:succeeded|failed|cancelled|gone)$/);
+      }
+    } finally {
+      if (workflowId) await request.delete(`/api/workflows/${workflowId}`);
+      await request.put("/api/account/settings", { data: { workflowsEnabled: flagWas } });
+    }
   }
 }
 
@@ -139,7 +150,7 @@ test("[TC-PDWEB-355] a step on a host with hooks behind shows one quiet line wit
   await page.setViewportSize({ width: 1440, height: 900 });
   await mockAppearance(page, null);
   await page.context().addCookies([{ name: "locale", value: "ko", url: baseURL ?? "http://localhost:5001" }]);
-  await withWaitingRun(request, async (runId) => {
+  await withWaitingRun(page, request, async (runId) => {
     await notedRun(page, runId);
     const note = await openWait(page, runId, true);
     expectPlainKorean(await note.locator("p").first().innerText());
@@ -161,7 +172,7 @@ test.describe("on a phone", () => {
     await mockAppearance(page, null);
     const url = baseURL ?? "http://localhost:5001";
     await page.context().addCookies([{ name: "locale", value: "en", url }]);
-    await withWaitingRun(request, async (runId) => {
+    await withWaitingRun(page, request, async (runId) => {
       await notedRun(page, runId);
       let note = await openWait(page, runId, true);
       await expect(note.locator("p").first()).toHaveText(EN);
