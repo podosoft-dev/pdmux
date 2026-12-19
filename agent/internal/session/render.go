@@ -213,8 +213,12 @@ func (e *Engine) render(s *running, v *View, full bool) {
 	}
 	if len(v.frames) > 0 {
 		select {
-		case <-v.frames:
+		case lost := <-v.frames:
 			full = true
+			// Modes the viewer never got are written again below.
+			if lost.Screen != nil && lost.Screen.modes {
+				v.lastModes = ""
+			}
 		default:
 		}
 	}
@@ -295,8 +299,12 @@ func (e *Engine) render(s *running, v *View, full bool) {
 		b.WriteString("\x1b[?1049h\x1b[?7l\x1b[0m\x1b[2J")
 		full = true
 	}
+	// The modes go out when this viewer has not got them or they changed, never
+	// because the screen is redrawn: a terminal told to report its focus reports it
+	// at once, and the program behind a redraw would hear that it lost the focus.
 	modes := inputModes(s, v)
-	if full || modes != v.lastModes {
+	writeModes := modes != v.lastModes
+	if writeModes {
 		b.WriteString(modes)
 	}
 	for y, row := range rows {
@@ -324,7 +332,7 @@ func (e *Engine) render(s *running, v *View, full bool) {
 	v.last = rows
 	v.lastModes = modes
 	owner := s.owner == v
-	v.offer(Reply{Type: "screen", Screen: &Screen{Data: b.String(), Sequence: s.sequence, Cols: v.cols, Rows: v.rows, CanvasCols: s.cols, CanvasRows: s.rows, X: v.x, Y: v.y, Follow: v.follow, Alternate: s.vt.IsAltScreen(), History: v.history, Owner: &owner}})
+	v.offer(Reply{Type: "screen", Screen: &Screen{modes: writeModes, Data: b.String(), Sequence: s.sequence, Cols: v.cols, Rows: v.rows, CanvasCols: s.cols, CanvasRows: s.rows, X: v.x, Y: v.y, Follow: v.follow, Alternate: s.vt.IsAltScreen(), History: v.history, Owner: &owner}})
 }
 
 func trimHistory(terminal *vt.Emulator) {

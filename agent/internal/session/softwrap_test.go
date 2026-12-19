@@ -282,6 +282,8 @@ func TestNativeSoftWrapGolden(t *testing.T) {
 	t.Run("[TC-PDTERM-188] the frame the browser copy test uses is the renderer's", func(t *testing.T) {
 		e, s, v := wrapSession(t, 40, 6)
 		long := "A" + wrapDigits(70) + "Z"
+		// As a viewer that has nothing yet gets it: with the terminal modes.
+		v.lastModes = ""
 		data := draw(t, e, s, v, "first "+long+"\r\n"+strings.Repeat("k", 39)+"가나다\r\n$ ", true)
 		path := filepath.Join("testdata", "soft-wrap-frame.txt")
 		if os.Getenv("PDMUX_UPDATE_GOLDEN") == "1" {

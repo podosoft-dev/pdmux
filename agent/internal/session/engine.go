@@ -125,8 +125,9 @@ type View struct {
 	last        []string
 	historyRows []string
 	pasting     bool
-	lastModes   string
-	frames      chan Reply
+	// lastModes is the input modes this viewer was sent, "" before the first.
+	lastModes string
+	frames    chan Reply
 	// clipboard is the newest text a program copied for this viewer (clipboard.go).
 	clipboard chan string
 	done      chan struct{}
@@ -700,7 +701,7 @@ func (v *View) Apply(r Request) error {
 		v.last = nil
 		v.follow = v.history == 0
 	case "refresh":
-		v.last = nil
+		v.last, v.lastModes = nil, ""
 	default:
 		return fmt.Errorf("INVALID_SESSION_ACTION")
 	}

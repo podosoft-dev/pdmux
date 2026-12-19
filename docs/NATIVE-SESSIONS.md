@@ -129,7 +129,9 @@ that viewer draws. Attaching, reconnecting, focusing or becoming visible changes
 neither the owner nor the size. When the owner leaves, the size stays and the session
 has no owner until one of the rules above applies. After the last viewer leaves, the
 size remains. The agent tells every viewer the session's size and whether it owns it
-(the `size` frame) whenever either changes.
+(the `size` frame) whenever either changes. A viewer is sent the terminal modes when it has
+not got them or they changed, not with every redraw, so a program that asked for focus
+reports hears nothing when the owner changes.
 
 A passive viewer, one opened with `passive` on its target, never becomes the owner,
 never changes the size and does not count when deciding whether a viewer is alone. The

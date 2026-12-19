@@ -119,6 +119,9 @@ type Screen struct {
 	// CanvasRows). Helpers before size owners never set it, which is how the
 	// agent tells them apart.
 	Owner *bool `json:"owner,omitempty"`
+	// modes is whether Data writes the input modes, for the engine alone: a frame
+	// its viewer never got takes them with it.
+	modes bool
 }
 
 type Request struct {

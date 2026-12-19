@@ -1,6 +1,7 @@
 package session
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -334,4 +335,97 @@ func (l *ownerLab) activity() Activity {
 	l.e.mu.Lock()
 	defer l.e.mu.Unlock()
 	return *l.e.sessions[l.id].activity()
+}
+
+// A viewer's terminal reports its focus the moment it is told to report it
+// (xterm: setting mode 1004 reports at once), so modes written again with a
+// redraw tell the program in the session that it lost the focus.
+func TestRedrawKeepsTerminalModes(t *testing.T) {
+	const reporting = "\x1b[?1004h"
+	t.Run("[TC-PDTERM-270] a redraw writes the terminal modes only to a viewer that has not got them", func(t *testing.T) {
+		lab, a := newOwnerLab(t, Request{Cols: 120, Rows: 40, Owners: true})
+		b := lab.attach(40, 12)
+		// show applies the newest screen as the viewer's terminal does: the one at
+		// the side of which nobody sits answers mode 1004 with "focus lost".
+		show := func(v *View) string {
+			t.Helper()
+			data := screen(t, v).Data
+			if v != lab.owner() && strings.Contains(data, reporting) {
+				lab.apply(v, Request{Action: "input", Data: "\x1b[O"})
+			}
+			return data
+		}
+		heard := func() string {
+			var text strings.Builder
+			for {
+				select {
+				case data := <-lab.written():
+					text.WriteString(data)
+				case <-time.After(50 * time.Millisecond):
+					return text.String()
+				}
+			}
+		}
+		show(a)
+		show(b)
+		lab.print("\x1b[?1049h\x1b[?1004h\x1b[?2004h")
+		for _, v := range []*View{a, b} {
+			if data := show(v); !strings.Contains(data, reporting) || !strings.Contains(data, "\x1b[?2004h") {
+				t.Fatalf("changed modes were not sent: %q", data)
+			}
+		}
+		if got := heard(); got != "\x1b[O" {
+			t.Fatalf("the program heard %q when it asked for the focus", got)
+		}
+
+		for _, turn := range []struct{ typist, other *View }{{b, a}, {a, b}, {b, a}} {
+			lab.apply(turn.typist, Request{Action: "input", Data: "x"})
+			for _, v := range []*View{turn.typist, turn.other} {
+				if data := show(v); !strings.Contains(data, "\x1b[2J") || strings.Contains(data, "?1004") {
+					t.Fatalf("after the owner changed the screen was not drawn whole, or with its modes: %q", data)
+				}
+			}
+		}
+		if got := heard(); got != "xxx" {
+			t.Fatalf("the program heard %q while the owner changed, want only the keys", got)
+		}
+
+		// Each frame is in the viewer's queue before the resize that draws the next.
+		cols := 90
+		next := func(printed string) string {
+			t.Helper()
+			lab.print(printed)
+			waitFor(t, func() bool { return len(a.Frames()) > 0 })
+			cols++
+			lab.apply(a, Request{Action: "resize", Cols: cols, Rows: 30})
+			return screen(t, a).Data
+		}
+		// A frame without modes takes none with it when the viewer does not read it.
+		if data := next("one"); strings.Contains(data, "?1004") {
+			t.Fatalf("the modes came again for a lost frame that held none: %q", data)
+		}
+		// One with modes does: the next frame has them, whether they went on or off.
+		for _, change := range []string{"\x1b[?1006h", "\x1b[?1006l"} {
+			want := strings.HasSuffix(change, "h")
+			if data := next(change); !strings.Contains(data, reporting) || strings.Contains(data, "\x1b[?1006h") != want {
+				t.Fatalf("modes of a lost frame did not arrive with the next one (%q): %q", change, data)
+			}
+		}
+
+		for why, v := range map[string]*View{"attached": lab.attach(50, 20), "passive": lab.attach(50, 20, passive)} {
+			if data := screen(t, v).Data; !strings.Contains(data, reporting) || !strings.Contains(data, "\x1b[?2004h") {
+				t.Fatalf("a viewer that just %s did not get the modes: %q", why, data)
+			}
+			v.Close()
+		}
+		a.Close()
+		a = lab.attach(120, 40)
+		if data := screen(t, a).Data; !strings.Contains(data, reporting) {
+			t.Fatalf("a viewer that came back did not get the modes: %q", data)
+		}
+		lab.apply(a, Request{Action: "refresh"})
+		if data := screen(t, a).Data; !strings.Contains(data, reporting) {
+			t.Fatalf("a viewer that asked for everything did not get the modes: %q", data)
+		}
+	})
 }
