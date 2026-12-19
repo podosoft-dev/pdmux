@@ -163,3 +163,33 @@ describe("an agent.run that did not come to its end", () => {
     }
   });
 });
+
+describe("a step that runs as a job of its host is announced as any other", () => {
+  const run = (id: string, config: Record<string, unknown> = {}) => ({ id, type: "agent.run", config: { prompt: "Fix it", timeLimitMinutes: 60, ...config } });
+  const suite = { id: "suite", type: "host.exec", config: { hostId: HOST, command: "suite", detached: true, timeLimitMinutes: 60 } };
+  const mend = { id: "mend", type: "delay", config: { ms: 1_000 } };
+  const exits = async (h: RunHarness, exitCode: number): Promise<void> => {
+    h.host.end(h.host.starts.at(-1)!.jobId, { exitCode });
+    await h.hear();
+  };
+
+  it("[TC-PDAUTO-520] the run as it starts, and a failure of a detached command or of a resumed conversation once, unless an edge takes it", async () => {
+    const before = { suite: [], work: [run("plan", { hostId: HOST, cwd: "app" })] };
+    for (const last of [suite, run("work", { resume: "plan" })]) {
+      const steps = [...before[last.id as keyof typeof before], last];
+      const line = steps.map((step, index): [string, string] => [steps[index - 1]?.id ?? "start", step.id]);
+      for (const taken of [false, true]) {
+        const h = await made();
+        const heard: string[] = [];
+        h.engine.setPorts({ events: { run: (_run, status) => void heard.push(status), stepFailed: (_run, step) => void heard.push(step.nodeId), approval: () => undefined, reminded: () => undefined, decided: () => undefined } });
+        await h.start(engineFlow(taken ? [...steps, mend] : steps, taken ? [...line, [last.id, "mend", "failure"]] : line));
+        expect(heard).toEqual(["running"]);
+        await h.hear();
+        if (last.id === "work") await exits(h, 0);
+        await exits(h, 1);
+        await h.later(2 * MINUTE);
+        expect(heard, `${last.id}, ${taken}`).toEqual(taken ? ["running", "succeeded"] : ["running", last.id, "failed"]);
+      }
+    }
+  });
+});
