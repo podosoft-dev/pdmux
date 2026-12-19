@@ -61,6 +61,35 @@ describe('a flag that skips approvals under a milder name', () => {
 		expect(hidden({ id: 'opencode', planArgs: ['--auto'], autoArgs: ['--dangerously-skip-permissions'] })).toEqual(['planArgs', 'autoArgs']);
 	});
 
+	it('[TC-PDAUTO-461] takes a flag many programs have for what it says elsewhere, in a command it does not know', () => {
+		const wrapper = { id: 'mine', command: 'my-cli', modelArgs: ['--model', '{}'], effortArgs: [], bypassArgs: [], planBypassArgs: [], autoArgs: [], acceptEditsArgs: [], planArgs: [] };
+		const codex = { ...wrapper, id: 'codex', command: 'codex' };
+		for (const args of [['--plan', '-s'], ['-a'], ['--effort', '{}', '-c'], ['--sandbox'], ['--config', '{}'], ['--config={}'], ['-c', '{}'], ['-s', '{}'], ['-a', '{}'], ['-a={}'], ['-c', '{}=never'], ['--sandbox', 'danger-{}']]) {
+			expect(hidden({ ...wrapper, planArgs: args }), args.join(' ')).toEqual([]);
+			// Codex itself is asked as before: what is not there yet can be the one that skips.
+			expect(hidden({ ...codex, planArgs: args }), `codex ${args.join(' ')}`).toEqual(['planArgs']);
+		}
+		for (const args of [
+			['-a', 'never'], ['-anever'], ['-s', 'danger-full-access'], ['--sandbox=danger-full-access'], ['-c', 'approval_policy="never"'], ['--config', 'sandbox_mode=danger-full-access'],
+			['-c', 'approval_policy={}'], ['--config', 'approval_policy = "{}"'], ['-csandbox_mode={}'], ['--ask-for-approval', '{}'], ['--ask-for-approval'],
+		]) expect(hidden({ ...wrapper, planArgs: args }), args.join(' ')).toEqual(['planArgs']);
+
+		expect(hidden({ ...wrapper, planArgs: ['-yaml'], autoArgs: ['-y=1'], acceptEditsArgs: ['-dy'] })).toEqual([]);
+		expect(hidden({ ...wrapper, planArgs: ['-y'] })).toEqual(['planArgs']);
+	});
+
+	it('[TC-PDAUTO-461] finds the letter that skips among others of one word, for the CLI that takes them so', () => {
+		const gemini = { id: 'gemini', command: 'gemini', modelArgs: ['-m', '{}'], effortArgs: [], bypassArgs: [], planBypassArgs: [], autoArgs: [], acceptEditsArgs: [], planArgs: [] };
+		for (const word of ['-dy', '-yd', '-dys', '-y']) expect(hidden({ ...gemini, planArgs: [word] }), word).toEqual(['planArgs']);
+		expect(hidden({ ...gemini, planArgs: ['-d', '-s', '--debug-yes', '-m=my-model', 'my-model'] })).toEqual([]);
+	});
+
+	it('[TC-PDAUTO-461] looks at the mode in Claude Code\'s settings that a workflow fills in, and not at an empty object there', () => {
+		const settings = (value: string): string[] => hidden({ effortArgs: ['--settings', value] });
+		for (const value of ['{}', '{"permissions":{"defaultMode":"{}"}}', '{"permissions": {"defaultMode" : "bypass{}"}}', '{"hooks":{},"permissions":{"defaultMode":"{}"}}']) expect(settings(value), value).toEqual(['effortArgs']);
+		for (const value of ['{"permissions":{}}', '{"env":{},"permissions":{"defaultMode":"plan"}}', '{"permissions":{"defaultMode":"plan{}"}}', '{"effortLevel":"{}"}', '/etc/settings-{}.json']) expect(settings(value), value).toEqual([]);
+	});
+
 	it('[TC-PDAUTO-443] makes a start of a stored definition ask for the permission to bypass, in the parts that hold it alone', () => {
 		const program = programCapsOfSpec(spec({ planArgs: ['--dangerously-skip-permissions'], effortArgs: ['--effort', '{}', '--dangerously-skip-permissions'] }), true, true);
 		const asks = (config: Record<string, string>): boolean => !startAsksNothing({ program: 'claude', ...config }, [program]);

@@ -13,11 +13,18 @@
  */
 import type { AiProgramSpec, ProgramPermissionMode } from './workflow-programs.js';
 
-/** A flag alone, a flag that does it with this value, or one whose value holds these words. */
+/** A flag alone, or with its value: this one, or JSON settings whose `mode` is this one. */
 export interface SkipFlag {
 	flag: string;
 	value?: string;
-	holds?: string;
+	mode?: string;
+	/**
+	 * A word many programs have for something else, `-s` or `-c`. Of a command pdmux does not know it counts only with the
+	 * whole value beside it, and one that takes none only as a word of its own.
+	 */
+	common?: true;
+	/** Counts among other letters in one word too: `-dy`. */
+	clusters?: true;
 }
 
 /** Codex's settings, which `-c` and `--config` take as `key=value`. */
@@ -28,28 +35,31 @@ export const SKIP_APPROVAL_FLAGS: Readonly<Record<string, readonly SkipFlag[]>> 
 		{ flag: '--dangerously-skip-permissions' },
 		{ flag: '--allow-dangerously-skip-permissions' },
 		{ flag: '--permission-mode', value: 'bypassPermissions' },
-		{ flag: '--settings', holds: 'bypassPermissions' },
+		{ flag: '--settings', mode: 'bypassPermissions' },
 	],
 	codex: [
 		{ flag: '--dangerously-bypass-approvals-and-sandbox' },
 		{ flag: '--yolo' },
-		...['--ask-for-approval', '-a'].map((flag) => ({ flag, value: 'never' })),
-		...['--sandbox', '-s'].map((flag) => ({ flag, value: 'danger-full-access' })),
-		...['--config', '-c'].flatMap((flag) => CODEX_SETTINGS.map((value) => ({ flag, value }))),
+		{ flag: '--ask-for-approval', value: 'never' },
+		{ flag: '-a', value: 'never', common: true },
+		...['--sandbox', '-s'].map((flag) => ({ flag, value: 'danger-full-access', common: true as const })),
+		...['--config', '-c'].flatMap((flag) => CODEX_SETTINGS.map((value) => ({ flag, value, common: true as const }))),
 	],
 	opencode: [{ flag: '--auto' }],
-	gemini: [{ flag: '--approval-mode', value: 'yolo' }, { flag: '--yolo' }, { flag: '-y' }],
+	gemini: [{ flag: '--approval-mode', value: 'yolo' }, { flag: '--yolo' }, { flag: '-y', common: true, clusters: true }],
 };
 
 /**
- * The flags of the CLI a definition starts, and of the ones its id and process names speak of. ⚠ THE COMMAND DECIDES:
- * one that is none of the known CLIs, as a wrapper script is, can start any of them, whatever the definition is called.
+ * The flags of the CLI a definition starts, and of the ones its id and process names speak of, and whether pdmux knows
+ * that CLI. ⚠ THE COMMAND DECIDES: one that is none of the known CLIs, as a wrapper script is, can start any of them,
+ * whatever the definition is called.
  */
-function flagsOf(spec: Pick<AiProgramSpec, 'id' | 'command' | 'processNames'>): readonly SkipFlag[] {
+function flagsOf(spec: Pick<AiProgramSpec, 'id' | 'command' | 'processNames'>): { flags: readonly SkipFlag[]; known: boolean } {
 	const command = spec.command.split('/').at(-1) ?? '';
 	const all = Object.keys(SKIP_APPROVAL_FLAGS);
 	const names = [command, spec.id, ...spec.processNames];
-	return (all.includes(command) ? all.filter((id) => names.includes(id)) : all).flatMap((id) => SKIP_APPROVAL_FLAGS[id] ?? []);
+	const known = all.includes(command);
+	return { flags: (known ? all.filter((id) => names.includes(id)) : all).flatMap((id) => SKIP_APPROVAL_FLAGS[id] ?? []), known };
 }
 
 /** A flag's name and its value in one argv word: `--flag=value`, and `-avalue` for one letter. */
@@ -66,18 +76,33 @@ function bare(value: string): string {
 
 /**
  * Whether these argv words hold one of the flags: alone, with `=` and its value, or with its value as the next word. A
- * value that is not there yet counts, as `{}` (a workflow fills it in) or as a flag at the end (what follows is its value).
+ * value that is not there yet counts, as `{}` (a workflow fills it in) or as a flag at the end (what follows is its value),
+ * but not of a `common` flag of a command that is not `known`.
  */
-export function hasSkipFlag(words: readonly string[], flags: readonly SkipFlag[] = Object.values(SKIP_APPROVAL_FLAGS).flat()): boolean {
+export function hasSkipFlag(words: readonly string[], flags: readonly SkipFlag[] = Object.values(SKIP_APPROVAL_FLAGS).flat(), known = true): boolean {
 	return words.some((word, index) => {
 		const { name, value = words[index + 1] } = flagWord(word);
-		return flags.some((known) => {
-			if (known.flag !== name) return false;
-			if ((known.value === undefined && known.holds === undefined) || value === undefined) return true;
-			if (known.holds !== undefined) return value.includes(known.holds) || value === '{}';
-			return bare(value) === known.value || fillsTo(value, known.value ?? '');
+		return flags.some((flag) => {
+			if (known && flag.clusters && /^-[a-z]+/i.exec(word)?.[0].includes(flag.flag.slice(1))) return true;
+			if (flag.flag !== name) return false;
+			const strict = flag.common === true && !known;
+			if (flag.value === undefined && flag.mode === undefined) return !strict || word === name;
+			if (value === undefined) return !strict;
+			if (flag.mode !== undefined) return value === '{}' || value.includes(flag.mode) || fillsMode(value, flag.mode);
+			return bare(value) === flag.value || (strict ? fillsSetting(value, flag.value ?? '') : fillsTo(value, flag.value ?? ''));
 		});
 	});
+}
+
+/** Whether a `key=value` setting whose key is written out can become `wanted`: `sandbox_mode={}`, and not `{}` alone. */
+function fillsSetting(value: string, wanted: string): boolean {
+	const key = wanted.slice(0, wanted.indexOf('=') + 1);
+	return key !== '' && bare(value).startsWith(key) && fillsTo(value, wanted);
+}
+
+/** Whether the mode in JSON settings has a part a workflow fills in that can make it `wanted`. A `{}` elsewhere in them is an empty object. */
+function fillsMode(settings: string, wanted: string): boolean {
+	return [...settings.matchAll(/"defaultMode"\s*:\s*"([^"]*)"/g)].some(([, mode = '']) => fillsTo(mode, wanted));
 }
 
 /** Whether a value with `{}` in it can become `wanted`: `model_reasoning_effort={}` never becomes an approval policy. */
@@ -91,8 +116,8 @@ const ASKING_ARGS = ['modelArgs', 'effortArgs', 'acceptEditsArgs', 'planArgs', '
 
 /** The argument lists of a definition, its two bypass modes' aside, that hold such a flag. */
 export function hiddenSkipFlags(spec: AiProgramSpec): Array<(typeof ASKING_ARGS)[number] | 'listModels'> {
-	const flags = flagsOf(spec);
-	return ([...ASKING_ARGS, 'listModels'] as const).filter((field) => hasSkipFlag(spec[field] ?? [], flags));
+	const { flags, known } = flagsOf(spec);
+	return ([...ASKING_ARGS, 'listModels'] as const).filter((field) => hasSkipFlag(spec[field] ?? [], flags, known));
 }
 
 /** What of a start adds such a flag: the mode it names, or that it names a model or an effort level. */
