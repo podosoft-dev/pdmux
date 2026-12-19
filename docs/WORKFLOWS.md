@@ -1617,6 +1617,11 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     run's folder was at no time since the note on its commit, or not on its branch, and the other
     worktree's reflog has the reset that `git stash push` leaves. So a run that commits in a worktree
     that was there before it, and not in its own folder, passes as `run-clean` with `own` 0.
+    Whether a worktree was there is read from the file git writes when it makes one, not from the dates
+    in its reflog.
+  - **Files left in a worktree made during the run** count in `run-uncommitted`, whoever made the
+    worktree, unless a CLI that pdmux started in another session was started in it: that session's own
+    check answers for them. Ignored files do not count, and neither does a worktree whose folder is gone.
   - **What nobody can be named for counts.** Leaving out work of the run would say it is pushed when
     it is lost, so without that evidence it counts as the run's, and the reason says that pdmux may
     not be able to tell who made it: commits of a worktree made during the run (the run's own, or

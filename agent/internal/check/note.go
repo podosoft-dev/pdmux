@@ -387,9 +387,25 @@ func (g *Git) heldElsewhere(ctx context.Context, top string) ([]string, error) {
 	return append(held, strings.Fields(output)...), nil
 }
 
-// otherHeads are git's names for the HEADs of the repository's other worktrees
-// (main-worktree/HEAD, worktrees/<name>/HEAD). top is this worktree's top.
+// otherTree is another worktree of the repository: git's name for its HEAD
+// (main-worktree/HEAD, worktrees/<name>/HEAD) and git's folder for it, which the
+// main worktree has none of.
+type otherTree struct {
+	head, admin string
+}
+
+// otherHeads are git's names for the HEADs of the repository's other worktrees.
 func (g *Git) otherHeads(ctx context.Context, top string) ([]string, error) {
+	trees, err := g.otherTrees(ctx, top)
+	names := make([]string, 0, len(trees))
+	for _, tree := range trees {
+		names = append(names, tree.head)
+	}
+	return names, err
+}
+
+// otherTrees are the repository's other worktrees. top is this worktree's top.
+func (g *Git) otherTrees(ctx context.Context, top string) ([]otherTree, error) {
 	output, _, err := g.call(ctx, gitLocalLimit, []string{"rev-parse", "--git-common-dir", "--git-dir"}, nil)
 	if err != nil {
 		return nil, err
@@ -405,23 +421,23 @@ func (g *Git) otherHeads(ctx context.Context, top string) ([]string, error) {
 		dirs[i] = filepath.Clean(dir)
 	}
 	common, own := dirs[0], dirs[1]
-	var names []string
+	var trees []otherTree
 	if own != common {
-		names = append(names, "main-worktree/HEAD")
+		trees = append(trees, otherTree{head: "main-worktree/HEAD"})
 	}
 	entries, err := os.ReadDir(filepath.Join(common, "worktrees"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 	for _, entry := range entries {
-		if entry.IsDir() && filepath.Join(common, "worktrees", entry.Name()) != own {
-			names = append(names, "worktrees/"+entry.Name()+"/HEAD")
+		if admin := filepath.Join(common, "worktrees", entry.Name()); entry.IsDir() && admin != own {
+			trees = append(trees, otherTree{head: "worktrees/" + entry.Name() + "/HEAD", admin: admin})
 		}
 	}
-	if len(names) > noteTipsMax {
+	if len(trees) > noteTipsMax {
 		return nil, errTooMany
 	}
-	return names, nil
+	return trees, nil
 }
 
 // configuredUpstream is the full name of the checked-out branch's upstream,
@@ -530,6 +546,23 @@ func (s NoteStore) Read(id string) (*Note, error) {
 	return &note, nil
 }
 
+// Folders are the repositories' folders of the notes kept for sessions other
+// than this one.
+func (s NoteStore) Folders(backend, session string) map[string]bool {
+	folders := map[string]bool{}
+	entries, err := os.ReadDir(s.Dir)
+	if err != nil {
+		return folders
+	}
+	for _, entry := range entries {
+		note, err := s.Read(strings.TrimSuffix(entry.Name(), ".json"))
+		if err == nil && note.Top != "" && (note.Backend != backend || !strings.EqualFold(note.Session, session)) {
+			folders[filepath.ToSlash(note.Top)] = true
+		}
+	}
+	return folders
+}
+
 // Prune drops notes older than NoteMaxAge, and the oldest past noteMaxCount.
 func (s NoteStore) Prune(now time.Time) {
 	if s.Dir == "" || !s.private() {
@@ -588,6 +621,9 @@ type RunNote struct {
 	Err  error
 	// Backend and Session are the checked session's, compared with the note's.
 	Backend, Session string
+	// Others are the folders noted for other sessions: the work of other runs.
+	// Asked only about a worktree made since the note.
+	Others func() map[string]bool
 }
 
 // paths are the NUL-separated paths of a git call, and whether the output
@@ -664,6 +700,14 @@ func runChanges(ctx context.Context, rule protocol.SessionCheckRule, run RunNote
 		default:
 			uncommitted++
 		}
+	}
+
+	// Files left uncommitted in a worktree made since the note.
+	left, unsure := g.leftInLaterTrees(ctx, note, run.Others)
+	uncommitted += left
+	undecided += unsure
+	if expired(ctx) {
+		return Verdict(rule.ID, false, ReasonTimeLimit, nil)
 	}
 
 	// Files whose committed content changed since the note.

@@ -25,10 +25,29 @@ func byRun(t *testing.T, dir string, args ...string) {
 func before(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	gitAt(t, -60, dir, args...)
+	if args[0] != "worktree" {
+		return
+	}
+	made, err := filepath.Glob(filepath.Join(strings.TrimSpace(runGit(t, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")), "worktrees", "*", "commondir"))
+	if err != nil || len(made) == 0 {
+		t.Fatalf("no worktree of %s: %v", dir, err)
+	}
+	for _, file := range made {
+		then := time.Now().Add(-time.Minute)
+		if err := os.Chtimes(file, then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // gitAt runs git with its clock seconds from now.
 func gitAt(t *testing.T, seconds int64, dir string, args ...string) {
+	t.Helper()
+	gitOn(t, time.Now().Unix()+seconds, dir, args...)
+}
+
+// gitOn runs git with its clock at that second.
+func gitOn(t *testing.T, second int64, dir string, args ...string) {
 	t.Helper()
 	command := exec.Command("git", append([]string{"-C", dir}, args...)...)
 	for _, entry := range os.Environ() {
@@ -36,7 +55,7 @@ func gitAt(t *testing.T, seconds int64, dir string, args ...string) {
 			command.Env = append(command.Env, entry)
 		}
 	}
-	when := "@" + strconv.FormatInt(time.Now().Unix()+seconds, 10) + " +0000"
+	when := "@" + strconv.FormatInt(second, 10) + " +0000"
 	command.Env = append(command.Env, "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t",
 		"GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_AUTHOR_DATE="+when, "GIT_COMMITTER_DATE="+when)
 	if output, err := command.CombinedOutput(); err != nil {

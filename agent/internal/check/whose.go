@@ -2,6 +2,10 @@ package check
 
 import (
 	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -66,12 +70,83 @@ type headLogs struct {
 	others [][]logEntry
 }
 
+// since is whether the worktree was made after the note, or whether that cannot
+// be told. ⚠ BY THE FILE, NOT BY THE REFLOG: git writes commondir once, when it
+// makes the worktree, while the times in a reflog are whatever
+// GIT_COMMITTER_DATE said. One of the note's own second may have been made by
+// the run.
+func (t otherTree) since(note *Note) bool {
+	if t.admin == "" {
+		return false
+	}
+	info, err := os.Lstat(filepath.Join(t.admin, "commondir"))
+	return err != nil || info.ModTime().Unix() >= note.At/1000
+}
+
+// folder is where the worktree's files are, written as git names a top folder.
+func (t otherTree) folder() (string, error) {
+	link, err := os.ReadFile(filepath.Join(t.admin, "gitdir"))
+	if err != nil {
+		return "", err
+	}
+	file := strings.TrimRight(string(link), "\r\n")
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(t.admin, file)
+	}
+	folder := filepath.Dir(file)
+	if resolved, err := filepath.EvalSymlinks(folder); err == nil {
+		folder = resolved
+	}
+	return filepath.ToSlash(folder), nil
+}
+
+// leftInLaterTrees counts the files that differ from HEAD in the worktrees made
+// since the note, and the worktrees that cannot be read. One noted for another
+// session is that run's to answer for. One whose folder is gone holds nothing.
+func (g *Git) leftInLaterTrees(ctx context.Context, note *Note, others func() map[string]bool) (left, unsure int) {
+	trees, err := g.otherTrees(ctx, note.Top)
+	if err != nil {
+		return 0, 1
+	}
+	trees = slices.DeleteFunc(trees, func(tree otherTree) bool { return !tree.since(note) })
+	if len(trees) == 0 {
+		return 0, 0
+	}
+	noted := map[string]bool{}
+	if others != nil {
+		noted = others()
+	}
+	for _, tree := range trees {
+		folder, err := tree.folder()
+		if err != nil {
+			unsure++
+			continue
+		}
+		if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) || noted[folder] {
+			continue
+		}
+		output, _, err := NewGit(folder).call(ctx, gitLocalLimit, statusArgs, nil)
+		if err != nil {
+			unsure++
+			continue
+		}
+		left += len(parseStatus(output))
+	}
+	return left, unsure
+}
+
 // readLogs reads them in one read-only call, as heldElsewhere reads the stash.
 // ok=false is a list that may lack some: nothing can be told from it.
 func (g *Git) readLogs(ctx context.Context, note *Note, head string) (*headLogs, bool) {
-	names, err := g.otherHeads(ctx, note.Top)
+	trees, err := g.otherTrees(ctx, note.Top)
 	if err != nil {
 		return nil, false
+	}
+	var names []string
+	for _, tree := range trees {
+		if !tree.since(note) {
+			names = append(names, tree.head)
+		}
 	}
 	args := append([]string{"log", "--walk-reflogs", "--date=unix", "--format=%gd%x00%H%x00%P%x00%ct%x00%gs%x00%s", "--ignore-missing", "HEAD", "refs/stash"}, names...)
 	output, _, err := g.call(ctx, gitLocalLimit, append(args, "--"), nil)
@@ -106,11 +181,7 @@ func (g *Git) readLogs(ctx context.Context, note *Note, head string) (*headLogs,
 		}
 	}
 	for _, entries := range others {
-		// A worktree's reflog begins when the worktree does. One of the note's own
-		// second may have been made by the run.
-		if slices.ContainsFunc(entries, func(e logEntry) bool { return e.when < note.At/1000 }) {
-			logs.others = append(logs.others, entries)
-		}
+		logs.others = append(logs.others, entries)
 	}
 	return logs, true
 }

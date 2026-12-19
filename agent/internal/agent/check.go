@@ -171,6 +171,7 @@ func (c sessionChecker) runNote(command protocol.SessionCheck) check.RunNote {
 	if command.Backend == "native" {
 		run.Session = strings.ToLower(deref(command.SessionID))
 	}
+	run.Others = func() map[string]bool { return c.notes.Folders(run.Backend, run.Session) }
 	if command.StartNote != nil {
 		run.Note, run.Err = c.notes.Read(*command.StartNote)
 	}

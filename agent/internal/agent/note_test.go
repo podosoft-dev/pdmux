@@ -203,6 +203,20 @@ func TestSessionCheckerRunScope(t *testing.T) {
 		if got := reasons(restarted.run(context.Background(), request)); got != "ok run-clean:0,dirty:1,dirty:1" {
 			t.Fatalf("put back: %s", got)
 		}
+		// [TC-PDAUTO-462] A file left in a worktree made since is this run's, until a
+		// start in another session is noted there.
+		late := filepath.Join(physicalDir(t), "late")
+		noteGit(t, folder, "worktree", "add", "-q", "-b", "late", late)
+		if err := os.WriteFile(filepath.Join(late, "left.txt"), []byte("left\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := reasons(checker.run(context.Background(), request)); got != "ok run-uncommitted:1,dirty:1,dirty:1" {
+			t.Fatalf("a file left in a new worktree: %s", got)
+		}
+		runNoter(store, protocol.AgentDispatch{CommandID: "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e", Backend: "tmux", TmuxID: &other, Action: "start", NoteFolder: true}, nil)(context.Background(), late)
+		if got := reasons(checker.run(context.Background(), request)); got != "ok run-clean:0,dirty:1,dirty:1" {
+			t.Fatalf("the worktree of another session's run: %s", got)
+		}
 		// Another session's note, or none: cannot tell.
 		for name, note := range map[string]*string{"another session's": &elsewhere, "no": nil} {
 			asked := request

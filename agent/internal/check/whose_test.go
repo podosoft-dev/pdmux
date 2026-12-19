@@ -1,11 +1,14 @@
 package check
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
 // beside is upstreamed with a second worktree, on a branch of its own, that was
@@ -120,6 +123,24 @@ func TestRunChangesOfThisWorktree(t *testing.T) {
 		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 1)
 	})
 
+	t.Run("[TC-PDAUTO-453] a commit made in both folders is the run's", func(t *testing.T) {
+		// The same change on the same commit at the same second is the same commit.
+		work, other, _ := beside(t)
+		note := noted(t, work)
+		second := time.Now().Unix() + 5
+		for _, dir := range []string{other, work} {
+			put(t, dir, "both.txt", "both\n")
+			gitOn(t, second, dir, "add", "both.txt")
+			gitOn(t, second, dir, "commit", "-q", "-m", "both")
+		}
+		if mine, theirs := runGit(t, work, "rev-parse", "HEAD"), runGit(t, other, "rev-parse", "HEAD"); mine != theirs {
+			t.Fatalf("not one commit: %s%s", mine, theirs)
+		}
+		// On the run's branch it would count as that alone.
+		byRun(t, work, "reset", "-q", "--hard", "HEAD~1")
+		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 1)
+	})
+
 	t.Run("[TC-PDAUTO-453] it counts a commit nothing shows another worktree made", func(t *testing.T) {
 		// Made in a worktree that came after the note, by the run or by anybody.
 		work, other, root := beside(t)
@@ -162,6 +183,83 @@ func TestRunChangesOfThisWorktree(t *testing.T) {
 		note.Tips, note.TipsAll = nil, false
 		commits(t, other, "o.txt")
 		expectOwn(t, changes(t, note), false, ReasonRunStartPartial, 1, -1)
+	})
+}
+
+// A worktree the run made is known by the file git wrote then, and answers for
+// the files left in it.
+func TestRunLaterWorktrees(t *testing.T) {
+	t.Run("[TC-PDAUTO-462] a commit with an old date in a worktree the run made is still the run's", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		late := filepath.Join(root, "late")
+		gitAt(t, -3600, work, "worktree", "add", "-q", "-b", "late", late)
+		put(t, late, "l.txt", "lost\n")
+		gitAt(t, -3600, late, "add", "l.txt")
+		gitAt(t, -3600, late, "commit", "-q", "-m", "late")
+		expectOwn(t, changes(t, note), false, ReasonRunUnpushed, 1, 0)
+	})
+
+	t.Run("[TC-PDAUTO-462] a worktree from before keeps its commits whatever their dates say", func(t *testing.T) {
+		work, other, _ := beside(t)
+		note := noted(t, work)
+		if err := os.Remove(filepath.Join(work, ".git", "worktrees", "other", "logs", "HEAD")); err != nil {
+			t.Fatal(err)
+		}
+		commits(t, other, "o.txt")
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
+	})
+
+	t.Run("[TC-PDAUTO-462] files left in a worktree made since the note are not clean", func(t *testing.T) {
+		work, other, root := beside(t)
+		note := noted(t, work)
+		late := filepath.Join(root, "late")
+		byRun(t, work, "worktree", "add", "-q", "-b", "late", late)
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
+		// In the one from before they are somebody's.
+		put(t, other, "o.txt", "somebody's\n")
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
+		put(t, late, "a.txt", "changed\n")
+		put(t, late, "new.txt", "new\n")
+		expect(t, changes(t, note), false, ReasonRunUncommitted, 2)
+
+		// Gone with its files: nothing is left there to look at.
+		if err := os.RemoveAll(late); err != nil {
+			t.Fatal(err)
+		}
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
+		// A folder that is no worktree any more cannot be told.
+		if err := os.Mkdir(late, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, changes(t, note), false, ReasonRunStartPartial, 1)
+	})
+
+	t.Run("[TC-PDAUTO-462] the worktree another session's run started in is that run's", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		late := filepath.Join(root, "late")
+		byRun(t, work, "worktree", "add", "-q", "-b", "late", late)
+		put(t, late, "new.txt", "new\n")
+		theirs := noted(t, late)
+		store := NoteStore{Dir: filepath.Join(root, "notes")}
+		const id = "00000000-0000-4000-8000-000000000001"
+		check := func() protocol.SessionCheckVerdict {
+			t.Helper()
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			return runChanges(ctx, runRule(), RunNote{Note: &note, Backend: "tmux", Session: "$1", Others: func() map[string]bool { return store.Folders("tmux", "$1") }})
+		}
+		// Noted for the same session, it is this run's.
+		if err := store.Write(id, theirs, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, check(), false, ReasonRunUncommitted, 1)
+		theirs.Session = "$2"
+		if err := store.Write(id, theirs, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		expectOwn(t, check(), true, ReasonRunClean, 0, 0)
 	})
 }
 
