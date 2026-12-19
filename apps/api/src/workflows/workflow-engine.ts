@@ -1262,6 +1262,8 @@ export class WorkflowEngine {
     if (run.cleanupStatus === "running") await this.bumpCleanup(run);
     // Its job kept the run's place and its lock group (`hasPlace`): the next run may start now.
     else if (FINAL_RUN.includes(run.status)) await this.wakeNext(run);
+    // Closed on its own, in a run that is under way (`failUnbegun`).
+    else await this.bump(run);
   }
 
   /** Wires what other parts of pdmux report later; a port left out keeps its null default. */
@@ -2211,6 +2213,12 @@ export class WorkflowEngine {
       await this.finishRun(run, "handed-over", null, null, undefined, handed.nodeId);
       return;
     }
+    // ⚠ A FAILURE OF A STEP WHOSE NODE IS GONE IS NOT ON THE GRAPH: no edge takes it, and the frontier below would call the run done.
+    const lost = steps.find((step) => !step.cleanup && step.status === "failed" && !definition.nodes.some((node) => node.id === step.nodeId));
+    if (lost) {
+      await this.finishRun(run, "failed", lost.code ?? "STEP_FAILED", `${lost.nodeId}: ${lost.message ?? "failed"}`, undefined, lost.nodeId);
+      return;
+    }
     // A repeat group's pass moves on first; a group that ended is settled for the frontier below.
     const acted = { yet: run.startDueAt !== null || run.startToldAt !== null || hasActed(steps, definition) };
     if (await this.advanceGroups(run, definition, steps, acted)) steps = await this.repos.steps.find({ where: { runId } });
@@ -3112,7 +3120,7 @@ export class WorkflowEngine {
     }
     if (!node) {
       const message = "The node is not in the run's version";
-      await (cleanup ? this.failCleanupStep(run, definition, step, "NODE_MISSING", message) : this.closeStep(step, "failed", "NODE_MISSING", message));
+      await this.failUnbegun(run, definition, step, "NODE_MISSING", message);
       return;
     }
     // ⚠ AUTHORITY IS READ AGAIN AT EVERY STEP. A run outlives the moment it started,
@@ -3122,7 +3130,7 @@ export class WorkflowEngine {
     if (!tier || TIER_RANK[tier] < TIER_RANK[run.ownerTier ?? "read"]) {
       if (cleanup) {
         // The run has already ended; its clean-up fails at this step instead.
-        await this.failCleanupStep(run, definition, step, "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority before the clean-up finished");
+        await this.failUnbegun(run, definition, step, "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority before the clean-up finished");
         return;
       }
       await this.finishRun(run, "failed", "OWNER_AUTHORITY_REDUCED", "The workflow's owner lost authority while it ran");
@@ -6265,14 +6273,14 @@ export class WorkflowEngine {
   }
 
   /**
-   * Ends a step of a clean-up that could not begin, and moves the clean-up on. ⚠ NOBODY IS TOLD HOW A CLEAN-UP ENDS, so this is the
-   * only word of it: told as any failure is (`apply`), unless the clean-up goes on from it.
+   * Ends a step that could not begin, and moves its run or the clean-up on. Told as any failure is (`apply`), unless something goes on
+   * from it. ⚠ NOBODY IS TOLD HOW A CLEAN-UP ENDS, so there this is the only word of it.
    */
-  private async failCleanupStep(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep, code: string, message: string): Promise<void> {
+  private async failUnbegun(run: WorkflowRun, definition: WorkflowDefinition, step: WorkflowStep, code: string, message: string): Promise<void> {
     const ended = await this.closeStep(step, "failed", code, message);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
-    if (ended && !(node && failureTaken(definition, node, step.pass))) this.event((events) => events.stepFailed(run, step, code));
-    await this.bumpCleanup(run);
+    if (ended && !run.onlyNodeId && !(node && failureTaken(definition, node, step.pass))) this.event((events) => events.stepFailed(run, step, code));
+    await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
   }
 
   /** Ends an open step from outside its own look; false when it was not this call that ended it. */

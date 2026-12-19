@@ -207,6 +207,37 @@ describe("a failure in a repeat group whose edge led to no step that ran", () =>
   });
 });
 
+describe("a step of a run whose node is not there any more", () => {
+  const MINUTE = 60_000;
+  const wait = { id: "wait", type: "delay", config: { ms: MINUTE } };
+  const long = { id: "long", type: "delay", config: { ms: 60 * MINUTE } };
+
+  /** The run's own definition without the node `id`, as no edit of a run writes it. */
+  async function without(t: Awaited<ReturnType<typeof told>>, runId: string, raw: Json, id: string): Promise<void> {
+    const { nodes, edges, ...rest } = raw as { nodes: Json[]; edges: Json[] };
+    await t.f.db.getRepository(WorkflowRun).update({ id: runId }, { definition: JSON.stringify({ ...rest, nodes: nodes.filter((node) => node.id !== id), edges: edges.filter((edge) => edge.from !== id && edge.to !== id) }) });
+    t.f.clock.now += MINUTE;
+    await t.f.settle();
+    await Bun.sleep(20);
+  }
+
+  it("[TC-PDAUTO-557] fails, and the run fails with it instead of staying open, whatever else is under way", async () => {
+    for (const [name, raw] of [
+      ["alone", flow([command("first"), wait], [["start", "first"], ["first", "wait"]])],
+      ["beside another", flow([wait, long], [["start", "wait"], ["start", "long"]])],
+      ["in a repeat group", flow([{ id: "loop", type: "repeat", config: { max: 2 } }, command("body", { group: "loop" }), { ...wait, group: "loop" }], [["start", "loop"], ["body", "wait"]])],
+    ] as const) {
+      const t = await told();
+      const { id } = await t.f.start(raw);
+      await without(t, id, raw, "wait");
+      expect((await t.f.steps(id)).get("wait"), name).toMatchObject({ status: "failed", code: "NODE_MISSING" });
+      expect(await t.f.run(id), name).toMatchObject({ status: "failed", code: "NODE_MISSING", message: expect.stringContaining("wait") });
+      if (name === "beside another") expect((await t.f.steps(id)).get("long")).toMatchObject({ status: "cancelled", code: "RUN_ENDED" });
+      expect(t.events, name).toEqual([...(name === "beside another" ? [] : [START]), STEP, "workflow.run.failed"]);
+    }
+  });
+});
+
 describe("a step of a clean-up that could not begin", () => {
   const MINUTE = 60_000;
   const wait = { id: "wait", type: "delay", config: { ms: MINUTE } };
