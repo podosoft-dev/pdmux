@@ -229,6 +229,8 @@ type Engine struct {
 	// last is the most recently FINISHED job, kept for the same reason: a retry
 	// arriving after the outcome must see the outcome, not start a second attempt.
 	last *job
+	// ending runs before the process exits into another binary (SetEnding).
+	ending func()
 
 	// trial is this process's own, if it is on one (trial.go).
 	trial trialState
@@ -311,6 +313,14 @@ func (e *Engine) Dir() string { return e.dir }
 // Agent that is built from it. Call it once, before Run — it is not a live
 // switch, and nothing here re-reads it under a lock.
 func (e *Engine) SetPanes(panes func() (shell, session int)) { e.opt.Panes = panes }
+
+// SetEnding wires what has to be over before this process exits into another binary: the
+// shells it closed. Like SetReconnect it may come after Watch has begun.
+func (e *Engine) SetEnding(ending func()) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.ending = ending
+}
 
 // HandleUpdate implements agent.UpdateHandler.
 func (e *Engine) HandleUpdate(ctx context.Context, req agent.UpdateRequest) {
@@ -461,6 +471,12 @@ func (e *Engine) run(ctx context.Context, req agent.UpdateRequest) protocol.Upda
 func (e *Engine) restart() {
 	if e.opt.Settle > 0 {
 		time.Sleep(e.opt.Settle)
+	}
+	e.mu.Lock()
+	ending := e.ending
+	e.mu.Unlock()
+	if ending != nil {
+		ending()
 	}
 	// exit(0) and not a non-zero code: `Restart=always` relaunches either, but
 	// `Restart=on-failure` — which an operator may well have edited in — relaunches

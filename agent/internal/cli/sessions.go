@@ -74,6 +74,8 @@ func commandSessions(ctx context.Context, argv []string, deps Deps) int {
 			return exitRefused
 		}
 		err := session.ServeWithSpawn(ctx, root, AgentVersion, nativeShell)
+		// A shell this engine is still ending would outlive it, with nobody able to reach it.
+		term.FinishKills()
 		if err != nil {
 			fmt.Fprintln(deps.Stderr, err)
 			return exitFailed

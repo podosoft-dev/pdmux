@@ -19,6 +19,9 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == jobs.Argument {
 		os.Exit(run(os.Args[1:]))
 	}
+	if os.Getenv(asAgent) != "" {
+		os.Exit(run(os.Args[1:]))
+	}
 	os.Exit(m.Run())
 }
 

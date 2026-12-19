@@ -258,6 +258,11 @@ that one process. The session is reported as ended only after the shell's proces
 The agent does nothing more for programs the shell started: what the close event does to them is
 up to Windows, and a program that has left the console does not get it.
 
+A shell that ignores the signals, or the close event, is ended by force two seconds later. An agent
+or a session engine that is stopping or restarting into an update waits for that: it hangs up the
+terminals it closed, which is what a shell at its prompt ends at, and exits when their programs are
+gone, three seconds later at most. Sessions in the engine that nobody closed are not touched.
+
 ### What a terminal inherits
 
 A pane's child starts from the agent's environment without the variables that configure the

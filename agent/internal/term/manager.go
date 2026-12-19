@@ -171,6 +171,9 @@ type Manager struct {
 	// nanoseconds (ServerConnected); 0 before the first connection.
 	connectedAt atomic.Int64
 
+	// leaving is set by Leave: from then on nothing is sent and nothing opens.
+	leaving atomic.Bool
+
 	mu              sync.Mutex
 	terminals       map[string]*terminal
 	opening         map[string]uint64
@@ -341,6 +344,9 @@ func (m *Manager) SetBufferBytes(bytes int) {
 // fork and an ioctl, and doing it inline means an `input` that follows an `open`
 // on the same socket can no longer arrive while the terminal is still a promise.
 func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
+	if m.leaving.Load() {
+		return
+	}
 	switch f := frame.(type) {
 	case *protocol.TerminalOpen:
 		m.open(f.TermID, f.Target)
@@ -634,6 +640,14 @@ func (m *Manager) CloseAll() {
 	}
 }
 
+// Leave is CloseAll for a process about to exit while its connection is up. An
+// `exit` frame now would end the pane in the browser; without one the server sees
+// the connection drop and opens the pane again on the agent that starts next.
+func (m *Manager) Leave() {
+	m.leaving.Store(true)
+	m.CloseAll()
+}
+
 // pump owns one terminal's buffer for its whole life: it is the only goroutine
 // that touches the pane's bytes, which is what keeps the hot path lock-free.
 func (m *Manager) pump(termID string, t *terminal) {
@@ -834,7 +848,7 @@ func (m *Manager) fail(termID string, message string) {
 }
 
 func (m *Manager) emit(frame protocol.TerminalServerFrame) {
-	if m.send == nil {
+	if m.send == nil || m.leaving.Load() {
 		return
 	}
 	waited := m.sendLocked(frame)
