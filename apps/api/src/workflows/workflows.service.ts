@@ -372,7 +372,7 @@ function runView(run: WorkflowRun, names: ReadonlyMap<string, string>, groups?: 
 export function runForReader<T extends { steps: StepView[] } | { run: RunDetail }>(value: T, hostPaths: boolean): T {
   if (hostPaths) return value;
   if (!("steps" in value)) return { ...value, run: runForReader(value.run, false) };
-  return { ...value, steps: value.steps.map((step) => (step.output ? { ...step, output: withoutTranscripts(step.output) } : step)) };
+  return { ...value, steps: value.steps.map((step) => (step.output ? { ...step, output: withoutTranscripts(step.output, step.nodeType) } : step)) };
 }
 
 /**

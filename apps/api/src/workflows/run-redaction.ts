@@ -168,7 +168,7 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
   return {
     ...value,
     definition: definitionForSharedReader(value.definition),
-    steps: value.steps.map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output) }) as StepView), hostId: null })),
+    steps: value.steps.map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),

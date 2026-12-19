@@ -2286,18 +2286,22 @@ pdmux-report: {"costUsd": 0.42, "transcriptPath": "/home/me/.claude/projects/app
 ```
 
 - **The line** starts with `pdmux-report: ` (with the space) at its very beginning, holds one JSON object and is at most 4096 characters.
-  It may be printed as often as you like, with one key or both: **the last good value of each key counts**. It is read from all
+  It may be printed as often as you like, with any of the keys: **the last good value of each key counts**. It is read from all
   the output the host sent, not from the 16 KiB kept in `stdout`, and whether the command exits 0 or not.
 - **`costUsd`**: a number from 0 to 10000, US dollars. **`transcriptPath`**: an absolute path that ends in `.jsonl`, at most 1024
   characters, with no `..` and no control character. pdmux keeps the path. It reads the file only when a person asks for the
   conversation on the run's page (§3.20).
+- **`conversationId`** (a UUID) **with `totalCostUsd`** (0 to 10000): which conversation it was, and what that has cost in all so far.
+  For a script that goes on in one conversation over several attempts, steps or runs; see *A conversation that goes on* below.
 - **A value that does not fit is dropped**, the others are taken, and `output.reportProblem` says the first reason:
-  `{ code, message }` with `REPORT_COST_INVALID`, `REPORT_PATH_INVALID`, `REPORT_KEY_UNKNOWN`, `REPORT_NOT_JSON` or `REPORT_LINE_TOO_LONG`.
+  `{ code, message }` with `REPORT_COST_INVALID`, `REPORT_PATH_INVALID`, `REPORT_KEY_UNKNOWN`, `REPORT_NOT_JSON` or `REPORT_LINE_TOO_LONG`,
+  and of a total `REPORT_CONVERSATION_INVALID`, `REPORT_TOTAL_INVALID`, `REPORT_TOTAL_ALONE`, `REPORT_CONVERSATION_CHANGED` or `REPORT_TOTAL_BELOW`.
   It never changes how the step ends: the exit code decides, as before.
-- **On the step**: `output.costUsd`, `output.transcriptPath` and `output.reportProblem`, beside `exitCode`; on an earlier attempt, under
-  the same names.
-- **Who reads the path.** A reader at `operate` or above. One below it, and one who reads the run through a team share, gets no
-  `transcriptPath`, and of a line that begins with `pdmux-report: ` only its cost: `pdmux-report: {"costUsd": 0.42} [the rest is withheld]`.
+- **On the step**: `output.costUsd`, `output.conversationId`, `output.totalCostUsd`, `output.transcriptPath` and `output.reportProblem`,
+  beside `exitCode`; on an earlier attempt, under the same names.
+- **Who reads the path and the conversation's id.** A reader at `operate` or above. One below it, and one who reads the run through a team
+  share, gets neither `transcriptPath` nor a command's `conversationId`, and of a line that begins with `pdmux-report: ` only its costs:
+  `pdmux-report: {"costUsd": 0.42} [the rest is withheld]`.
   That goes for every such line in a step's output, a good report or not, with `report` on or off: in `stdout`, in an earlier attempt's, and where another
   step's output holds a copy of the line on a line of its own. Where the kept end of `stdout` begins inside a line, and after the
   place where the host cut a long output, a line that ends as a report does is taken for the rest of one. ⚠ **Nothing else is withheld**: a path
@@ -2305,12 +2309,35 @@ pdmux-report: {"costUsd": 0.42, "transcriptPath": "/home/me/.claude/projects/app
   approval asks and what a notice says are sent as the author wrote them, with whatever their templates took from this step.
 - **On the run**: `commandCostUsd`, the sum over every command step, every pass and every attempt, also those no longer listed. It is
   not part of `judgeCostUsd` (§3.5), and steps carried over from the run it continues are that run's.
-- ⚠ **`costUsd` is what this attempt cost**, because attempts are added up. A script that resumes one conversation on every try must report
-  only what is new since its last report: the CLI's total for the whole conversation, reported four times, is counted four times.
+- ⚠ **`costUsd` is what this attempt cost**, because attempts are added up. The CLI's total for a whole conversation, reported four times
+  as `costUsd`, is counted four times. A script that resumes one conversation reports `conversationId` and `totalCostUsd` instead.
 - ⚠ **It is an estimate.** Pass on the CLI's `total_cost_usd` and it is what the tokens would cost at API prices, not a bill.
 - ⚠ **Off by default, because a command's output is untrusted text.** Anything that can print such a line sets these values: a log, an
   issue's text, a file the command shows. Turn it on for your own script, whose output you know. `report` is for `host.exec` alone
   (`UNKNOWN_FIELD` on another node) and is `true` or `false`, never a template.
+
+**A conversation that goes on.** `claude -p --resume <id>` says in `total_cost_usd` what the conversation cost from its first turn on, not
+what this call did. Pass it on as it is, with the conversation's id (`session_id` in the CLI's JSON result), on one line:
+
+```
+pdmux-report: {"conversationId": "5b0c1f0e-8a53-4f5e-9d0b-2f7f6a1f9c11", "totalCostUsd": 1.73}
+```
+
+- pdmux remembers the highest total of each conversation, **per workflow**. The attempt's `output.costUsd` is what the total grew by since:
+  1.20, then 1.73, then 1.73 again are 1.20, 0.53 and 0. That holds over retries, the calls of §3.16.3, other steps and other runs of the
+  workflow, also for two steps that report at the same moment, and for an answer that comes late. An `agent.run`'s conversation is
+  remembered with them (§3.21).
+- **A total belongs to the conversation its own line names.** One without a `conversationId` on the line is not used
+  (`REPORT_TOTAL_ALONE`). A command that reports two conversations has the last one counted (`REPORT_CONVERSATION_CHANGED`); add up
+  the two and report a `costUsd` instead.
+- **With `costUsd` on the step as well, `costUsd` counts**, and the total only says how far the conversation has come.
+- **A total below the one before adds 0**, and `output.reportProblem` says `REPORT_TOTAL_BELOW`.
+- ⚠ **The CLI must count over the whole conversation.** Claude Code does so from 2.1.277 on; an older one starts at zero on every resume.
+  Report its number as `costUsd` then.
+- **What it cannot know.** A call that was killed or timed out before it printed its result reports nothing; the next total has that
+  cost in it. A fork (`--fork-session`) has a new id and starts with what its parent had cost, which is counted once more. The first
+  report of a conversation counts all of it, also what it cost before this workflow went on in it. A conversation that no step reported
+  for 90 days is forgotten, and counts whole again.
 
 #### 3.16.3 A command that is not finished yet: `retry.pending`
 

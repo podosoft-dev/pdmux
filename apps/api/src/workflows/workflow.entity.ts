@@ -557,3 +557,28 @@ export class WorkflowNotifyMemory {
   @Column({ type: "integer", default: 0 })
   held!: number;
 }
+
+/**
+ * What an AI conversation had cost in total when the workflow last heard of it (`cost-marks.ts`): the next total of it counts
+ * only what is above this. One row per workflow and conversation, removed with the workflow.
+ */
+@Entity("workflow_cost_marks")
+@Index("IDX_workflow_cost_marks_reported", ["reportedAt"])
+export class WorkflowCostMark {
+  @PrimaryColumn({ type: "uuid" })
+  workflowId!: string;
+
+  @ManyToOne(() => Workflow, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "workflowId" })
+  workflow?: Workflow;
+
+  @PrimaryColumn({ type: "uuid" })
+  conversationId!: string;
+
+  /** US dollars, the CLI's own estimate. Never moves down. */
+  @Column({ type: "double precision" })
+  totalCostUsd!: number;
+
+  @Column({ type: "timestamptz" })
+  reportedAt!: Date;
+}

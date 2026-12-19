@@ -1919,7 +1919,10 @@ describe("[TC-PDAUTO-370] the tools say what a command reported, and what a cost
     expect(text).toContain("report: true on a host.exec (off unless you set it, and refused on any other node)");
     expect(text).toContain("SETTING_TOO_LONG, whose message names the setting and its length");
     expect(text).toContain("retry.pending { exitCodes: 1 to 8 codes from 1 to 255, everySec: 30-3600, limitMinutes: 1-10080 }");
-    expect(text).toContain("reports only what is new since its last report");
+    expect(text).toContain("attempts are added up, so never the conversation's total");
+    // [TC-PDAUTO-500] the total has keys of its own, and pdmux counts what is new of it.
+    expect(text).toContain('\\"totalCostUsd\\": 1.73 } on one line instead of costUsd');
+    expect(text).toContain("pdmux counts what is new since the workflow's last report of that conversation");
     expect(text).toContain('pdmux-report: and a space, then one JSON object, { \\\"costUsd\\\": 0.42');
   });
 });

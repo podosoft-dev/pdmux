@@ -124,8 +124,7 @@ export function nextPendingCall(call: PendingCall): { at: Date; output: Output }
     firstStartedAt: firstStartedAt ?? sent.toISOString(),
     ...keptLost(step.output),
     // Where the conversation of the AI it ran is, and what it reported that could not be read: of the last call, as ever.
-    ...(ended.transcriptPath !== undefined ? { transcriptPath: ended.transcriptPath } : {}),
-    ...(ended.reportProblem !== undefined ? { reportProblem: ended.reportProblem } : {}),
+    ...Object.fromEntries(["conversationId", "transcriptPath", "reportProblem"].flatMap((key) => (ended[key] === undefined ? [] : [[key, ended[key]]]))),
   };
   // ⚠ NEVER SERVED AS A PART OF THE OUTPUT: `pendingView` takes it out, so no page has to know this key.
   held.pending = {

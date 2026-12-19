@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
-import { In, IsNull, LessThan, LessThanOrEqual, MoreThan, Not, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
+import { In, IsNull, LessThan, LessThanOrEqual, MoreThan, Not, type EntityManager, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
 import { viewClock } from "../hosts/host-clock";
 import { cliWords } from "./cli-words";
@@ -191,7 +191,8 @@ import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
-import { execReportOutput } from "./exec-report";
+import { conversationTotal, execReportOutput, withGrowth, type ExecReport } from "./exec-report";
+import { countingTotal, sweepCostMarks } from "./cost-marks";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
 import { auditedCall, endedPendingCall, keptPending, lastAlikeCall, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, withPendingKept } from "./exec-pending";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
@@ -4443,6 +4444,7 @@ export class WorkflowEngine {
     };
     let audited: Record<string, unknown>[] = [call];
     const summary = {
+      commandId,
       sent: result.sent,
       exitCode: result.exitCode,
       // A judgement is read from the whole output below; the step keeps no output of it.
@@ -4458,17 +4460,26 @@ export class WorkflowEngine {
     if (read) {
       // ⚠ A JUDGE INSIDE A TASK OR A WAIT (`questions`) KEEPS THE STEP'S OWN STATE: its answer is added beside it, never in its place.
       const verdict = read(result);
-      const kept = await this.writeAnswer(stepId, commandId, (held) => ({ output: { ...held, deskResult: { commandId, verdict } } }));
-      if (!kept && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict);
+      const written = await this.writeAnswer(stepId, commandId, (held) => ({ output: { ...held, deskResult: { commandId, verdict } } }));
+      if (written === "gone" && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict);
     } else {
       // ⚠ READ FROM THE WHOLE OUTPUT, as the first line is.
       const reported = report ? execReportOutput(result.stdout) : {};
       const verdict = judge ? readVerdict(result, judge) : null;
       // The earlier attempts, and the answers a judge has when it asks several times, stay on the step: this answer is written beside them.
-      const kept = await this.writeAnswer(stepId, commandId, (held) => {
+      const answer = (held: WorkflowStep["output"], counted: ExecReport): { output: Record<string, unknown> } | null => {
+        // ⚠ THE SAME ANSWER ONCE MORE, before the step has looked at the first: the total it reports has been counted by now, and
+        // read again it would come to nothing.
+        if (isRecord(held?.result) && held.result.commandId === commandId) return null;
         const { rows, kept: wait } = auditedCall(held, call, pending !== undefined && this.waitsOn(pending, held, result), this.now());
         audited = rows;
-        return { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...reported, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) } };
+        return { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...counted, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) } };
+      };
+      let kept = false;
+      await countingTotal(this.repos.steps.manager, run.workflowId, conversationTotal(reported), this.date(), async (growth, manager) => {
+        const written = await this.writeAnswer(stepId, commandId, (held) => answer(held, withGrowth(reported, growth)), manager);
+        kept = written !== "gone";
+        return written === "written";
       });
       if (!kept) {
         audited = [call];
@@ -4505,29 +4516,33 @@ export class WorkflowEngine {
   }
 
   /**
-   * Writes a command's answer onto the step that waits for it, beside what the step holds; false when it no longer waits for it.
+   * Writes a command's answer onto the step that waits for it, beside what the step holds: `gone` when it no longer waits for it,
+   * `there` when `answer` says with null that the step has this answer already.
    *
    * ⚠ ONTO THE ROW AS IT WAS READ, AND READ AGAIN WHEN THAT MOVED: what an earlier attempt cost may come in between (`addLateCost`)
    * and would be written over. The answer itself goes in whatever moves: without it the step would wait for good.
    */
-  private async writeAnswer(stepId: string, commandId: string, answer: (held: WorkflowStep["output"]) => { output: Record<string, unknown> }): Promise<boolean> {
+  private async writeAnswer(stepId: string, commandId: string, answer: (held: WorkflowStep["output"]) => { output: Record<string, unknown> } | null, manager?: EntityManager): Promise<"written" | "there" | "gone"> {
+    const steps = manager ? manager.getRepository(this.repos.steps.target) : this.repos.steps;
     for (let tries = 1; ; tries++) {
-      const step = await this.repos.steps.findOne({ where: { id: stepId, dispatchId: commandId } });
-      if (!step) return false;
+      const step = await steps.findOne({ where: { id: stepId, dispatchId: commandId } });
+      if (!step) return "gone";
+      const answered = answer(step.output);
+      if (!answered) return "there";
       const asRead = tries < ANSWER_TRIES ? { updatedAt: step.updatedAt } : {};
-      const moved = await this.repos.steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answer(step.output), updatedAt: this.date() }));
-      if (moved.affected) return true;
+      const moved = await steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answered, updatedAt: this.date() }));
+      if (moved.affected) return "written";
     }
   }
 
   /**
    * An AI's answer, or a command's report, that came after its step had given it up, or after a person tried the step again:
-   * what it cost still counts. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
+   * what it cost still counts, and of a conversation's total what that grew by. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
    * without what came since: the cost waits for it.
    */
-  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown }): Promise<void> {
-    const { costUsd } = late;
-    if (typeof costUsd !== "number") return;
+  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown; conversationId?: unknown; totalCostUsd?: unknown }): Promise<void> {
+    const total = conversationTotal(late);
+    if (typeof late.costUsd !== "number" && !total) return;
     for (let tries = 0; tries < LATE_COST_TRIES; tries++) {
       const step = await this.repos.steps.findOne({ where: { id: stepId } });
       if (!step) return;
@@ -4535,9 +4550,14 @@ export class WorkflowEngine {
         await new Promise((next) => setTimeout(next, LATE_COST_WAIT_MS));
         continue;
       }
-      const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" || step.nodeType === "agent.run" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
-      const moved = await this.repos.steps.update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
-      if (moved.affected) return;
+      const run = total ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
+      const written = await countingTotal(this.repos.steps.manager, run?.workflowId ?? "", run ? total : null, this.date(), async (growth, manager) => {
+        const costUsd = typeof late.costUsd === "number" ? late.costUsd : (growth?.costUsd ?? 0);
+        const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" || step.nodeType === "agent.run" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
+        const moved = await manager.getRepository(this.repos.steps.target).update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
+        return (moved.affected ?? 0) > 0;
+      });
+      if (written) return;
     }
   }
 
@@ -6821,6 +6841,7 @@ export class WorkflowEngine {
     await this.leaveDryRunFiles(old);
     await this.repos.runs.delete(old);
     await sweepNoticeMemory(this.repos.notifyMemory, now);
+    await sweepCostMarks(this.repos.steps.manager, now);
     await this.sweepQuietRuns(now);
     await this.refreshWatch();
     await this.sweepSavedFiles();

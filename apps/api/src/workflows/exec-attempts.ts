@@ -20,7 +20,7 @@ export const EXEC_ATTEMPTS_KEPT = 10;
 export const EXEC_ATTEMPT_TAIL = 2 * 1024;
 
 /** What a command that reports says of itself (`exec-report.ts`), on its own output or on an earlier attempt. */
-const REPORTED = ["costUsd", "transcriptPath", "reportProblem"] as const;
+const REPORTED = ["costUsd", "conversationId", "totalCostUsd", "transcriptPath", "reportProblem"] as const;
 
 function reportedOf(output: Output): Output {
   return Object.fromEntries(REPORTED.flatMap((key) => (output[key] === undefined ? [] : [[key, output[key]]])));
@@ -158,21 +158,26 @@ function withoutJobPlace(output: Output): Output {
   return { ...output, job: { ...job, end: { ...job.end, said } } };
 }
 
+/** One attempt without where its conversation is kept, and of a command that reported it, without which one it was: its line says neither. */
+function withoutConversation(attempt: Output, command: boolean): Output {
+  const { transcriptPath: _path, ...kept } = attempt;
+  if (!command) return kept;
+  const { conversationId: _id, ...rest } = kept;
+  return rest;
+}
+
 /**
  * A step's output without where an AI's conversation is kept on the host: not as the step's own value or an earlier attempt's, and
- * not in the line a command reported it with (`withoutReportedPlaces`).
+ * not in the line a command reported it with (`withoutReportedPlaces`). `nodeType` is the step's.
  */
-export function withoutTranscripts(output: Output): Output {
-  const { transcriptPath: _path, ...held } = withoutPlaces(output) as Output;
+export function withoutTranscripts(output: Output, nodeType?: string): Output {
+  const command = nodeType === "host.exec";
+  const held = withoutConversation(withoutPlaces(output) as Output, command);
   // The folder a dry run of `agent.run` would have worked in.
   const rest: Output = isOutput(held.wouldSend) && held.wouldSend.kind === "agent-run" ? { ...held, wouldSend: { ...held.wouldSend, cwd: null } } : withoutJobPlace(held);
   if (!Array.isArray(rest.previousAttempts)) return rest;
   return {
     ...rest,
-    previousAttempts: rest.previousAttempts.map((attempt: unknown) => {
-      if (!isOutput(attempt)) return attempt;
-      const { transcriptPath: _earlier, ...kept } = attempt;
-      return kept;
-    }),
+    previousAttempts: rest.previousAttempts.map((attempt: unknown) => (isOutput(attempt) ? withoutConversation(attempt, command) : attempt)),
   };
 }

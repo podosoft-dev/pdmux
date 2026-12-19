@@ -65,7 +65,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   localized: "shown", grantsTo: "shown", timeLimit: "shown",
   // Results: listed as output, unless the page says them another way (`hiddenOutputKeys`, `saidKeys`, `shownOutputKey`).
   // How the CLI behind an AI's answer was signed in, the attempts before a command's last, and what it reported that was not used.
-  apiKeySource: "shown", earlierAttempts: "shown", judgeApiKey: "shown", reportProblem: "shown",
+  apiKeySource: "shown", earlierAttempts: "shown", judgeApiKey: "shown", reportProblem: "shown", totalCostUsd: "shown",
   actions: "shown", added: "shown", adopted: "shown", alreadyStopped: "shown", approvers: "shown", argCount: "shown", ask: "shown", assignee: "shown", backend: "shown", branch: "shown",
   bytes: "shown", changed: "shown", choice: "shown", claimId: "shown", claims: "shown", code: "shown", command: "shown", comment: "shown",
   continuedBy: "shown", conversationId: "shown", costUsd: "shown", created: "shown", decidedAt: "shown", decidedBy: "shown", decision: "shown",
