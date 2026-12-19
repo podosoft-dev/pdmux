@@ -447,7 +447,9 @@ func editConfig(in InstallInput) (string, error) {
 func RenderUnit(in InstallInput, execPath string) string {
 	lines := []string{
 		"[Unit]",
-		fmt.Sprintf("Description=pdmux agent %s", AgentVersion),
+		// No version: an update swaps the binary and leaves this file, so a number
+		// written here is wrong after the first one. `pdmux-agent --version` says it.
+		"Description=pdmux agent",
 		"Documentation=https://github.com/podosoft-dev/pdmux",
 		"After=network-online.target",
 		"Wants=network-online.target",
