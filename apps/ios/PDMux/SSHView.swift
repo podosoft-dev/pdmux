@@ -110,8 +110,6 @@ struct SSHView: View {
 
             if let endpoint, let failure = session.sshFailure {
                 verification(failure, endpoint: endpoint)
-            } else if session.status == .unavailable {
-                Section { Label("ssh.connectionError", systemImage: "exclamationmark.triangle") }
             }
 
             Section {
@@ -183,10 +181,8 @@ struct SSHView: View {
                 LabeledContent("ssh.key.presented", value: presented)
                 Button("ssh.forget.action", role: .destructive) { forgettingKey = true }
             }
-        case .shellRejected:
-            Section { Label("ssh.shellRejected", systemImage: "exclamationmark.triangle") }
-        case .unknownHostKey, .overloaded:
-            Section { Label("ssh.connectionError", systemImage: "exclamationmark.triangle") }
+        default:
+            SSHFailureSection(failure: failure)
         }
     }
 
@@ -194,6 +190,57 @@ struct SSHView: View {
         host = endpoint.host
         user = endpoint.user
         session.openSSH(endpoint: endpoint, authentication: authentication)
+    }
+}
+
+struct SSHFailureSection: View {
+    let failure: SSHFailure
+
+    var body: some View {
+        Section {
+            Label(LocalizedStringKey(failure.message), systemImage: "exclamationmark.triangle")
+        } footer: {
+            if let step = failure.step { Text(LocalizedStringKey(step.message)) }
+        }
+    }
+}
+
+extension SSHFailure {
+    /// The key of the sentence that says what went wrong.
+    var message: String {
+        switch self {
+        case .newHostKey: "ssh.key.firstContact"
+        case .hostKeyChanged: "ssh.key.changed"
+        case .unknownHost: "ssh.unknownHost"
+        case .refused: "ssh.refused"
+        case .timedOut: "ssh.timedOut"
+        case .closed: "ssh.closed"
+        case .signInRejected: "ssh.signInRejected"
+        case .signInMethodRejected: "ssh.signInMethodRejected"
+        case .shellRejected: "ssh.shellRejected"
+        case .overloaded: "ssh.overloaded"
+        case .failed: "ssh.connectionError"
+        }
+    }
+
+    /// Where it went wrong, when the kind does not say so.
+    var step: SSHStep? {
+        switch self {
+        case .timedOut(let step), .closed(let step), .failed(let step): step
+        default: nil
+        }
+    }
+}
+
+extension SSHStep {
+    /// The key of the sentence that says where a connection stopped.
+    var message: String {
+        switch self {
+        case .connecting: "ssh.step.connecting"
+        case .hostKey: "ssh.step.hostKey"
+        case .signIn: "ssh.step.signIn"
+        case .shell: "ssh.step.shell"
+        }
     }
 }
 

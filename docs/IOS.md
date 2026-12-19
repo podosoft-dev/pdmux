@@ -14,6 +14,8 @@ Choose **Direct SSH** on the start screen or in the signed-in workspace menu. En
 
 Compare the SHA-256 host fingerprint with one supplied by the administrator on the first connection. A different key at the same address and port blocks the connection. Clear the saved key only after confirming the host's key rotation through a trusted channel.
 
+When a connection fails, the form says why: the host was not found, refused the connection, did not answer in time, hung up, rejected the sign-in, does not take that kind of sign-in, or opened no shell. Where the reason alone does not tell, a second line names the step: connecting, checking the host key, signing in, or opening the shell. The app never shows or records what the host sent with an error.
+
 ## Connect to a PDMux server
 
 The server must include the mobile authentication endpoints and browser approval page. Enter its HTTPS origin, complete the server's sign-in and approval flow, and choose a workspace from the Hosts toolbar. The iOS session uses the same account and workspace permissions as the web dashboard.
@@ -21,6 +23,8 @@ The server must include the mobile authentication endpoints and browser approval
 Use **New Terminal Session** to choose a PDMux session on a supported agent, a named tmux session on a host with tmux, or a plain terminal. The first two can stay on the remote host after the app disconnects. A plain terminal or direct SSH connection ends when its connection closes. A separate named session on the SSH host can keep the work running there.
 
 The terminal key bar follows the terminal pane's safe area and appears while that pane has keyboard focus. Wider panes show individual arrow keys. Narrow panes group optional keys in menus and keep Delete reachable. Keyboard and session actions are in the system navigation toolbar.
+
+In a PDMux session the host answers a program that asks for the cursor position or the kind of terminal, so the app sends no answer of its own. In tmux, a plain terminal, and direct SSH the app's terminal answers.
 
 ### What a program copies
 
@@ -58,7 +62,7 @@ as the web and desktop clients and a push channel for when the app is closed, is
 xcodebuild test -project apps/ios/PDMux.xcodeproj -scheme PDMux -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-Without Xcode open, add `-skipPackagePluginValidation`: SwiftTerm builds with a plug-in that Xcode otherwise asks you to trust. The test of a direct SSH connection needs an `sshd` and is skipped without one. `PDMUX_TEST_SSH` holds its port, the user, and the path of its `authorized_keys`, separated by semicolons; give it to `xcodebuild` as `TEST_RUNNER_PDMUX_TEST_SSH`. `.github/workflows/ios.yml` does this for every pull request that changes the app.
+Without Xcode open, add `-skipPackagePluginValidation`: SwiftTerm builds with a plug-in that Xcode otherwise asks you to trust. The tests of a direct SSH connection need an `sshd` that takes only public keys, and are skipped without one. `PDMUX_TEST_SSH` holds its port, the user, and the path of its `authorized_keys`, separated by semicolons; give it to `xcodebuild` as `TEST_RUNNER_PDMUX_TEST_SSH`. `.github/workflows/ios.yml` does this for every pull request that changes the app.
 
 ## Verify on a device
 
@@ -69,6 +73,6 @@ Use a disposable host and session.
 - Fold and unfold an iPhone Duo while the session is open. Check that the same session and its output are still present. Repeat with the onscreen keyboard open. Resize an iPad window and check the same behavior.
 - Switch Wi-Fi or background the app and return. In a persistent session, confirm the same program responds by checking work that was created before disconnect.
 - Sign out, verify the app returns to the connection screen, and sign in again.
-- On an isolated SSH host, test the initial fingerprint, password and Ed25519 authentication, and a changed host key.
+- On an isolated SSH host, test the initial fingerprint, password and Ed25519 authentication, a wrong password, and a changed host key.
 
 A physical-device build requires selecting a development team and a provisioning profile for the iOS bundle identifier in Xcode.

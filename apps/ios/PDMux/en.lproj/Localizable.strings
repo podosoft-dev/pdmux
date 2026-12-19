@@ -82,6 +82,17 @@
 "ssh.method.key" = "PDMux Public Key";
 "ssh.connect" = "Connect";
 "ssh.connectionError" = "Could not open an SSH session. Check the address, credentials, and host settings.";
+"ssh.unknownHost" = "The host was not found. Check its address and your network connection.";
+"ssh.refused" = "The host refused the connection. Check the port and whether an SSH server is running.";
+"ssh.timedOut" = "The host did not answer in time. Check the address, the port, and your network connection.";
+"ssh.closed" = "The connection was closed before a shell opened. Try again, or check the SSH server on the host.";
+"ssh.signInRejected" = "The host rejected the sign-in. Check the username and the password or public key.";
+"ssh.signInMethodRejected" = "The host does not accept this kind of sign-in. Choose another authentication method.";
+"ssh.overloaded" = "The connection was closed because output arrived faster than this device could show it.";
+"ssh.step.connecting" = "This happened while connecting.";
+"ssh.step.hostKey" = "This happened while checking the host key.";
+"ssh.step.signIn" = "This happened while signing in.";
+"ssh.step.shell" = "This happened while opening the shell.";
 "ssh.shellRejected" = "The SSH server refused a terminal or shell.";
 "ssh.key.generate" = "Generate Ed25519 Key";
 "ssh.key.copy" = "Copy Public Key";

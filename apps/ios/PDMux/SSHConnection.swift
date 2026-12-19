@@ -3,6 +3,7 @@ import Foundation
 import NIOCore
 import NIOPosix
 import NIOSSH
+import Synchronization
 
 struct SSHEndpoint: Sendable {
     let host: String
@@ -30,29 +31,142 @@ enum SSHAuthentication: Sendable {
     case password(String)
     case ed25519(Curve25519.Signing.PrivateKey)
 
-    func delegate(user: String) -> NIOSSHClientUserAuthenticationDelegate {
+    fileprivate var method: NIOSSHAvailableUserAuthenticationMethods {
         switch self {
-        case .password(let password):
-            SimplePasswordDelegate(username: user, password: password)
-        case .ed25519(let key):
-            PublicKeyAuthentication(user: user, key: NIOSSHPrivateKey(ed25519Key: key))
+        case .password: .password
+        case .ed25519: .publicKey
+        }
+    }
+
+    fileprivate var offer: NIOSSHUserAuthenticationOffer.Offer {
+        switch self {
+        case .password(let password): .password(.init(password: password))
+        case .ed25519(let key): .privateKey(.init(privateKey: NIOSSHPrivateKey(ed25519Key: key)))
         }
     }
 }
 
+/// How far a connection has come, in order.
+enum SSHStep: CaseIterable, Comparable {
+    case connecting, hostKey, signIn, shell
+}
+
+/// Why a connection failed, as a kind. The errors of the libraries carry what the host sent, so none
+/// of their text gets in here, and from here to the screen.
 enum SSHFailure: Error, Equatable {
     case newHostKey(String)
     case hostKeyChanged(expected: String, presented: String)
-    case unknownHostKey
+    case unknownHost
+    case refused
+    case timedOut(SSHStep)
+    case closed(SSHStep)
+    case signInRejected
+    /// The host takes another way to sign in than the one that was chosen.
+    case signInMethodRejected
     case shellRejected
     case overloaded
+    /// Any other error.
+    case failed(SSHStep)
+}
+
+/// The app waited as long as it does for a host.
+struct SSHDeadline: Error {}
+
+extension SSHFailure {
+    init(_ error: Error, during step: SSHStep) {
+        switch error {
+        case let failure as SSHFailure:
+            self = failure
+        case is SSHDeadline:
+            self = .timedOut(step)
+        case let error as NIOConnectionError:
+            // One error for each address of the host. Without an address the name was not found.
+            let failures = error.connectionErrors.map { SSHFailure($0.error, during: step) }
+            if failures.isEmpty, error.dnsAError != nil || error.dnsAAAAError != nil {
+                self = .unknownHost
+            } else {
+                self = failures.first { $0 != .failed(step) } ?? .failed(step)
+            }
+        case let error as IOError:
+            switch error.errnoCode {
+            case ECONNREFUSED: self = .refused
+            case ETIMEDOUT: self = .timedOut(step)
+            case ECONNRESET, ECONNABORTED, EPIPE, ENOTCONN: self = .closed(step)
+            default: self = .failed(step)
+            }
+        case let error as ChannelError:
+            switch error {
+            case .connectTimeout: self = .timedOut(step)
+            case .eof, .inputClosed, .outputClosed, .ioOnClosedChannel, .alreadyClosed: self = .closed(step)
+            default: self = .failed(step)
+            }
+        case let error as NIOSSHError:
+            switch error.type {
+            case .tcpShutdown, .creatingChannelAfterClosure: self = .closed(step)
+            case .channelSetupRejected: self = .shellRejected
+            default: self = .failed(step)
+            }
+        default:
+            self = .failed(step)
+        }
+    }
 }
 
 enum SSHEvent: Sendable {
     case ready
     case output(Data)
-    case failed(SSHFailure)
-    case ended
+}
+
+/// What one connection tells its terminal: events while it lasts, and once why it failed.
+///
+/// The failure is kept beside the stream because a stream loses what comes last: a full one drops it,
+/// and a finished one ignores it.
+final class SSHReport: Sendable {
+    private struct State: Sendable {
+        /// Nil once the shell is ready.
+        var step: SSHStep? = .connecting
+        var failure: SSHFailure?
+        var isOver = false
+    }
+
+    private let state = Mutex(State())
+    private let events: AsyncStream<SSHEvent>.Continuation
+
+    init(events: AsyncStream<SSHEvent>.Continuation) { self.events = events }
+
+    /// Nil while the connection lasts, and after a shell that ended.
+    var failure: SSHFailure? { state.withLock { $0.failure } }
+
+    /// Steps only go forward: a host may ask for its key to be checked again at any time.
+    func reach(_ step: SSHStep) {
+        state.withLock { state in
+            if let current = state.step, current < step { state.step = step }
+        }
+    }
+
+    func ready() {
+        state.withLock { $0.step = nil }
+        events.yield(.ready)
+    }
+
+    /// Returns false, and the connection is over, when the terminal has fallen too far behind.
+    func output(_ bytes: Data) -> Bool {
+        guard case .dropped = events.yield(.output(bytes)) else { return true }
+        stop(SSHFailure.overloaded)
+        return false
+    }
+
+    /// Ends the events. The first reason stands, since the ones after it are only the closing that it
+    /// caused. Once the shell is ready, any end but the app's own refusal is how that shell ended.
+    func stop(_ error: Error) {
+        let isLast = state.withLock { state in
+            if state.isOver || (state.step == nil && error is SSHDeadline) { return false }
+            state.isOver = true
+            state.failure = state.step.map { SSHFailure(error, during: $0) } ?? (error as? SSHFailure)
+            return true
+        }
+        if isLast { events.finish() }
+    }
 }
 
 struct SSHConnection {
@@ -65,27 +179,30 @@ struct SSHConnection {
         knownKey: String?,
         columns: Int,
         rows: Int,
-        events: AsyncStream<SSHEvent>.Continuation
+        report: SSHReport
     ) async throws -> SSHConnection {
-        let hostKeys = SSHHostKeyValidator(expected: knownKey, events: events)
+        let hostKeys = SSHHostKeyValidator(expected: knownKey, report: report)
         let bootstrap = ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton)
             .connectTimeout(.seconds(10))
             .channelInitializer { channel in
                 channel.eventLoop.makeCompletedFuture {
                     let ssh = NIOSSHHandler(
                         role: .client(.init(
-                            userAuthDelegate: authentication.delegate(user: endpoint.user),
+                            userAuthDelegate: SSHSignIn(user: endpoint.user, authentication: authentication),
                             serverAuthDelegate: hostKeys
                         )),
                         allocator: channel.allocator,
                         inboundChildChannelInitializer: nil
                     )
                     try channel.pipeline.syncOperations.addHandler(ssh)
-                    try channel.pipeline.syncOperations.addHandler(SSHConnectionEvents(events: events))
+                    try channel.pipeline.syncOperations.addHandler(SSHConnectionEvents(report: report))
                 }
             }
         let parent = try await bootstrap.connect(host: endpoint.host, port: endpoint.port).get()
+        // `NIOSSHHandler` keeps the end of the connection to itself.
+        parent.closeFuture.whenComplete { _ in report.stop(ChannelError.eof) }
         let deadline = parent.eventLoop.scheduleTask(in: .seconds(15)) {
+            report.stop(SSHDeadline())
             parent.close(promise: nil)
         }
         do {
@@ -102,7 +219,7 @@ struct SSHConnection {
                         }
                         return channel.eventLoop.makeCompletedFuture {
                             try channel.pipeline.syncOperations.addHandler(
-                                SSHShellHandler(columns: columns, rows: rows, events: events)
+                                SSHShellHandler(columns: columns, rows: rows, report: report)
                             )
                         }
                     }
@@ -115,6 +232,7 @@ struct SSHConnection {
             return SSHConnection(parent: parent, shell: child)
         } catch {
             deadline.cancel()
+            report.stop(error)
             parent.close(promise: nil)
             throw error
         }
@@ -139,68 +257,80 @@ struct SSHConnection {
 
 private struct SSHHostKeyValidator: NIOSSHClientServerAuthenticationDelegate {
     let expected: String?
-    let events: AsyncStream<SSHEvent>.Continuation
+    let report: SSHReport
 
     func validateHostKey(hostKey: NIOSSHPublicKey, validationCompletePromise: EventLoopPromise<Void>) {
         let fields = String(openSSHPublicKey: hostKey).split(separator: " ")
         guard fields.count == 2, let blob = Data(base64Encoded: String(fields[1])) else {
-            events.yield(.failed(.unknownHostKey))
-            validationCompletePromise.fail(SSHFailure.unknownHostKey)
+            refuse(.failed(.hostKey), validationCompletePromise)
             return
         }
         let value = Data(SHA256.hash(data: blob)).base64EncodedString()
             .trimmingCharacters(in: CharacterSet(charactersIn: "="))
         let fingerprint = "SHA256:\(value)"
         if expected == fingerprint {
+            report.reach(.signIn)
             validationCompletePromise.succeed(())
         } else if let expected {
-            let error = SSHFailure.hostKeyChanged(expected: expected, presented: fingerprint)
-            events.yield(.failed(error))
-            validationCompletePromise.fail(error)
+            refuse(.hostKeyChanged(expected: expected, presented: fingerprint), validationCompletePromise)
         } else {
-            events.yield(.failed(.newHostKey(fingerprint)))
-            validationCompletePromise.fail(SSHFailure.newHostKey(fingerprint))
+            refuse(.newHostKey(fingerprint), validationCompletePromise)
         }
+    }
+
+    private func refuse(_ failure: SSHFailure, _ validation: EventLoopPromise<Void>) {
+        report.stop(failure)
+        validation.fail(failure)
     }
 }
 
-private final class PublicKeyAuthentication: NIOSSHClientUserAuthenticationDelegate {
-    private let user: String
-    private var key: NIOSSHPrivateKey?
+/// Offers what the person chose, once. A host that asks again did not take it. `NIOSSHHandler` would
+/// then wait for the host to hang up, so this fails instead of offering nothing.
+private final class SSHSignIn: NIOSSHClientUserAuthenticationDelegate {
+    private let method: NIOSSHAvailableUserAuthenticationMethods
+    private var offer: NIOSSHUserAuthenticationOffer?
 
-    init(user: String, key: NIOSSHPrivateKey) {
-        self.user = user
-        self.key = key
+    init(user: String, authentication: SSHAuthentication) {
+        method = authentication.method
+        offer = .init(username: user, serviceName: "", offer: authentication.offer)
     }
 
     func nextAuthenticationType(
         availableMethods: NIOSSHAvailableUserAuthenticationMethods,
         nextChallengePromise: EventLoopPromise<NIOSSHUserAuthenticationOffer?>
     ) {
-        guard availableMethods.contains(.publicKey), let key else {
-            nextChallengePromise.succeed(nil)
+        guard availableMethods.contains(method) else {
+            nextChallengePromise.fail(SSHFailure.signInMethodRejected)
             return
         }
-        self.key = nil
-        nextChallengePromise.succeed(.init(username: user, serviceName: "", offer: .privateKey(.init(privateKey: key))))
+        guard let offer else {
+            nextChallengePromise.fail(SSHFailure.signInRejected)
+            return
+        }
+        self.offer = nil
+        nextChallengePromise.succeed(offer)
     }
 }
 
 private final class SSHConnectionEvents: ChannelInboundHandler {
     typealias InboundIn = ByteBuffer
-    let events: AsyncStream<SSHEvent>.Continuation
+    private let report: SSHReport
 
-    init(events: AsyncStream<SSHEvent>.Continuation) { self.events = events }
+    init(report: SSHReport) { self.report = report }
 
-    func errorCaught(context: ChannelHandlerContext, error: Error) {
-        if let error = error as? SSHFailure { events.yield(.failed(error)) }
-        events.finish()
-        context.close(promise: nil)
+    func channelActive(context: ChannelHandlerContext) {
+        report.reach(.hostKey)
+        context.fireChannelActive()
     }
 
-    func channelInactive(context: ChannelHandlerContext) {
-        events.finish()
-        context.fireChannelInactive()
+    func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
+        if event is UserAuthSuccessEvent { report.reach(.shell) }
+        context.fireUserInboundEventTriggered(event)
+    }
+
+    func errorCaught(context: ChannelHandlerContext, error: Error) {
+        report.stop(error)
+        context.close(promise: nil)
     }
 }
 
@@ -210,13 +340,13 @@ private final class SSHShellHandler: ChannelInboundHandler {
 
     private let columns: Int
     private let rows: Int
-    private let events: AsyncStream<SSHEvent>.Continuation
+    private let report: SSHReport
     private var stage: Stage = .pty
 
-    init(columns: Int, rows: Int, events: AsyncStream<SSHEvent>.Continuation) {
+    init(columns: Int, rows: Int, report: SSHReport) {
         self.columns = columns
         self.rows = rows
-        self.events = events
+        self.report = report
     }
 
     func channelActive(context: ChannelHandlerContext) {
@@ -238,12 +368,12 @@ private final class SSHShellHandler: ChannelInboundHandler {
                 context.triggerUserOutboundEvent(SSHChannelRequestEvent.ShellRequest(wantReply: true), promise: nil)
             case .shell:
                 stage = .ready
-                events.yield(.ready)
+                report.ready()
             case .ready:
                 break
             }
         case is ChannelFailureEvent:
-            events.yield(.failed(.shellRejected))
+            report.stop(SSHFailure.shellRejected)
             context.close(promise: nil)
         default:
             context.fireUserInboundEventTriggered(event)
@@ -252,20 +382,16 @@ private final class SSHShellHandler: ChannelInboundHandler {
 
     func channelRead(context: ChannelHandlerContext, data: NIOAny) {
         guard case .byteBuffer(let bytes) = unwrapInboundIn(data).data else { return }
-        if case .dropped = events.yield(.output(Data(bytes.readableBytesView))) {
-            events.yield(.failed(.overloaded))
-            context.close(promise: nil)
-        }
+        if !report.output(Data(bytes.readableBytesView)) { context.close(promise: nil) }
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {
-        if let error = error as? SSHFailure { events.yield(.failed(error)) }
+        report.stop(error)
         context.close(promise: nil)
     }
 
     func channelInactive(context: ChannelHandlerContext) {
-        events.yield(.ended)
-        events.finish()
+        report.stop(ChannelError.eof)
         context.fireChannelInactive()
     }
 }

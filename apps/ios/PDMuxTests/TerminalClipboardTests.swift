@@ -42,13 +42,6 @@ struct TerminalClipboardTests {
         _ = session.receive(try frame("clipboard", ["text": text], termID: termID))
     }
 
-    /// What the terminal sends by itself, and what it copies, arrive on later turns of the main queue.
-    private func settle() async {
-        for _ in 0..<3 {
-            await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
-        }
-    }
-
     // MARK: A server's terminal
 
     @Test("[TC-PDTERM-271] a copy from the server reaches the clipboard of the terminal a person just used")
@@ -207,16 +200,12 @@ struct TerminalClipboardTests {
         #expect(session.clipboardRead(source: session.surface) == nil)
     }
 
-    /// A real `sshd` and a real shell: `.github/workflows/ios.yml` starts one and says where it is.
-    private nonisolated static let server = ProcessInfo.processInfo.environment["PDMUX_TEST_SSH"]
-
-    @Test("[TC-PDTERM-273] a program on a direct SSH host copies while a person uses the terminal, and not after",
-          .enabled(if: server != nil), .timeLimit(.minutes(2)))
+    @Test("[TC-PDTERM-273][TC-PDTERM-279] a program on a direct SSH host copies while a person uses the terminal, and not after",
+          .enabled(if: SSHTestServer.isRunning), .timeLimit(.minutes(2)))
     func programOnDirectHost() async throws {
-        let parts = try #require(Self.server).split(separator: ";").map(String.init)
-        let endpoint = try #require(SSHEndpoint(host: "127.0.0.1", port: parts[0], user: parts[1]))
+        let endpoint = try SSHTestServer.endpoint("127.0.0.1")
         let key = Curve25519.Signing.PrivateKey()
-        try authorized(key).write(toFile: parts[2], atomically: true, encoding: .utf8)
+        try SSHTestServer.admit(key)
         UserDefaults.standard.removeObject(forKey: endpoint.trustKey)
         defer {
             session.close()
@@ -224,28 +213,28 @@ struct TerminalClipboardTests {
         }
 
         session.openSSH(endpoint: endpoint, authentication: .ed25519(key))
-        try await until("the host key is shown") { session.sshFailure != nil }
+        try await until(session, "the host key is shown") { session.sshFailure != nil }
         guard case .newHostKey(let fingerprint) = session.sshFailure else {
             Issue.record("expected a new host key, got \(String(describing: session.sshFailure))")
             return
         }
         UserDefaults.standard.set(fingerprint, forKey: endpoint.trustKey)
         session.openSSH(endpoint: endpoint, authentication: .ed25519(key))
-        try await until("the shell is ready") { session.status == .ready }
+        try await until(session, "the shell is ready") { session.status == .ready }
 
         session.surface.send(txt: copyCommand(sample) + "\r")
-        try await until("the copy arrives") { board.string == sample }
+        try await until(session, "the copy arrives") { board.string == sample }
 
         // What the terminal answers still reaches the program that asked.
         session.surface.send(txt: "bash -c 'stty raw -echo; printf \"\\033[c\"; IFS= read -rs -d c -t 9 reply; stty sane; echo \"got ${#reply} of it\"'\r")
-        try await until("the program reads the answer") {
+        try await until(session, "the program reads the answer") {
             screen.range(of: "got [1-9][0-9]* of it", options: .regularExpression) != nil
         }
 
         // The program copies two seconds after the person's last key, when eleven have passed here.
         session.surface.send(txt: "sleep 2; \(copyCommand("nobody is here")); echo fin''ished\r")
         clock.time += .seconds(11)
-        try await until("the second program ends") {
+        try await until(session, "the second program ends") {
             screen.contains("finished")
         }
         await settle()
@@ -253,7 +242,7 @@ struct TerminalClipboardTests {
 
         // The connection ends right behind this copy.
         session.surface.send(txt: "\(copyCommand("last words")); exit\r")
-        try await until("the shell ends") { session.status == .ended }
+        try await until(session, "the shell ends") { session.status == .ended }
         await settle()
         #expect(copied == "last words")
     }
@@ -262,22 +251,5 @@ struct TerminalClipboardTests {
 
     private func copyCommand(_ text: String) -> String {
         "printf '\\033]52;c;%s\\007' \(Data(text.utf8).base64EncodedString())"
-    }
-
-    /// The line of `authorized_keys` for a key.
-    private func authorized(_ key: Curve25519.Signing.PrivateKey) -> String {
-        func field(_ bytes: Data) -> Data {
-            withUnsafeBytes(of: UInt32(bytes.count).bigEndian) { Data($0) } + bytes
-        }
-        let blob = field(Data("ssh-ed25519".utf8)) + field(key.publicKey.rawRepresentation)
-        return "ssh-ed25519 \(blob.base64EncodedString())\n"
-    }
-
-    private func until(_ what: String, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(30)
-        while !condition() {
-            try #require(ContinuousClock.now < deadline, "timed out before \(what); status \(session.status), \(String(describing: session.sshFailure))")
-            try await Task.sleep(for: .milliseconds(50))
-        }
     }
 }

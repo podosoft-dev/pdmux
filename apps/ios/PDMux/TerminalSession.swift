@@ -53,7 +53,8 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var runner: Task<Void, Never>?
     @ObservationIgnored private var runID = UUID()
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
-    @ObservationIgnored private var output: AsyncStream<String>.Continuation?
+    // Not private, so that a test can read what goes to the server.
+    @ObservationIgnored var output: AsyncStream<String>.Continuation?
     @ObservationIgnored private var cols = 80
     @ObservationIgnored private var rows = 24
     @ObservationIgnored private var sequence: Int?
@@ -62,7 +63,6 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     @ObservationIgnored private var demoLine = ""
     #endif
     @ObservationIgnored private var missedInput = false
-    @ObservationIgnored private var renderIsLocal = false
     // The relay limits client pane IDs to 32 characters.
     @ObservationIgnored let termID = UUID().uuidString.replacingOccurrences(of: "-", with: "")
     @ObservationIgnored private var api: PDMuxAPI?
@@ -155,13 +155,14 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         let id = runID
         let size = (cols: cols, rows: rows)
         let (stream, events) = AsyncStream<SSHEvent>.makeStream(bufferingPolicy: .bufferingOldest(256))
+        let report = SSHReport(events: events)
 
         runner = Task { [weak self] in
             let connector = Task { [weak self] in
                 do {
                     let connection = try await SSHConnection.connect(
                         to: endpoint, authentication: authentication, knownKey: known,
-                        columns: size.cols, rows: size.rows, events: events
+                        columns: size.cols, rows: size.rows, report: report
                     )
                     guard let self, self.runID == id, !Task.isCancelled else {
                         connection.close()
@@ -170,13 +171,12 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
                     self.ssh = connection
                     connection.resize(columns: self.cols, rows: self.rows)
                 } catch {
-                    events.finish()
+                    report.stop(error)
                 }
             }
             let deadline = Task {
                 do { try await Task.sleep(for: .seconds(20)) } catch { return }
-                guard let self, self.runID == id, self.status == .connecting else { return }
-                events.finish()
+                report.stop(SSHDeadline())
             }
             defer { deadline.cancel(); connector.cancel(); events.finish() }
 
@@ -188,19 +188,14 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
                     deadline.cancel()
                 case .output(let bytes):
                     self.surface.feed(byteArray: [UInt8](bytes)[...])
-                case .failed(let error):
-                    self.sshFailure = error
-                    self.status = .unavailable
-                case .ended:
-                    if self.status == .ready { self.status = .ended }
                 }
             }
             guard let self, self.runID == id else { return }
             self.ssh?.close()
             self.ssh = nil
             self.runner = nil
-            if self.status == .connecting { self.status = .unavailable }
-            if self.status == .ready { self.status = .ended }
+            self.sshFailure = report.failure
+            self.status = report.failure == nil ? .ended : .unavailable
         }
     }
 
@@ -366,11 +361,10 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
         return frame
     }
 
+    /// The engine of a native session answers its program on the host, where no screen has to be open.
+    /// An answer from here would be a second one, which the program may read as typed text.
     private func render(_ data: String) {
-        let wasRendering = renderIsLocal
-        renderIsLocal = target?.kind == .native
-        surface.feed(text: data)
-        renderIsLocal = wasRendering
+        surface.feed(text: data, answering: target?.kind != .native)
     }
 
     private func send(type: String, fields: [String: Any]) {
@@ -401,7 +395,7 @@ final class TerminalSession: NSObject, TerminalViewDelegate {
     }
 
     private func submit(_ data: ArraySlice<UInt8>, from source: TerminalView, isPerson: Bool) {
-        guard !renderIsLocal, source === surface, acceptsInput else { return }
+        guard source === surface, acceptsInput else { return }
         if isPerson { clipboard.used() }
         if let ssh {
             ssh.send(data)
@@ -471,6 +465,19 @@ final class PDMuxTerminalView: TerminalView {
     /// What the terminal sends by itself: answers to a program's queries, the focus, and mouse reports.
     /// SwiftTerm sends the text of a paste this way too.
     var answered: (([UInt8]) -> Void)?
+    private nonisolated static let focusIn = Array("\u{1b}[I".utf8)
+    private nonisolated static let focusOut = Array("\u{1b}[O".utf8)
+    /// Set while the terminal reads output whose queries are not its to answer.
+    private var isMuted = false
+
+    /// Reads a program's output. Without `answering`, the terminal keeps its answers to the queries in
+    /// it to itself. What it says at any other time is not an answer and still goes: a paste, the mouse,
+    /// and the focus, which it also reports at once when a program asks to follow it.
+    func feed(text: String, answering: Bool) {
+        isMuted = !answering
+        defer { isMuted = false }
+        feed(text: text)
+    }
 
     override func paste(_ sender: Any?) {
         pasted?()
@@ -481,6 +488,9 @@ final class PDMuxTerminalView: TerminalView {
     /// of the main queue, where nothing tells the two apart.
     override nonisolated func send(source: Terminal, data: ArraySlice<UInt8>) {
         let bytes = Array(data)
+        // SwiftTerm parses on the turn that feeds it, and gives its answers here before `feed` returns.
+        let isMuted = Thread.isMainThread && MainActor.assumeIsolated { self.isMuted }
+        if isMuted, bytes != Self.focusIn, bytes != Self.focusOut { return }
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.answered?(bytes) }
         }

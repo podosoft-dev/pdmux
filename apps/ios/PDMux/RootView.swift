@@ -355,7 +355,7 @@ struct TerminalPane: View {
         case .ready: "terminal.connected"
         case .connecting: "terminal.connecting"
         case .reconnecting: "terminal.reconnecting"
-        case .unavailable: "terminal.unavailable"
+        case .unavailable: session.sshFailure.map { LocalizedStringKey($0.message) } ?? "terminal.unavailable"
         case .restored: "terminal.restored"
         }
     }
