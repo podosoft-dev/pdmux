@@ -183,6 +183,7 @@ import { askOnOutput, countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
 import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
+import { goesOn, stands } from "./pause-stand";
 import { refusedBusy, resendLook, resendMark, resendOf, type Resend, type WaitedTurn } from "./resend";
 import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, deskState, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 import { judgeExec, readDecision } from "./ask-decide";
@@ -695,6 +696,15 @@ function taskState(output: Record<string, unknown> | null): TaskState {
 
 function taskActions(actions: readonly TaskAction[], next: TaskAction): TaskAction[] {
   return [...actions, next].slice(-TASK_ACTIONS_MAX);
+}
+
+/**
+ * Whether the next look at a waiting step may type into its session: it has let go of its last request, or never made one.
+ * A start waits so for a host with time to spare, a prompt to go out again, and a task for either of its sends.
+ */
+function sendsNext(step: Pick<WorkflowStep, "nodeType" | "output" | "dispatchId">): boolean {
+  if (step.dispatchId !== null) return false;
+  return step.nodeType === "agent.start" || step.nodeType === "agent.prompt" || (step.nodeType === TASK_TYPE && taskState(step.output).phase !== "turn");
 }
 
 /**
@@ -2322,6 +2332,8 @@ export class WorkflowEngine {
     this.expectRevision(run, expected);
     if (run.status !== "running") throw new AppException("RUN_NOT_RUNNING", "Only a running run can be paused", 409, { revision: run.revision });
     await this.moveRun(run, expected, by, { action: "pause" }, { status: "paused" }, "running");
+    // One that would send next looks now, so that its time limit stands still from here on.
+    for (const step of await this.repos.steps.find({ where: { runId: run.id, status: "waiting" } })) if (sendsNext(step)) await this.wake(step.id);
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
   }
 
@@ -2661,11 +2673,15 @@ export class WorkflowEngine {
     // that waits for a host is looked at less often and is woken (`automationResumed`).
     if (!(await this.deps.flags.workflows())) return;
     // ⚠ A STEP THAT WAITS CAN BE ONE THAT HAS STARTED NOTHING YET: `agent.run` waits for hours for a host, and its next
-    // look is what starts Claude.
+    // look is what starts Claude. So it is with a start held back by a busy host, and a prompt that waits to go out again.
     const starts = step.status === "waiting" && startsJob(step);
-    const paused = (step.status === "queued" || starts) && (run.status === "paused" || (await this.deps.settings.resolve(run.organizationId)).automationPaused);
-    if (paused && starts) await this.agentRuns.stand(step);
-    if (paused) return;
+    const sends = step.status === "waiting" && sendsNext(step);
+    if ((step.status === "queued" || starts || sends) && (await this.holds(run))) {
+      if (starts) await this.agentRuns.stand(step);
+      if (sends) await this.stand(step);
+      return;
+    }
+    if (sends && !(await this.goOn(step))) return;
     const { definition, version } = await this.runDefinition(run);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
     // A step about to start for the first time: a person may have changed what is ahead
@@ -2721,6 +2737,27 @@ export class WorkflowEngine {
     }
     // A first start has told the open pages (`markStarted`); any other way out of the queue has not.
     await this.apply(run, node, claimed, result, step.status === "queued" && (cleanup || !first));
+  }
+
+  /** Whether nothing new may start or be sent for this run: a person paused it, or the organization's automation. */
+  private async holds(run: WorkflowRun): Promise<boolean> {
+    return run.status === "paused" || (await this.deps.settings.resolve(run.organizationId)).automationPaused;
+  }
+
+  /** Keeps since when a step that would send next stands still (`pause-stand.ts`). Changed meanwhile: that change's own look does it. */
+  private async stand(step: WorkflowStep): Promise<void> {
+    const output = stands(step.output, this.now());
+    if (output) await this.repos.steps.update({ id: step.id, status: "waiting", wakes: step.wakes }, stepPatch({ output, updatedAt: this.date() }));
+  }
+
+  /** Moves the time limit of a step that stood by the pause, on the row and on `step`. False when another loop has the step, or a later wake does. */
+  private async goOn(step: WorkflowStep): Promise<boolean> {
+    const next = goesOn(step.output, step.deadlineAt, this.now());
+    if (!next) return true;
+    const moved = await this.repos.steps.update({ id: step.id, status: "waiting", wakes: step.wakes }, stepPatch({ ...next, updatedAt: this.date() }));
+    if (!moved.affected) return false;
+    Object.assign(step, next);
+    return true;
   }
 
   /**
@@ -3644,6 +3681,8 @@ export class WorkflowEngine {
         stepPatch({ dispatchId: null, output: taskOutput(state, path, session), updatedAt: this.date() }),
       );
       if (!moved.affected) return fail("STEP_CONFLICT", "Another loop changed this step");
+      // The turn ended in a pause: the reminder goes out after it.
+      if (await this.holds(run)) return waiting({ kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId });
       const nudge = typeof node.config.nudge === "string" ? node.config.nudge : TASK_NUDGE_DEFAULT;
       const words = await this.render(run, nudge, "error", taskTemplateValues(path), undefined, undefined, emptySetting(node, "nudge", nudge));
       if (!words.ok) return words.result;

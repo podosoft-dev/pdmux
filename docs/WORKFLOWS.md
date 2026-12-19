@@ -2749,7 +2749,10 @@ instead of changing a run that is no longer the one the person saw.
   retired. Every change moves the revision once, so `pdmux.flow.advance` for
   `run:<id>:rev:<n>` still delivers each transition once.
 - **Paused** (`paused`): steps already under way finish — a step waiting for an answer still takes
-  it — and nothing new starts until it is resumed. The lease stays the run's (§4).
+  it — and nothing new starts until it is resumed. The lease stays the run's (§4). A step that waits
+  and has sent nothing sends nothing either, also while the organization's automation is paused: an
+  `agent.start` held back by a busy host, an `agent.prompt` or `agent.task` whose prompt waits to go
+  out again (§3.6.3), a task's reminder. The time of the pause is not taken from that step's limit.
 - **Trying again** puts the step back to `queued` at attempt 0. On a run that `failed` it reopens
   the run: it gave its place among the workflow's `maxRuns` up when it ended, so while none is free
   it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and

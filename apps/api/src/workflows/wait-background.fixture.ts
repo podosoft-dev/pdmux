@@ -35,6 +35,10 @@ const HOST = "11111111-1111-4111-8111-111111111111";
 
 export interface WaitHarness {
   clock: { now: number };
+  /** The organization's automation switch. */
+  fleet: { paused: boolean };
+  /** How busy the host's last report said it was. */
+  load: { cpuPct: number };
   /** The texts typed into the session, in order: only what the agent was handed and did not refuse. */
   typed: string[];
   /** The files on the host by path, and the paths that were read. */
@@ -54,6 +58,9 @@ export interface WaitHarness {
   restart(): Promise<void>;
   pass(ms: number): Promise<void>;
   start(definition: Json): Promise<string>;
+  /** A person pauses the run, and lets it go on. */
+  pause(runId: string): Promise<void>;
+  resume(runId: string): Promise<void>;
   step(runId: string, nodeId: string): Promise<WorkflowStep | null>;
   /** Marks a finished step as one this run took over from another, as a continued run has them. */
   carried(runId: string, nodeId: string): Promise<void>;
@@ -129,7 +136,7 @@ export async function waitHarness(): Promise<WaitHarness> {
 
   const view = (): HostView => ({
     id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: "0.1.51", capabilities: ["files", "exec"],
-    resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
+    resource: { cpuPct: made.load.cpuPct, memPct: 20, load1: 0.1 },
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: heard.activity,
       automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
@@ -154,7 +161,7 @@ export async function waitHarness(): Promise<WaitHarness> {
       heartbeatReceivedAt: () => heard.at,
     },
     exec: { run: async () => { throw new Error("no command is run here"); } },
-    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: made.fleet.paused }) },
     authority: { ceilingFor: async () => "admin" },
     queue: {
       enqueue: async (name, payload, opts) => {
@@ -208,6 +215,8 @@ export async function waitHarness(): Promise<WaitHarness> {
 
   const made: WaitHarness = {
     clock,
+    fleet: { paused: false },
+    load: { cpuPct: 5 },
     typed: [],
     files: new Map(),
     reads: [],
@@ -248,6 +257,16 @@ export async function waitHarness(): Promise<WaitHarness> {
       const run = await service.runManual(ORG, workflow.id, OWNER, {}, {});
       await drain();
       return run.id;
+    },
+    async pause(runId) {
+      const run = await repos.runs.findOneByOrFail({ id: runId });
+      await engine.pause(run, run.revision, OWNER);
+      await drain();
+    },
+    async resume(runId) {
+      const run = await repos.runs.findOneByOrFail({ id: runId });
+      await engine.resume(run, run.revision, OWNER);
+      await drain();
     },
     step: (runId, nodeId) => repos.steps.findOne({ where: { runId, nodeId } }),
     async carried(runId, nodeId) {
