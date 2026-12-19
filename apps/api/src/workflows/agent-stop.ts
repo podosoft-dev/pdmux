@@ -1,6 +1,7 @@
 import { TASK_TYPE, type WorkflowNode } from "@pdmux/core";
 import type { MuxActivity } from "@pdmux/protocol";
 import { agentAtLeast, AGENT_TOO_OLD, agentTooOldMessage } from "./agent-floor";
+import { stands } from "./pause-stand";
 
 /**
  * `agent.stop`: ends the AI CLI in a session with its own exit command and succeeds once the host
@@ -155,6 +156,8 @@ export interface StopPort<Step extends StopStep> {
   lastPromptDoneAt(): Promise<number | null>;
   /** The command that ends a program, or null when nobody wrote one. */
   exitText(program: string): Promise<string | null>;
+  /** Whether nothing may be sent for the run now: it, or the organization's automation, is paused. */
+  holds(): Promise<boolean>;
   /** Writes the step's output and lets go of its request id; false when another loop changed the step. */
   save(step: Step, output: Record<string, unknown>): Promise<boolean>;
   send(step: Step, action: "send" | "interrupt", request: StopRequest): Promise<StopResult>;
@@ -185,6 +188,12 @@ function stopState(output: Record<string, unknown> | null): StopState {
     boxSince: typeof output?.boxSince === "number" ? output.boxSince : null,
     boxOutputAt: typeof output?.boxOutputAt === "number" ? output.boxOutputAt : null,
   };
+}
+
+/** Whether a stop's next look may press or type: it waits for a report of the session (`look`), or its request never left. */
+export function stopSendsNext({ output, dispatchId }: Pick<StopStep, "output" | "dispatchId">): boolean {
+  const { phase } = stopState(output);
+  return phase === "look" || (phase !== "leaving" && dispatchId === null);
 }
 
 /** What the step came to. `sentAt` and `sessionKey` are what a later `agent.wait` counts its last send by (`lastSend`). */
@@ -221,7 +230,15 @@ export async function stopAgent<Step extends StopStep>(port: StopPort<Step>, con
     }
     return result.kind === "attention" ? { ...result, output: shown() } : result;
   };
+  /** It waits for the session's next report, and has not typed its exit command: in a pause it stands (`pause-stand.ts`). */
+  const look = async (): Promise<StopResult> => {
+    state = { ...state, phase: "look" };
+    const output = kept();
+    return { kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId, deadlineAt: deadline, output: (await port.holds()) ? { ...output, ...stands(output, port.now()) } : output };
+  };
   const request = async (phase: "interrupting" | "sending", body: StopRequest): Promise<StopResult> => {
+    // ⚠ WHAT COMES AFTER THE STOP KEY IS HELD AS WELL: its answer was heard in the pause. The step looks anew after it.
+    if (await port.holds()) return look();
     state = { ...state, phase };
     if (!(await port.save(step, kept()))) return fail("STEP_CONFLICT", "Another loop changed this step");
     return waiting(await port.send({ ...step, dispatchId: null }, phase === "sending" ? "send" : "interrupt", body));
@@ -292,16 +309,15 @@ export async function stopAgent<Step extends StopStep>(port: StopPort<Step>, con
   const since = Math.max(state.after ?? 0, lastSent ?? 0);
   const fresh = reading.online && reading.receivedAt !== null && reading.receivedAt >= since;
   const activity = fresh ? reading.activity : undefined;
-  const wait = (): StopResult => waiting({ kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId });
 
   if (state.phase === "leaving") {
     if (activity?.state === "shell") return succeed(false);
     if (activity?.state === "waiting") return asked();
-    return expired() ? unconfirmed() : wait();
+    return expired() ? unconfirmed() : waiting({ kind: "wait", wakeKind: "session", wakeKey: session.hostId, hostId: session.hostId });
   }
 
   if (!reading.online && !state.interrupted) return fail("HOST_OFFLINE", "The host's agent is not connected", "auto");
-  if (!activity) return expired() ? unconfirmed() : wait();
+  if (!activity) return expired() ? unconfirmed() : look();
   if (activity.state === "shell") return succeed(!state.interrupted);
   if (activity.state === "program") return fail("STOP_NOT_AI", `${activity.program ?? "Another program"} is in front, not an AI CLI`);
   const program = activity.profile ?? activity.program ?? null;
@@ -321,5 +337,5 @@ export async function stopAgent<Step extends StopStep>(port: StopPort<Step>, con
     if (!agentAtLeast(reading.agentVersion, "dispatchKeys")) return fail(AGENT_TOO_OLD, agentTooOldMessage("dispatchKeys"));
     return request("interrupting", { submit: false, busyOnly: true, timeoutMs: STOP_INTERRUPT_MS });
   }
-  return activity.state === "idle" ? request("sending", { text, submit: true }) : wait();
+  return activity.state === "idle" ? request("sending", { text, submit: true }) : look();
 }

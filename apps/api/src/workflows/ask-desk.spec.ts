@@ -22,6 +22,7 @@ function harness(options: { dryRun?: boolean; old?: boolean; branch?: boolean; m
   const judged: Array<{ command: string; args: string[]; stdin: string }> = [];
   let turns: DeskResult[] = [];
   const port: DeskPort<Run, DeskStep, Session> = {
+    holds: async () => false,
     now: () => now,
     agentCanMatch: async () => !options.old,
     hooksAbsent: async () => options.absent === true,

@@ -2761,7 +2761,12 @@ instead of changing a run that is no longer the one the person saw.
   it — and nothing new starts until it is resumed. The lease stays the run's (§4). A step that waits
   and has sent nothing sends nothing either, also while the organization's automation is paused: an
   `agent.start` held back by a busy host, an `agent.prompt` or `agent.task` whose prompt waits to go
-  out again (§3.6.3), a task's reminder. The time of the pause is not taken from that step's limit.
+  out again (§3.6.3), a task's reminder, an `agent.stop`'s next key. A `session.pick` takes no
+  session. Where an AI answers a CLI's questions (`agent.wait`, `agent.task`), the question stays
+  open: no judge is asked about it, and an answer that was ready is kept and pressed after the
+  resume, if the CLI still asks that same question. One a person answered meanwhile is not answered
+  again. A wait still hears that the session became idle, and may end. The time of the pause is not
+  taken from any of these steps' limits. Clean-up steps after a cancel are not held.
 - **Trying again** puts the step back to `queued` at attempt 0. On a run that `failed` it reopens
   the run: it gave its place among the workflow's `maxRuns` up when it ended, so while none is free
   it is refused with 409 `RUN_LIMIT_REACHED` and the runs that have them (`details.runs`), and

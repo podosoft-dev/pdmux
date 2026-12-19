@@ -82,6 +82,11 @@ export interface StopHarness {
    */
   answersAtTakeBack: boolean;
   flags: { automation: boolean };
+  /** The organization's automation switch. */
+  fleet: { paused: boolean };
+  /** Pauses it and tells the engine, as saving the setting does. */
+  pauseAll(): Promise<void>;
+  resumeAll(): Promise<void>;
   options: HarnessOptions;
   /** Runs every job that is due. */
   drain(): Promise<void>;
@@ -236,7 +241,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
       heartbeatReceivedAt: () => heard.at,
     },
     exec: { run: async () => { throw new Error("no command is run here"); } },
-    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: made.fleet.paused }) },
     authority: { ceilingFor: async () => "admin" },
     queue: {
       enqueue: async (name, payload, opts) => {
@@ -268,6 +273,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     meanwhile: null,
     answersAtTakeBack: false,
     flags: { automation: true },
+    fleet: { paused: false },
     async drain() {
       for (let ran = 0; ; ran++) {
         const index = jobs.findIndex((job) => job.dueAt <= clock.now);
@@ -294,6 +300,16 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
       if (!row) throw new Error("The agent was sent nothing");
       clock.now += 500;
       await answer(row, true);
+    },
+    async pauseAll() {
+      made.fleet.paused = true;
+      await engine.automationPaused(ORG);
+      await made.drain();
+    },
+    async resumeAll() {
+      made.fleet.paused = false;
+      await engine.automationResumed(ORG);
+      await made.drain();
     },
     async pass(ms) {
       clock.now += ms;

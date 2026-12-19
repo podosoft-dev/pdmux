@@ -40,6 +40,7 @@ function desk(output: Json | null) {
   const step: DeskStep = { id: "s1", dispatchId: null, output };
   const turns: DeskResult[] = [{ kind: "done", status: "succeeded", branch: "waiting", output: { ask: permission } }, { kind: "done", status: "succeeded", branch: "idle", output: {} }];
   const port: DeskPort<Run, DeskStep, { hostId: string }> = {
+    holds: async () => false,
     now: () => 1_000_000,
     agentCanMatch: async () => true,
     save: async (_s, next) => { step.output = next; step.dispatchId = null; return true; },

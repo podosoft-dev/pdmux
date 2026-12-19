@@ -1,8 +1,11 @@
 /**
- * A step that waits and has sent nothing stands still while its run or the organization's automation is
- * paused, as `agent.run` does (`agent-run-jobs.ts`): its next look is what would type into the session.
- * The step keeps since when it stands on its output, and its time limit moves on by that time when the
- * pause is over, so a pause is not taken from the wait.
+ * A step that waits and would act next stands still while its run or the organization's automation is
+ * paused, as `agent.run` does (`agent-run-jobs.ts`): its next look is what would type into the session, or
+ * take one. The step keeps since when it stands on its output, and its time limit moves on by that time
+ * before its next look outside the pause, so a pause is not taken from the wait.
+ *
+ * A step with a question its AI answers goes on hearing its session in the pause (`ask-desk.ts`): each look
+ * moves its limit on by the time since the last one, and it stands again while the question is open.
  */
 
 type Output = Record<string, unknown>;

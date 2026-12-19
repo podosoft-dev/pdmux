@@ -16,6 +16,7 @@ function harness(opts: { absent?: boolean; hookedDesk?: boolean; resultFile?: st
   let turns: DeskResult[] = [];
   let delivered: DeskResult[] = [];
   const port: DeskPort<Run, DeskStep, Session> = {
+    holds: async () => false,
     now: () => now,
     agentCanMatch: async () => true,
     save: async (_s, output) => {

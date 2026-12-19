@@ -28,6 +28,7 @@ export function harness(options: { personMinutes?: number; resultFile?: string }
   let looks: MuxActivity[] = [];
   const port: DeskPort<Run, DeskStep, Session> = {
     now: () => now,
+    holds: async () => false,
     agentCanMatch: async () => true,
     save: async (_s, output) => { step.output = output; step.dispatchId = null; return true; },
     purpose: async () => "Add a multiply function",

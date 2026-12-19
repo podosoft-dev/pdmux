@@ -22,6 +22,7 @@ function harness(options: { rules?: string; filled?: (text: string, encode: (val
   const judged: string[] = [];
   let turns: DeskResult[] = [];
   const port: DeskPort<Run, DeskStep, Session> = {
+    holds: async () => false,
     now: () => now,
     agentCanMatch: async () => true,
     save: async (_s, output) => {

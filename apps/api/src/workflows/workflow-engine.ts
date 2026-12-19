@@ -183,11 +183,11 @@ import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-
 import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
 import { JUDGE_DEFAULT_COMMAND, JUDGE_DEFAULT_TIMEOUT_SEC, judgeArgs, judgeStdin, readVerdict, type JudgeChoice } from "./judge";
-import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, type StopPort } from "./agent-stop";
+import { PROMPT_SENDS, STOP_TIMEOUT_MS, stopAgent, stopSendsNext, type StopPort } from "./agent-stop";
 import { backgroundHold, backgroundShownChanged, heldBackground, waitTimeoutMessage } from "./background-hold";
-import { goesOn, stands } from "./pause-stand";
+import { goesOn, stands, stoodSince } from "./pause-stand";
 import { refusedBusy, resendLook, resendMark, resendOf, type Resend, type WaitedTurn } from "./resend";
-import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, deskState, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
+import { ASK_UNSEEN_MARK, ASK_UNSEEN_MS, deskState, judgeUnsent, keepStepLimit, withQuestions, type AskGate, type DeskPort } from "./ask-desk";
 import { judgeExec, readDecision } from "./ask-decide";
 
 /** A run's arrival: a webhook delivery, a schedule's firing, a manual start. Deduplicated by delivery id. */
@@ -703,12 +703,20 @@ function taskActions(actions: readonly TaskAction[], next: TaskAction): TaskActi
 }
 
 /**
- * Whether the next look at a waiting step may type into its session: it has let go of its last request, or never made one.
- * A start waits so for a host with time to spare, a prompt to go out again, and a task for either of its sends.
+ * Whether the next look at a waiting step may type into its session, or take one: it has let go of its last request, or
+ * never made one. A pick waits so for a free session, a start for a host with time to spare, a prompt to go out again, a
+ * task for either of its sends, and a stop for the CLI to come to rest.
  */
 function sendsNext(step: Pick<WorkflowStep, "nodeType" | "output" | "dispatchId">): boolean {
+  if (step.nodeType === "agent.stop") return stopSendsNext(step);
   if (step.dispatchId !== null) return false;
-  return step.nodeType === "agent.start" || step.nodeType === "agent.prompt" || (step.nodeType === TASK_TYPE && taskState(step.output).phase !== "turn");
+  if (step.nodeType === TASK_TYPE) return taskState(step.output).phase !== "turn";
+  return step.nodeType === "session.pick" || step.nodeType === "agent.start" || step.nodeType === "agent.prompt";
+}
+
+/** Whether a step that has begun would do something of its own at its next look, and so stands still in a pause. */
+function actsNext(step: WorkflowStep): boolean {
+  return step.status === "queued" ? judgeUnsent(step.output) : sendsNext(step) || startsJob(step);
 }
 
 /**
@@ -2336,9 +2344,18 @@ export class WorkflowEngine {
     this.expectRevision(run, expected);
     if (run.status !== "running") throw new AppException("RUN_NOT_RUNNING", "Only a running run can be paused", 409, { revision: run.revision });
     await this.moveRun(run, expected, by, { action: "pause" }, { status: "paused" }, "running");
-    // One that would send next looks now, so that its time limit stands still from here on.
-    for (const step of await this.repos.steps.find({ where: { runId: run.id, status: "waiting" } })) if (sendsNext(step)) await this.wake(step.id);
+    // One that would act next looks now, so that its time limit stands still from here on and not from its next look.
+    for (const step of await this.repos.steps.find({ where: { runId: run.id, status: In(["queued", "waiting"]) } })) if (actsNext(step)) await this.wake(step.id);
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
+  }
+
+  /** The organization's automation was paused: the steps that wait stand still from here on, as after a run's own pause. */
+  async automationPaused(organizationId: string): Promise<void> {
+    for (const step of await this.openSteps(organizationId)) if (actsNext(step)) await this.wake(step.id);
+  }
+
+  private openSteps(organizationId: string): Promise<WorkflowStep[]> {
+    return this.repos.steps.find({ where: { organizationId, status: In(["queued", "waiting"]) }, order: { createdAt: "ASC" }, take: 2_000 });
   }
 
   async resume(run: WorkflowRun, expected: number, by: RunActor): Promise<WorkflowRun> {
@@ -2352,12 +2369,11 @@ export class WorkflowEngine {
   }
 
   /**
-   * The organization's automation was turned on again: an `agent.run` that stood still for it looks again, as after a run's own pause.
-   * Its wait for a host or a place is looked at by itself only every few minutes. One whose own run is paused still stands.
+   * The organization's automation was turned on again: what stood still for it looks again, as after a run's own pause. A wait for
+   * a host or a place, or to send again, is looked at by itself only every few minutes. One whose own run is paused still stands.
    */
   async automationResumed(organizationId: string): Promise<void> {
-    const held = await this.repos.steps.find({ where: { organizationId, nodeType: "agent.run", status: In(["queued", "waiting"]), dispatchId: IsNull() }, order: { createdAt: "ASC" }, take: 500 });
-    for (const step of held) await this.wake(step.id);
+    for (const step of await this.openSteps(organizationId)) if (actsNext(step) || stoodSince(step.output) !== null || (step.nodeType === "agent.run" && step.dispatchId === null)) await this.wake(step.id);
   }
 
   /** The sessions an open run holds in which a person typed, so that it types nothing more there. */
@@ -2670,8 +2686,10 @@ export class WorkflowEngine {
       if (step.deadlineAt && step.deadlineAt.getTime() <= this.now()) await this.decideStartExpired(run, step);
       return;
     }
+    // A step whose judge waits for a place to run: it hears its session in a pause, and asks no judge (`ask-desk.ts`).
+    const hears = step.status === "queued" && judgeUnsent(step.output);
     // A paused run starts nothing; a step already under way still hears its answer.
-    if (!cleanup && run.status !== "running" && !(run.status === "paused" && step.status === "waiting")) return;
+    if (!cleanup && run.status !== "running" && !(run.status === "paused" && (step.status === "waiting" || hears))) return;
     // Off, or the fleet's automation is paused: nothing new starts. The sweeper looks at a
     // queued step again every minute, so turning either back on resumes the run; an `agent.run`
     // that waits for a host is looked at less often and is woken (`automationResumed`).
@@ -2680,12 +2698,12 @@ export class WorkflowEngine {
     // look is what starts Claude. So it is with a start held back by a busy host, and a prompt that waits to go out again.
     const starts = step.status === "waiting" && startsJob(step);
     const sends = step.status === "waiting" && sendsNext(step);
-    if ((step.status === "queued" || starts || sends) && (await this.holds(run))) {
+    if (((step.status === "queued" && !hears) || starts || sends) && (await this.holds(run))) {
       if (starts) await this.agentRuns.stand(step);
       if (sends) await this.stand(step);
       return;
     }
-    if (sends && !(await this.goOn(step))) return;
+    if (step.status === "waiting" && !starts && !(await this.goOn(step))) return;
     const { definition, version } = await this.runDefinition(run);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
     // A step about to start for the first time: a person may have changed what is ahead
@@ -2754,7 +2772,7 @@ export class WorkflowEngine {
     if (output) await this.repos.steps.update({ id: step.id, status: "waiting", wakes: step.wakes }, stepPatch({ output, updatedAt: this.date() }));
   }
 
-  /** Moves the time limit of a step that stood by the pause, on the row and on `step`. False when another loop has the step, or a later wake does. */
+  /** Moves the time limit of a step that stood by the time it did, on the row and on `step`. False when another loop has the step, or a later wake does. */
   private async goOn(step: WorkflowStep): Promise<boolean> {
     const next = goesOn(step.output, step.deadlineAt, this.now());
     if (!next) return true;
@@ -4251,6 +4269,7 @@ export class WorkflowEngine {
       lastSendDoneAt: async () => (await this.lastSend(run, definition, session))?.doneAt ?? null,
       lastPromptDoneAt: async () => (await this.lastSend(run, definition, session, PROMPT_SENDS))?.doneAt ?? null,
       exitText: async (program) => (this.deps.exitTextOf ? this.deps.exitTextOf(run.organizationId, program) : exitTextOf([], program)),
+      holds: () => this.holds(run),
       save: async (current, output) => {
         const moved = await this.repos.steps.update({ id: current.id, status: "running" }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));
         return Boolean(moved.affected);
@@ -4280,6 +4299,7 @@ export class WorkflowEngine {
   private askPort(): DeskPort<WorkflowRun, WorkflowStep, HeldSession> {
     return {
       now: () => this.now(),
+      holds: (run) => this.holds(run),
       agentCanMatch: async (run, hostId) => agentAtLeast((await this.deps.hosts.getView(run.organizationId, hostId)).agentVersion, "askMatch"),
       save: async (step, output) => {
         const moved = await this.repos.steps.update({ id: step.id, status: "running" }, stepPatch({ dispatchId: null, output, updatedAt: this.date() }));

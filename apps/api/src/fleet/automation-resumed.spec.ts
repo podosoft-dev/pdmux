@@ -28,3 +28,16 @@ describe("turning an organization's automation on again", () => {
     expect(pushed).toBe(2);
   });
 });
+
+describe("pausing an organization's automation", () => {
+  it("[TC-PDAUTO-457] is told once, after it is written, and only where it was on", async () => {
+    const settings = new FleetSettingsService(new FakeRepository<FleetSetting>().asRepository());
+    const told: string[] = [];
+    settings.onAutomationPaused(async (organizationId) => {
+      told.push(`${organizationId}:${(await settings.resolve(organizationId)).automationPaused}`);
+    });
+    for (const automationPaused of [false, true, true, false, false]) await settings.update("a", { automationPaused });
+    await settings.update("a", { metricRetentionDays: 7 });
+    expect(told).toEqual(["a:true"]);
+  });
+});

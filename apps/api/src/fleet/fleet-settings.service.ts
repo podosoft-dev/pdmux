@@ -21,6 +21,7 @@ export type FleetSettingsChangeListener = (organizationId: string) => Promise<vo
 export class FleetSettingsService {
   private readonly logger = new ProductLogger(FleetSettingsService.name);
   private changeListener: FleetSettingsChangeListener = () => {};
+  private pausedListener: FleetSettingsChangeListener = () => {};
   private resumedListener: FleetSettingsChangeListener = () => {};
 
   constructor(
@@ -30,6 +31,11 @@ export class FleetSettingsService {
   /** Called once by the agent config pusher at startup (avoids a circular provider). */
   setChangeListener(listener: FleetSettingsChangeListener): void {
     this.changeListener = listener;
+  }
+
+  /** Called once by the workflows: the time limits of what waits stand still from here on. */
+  onAutomationPaused(listener: FleetSettingsChangeListener): void {
+    this.pausedListener = listener;
   }
 
   /** Called once by the workflows: what stood still while the organization's automation was paused may go on. */
@@ -44,7 +50,7 @@ export class FleetSettingsService {
 
   /** Upsert only the keys present in `update`; unknown keys are dropped. */
   async update(organizationId: string, update: Partial<FleetSettings>): Promise<FleetSettings> {
-    const resumes = update.automationPaused === false && (await this.resolve(organizationId)).automationPaused;
+    const switched = update.automationPaused !== undefined && (await this.resolve(organizationId)).automationPaused !== update.automationPaused;
     for (const key of FLEET_SETTING_KEYS) {
       const next = update[key];
       if (next === undefined) continue;
@@ -55,7 +61,7 @@ export class FleetSettingsService {
     }
     const settings = await this.resolve(organizationId);
     // First, as the push takes a moment for every connected host.
-    if (resumes) await this.notify("Wake workflow steps", this.resumedListener, organizationId);
+    if (switched) await this.notify("Wake workflow steps", settings.automationPaused ? this.pausedListener : this.resumedListener, organizationId);
     await this.notify("Config push", this.changeListener, organizationId);
     return settings;
   }

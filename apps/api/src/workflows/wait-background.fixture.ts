@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { WORKFLOW_SCHEMA, type AiProgramSpec } from "@pdmux/core";
-import { heartbeatSchema, type FsDir, type FsFile, type MuxActivity } from "@pdmux/protocol";
+import { heartbeatSchema, type ExecResult, type FsDir, type FsFile, type MuxActivity } from "@pdmux/protocol";
 import { programCatalog } from "../ai-programs/ai-program-profiles";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
@@ -16,6 +16,7 @@ import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
+import realJudgeResult from "./fixtures/judge-result.json";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
@@ -55,13 +56,29 @@ export interface WaitHarness {
   deliver(): Promise<void>;
   /** Every request the server made, and how it ended. */
   requests(): string[];
+  /** What went into the session besides text, in order: the answer a step pressed. */
+  pressed: Json[];
+  /** How often a judge was started on the host (`judge`), and what the last one answers. */
+  judges: { started: number };
+  judged(answer: Json): Promise<void>;
+  /** The agent takes the answer it was sent and will not press it. */
+  refuse(code: string, message: string): Promise<void>;
+  /** The leases this run holds on the session. */
+  leases: ReadonlySet<string>;
+  /** The places on hosts and accounts, as other work takes them. */
+  slots: AutomationSlots;
   /** Another process takes over on the same database, beginning with its sweep. */
   restart(): Promise<void>;
   pass(ms: number): Promise<void>;
   start(definition: Json): Promise<string>;
   /** A person pauses the run, and lets it go on. */
   pause(runId: string): Promise<void>;
+  /** Pauses the organization's automation and tells the engine, as saving the setting does. */
+  pauseAll(): Promise<void>;
+  resumeAll(): Promise<void>;
   resume(runId: string): Promise<void>;
+  /** A person cancels it; the run once everything that follows is done. */
+  cancel(runId: string): Promise<WorkflowRun>;
   step(runId: string, nodeId: string): Promise<WorkflowStep | null>;
   /** Somebody who may change the fleet, or may not, changes a step still ahead in a run; the code of a refusal, else null. */
   edit(runId: string, canManage: boolean, nodeId: string, config: Json): Promise<string | null>;
@@ -89,8 +106,8 @@ export async function closeDatabase(): Promise<void> {
   shared = null;
 }
 
-/** `programs`: what the organization defined, as it is stored. */
-export async function waitHarness(options: { programs?: readonly AiProgramSpec[] } = {}): Promise<WaitHarness> {
+/** `programs`: what the organization defined, as it is stored. `judge`: the host runs the judge of a step's `questions`. */
+export async function waitHarness(options: { programs?: readonly AiProgramSpec[]; judge?: boolean } = {}): Promise<WaitHarness> {
   const db = await emptyDatabase();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
   const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
@@ -164,7 +181,13 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       getById: async (id) => (id === HOST ? { organizationId: ORG } : null),
       heartbeatReceivedAt: () => heard.at,
     },
-    exec: { run: async () => { throw new Error("no command is run here"); } },
+    exec: {
+      run: () => {
+        if (!options.judge) return Promise.reject(new Error("no command is run here"));
+        made.judges.started += 1;
+        return new Promise<ExecResult>((resolve) => { answerJudge = resolve; });
+      },
+    },
     settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: made.fleet.paused }) },
     authority: { ceilingFor: async () => "admin" },
     queue: {
@@ -218,8 +241,29 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
     }
   };
 
+  let answerJudge: ((result: ExecResult) => void) | null = null;
   const made: WaitHarness = {
     clock,
+    slots,
+    leases,
+    async refuse(code, message) {
+      const row = [...rows.values()].find((candidate) => candidate.status === "sent");
+      if (!row) throw new Error("Nothing was sent to the session");
+      clock.now += 500;
+      await engine.noteDispatch(Object.assign(row, { status: "refused", code, message, activity: now }));
+      await drain();
+    },
+    pressed: [],
+    judges: { started: 0 },
+    async judged(answer) {
+      if (!answerJudge) throw new Error("No judge was started");
+      const before = jobs.length;
+      answerJudge({ commandId: "c", exitCode: 0, stdout: JSON.stringify({ ...realJudgeResult, structured_output: answer }), stderr: "", truncated: false, timedOut: false, code: null, message: "" } as ExecResult);
+      answerJudge = null;
+      // The answer is recorded off the job; its wake is what comes next.
+      for (let tries = 0; tries < 200 && jobs.length === before; tries++) await Bun.sleep(2);
+      await drain();
+    },
     fleet: { paused: false },
     load: { cpuPct: 5 },
     typed: [],
@@ -241,6 +285,15 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       const row = [...rows.values()].find((candidate) => candidate.status === "sent");
       if (!row) throw new Error("Nothing was sent to the session");
       clock.now += 500;
+      if (row.action === "keys") {
+        // As `dispatch.go` and `ask_id.go`: only a CLI that asks takes keys, and only for the question they name.
+        const changed = now.ask?.id !== row.request?.askId;
+        if (now.state === "waiting" && !changed) made.pressed.push({ ...row.request?.answer });
+        Object.assign(row, now.state !== "waiting" ? { status: "refused", code: "NOT_WAITING", message: "The CLI asks nothing" } : changed ? { status: "refused", code: "ASK_CHANGED", message: "The CLI asks something else now" } : { status: "done", code: "ok" }, { activity: now });
+        await engine.noteDispatch(row);
+        await drain();
+        return;
+      }
       const ready = now.state === "idle";
       if (ready) made.typed.push(String(row.request?.text));
       Object.assign(row, ready ? { status: "done", code: "ok", activity: now } : { status: "refused", code: "NOT_READY", message: `The session is ${now.state}; a prompt goes only to an AI CLI that is idle`, activity: now });
@@ -263,6 +316,16 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       await drain();
       return run.id;
     },
+    async pauseAll() {
+      made.fleet.paused = true;
+      await engine.automationPaused(ORG);
+      await drain();
+    },
+    async resumeAll() {
+      made.fleet.paused = false;
+      await engine.automationResumed(ORG);
+      await drain();
+    },
     async pause(runId) {
       const run = await repos.runs.findOneByOrFail({ id: runId });
       await engine.pause(run, run.revision, OWNER);
@@ -272,6 +335,12 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
       const run = await repos.runs.findOneByOrFail({ id: runId });
       await engine.resume(run, run.revision, OWNER);
       await drain();
+    },
+    async cancel(runId) {
+      const run = await repos.runs.findOneByOrFail({ id: runId });
+      await engine.cancel(run, OWNER, run.revision);
+      await drain();
+      return repos.runs.findOneByOrFail({ id: runId });
     },
     step: (runId, nodeId) => repos.steps.findOne({ where: { runId, nodeId } }),
     async edit(runId, canManage, nodeId, config) {

@@ -7,6 +7,7 @@ import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, a
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
 import { withAnswer, type JudgeApiKey } from "./judge-login";
+import { stands } from "./pause-stand";
 
 /**
  * The engine side of `questions: { by: "ai" }` (`ask-decide.ts` is the pure side). It wraps an
@@ -62,6 +63,8 @@ interface DeskState {
   /** pdmux's own refusals in this step, of a command its dialog showed only in part and of a write outside the folder (`OWN_REFUSALS` each). */
   partial?: number;
   outside?: number;
+  /** An answer that was ready while the run was paused: it goes in after the pause if its question is still open (`answer`). */
+  kept?: { ask: MuxAsk; press: AskPress; verdict: NonNullable<DeskState["verdict"]>; since: number } | null;
   /** The occurrence whose answer the agent refused once (`moved`): it is taken up again once, then it is a person's. */
   moved?: string | null;
 }
@@ -134,6 +137,8 @@ export interface DeskContext<Run, Step extends DeskStep, Session> {
 /** What the desk needs of the engine. */
 export interface DeskPort<Run, Step extends DeskStep, Session> {
   now(): number;
+  /** Whether nothing may be sent for the run now: it, or the organization's automation, is paused. */
+  holds(run: Run): Promise<boolean>;
   agentCanMatch(run: Run, hostId: string): Promise<boolean>;
   /** Writes the step's output (and lets go of its request id) while it runs; false when another loop changed it. */
   save(step: Step, output: Record<string, unknown>): Promise<boolean>;
@@ -184,6 +189,11 @@ export function deskState(output: Record<string, unknown> | null): DeskState {
   return saved ? { ...fresh, ...(saved as Partial<DeskState>) } : fresh;
 }
 
+/** Whether a step that is in line waits for a place to run its judge, with none asked yet (`launch`). */
+export function judgeUnsent(output: Record<string, unknown> | null): boolean {
+  return record(output?.desk)?.phase === "judge";
+}
+
 /** What a later step, the run page and the run's detail read: the decisions, their cost and why the last went to a person. */
 export function deskPublic(desk: DeskState): Record<string, unknown> {
   if (desk.decisions.length === 0 && desk.costUsd === 0) return {};
@@ -202,7 +212,7 @@ function gateOf(desk: DeskState, reading: { last: MuxActivity | null }): AskGate
 }
 
 /** Whether the session still shows the held question: the same occurrence, still waiting. */
-function stillHeld(held: NonNullable<DeskState["held"]>, activity: MuxActivity): boolean {
+function stillHeld(held: { id: string }, activity: MuxActivity): boolean {
   return activity.state === "waiting" && occurrence(activity.ask ?? null) === held.id;
 }
 
@@ -304,6 +314,13 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (this.desk.held && reading.last && !stillHeld(this.desk.held, reading.last)) {
       const at = personAnswerOutput(reading.last, this.desk.held.since ?? null).humanAnswerAt ?? new Date(this.port.now()).toISOString();
       if (!(await this.save({ held: null, heldWhy: this.desk.held.why, decisions: answeredByPerson(this.desk.decisions, at) }))) return this.conflict();
+    }
+    // ⚠ AN ANSWER KEPT IN A PAUSE IS FOR ITS OWN QUESTION: once that is gone, a person's answer or the CLI's way on stands.
+    if (this.desk.kept && reading.last && !stillHeld({ id: occurrence(this.desk.kept.ask) }, reading.last)) {
+      const { ask, verdict, since } = this.desk.kept;
+      const at = personAnswerOutput(reading.last, since).humanAnswerAt ?? new Date(this.port.now()).toISOString();
+      const entry = { ...this.decision(askKind(ask), askLine(ask), "held", "", HELD_REASON.moved, { costUsd: verdict.costUsd, durationMs: verdict.durationMs }), why: "moved" as const };
+      if (!(await this.save({ kept: null, decisions: answeredByPerson(withDecision(this.desk.decisions, entry), at) }))) return this.conflict();
     }
     const open = this.desk.held ? this.whileHeld(this.desk.held, result) : null;
     if (open) return open;
@@ -422,6 +439,9 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (why || !ask) return this.hold(ask, why ?? "no-hooks", HELD_REASON[why ?? "no-hooks"], undefined, settled);
     if (!ask.id) return this.hold(ask, "agent-too-old", HELD_REASON["agent-too-old"], undefined, settled);
     if (this.context.run.dryRun) return this.hold(ask, "dry-run", HELD_REASON["dry-run"], undefined, settled);
+    if (await this.port.holds(this.context.run)) return this.stand();
+    const kept = this.desk.kept;
+    if (kept && occurrence(kept.ask) === ask.id) return this.answer(kept.ask, kept.press, kept.verdict);
     const key = askKey(ask);
     const auto = ask.kind === "permission" && ask.mode === "auto";
     const resultFile = this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null;
@@ -431,18 +451,13 @@ class Desk<Run, Step extends DeskStep, Session> {
       if (!(await this.port.agentCanMatch(this.context.run, this.context.session.hostId))) return this.hold(ask, "agent-too-old", HELD_REASON["agent-too-old"], undefined, settled);
       const allow = askPress({ kind: "allow" }, ask, "manual");
       const press = { ...allow, answer: { ...allow.answer, resultFile } };
-      const verdict = { reason: OWN_FILE_REASON, costUsd: null, durationMs: null, by: "pdmux" as const };
-      if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null }))) return this.conflict();
-      return this.press(ask, press);
+      return this.answer(ask, press, { reason: OWN_FILE_REASON, costUsd: null, durationMs: null, by: "pdmux" });
     }
     if (ask.kind === "permission") {
       if ((this.desk.refused[key] ?? 0) + 1 >= QUESTIONS_REPEAT_LIMIT) return this.hold(ask, "repeated", HELD_REASON.repeated, undefined, settled);
       if (!auto && !NO_MEMORY_TOOLS.test(ask.tool ?? "") && this.desk.allowedKeys.includes(key)) {
         if (!(await this.port.agentCanMatch(this.context.run, this.context.session.hostId))) return this.hold(ask, "agent-too-old", HELD_REASON["agent-too-old"], undefined, settled);
-        const press = askPress({ kind: "allow" }, ask, "manual");
-        const verdict = { reason: "The AI allowed the same permission earlier in this step", costUsd: null, durationMs: null };
-        if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null }))) return this.conflict();
-        return this.press(ask, press);
+        return this.answer(ask, askPress({ kind: "allow" }, ask, "manual"), { reason: "The AI allowed the same permission earlier in this step", costUsd: null, durationMs: null });
       }
     } else {
       const seen = bump(this.desk.seen, key);
@@ -454,6 +469,34 @@ class Desk<Run, Step extends DeskStep, Session> {
     const until = Math.min(this.port.now() + JUDGE_DEFAULT_TIMEOUT_SEC * 1000, this.context.deadline.getTime());
     if (!(await this.save({ phase: "judge", ask, judgeUntil: until, judged: this.desk.judged + 1, press: null, verdict: null }))) return this.conflict();
     return this.launch();
+  }
+
+  /**
+   * The question stays open while the run is paused: no judge is asked and nothing is pressed. ⚠ THE STEP GOES ON
+   * LOOKING, unlike one that would only send: a person may answer, and the turn may end. Its time limit stands (`goOn`).
+   */
+  private stand(): DeskResult {
+    const hostId = this.context.session.hostId;
+    const output = { ...(this.step.output ?? {}), desk: this.desk };
+    return { kind: "wait", wakeKind: "session", wakeKey: hostId, hostId, deadlineAt: this.context.deadline, output: stands(output, this.port.now()) ?? output };
+  }
+
+  /** Answers the question: the press goes out, or is kept while the run is paused and the turn is heard (`asked`). */
+  private async answer(ask: MuxAsk, press: AskPress, verdict: NonNullable<DeskState["verdict"]>, counted: Partial<DeskState> = {}): Promise<DeskResult> {
+    if (await this.port.holds(this.context.run)) {
+      if (!(await this.save({ phase: "turn", ask: null, press: null, verdict: null, judgeUntil: null, kept: { ask, press, verdict, since: this.port.now() }, ...counted }))) return this.conflict();
+      return this.turn();
+    }
+    if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null, kept: null, ...counted }))) return this.conflict();
+    return this.press(ask, press);
+  }
+
+  /** A judge that was not started before the pause is not asked in it: the question is taken up anew after it, as if it had not been counted. */
+  private async unasked(ask: MuxAsk | null): Promise<DeskResult> {
+    const key = ask && ask.kind !== "permission" ? askKey(ask) : null;
+    const seen = key ? { ...this.desk.seen, [key]: Math.max(0, (this.desk.seen[key] ?? 0) - 1) } : this.desk.seen;
+    if (!(await this.save({ phase: "turn", ask: null, judgeUntil: null, judged: Math.max(0, this.desk.judged - 1), seen }))) return this.conflict();
+    return this.turn();
   }
 
   private async launch(): Promise<DeskResult> {
@@ -486,6 +529,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     const ask = this.desk.ask;
     // Recorded, but its slot or its send never came: launch it (again) while there is time.
     if (!this.step.dispatchId) {
+      if (await this.port.holds(this.context.run)) return this.unasked(ask);
       if ((this.desk.judgeUntil ?? 0) <= this.port.now()) return this.hold(ask, "judge-failed", "The judge did not answer in time");
       return this.launch();
     }
@@ -507,8 +551,7 @@ class Desk<Run, Step extends DeskStep, Session> {
     if (verdict.act.kind === "person" || !ask) return this.hold(ask, "judge", verdict.reason || HELD_REASON.judge, cost);
     if (verdict.act.kind === "allow" && ask.mode === "auto") return this.hold(ask, "auto-mode", HELD_REASON["auto-mode"], cost);
     const press = askPress(verdict.act as Exclude<AskAct, { kind: "person" }>, ask, approveKind(this.context.definition, this.context.node));
-    if (!(await this.save({ phase: "answer", press, verdict: { reason: maskValues(verdict.reason), ...cost } }))) return this.conflict();
-    return this.press(ask, press);
+    return this.answer(ask, press, { reason: maskValues(verdict.reason), ...cost });
   }
 
   private press(ask: MuxAsk, press: AskPress): Promise<DeskResult> {
@@ -593,9 +636,7 @@ class Desk<Run, Step extends DeskStep, Session> {
         ? { ...partialRefusal(ask, resultFile), counted: { partial: count } }
         : { words: outsideWords(resultFile), reason: OUTSIDE_REASON, counted: { outside: count } };
     const press = askPress({ kind: "refuse", words: own.words }, ask, "manual");
-    const verdict = { reason: own.reason, costUsd: null, durationMs: null, by: "pdmux" as const, refused: why };
-    if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null, ...own.counted }))) return this.conflict();
-    return this.press(ask, press);
+    return this.answer(ask, press, { reason: own.reason, costUsd: null, durationMs: null, by: "pdmux", refused: why }, own.counted);
   }
 
   /** An older desk's refusal words waiting to be sent: the agent sends them itself now, so this only goes back to the turn. */
