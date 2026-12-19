@@ -161,21 +161,26 @@ func TestDispatchStartFolderTrustWrapped(t *testing.T) {
 	})
 
 	t.Run("[TC-PDAUTO-444] a folder beside which nothing can be listed is left to a person", func(t *testing.T) {
-		folder := below(t, long)
-		if err := os.Chmod(filepath.Dir(folder), 0o300); err != nil {
+		short := filepath.Join(physicalDir(t), "in", "p")
+		if err := os.MkdirAll(short, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		defer os.Chmod(filepath.Dir(folder), 0o755)
-		if _, err := os.ReadDir(filepath.Dir(folder)); err == nil {
-			t.Skip("this account lists any folder")
-		}
-		if accepted, keys := start(t, folder, folder); accepted || len(keys) != 0 {
-			t.Errorf("accepted %v, keys %q", accepted, keys)
+		for _, folder := range []string{below(t, long), short} {
+			if err := os.Chmod(filepath.Dir(folder), 0o300); err != nil {
+				t.Fatal(err)
+			}
+			defer os.Chmod(filepath.Dir(folder), 0o755)
+			if _, err := os.ReadDir(filepath.Dir(folder)); err == nil {
+				t.Skip("this account lists any folder")
+			}
+			if accepted, keys := start(t, folder, folder); accepted || len(keys) != 0 {
+				t.Errorf("%s: accepted %v, keys %q", folder, accepted, keys)
+			}
 		}
 	})
 
 	t.Run("[TC-PDAUTO-444] while another folder is drawn the same, a person decides", func(t *testing.T) {
-		for _, c := range []struct{ name, space string }{{long, " "}, {long, "  "}, {spaced, "  "}} {
+		for _, c := range []struct{ name, space string }{{long, " "}, {long, "  "}, {spaced, "  "}, {long, "\u00a0"}, {long, "\u3000"}} {
 			folder := below(t, c.name)
 			row := drawnFolder(folder)[0]
 			rest := strings.TrimPrefix(folder[len(row):], " ")
@@ -197,6 +202,53 @@ func TestDispatchStartFolderTrustWrapped(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A path is read without what its row ends with, so a folder whose name is the
+// start's and a space is drawn like the start's.
+func TestDispatchStartFolderTrustSpaceAfter(t *testing.T) {
+	_, project := ownHome(t)
+	ask := func(t *testing.T, shown, folder string) (bool, []string) {
+		t.Helper()
+		question := wrappedTrustStage
+		if len(drawnFolder(shown)) == 1 {
+			question = func(t *testing.T, folder string) *stage { return quietStage(t, "cl353-folder-trust", folder) }
+		}
+		result, keys := startIn(t, folder, question(t, shown))
+		return result.FolderTrustAccepted, keys
+	}
+	for name, folder := range map[string]string{
+		"in one row":        "p",
+		"over several rows": strings.Repeat("one-long-name-", 12),
+	} {
+		t.Run("[TC-PDAUTO-444] a folder named as the start's and a space is not trusted for it, "+name, func(t *testing.T) {
+			folder := filepath.Join(project(t), folder)
+			if err := os.Mkdir(folder, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for _, space := range []string{" ", "\t", "\u00a0", "\u3000", " \u2003 "} {
+				other := folder + space
+				if err := os.Mkdir(other, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if accepted, keys := ask(t, other, folder); accepted || len(keys) != 0 {
+					t.Errorf("%q beside it: accepted %v, keys %q", space, accepted, keys)
+				}
+				if err := os.Remove(other); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Others beside it show that they are others.
+			for _, after := range []string{"2", " 2", "-", "\u200b"} {
+				if err := os.Mkdir(folder+after, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if accepted, keys := ask(t, folder, folder); !accepted || !slices.Equal(keys, []string{"key:down", "key:enter"}) {
+				t.Errorf("its own question: accepted %v, keys %q", accepted, keys)
+			}
+		})
+	}
 }
 
 // trimmed is the rows without the spaces at their ends, and no empty ones: the CLI

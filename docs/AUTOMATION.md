@@ -881,9 +881,10 @@ start's folder only when they are exactly what the CLI draws for that whole path
 each other with the same margin, each one broken where it had no room for what follows, in the
 middle of a name or at a space, which the CLI then leaves out (measured with Claude Code 2.1.347 and
 2.1.353, wide characters included). Because the left-out space does not show, `issue 42` and
-`issue42` broken there look the same: when a folder on the host would be drawn like the start's, or
-the agent cannot list the folders to see, the start waits for a person. So does every other path
-that is not letter for letter the start's. An agent older than 0.1.49 is not asked to answer these
+`issue42` broken there look the same, and on one line or several a space of any kind at the end of
+the path does not show either: when a folder on the host would be drawn like the start's, or the
+agent cannot list the folders to see (for every start, the one that holds the start's folder), the
+start waits for a person. So does every other path that is not letter for letter the start's. An agent older than 0.1.49 is not asked to answer these
 questions at all, so its start waits for a person.
 
 **The CLI keeps the answer for good.** Claude Code stores it for the host account in its own

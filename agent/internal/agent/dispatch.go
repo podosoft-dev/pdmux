@@ -1310,24 +1310,25 @@ func acceptedDialogs(steps ...*startDialog) string {
 // shell was in; the consent is for the folder the step named, so the question
 // goes to a person. So does a folder that cannot be resolved, and a question that
 // names any other folder: compared whole, as the matcher read it. A path drawn over
-// several rows is the folder only when the rows are exactly how the CLI draws it and
-// no other folder on this host is drawn the same (drawnAlike).
+// several rows is the folder only when the rows are exactly how the CLI draws it.
+// However it is drawn, no other folder on this host may be drawn the same
+// (drawnAlike).
 func folderNamed(cwd string) func(activity.DialogMatch) string {
 	return func(match activity.DialogMatch) string {
 		folder, err := namedFolder(cwd)
-		switch {
-		case err != nil:
+		if err != nil {
 			return "the folder this start named could not be resolved"
-		case match.Wrapped != nil:
-			breaks, same := match.Wrapped.Is(folder)
-			if !same {
-				return "it names a folder this start did not name"
-			}
-			if drawnAlike(folder, breaks) {
-				return "its folder is drawn over several rows, and another folder could be drawn the same"
-			}
-		case match.Path != folder:
+		}
+		var breaks []activity.Break
+		same := match.Path == folder
+		if match.Wrapped != nil {
+			breaks, same = match.Wrapped.Is(folder)
+		}
+		if !same {
 			return "it names a folder this start did not name"
+		}
+		if drawnAlike(folder, breaks) {
+			return "another folder could be drawn the same: one whose name differs only by a space that does not show, or the agent cannot list the folders to see"
 		}
 		return ""
 	}
@@ -1336,10 +1337,12 @@ func folderNamed(cwd string) func(activity.DialogMatch) string {
 // drawnAlike says whether another folder may stand behind rows that show folder
 // broken at breaks. The CLI drops the space it breaks a row at, so `issue 42` and
 // `issue42` broken there are drawn the same, and the screen cannot tell them apart;
-// what is on the disk can. A name on folder's way that differs from folder's only
-// in the space at a break makes the answer yes, and so does a folder that cannot
-// be listed.
+// what is on the disk can. The end of the path is a break too: a space after it
+// looks like the rest of the row. A name on folder's way that differs from folder's
+// only in the space at a break makes the answer yes, and so does a folder that
+// cannot be listed.
 func drawnAlike(folder string, breaks []activity.Break) bool {
+	breaks = append(slices.Clone(breaks), activity.Break{Start: len(folder), End: len(folder)})
 	for start := 1; start < len(folder); {
 		end := len(folder)
 		if next := strings.IndexByte(folder[start:], '/'); next >= 0 {
@@ -1367,7 +1370,8 @@ func drawnAlike(folder string, breaks []activity.Break) bool {
 	return false
 }
 
-// drawnAs is whether a name is these parts with nothing but spaces between them.
+// drawnAs is whether a name is these parts with nothing but spaces between them, of
+// any kind: a row is read without the ones at its ends.
 func drawnAs(name string, parts []string) bool {
 	for i, part := range parts {
 		rest, found := strings.CutPrefix(name, part)
@@ -1375,7 +1379,7 @@ func drawnAs(name string, parts []string) bool {
 			return false
 		}
 		if name = rest; i < len(parts)-1 {
-			name = strings.TrimLeft(rest, " \t")
+			name = strings.TrimLeftFunc(rest, unicode.IsSpace)
 		}
 	}
 	return name == ""
