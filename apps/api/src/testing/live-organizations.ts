@@ -79,6 +79,10 @@ export async function liveOrganizations(api: LiveApi): Promise<LiveOrganizations
     staleSession(userId: string, org: string): void {
       const db = new Database(api.databaseFile);
       try {
+        // The server writes this file while the test runs. Without a busy timeout this connection gives up
+        // at the first lock it meets (SQLITE_BUSY) instead of waiting the moment the server holds it.
+        // One autocommit statement takes its write lock first, so the timeout covers it.
+        db.run("PRAGMA busy_timeout = 5000");
         const { changes } = db.query(`UPDATE "session" SET "activeOrganizationId" = ? WHERE "userId" = ?`).run(org, userId);
         expect(changes).toBeGreaterThan(0);
       } finally { db.close(); }

@@ -158,6 +158,13 @@ it.each([false, true])("[TC-PDDESKTOP-012] waits for a running sync before delet
   } finally { unlock?.(); f.client.disconnect(); }
 });
 
+/** Polls what the client does on its own timers until it is true, and fails when it is not by the deadline. */
+async function until(what: string, done: () => boolean, ms = 2_000): Promise<void> {
+  for (const deadline = Date.now() + ms; !done(); await new Promise(resolve => setTimeout(resolve, 5))) {
+    if (Date.now() > deadline) throw new Error(`${what} did not come in ${ms} ms`);
+  }
+}
+
 function reconnectFixture(acceptBridge = true): { client: DesktopClient; sockets: BridgeSocket[]; contextStatus: (status: number) => void; syncs: () => number } {
   const sockets: BridgeSocket[] = [];
   const { client } = fixture({
@@ -229,8 +236,9 @@ it("[TC-PDDESKTOP-012] replaces a bridge whose handshake never completes", async
   try {
     await client.attach(session("new"), "local-cookie");
     await client.connect("https://server.example.test", "cloud-cookie");
-    await new Promise(resolve => setTimeout(resolve, 80));
-    expect(sockets.length).toBeGreaterThan(1);
+    // Waits for the replacement, not for a fixed time: 80 ms against a 50 ms handshake timer and a 10 ms
+    // sync tick took 81 ms alone and failed on a loaded machine. When no replacement comes, this still fails.
+    await until("a second bridge", () => sockets.length > 1);
     expect(sockets[0]?.readyState).toBe(WebSocket.CLOSED);
     sockets.at(-1)?.accept();
     expect(client.status()).toMatchObject({ connected: true, bridgeConnected: true });
