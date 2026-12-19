@@ -254,7 +254,7 @@ Two things make that one line possible, and both are properties to protect.
 - **Stopping that agent leaves the host's open sessions.** Where its systemd unit lacks
   `KillMode=process`, which a unit written before agent 0.1.26 does, the script first writes the drop-in
   that the agent writes (§2-3), by the same rules. Where a file of the service says otherwise,
-  `"serviceRepair"` is `false` or the file cannot be written, and sessions are open, it
+  `"serviceRepair"` is `false` or the file cannot be written, and sessions are open or detached jobs run (`agent.run`), it
   **installs nothing, says why and exits 8**. Give the service `KillMode=process` and run the same
   command again, or add `--end-sessions` to end them: `… | sh -s -- --code … --end-sessions`.
 

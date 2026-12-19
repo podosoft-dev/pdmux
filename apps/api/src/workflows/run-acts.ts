@@ -50,6 +50,7 @@ export const ACTS_ON_PURPOSE: readonly string[] = [
   "cleanup.start",
   "session.pick",
   "agent.start",
+  "agent.run",
   "agent.prompt",
   "agent.answer",
   "agent.wait",

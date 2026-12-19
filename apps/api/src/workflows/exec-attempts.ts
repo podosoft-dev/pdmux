@@ -150,12 +150,22 @@ function withoutPlaces(value: unknown): unknown {
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === "stdout" && typeof item === "string" ? withoutReportedPlaces(item, cut(item)) : withoutPlaces(item)]));
 }
 
+/** The end of a job stays under `job` until its step is settled, which a run that waits for a person puts off. */
+function withoutJobPlace(output: Output): Output {
+  const { job } = output;
+  if (!isOutput(job) || !isOutput(job.end) || !isOutput(job.end.said)) return output;
+  const { transcriptPath: _path, ...said } = job.end.said;
+  return { ...output, job: { ...job, end: { ...job.end, said } } };
+}
+
 /**
  * A step's output without where an AI's conversation is kept on the host: not as the step's own value or an earlier attempt's, and
  * not in the line a command reported it with (`withoutReportedPlaces`).
  */
 export function withoutTranscripts(output: Output): Output {
-  const { transcriptPath: _path, ...rest } = withoutPlaces(output) as Output;
+  const { transcriptPath: _path, ...held } = withoutPlaces(output) as Output;
+  // The folder a dry run of `agent.run` would have worked in.
+  const rest: Output = isOutput(held.wouldSend) && held.wouldSend.kind === "agent-run" ? { ...held, wouldSend: { ...held.wouldSend, cwd: null } } : withoutJobPlace(held);
   if (!Array.isArray(rest.previousAttempts)) return rest;
   return {
     ...rest,

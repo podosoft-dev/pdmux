@@ -22,27 +22,60 @@ export async function keepPlace(scroller: HTMLElement | null, held: Element | nu
   if (!scroller || !held || before === undefined) return;
   await tick();
   if (!held.isConnected) return;
-  const slack = Number.parseFloat(scroller.style.getPropertyValue(SLACK)) || 0;
-  const wanted = scroller.scrollTop + (held.closest("li") ?? held).getBoundingClientRect().top - before;
-  const missing = Math.max(0, Math.ceil(wanted - (scroller.scrollHeight - slack - scroller.clientHeight)));
-  scroller.style.setProperty(SLACK, `${missing}px`);
+  // A box somebody reads is inside an item and never sticks: it lies where it is seen.
+  const lies = held.tagName === "PRE" || (held as HTMLElement).dataset?.scrollBox !== undefined ? held : (held.closest("li") ?? held);
+  const wanted = scroller.scrollTop + lies.getBoundingClientRect().top - before;
+  // `scrollHeight` never says less than the view, so a page shorter than that is measured with a view's height under it.
+  const view = scroller.clientHeight;
+  scroller.style.setProperty(SLACK, `${view}px`);
+  const content = scroller.scrollHeight - view;
+  scroller.style.setProperty(SLACK, `${Math.max(0, Math.ceil(wanted + view - content))}px`);
   scroller.scrollTop = wanted;
 }
 
+/** The box of a command's output, or of a conversation, that somebody scrolled up in to read; null where every box stands at its end. */
+export function readBox(within: Element | null): Element | null {
+  return [...(within?.querySelectorAll("pre, [data-scroll-box]") ?? [])].find((box) => box.scrollHeight - box.scrollTop - box.clientHeight >= 2) ?? null;
+}
+
+function seenIn(scroller: HTMLElement, element: Element): boolean {
+  const view = scroller.getBoundingClientRect();
+  const box = element.getBoundingClientRect();
+  return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+}
+
 /**
- * What to hold while the run's page reads the run again: the open line where it is in sight, else the first of `places`
- * in sight once the page is scrolled. Null at the top with nothing open: there, what is new above belongs in sight.
+ * The page's clock, a change every second: a time that gets longer ("59 s", "1 min 00 s") can wrap the line above a box somebody reads.
+ * ⚠ THE SCROLLER IS TOUCHED ONLY WHEN THE BOX MOVED: a scroll set every second stops a finger's own.
+ */
+export async function holdClock(scroller: HTMLElement | null, change: () => void): Promise<void> {
+  const box = readBox(scroller);
+  const held = scroller && box && seenIn(scroller, box) ? box : null;
+  const before = held?.getBoundingClientRect().top;
+  change();
+  if (!scroller || !held || before === undefined) return;
+  await tick();
+  const moved = held.isConnected ? held.getBoundingClientRect().top - before : 0;
+  if (moved !== 0) scroller.scrollTop += moved;
+}
+
+/**
+ * What to hold while the run's page reads the run again: a box of output somebody reads and the open line, each where it
+ * is in sight, else the first of `places` in sight once the page is scrolled. Null at the top with nothing open: there, what is new above belongs in sight.
  */
 export function heldPlace(scroller: HTMLElement | null, open: string, places: string): Element | null {
   if (!scroller) return null;
-  const view = scroller.getBoundingClientRect();
-  const inSight = (element: Element): boolean => {
-    const box = element.getBoundingClientRect();
-    return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
-  };
+  const inSight = (element: Element): boolean => seenIn(scroller, element);
+  const box = readBox(scroller);
+  if (box && inSight(box)) return box;
   const line = scroller.querySelector(open);
   if (line && inSight(line)) return line;
   return scroller.scrollTop > 0 ? ([...scroller.querySelectorAll(places)].find(inSight) ?? null) : null;
+}
+
+/** A change on the run page, made around what the person there reads. */
+export function holdRun(scroller: HTMLElement | null, change: () => void): Promise<void> {
+  return keepPlace(scroller, heldPlace(scroller, '[data-testid="workflow-timeline-open"]', "[data-step-id]"), change);
 }
 
 /**

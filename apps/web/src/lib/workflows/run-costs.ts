@@ -1,8 +1,8 @@
 /**
  * What the AI behind a run is said to have cost, in words a person cannot read as a bill.
  *
- * ⚠ TWO FIGURES FROM TWO SOURCES, NEVER ADDED UP: the estimate the CLI gives of its judges and answers at API prices, and
- * what a command says of itself. ⚠ NOR IS "WITHOUT AN API KEY" A WORD ON BILLING: a subscription, a bearer token or a
+ * ⚠ THREE FIGURES, NEVER ADDED UP: the estimate the CLI gives of its judges and answers at API prices, the same of the steps that
+ * run Claude (`agent.run`), and what a command says of itself. ⚠ NOR IS "WITHOUT AN API KEY" A WORD ON BILLING: a subscription, a bearer token or a
  * cloud provider may stand behind it, so the words never say that nothing was charged.
  */
 import type { Messages } from "#lib/i18n/messages.js";
@@ -43,14 +43,15 @@ export function aroundCost(template: string): { before: string; after: string } 
   return { before, after };
 }
 
-/** The steps whose `costUsd` is an AI's estimate: a judge, and the steps that have an AI answer the CLI's questions. */
-const ESTIMATED: ReadonlySet<string> = new Set(["agent.judge", "agent.task", "agent.wait"]);
+/** The steps whose `costUsd` is an AI's estimate: a judge, Claude run without a screen, and the steps that have an AI answer the CLI's questions. */
+const ESTIMATED: ReadonlySet<string> = new Set(["agent.judge", "agent.run", "agent.task", "agent.wait"]);
 
 /** What a step's AI answers are estimated to have cost, and how they were signed in. Null for a step that asked none. */
 export function estimateOf(step: { nodeType: string; output: Output | null }): { usd: number; signIn: SignIn | null } | null {
   const usd = step.output?.costUsd;
   if (!ESTIMATED.has(step.nodeType) || !isCost(usd)) return null;
   if (step.nodeType === "agent.judge") return { usd, signIn: judgeSignIn(step.output) };
+  if (step.nodeType === "agent.run") return usd > 0 ? { usd, signIn: judgeSignIn(step.output) } : null;
   // Beside rules that answer without an AI, 0 reports nothing.
   return usd > 0 ? { usd, signIn: signInOf(step.output?.judgeApiKey) } : null;
 }

@@ -86,6 +86,15 @@ describe("[TC-PDFLOW-015] a run read for its screen", () => {
     expect(currentSteps(retried).map((entry) => entry.nodeId)).toEqual(["review", "screen"]);
   });
 
+  it("[TC-PDAUTO-435] stops the clock of a step left for a person where its run ended, on its line and on the graph", () => {
+    const left = step({ id: "l", nodeId: "exec", nodeType: "host.exec", status: "needs-attention", createdAt: iso(0), startedAt: iso(10) });
+    expect(stepElapsedMs(left, T0 + 999_000, iso(17))).toBe(7_000);
+    expect(nodeStates([left], T0 + 999_000, iso(17)).get("exec")?.elapsedMs).toBe(7_000);
+    // While the run waits for that person it goes on, and a step that is still being stopped outlives its run.
+    expect(stepElapsedMs(left, T0 + 34_000, null)).toBe(24_000);
+    expect(stepElapsedMs({ ...left, status: "waiting" }, T0 + 34_000, iso(17))).toBe(24_000);
+  });
+
   it("times a finished step by its own clock and a waiting one by now", () => {
     expect(stepElapsedMs(steps[1]!, T0 + 999_000)).toBe(2_000);
     expect(stepElapsedMs(steps[3]!, T0 + 34_000)).toBe(30_000);

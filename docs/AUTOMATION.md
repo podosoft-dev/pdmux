@@ -26,6 +26,9 @@ unreadable application flag reads as **off**; both fail closed.
 The host-local switch exists because the host's administrator may not be the person who runs
 the dashboard. It is enforced by the agent, so no server setting can override it.
 
+A workflow's `agent.run` ([WORKFLOWS.md](WORKFLOWS.md) §3.21) writes into no session: it runs Claude as a job of the host's agent and waits for its end, so
+what the agent checks before it writes into a session (§2) does not apply to it, and there is no terminal of it to look at. The run page shows what it does.
+
 ## 2. What the agent checks before it writes
 
 The server decides **whether** a request may run. The agent decides whether the session is
@@ -209,7 +212,9 @@ of the organization gets the conversation's id without the path, on the run page
 views, a dispatch's answer and through MCP; an API key at `read` gets a run's status only, so
 neither. The path is withheld below `operate` because it names a file on the host. Withholding it
 is not what keeps the conversation private: a member who can open the session's terminal can read
-the conversation there. The server stores it inside the organization's own
+the conversation there. What was said leaves the host only when a person who may open the host's files presses "Show conversation" on a
+run's page: the last 1 MiB of the file then goes through the server to that browser and is kept nowhere
+([WORKFLOWS.md](WORKFLOWS.md) §3.20). The server stores it inside the organization's own
 rows only: the host's last heartbeat (replaced by the next), the dispatch's `activity` and the
 workflow step's output. pdmux never writes it to a log line, an audit row or a notice; a notify
 step whose message names `transcriptPath` does put it in that notice, as it would a command's
@@ -223,7 +228,7 @@ keys typed through a pdmux terminal (below) or `prompt` for a prompt submitted i
 later of the two is reported. A prompt that starts with `<` and a tag name (lowercase letters and
 hyphens, at most 40) that is not one of the CLI's own carries that name as `tag`, so a wrapper a
 newer CLI adds shows up by name instead of passing for a person. `origin` is the CLI's own word for
-how the prompt came in, where its transcript says (`typed`). Nothing of the prompt leaves the host:
+how the prompt came in, where its transcript says (`typed`). Nothing of the prompt leaves the host with this report:
 not its text, not its start, not its length. An older agent sends no `humanInputBy`, and the
 dashboard says the source is unknown.
 
@@ -682,7 +687,8 @@ request needs, sends the frame to the agent and returns without waiting. The age
 settles the row.
 
 - **Resources** are rows with a unique key in `automation_slots`: the session (one at a time),
-  the lease, and the host's AI-start slot (one start per host at a time). A request takes all
+  the lease, and the host's AI-start slot (one start per host at a time). A workflow step's command
+  and its job (`agent.run`) have rows there too, told apart by `kind`. A request takes all
   of them or none. One that cannot is left queued, and whoever releases a resource wakes the
   oldest waiter for it, so a session's requests run in the order they arrived.
 - **Retries.** `AGENT_BUSY`, `SESSION_BUSY` and an offline host go back in line with a back-off.

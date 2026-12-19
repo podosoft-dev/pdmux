@@ -4,7 +4,7 @@
 import { pausesOn, WORKFLOW_PAUSE_ENDS, type WorkflowDefinition, type WorkflowPauseEnd } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
-import { shownWhole } from "./run-model";
+import { shownLines } from "./run-model";
 import type { WorkflowDetail, WorkflowRunDetail, WorkflowSummary } from "./types";
 
 type Copy = Messages["workflows"];
@@ -29,7 +29,7 @@ export function pauseNote(workflow: Pick<WorkflowSummary, "enabled" | "paused" |
   if (!paused && !held) return null;
   return {
     paused: paused
-      ? { at: paused.at, reason: paused.reason ? paused.reason.split(/\r\n|\n/).map(shownWhole).join("\n") : copy.selfPause.noReason, runHref: `/workflows/runs/${encodeURIComponent(paused.runId)}` }
+      ? { at: paused.at, reason: paused.reason ? shownLines(paused.reason) : copy.selfPause.noReason, runHref: `/workflows/runs/${encodeURIComponent(paused.runId)}` }
       : null,
     held,
   };

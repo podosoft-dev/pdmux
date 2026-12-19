@@ -126,6 +126,9 @@ import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
+import type { LiveOutputs } from "../agents/live-output";
+import { agentRunCommand, agentRunWouldSend, promptFits, standsInLine, waitsForEarlier, waitsForHost, type AgentRunCommand } from "./agent-run";
+import { AgentRunJobs, heldJob, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -152,7 +155,7 @@ import { checkedFolder } from "../issue-trackers/issue-save";
 import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
-import { dryClaims, dryFileWriter, dryNotifier, drySender, dryTags, dryTracker, NotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
+import { dryClaims, dryFileWriter, dryNotifier, dryJob, drySender, dryTags, dryTracker, NotSent, type AgentRunNotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -462,6 +465,8 @@ interface PreparedSave {
 
 /** Every way a step of one run reaches a service outside pdmux (`WorkflowEngine.outward`). */
 interface Outward {
+  /** Starts Claude on a host (`agent.run`); in a dry run it refuses with what would have run. */
+  runJob(wouldSend: AgentRunNotSent, start: () => Promise<StepResult>): Promise<StepResult>;
   /** Sends a request through a connection; null when this server sends none. */
   send: EgressSender | null;
   /**
@@ -504,7 +509,9 @@ export interface EngineDependencies {
     /** When the server received the host's stored heartbeat, in ms; null when it does not know. */
     heartbeatReceivedAt(hostId: string): number | null;
   };
-  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext; commandId?: string }): Promise<ExecResult> };
+  exec: { run(organizationId: string, hostId: string, input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext; commandId?: string; liveFor?: string }): Promise<ExecResult> };
+  /** What running commands print (`agents/live-output.ts`): the engine only says when a step lets go of its command. */
+  live?: Pick<LiveOutputs, "forgetStep" | "begin" | "forget">;
   /** Asks a host what a session did (`AgentCheckService`); absent, a `session.check` step fails saying so. */
   checks?: { run(hostId: string, request: SessionCheckRequest): Promise<SessionCheckResult & { sent: boolean }> };
   settings: Pick<FleetSettingsService, "resolve">;
@@ -534,6 +541,8 @@ export interface EngineDependencies {
   savedFiles?: HostFileRemover;
   /** The server's file transfers, which `issue.get` saves through; absent, a step that saves fails saying so. */
   transfers?: SaveTransfers;
+  /** Jobs on hosts (`agent.run`); absent, such a step fails saying so. */
+  jobs?: AgentRunDeps["jobs"];
   /** Work claims (`docs/CLAIMS.md`); absent, a claim step fails saying so. */
   claims?: RunClaims;
   /** The command that ends a program of the scope (`agent.stop`), null when none is written; absent, only the built-ins' are known. */
@@ -547,7 +556,7 @@ type Retry = "auto" | "policy" | "never";
  * What a step's run came to. `audit`, on a finished or stopped step, is written once the
  * step records the result, so a result a racing loop discards is never audited.
  */
-type StepResult =
+export type StepResult =
   | { kind: "done"; status: "succeeded" | "failed" | "skipped"; branch?: string; output?: Record<string, unknown>; code?: string; message?: string; retry?: Retry; audits?: AuditEntry[] }
   | {
     kind: "wait";
@@ -558,7 +567,8 @@ type StepResult =
     wakeAt?: Date | null;
     output?: Record<string, unknown>;
   }
-  | { kind: "blocked"; wakeKey: string; hostId: string }
+  /** `output`: what the step keeps while it stands in line, when that is not what it had. */
+  | { kind: "blocked"; wakeKey: string; hostId: string; output?: Record<string, unknown> }
   | Attention;
 
 /**
@@ -567,6 +577,8 @@ type StepResult =
  */
 interface Attention {
   kind: "attention";
+  /** Written only while the row is as it was read then; otherwise the step looks again. */
+  asRead?: Date;
   code: string;
   message: string;
   output?: Record<string, unknown>;
@@ -822,7 +834,7 @@ function tierAtLeast(tier: McpTier | null, needed: McpTier): boolean {
 
 /** What a node needs of its owner's authority, on the MCP ladder a long-lived credential uses. */
 export function requiredTier(node: Pick<WorkflowNode, "type" | "config">): McpTier {
-  if (node.type === "agent.start" && asksBeforeNothing(node.config.permissionMode)) return "admin";
+  if ((node.type === "agent.start" || node.type === "agent.run") && asksBeforeNothing(node.config.permissionMode)) return "admin";
   if (node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release" || node.type === "host.exec") return "operate";
   // A request carries the connection's credentials to another system: acting, not reading.
   if (node.type === "http.request" || node.type.startsWith("issue.")) return "operate";
@@ -1099,6 +1111,29 @@ export class WorkflowEngine {
   constructor(private readonly deps: EngineDependencies) {
     this.now = deps.now ?? Date.now;
     this.savedLook = new SavedFilesLook(deps.repos.runs, deps.repos.steps);
+    this.agentRuns = new AgentRunJobs({
+      steps: deps.repos.steps,
+      slots: deps.slots,
+      jobs: deps.jobs ?? { ability: () => "none", streams: () => false, start: () => false, stop: () => false, check: () => undefined },
+      live: deps.live ?? null,
+      now: () => this.now(),
+      audit: (entry) => this.deps.audit(entry),
+      changed: (organizationId) => this.changed(organizationId),
+      wake: (stepId, delayMs) => this.wake(stepId, delayMs),
+      wakeWaiting: (key) => this.wakeWaiting("job", key),
+      wakePlaces: (resources) => this.wakeSlotWaiters(resources),
+      closed: async (step) => {
+        await this.letGo(step.id);
+        const run = await this.repos.runs.findOne({ where: { id: step.runId } });
+        if (!run) return;
+        this.changed(run.organizationId);
+        if (run.cleanupStatus === "running") await this.bumpCleanup(run);
+        // Its job kept the run's place and its lock group (`hasPlace`): the next run may start now.
+        else if (FINAL_RUN.includes(run.status)) await this.wakeNext(run);
+      },
+      lateCost: (stepId, jobId, said) => this.addLateCost(stepId, jobId, said),
+      runOf: (runId) => this.repos.runs.findOne({ where: { id: runId } }),
+    });
   }
 
   /** Wires what other parts of pdmux report later; a port left out keeps its null default. */
@@ -1135,7 +1170,7 @@ export class WorkflowEngine {
     const tracker = (connection: ResolvedConnection, timeoutMs: number, deadlineAt?: number, clock?: TrackerClock): IssueTrackerClient | null =>
       send ? issueTrackerClient(connection, send, timeoutMs, clock, deadlineAt ?? null) : null;
     const tags: RunTags = { set: (organizationId, leaseId, runId, list) => this.deps.dispatch.setRunTags(organizationId, leaseId, runId, list) };
-    if (!run.dryRun) return { send, tracker, notifier, hostFiles, claims, tags };
+    if (!run.dryRun) return { send, tracker, notifier, hostFiles, claims, tags, runJob: (_wouldSend: AgentRunNotSent, start: () => Promise<StepResult>) => start() };
     const options: DryRunOptions = {
       textMax: HTTP_TEXT_KEPT,
       // ⚠ WHAT KIND AND WHICH METHOD, NEVER WHAT: the body, the comment and the message are the run's.
@@ -1162,8 +1197,13 @@ export class WorkflowEngine {
       claims: claims ? dryClaims(claims, options) : null,
       // The tags are shown on a real session to everyone: held back, though the hold and its chip are real.
       tags: dryTags(options),
+      // Claude would change files, push and spend money: nothing is started.
+      runJob: (wouldSend: AgentRunNotSent, _start: () => Promise<StepResult>) => dryJob(options, wouldSend),
     };
   }
+
+  /** The jobs of `agent.run` steps; the module gives it what the hosts say. */
+  readonly agentRuns: AgentRunJobs;
 
   /** Told when an organization's workflows or runs change, so screens re-read them. */
   onChange(listener: (organizationId: string) => void): void {
@@ -1496,6 +1536,17 @@ export class WorkflowEngine {
     if (other) throw new AppException("CONTINUE_SUBJECT_HELD", `Another run is working on ${from.subjectKey}; continue once it has ended`, 409, { subject: from.subjectKey, runId: other.id });
   }
 
+  /**
+   * ⚠ NO SECOND CLAUDE BESIDE THE FIRST: an ended run goes on, in itself or in another, only once its job is gone or its host could not
+   * confirm that (`AgentRunJobs.close`, 45 s at most). After that the run may go on, and an `agent.run` in it still waits until the host
+   * has said that the old job is gone (`AgentRunJobs.earlier`). The sentence holds for a step that is tried again too: after the stop, that is
+   * refused for good (`RUN_NOT_RESUMABLE`), and continuing is what is left.
+   */
+  private jobsGone(run: WorkflowRun, steps: readonly WorkflowStep[]): void {
+    if (!FINAL_RUN.includes(run.status) || !steps.some((step) => heldJob(step) && ACTIVE_STEP.includes(step.status))) return;
+    throw new AppException("AGENT_RUN_STOPPING", "Claude, which this run started, is still being stopped; continue the run from a step once it has stopped", 409, { revision: run.revision });
+  }
+
   /** What continuing `from` at `nodeId` would carry over and run again; refused as `continueRun` would. Writes nothing. */
   async continuePreview(from: WorkflowRun, nodeId: string): Promise<ContinuePreview> {
     return (await this.continuePlan(from, nodeId)).preview;
@@ -1509,6 +1560,7 @@ export class WorkflowEngine {
     if (from.cleanupStatus === "running") throw new AppException("CLEANUP_RUNNING", "This run's clean-up is still running; continue it once the clean-up has ended", 409);
     const { definition } = await this.runDefinition(from);
     const steps = await this.repos.steps.find({ where: { runId: from.id } });
+    this.jobsGone(from, steps);
     // The new run inherits the old run's subject (`continueRun`): a step reading it resolves as it will when it runs.
     const subject = from.subjectKey ? { key: from.subjectKey, url: from.subjectUrl ?? null } : null;
     const plan = planRunContinue(definition, { steps, inputs: withInputDefaults(definition.inputs, from.inputs), trigger: from.triggerData, subject }, nodeId);
@@ -2283,6 +2335,15 @@ export class WorkflowEngine {
     return this.repos.runs.findOneOrFail({ where: { id: run.id } });
   }
 
+  /**
+   * The organization's automation was turned on again: an `agent.run` that stood still for it looks again, as after a run's own pause.
+   * Its wait for a host or a place is looked at by itself only every few minutes. One whose own run is paused still stands.
+   */
+  async automationResumed(organizationId: string): Promise<void> {
+    const held = await this.repos.steps.find({ where: { organizationId, nodeType: "agent.run", status: In(["queued", "waiting"]), dispatchId: IsNull() }, order: { createdAt: "ASC" }, take: 500 });
+    for (const step of held) await this.wake(step.id);
+  }
+
   /** The sessions an open run holds in which a person typed, so that it types nothing more there. */
   async stoppedLeases(run: WorkflowRun): Promise<StoppedLease[]> {
     if (!OPEN_RUN.includes(run.status)) return [];
@@ -2440,6 +2501,8 @@ export class WorkflowEngine {
     if (run.status === "handed-over") {
       throw new AppException("RUN_HANDED_OVER", "This run was handed over to a person; continue it from a step instead", 409, { revision: run.revision });
     }
+    const steps = await this.repos.steps.find({ where: { runId: run.id } });
+    this.jobsGone(run, steps);
     // ⚠ A CLEAN-UP CLOSES THE RUN FOR GOOD. It undid what the run did; reopening the run would
     // go on from a state the clean-up has taken away. A continue starts a new run instead.
     if (run.cleanupStatus !== "none") {
@@ -2449,7 +2512,6 @@ export class WorkflowEngine {
     if (run.onlyNodeId && step.nodeId !== run.onlyNodeId) {
       throw new AppException("STEP_NOT_RETRYABLE", "This run runs one node by itself; the values of its other steps were put in, so only that node can be tried again", 409, { revision: run.revision });
     }
-    const steps = await this.repos.steps.find({ where: { runId: run.id } });
     if (run.status === "needs-attention" && step.status === "needs-attention") return steps;
     // Whatever its graph would do with the failure: in a run of one node nothing else could have handled it.
     if (run.onlyNodeId && step.nodeId === run.onlyNodeId && run.status === "failed" && step.status === "failed") return steps;
@@ -2462,7 +2524,7 @@ export class WorkflowEngine {
       const stopped = step.pass > 0 ? group?.status === "failed" ? group.nodeId : null : step.nodeId;
       if (stopped !== null && workflowFrontier(definition, ownStates(steps)).unhandled.includes(stopped)) {
         // A branch the failure cut off may have sent something; opening the run would leave it cancelled half-way.
-        if (steps.some((candidate) => candidate.code === "RUN_ENDED")) {
+        if (steps.some((candidate) => candidate.code === "RUN_ENDED" || (candidate.nodeType === "agent.run" && candidate.status === "cancelled"))) {
           throw new AppException("RUN_NOT_RESUMABLE", "Other steps were stopped when this run failed; start a new run instead", 409, { revision: run.revision });
         }
         return steps;
@@ -2594,10 +2656,16 @@ export class WorkflowEngine {
     }
     // A paused run starts nothing; a step already under way still hears its answer.
     if (!cleanup && run.status !== "running" && !(run.status === "paused" && step.status === "waiting")) return;
-    // Off, or the fleet's automation is paused: nothing new starts. The sweeper looks
-    // again every minute, so turning either back on resumes the run.
+    // Off, or the fleet's automation is paused: nothing new starts. The sweeper looks at a
+    // queued step again every minute, so turning either back on resumes the run; an `agent.run`
+    // that waits for a host is looked at less often and is woken (`automationResumed`).
     if (!(await this.deps.flags.workflows())) return;
-    if (step.status === "queued" && (await this.deps.settings.resolve(run.organizationId)).automationPaused) return;
+    // ⚠ A STEP THAT WAITS CAN BE ONE THAT HAS STARTED NOTHING YET: `agent.run` waits for hours for a host, and its next
+    // look is what starts Claude.
+    const starts = step.status === "waiting" && startsJob(step);
+    const paused = (step.status === "queued" || starts) && (run.status === "paused" || (await this.deps.settings.resolve(run.organizationId)).automationPaused);
+    if (paused && starts) await this.agentRuns.stand(step);
+    if (paused) return;
     const { definition, version } = await this.runDefinition(run);
     const node = definition.nodes.find((candidate) => candidate.id === step.nodeId);
     // A step about to start for the first time: a person may have changed what is ahead
@@ -2718,9 +2786,9 @@ export class WorkflowEngine {
   private async execute(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult | NextVote> {
     if (node.type.startsWith("trigger.") || node.type === CLEANUP_ENTRY_TYPE) return done("succeeded");
     const sessionNode = node.type.startsWith("session.") || node.type.startsWith("agent.") || node.type === "lease.release";
-    // `agent.judge` runs a command and `session.check` asks the host a question; neither sends
-    // input to a session, so neither is held by this switch.
-    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && node.type !== "session.check" && node.type !== "session.tag" && !(await this.deps.flags.automation())) {
+    // `agent.judge` runs a command, `agent.run` a job, and `session.check` asks the host a question; none sends
+    // input to a session, so none is held by this switch.
+    if (sessionNode && node.type !== "lease.release" && node.type !== "agent.judge" && node.type !== "agent.run" && node.type !== "session.check" && node.type !== "session.tag" && !(await this.deps.flags.automation())) {
       return fail("AUTOMATION_DISABLED", "Automated input is turned off on this server");
     }
     switch (node.type) {
@@ -2748,6 +2816,8 @@ export class WorkflowEngine {
         return this.exec(run, definition, node, step);
       case "agent.judge":
         return this.judge(run, definition, node, step);
+      case "agent.run":
+        return this.agentRun(run, definition, version, node, step, tier);
       case "approval":
         return this.approval(run, definition, node, step);
       case "notify":
@@ -3741,7 +3811,7 @@ export class WorkflowEngine {
     const args = filled.rendered.fields.filter((item) => item.field.startsWith("args.")).map((item) => item.value);
     const cwd = fieldOf(filled.rendered, "cwd");
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
-    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { line: execOutcomes(node.config).length > 0, report: node.config.report === true });
+    return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { line: execOutcomes(node.config).length > 0, report: node.config.report === true, live: true });
   }
 
   /**
@@ -3757,7 +3827,7 @@ export class WorkflowEngine {
     args: string[],
     cwd: string | undefined,
     timeoutMs: number,
-    extra: { stdin?: string; judge?: readonly string[]; line?: boolean; report?: boolean; read?: (result: ExecResult) => unknown } = {},
+    extra: { stdin?: string; judge?: readonly string[]; line?: boolean; report?: boolean; live?: boolean; read?: (result: ExecResult) => unknown } = {},
   ): Promise<StepResult> {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
@@ -3777,7 +3847,7 @@ export class WorkflowEngine {
     }
     // ⚠ NOT AWAITED. The command runs as long as it runs; its answer wakes the step.
     // ⚠ THE STEP'S ID FOR THE COMMAND GOES TO THE AGENT: after a restart its answer is matched to the step by it (`takeExecResult`).
-    void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId } })
+    void this.deps.exec.run(run.organizationId, hostId, { commandId, command, args, ...(cwd ? { cwd } : {}), timeoutMs, ...(extra.stdin !== undefined ? { stdin: extra.stdin } : {}), context: { runId: run.id, workflowId: run.workflowId, nodeId: step.nodeId }, ...(extra.live ? { liveFor: step.id } : {}) })
       .then((result) => this.finishExec(run, step.id, commandId, hostId, command, args.length, { ...result, sent: true }, extra.judge, extra.line, extra.read, extra.report))
       .catch((error: unknown) => {
         const code = error instanceof AppException ? error.code : "EXEC_FAILED";
@@ -3792,6 +3862,21 @@ export class WorkflowEngine {
     // ⚠ NO OUTPUT HERE. A fast command's answer can land before this result is applied,
     // and the answer is what the step's output must hold.
     return { kind: "wait", wakeKind: "exec", wakeKey: commandId, hostId, deadlineAt: this.date(timeoutMs + EXEC_GRACE_MS) };
+  }
+
+  /** A step that ended, or will be tried again: its places on the host go back and what its command printed is forgotten. */
+  private async letGo(stepId: string): Promise<void> {
+    this.deps.live?.forgetStep(stepId);
+    await this.wakeSlotWaiters(await this.deps.slots.release(stepId));
+  }
+
+  /**
+   * The step that waits for a command whose output comes in and which this process did not send; null when none does. Matched as
+   * `takeExecResult` matches an answer. ⚠ ONLY A COMMAND STEP OR A JOB: what a judge's CLI prints is read as a verdict, never shown.
+   */
+  async liveStepOf(hostId: string, commandId: string): Promise<string | null> {
+    const step = await this.repos.steps.findOne({ where: { dispatchId: commandId, hostId, nodeType: In(["host.exec", "agent.run"]), status: In(["running", "waiting"]) } });
+    return step?.id ?? null;
   }
 
   /**
@@ -3901,7 +3986,7 @@ export class WorkflowEngine {
         await new Promise((next) => setTimeout(next, LATE_COST_WAIT_MS));
         continue;
       }
-      const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
+      const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" || step.nodeType === "agent.run" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
       const moved = await this.repos.steps.update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
       if (moved.affected) return;
     }
@@ -4226,6 +4311,74 @@ export class WorkflowEngine {
     const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
     const seconds = typeof node.config.timeoutSec === "number" ? node.config.timeoutSec : JUDGE_DEFAULT_TIMEOUT_SEC;
     return this.launchExec(run, step, hostId, command, judgeArgs(ids, model), cwd, seconds * 1000, { stdin, judge: ids });
+  }
+
+  /**
+   * `agent.run`: Claude without a screen, as a job that outlives the connection, the agent and this server
+   * (`agent-run-jobs.ts`). Here is what is settled before anything is sent: who may, where, and the filled-in prompt, which
+   * goes on standard input and is written down nowhere.
+   */
+  private async agentRun(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {
+    if (!startsJob(step)) return this.agentRuns.look(step);
+    // ⚠ AS A START THAT ASKS BEFORE NOTHING (`startAgent`): saved by a fleet administrator, and the owner is still one.
+    if (asksBeforeNothing(node.config.permissionMode) && (definition.allowBypass !== true || !version.allowBypassSetById || tier !== "admin")) {
+      return fail("BYPASS_NOT_ALLOWED", "Running a CLI that asks before nothing needs a fleet administrator's allowBypass");
+    }
+    const target = await this.execTarget(run, definition, node);
+    if ("result" in target) return target.result;
+    const { hostId } = target;
+    const host = await this.deps.hosts.getView(run.organizationId, hostId);
+    const filled = await this.fields(run, node);
+    if (!filled.ok) return filled.result;
+    const prompt = fieldOf(filled.rendered, "prompt") ?? "";
+    if (!promptFits(prompt)) return fail("AGENT_RUN_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
+    const cwd = fieldOf(filled.rendered, "cwd");
+    const command = agentRunCommand(node.config);
+    const { runJob } = this.outward(run, node);
+    const wouldSend = agentRunWouldSend(host.label, node.config, command, cwd, prompt);
+    try {
+      return await runJob(wouldSend, () => this.startAgentRun(run, step, host, command, prompt, cwd));
+    } catch (error: unknown) {
+      if (!(error instanceof NotSent)) throw error;
+      return done("succeeded", { output: { answer: "", conversationId: null, turns: null, costUsd: null, sent: false, wouldSend: error.wouldSend } });
+    }
+  }
+
+  /** The host's side of it: there, able to, not too busy, and with a place. */
+  private async startAgentRun(run: WorkflowRun, step: WorkflowStep, host: HostView, command: AgentRunCommand, prompt: string, cwd: string | undefined): Promise<StepResult> {
+    const { jobs } = this.deps;
+    if (!jobs) return fail("JOBS_UNSUPPORTED", "This server does not run jobs on hosts");
+    if (!host.enabled) return fail("HOST_DISABLED", "This host is disabled");
+    const resent = step.dispatchId !== null;
+    const ability = jobs.ability(host.id);
+    if (ability === "none") {
+      if (host.os?.toLowerCase().startsWith("windows")) return fail("JOBS_UNSUPPORTED", "Claude cannot be run apart from its agent on a Windows host. Choose a Linux or macOS host");
+      return fail(AGENT_TOO_OLD, "This host's agent cannot run Claude for a workflow yet, so nothing was started. Update the agent from the dashboard and try again");
+    }
+    // ⚠ A HOST THAT IS AWAY IS WAITED FOR, AS LONG AS THE STEP MAY TAKE. Its return wakes the step (`AgentRunJobs.ready`).
+    // `late` counts only that wait (`HostWait`), not the time in line for a place, nor a pause.
+    const waits = (heldFor: string): { late: boolean; result: StepResult } => {
+      const { until, output } = waitsForHost(step.output, heldFor, command.timeoutMs, this.now());
+      const wakeAt = heldFor === "offline" ? until : this.date(LOAD_RECHECK_MS);
+      return { late: until.getTime() <= this.now(), result: { kind: "wait", wakeKind: heldFor === "offline" ? "job" : "time", ...(heldFor === "offline" ? { wakeKey: jobHostKey(host.id) } : {}), hostId: host.id, wakeAt, output } };
+    };
+    if (ability === "away") {
+      if (resent) return this.agentRuns.look(step);
+      const { late, result } = waits("offline");
+      return late ? fail("HOST_OFFLINE", "The host did not come back within the step's time limit, so nothing was started", "policy") : result;
+    }
+    // A look of its own every half minute: the old job can go between this question and the write that makes the step wait for it.
+    if (!resent && (await this.agentRuns.earlier(host.id, run.workflowId))) {
+      return { kind: "wait", wakeKind: "job", wakeKey: jobHostKey(host.id), hostId: host.id, wakeAt: this.date(LOAD_RECHECK_MS), output: waitsForEarlier(step.output, this.now()) };
+    }
+    const held = resent ? null : aiStartBlocked({ load1: host.resource?.load1 ?? null, cores: this.ports.coresOf(host.id), cpuPct: host.resource?.cpuPct ?? null, memPct: host.resource?.memPct ?? null });
+    if (held) {
+      const { late, result } = waits(held);
+      return late ? fail("HOST_BUSY", `The host stayed too busy to start an AI CLI (${held})`, "policy") : result;
+    }
+    const started = await this.agentRuns.start(run, step, host.id, command, prompt, cwd);
+    const inLine = started.kind === "blocked" ? standsInLine(step.output, this.now()) : null;
+    return started.kind === "blocked" && inLine ? { ...started, output: inLine } : started;
   }
 
   private awaitJudge(step: WorkflowStep, node: WorkflowNode): StepResult {
@@ -5229,7 +5382,7 @@ export class WorkflowEngine {
         for (const entry of result.audits ?? []) this.deps.audit(entry);
         // Nobody is told of a run of one node, here or at its end: the person who pressed the button is looking at it.
         if (result.status === "failed" && !run.onlyNodeId) this.event((events) => events.stepFailed(run, step, result.code ?? null));
-        await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
+        await this.letGo(step.id);
         await (step.cleanup ? this.bumpCleanup(run) : this.bump(run));
         break;
       }
@@ -5259,7 +5412,9 @@ export class WorkflowEngine {
         // A deadline is queued once, when it is first set; a recheck when the last one came due.
         if (first && result.deadlineAt) await this.wake(step.id, Math.max(1_000, result.deadlineAt.getTime() - this.now()), false);
         if (due && result.wakeAt) await this.wake(step.id, Math.max(1_000, result.wakeAt.getTime() - this.now()), false);
-        const shown = result.output && (backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)));
+        // An `agent.run` that goes from one wait to another, or from its wait to its job: the open pages say which.
+        const host = step.nodeType === "agent.run" && step.output?.heldFor !== result.output?.heldFor;
+        const shown = host || result.output && (backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)));
         if (result.wakeKind === "approval" && first) this.event((events) => events.approval(run, { ...step, deadlineAt: result.deadlineAt ?? step.deadlineAt }, result.output ?? null));
         // ⚠ `begun` IS TOLD HERE, NOT WHEN THE STEP IS CLAIMED: one that finds no free place is claimed at every
         // look and goes back in line as it was, and one that waits is looked at again and again.
@@ -5269,9 +5424,11 @@ export class WorkflowEngine {
       case "blocked": {
         const moved = await this.repos.steps.update(
           { id: step.id, status: "running" },
-          { status: "queued", wakeKind: "slot", wakeKey: result.wakeKey, hostId: result.hostId, updatedAt: this.date() },
+          stepPatch({ status: "queued", wakeKind: "slot", wakeKey: result.wakeKey, hostId: result.hostId, ...(result.output ? { output: result.output } : {}), updatedAt: this.date() }),
         );
-        if (moved.affected) await this.rewakeIfMissed(step);
+        if (!moved.affected) break;
+        await this.rewakeIfMissed(step);
+        if (result.output) this.changed(run.organizationId);
         break;
       }
       case "again": {
@@ -5290,7 +5447,7 @@ export class WorkflowEngine {
       }
       case "attention": {
         const moved = await this.repos.steps.update(
-          { id: step.id, status: "running" },
+          { id: step.id, status: "running", ...(result.asRead ? { updatedAt: result.asRead } : {}) },
           stepPatch({
             status: "needs-attention",
             code: result.code,
@@ -5301,9 +5458,13 @@ export class WorkflowEngine {
             updatedAt: this.date(),
           }),
         );
-        if (!moved.affected) return;
+        if (!moved.affected) {
+          // Its job's end was written since: the step looks again, and reads it.
+          if (result.asRead && (await this.repos.steps.update({ id: step.id, status: "running" }, { status: "waiting", updatedAt: this.date() })).affected) await this.wake(step.id);
+          return;
+        }
         for (const entry of result.audits ?? []) this.deps.audit(entry);
-        await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
+        await this.letGo(step.id);
         const paused = await this.repos.runs.update(
           { id: run.id, status: In(["running", "paused"]) },
           { status: "needs-attention", code: result.code, message: cutText(`${node.id}: ${result.message}`, 512), revision: () => '"revision" + 1', updatedAt: this.date() },
@@ -5383,7 +5544,7 @@ export class WorkflowEngine {
       }),
     );
     if (!moved.affected) return true;
-    await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
+    await this.letGo(step.id);
     await this.wake(step.id, delayMs);
     return true;
   }
@@ -5410,11 +5571,13 @@ export class WorkflowEngine {
   }
 
   private async closeStep(step: WorkflowStep, status: WorkflowStepStatus, code: string, message: string): Promise<void> {
+    // ⚠ NOT BEFORE ITS JOB IS GONE: Claude would work on in a step that says it was stopped.
+    if (step.nodeType === "agent.run" && (await this.agentRuns.close(step, { status, code, message }))) return;
     const moved = await this.repos.steps.update(
       { id: step.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) },
       { status, code, message, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date() },
     );
-    if (moved.affected) await this.wakeSlotWaiters(await this.deps.slots.release(step.id));
+    if (moved.affected) await this.letGo(step.id);
   }
 
   private async decideStartExpired(run: WorkflowRun, step: WorkflowStep): Promise<void> {
@@ -5644,6 +5807,8 @@ export class WorkflowEngine {
       await this.endCleanup(run, "timed-out");
       return;
     }
+    // A job the run started is being stopped: what cleans up after it waits until it is gone (`AgentRunJobs.close`, 45 s at most).
+    if (await this.repos.steps.count({ where: { runId, cleanup: false, nodeType: "agent.run", status: In(ACTIVE_STEP as WorkflowStepStatus[]) } })) return;
     const { definition } = await this.runDefinition(run);
     const entry = cleanupEntryOf(definition);
     if (!entry) {
@@ -5715,8 +5880,7 @@ export class WorkflowEngine {
     });
     this.changed(run.organizationId);
     await this.refreshWatch();
-    await this.wakeQueuedRuns(run);
-    if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
+    await this.wakeNext(run);
     return true;
   }
 
@@ -5744,6 +5908,12 @@ export class WorkflowEngine {
       woken.add(next.workflowId);
       await this.wakeRun(next);
     }
+  }
+
+  /** An ended run let go of its place: who waited for it looks again. */
+  private async wakeNext(run: Pick<WorkflowRun, "organizationId" | "ownerId" | "workflowId" | "lockGroup">): Promise<void> {
+    await this.wakeQueuedRuns(run);
+    if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
   }
 
   private async wakeRun(run: WorkflowRun): Promise<void> {
@@ -5868,6 +6038,7 @@ export class WorkflowEngine {
    */
   async noteHostEvent(event: unknown): Promise<void> {
     if (!isRecord(event) || typeof event.hostId !== "string") return;
+    if (event.type === "host.removed") await this.agentRuns.removed(event.hostId);
     if (event.type !== "host.heartbeat" && event.type !== "host.automation-changed") return;
     if (this.watchedHosts.size === 0 && this.watchedOrgs.size === 0) return;
     const hostId = event.hostId;
@@ -5951,7 +6122,7 @@ export class WorkflowEngine {
       where: [
         { status: "waiting", deadlineAt: LessThan(overdue) },
         { status: "waiting", wakeAt: LessThan(overdue) },
-        { status: "waiting", wakeKind: In(["session", "pick", "dispatch", "exec", "http"]), updatedAt: LessThan(new Date(now - WATCHED_WAIT_MS)) },
+        { status: "waiting", wakeKind: In(["session", "pick", "dispatch", "exec", "job", "http"]), updatedAt: LessThan(new Date(now - WATCHED_WAIT_MS)) },
       ],
       take: 500,
     });
@@ -5962,6 +6133,7 @@ export class WorkflowEngine {
       const moved = await this.repos.steps.update({ id: step.id, status: "running", wakes: step.wakes }, { status: back, updatedAt: this.date() });
       if (moved.affected) await this.wake(step.id);
     }
+    await this.agentRuns.sweep();
     await this.sweepGroups();
     for (const run of await wakeable(this.repos.runs).andWhere("run.updatedAt < :stale", { stale }).take(100).getMany()) {
       await this.wakeRun(run);

@@ -37,7 +37,21 @@ export type WouldSend =
   /** A release of the run's claims, on one repository or (null) all of them. */
   | { kind: "claim"; action: "release"; repo: string | null }
   /** The tags a run would have put beside its chip on the session it holds. */
-  | { kind: "tags"; tags: string[] };
+  | { kind: "tags"; tags: string[] }
+  | AgentRunNotSent;
+
+/** A run of Claude that was not started. ⚠ OF THE PROMPT ONLY ITS LENGTH: it may carry what an earlier step read out of a vault. */
+export interface AgentRunNotSent {
+  kind: "agent-run";
+  host: string;
+  command: string;
+  cwd: string | null;
+  model: string | null;
+  effort: string | null;
+  permissionMode: string | null;
+  timeLimitMinutes: number;
+  promptLength: number;
+}
 
 /**
  * A write that a dry run did not send. A step that knows it ends as a success that says so
@@ -189,4 +203,9 @@ export function dryTags(options: DryRunOptions): RunTags {
   return {
     set: async (_organizationId, _leaseId, _runId, tags) => refuse(options, { kind: "tags", tags: [...tags] }),
   };
+}
+
+/** Starts nothing. */
+export async function dryJob(options: DryRunOptions, wouldSend: AgentRunNotSent): Promise<never> {
+  return refuse(options, wouldSend);
 }

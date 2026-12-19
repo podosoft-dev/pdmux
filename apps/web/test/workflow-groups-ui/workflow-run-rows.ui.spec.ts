@@ -141,25 +141,28 @@ test.describe("with a mouse", () => {
     await expect(line(page, "s-write")).toBeVisible();
   });
 
-  test("[TC-PDAUTO-348] a live update keeps the open line open and where it was", async ({ page }) => {
+  // Somebody who scrolled up in the output reads that: it stays, also when the end of the run puts a button between the line and the box.
+  for (const reads of [false, true]) test(`[TC-PDAUTO-348] a live update keeps the open line open, and ${reads ? "the output that is read" : "the line"} where it was`, async ({ page }) => {
     const served = await openRun(page, "lang=en", running());
     await line(page, "s-write").click();
     await line(page, "s-write").evaluate((element) => element.scrollIntoView({ block: "center" }));
     const box = item(page, "s-write").getByTestId("workflow-step-output-block");
-    await box.evaluate((element) => (element.scrollTop = 40));
-    const before = { line: await top(line(page, "s-write")), scroll: await scroller(page).evaluate((element) => element.scrollTop) };
+    await box.evaluate((element, to) => (element.scrollTop = to), reads ? 40 : 100_000);
+    const inBox = await box.evaluate((element) => element.scrollTop);
+    const held = reads ? box : line(page, "s-write");
+    const before = { held: await top(held), scroll: await scroller(page).evaluate((element) => element.scrollTop) };
     // A second step begins beside the first: the part above the timeline grows by a card, and the timeline by a line.
     const steps = [...(running().steps as Record<string, unknown>[]), step("s-tell", "tell", 2160, null, { status: "running", waitingFor: "exec", output: null })];
     await served.changed({ ...running(), revision: 5, steps });
     await expect(page.getByTestId("workflow-run-now")).toHaveCount(2);
     await expect(opened(page)).toHaveAttribute("data-step-id", "s-write");
-    expect(Math.abs((await top(line(page, "s-write"))) - before.line)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await top(held)) - before.held)).toBeLessThanOrEqual(0.5);
     expect(await scroller(page).evaluate((element) => element.scrollTop)).toBeGreaterThan(before.scroll);
-    expect(await box.evaluate((element) => element.scrollTop)).toBe(40);
+    expect(await box.evaluate((element) => element.scrollTop)).toBe(inBox);
     // The run ends: the cards go, and the line is still there.
     await served.changed(succeeded());
     await expect(page.getByTestId("workflow-run-now")).toHaveCount(0);
-    expect(Math.abs((await top(line(page, "s-write"))) - before.line)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await top(held)) - before.held)).toBeLessThanOrEqual(0.5);
   });
 
   test("[TC-PDAUTO-348] between two steps the card stays, no line moves, and the graph goes on with the run", async ({ page }) => {

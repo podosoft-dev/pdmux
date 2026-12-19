@@ -205,6 +205,8 @@ const WORK = lines(`
   GET /workflows/groups
   GET /workflows/runs
   GET /workflows/runs/:runId
+  GET /workflows/runs/:runId/steps/:stepId/conversation
+  GET /workflows/runs/:runId/steps/:stepId/output
   POST /workflows/runs/:runId/cancel
   POST /workflows/runs/:runId/cleanup/stop
   POST /workflows/runs/:runId/continue

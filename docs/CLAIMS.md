@@ -185,6 +185,12 @@ pdmux-agent claim check   --repo org/app --path 'src/claims/**'
 pdmux-agent claim release --repo org/app
 ```
 
+To tell the other session something, leave it a note: `pdmux-agent note send --claim <claim-id>`, or
+by name with `pdmux-agent note send --to '<name>@<host>'`, where `pdmux-agent note who` lists the
+sessions that can be left one ([SESSION-NOTES.md](SESSION-NOTES.md) §5). Where `pdmux-agent` on the
+`PATH` is an older file that knows none of these, run the agent by its full path; `doctor` says which
+file it is.
+
 | Flag | |
 |---|---|
 | `--repo` | the repository, as `PUT /claims` takes it (required) |
@@ -221,7 +227,7 @@ The server answers with the same service and rules as the HTTP routes: the same 
 same overlap notification, the same audit entries (`claim.set`, `claim.release`) with the
 session and `via: agent` added, never the patterns. The agent's requests have their own budget:
 60 a minute for each host (`LOCAL_RATE_LIMITED`), shared by `claim` and `lease can` and by a
-session's notes when it lists, sends or marks them. The note count the Claude Code hook asks for
+session's notes when it lists, sends or marks them, or asks whom it can leave one for. The note count the Claude Code hook asks for
 is not in it: it has a budget of its own (SESSION-NOTES.md §3), so busy sessions cannot make a
 `claim check` or a `lease can` that gates a push answer `LOCAL_RATE_LIMITED`.
 

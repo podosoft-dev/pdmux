@@ -20,9 +20,11 @@ export type WouldSendView =
   | { kind: "notify"; title: string; message: string; level: string; truncated: boolean }
   | { kind: "save"; host: string | null; folder: string; files: Array<{ path: string; size: number | null }>; skipped: Array<{ name: string; reason: IssueSaveSkipReason }>; truncated: boolean; temporary?: true }
   | { kind: "claim"; action: "set" | "release"; repo: string | null; issue: string | null; branch: string | null; paths: string[]; stage: string | null; truncated: boolean }
+  | { kind: "agent-run"; host: string | null; command: string | null; cwd: string | null; model: string | null; effort: string | null; permissionMode: string | null; minutes: number | null; promptLength: number | null; truncated: boolean }
   | { kind: "tags"; tags: string[]; truncated: boolean };
 
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const count = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) ? value : null);
 const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
 
 /** The folder a dry run that was asked to save its issue files put this step's in; null for any other step. */
@@ -92,6 +94,11 @@ export function wouldSendOf(output: Record<string, unknown> | null): WouldSendVi
       if (kept.action === "set" && repo === null) return null;
       return { kind: "claim", action: kept.action, repo, issue: text(kept.issue), branch: text(kept.branch), paths: strings(kept.paths), stage: text(kept.stage), truncated };
     }
+    case "agent-run":
+      return {
+        kind: "agent-run", host: text(kept.host), command: text(kept.command), cwd: text(kept.cwd), model: text(kept.model), effort: text(kept.effort), permissionMode: text(kept.permissionMode),
+        minutes: count(kept.timeLimitMinutes), promptLength: count(kept.promptLength), truncated,
+      };
     case "tags":
       return { kind: "tags", tags: strings(kept.tags), truncated };
     default:
@@ -115,6 +122,7 @@ export function shownHeldBackKey(key: string, kind: WouldSendView["kind"]): bool
 export function heldBackWords(view: WouldSendView, copy: Copy): { sentence: string; heading: string } {
   if (view.kind === "save") return { sentence: view.temporary ? copy.dryRun.savedForNow : copy.dryRun.notSaved, heading: copy.dryRun.wouldSave };
   if (view.kind === "tags") return { sentence: copy.dryRun.notTagged, heading: copy.dryRun.wouldTag };
+  if (view.kind === "agent-run") return { sentence: copy.dryRun.notStarted, heading: copy.dryRun.wouldStart };
   if (view.kind === "claim") {
     return view.action === "set" ? { sentence: copy.dryRun.notClaimed, heading: copy.dryRun.wouldClaim } : { sentence: copy.dryRun.notReleased, heading: copy.dryRun.wouldRelease };
   }
@@ -140,7 +148,7 @@ function readableBody(body: string): string {
 }
 
 /** What a held-back step would have sent, field by field; a field with nothing in it is left out. */
-export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
+export function wouldSendRows(view: WouldSendView, copy: Copy, locale = "en"): WouldSendRow[] {
   const words = copy.dryRun.rows;
   const rows: WouldSendRow[] = [];
   const add = (key: string, label: string, value: string | null, block = false): void => {
@@ -169,6 +177,16 @@ export function wouldSendRows(view: WouldSendView, copy: Copy): WouldSendRow[] {
       add("folder", words.folder, view.folder);
       add("files", words.files, view.files.map((file) => `${file.path} (${file.size === null ? copy.dryRun.sizeUnknown : humanSize(file.size)})`).join("\n"), true);
       add("left", words.left, view.skipped.map((item) => `${item.name}: ${fmt(copy.saved.reason[item.reason], { count: 1 })}`).join("\n"), true);
+      break;
+    case "agent-run":
+      add("host", words.host, view.host);
+      add("command", words.command, view.command);
+      add("folder", words.folder, view.cwd);
+      add("model", words.model, view.model);
+      add("effort", words.effort, view.effort);
+      add("permissionMode", words.permissionMode, view.permissionMode === null ? null : ((copy.values.permissionMode as Record<string, string>)[view.permissionMode] ?? view.permissionMode));
+      add("timeLimit", words.timeLimit, view.minutes === null ? null : fmt(words.minutes, { count: view.minutes }));
+      add("prompt", words.prompt, view.promptLength === null ? null : fmt(words.promptLength, { count: view.promptLength.toLocaleString(locale) }));
       break;
     case "tags":
       add("tags", words.tags, view.tags.map((tag) => `\u2068${tag}\u2069`).join("\n"), true);

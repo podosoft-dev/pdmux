@@ -1889,6 +1889,7 @@
       "NODE_IS_TRIGGER": "The trigger cannot be changed in a run.",
       "RUN_NOT_RUNNING": "Only a running run can be paused.",
       "RUN_NOT_PAUSED": "This run is not paused.",
+      "AGENT_RUN_STOPPING": "Claude, which this run started, is still being stopped. Once it has stopped, continue the run from a step.",
       "RUN_NOT_RESUMABLE": "Other steps were stopped when this run failed. Start a new run instead.",
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
@@ -2312,7 +2313,8 @@
       "questionsMax": "Most times to ask the AI",
       "questionsPersonMinutes": "Minutes to wait for a person",
       "questionsPersonMinutesHelp": "How long a question the AI gives to a person waits for an answer in the session. Empty: until the step's time limit.",
-      "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing."
+      "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing.",
+      "hostCannotRunClaude": "Claude cannot be run without a screen on a Windows host. Choose a Linux or macOS host."
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. A command may never end: with a dev server left on, “Commands too” waits until the step's time limit. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
@@ -2543,6 +2545,10 @@
       },
       "host.exec": {
         "outcomes": "Outcomes"
+      },
+      "agent.run": {
+        "prompt": "What Claude should do",
+        "timeLimitMinutes": "Time limit (minutes)"
       }
     },
     "conditions": {
@@ -2658,6 +2664,10 @@
       "agent.judge": {
         "label": "Ask an AI to decide",
         "description": "Runs the Claude Code CLI on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
+      },
+      "agent.run": {
+        "label": "Run Claude",
+        "description": "Gives Claude a prompt without a screen and waits until it has finished, for up to 4 hours."
       },
       "claim.set": {
         "label": "Claim work",
@@ -2928,7 +2938,8 @@
       "cancelled": "Cancelled",
       "needs-attention": "Needs attention",
       "handed-over": "Handed over",
-      "out-of-passes": "Out of passes"
+      "out-of-passes": "Out of passes",
+      "stopping": "Stopping"
     },
     "elapsed": {
       "seconds": "{s}s",
@@ -2985,6 +2996,65 @@
       "dryEnd": "A real run that ends this way pauses the workflow. A dry run does not."
     },
     "runView": {
+      "live": {
+        "withheld": "You do not have permission to see what Claude writes, so it is not shown here.",
+        "nothingYet": "No output received yet.",
+        "offline": "The host is not connected, so no new output arrives.",
+        "failed": "New output cannot be fetched right now. Trying again.",
+        "refused": "This step's output cannot be read.",
+        "unsupported": "This host's agent sends the output when the command ends. Update the agent to see it while the command runs.",
+        "gap": "… some output is missing here …",
+        "held": "Scroll to the end for the newest output."
+      },
+      "conversation": {
+        "show": "Show conversation",
+        "hide": "Hide conversation",
+        "label": "Conversation",
+        "newest": "The conversation of attempt {number}.",
+        "asking": "Reading the conversation from the host.",
+        "empty": "There is no conversation in the file yet.",
+        "startUnheard": "The start of this conversation did not reach pdmux. Only what came after it is shown.",
+        "noWhole": "The last 1 MiB of the file holds nothing that can be shown.",
+        "startMissing": "The conversation is long. Only its last part is shown.",
+        "gap": "A part of the conversation is missing here.",
+        "broken": "Skipped {count} lines that could not be read.",
+        "unknown": "Skipped {count} lines of a kind pdmux does not know.",
+        "prompt": "Prompt",
+        "program": "Added by a program",
+        "answer": "AI",
+        "subagent": "Subagent",
+        "tool": "Tool",
+        "toolUnknown": "Unknown tool",
+        "failed": "Failed",
+        "input": "Input",
+        "result": "Result",
+        "noResult": "There is no result yet.",
+        "emptyResult": "The result is empty.",
+        "cut": "The rest was cut because it is long.",
+        "others": "Parts that are not text are not shown: {count}.",
+        "held": "Scroll to the bottom to see what is new.",
+        "stale": "New text does not come at the moment.",
+        "again": "Try again",
+        "problems": {
+          "FAILED": "The conversation could not be read.",
+          "HOST_OFFLINE": "The host is not connected, so the conversation cannot be read.",
+          "HOST_NOT_FOUND": "You cannot read files on this step's host.",
+          "SHARE_LEVEL_TOO_LOW": "You cannot read files on this step's host.",
+          "HOST_DISABLED": "This step's host is turned off in pdmux.",
+          "HOST_FILES_UNSUPPORTED": "This host's agent cannot read files yet. Update the agent.",
+          "HOST_FILES_TRANSFER_UNSUPPORTED": "This host's agent is too old to read a conversation. Update the agent.",
+          "CONVERSATION_NONE": "This step does not say where its conversation is kept.",
+          "CONVERSATION_MISSING": "The conversation's file is not on the host. It was deleted, or it has not been created yet.",
+          "CONVERSATION_OUTSIDE_HOME": "The file is outside the home folder of the account the agent runs as, so pdmux does not read it.",
+          "CONVERSATION_NOT_JSONL": "The file name does not end in .jsonl, so pdmux does not read it.",
+          "CONVERSATION_LINK": "The file, or a folder on the way to it, is a symbolic link, so pdmux does not read it.",
+          "CONVERSATION_NOT_FILE": "The place is not a plain file, so pdmux does not read it.",
+          "CONVERSATION_PROTECTED": "The agent does not give out this file.",
+          "CONVERSATION_NO_HOME": "The host did not say where its home folder is, so the file cannot be found.",
+          "CONVERSATION_NO_ANSWER": "The host did not answer.",
+          "CONVERSATION_UNREADABLE": "The host could not read the file."
+        }
+      },
       "unassigned": "The issue now has no assignee.",
       "hookNote": {
         "partial": "{program} on this host has {found} of {expected} hooks.",
@@ -3113,6 +3183,18 @@
         "ISSUE_UNCONFIRMED": "No answer came back from the tracker before the step's time ran out, so it may or may not have changed the issue. Look at the issue before you try again.",
         "JUDGE_FAILED": "The judging command ended with an error, so there is no answer to use.",
         "JUDGE_NO_ANSWER": "The judging command gave no answer that names one of the choices.",
+        "AGENT_RUN_FAILED": "Claude ended with an error. Read what it said on this step before you try again.",
+        "AGENT_RUN_HOST_REMOVED": "Claude was stopped because its host was removed. Choose another host and start the workflow again.",
+        "AGENT_RUN_LOST": "It is not known how Claude's run ended, and it may have done its work. Check the host before you try again.",
+        "AGENT_RUN_NOT_STARTED": "The host did not start Claude within the time limit. Check the host's connection, then try the step again.",
+        "AGENT_RUN_NO_RESULT": "Claude ended without a result that could be read. Check the host and the command of this step.",
+        "AGENT_RUN_PROMPT_TOO_LONG": "The prompt, once filled in, is too long to send. Shorten it.",
+        "AGENT_RUN_STOPPED": "Something on the host stopped Claude. Check the host, then try the step again.",
+        "AGENT_RUN_TIMEOUT": "Claude did not finish within the time limit and was stopped. Give the step more time, or a smaller task.",
+        "JOBS_UNSUPPORTED": "This host cannot run Claude without a screen, so nothing was started. Choose a Linux or macOS host.",
+        "JOB_LIMIT": "The host already runs as many jobs as it takes. Try the step again when one has ended.",
+        "JOB_START_FAILED": "The host could not start Claude. Check that the step's folder exists, then try again.",
+        "JOB_STOP_UNCONFIRMED": "It is not known whether Claude stopped. pdmux asks the host again when it answers; check the host before you try again.",
         "JUDGE_PROMPT_TOO_LONG": "The question for the judge, once filled in, is too long to send. Shorten it.",
         "KEYS_EMPTY": "There were no keys and no text to send. Add keys or text to the step.",
         "KEYS_NO_EFFECT": "The keys were pressed, but the AI program still asks the same thing. Look at the session.",
@@ -3318,7 +3400,8 @@
         "exec": "Waiting for the command",
         "approval": "Waiting for an answer",
         "time": "Waiting until the time comes",
-        "http": "Waiting for the answer"
+        "http": "Waiting for the answer",
+        "job": "Waiting for Claude"
       },
       "inputs": "Inputs",
       "code": "Code",
@@ -3437,7 +3520,10 @@
           "REPORT_KEY_UNKNOWN": "The command reported something other than costUsd and transcriptPath, and that part was not used.",
           "REPORT_NOT_JSON": "The command printed a pdmux-report line that is not one JSON object, so the line was not used.",
           "REPORT_LINE_TOO_LONG": "The command printed a pdmux-report line longer than 4,096 characters, so the line was not used."
-        }
+        },
+        "agentRun": "Estimated Claude runs {cost} (at API prices)",
+        "agentRunHint": "What the steps that run Claude used, counted apart from the other figures.",
+        "decisions": "Estimated AI decisions and answers {cost} (at API prices)"
       },
       "carried": "Carried",
       "carriedMark": "Carried over from the run this one continues; not run again",
@@ -3548,7 +3634,31 @@
       "continueHeld": "Another run is working on {subject}. Continue once it has ended.",
       "continueSavedGone": "The files this run saved were removed, or are about to be. Continue from “{step}”, which saves them again.",
       "continueFilesGone": "This run's temporary files were removed when it ended. Continue from “{step}”.",
-      "continueHeldRun": "Open that run"
+      "continueHeldRun": "Open that run",
+      "agentRun": {
+        "theHost": "the host",
+        "offline": "{host} is not connected. Claude starts when it is back; if that takes longer than {limit}, this step fails.",
+        "offlineNoLimit": "{host} is not connected. Claude starts when it is back.",
+        "earlier": "A Claude that this workflow started before may still be working on {host}. This one starts once the host says that it has stopped, however long that takes.",
+        "busy": "{host} is too busy to start Claude now. It starts when there is room; if that takes longer than {limit}, this step fails.",
+        "busyNoLimit": "{host} is too busy to start Claude now. It starts when there is room.",
+        "place": "Claude runs at most twice at a time on one host. This run starts when one of them has ended.",
+        "sent": "Sent to {host}. It has not yet said that Claude started.",
+        "working": "Claude has been working on {host} for {passed}, of at most {limit}.",
+        "workingPlain": "Claude is working on {host}.",
+        "stopping": "The run is over. Stopping Claude on {host}; this step ends once it has stopped.",
+        "ended": "Claude has ended on {host}. This step ends when the run goes on.",
+        "endedNow": "Claude has ended on {host}. This step ends in a moment.",
+        "stoppingLate": "The time limit has passed. Stopping Claude on {host}.",
+        "stoppingRemoved": "{host} is being removed. Stopping Claude there.",
+        "gone": "Claude is no longer running on {host} since {time}.",
+        "answer": "Claude's answer",
+        "conversation": "Conversation ID",
+        "answerCut": "The answer is longer than what is kept here. The rest is in the conversation.",
+        "turns": "Turns",
+        "nothingSaid": "Claude has started and has not said anything yet.",
+        "noLive": "This host's agent does not send what Claude does while it runs. Update the agent to see it here."
+      }
     },
     "session": {
       "view": "View terminal",
@@ -3991,6 +4101,13 @@
         "message": "The value of a step that has not run is written as —.",
         "key": "Name what this notification is about, such as a session name or a host. A notification whose key already sent inside the time below is not sent; the step still succeeds. The same key in another workflow is separate. Leave both empty to send every time.",
         "minIntervalMinutes": "From 1 minute to 30 days (43200). Write {{ notify.held }} in the message to say how many were held since the last one sent."
+      },
+      "agent.run": {
+        "prompt": "Nobody can answer a question on the way, so say all it needs to know. It is sent to Claude and kept in no log.",
+        "permissionMode": "Nobody is there to ask: what Claude would ask permission for is denied. \"Ask before nothing (bypass)\" needs \"Allow bypass\" in the workflow's settings.",
+        "timeLimitMinutes": "Claude is stopped when this time is over, whatever it is doing. The same time is how long the step waits for a host that is away or busy.",
+        "cwd": "The folder Claude works in. Name one: left empty, it is the folder the host's agent was started in, which is often the root folder (/).",
+        "command": "Left empty, claude. Set it where the program has another name or place on the host."
       }
     },
     "nodeRun": {
@@ -4066,10 +4183,20 @@
         "branch": "Branch",
         "paths": "Paths",
         "stage": "Stage",
-        "tags": "Tags"
+        "tags": "Tags",
+        "command": "Command",
+        "model": "Model",
+        "effort": "Effort",
+        "permissionMode": "Permissions",
+        "timeLimit": "Time limit",
+        "minutes": "{count} minutes",
+        "prompt": "Prompt",
+        "promptLength": "{count} characters"
       },
       "notTagged": "Tags not set (dry run)",
-      "wouldTag": "Would have set"
+      "wouldTag": "Would have set",
+      "notStarted": "Claude not started (dry run)",
+      "wouldStart": "Would have started"
     },
     "execOutcome": {
       "title": "Outcomes",
@@ -4613,7 +4740,8 @@
     "claim_release_force": "Released another session's work claim",
     "session_tag": "A workflow run tagged a session",
     "mcp_tool_claim_set": "MCP set a work claim",
-    "mcp_tool_claim_release": "MCP released a work claim"
+    "mcp_tool_claim_release": "MCP released a work claim",
+    "workflow_agent-run": "Claude run on a host by a workflow"
   },
   "popups": {
     "close": "Close",

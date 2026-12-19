@@ -21,6 +21,7 @@ export type FleetSettingsChangeListener = (organizationId: string) => Promise<vo
 export class FleetSettingsService {
   private readonly logger = new ProductLogger(FleetSettingsService.name);
   private changeListener: FleetSettingsChangeListener = () => {};
+  private resumedListener: FleetSettingsChangeListener = () => {};
 
   constructor(
     private readonly repo: Repository<FleetSetting>,
@@ -31,6 +32,11 @@ export class FleetSettingsService {
     this.changeListener = listener;
   }
 
+  /** Called once by the workflows: what stood still while the organization's automation was paused may go on. */
+  onAutomationResumed(listener: FleetSettingsChangeListener): void {
+    this.resumedListener = listener;
+  }
+
   async resolve(organizationId: string): Promise<FleetSettings> {
     const rows = await this.repo.find({ where: { organizationId } });
     return resolveFleetSettings(rows);
@@ -38,6 +44,7 @@ export class FleetSettingsService {
 
   /** Upsert only the keys present in `update`; unknown keys are dropped. */
   async update(organizationId: string, update: Partial<FleetSettings>): Promise<FleetSettings> {
+    const resumes = update.automationPaused === false && (await this.resolve(organizationId)).automationPaused;
     for (const key of FLEET_SETTING_KEYS) {
       const next = update[key];
       if (next === undefined) continue;
@@ -47,7 +54,9 @@ export class FleetSettingsService {
       );
     }
     const settings = await this.resolve(organizationId);
-    await this.notifyChanged(organizationId);
+    // First, as the push takes a moment for every connected host.
+    if (resumes) await this.notify("Wake workflow steps", this.resumedListener, organizationId);
+    await this.notify("Config push", this.changeListener, organizationId);
     return settings;
   }
 
@@ -58,11 +67,11 @@ export class FleetSettingsService {
    * swallowed here; an agent that missed the frame still gets the new config in its
    * `welcome`.
    */
-  private async notifyChanged(organizationId: string): Promise<void> {
+  private async notify(what: string, listener: FleetSettingsChangeListener, organizationId: string): Promise<void> {
     try {
-      await this.changeListener(organizationId);
+      await listener(organizationId);
     } catch (error) {
-      this.logger.warn(`Config push after a settings change failed scope=${organizationId}: ${String(error)}`);
+      this.logger.warn(`${what} after a settings change failed scope=${organizationId}: ${String(error)}`);
     }
   }
 }

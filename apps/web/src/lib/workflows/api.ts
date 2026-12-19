@@ -5,6 +5,8 @@
 import type { TraceGiven, TraceResult, WorkflowDefinition } from "@pdmux/core";
 import { api } from "#lib/api.js";
 import type { WorkflowMember } from "./approval-facts";
+import type { StepConversationView } from "./conversation";
+import type { LiveStepView } from "./live-output";
 import type { NodeRunRequest } from "./node-run-view";
 import type { LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary, WorkflowTypedSinceEnd } from "./types";
 
@@ -42,6 +44,14 @@ export const workflowsApi = {
     runPage(await api.get<RunPage>(`/workflows/runs?limit=${limit}${showQuiet ? "&checkOnly=show" : ""}`)),
   runsWith: async (status: WorkflowRunStatus, limit = 50): Promise<WorkflowRunView[]> =>
     (await api.get<{ runs: WorkflowRunView[] }>(`/workflows/runs?status=${status}&limit=${limit}`)).runs,
+  /** What a step's command has printed so far; a text that is still the one `since` names is not sent again. */
+  stepOutput: async (runId: string, stepId: string, since: string | null): Promise<LiveStepView> =>
+    (await api.get<{ output: LiveStepView }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/output${since ? `?since=${encodeURIComponent(since)}` : ""}`)).output,
+  /** The conversation a step's AI had, read from the host now: an earlier attempt's by its number. One that is still the one `since` names is not sent again. */
+  stepConversation: async (runId: string, stepId: string, attempt: number | null, since: string | null): Promise<StepConversationView> => {
+    const asked = new URLSearchParams({ ...(attempt === null ? {} : { attempt: String(attempt) }), ...(since === null ? {} : { since }) }).toString();
+    return (await api.get<{ conversation: StepConversationView }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/conversation${asked ? `?${asked}` : ""}`)).conversation;
+  },
   getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,
   /** Cancels the run at the revision the screen showed; one that moved on since is refused. */
   /** `interrupt` overrides the workflow's `onCancel` for this cancel; left out, the setting decides. */

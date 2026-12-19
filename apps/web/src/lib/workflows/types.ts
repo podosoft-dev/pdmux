@@ -251,6 +251,8 @@ export interface WorkflowRunDetail extends WorkflowRunView {
   judgeApiKey?: "none" | "key" | "mixed" | null;
   /** What its commands said they cost (`report: true`), apart from `judgeCostUsd`; null when none did, absent on an older API. */
   commandCostUsd?: number | null;
+  /** What its `agent.run` steps cost, apart from the other two; null when none said, absent on an older API. */
+  agentRunCostUsd?: number | null;
   /** True while it waits only because its workflow is switched off; absent on an older API. */
   held?: boolean;
   /** The held sessions a person typed into; empty for a read-only key, absent on an older API. */

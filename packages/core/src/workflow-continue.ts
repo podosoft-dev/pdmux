@@ -31,7 +31,7 @@
  * ⚠ PURE ON PURPOSE, like `workflowFrontier`: the engine refuses with it before anything
  * is written, and the run screen says what will be carried and what runs again from it.
  */
-import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, isTriggerType, nodeTemplateTexts, REPEAT_TYPE, repeatBody, repeatPasses, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
+import { cleanupNodeIds, effectiveGraph, HANDOFF_TYPE, HOST_TARGET_TYPES, isTriggerType, nodeTemplateTexts, REPEAT_TYPE, repeatBody, repeatPasses, sessionNodeOf, WORKFLOW_NODE_TYPES, type WorkflowDefinition, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 import { takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { emptySetting } from './workflow-empty-inputs.js';
 import { missingRule } from './workflow-person-text.js';
@@ -136,7 +136,7 @@ export function continueCarriesStep(definition: Pick<WorkflowDefinition, 'nodes'
 /** Whether `node` works on a session or on a session's host, which its pick then has to have chosen. */
 function usesSession(node: WorkflowNode): boolean {
 	if (WORKFLOW_NODE_TYPES[node.type]?.session) return true;
-	return (node.type === 'host.exec' || node.type === 'agent.judge') && node.config.hostId === undefined;
+	return HOST_TARGET_TYPES.includes(node.type) && node.config.hostId === undefined;
 }
 
 /**

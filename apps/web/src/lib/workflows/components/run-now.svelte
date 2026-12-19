@@ -7,6 +7,7 @@
   import type { Snippet } from "svelte";
   import type { WorkflowNode } from "@pdmux/core";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import { agentRunDoing } from "../agent-run-view";
   import { backgroundWaitText } from "../background-wait";
   import { failureWords } from "../error-words";
   import { nodeTitle, typeLabel } from "../node-form";
@@ -37,7 +38,8 @@
     return !tellsEarlierAttempt(step) && (step.message || step.code) ? failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text : null;
   });
   const waitsFor = $derived.by(() => {
-    const reason = stepWaitingFor(step);
+    // A Claude that has ended is not waited for: its row says that the step ends when the run goes on.
+    const reason = agentRunDoing(step) === "ended" ? null : stepWaitingFor(step);
     return backgroundWaitText(step, node, copy) ?? (reason === null ? null : ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
   });
   const facts = $derived([
@@ -56,7 +58,7 @@
 >
   <div class="flex min-w-0 flex-wrap items-center gap-2">
     <h2 class="min-w-0 truncate text-sm font-medium" {title}>{title}</h2>
-    <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch)} />
+    <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch, step)} />
     {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-run-now-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
   </div>
   {#if said}<p class={["text-ui wrap-anywhere", attention && "text-status-danger"]} data-testid="workflow-run-now-said">{said}</p>{/if}

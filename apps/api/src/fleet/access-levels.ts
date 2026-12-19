@@ -108,6 +108,8 @@ export const ROUTE_LEVELS: Readonly<Record<string, RouteNeed>> = {
   "GET /workflows/:workflowId/versions": view,
   "GET /workflows/:workflowId/versions/:version": { need: "view", note: "Without secrets or the webhook address." },
   "GET /workflows/runs/:runId": { need: "view", note: "Decided through the run's workflow." },
+  "GET /workflows/runs/:runId/steps/:stepId/output": { need: "view", note: "What the run's detail shows of the step, while it runs." },
+  "GET /workflows/runs/:runId/steps/:stepId/conversation": { need: "view", note: "And the host's files (operate on the host): a shared run alone does not open it." },
   "POST /workflows/:workflowId/runs": { need: "run", note: "A signed-in person only." },
   "POST /workflows/runs/:runId/cancel": { need: "run", note: "Only a run the caller started." },
   "POST /workflows/approvals/:stepId": { need: "home", note: "The owner or a designated approver; a share never approves, and the member who started the run cannot." },

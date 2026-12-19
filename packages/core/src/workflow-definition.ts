@@ -253,6 +253,12 @@ export interface WorkflowNodeSpec {
 export const WORKFLOW_PERMISSION_MODES = ['default', 'acceptEdits', 'plan', 'bypass', 'planBypass', 'auto', 'cli'] as const;
 export type WorkflowPermissionMode = (typeof WORKFLOW_PERMISSION_MODES)[number];
 
+/** The modes of an `agent.run`. Not `planBypass`: its plan waits for somebody's answer, and nobody is there. */
+export const AGENT_RUN_PERMISSION_MODES = WORKFLOW_PERMISSION_MODES.filter((mode) => mode !== 'planBypass');
+
+/** The longest an `agent.run` may take: what a host's agent lets a job run (`JOB_TIMEOUT_MAX_MS`). */
+export const AGENT_RUN_MINUTES_MAX = 240;
+
 /**
  * Whether a mode can end with the CLI asking before nothing. `planBypass` asks about the
  * plan, and one answer to that question turns every later question off, so it takes the
@@ -607,6 +613,24 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 		},
 		branches: (config) => judgeChoiceIds(config.choices),
 	},
+	// ⚠ RUNS CLAUDE WITHOUT A SCREEN, TO ITS END, as a job that outlives the connection, the agent and this server.
+	// Targets a host or a session's host as `host.exec` does; the command is no template for the same reason as there.
+	'agent.run': {
+		trigger: false,
+		session: false,
+		fields: {
+			session: { kind: 'sessionRef' },
+			hostId: { kind: 'string', pattern: UUID_PATTERN },
+			prompt: { kind: 'template', required: true, maxLength: JUDGE_PROMPT_MAX },
+			model: { kind: 'string', maxLength: 128, pattern: WORKFLOW_LAUNCH_PATTERN },
+			effort: { kind: 'string', maxLength: 32, pattern: WORKFLOW_LAUNCH_PATTERN },
+			permissionMode: { kind: 'enum', values: AGENT_RUN_PERMISSION_MODES },
+			cwd: { kind: 'template', maxLength: 1024 },
+			command: { kind: 'string', maxLength: 256, pattern: /^[^{}\0]+$/ },
+			// ⚠ NO DEFAULT: how long Claude may work without anybody looking is for the author to say.
+			timeLimitMinutes: { kind: 'number', required: true, min: 1, max: AGENT_RUN_MINUTES_MAX },
+		},
+	},
 	approval: {
 		trigger: false,
 		// Not a session step: it types nothing. An option that grants something names the
@@ -811,7 +835,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 export const WORKFLOW_LIMITS = { nodes: 100, edges: 200, inputs: 32, name: 120, description: 2_000 } as const;
 
 /** Node types that run on a host named by `hostId` or by a session. */
-const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge'];
+export const HOST_TARGET_TYPES: readonly string[] = ['host.exec', 'agent.judge', 'agent.run'];
 
 /** A node that works on a session's host only when it is asked to save there: `issue.get` with a `save` block and no `hostId`. */
 function savesToSession(node: WorkflowNode): boolean {
@@ -992,8 +1016,8 @@ export function cleanupKindRefusal(type: string): string | null {
 	if (type === 'session.tag') return 'A clean-up has no tags to set: the run\'s tags on the session ended with its lease, before the clean-up started';
 	if (type === 'claim.release') return 'A clean-up has no claim to release: the claims the run set ended with its lease on the session, before the clean-up started';
 	if (type.startsWith('session.') || type.startsWith('agent.') || type === 'lease.release') {
-		return type === 'agent.judge'
-			? `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; agent.judge is not one of them`
+		return type === 'agent.judge' || type === 'agent.run'
+			? `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`
 			: 'A clean-up cannot use a session: the run gives its sessions back when it ends. Run a command on a host (host.exec with hostId) instead';
 	}
 	return `A clean-up runs ${CLEANUP_STEP_TYPES.join(', ')}; ${type} is not one of them`;
@@ -2174,7 +2198,7 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if ((HOST_TARGET_TYPES.includes(node.type) || node.type === 'issue.get') && node.config.hostId !== undefined && node.config.session !== undefined) {
 			issues.add(path, 'FIELD_INVALID', `${node.type} names a host or a session, not both`, at);
 		}
-		if (node.type === 'agent.start' && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {
+		if ((node.type === 'agent.start' || node.type === 'agent.run') && asksBeforeNothing(node.config.permissionMode) && definition.allowBypass !== true) {
 			issues.add(`${path}.permissionMode`, 'BYPASS_NOT_ALLOWED', 'Starting a CLI that asks before nothing needs allowBypass: true on the workflow, which only a fleet administrator can save', at);
 		}
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);

@@ -357,6 +357,11 @@ export class HostsService {
     return rows.map((row) => row.id);
   }
 
+  /** The scope's hosts as stored, last reports included, in the order `list` has; `label` narrows to the one of that name. */
+  async reported(organizationId: string, label?: string): Promise<Host[]> {
+    return this.hosts.find({ where: { organizationId, ...(label !== undefined ? { label } : {}) }, order: { sortOrder: "ASC", label: "ASC" } });
+  }
+
   /** Scoped read. Every caller goes through this — there is no unscoped `findOne`
    *  on the request path, which is what keeps org A out of org B's rows. */
   async get(organizationId: string, id: string, native = false): Promise<Host> {

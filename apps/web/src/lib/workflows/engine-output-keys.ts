@@ -46,6 +46,7 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   detail: "engine",
   promptId: "engine",
   heldFor: "engine",
+  hostWait: "engine",
   answeredAsk: "engine",
   leaseId: "engine",
   sentAt: "engine",
@@ -55,6 +56,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   result: { engineOn: ["host.exec", "agent.judge", "http.request", "issue."] },
   request: { engineOn: ["http.request", "issue."] },
   verdict: { engineOn: ["agent.judge"] },
+  // What an `agent.run` keeps of its job while it waits; the page says it in sentences.
+  job: { engineOn: ["agent.run"] },
   transcriptPath: "shown", permissionModeShown: "shown", autoModeOff: "shown", autoModeByDefault: "shown", account: "shown", granted: "shown",
   localized: "shown", grantsTo: "shown", timeLimit: "shown",
   // Results: listed as output, unless the page says them another way (`hiddenOutputKeys`, `saidKeys`, `shownOutputKey`).
@@ -71,6 +74,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
   text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
+  // What `agent.run` ends with.
+  answer: "shown", goneAt: "shown", turns: "shown",
   // The tool a question the stop key refused was about (`agent-stop.ts`): a result a person reads, said as the stop
   // step's sentence (`stop-view.ts`), so its raw row is not listed again (`STOP_SAID`).
   refusedTool: "shown",

@@ -38,7 +38,7 @@ describe('[TC-PDAUTO-171] every setting that holds a template says what a missin
 	const MARK = ['approval.localized', 'approval.message', 'approval.title', 'handoff.localized', 'handoff.message', 'issue.update.comment', 'notify.message', 'notify.title'];
 	const EMPTY = ['claim.check.paths', 'claim.set.branch', 'claim.set.issue', 'claim.set.paths', 'session.tag.tags'];
 	const ERROR = [
-		'agent.answer.text', 'agent.judge.cwd', 'agent.judge.prompt', 'agent.prompt.text', 'agent.start.cwd', 'agent.task.nudge', 'agent.task.questions', 'agent.task.text', 'agent.wait.questions',
+		'agent.answer.text', 'agent.judge.cwd', 'agent.judge.prompt', 'agent.prompt.text', 'agent.run.cwd', 'agent.run.prompt', 'agent.start.cwd', 'agent.task.nudge', 'agent.task.questions', 'agent.task.text', 'agent.wait.questions',
 		// Its facts say "not given" themselves (`approval-facts.ts`).
 		'approval.facts',
 		'claim.check.repo', 'claim.release.repo', 'claim.set.repo', 'condition.left', 'condition.right', 'host.exec.args', 'host.exec.cwd', 'host.exec.outcomes', 'http.request.body', 'http.request.path',

@@ -65,7 +65,7 @@ import { APP_FLAG_DEFAULTS } from "../settings/app-flags";
 import { flagUpdate, type SettingsService } from "../settings/settings.service";
 import type { HeadlessTerminal } from "../terminal/headless-terminal";
 import type { WorkflowRunStatus } from "../workflows/workflow.entity";
-import { approvalForReadKey, runForReadKey, runsForReader, workflowForReadKey } from "../workflows/run-redaction";
+import { approvalForReadKey, definitionForReadKey, runForReadKey, runsForReader, workflowForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import { assertTraceCaller, MCP_TRACE_METER, traceGivenOf } from "../workflows/trace-input";
@@ -935,7 +935,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   }
 
   async workflowExport(workflowId: string, version?: number): Promise<unknown> {
-    return this.workflows.service.definition(this.scope, workflowId, version);
+    const definition = await this.workflows.service.definition(this.scope, workflowId, version);
+    return this.tier === "read" ? definitionForReadKey(definition) : definition;
   }
 
   /** Reads only: the service's trace touches no engine but, asked to, its pattern evaluator, writes nothing and audits nothing, as the route's. */

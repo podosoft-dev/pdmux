@@ -49,7 +49,8 @@ backup, remote mode, and packaging details.
 
 Visible fleet cards subscribe to same-origin `/api/fleet/events`. The API sends bounded
 `ready`, `hosts.changed`, and `heartbeat` invalidations; host payloads continue through authorized
-REST reads. Changes are coalesced, filtered to the current scope, and the session is rechecked during
+REST reads. What a running command prints never travels here: the open run page asks for it
+([WORKFLOWS.md](WORKFLOWS.md) §3.19). Changes are coalesced, filtered to the current scope, and the session is rechecked during
 the connection. Hidden pages close the stream. Reconnection refreshes the snapshot, while existing
 polling continues to recover when streaming is unavailable. Host change notices reach every API
 replica through the events provider (Redis on a server, in-process on the desktop) on their own bus

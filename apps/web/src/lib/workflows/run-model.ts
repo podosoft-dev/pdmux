@@ -5,6 +5,7 @@
  * Pure, so the rules are unit-tested without a browser; the run view, the status cards
  * and the approval inbox all read a run through these and never decide it twice.
  */
+import { agentRunStatus } from "./agent-run-view";
 import { factsOf } from "./approval-facts";
 import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
@@ -58,7 +59,10 @@ export function stepTone(status: string | undefined): "active" | "bad" | "done" 
  * The status word a step is drawn with. A hand-over step that ran says what it did, the run's
  * own word, rather than "succeeded": its card, its timeline row and its detail agree with the run.
  */
-export function stepShownStatus(status: string, nodeType: string | undefined, branch?: string | null): string {
+export function stepShownStatus(status: string, nodeType: string | undefined, branch?: string | null, step?: Pick<WorkflowStepView, "nodeType" | "status" | "output" | "waitingFor">): string {
+  // Claude works on its host, or is being stopped there, while the engine waits for its job.
+  const claude = step ? agentRunStatus(step) : null;
+  if (claude) return claude;
   if (nodeType === HANDOFF_TYPE && status === "succeeded") return "handed-over";
   // A repeat group that left by its out-of-passes branch did not succeed at what it repeated: it says so, in the
   // branch's own word. The run's state, not this chip, is what calls a person.
@@ -91,12 +95,14 @@ function time(value: string): number {
 /**
  * How long a step has taken, or has been taking. A step that waited in line before it
  * started counts from when it was created: the person reading "3 minutes" is asking how
- * long this node has held the run up.
+ * long this node has held the run up. `runEnd`: when the run ended. A step that was left for
+ * a person then stops with it: nothing closes such a step, and it held nothing up after that.
  */
-export function stepElapsedMs(step: Pick<WorkflowStepView, "status" | "createdAt" | "firstStartedAt" | "startedAt" | "finishedAt">, now: number): number | null {
+export function stepElapsedMs(step: Pick<WorkflowStepView, "status" | "createdAt" | "firstStartedAt" | "startedAt" | "finishedAt">, now: number, runEnd: string | null = null): number | null {
   const start = step.firstStartedAt ?? step.startedAt ?? step.createdAt;
   if (!start) return null;
-  const end = step.finishedAt ? time(step.finishedAt) : isStepActive(step.status) ? now : null;
+  const ended = step.finishedAt ?? (step.status === "needs-attention" ? runEnd : null);
+  const end = ended ? time(ended) : isStepActive(step.status) ? now : null;
   if (end === null) return null;
   return Math.max(0, end - time(start));
 }
@@ -115,9 +121,9 @@ export interface NodeRunState {
 }
 
 /** What each node's card shows on a run's graph. Nodes the run never reached are absent. */
-export function nodeStates(steps: readonly WorkflowStepView[], now: number): Map<string, NodeRunState> {
+export function nodeStates(steps: readonly WorkflowStepView[], now: number, runEnd: string | null = null): Map<string, NodeRunState> {
   const states = new Map<string, NodeRunState>();
-  for (const [nodeId, step] of latestSteps(steps)) states.set(nodeId, { status: step.status, elapsedMs: stepElapsedMs(step, now), attempt: step.attempt });
+  for (const [nodeId, step] of latestSteps(steps)) states.set(nodeId, { status: agentRunStatus(step) ?? step.status, elapsedMs: stepElapsedMs(step, now, runEnd), attempt: step.attempt });
   return states;
 }
 
@@ -239,10 +245,15 @@ const WHOLE_EMOJI = /^\p{Extended_Pictographic}$/u;
  * else they are shown as their codes, so `/a` and `/` + U+200D + `a` never look the same.
  */
 export function shownWhole(text: string): string {
+  if (!HIDDEN_IN_WHOLE.test(text)) return text;
   const chars = Array.from(text);
   const emoji = (char: string | undefined): boolean => char !== undefined && WHOLE_EMOJI.test(char);
   // The character before `index`, past the selector and the skin tone an emoji may carry.
-  const before = (index: number): string | undefined => chars.slice(0, index).findLast((char) => !WHOLE_EMOJI_TAIL.test(char));
+  const before = (index: number): string | undefined => {
+    let at = index - 1;
+    while (at >= 0 && WHOLE_EMOJI_TAIL.test(chars[at] ?? "")) at -= 1;
+    return chars[at];
+  };
   return chars
     .map((char, index) => {
       if (!HIDDEN_IN_WHOLE.test(char)) return char;
@@ -251,6 +262,11 @@ export function shownWhole(text: string): string {
       return `[U+${(char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}]`;
     })
     .join("");
+}
+
+/** A text of lines as `shownWhole` shows one line: its line ends and tabs stay. */
+export function shownLines(text: string): string {
+  return text.split(/\r\n|\n/).map((line) => line.split("\t").map(shownWhole).join("\t")).join("\n");
 }
 
 /** What a handed-over run's page says about the hand-over. */

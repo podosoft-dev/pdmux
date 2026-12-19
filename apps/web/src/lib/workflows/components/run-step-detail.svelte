@@ -14,7 +14,7 @@
   import ExternalLinkIcon from "@lucide/svelte/icons/external-link";
   import { checkLines } from "../node-form";
   import { ACCEPTED_KEYS, acceptedText, approvalTimeText, claimLines, decisionText, formatElapsed, grantedOf, grantedText, hiddenOutputKeys, saidKeys, startWaitingText, stepWaitingFor, tellsEarlierAttempt, type FolderSentence, type RunSession } from "../run-model";
-  import type { WorkflowStepView } from "../types";
+  import type { WorkflowRunView, WorkflowStepView } from "../types";
   import { failureWords } from "../error-words";
   import { decisionHeldText, shownOutputKey, stepOutcomeText } from "../task-view";
   import { commentUrlOf, issueLinkOf, shortReason } from "../run-end";
@@ -25,17 +25,23 @@
   import { issueStepSentence, savedOf, savedSentence } from "../queue-text";
   import { engineOutputKey } from "../engine-output-keys";
   import { stopLines } from "../stop-view";
+  import type { LiveStepView } from "../live-output";
   import { goesOnAfterLost, lostAnswerLines } from "../exec-lost";
   import { NOTIFY_BODY_KEPT, outputRows } from "../step-output";
   import { factsOf } from "../approval-facts";
+  import { agentRunLines, stoppedSince } from "../agent-run-view";
+  import { conversationsOf, type AskConversation } from "../conversation";
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
+  import AgentRunLive from "./agent-run-live.svelte";
+  import AgentRunResult from "./agent-run-result.svelte";
   import ApprovalFacts from "./approval-facts.svelte";
   import ExecAttempts from "./exec-attempts.svelte";
   import JudgeAttempts from "./judge-attempts.svelte";
-  import OutputTail from "./output-tail.svelte";
   import RunStepActions from "./run-step-actions.svelte";
+  import StepConversation from "./step-conversation.svelte";
+  import StepStreams from "./step-streams.svelte";
   import StepCosts from "./step-costs.svelte";
 
   let {
@@ -51,6 +57,9 @@
     offer = NO_OFFER,
     skippable = true,
     busy = false,
+    askOutput = null,
+    askConversation = null,
+    runGoesOn = false,
     onAct = () => {},
   }: {
     step: WorkflowStepView | null;
@@ -62,7 +71,7 @@
     /** The page says above the steps what this step waits for (a held question's card): the step does not say it again. */
     waitingSaidAbove?: boolean;
     /** The run the step is of: whether a dry run's issue files are still on the host is the run's to say. */
-    run?: FilesRun | null;
+    run?: (FilesRun & Pick<WorkflowRunView, "finishedAt">) | null;
     /** The name of the host it ran on, where the page knows it. */
     host?: string | null;
     /** When the run began: a step of another day says its date, which its line does not. */
@@ -71,6 +80,12 @@
     offer?: StepOffer;
     skippable?: boolean;
     busy?: boolean;
+    /** Asks the server what a running command has printed so far (`step-streams.svelte`). */
+    askOutput?: ((stepId: string, since: string | null) => Promise<LiveStepView>) | null;
+    /** Asks the server for the conversation the step's AI had (`step-conversation.svelte`). */
+    askConversation?: AskConversation | null;
+    /** The run has not ended: a session a step started may still be at work after the step. */
+    runGoesOn?: boolean;
     onAct?: (act: StepAct) => void;
   } = $props();
 
@@ -90,7 +105,7 @@
   const result = $derived(step ? execResult(step) : null);
   /** "Open the step to read its output", said in the open step above that output: only what went wrong is left. */
   const failureText = $derived(step?.code === "EXIT_NONZERO" ? shortReason(failure.text) : failure.text);
-  const last = $derived(step ? lastAttempt(step, now) : null);
+  const last = $derived(step ? lastAttempt(step, now, run?.finishedAt ?? null) : null);
   const stepFacts = $derived.by((): { key: string; label: string; value: string }[] => {
     const words = copy.runView.rows;
     const shown: { key: string; label: string; value: string }[] = [];
@@ -123,7 +138,7 @@
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
   const wouldSend = $derived(step ? wouldSendOf(step.output) : null);
-  const sendRows = $derived(wouldSend ? wouldSendRows(wouldSend, copy) : []);
+  const sendRows = $derived(wouldSend ? wouldSendRows(wouldSend, copy, i18n.locale) : []);
   const sendCut = $derived(wouldSend ? wouldSendCut(wouldSend, copy) : null);
   const held = $derived(wouldSend ? heldBackWords(wouldSend, copy) : null);
   const savedForNow = $derived(step && run ? temporaryWords(step.output, run, copy) : null);
@@ -144,6 +159,10 @@
   const rows = $derived(outputRows(step?.output ?? null, omitted(step?.nodeType ?? "")).filter((row) => shownRow(row.key) && !linked(row.key) && !(row.key === "facts" && facts.length > 0)));
   /** Its line says the time of day. The date is said for a step of another day than the run's, and where there is nothing else to say. */
   const startSaid = $derived(step !== null && step.startedAt !== null && ((since !== null && !sameFlowDay(since, rowStart(step), i18n.locale)) || (rows.length === 0 && stepFacts.length === 0 && !session && !step.message && !step.code)));
+  const conversations = $derived(step ? conversationsOf(step) : { newest: null, others: new Set<number>() });
+  const conversationGoesOn = $derived(step !== null && (step.status === "running" || step.status === "waiting" || (runGoesOn && step.nodeType !== "host.exec" && step.nodeType !== "agent.run")));
+  /** What an `agent.run` waits for, how long Claude has worked, or that it is being stopped. */
+  const claude = $derived(step ? agentRunLines(step, node?.config, host, now, copy, i18n.locale, run?.status) : []);
   const taskOutcome = $derived(step ? stepOutcomeText(step, node, copy, i18n.locale) : null);
   const accepted = $derived(acceptedText(step?.output ?? null, copy.runView, copy.settings.allowBypass));
   /** A session check's verdicts, one sentence per rule; the rule's own words come from the node. */
@@ -171,7 +190,7 @@
 
 <section class="grid min-w-0 gap-3 text-xs" data-testid="workflow-step-detail" data-node-id={node?.id ?? step?.nodeId ?? ""}>
   {#if step}
-      {#if (step.message || step.code) && !goesOnAfterLost(step) && (refused || !tellsEarlierAttempt(step))}
+      {#if (step.message || step.code) && !stoppedSince(step) && !goesOnAfterLost(step) && (refused || !tellsEarlierAttempt(step))}
         <!-- `wrap-anywhere`: the sentence may name a folder, one long word that `break-words` lets widen the panel past a phone's screen. -->
         <p class={["text-ui wrap-anywhere", step.status === "failed" || step.status === "needs-attention" ? "text-status-danger" : ""]} data-testid="workflow-step-message">
           {#if refused}{@render withFolder(refused)}{:else}{failureText}{#if failure.detail}<span class="text-muted-foreground ms-1.5 font-mono text-2xs select-text">{failure.detail}</span>{/if}{/if}
@@ -180,7 +199,7 @@
       <div class="text-muted-foreground grid min-w-0 gap-0.5 not-has-[*]:hidden">
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
         {#if startSaid}<p data-testid="workflow-step-started">{fmt(copy.runView.started, { time: formatFlowDateTime(rowStart(step), i18n.locale) })}</p>{/if}
-        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
@@ -196,6 +215,7 @@
         {#each accepted as sentence, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-accepted">{@render withFolder(sentence)}</p>{/each}
         {#each claimed as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-claim">{line}</p>{/each}
         {#each stopped as line, index (index)}<p class="wrap-anywhere" data-testid="workflow-step-stopped">{line}</p>{/each}
+        {#each claude as line, index (index)}<p class="text-foreground wrap-anywhere" data-testid="workflow-step-agent-run">{line}</p>{/each}
         {#each lost as line, index (index)}<p class="break-words" data-testid="workflow-step-lost">{line}</p>{/each}
       </div>
       {#if hookNote}
@@ -233,6 +253,11 @@
       {/if}
       <RunStepActions {offer} {session} {skippable} {busy} {onAct} />
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}
+      {#if step.nodeType === "agent.run"}
+        <AgentRunResult {step} />
+        <StepCosts {step} />
+        {#if askOutput}<AgentRunLive {step} ask={askOutput} />{/if}
+      {/if}
       {#if passedOver}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-skipped">{passedOver}</p>{/if}
       {#if savedWords}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-step-saved">{savedWords}</p>{/if}
       {#if wouldSend}
@@ -289,21 +314,16 @@
           {#if sentBody.cut}<p class="text-muted-foreground" data-testid="workflow-step-sent-body-cut">{fmt(copy.runView.sentBodyCut, { kept: NOTIFY_BODY_KEPT.toLocaleString(i18n.locale) })}</p>{/if}
         </details>
       {/if}
-      {#if result?.ran}
-        {#each [{ key: "stderr", label: copy.runView.rows.stderr, text: result.stderr }, { key: "stdout", label: copy.runView.rows.stdout, text: result.stdout }] as stream (stream.key)}
-          {#if stream.text}
-            <div class="grid min-w-0 gap-1" data-testid="workflow-step-stream" data-stream={stream.key}>
-              <p class="text-muted-foreground"><span class="font-medium">{stream.label}</span> <span class="font-mono text-2xs">{stream.key}</span>{#if result.truncated}{" "}<span>({copy.runView.rows.tail})</span>{/if}</p>
-              <OutputTail text={stream.text} label={stream.label} />
-            </div>
-          {/if}
-        {/each}
+      {#if askConversation && conversations.newest}
+        {@const place = conversations.newest}
+        {#key place.path}<StepConversation stepId={step.id} attempt={place.current ? null : place.attempt} number={place.current ? null : place.attempt} goesOn={conversationGoesOn} ask={askConversation} />{/key}
       {/if}
-      <ExecAttempts {step} />
-      <StepCosts {step} />
+      <StepStreams {step} {result} ask={askOutput} />
+      <ExecAttempts {step} others={conversations.others} {askConversation} />
+      {#if step.nodeType !== "agent.run"}<StepCosts {step} />{/if}
       {#if rows.length > 0}
         <div class="grid min-w-0 gap-1">
-          <p class={["text-muted-foreground font-medium", !result && "uppercase"]}>{result ? copy.runView.rows.other : copy.runView.output}</p>
+          <p class={["text-muted-foreground font-medium", !result && step.nodeType !== "agent.run" && "uppercase"]}>{result || step.nodeType === "agent.run" ? copy.runView.rows.other : copy.runView.output}</p>
           <dl class="grid min-w-0 gap-1 text-xs" data-testid="workflow-step-output">
             {#each rows as row (row.key)}
               {#if row.whole}

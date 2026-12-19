@@ -848,8 +848,8 @@ export class SessionDispatchService {
         this.changed(slot.hostId);
         continue;
       }
-      // A workflow step's slot: the workflow sweeper wakes its waiters.
-      if (slot.kind === "flow") continue;
+      // A workflow step's slot, or its job's: the workflow sweeper wakes its waiters.
+      if (slot.kind === "flow" || slot.kind === "job") continue;
       const row = await this.repos.dispatches.findOne({ where: { id: slot.holderId } });
       if (row?.status === "sent") {
         await this.settle(row.hostId, { commandId: row.id, code: "AGENT_SILENT", message: "No answer arrived before the slot expired", lines: [] });

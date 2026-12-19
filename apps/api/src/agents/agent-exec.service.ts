@@ -6,6 +6,7 @@ import type { ExecContext, ExecResult } from "@pdmux/protocol";
 import { AppException } from "../common/app-exception";
 import { HostsService } from "../hosts/hosts.service";
 import { AgentRegistryService } from "./agent-registry.service";
+import { LiveOutputs } from "./live-output";
 
 /**
  * One command, out to an agent and back.
@@ -32,6 +33,8 @@ export class AgentExecService {
   private readonly logger = new ProductLogger(AgentExecService.name);
   private readonly pending = new Map<string, Pending>();
   private unclaimed: UnclaimedExec | null = null;
+  /** What the commands that were asked for it print while they run. */
+  readonly live = new LiveOutputs();
 
   constructor(
     private readonly registry: AgentRegistryService,
@@ -54,6 +57,7 @@ export class AgentExecService {
   settle(result: ExecResult, hostId?: string): void {
     const waiter = this.pending.get(result.commandId);
     if (!waiter) {
+      if (hostId) this.live.forget(hostId, result.commandId);
       if (hostId && this.unclaimed) {
         void this.unclaimed(hostId, result).catch((error: unknown) => this.logger.warn(`Record unclaimed command result failed id=${result.commandId}: ${String(error)}`));
       }
@@ -67,7 +71,7 @@ export class AgentExecService {
   async run(
     organizationId: string,
     hostId: string,
-    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext; commandId?: string },
+    input: { command: string; args?: string[]; cwd?: string; timeoutMs?: number; stdin?: string; context?: ExecContext; commandId?: string; liveFor?: string },
   ): Promise<ExecResult> {
     // Through the scope gate, so this cannot reach a host outside the key's scope.
     const host = await this.hosts.get(organizationId, hostId);
@@ -88,6 +92,8 @@ export class AgentExecService {
     // The caller's own id when it records the command, so an answer after a restart still finds what sent it.
     const commandId = input.commandId ?? randomUUID();
     const timeoutMs = input.timeoutMs ?? 30_000;
+    // ⚠ ASKED ONLY OF AN AGENT THAT SAID IT KNOWS THE REQUEST, and only for a step (`liveFor`) a person can follow.
+    const stream = input.liveFor !== undefined && this.registry.commandAbility(hostId)?.execOutput === true;
     const frame = {
       type: "exec" as const,
       exec: {
@@ -100,6 +106,7 @@ export class AgentExecService {
         ...(input.stdin !== undefined ? { stdin: input.stdin } : {}),
         // The workflow run the command is for; a command asked for by a person or an MCP key has none.
         ...(input.context ? { context: input.context } : {}),
+        ...(stream ? { stream } : {}),
       },
     };
 
@@ -122,7 +129,9 @@ export class AgentExecService {
       this.pending.set(commandId, { resolve, timer });
     });
 
+    if (input.liveFor !== undefined) this.live.begin(commandId, hostId, input.liveFor, stream);
     if (!this.registry.sendToHost(hostId, frame)) {
+      this.live.forget(hostId, commandId);
       const waiter = this.pending.get(commandId);
       if (waiter) {
         clearTimeout(waiter.timer);
@@ -132,6 +141,6 @@ export class AgentExecService {
     }
 
     this.logger.log(`Dispatched command to host ${hostId}: ${input.command}`);
-    return answered;
+    return answered.finally(() => this.live.forget(hostId, commandId));
   }
 }

@@ -1,5 +1,5 @@
 import { ProductLogger } from "../logging/product-logger";
-import { AGENT_CLOSE_REPLACED, type AgentDownstream, type TerminalServerFrame, type AgentTerminalAbility } from "@pdmux/protocol";
+import { AGENT_CLOSE_REPLACED, type AgentCommandAbility, type AgentDownstream, type TerminalServerFrame, type AgentTerminalAbility } from "@pdmux/protocol";
 
 /**
  * Minimal socket surface the registry needs. Depending on this instead of `ws`
@@ -63,6 +63,10 @@ export class AgentRegistryService {
 	}
 	/** The connected agent's version from its hello; null while none is connected or it has not said hello. */
 	agentVersion(hostId: string): string | null { return this.isConnected(hostId) ? this.agentVersions.get(hostId) ?? null : null; }
+	private readonly commandAbilities = new Map<string, AgentCommandAbility>();
+	setCommandAbility(hostId: string, ability: AgentCommandAbility): void { this.commandAbilities.set(hostId, ability); }
+	/** What the agent connected now said it can do with a command; null while none is connected or it has not said hello. */
+	commandAbility(hostId: string): AgentCommandAbility | null { return this.isConnected(hostId) ? this.commandAbilities.get(hostId) ?? null : null; }
 	hasHello(hostId: string): boolean { return this.terminalAbilities.has(hostId); }
 	terminalAbility(hostId: string): AgentTerminalAbility { return this.isConnected(hostId) ? this.terminalAbilities.get(hostId) ?? { nativeSessions: false, screenProtocol: 0 } : { nativeSessions: false, screenProtocol: 0 }; }
   private readonly terminalHandlers = new Set<TerminalFrameHandler>();
@@ -81,6 +85,7 @@ export class AgentRegistryService {
    */
   register(hostId: string, socket: AgentSocket, tokenId: string): void {
 	this.terminalAbilities.delete(hostId);
+	this.commandAbilities.delete(hostId);
 	this.agentVersions.delete(hostId);
     const existing = this.connections.get(hostId);
     if (existing && existing.socket !== socket) {

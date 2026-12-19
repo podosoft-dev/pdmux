@@ -388,7 +388,7 @@ export type WorkflowDecisionVia =
 
 export type WorkflowStepStatus = "queued" | "running" | "waiting" | "succeeded" | "failed" | "skipped" | "cancelled" | "needs-attention";
 /** What a waiting or queued step is waiting for, so the right event wakes it. */
-export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "http" | "approval" | "time" | "group";
+export type WorkflowWakeKind = "session" | "pick" | "slot" | "dispatch" | "exec" | "job" | "http" | "approval" | "time" | "group";
 
 /**
  * One node's execution in one run.

@@ -70,7 +70,7 @@
   const running = $derived(made !== null && isRunActive(made.status));
   // The step says why; a run that ended before it had one (its owner may no longer run it) says so itself.
   const failed = $derived(made?.status === "failed" ? failureWords(step ?? made, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes) : null);
-  const took = $derived(step ? stepElapsedMs(step, now) : null);
+  const took = $derived(step ? stepElapsedMs(step, now, made?.finishedAt ?? null) : null);
   const cost = $derived(judgeCostText(typeof step?.output?.costUsd === "number" ? step.output.costUsd : null, i18n.locale));
   const choice = $derived.by(() => {
     const id = step?.status === "succeeded" && typeof step.output?.choice === "string" ? step.output.choice : null;

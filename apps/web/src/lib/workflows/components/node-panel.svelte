@@ -62,7 +62,9 @@
     linesOf,
     nodeFields,
     nodeTitle,
+    hostCannot,
     permissionChoices,
+    programIdOf,
     permissionHint,
     programChoices,
     sessionChoices,
@@ -172,7 +174,7 @@
   const nodeProblems = $derived(problems.filter((issue) => !onAField(issue)));
   const catalog = $derived(catalogOf(editor.programs));
   /** The program an `agent.start` names, as the catalog knows it. */
-  const programOf = (current: WorkflowNode) => catalog.find((program) => program.id === text(current.config.program));
+  const programOf = (current: WorkflowNode) => catalog.find((program) => program.id === programIdOf(current));
   const triggerTypes = NODE_TYPE_ORDER.filter((type) => isTriggerType(type));
   const UNSET = "__unset__";
   let heading = $state<HTMLElement | null>(null);
@@ -549,17 +551,20 @@
     <p class="text-muted-foreground text-xs" data-testid="workflow-effort-hint">{supported || !program ? copy.sheet.effortHint : fmt(copy.sheet.effortNotSupported, { program: program.label })}</p>
   {:else if spec.widget === "permission"}
     {@const program = programOf(current)}
-    {@const modes = permissionChoices(program)}
-    {@const chosen = text(value) === "default" ? "" : text(value)}
+    {@const modes = permissionChoices(program, current.type)}
+    {@const alone = current.type === "agent.run"}
+    {@const chosen = text(value) === (alone ? "cli" : "default") ? "" : text(value)}
+    {@const unsaid = alone ? valueLabel(spec.name, "cli") : copy.sheet.permissionDefault}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.permissionDefault}</Select.Trigger>
+      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : unsaid}</Select.Trigger>
       <Select.Content>
-        <Select.Item value={UNSET}>{copy.sheet.permissionDefault}</Select.Item>
+        <Select.Item value={UNSET}>{unsaid}</Select.Item>
         {#each modes as mode (mode)}<Select.Item value={mode}>{valueLabel(spec.name, mode)}</Select.Item>{/each}
         {#if chosen && !(modes as readonly string[]).includes(chosen)}<Select.Item value={chosen}>{valueLabel(spec.name, chosen)}</Select.Item>{/if}
       </Select.Content>
     </Select.Root>
-    <p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{permissionHint(chosen, program, copy)}</p>
+    <!-- The words on what asks first are about a CLI somebody sits at: an `agent.run` has its own hint. -->
+    {#if !alone}<p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{permissionHint(chosen, program, copy)}</p>{/if}
   {:else if spec.widget === "schedule"}
     <ScheduleEditor {id} cron={text(value)} timezone={text(current.config.timezone) || undefined} disabled={!editable}
       onChange={(next) => { if (node) update({ ...node, config: withField(withField(node.config, "cron", next.cron), "timezone", next.timezone) }); }} />
@@ -582,6 +587,7 @@
         {#each hosts as host (host.id)}<Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>{/each}
       </Select.Content>
     </Select.Root>
+    {#if hostCannot(current.type, hosts.find((host) => host.id === text(value)))}<p class="text-status-danger text-xs" data-testid="workflow-host-cannot">{copy.sheet.hostCannotRunClaude}</p>{/if}
   {:else if spec.widget === "connection"}
     <!-- An issue step speaks a tracker's API, so only a GitHub or Jira connection can serve it. -->
     {@const trackerOnly = node?.type.startsWith("issue.") === true}

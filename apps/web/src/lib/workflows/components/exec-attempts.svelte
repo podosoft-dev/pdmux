@@ -1,18 +1,25 @@
 <script lang="ts">
   /**
-   * The attempts at a command before the one its step shows: a line each (when, how long, how it ended), and what it
+   * The attempts at a command, or at an `agent.run`, before the one its step shows: a line each (when, how long, how it ended), and what it
    * printed last under the line once it is opened. Several may be open: they are read side by side.
    */
   import ChevronDownIcon from "@lucide/svelte/icons/chevron-down";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
+  import type { AskConversation } from "../conversation";
   import { execAttempts } from "../exec-attempts";
   import { formatElapsed } from "../run-model";
   import { formatFlowClock, formatFlowDateTime } from "../time";
   import type { WorkflowStepView } from "../types";
   import OutputTail from "./output-tail.svelte";
+  import StepConversation from "./step-conversation.svelte";
 
-  let { step }: { step: Pick<WorkflowStepView, "id" | "nodeType" | "output"> } = $props();
+  let { step, others = new Set<number>(), askConversation = null }: {
+    step: Pick<WorkflowStepView, "id" | "nodeType" | "output">;
+    /** The attempts whose conversation is another one than the step itself offers. */
+    others?: ReadonlySet<number>;
+    askConversation?: AskConversation | null;
+  } = $props();
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.runView);
@@ -61,7 +68,8 @@
                 <OutputTail text={attempt.stdout} label={`#${attempt.number} ${copy.rows.stdout}: ${copy.rows.tail}`} testid="workflow-exec-attempt-stdout" />
               {/if}
               {#if attempt.ran && !attempt.stdout && !attempt.stderr}<p class="text-muted-foreground">{copy.rows.printedNothing}</p>{/if}
-              {#if attempt.cost}<p class="text-muted-foreground tabular-nums">{fmt(copy.cost.command, { cost: attempt.cost })}</p>{/if}
+              {#if attempt.cost}<p class="text-muted-foreground tabular-nums">{fmt(attempt.estimated ? copy.judgeCost : copy.cost.command, { cost: attempt.cost })}</p>{/if}
+              {#if askConversation && others.has(attempt.number)}<StepConversation stepId={step.id} attempt={attempt.number} goesOn={false} ask={askConversation} />{/if}
             </div>
           {/if}
         </li>

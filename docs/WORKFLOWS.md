@@ -225,6 +225,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `session.tag` | sets the run's tags on the session it holds (§3.12): `tags`, up to 4 templates, each trimmed and cut to 32 characters, empty ones dropped; the new list replaces the run's earlier tags there and an empty list clears them. Needs the run's lease | `tags`: the tags as set |
 | `host.exec` | runs `command` with `args` on the session's host or `hostId`, like MCP's `run_command`. There is no shell, and the command runs with the `PATH` of the agent account's login shell as the agent read it when it started (restart the agent after changing the profile); a pane's shell is that account's login shell. `readOnly: true` says it only checks, so a run of nothing else sends no started or succeeded notice. `retryLost: true` says it may run twice, so it is sent again when its answer is lost (§5, Retries). `outcomes` makes the command choose a branch by its own result (§3.16). `report: true` reads what the command says its own AI cost (§3.16.2). The command finds the run it belongs to in its environment (§3.18) | `exitCode`, `stdout`, `stderr` (last 16 KiB each), `timedOut`; with `outcomes`, also `outcome`, `values` and, when no line leaves the outcome, `unconnected`; with `report: true`, what the command says of its own AI: `costUsd`, `transcriptPath`, `reportProblem` (§3.16.2); after a retry, the attempts before: `previousAttempts`, `earlierAttempts`, `firstStartedAt` (§3.16.1); with `retryLost`, also `lostAnswers` when an attempt lost its answer |
 | `agent.judge` | runs the Claude Code CLI on a host (`hostId` or the session's host), once or as often as `votes` says, and branches on its structured answer; see 3.5 | `choice`, `reason`, `costUsd`, `durationMs`, with `votes` each answer; the branch is the chosen `id` |
+| `agent.run` | runs Claude on a host (`hostId` or the session's host) without a screen, from a prompt to its end, for up to 4 hours; see 3.21 | `answer`, `conversationId`, `turns`, `costUsd`, `durationMs`, `exitCode`; `success` or `failure` |
 | `approval` | asks a person (`title`, `message`, `options`); the option chosen is the branch. The same words may be written in more languages (below). An option may list `grants` for the run's session (§4.1). It may remind and have a time limit, after which it takes the branch `timeout` (§3.7) | `decision`, `decidedBy`; `granted` (`names`, `session`) when the answer granted something; `reminders` (`sent`, `of`) when it reminds; `timedOut` when its time limit passed |
 | `notify` | sends a notification (`title`, `message`, `level`; the output is `title` and the sent `message`) wherever the notification rules send the `workflow.notify` event (below). With `key` and `minIntervalMinutes` (both or neither) it sends at most once per interval for that key (§3.14) | `title` |
 | `condition` | `left op right` with `eq`, `ne`, `contains`, `matches`, `gt`, `lt`, `exists` | `result`; branch `true`/`false` |
@@ -292,7 +293,7 @@ a wait names the one current when it settled, which differs after the CLI starte
 compacted conversation): a step reads what the CLI reported last, not a history of them. Both come
 from the CLI's hooks in that session's own terminal, so two sessions with
 the same name on one host never get each other's. Only identifiers and a path: nothing of what
-was said. **Without the CLI's hooks installed both keys are absent**, as they are before its
+was said. (A person can read the conversation from the host on the run's page, §3.20.) **Without the CLI's hooks installed both keys are absent**, as they are before its
 first hook and from an agent older than 0.1.49, and a template that names one stops its step
 with `TEMPLATE_MISSING` rather than hand a command an empty argument. The path is where the CLI
 keeps the transcript, and it is reported only once the file is there: Claude Code 2.1.346 writes
@@ -725,7 +726,8 @@ A run's detail (`GET /workflows/runs/:runId`, MCP `workflow_run_get`) carries `j
 
 **It is an estimate, not a bill.** The number is the CLI's own `total_cost_usd`, what the tokens would cost at API prices, whatever the account pays. `judgeApiKey` says how those answers were signed in, as the CLI says it: `none` when every one ran without an API key, `key` when every one ran with one, `mixed` when at least one ran with a key and another without or not known, and `null` when nothing of that kind can be said (an answer that did not say takes `none` away). ⚠ **`none` is not "a subscription"**: it says that no API key was used, and a claude.ai login, a bearer token or a cloud provider can stand behind it.
 
-What a run's commands cost is a separate sum, `commandCostUsd` (§3.16.2): never in `judgeCostUsd`, counted over every attempt in the same way, without the steps carried over, and `null` when no command reported one. A read-tier key gets `null` for all three.
+What a run's commands cost is a separate sum, `commandCostUsd` (§3.16.2): never in `judgeCostUsd`, counted over every attempt in the same way, without the steps carried over, and `null` when no command reported one.
+What `agent.run` steps cost is a third, `agentRunCostUsd` (§3.21), in neither of the others and counted in the same way. A read-tier key gets `null` for all of them.
 
 A step that makes a judgement and lets the workflow branch on it, for example whether a plan is
 acceptable. It runs the Claude Code CLI, headless, on a host and reads its structured answer: once,
@@ -2171,7 +2173,8 @@ pdmux-report: {"costUsd": 0.42, "transcriptPath": "/home/me/.claude/projects/app
   It may be printed as often as you like, with one key or both: **the last good value of each key counts**. It is read from all
   the output the host sent, not from the 16 KiB kept in `stdout`, and whether the command exits 0 or not.
 - **`costUsd`**: a number from 0 to 10000, US dollars. **`transcriptPath`**: an absolute path that ends in `.jsonl`, at most 1024
-  characters, with no `..` and no control character. pdmux keeps the path and does not read the file.
+  characters, with no `..` and no control character. pdmux keeps the path. It reads the file only when a person asks for the
+  conversation on the run's page (§3.20).
 - **A value that does not fit is dropped**, the others are taken, and `output.reportProblem` says the first reason:
   `{ code, message }` with `REPORT_COST_INVALID`, `REPORT_PATH_INVALID`, `REPORT_KEY_UNKNOWN`, `REPORT_NOT_JSON` or `REPORT_LINE_TOO_LONG`.
   It never changes how the step ends: the exit code decides, as before.
@@ -2289,6 +2292,145 @@ a folder) names the run it belongs to.
   global environment, and every later session of that server inherits them, long after the run has ended.
 - **A coding CLI in a session does not have them.** It runs in the session's shell, which no run started; give it the id
   in its prompt.
+
+### 3.19 What a command prints while it runs
+
+The open step of a running `host.exec` shows its output as it comes, on the run page. The server asks the host's agent for it
+(`exec.stream`, [CONTRACTS.md](CONTRACTS.md) C6-2) for every `host.exec` step, and only where the agent says it can
+(`hello.commands.execOutput`). What a judge's CLI prints is never asked for: it is read as a verdict.
+
+- **In memory and nowhere else.** The server keeps the newest 64 KiB of each stream while the step waits for the command and
+  forgets them when the step ends: its result came, its time is over, the run was cancelled, the host was deleted. Nothing of it is
+  written to the database, a log or an audit record. The step's stored output comes from the command's result, as before.
+- **The page asks, nothing is pushed.** `GET /workflows/runs/:runId/steps/:stepId/output`, once a second while the step is open
+  and runs and the tab is visible. A live event never carries the text: those reach every page of the organization. The answer has
+  a `version`; given back as `since`, a text that did not change is not sent again. The route has a request budget of its own.
+- **Who.** Whoever reads the step's output in the run's detail, through the same filter: a read-tier key is refused, and a member
+  through a team share or below the `operate` tier gets a `pdmux-report:` line without the conversation's place.
+- **What is missing is said.** Text that the agent dropped, or that was lost with a connection or a server restart, is a line
+  "some output is missing here", and a stream whose start is no longer kept says that this is its end. The first piece has `unheard` where the
+  server never had the start, as it began while the command ran.
+- **An agent from before** sends the output when the command ends. The page says so in one line and asks no more.
+
+A person who scrolled up keeps what they read; at the end of the box the newest lines follow. When the command ends the stored result
+takes the same boxes.
+
+### 3.20 The conversation a step's AI had
+
+An open step that says where its conversation is kept has a button, **Show conversation**: prompts, the AI's answers, and each tool
+as a line that opens to its input and its result. The steps are a `host.exec` that reports a place (§3.16.2) and those that work in a
+session and name one (`agent.start`, `agent.wait`, `agent.prompt`, `agent.task`), and an `agent.run` (§3.21). An earlier attempt of a command or of an `agent.run` that had
+another conversation has a button of its own.
+
+⚠ **This is the one way the text of a conversation leaves the host.** What leaves, when, and to whom:
+
+- **When.** Only while a person has it open. Nothing is read before the button is pressed. It is asked for again every five seconds
+  while the step, or the run around a session's step, is under way and the tab is visible; a file that did not change is not read again.
+- **What.** The last 1 MiB of the file goes from the host to the server. The server picks the prompts, the answers, and the tools with
+  their input and result out of it, and sends those to the one browser that asked: at most the newest 400, with at most 8,000
+  characters of a text, 4,000 of a result and 1,000 of an input, 400,000 in all. The AI's thinking, the system prompt, the CLI's own notes
+  and pictures are not sent. A file can hold secrets a tool printed: what is in it is shown.
+- **To whom.** Whoever may open that host's files in the file explorer: the same check for the same person and host. Being given
+  the run is not enough, and a read-tier key is refused. ⚠ That check is the boundary: such a person can open the file there as well.
+- **What stays.** Nothing of it: no row, no log line, no live event. The audit log records who read it, the run and the step
+  (`workflow.run.conversation`), without a word of it and without the path. One reading of one attempt is one record: the questions that
+  follow within ten minutes of the last one belong to it, also when the person closed the conversation and opened it again.
+
+**The request never names a file.** `GET /workflows/runs/:runId/steps/:stepId/conversation` takes the number of an earlier attempt and the
+`version` of the last answer (`since`); any other parameter is refused. The place comes from the step's own output. A command printed
+it, so it is held to what such a file is. These are refused, each with its reason:
+
+| refused | by |
+|---|---|
+| a place outside the home folder of the account the agent runs as, or one spelled with `.`, `..` or an empty part | the server; the agent opens nothing outside the home whatever it is asked |
+| a name that does not end in `.jsonl` | the server |
+| a link: the file, or a folder on the way | the agent, asked about each part of the path; it looks again when it reads |
+| a folder, a pipe, a device | the server, from what the agent says it is |
+| a file that changes between the look and the read | the agent compares size and time before and after; the server looks again, four times |
+
+⚠ **What this does not stop.** A program on the host that swaps the file for a link and back within one read of the agent is not noticed.
+What limits it then: nothing outside the home is opened, only lines shaped like a conversation are shown, and the reader may open
+every file of that home anyway. A hard link is not told from a file.
+
+**How often.** One question of a person about one step at a time, and at least two seconds between two (`CONVERSATION_SOON`, 429), so a
+page left open does not keep a host reading. The look at the file is the agent's file transfer, which makes its own empty folder
+(`.pdmux-file-transfers`) in the home if it is not there. An agent without file transfers is refused and the page says to update it.
+
+**Reading it.** Both shapes the CLI writes are read: its transcript file and its `stream-json` output (2.1.352). The start of a longer
+file is said to be missing. Lines that are no JSON and kinds of lines that are not known are skipped and counted on the page. What an
+agent the AI started said is marked as a subagent's; what a program put in the place of a prompt (a finished task, a summary) is marked so
+too. ⚠ **All of it is text**: no markup and no markdown is drawn, no address is a link, and a control or direction character is shown
+as its code (`[U+202E]`).
+
+### 3.21 Claude without a screen, to its end: `agent.run`
+
+One step that gives Claude a prompt and waits until it has finished. Use it instead of a `host.exec` that puts the CLI in the
+background and asks for it every few minutes. It is one attempt, whatever restarts in between.
+
+| Setting | Meaning |
+|---|---|
+| `hostId` or `session` | where, as `host.exec` names it |
+| `prompt` | a template; it goes to the CLI's standard input and into no argument, log, event or audit row |
+| `timeLimitMinutes` | 1 to 240. **It must be set** |
+| `cwd`, `model`, `effort`, `command` | as in `agent.start` and `agent.judge` (`command` is `claude` unless set, and takes no template) |
+| `permissionMode` | as in `agent.start`, without `planBypass`: its plan waits for an answer. `bypass` needs the workflow's `allowBypass`, saved by a fleet administrator who still is one. What would ask is denied, because nobody is there |
+
+**A job, not a command.** The CLI runs as a job of the host's agent (`CONTRACTS.md` C6-9), which goes on while the agent or this server
+restarts. The job's id is on the step before anything is sent, and one attempt has one id: a start the host never got is
+sent again under it, with the time that is left. The server asks for every job it waits for each time the host's agent connects, and once a
+minute.
+
+**Before it starts** it waits, for as long as `timeLimitMinutes`, for a host that is away (`HOST_OFFLINE`) or too busy for an AI CLI
+(`HOST_BUSY`, the guard of `agent.start`). A host has two places for such jobs, which are not the places of commands. A step that finds none stands in line,
+without a limit of its own: each job before it ends at its time limit. The time in line is not taken from the wait for the host.
+
+**While its run or the organization's automation is paused** no Claude starts, also not from a step that was waiting for its host, and the pause is not taken from
+that wait. A start the host never got is given up and made anew after the pause, under a new id and with its whole time. Claude that works goes on, and its
+end is heard. Once automation is turned on again, the steps that waited look at once, as after a run's own pause.
+
+**Two time limits that do not race.** The host ends the job at `timeLimitMinutes`. The server's own deadline is 60 seconds after that, is set
+once, and is for a host that says nothing: it asks for a stop and waits 45 seconds for the job to be gone.
+
+**When it is stopped.** A cancelled run, a run that ends for another reason, the time limit and the removal of the host stop
+the job, and the step ends when the host says that its processes are gone. A clean-up starts after that. Until then the run keeps its place among its workflow's
+runs (`maxRuns`) and its lock group, and cannot be continued, nor a step of it tried again or skipped (`AGENT_RUN_STOPPING`, 409): no second Claude works in the folder beside the first. When it could not be confirmed within 45 seconds, or the
+host is known to be away, the step has `JOB_STOP_UNCONFIRMED`, and the host is asked again when it is back and every minute (for a day after the deadline; the job's own limit
+has ended it long before). The output gets `goneAt` once the job is gone.
+
+**After a stop that could not be confirmed** the run can be continued and the next one starts, but no `agent.run` of the same workflow starts on that host until
+the host says that the old job is gone or not known to it, or the host is removed. The same holds beside a job of the workflow that is still being stopped. The step waits (`heldFor: "earlier"`), says so on the run page, and
+can be cancelled and paused meanwhile. This wait has no limit and is not taken from the wait for the host or from Claude's time; while the host is away the step
+waits for the host, with that wait's limit. Other workflows on the host are not held.
+
+| Code | What happened | Tried again by itself |
+|---|---|---|
+| `AGENT_RUN_FAILED` | Claude reported an error, or exited with another code than 0 | with `retry` |
+| `AGENT_RUN_NO_RESULT` | no result line, or one too long for the host to keep whole | with `retry` |
+| `AGENT_RUN_TIMEOUT` | stopped at the time limit | with `retry` |
+| `AGENT_RUN_NOT_STARTED` | the host never had the job | with `retry` |
+| `AGENT_RUN_LOST` | how it ended is not known; it may have done its work. Needs attention | never |
+| `JOB_STOP_UNCONFIRMED` | see above. Needs attention, unless its run is over | never |
+| `AGENT_RUN_STOPPED`, `AGENT_RUN_HOST_REMOVED` | something on the host, or the host's removal, stopped it | never |
+| `JOB_LIMIT` | the host runs as many jobs as it takes; nothing started | yes |
+| `AGENT_TOO_OLD`, `JOBS_UNSUPPORTED` | the agent has to be updated; a Windows host cannot run jobs. Nothing started | never |
+| `COMMAND_NOT_FOUND`, `JOB_START_FAILED` | no such program, or folder. Nothing started | never; with `retry` |
+
+**The output** is read from the first and the last line of what the CLI printed: `answer` (at most 16,384 characters; `answerCut`),
+`conversationId`, `turns`, `costUsd` (the CLI's estimate), `durationMs`, `apiKeySource`, `exitCode`, `jobId`, `startedAt`, `endedAt`, `timedOut`,
+the end of `stderr` of a failure, and `previousAttempts`. A failure keeps the cost and the conversation where they are known, and so does `AGENT_RUN_LOST`, from what the job had printed.
+
+**Where the conversation is kept** (`transcriptPath`, `~/.claude/projects/<folder>/<conversationId>.jsonl`) is worked out when the job ends, not said by the
+CLI: its first line names its working folder and the conversation, and `<folder>` is that path with every character but a letter or a digit as `-` (2.1.352).
+`~` is the home of the account the agent runs as. No place is given where the rule is not known to hold: no first line, an id that is no UUID, a
+folder name over 200 characters. Where it is wrong (a CLI with another config folder), the page says that the file is not there. An earlier attempt has its own. It is
+read through every check of §3.20, and who may not learn a command's place does not learn this one. While it runs, its output is shown as a command's (§3.19), except to a reader
+who may not learn where a conversation is kept.
+
+A read-tier key gets none of this output, no sentence in the host's words, and neither the `prompt`, the `hostId` nor the `cwd` of an `agent.run`: not from a workflow, a version, an
+export, a run or a trace, in REST and MCP. The settings are left out, so an export read with such a key is refused when it is imported.
+
+A dry run starts nothing (`sent: false`, `wouldSend` with the prompt's length only). A clean-up cannot have one. In a repeat group each pass is a
+job of its own.
 
 ## 4. Choosing a session
 
@@ -2722,7 +2864,7 @@ same definition.
 - **Trying again and continuing.** Once a clean-up ran, the run's failed step is not tried again
   in place (`CLEANUP_RAN`, 409): the clean-up may have undone what the step needed. Continue the
   run from that step instead (§5.2). Continuing is refused while the clean-up runs
-  (`CLEANUP_RUNNING`, 409) and from a clean-up step (`CONTINUE_FROM_CLEANUP`, 400). The new run
+  (`CLEANUP_RUNNING`, 409), while its `agent.run` is being stopped (`AGENT_RUN_STOPPING`, 409) and from a clean-up step (`CONTINUE_FROM_CLEANUP`, 400). The new run
   carries no clean-up step, and runs its own clean-up only if it fails or is cancelled too.
 - **Recorded.** `workflow.run.cleanup` with the run and the outcome when a clean-up ends, and
   `workflow.run.cleanup.stop` when a person stops one. There are no new event kinds: a failed
@@ -2883,7 +3025,7 @@ webhook body that says `dryRun` is a body, not an option).
 
 - **Held back**: `issue.update` (labels, status and comment alike), `http.request` with a method
   other than `GET` or `HEAD`, `notify`, the files `issue.get` would save to a host (§3.4), and
-  `claim.set` and `claim.release` (§3.11), and the tags of `session.tag` (§3.12): a dry run changes
+  `claim.set` and `claim.release` (§3.11), the tags of `session.tag` (§3.12), and the whole of an `agent.run` (§3.21), which starts nothing: a dry run changes
   nothing outside the run and tells nobody. The one thing it shows on a screen is the run's chip on the
   session it holds (§3.12), marked as a dry run: the hold is real, and a person looking at that
   terminal must know who works in it. Each such step ends **succeeded**, with the fields a
@@ -3341,6 +3483,8 @@ audit row with `refused`. A person signed in is not asked.
 | `POST /workflows/:workflowId/node-runs` `{ nodeId, definition?, fromRunId?, outputs?, inputs?, trigger?, subject?, subjectUrl?, hostId? }` | run one `agent.judge` by itself (202, `{ run }`); asks the AI for real (§5.10). A signed-in person only: an API key gets `NODE_RUN_NEEDS_PERSON` (403). Ten a minute; no MCP tool |
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, dryRunFiles?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run, and `dryRunFiles: true` with it lets it save its issue files to a temporary folder (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
+| `GET /workflows/runs/:runId/steps/:stepId/output?since=` | what a running `host.exec` step has printed so far (§3.19): `state` (`live`, `unsupported`, `ended`), `connected`, `version`, and each stream in pieces, `missing` where text before a piece is not there. Not for a read-tier key |
+| `GET /workflows/runs/:runId/steps/:stepId/conversation?attempt=&since=` | the conversation the step's AI had, read from the host now (§3.20): `entries` (`prompt`, `answer`, `tool`, `gap`), `startMissing`, `broken`, `unknown` and `version`. `attempt` is the number of an earlier attempt; any other parameter is refused. Needs the host's files (`operate` on the host), not only the run; not for a read-tier key |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |

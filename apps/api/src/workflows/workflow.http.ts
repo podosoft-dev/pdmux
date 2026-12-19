@@ -4,6 +4,7 @@ import { Elysia } from "elysia";
 
 import { apiKeyOfSession } from "../auth/api-key-policy";
 import type { AuthSession } from "../auth/auth.service";
+import { API_KEY_SURFACE_REFUSED } from "../auth/key-surface";
 import { AppException } from "../common/app-exception";
 import { dto } from "../common/dto";
 import { clientAddressOf } from "../core/client-address";
@@ -13,11 +14,13 @@ import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, s
 import { approvalKeyNotAllowed, enableKeyNotAllowed, keyMayApprove } from "../mcp/approval-right";
 import { readerTierOf, readsHostPaths } from "../hosts/host-view";
 import { approvalReaderOf } from "./approval-access";
-import { approvalForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, runsForSharedReader, workflowForReadKey } from "./run-redaction";
+import { approvalForReadKey, definitionForReadKey, definitionForSharedReader, isReadKey, runForReadKey, runForSharedReader, runsForReader, runsForSharedReader, workflowForReadKey } from "./run-redaction";
 import { actorOf as shareActorOf, sharesFor } from "../shares/shares.http";
 import { asMember, assertHomeReach, listApprovals, listWorkflows, ownWorkflowScope, reachRun, reachRunList, reachStep, reachWorkflow, sharedVia, type WorkflowReach } from "./team-access";
-import { audit, sessionFor } from "../pdmux/pdmux.http";
+import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
+import { liveStepView } from "./live-step";
+import { conversationQuery, StepConversations } from "./step-conversation";
 import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, traceGivenOf } from "./trace-input";
@@ -76,6 +79,11 @@ function shown<T extends RunDetail | { run: RunDetail }>(session: AuthSession, v
   return reach?.shared ? runForSharedReader(value) : runForReader(value, readsHostPaths(readerTierOf(session)));
 }
 
+/** A read-tier key gets no step's output (`runForReadKey`), so not what one prints either. */
+function requireOutputAccess(session: AuthSession): void {
+  if (isReadKey(session)) throw new AppException(API_KEY_SURFACE_REFUSED, "Reading a step's output needs an API key with the write tier.", 403, { reason: "tier" });
+}
+
 async function assertEnabled(enabled: () => Promise<boolean>): Promise<void> {
   if (!(await enabled())) throw new AppException("WORKFLOWS_DISABLED", "Workflows are turned off on this server", 403);
 }
@@ -129,6 +137,7 @@ async function boundedText(request: Request): Promise<string> {
 export const workflowHttpPlugin: AppPlugin = (context) => {
   const pdmux = context.services.resolve(PDMUX);
   const { service, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
+  const conversations = new StepConversations(pdmux.agentFiles);
   /** Runs `check` for a key without the approval right; a refusal it gives leaves an audit row under `action`. */
   const heldToGate = async (request: Request, session: AuthSession, action: string, target: { type: string; id?: string; metadata?: Record<string, unknown> }, check: () => Promise<void>): Promise<void> => {
     try {
@@ -211,6 +220,30 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       const read = isReadKey(session) ? runForReadKey(run) : run;
       // Through a share the page is told the team and the level that let the caller in, to offer only what that level opens.
       return { run: reach.shared ? { ...read, sharing: await sharesFor(context, pdmux).sharingFor(session, reach.shared) } : read };
+    })
+    // What a step's command has printed so far, while it runs. ⚠ TO WHOEVER READS THE STEP'S OUTPUT IN THE RUN ABOVE, AND
+    // THROUGH THE SAME FILTER: not a read-tier key, and without a conversation's place for whoever is not given it there.
+    .get("/workflows/runs/:runId/steps/:stepId/output", async ({ request, params, query }) => {
+      const session = await sessionFor(pdmux, request);
+      requireOutputAccess(session);
+      const reach = await reachRun(pdmux.access, service, session, params.runId, "GET /workflows/runs/:runId/steps/:stepId/output");
+      const step = await service.stepOfRun(reach.scope, params.runId, params.stepId);
+      const withheld = reach.shared !== null || !readsHostPaths(readerTierOf(session));
+      return { output: liveStepView(step, { live: pdmux.agentExec.live, registry: pdmux.agentRegistry }, { withheld, since: stringOf(query.since) }) };
+    })
+    // The conversation the step's AI had, read from the host's disk for this one answer. ⚠ THE DOOR IS THE FILE EXPLORER'S, for this
+    // person and that host: that a run is shared opens its page, not a file of the machine it ran on.
+    .get("/workflows/runs/:runId/steps/:stepId/conversation", async ({ request, params, query }) => {
+      const session = await fileSessionFor(pdmux, request);
+      const reach = await reachRun(pdmux.access, service, session, params.runId, "GET /workflows/runs/:runId/steps/:stepId/conversation");
+      const { attempt, since } = conversationQuery(query);
+      const step = await service.stepOfRun(reach.scope, params.runId, params.stepId);
+      if (step.hostId === null) throw new AppException("CONVERSATION_NONE", "This step does not say where a conversation is kept", 404);
+      const { homeScope } = await hostAccess(pdmux, session, step.hostId, "GET /hosts/:hostId/files/content");
+      const conversation = await conversations.read({ reader: session.user.id, step, attempt, host: { scope: homeScope, id: step.hostId }, since },
+        // Who, which run and which step: never a word of it, nor where it is kept.
+        () => pdmux.audit.recordRequest("workflow.run.conversation", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: step.id } }));
+      return { conversation };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
       const session = await sessionFor(pdmux, request);
@@ -430,14 +463,15 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       if (!Number.isInteger(version) || version < 1) throw new AppException("VALIDATION_ERROR", "A version is a positive whole number", 400);
       const reach = await reachWorkflow(pdmux.access, session, params.workflowId, "GET /workflows/:workflowId/versions/:version");
       const definition = await service.definition(reach.scope, params.workflowId, version);
-      return { definition: reach.shared ? definitionForSharedReader(definition) : definition };
+      const shown = reach.shared ? definitionForSharedReader(definition) : definition;
+      return { definition: isReadKey(session) ? definitionForReadKey(shown) : shown };
     })
     .get("/workflows/:workflowId/export", async ({ request, params, set }) => {
       const session = await sessionFor(pdmux, request);
       const definition = await service.definition(await ownWorkflowScope(pdmux.access, session, params.workflowId), params.workflowId);
       set.headers["content-disposition"] = `attachment; filename="workflow-${params.workflowId}.json"`;
-      // The document as saved: importing it gives the same workflow.
-      return definition;
+      // The document as saved: importing it gives the same workflow. Not to a read-tier key (`definitionForReadKey`).
+      return isReadKey(session) ? definitionForReadKey(definition) : definition;
     })
     .post("/workflows/:workflowId/webhook", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);

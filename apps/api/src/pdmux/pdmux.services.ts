@@ -23,6 +23,7 @@ import { AgentEnrollment } from "../agents/agent-enrollment.entity";
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentCheckService } from "../agents/agent-check.service";
 import { AgentExecService } from "../agents/agent-exec.service";
+import { AgentJobsService } from "../agents/agent-jobs.service";
 import { AgentFilesService } from "../agents/agent-files.service";
 import { AgentIngestService } from "../agents/agent-ingest.service";
 import { AgentRegistryService } from "../agents/agent-registry.service";
@@ -152,6 +153,7 @@ export interface PdmuxServices {
   agentConfig: AgentConfigService;
   agentIngest: AgentIngestService;
   agentExec: AgentExecService;
+  agentJobs: AgentJobsService;
   /** Asks a host what a session did (`session.check`): verdicts only. */
   agentChecks: AgentCheckService;
   agentFiles: AgentFilesService;
@@ -244,11 +246,12 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const agentRegistry = new AgentRegistryService();
   const agentAck = new AgentAckService(git, agentRegistry);
   const agentExec = new AgentExecService(agentRegistry, hosts);
+  const agentJobs = new AgentJobsService(agentRegistry);
   const agentChecks = new AgentCheckService(agentRegistry);
   const agentFiles = new AgentFilesService(agentRegistry, hosts);
   const fileTransfers = new FileTransfersService(dataSource, agentFiles, hosts);
   const agentConfig = new AgentConfigService(fleetSettings, hostServices, hostGitRoots, cloudflare, aiPrograms);
-  const disconnect = new AgentDisconnectService(hosts, agentRegistry);
+  const disconnect = new AgentDisconnectService(hosts, agentRegistry, agentExec.live);
   const agentTokens = new AgentTokensService(dataSource.getRepository(AgentToken), hosts, disconnect);
   const agentEnrollments = new AgentEnrollmentsService(
     dataSource.getRepository(AgentEnrollment),
@@ -274,6 +277,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentExec,
     agentFiles,
   );
+  agentIngest.setJobs(agentJobs);
   const configPush = new AgentConfigPushService(
     fleetSettings,
     hostServices,
@@ -515,6 +519,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     agentConfig,
     agentIngest,
     agentExec,
+    agentJobs,
     agentChecks,
     agentFiles,
     agentUpdates,

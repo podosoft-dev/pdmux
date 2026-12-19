@@ -67,9 +67,9 @@ export function rowStart(step: Pick<WorkflowStepView, "firstStartedAt" | "starte
 }
 
 /** The attempt a step is on or ended with, beside the whole time its row says; null for a step that was tried once. */
-export function lastAttempt(step: WorkflowStepView, now: number): { at: string; elapsedMs: number | null } | null {
+export function lastAttempt(step: WorkflowStepView, now: number, runEnd: string | null = null): { at: string; elapsedMs: number | null } | null {
   if (attemptsMade(step) < 2 || !step.startedAt) return null;
-  return { at: step.startedAt, elapsedMs: stepElapsedMs({ ...step, firstStartedAt: null }, now) };
+  return { at: step.startedAt, elapsedMs: stepElapsedMs({ ...step, firstStartedAt: null }, now, runEnd) };
 }
 
 /** What the buttons of a step ask the page to do. */

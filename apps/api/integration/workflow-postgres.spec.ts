@@ -89,6 +89,8 @@ import { fakeAgentReleases } from "../src/testing/fake-agent-releases";
 import { FakeStorage } from "../src/testing/fake-storage";
 import { AddClaimLeases1792850000000 } from "../src/migrations/1792850000000-AddClaimLeases";
 import { AddSessionNotes1792860000000 } from "../src/migrations/1792860000000-AddSessionNotes";
+import { FakeHost } from "../src/workflows/agent-run.fixture";
+import { AllowJobSlots1797400700000 } from "../src/migrations/1797400700000-AllowJobSlots";
 import { KeepSessionNotes1797400600000 } from "../src/migrations/1797400600000-KeepSessionNotes";
 import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
 import { noteLockKey, SessionNotesService, type NoteSender, type NoteSessionRef } from "../src/notes/session-notes.service";
@@ -162,7 +164,7 @@ interface Harness {
 }
 
 /** The engine on the migrated database, with a tracker that answers through `send`; no host is reached. */
-async function harness(send: EgressSender): Promise<Harness> {
+async function harness(send: EgressSender, overrides: Partial<EngineDependencies> = {}): Promise<Harness> {
   const db = await migrated();
   const clock = { now: Date.now() };
   const jobs: Job[] = [];
@@ -214,6 +216,7 @@ async function harness(send: EgressSender): Promise<Harness> {
     connections: { resolve: async (_organizationId, name) => connections.get(name) ?? null },
     http: send,
     now: () => clock.now,
+    ...overrides,
   };
   const engine = new WorkflowEngine(deps);
   const service = new WorkflowsService(repos, engine, () => clock.now);
@@ -1506,5 +1509,146 @@ describe("[TC-PDFLOW-480] a run's tags on a lease row, on PostgreSQL", () => {
     h.clock.now += 61_000;
     expect(await slots.setRunTags(leaseId, run, ["late"])).toBe(false);
     expect((await h.db.getRepository(AutomationSlot).findOneByOrFail({ holderId: leaseId })).runTags).toEqual(row.runTags);
+  });
+});
+
+describe("[TC-PDAUTO-424] an agent.run's place on its host, on PostgreSQL", () => {
+  const JOB_HOST = "11111111-1111-4111-8111-111111111111";
+  const flow = (): Json => definition([{ id: "work", type: "agent.run", config: { hostId: JOB_HOST, prompt: "Fix it", timeLimitMinutes: 60 } }], [["start", "work"]]);
+  const view = { id: JOB_HOST, label: "build-1", online: true, enabled: true, tags: [], os: "linux", agentVersion: "0.1.60", capabilities: [], resource: { cpuPct: 5, memPct: 20, load1: 0.1 }, sessions: [] };
+
+  async function started(): Promise<Harness & { host: FakeHost; hear(): Promise<void>; places(): Promise<AutomationSlot[]> }> {
+    const host = new FakeHost();
+    const h = await harness(async () => answer("{}"), {
+      jobs: host.port,
+      hosts: { list: async () => [], getView: async () => view as never, getById: async () => null, heartbeatReceivedAt: () => null },
+    });
+    const hear = async (): Promise<void> => {
+      await h.drain();
+      for (const state of host.outbox.splice(0)) await h.engine.agentRuns.take(JOB_HOST, state);
+      await h.drain();
+    };
+    return Object.assign(h, { host, hear, places: () => h.db.getRepository(AutomationSlot).findBy({ kind: "job" }) });
+  }
+
+  it("[TC-PDAUTO-424] starts, has one place while it works, and gives it back once", async () => {
+    const h = await started();
+    const workflow = await h.service.create(ORG, OWNER, flow());
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.hear();
+    const step = (await h.steps(run.id)).get("work");
+    expect(step).toMatchObject({ status: "waiting", code: null });
+    expect(h.host.starts).toHaveLength(1);
+    expect(await h.places()).toMatchObject([{ id: step?.dispatchId, holderId: step?.id, hostId: JOB_HOST, resource: `host:${JOB_HOST}:job#0` }]);
+    // ⚠ A HOST'S WORDS WITH WHAT POSTGRESQL REFUSES: a NUL and half a character, in each field that is kept.
+    h.host.end(step?.dispatchId ?? "", { exitCode: 1, stdout: "", stderr: "bad \u0000 end \ud83d", message: "m\u0000" });
+    h.host.outbox.push(...h.host.outbox);
+    await h.hear();
+    expect((await h.steps(run.id)).get("work")).toMatchObject({ status: "failed", code: "AGENT_RUN_NO_RESULT", output: { jobId: step?.dispatchId } });
+    expect(await h.places()).toEqual([]);
+  });
+
+  it("[TC-PDAUTO-424] a start the host refuses with words PostgreSQL would not keep still ends the step", async () => {
+    const h = await started();
+    h.host.refuse = "COMMAND\u0000_GONE";
+    const workflow = await h.service.create(ORG, OWNER, flow());
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.hear();
+    expect((await h.steps(run.id)).get("work")).toMatchObject({ status: "failed", code: expect.stringMatching(/GONE$/), message: "Nothing was started on the host: refused" });
+    expect(await h.places()).toEqual([]);
+  });
+
+  it("[TC-PDAUTO-428] the next run of a workflow that runs one at a time waits until the cancelled one's job is gone", async () => {
+    const h = await started();
+    const workflow = await h.service.create(ORG, OWNER, { ...flow(), concurrency: { maxRuns: 1, group: "folder", mode: "exclusive" } });
+    const first = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.hear();
+    const second = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.engine.cancel(await h.run(first.id), { id: OWNER.id, name: OWNER.name });
+    await h.drain();
+    expect((await h.run(second.id)).status).toBe("queued");
+    await h.hear();
+    expect((await h.steps(first.id)).get("work")).toMatchObject({ status: "cancelled", code: "RUN_ENDED" });
+    expect((await h.run(second.id)).status).toBe("running");
+    await h.engine.cancel(await h.run(second.id), { id: OWNER.id, name: OWNER.name });
+    await h.hear();
+  });
+
+  it("[TC-PDAUTO-430] a continued run starts no Claude beside one that was not seen gone, until its host says that it is", async () => {
+    const h = await started();
+    const workflow = await h.service.create(ORG, OWNER, flow());
+    const first = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.hear();
+    h.host.ability = "away";
+    await h.engine.cancel(await h.run(first.id), { id: OWNER.id, name: OWNER.name });
+    await h.drain();
+    // [TC-PDAUTO-429] The time of a row is kept as finely as it is compared here.
+    expect((await h.steps(first.id)).get("work")).toMatchObject({ status: "cancelled", code: "JOB_STOP_UNCONFIRMED" });
+    h.host.comeBack();
+    h.host.stubborn = true;
+    const next = await h.service.continueRun(ORG, first.id, OWNER, { nodeId: "work", confirm: true });
+    await h.hear();
+    expect((await h.steps(next.id)).get("work")).toMatchObject({ status: "waiting", dispatchId: null, output: { heldFor: "earlier" } });
+    h.host.stubborn = false;
+    await h.engine.agentRuns.ready(JOB_HOST);
+    await h.hear();
+    expect((await h.steps(first.id)).get("work")?.output?.goneAt).toBeString();
+    expect((await h.steps(next.id)).get("work")?.dispatchId).toBe(h.host.starts[1]?.jobId ?? "");
+    expect(h.host.running).toBe(1);
+    await h.engine.cancel(await h.run(next.id), { id: OWNER.id, name: OWNER.name });
+    await h.hear();
+  });
+
+  it("[TC-PDAUTO-431] automation turned on again wakes a step of that organization that waited for its host", async () => {
+    const h = await started();
+    h.host.ability = "away";
+    const workflow = await h.service.create(ORG, OWNER, flow());
+    const run = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.hear();
+    h.host.comeBack();
+    await h.engine.automationResumed(randomUUID());
+    await h.hear();
+    expect(h.host.starts).toHaveLength(0);
+    await h.engine.automationResumed(ORG);
+    await h.hear();
+    expect((await h.steps(run.id)).get("work")?.dispatchId).toBe(h.host.starts[0]?.jobId ?? "");
+    await h.engine.cancel(await h.run(run.id), { id: OWNER.id, name: OWNER.name });
+    await h.hear();
+  });
+
+  it("[TC-PDAUTO-424] the migration lets a job have a place, goes down with jobs in place and up again, and touches no other place", async () => {
+    const db = await newMigrated("pdmux_job_slots");
+    const runner = db.createQueryRunner();
+    const migration = new AllowJobSlots1797400700000();
+    const kinds = async (): Promise<string[]> => {
+      const [row] = await runner.query(`SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname = 'CHK_automation_slots_kind' AND conrelid = 'automation_slots'::regclass`) as Array<{ definition: string }>;
+      return [...(row?.definition ?? "").matchAll(/'([a-z]+)'/g)].map((match) => match[1] ?? "");
+    };
+    const put = (kind: string, name: string, holder: string): Promise<unknown> =>
+      runner.query(`INSERT INTO "automation_slots" ("resource", "organizationId", "hostId", "kind", "holderId", "expiresAt") VALUES ($1, 'org', $2, $3, $4, now())`, [name, JOB_HOST, kind, holder]);
+    const rows = (): Promise<unknown[]> => runner.query(`SELECT * FROM "automation_slots" WHERE "kind" <> 'job' ORDER BY "resource"`);
+    try {
+      // Read from the database, not from how the migrations ended.
+      expect(await kinds()).toEqual(["dispatch", "lease", "flow", "job"]);
+      const holder = randomUUID();
+      // The same step may hold a command's place and a job's: only the resource is unique.
+      for (const kind of ["dispatch", "lease", "flow", "job"]) await put(kind, `one-${kind}`, holder);
+      const unique = await runner.query(`SELECT indexdef FROM pg_indexes WHERE tablename = 'automation_slots' AND indexdef LIKE 'CREATE UNIQUE%' ORDER BY indexname`) as Array<{ indexdef: string }>;
+      expect(unique.map((index) => /\((.*)\)/.exec(index.indexdef)?.[1])).toEqual(['resource', "id"]);
+      const others = await rows();
+      expect(others).toHaveLength(3);
+      await migration.down(runner);
+      expect(await kinds()).toEqual(["dispatch", "lease", "flow"]);
+      expect(await runner.query(`SELECT "kind" FROM "automation_slots" WHERE "kind" = 'job'`)).toEqual([]);
+      expect(await rows()).toEqual(others);
+      await expect(put("job", "refused", holder)).rejects.toThrow("CHK_automation_slots_kind");
+      await migration.up(runner);
+      expect(await kinds()).toEqual(["dispatch", "lease", "flow", "job"]);
+      expect(await rows()).toEqual(others);
+      await put("job", "taken", holder);
+    } finally {
+      await runner.release();
+      await db.destroy();
+    }
   });
 });

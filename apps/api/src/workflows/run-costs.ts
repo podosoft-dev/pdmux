@@ -16,6 +16,12 @@ export function commandCost(steps: readonly StepView[]): number | null {
   return total === null ? null : Math.round(total * 1e6) / 1e6;
 }
 
+/** What the run's `agent.run` steps cost, as their CLI estimated; null when none said. Never part of `judgeCostUsd`. */
+export function agentRunCost(steps: readonly StepView[]): number | null {
+  const total = sumCosts(own(steps).flatMap((step) => (step.nodeType === "agent.run" ? attemptCosts(step.output) : [])).filter(isCost));
+  return total === null ? null : Math.round(total * 1e6) / 1e6;
+}
+
 /** Whether the answers `judgeCostUsd` sums ran with an API key, as their CLI said; null when that is not known. */
 export function judgeApiKey(steps: readonly StepView[]): JudgeApiKey | null {
   return apiKeyTogether(

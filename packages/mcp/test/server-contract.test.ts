@@ -1721,6 +1721,17 @@ describe("[TC-PDAUTO-177] workflow_run_get says what a failed judge step keeps",
   });
 });
 
+describe("[TC-PDAUTO-386] the tools know agent.run", () => {
+  it("[TC-PDAUTO-386] says what it takes, what is not known after it, and where its cost is", async () => {
+    const tools = (await (await connectFleet("operate")).client.listTools()).tools;
+    const create = JSON.stringify(tools.find((tool) => tool.name === "workflow_create"));
+    expect(create).toMatch(/agent\.run gives Claude a prompt without a screen/);
+    expect(create).toMatch(/timeLimitMinutes \(1-240, required\)/);
+    expect(create).toMatch(/AGENT_RUN_LOST and JOB_STOP_UNCONFIRMED mean that what happened on the host is not known/);
+    expect(tools.find((tool) => tool.name === "workflow_run_get")?.description).toMatch(/agentRunCostUsd is what agent\.run steps cost/);
+  });
+});
+
 describe("[TC-PDAUTO-370] the tools say what a command reported, and what a cost is", () => {
   it("[TC-PDAUTO-370] workflow_run_get: an estimate and no bill, the two sums apart, withheld from a read-tier key, and a command's earlier attempts", async () => {
     const tools = (await (await connectFleet("read")).client.listTools()).tools;

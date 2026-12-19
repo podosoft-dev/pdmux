@@ -1,4 +1,4 @@
-import { In, IsNull, LessThan, MoreThan, type DataSource, type Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Not, type DataSource, type Repository } from "typeorm";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { recordAudit } from "../common/audit-text";
@@ -140,11 +140,16 @@ export class AutomationSlots {
     return null;
   }
 
-  /** The slots a holder had, released; returns their resources so the next waiter can be woken. */
+  /**
+   * The slots a holder had, released; returns their resources so the next waiter can be woken.
+   *
+   * ⚠ NOT A JOB'S. Its step is its holder and can end before the job does: that row says the job may still run, and
+   * goes by its own id when the host says it is gone (`releaseClaim`).
+   */
   async release(holderId: string): Promise<string[]> {
-    const held = await this.slots.find({ where: { holderId } });
+    const held = await this.slots.find({ where: { holderId, kind: Not("job") } });
     if (held.length === 0) return [];
-    await this.slots.delete({ holderId });
+    await this.slots.delete({ id: In(held.map((slot) => slot.id)) });
     this.ended(held, "released");
     return held.map((slot) => slot.resource);
   }
@@ -181,6 +186,11 @@ export class AutomationSlots {
     if (hostIds.length === 0) return [];
     const rows = await this.slots.find({ where: { hostId: In(hostIds), kind } });
     return rows.filter((slot) => slot.expiresAt.getTime() > this.now());
+  }
+
+  /** Every row of one kind, on one host when it is named. ⚠ ALSO THOSE PAST THEIR TIME: a job's row says that it may still run. */
+  async ofKind(kind: SlotKind, hostId?: string): Promise<AutomationSlot[]> {
+    return this.slots.find({ where: { kind, ...(hostId !== undefined ? { hostId } : {}) }, order: { createdAt: "ASC" } });
   }
 
   /**

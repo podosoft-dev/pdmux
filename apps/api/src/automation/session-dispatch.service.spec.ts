@@ -333,6 +333,25 @@ describe("session dispatch queue", () => {
     expect((await h.row(row.id)).attempts).toBe(2);
   });
 
+  it("[TC-PDAUTO-424] a job's place is no dispatch's: an old one is cleared without settling, and the holder's other places go without it", async () => {
+    const h = await harness();
+    await allowed(h, A);
+    const row = await h.service.submit(send(A));
+    await h.drain();
+    expect((await h.row(row.id)).status).toBe("sent");
+    const slots = new AutomationSlots(h.db, h.db.getRepository(AutomationSlot), () => h.clock.now);
+    const place = (kind: "job" | "flow", expiresAt: Date) => slots.claim([{ resource: `host:${row.hostId}:${kind}#0`, organizationId: row.organizationId, hostId: row.hostId, kind, holderId: row.id, expiresAt }]);
+    // The same id on purpose: only `kind` says whose it is.
+    expect(await place("job", new Date(h.clock.now - 1))).toBe(true);
+    await h.service.sweep();
+    expect(await slots.ofKind("job")).toEqual([]);
+    expect((await h.row(row.id)).status).toBe("sent");
+    const later = new Date(h.clock.now + 60_000);
+    expect([await place("job", later), await place("flow", later)]).toEqual([true, true]);
+    expect(await slots.release(row.id)).toContain(`host:${row.hostId}:flow#0`);
+    expect((await slots.ofKind("job")).map((slot) => slot.holderId)).toEqual([row.id]);
+  });
+
   it("[TC-PDFLOW-022] waits out a host that went away after the request, and gives up when the row expires", async () => {
     const h = await harness();
     await allowed(h, A);

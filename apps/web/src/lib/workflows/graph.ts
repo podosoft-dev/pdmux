@@ -96,6 +96,9 @@ export function defaultConfig(type: string, words?: NodeWords): Record<string, u
     case "approval":
       // Without the editor's words (a test, a script) an answer reads as its id, which is still true.
       return { options: [{ id: "approve", label: words?.approve ?? "approve" }, { id: "reject", label: words?.reject ?? "reject" }] };
+    case "agent.run":
+      // It has no default in the engine: how long Claude may work unseen is the author's to say, and this is where most start.
+      return { timeLimitMinutes: 60 };
     case "agent.judge":
       // Two answers to describe; a description left empty is the problem a person is shown. The
       // ids are what the model answers with, the labels what a person reads on the branches.

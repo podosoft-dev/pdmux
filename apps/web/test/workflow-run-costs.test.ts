@@ -133,6 +133,20 @@ describe("what the AI of a run is said to have cost", () => {
     expect(detail(step("agent.judge", { ...votes("none", "none"), costUsd: 0.31 }))).toContain(korean.workflows.runView.cost.noKey);
   });
 
+  it("[TC-PDAUTO-423] two estimates are named by what they are of, with one bracket each; alone it is the AI's usage", () => {
+    for (const [locale, messages] of languages) {
+      speak(locale);
+      const two = words(render(RunCosts, { props: { run: { judgeCostUsd: 0.31, agentRunCostUsd: 1.42, commandCostUsd: 3.41 } } }).body);
+      const { decisions, agentRun } = messages.workflows.runView.cost;
+      expect(two).toContain(decisions.replace("{cost}", "$0.31"));
+      expect(two).toContain(agentRun.replace("{cost}", "$1.42"));
+      expect(decisions.match(/\(/gu)).toHaveLength(1);
+      expect(two).not.toContain(") (");
+      const one = words(render(RunCosts, { props: { run: { judgeCostUsd: 0.31, agentRunCostUsd: 0 } } }).body);
+      expect(one).toContain(COST_WORDS[locale]);
+    }
+  });
+
   it("[TC-PDAUTO-370] keeps the judges' estimate and what the commands said apart, and says who said it", () => {
     for (const [locale, messages] of languages) {
       speak(locale);

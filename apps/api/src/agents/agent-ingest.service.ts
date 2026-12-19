@@ -8,6 +8,7 @@ import type { HostEvents } from "../pdmux/host-events";
 import { AgentAckService } from "./agent-ack.service";
 import type { AgentCheckService } from "./agent-check.service";
 import { AgentExecService } from "./agent-exec.service";
+import type { AgentJobsService } from "./agent-jobs.service";
 import { AgentFilesService, type FsAnswer } from "./agent-files.service";
 import { AgentRegistryService } from "./agent-registry.service";
 
@@ -67,6 +68,13 @@ export class AgentIngestService {
    */
   setDispatches(dispatches: IngestDispatches): void {
     this.dispatches = dispatches;
+  }
+
+  private jobs: Pick<AgentJobsService, "take"> | null = null;
+
+  /** Where `jobState` frames go. Set once at start-up. */
+  setJobs(jobs: Pick<AgentJobsService, "take">): void {
+    this.jobs = jobs;
   }
 
   private checks: Pick<AgentCheckService, "settle"> | null = null;
@@ -149,6 +157,7 @@ export class AgentIngestService {
     const frame = parsed.data;
     switch (frame.type) {
       case "hello":
+		this.registry.setCommandAbility(hostId, frame.hello.commands);
 		this.registry.setTerminalAbility(hostId, frame.hello.terminal, frame.hello.agentVersion);
         await this.hosts.applyHello(hostId, frame.hello);
         this.events.publish({ type: "host.hello", hostId });
@@ -235,6 +244,17 @@ export class AgentIngestService {
         // blocked on it, not to the host's row. The service settles that promise.
         this.exec.settle(frame.result, hostId);
         return { ok: true, type: "execResult" };
+
+      case "execOutput":
+        // Kept in memory while a step waits for the command, and only from the host it was sent to. No event is
+        // published: the text goes to the run page that asks for it (`workflows/live-step.ts`).
+        await this.exec.live.take(hostId, frame.output);
+        return { ok: true, type: frame.type };
+
+      case "jobState":
+        // Nothing is stored here: the step that started the job is (`workflows/agent-run-jobs.ts`).
+        await this.jobs?.take(hostId, frame.job);
+        return { ok: true, type: frame.type };
 
       case "fsDir":
       case "fsFile":

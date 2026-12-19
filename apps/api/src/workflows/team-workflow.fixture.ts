@@ -2,9 +2,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WORKFLOW_SCHEMA } from "@pdmux/core";
+import type { AgentCommandAbility } from "@pdmux/protocol";
 import { Elysia } from "elysia";
 import type { DataSource } from "typeorm";
 
+import { LiveOutputs } from "../agents/live-output";
 import { AppException } from "../common/app-exception";
 import type { AppContext } from "../core/services";
 import { ServiceRegistry } from "../core/services";
@@ -46,6 +48,9 @@ export interface TeamFixture {
   audited: Array<{ action: string; target: { type?: string; id?: string; metadata?: Record<string, unknown> }; by: string }>;
   /** Why a run waits, by its id, as the engine would say (`queueReasons`); empty unless a spec sets one. */
   queued: Map<string, QueueReason>;
+  /** What running commands print, and what the agent of every host said of itself; `commands` null is no agent connected. */
+  live: LiveOutputs;
+  agent: { commands: AgentCommandAbility | null };
   /** What each run start asked the engine for. */
   starts: Array<{ workflowScope: string; workflowOwner: string; startedBy: string | null }>;
   as(userId: string, extra?: Record<string, unknown>): void;
@@ -84,7 +89,8 @@ export function plainFlow(extra: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-export async function teamFixture(): Promise<TeamFixture> {
+/** `over` stands in the product's services for what a spec brings itself (the files of a host). */
+export async function teamFixture(over: Partial<PdmuxServices> = {}): Promise<TeamFixture> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-team-workflow-"));
   const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
   await db.initialize();
@@ -93,6 +99,8 @@ export async function teamFixture(): Promise<TeamFixture> {
   const starts: TeamFixture["starts"] = [];
   const leases: TeamFixture["leases"] = { stopped: [], typed: [] };
   const queued = new Map<string, QueueReason>();
+  const live = new LiveOutputs();
+  const agent: TeamFixture["agent"] = { commands: { execOutput: true, jobs: false } };
   const engine = {
     applySchedule: async () => undefined,
     switched: async () => undefined,
@@ -148,6 +156,9 @@ export async function teamFixture(): Promise<TeamFixture> {
     audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: { user: { id: string } }, target: TeamFixture["audited"][number]["target"]) => { audited.push({ action, target, by: session.user.id }); } },
     auth: { requireSession: async () => state.session },
     access,
+    agentExec: { live },
+    agentRegistry: { isConnected: () => agent.commands !== null, commandAbility: () => agent.commands },
+    ...over,
   } as unknown as PdmuxServices);
   services.register(WORKFLOWS, { service, engine, enabled: async () => true, isServerAdmin: async () => false } as WorkflowServices);
   const app = new Elysia()
@@ -161,7 +172,7 @@ export async function teamFixture(): Promise<TeamFixture> {
     .use(workflowHttpPlugin({ services } as AppContext));
 
   const fixture: TeamFixture = {
-    db, service, state, audited, starts, leases, queued,
+    db, service, state, audited, starts, leases, queued, live, agent,
     as(userId, extra = {}) {
       state.session = { user: { id: userId, name: `Name of ${userId}`, email: `${userId}@example.com`, role: "user" }, session: { activeOrganizationId: null }, ...extra };
     },

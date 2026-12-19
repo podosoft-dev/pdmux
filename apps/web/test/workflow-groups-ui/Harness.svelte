@@ -38,6 +38,12 @@
     edges: [{ id: "e1", from: "start", to: "read", when: "success" }, { id: "e2", from: "read", to: "judge", when: "success" }],
   });
   const editor = judged.ok ? new WorkflowEditor(judged.definition) : null;
+  const runs = parseWorkflow({
+    schema: WORKFLOW_SCHEMA, name: "Nightly fix", inputs: [],
+    nodes: [{ id: "start", type: "trigger.manual", config: {}, position: { x: 0, y: 0 } }, { id: "work", type: "agent.run", config: { hostId, prompt: "Fix the failing test", timeLimitMinutes: 60 }, position: { x: 0, y: 120 } }],
+    edges: [{ id: "e1", from: "start", to: "work", when: "success" }],
+  });
+  const claude = runs.ok ? new WorkflowEditor(runs.definition) : null;
   const nothing = (): void => undefined;
   let pauseOn = $state<WorkflowPauseEnd[] | undefined>(["failed"]);
   let started = $state(0);
@@ -80,6 +86,10 @@
   <main class="bg-background text-foreground grid max-w-2xl min-w-0 gap-4 p-4" data-testid="part">
     <PauseSettings value={pauseOn} editable problems={[]} onChange={(next) => (pauseOn = next)} />
     <output class="sr-only" data-testid="value">{JSON.stringify(pauseOn ?? null)}</output>
+  </main>
+{:else if query.get("part") === "agent-run-node" && claude}
+  <main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", innerWidth < 600 ? "items-end" : "items-stretch"]} data-testid="part">
+    <NodePanel editor={claude} nodeId="work" hosts={[{ id: hostId, label: "build-agent-07.example.test", tags: [], os: "windows" }]} editable placement={innerWidth < 600 ? "bottom" : "side"} onDeleteNode={nothing} onCancel={nothing} onApply={nothing} />
   </main>
 {:else if query.get("part") === "node-run" && editor}
   <!-- As in the editor: beside the graph the panel has the whole height and scrolls inside itself, on a phone it lies at the bottom. -->

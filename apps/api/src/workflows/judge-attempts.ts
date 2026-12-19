@@ -140,9 +140,18 @@ export function withLateAnswer(output: Output | null | undefined, costUsd: numbe
 export function nextOutput(nodeType: string, output: Output | null | undefined, end: AttemptEnd): Output | null {
   if (nodeType === "agent.judge") return nextAttemptOutput(output, end);
   if (nodeType === "host.exec") return { ...nextExecOutput(output, end), ...keptLost(output) };
+  if (nodeType === "agent.run") return nextRunOutput(output, end);
   const cost = ANSWERING_STEPS.has(nodeType) ? answersCost(output) : null;
   const judgeApiKey = apiKeyTogether(answerSignIns(output));
   return cost !== null && cost > 0 ? { desk: { costUsd: cost, ...(judgeApiKey ? { judgeApiKey } : {}) } } : null;
+}
+
+/** What an `agent.run` begins its next attempt with: as a judge's, and of each attempt the conversation, which a person may go on from. */
+function nextRunOutput(output: Output | null | undefined, end: AttemptEnd): Output {
+  const next = nextAttemptOutput(output, end);
+  const last = next.previousAttempts.at(-1);
+  const of = Object.fromEntries(["conversationId", "transcriptPath", "turns", "startedAt"].flatMap((key) => (output?.[key] === undefined ? [] : [[key, output[key]]])));
+  return { ...next, previousAttempts: [...next.previousAttempts.slice(0, -1), isOutput(last) ? { ...last, ...of } : last] };
 }
 
 /** What each attempt at a judge step reported to have cost: the earlier ones, then its own. */

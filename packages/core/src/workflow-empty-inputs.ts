@@ -25,6 +25,7 @@ export type EmptyInputRule = 'allow' | 'part' | 'any';
 const RULES: Readonly<Record<string, Readonly<Record<string, EmptyInputRule>>>> = {
 	'agent.start': { cwd: 'any' },
 	'agent.judge': { cwd: 'any' },
+	'agent.run': { cwd: 'any' },
 	// `outcomes`: a value an outcome sets is what a later step puts in its own command.
 	'host.exec': { args: 'part', cwd: 'any', outcomes: 'any' },
 	'http.request': { path: 'any' },

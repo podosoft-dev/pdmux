@@ -7,6 +7,7 @@ import { prepareMatch, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { muxActivitySchema, type ExecResult, type SessionCheckResult } from "@pdmux/protocol";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
+import { LiveOutputs } from "../agents/live-output";
 import type { AuditEntry } from "../audit/audit-events";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
@@ -47,6 +48,8 @@ export interface EngineHarness {
   submits: Array<{ id: string; action: string; request: Json }>;
   /** Every command sent to the host, as the engine handed it over. */
   execs: ExecInput[];
+  /** What running commands print, as the engine tells it that a step let go of one. */
+  live: LiveOutputs;
   /** Every session check sent to the host. */
   checks: SessionCheckRequest[];
   audits: AuditEntry[];
@@ -55,6 +58,10 @@ export interface EngineHarness {
   answerExec(index: number, result?: Partial<ExecResult>): Promise<void>;
   answerCheck(index: number, result: Partial<SessionCheckResult>): Promise<void>;
   start(raw: Json, options?: { dryRun?: boolean; inputs?: Record<string, string> }): Promise<{ runId: string; workflowId: string }>;
+  /** The stored versions, for what a save would not write. */
+  versions(): EngineDependencies["repos"]["versions"];
+  /** Runs a workflow once more; the new run's id. */
+  again(workflowId: string): Promise<string>;
   /** A run's steps, the latest pass of each node. */
   steps(runId: string): Promise<Map<string, WorkflowStep>>;
   run(runId: string): Promise<WorkflowRun>;
@@ -74,11 +81,13 @@ export function engineFlow(nodes: Json[], edges: Array<[string, string, string?]
   };
 }
 
-export async function engineHarness(options: { agentVersion?: string; tags?: string[] } = {}): Promise<EngineHarness> {
+export async function engineHarness(options: { agentVersion?: string; tags?: string[]; jobs?: EngineDependencies["jobs"]; view?: () => Partial<HostView>; fleetPaused?: () => boolean; onChange?: () => void; moving?: boolean } = {}): Promise<EngineHarness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-"));
   const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
   await db.initialize();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
+  /** `moving`: time passes between two looks at the clock, as it does. A write held to the time of a row it read long ago then misses. */
+  const time = (): number => (options.moving ? ++clock.now : clock.now);
   const jobs: Array<{ name: string; payload: unknown }> = [];
   const keys = new Set<string>();
   const rows = new Map<string, SessionDispatch>();
@@ -86,11 +95,12 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
   const submits: EngineHarness["submits"] = [];
   const delayed: Array<{ name: string; delayMs: number }> = [];
   const execs: ExecInput[] = [];
+  const live = new LiveOutputs();
   const execAnswers: Array<(result: ExecResult) => void> = [];
   const checks: SessionCheckRequest[] = [];
   const checkAnswers: Array<(result: SessionCheckResult & { sent: boolean }) => void> = [];
   const audits: AuditEntry[] = [];
-  const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
+  const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), time);
   const dispatch = {
     submit: async (input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; leaseId?: string | null }) => {
       const id = input.id ?? randomUUID();
@@ -130,6 +140,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
       activity: muxActivitySchema.parse({ state: "idle", source: "hook", profile: "claude", since: Math.floor(clock.now / 1000) - 60 }),
       automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
     }],
+    ...options.view?.(),
   }) as unknown as HostView;
   const repos = {
     workflows: db.getRepository(Workflow),
@@ -149,8 +160,10 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
       getById: async () => ({ organizationId: ORG }),
       heartbeatReceivedAt: () => clock.now,
     },
+    live,
+    ...(options.jobs ? { jobs: options.jobs } : {}),
     exec: { run: (_organizationId, _hostId, input) => new Promise<ExecResult>((resolve) => { execs.push(input); execAnswers.push(resolve); }) },
-    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
+    settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: options.fleetPaused?.() ?? false }) },
     authority: { ceilingFor: async () => "admin" },
     queue: {
       enqueue: async (name, payload, opts) => {
@@ -176,8 +189,9 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
     },
     flags: { workflows: async () => true, automation: async () => true },
     audit: (entry) => { audits.push(entry); },
-    now: () => clock.now,
+    now: time,
   });
+  engine.onChange(() => options.onChange?.());
   const service = new WorkflowsService(repos, engine, () => clock.now);
 
   const drain = async (): Promise<void> => {
@@ -196,7 +210,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
   };
 
   return {
-    service, engine, clock, delayed, submits, execs, checks, audits, drain,
+    service, engine, clock, delayed, submits, execs, live, checks, audits, drain,
     loseQueue: () => { jobs.length = 0; },
     async finish(index, status) {
       const row = rows.get(submits[index]?.id ?? "");
@@ -222,6 +236,12 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
       const run = await service.runManual(ORG, workflow.id, OWNER, opts.inputs ?? {}, ...(opts.dryRun ? [{ dryRun: true }] : []));
       await drain();
       return { runId: run.id, workflowId: workflow.id };
+    },
+    versions: () => repos.versions,
+    async again(workflowId) {
+      const run = await service.runManual(ORG, workflowId, OWNER, {});
+      await drain();
+      return run.id;
     },
     async steps(runId) {
       const found = await repos.steps.find({ where: { runId }, order: { pass: "ASC" } });

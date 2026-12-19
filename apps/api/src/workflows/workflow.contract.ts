@@ -6,6 +6,8 @@ export const WORKFLOW_HTTP_ROUTES = [
   "GET /workflows/runs",
   "GET /workflows/groups",
   "GET /workflows/runs/:runId",
+  "GET /workflows/runs/:runId/steps/:stepId/output",
+  "GET /workflows/runs/:runId/steps/:stepId/conversation",
   "POST /workflows/runs/:runId/cancel",
   "POST /workflows/runs/:runId/edits",
   "POST /workflows/runs/:runId/pause",
@@ -74,6 +76,23 @@ export const WORKFLOW_NODE_RUN_BUDGET = {
   method: "POST",
   pathPrefix: "/workflows/:workflowId/node-runs",
   profile: { name: "workflow-node-runs", limit: 10, ttlSeconds: 60 },
+} as const;
+
+/**
+ * An open run page asks for a running command's output once a second. It spends a budget of its own, or an hour in front of a long
+ * command would take the general one from everything else the person does: five such pages at once.
+ */
+export const WORKFLOW_LIVE_OUTPUT_BUDGET = {
+  method: "GET",
+  pathPrefix: "/workflows/runs/:runId/steps/:stepId/output",
+  profile: { name: "workflow-live-output", limit: 300, ttlSeconds: 60 },
+} as const;
+
+/** An open conversation is asked for every five seconds while it goes on, and each question may make a host read a mebibyte: five pages at once. */
+export const WORKFLOW_CONVERSATION_BUDGET = {
+  method: "GET",
+  pathPrefix: "/workflows/runs/:runId/steps/:stepId/conversation",
+  profile: { name: "workflow-conversation", limit: 60, ttlSeconds: 60 },
 } as const;
 
 export const WORKFLOW_DOCUMENTED_HTTP_ROUTES = WORKFLOW_HTTP_ROUTES.map((route) => route.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}"));

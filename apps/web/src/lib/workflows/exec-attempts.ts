@@ -2,6 +2,7 @@
  * A command step's result and the attempts before it, for a person to look back at (`previousAttempts` in the engine,
  * docs/WORKFLOWS.md §3.16.1). What the command printed is another program's: it is read by its type and drawn as text.
  */
+import { AGENT_RUN_SAID } from "./agent-run-view";
 import { failureWords } from "./error-words";
 import { judgeCostText } from "./outcome-period";
 import { shortReason } from "./run-end";
@@ -22,6 +23,8 @@ export interface ExecAttemptView {
   /** Whether the command ran, so that no output means it printed none. */
   ran: boolean;
   cost: string | null;
+  /** The cost is the CLI's estimate (`agent.run`), not what a command said of itself. */
+  estimated: boolean;
 }
 
 const record = (value: unknown): Output | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Output) : null);
@@ -63,7 +66,7 @@ export function execAttempts(
   copy: { noReason: string; codes: Readonly<Record<string, string>> },
   locale: string,
 ): { kept: ExecAttemptView[]; older: number } {
-  const stored: unknown = step.nodeType === "host.exec" ? step.output?.previousAttempts : null;
+  const stored: unknown = step.nodeType === "host.exec" || step.nodeType === "agent.run" ? step.output?.previousAttempts : null;
   const list = (Array.isArray(stored) ? stored : []).map(record).filter((attempt) => attempt !== null);
   const older = list.length === 0 ? 0 : Math.max(0, number(step.output?.earlierAttempts) ?? 0);
   const kept = list.map((attempt, index): ExecAttemptView => {
@@ -87,6 +90,7 @@ export function execAttempts(
       stderr: text(attempt.stderr),
       ran: exitCode !== null && !unknown,
       cost: judgeCostText(number(attempt.costUsd), locale),
+      estimated: step.nodeType === "agent.run",
     };
   });
   return { kept, older };
@@ -98,6 +102,7 @@ export function saidElsewhere(nodeType: string, output: Output | null): Readonly
     const always = ["previousAttempts", "earlierAttempts", "costUsd", "transcriptPath", "reportProblem"];
     return new Set(number(output?.exitCode) === null ? always : [...always, "exitCode", "timedOut", "truncated", "stdout", "stderr"]);
   }
+  if (nodeType === "agent.run") return new Set(AGENT_RUN_SAID);
   if (nodeType === "agent.judge") return new Set(["costUsd", "apiKeySource"]);
   if (nodeType === "agent.task" || nodeType === "agent.wait") return new Set(["costUsd", "judgeApiKey"]);
   return new Set();

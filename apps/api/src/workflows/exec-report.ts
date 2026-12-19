@@ -9,7 +9,7 @@
 
 export const REPORT_PREFIX = "pdmux-report: ";
 /** A line longer than this is no report. */
-const REPORT_LINE_MAX = 4_096;
+export const REPORT_LINE_MAX = 4_096;
 /** The most one attempt may say it cost, in US dollars: above it a slip of units is likelier than a bill. */
 export const REPORT_COST_MAX = 10_000;
 const REPORT_PATH_MAX = 1_024;
@@ -47,7 +47,7 @@ function objectOf(text: string): Record<string, unknown> | null {
   }
 }
 
-const WITHHELD = "[the rest is withheld]";
+export const WITHHELD = "[the rest is withheld]";
 const COST_ALONE = /^\s*\{\s*"costUsd"\s*:\s*-?\d[\d.eE+-]*\s*\}\s*$/;
 /** ⚠ A NUMBER WITH ITS END: of one that a cut shortened, what is left is another number. */
 const COST = /"costUsd"\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*[,}]/;

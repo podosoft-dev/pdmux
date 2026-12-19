@@ -1,3 +1,4 @@
+import { HOST_SAID } from "./agent-run";
 import type { KeyBackedSession } from "../auth/key-surface";
 import { withoutWrittenNames } from "../issue-trackers/issue-save-write";
 import { withoutTranscripts } from "./exec-attempts";
@@ -23,13 +24,17 @@ export function isReadKey(session: KeyBackedSession): boolean {
   return session.apiKey?.tier === "read";
 }
 
+/** The codes whose sentence quotes what a CLI printed, or a folder on the host. */
+const HOST_SENTENCES: ReadonlySet<string> = new Set(["JUDGE_FAILED", "JUDGE_NO_ANSWER", "AGENT_RUN_FAILED", "AGENT_RUN_NO_RESULT", "JOB_START_FAILED"]);
+
 /**
  * A run's or a step's failure for a read-tier key. Most sentences are the server's own. A judge's is what the CLI on the
  * host printed, so it is left out and the code says what happened. A save that stopped partway names the attachments it
  * had written, which the tracker named: the sentence keeps how many.
  */
 export function failureForReadKey<T extends { code: string | null; message: string | null }>(row: T): T {
-  return row.code === "JUDGE_FAILED" || row.code === "JUDGE_NO_ANSWER" ? { ...row, message: null } : row.message === null ? row : { ...row, message: withoutWrittenNames(row.message) };
+  // A host refuses with any code: there the sentence itself says whose words follow.
+  return row.code !== null && (HOST_SENTENCES.has(row.code) || row.message?.includes(HOST_SAID)) ? { ...row, message: null } : row.message === null ? row : { ...row, message: withoutWrittenNames(row.message) };
 }
 
 /** A page of runs as its reader gets it: a read-tier key without those sentences. */
@@ -42,21 +47,58 @@ export function runForReadKey<T extends { inputs: Record<string, unknown>; steps
   return {
     ...run,
     ...("message" in run ? { message: failureForReadKey({ code: run.code ?? null, message: run.message ?? null }).message } : {}),
+    ...("definition" in run ? { definition: definitionForReadKey(run.definition) } : {}),
     inputs: {},
     steps: run.steps.map(stepForReadKey),
     // What the steps reported is withheld, and so is the sum of it.
     ...("judgeCostUsd" in run ? { judgeCostUsd: null } : {}),
     ...("judgeApiKey" in run ? { judgeApiKey: null } : {}),
     ...("commandCostUsd" in run ? { commandCostUsd: null } : {}),
+    ...("agentRunCostUsd" in run ? { agentRunCostUsd: null } : {}),
     // Which session somebody typed into, and how, came from a host.
     ...("stopped" in run ? { stopped: [] } : {}),
     ...("typedSinceEnd" in run ? { typedSinceEnd: [] } : {}),
   };
 }
 
-/** A workflow for a read-tier key: that it paused itself, when and by which run; not why, which a host may have written. */
+/** What an `agent.run` is asked, and where it works. */
+const AGENT_RUN_WITHHELD: ReadonlySet<string> = new Set(["prompt", "hostId", "cwd"]);
+
+/**
+ * A definition for a read-tier key: as saved, but an `agent.run` says neither its prompt nor its place. ⚠ Whoever does
+ * not get what a step printed does not get what Claude was asked to do with a host either. The settings are left out, not
+ * emptied, so an export read this way is refused when it is imported instead of running without a prompt.
+ */
+export function definitionForReadKey<T>(definition: T): T {
+  if (definition === null || typeof definition !== "object" || !("nodes" in definition) || !Array.isArray(definition.nodes)) return definition;
+  const nodes = definition.nodes.map((node: { type?: unknown; config?: unknown }) =>
+    node.type === "agent.run" && node.config !== null && typeof node.config === "object"
+      ? { ...node, config: Object.fromEntries(Object.entries(node.config).filter(([key]) => !AGENT_RUN_WITHHELD.has(key))) }
+      : node);
+  return { ...definition, nodes };
+}
+
+/** A trace of a saved definition for a read-tier key: it fills in the texts of an `agent.run` too, so the same ones go. */
+export function traceForReadKey<T extends { visits: Array<{ nodeId: string; type: string; inputs: Array<{ field: string }>; unfilled: Array<{ field: string }> }>; unfilled: Array<{ nodeId: string; field: string }> }>(trace: T): T {
+  const runs = new Set(trace.visits.filter((visit) => visit.type === "agent.run").map((visit) => visit.nodeId));
+  const told = ({ field }: { field: string }): boolean => !AGENT_RUN_WITHHELD.has(field);
+  return {
+    ...trace,
+    visits: trace.visits.map((visit) => (runs.has(visit.nodeId) ? { ...visit, inputs: visit.inputs.filter(told), unfilled: visit.unfilled.filter(told) } : visit)),
+    unfilled: trace.unfilled.filter((item) => !runs.has(item.nodeId) || told(item)),
+  };
+}
+
+/**
+ * A workflow for a read-tier key: that it paused itself, when and by which run; not why, which a host may have written.
+ * Its definition is `definitionForReadKey`'s.
+ */
 export function workflowForReadKey<T extends { paused: PausedView | null }>(workflow: T): T {
-  return workflow.paused ? { ...workflow, paused: { ...workflow.paused, reason: null } } : workflow;
+  return {
+    ...workflow,
+    ...("definition" in workflow ? { definition: definitionForReadKey(workflow.definition) } : {}),
+    ...(workflow.paused ? { paused: { ...workflow.paused, reason: null } } : {}),
+  };
 }
 
 function stepForReadKey(step: StepView): StepView {

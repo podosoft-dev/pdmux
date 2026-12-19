@@ -15,6 +15,7 @@ import {
   ancestorsOf,
   cleanupNodeIds,
   answerKeys,
+  AGENT_RUN_PERMISSION_MODES,
   approvalGrants,
   approvalOptionLabel,
   outcomeNameLabel,
@@ -68,12 +69,15 @@ export interface FieldSpec {
 /** A template longer than this is a paragraph, and gets a text area. */
 const PARAGRAPH = 1_024;
 
+/** The steps that start a coding CLI with a model, an effort and a permission mode of their own. */
+const STARTS_CLI: ReadonlySet<string> = new Set(["agent.start", "agent.run"]);
+
 function widgetOf(type: string, name: string, field: WorkflowField): FieldWidget {
   if (name === "program") return "program";
   if (name === "cron" && type === "trigger.schedule") return "schedule";
-  if (name === "model" && type === "agent.start") return "model";
-  if (name === "effort" && type === "agent.start") return "effort";
-  if (name === "permissionMode" && type === "agent.start") return "permission";
+  if (name === "model" && STARTS_CLI.has(type)) return "model";
+  if (name === "effort" && STARTS_CLI.has(type)) return "effort";
+  if (name === "permissionMode" && STARTS_CLI.has(type)) return "permission";
   if (name === "connection" && (type === "http.request" || type.startsWith("issue."))) return "connection";
   // A label never holds a comma (`ISSUE_LABEL_PATTERN`), so a comma list is the natural way to type several.
   if (type.startsWith("issue.") && (name === "labels" || name === "addLabels" || name === "removeLabels")) return "tags";
@@ -208,6 +212,8 @@ export interface ScopedHost {
   label: string;
   tags: readonly string[];
   aiPrograms?: unknown;
+  /** As the host's agent names it; absent where it never said. */
+  os?: string | null;
 }
 
 export interface ProgramChoices {
@@ -527,8 +533,21 @@ export function constraintText(field: WorkflowField, copy: Copy): string | null 
  * The modes the permission select offers after Ask first (`default`, its empty value): the CLI's own
  * settings (`cli`, no flag, so every program takes it), then the modes the program has arguments for.
  */
-export function permissionChoices(program: { permissions: readonly string[] } | undefined): string[] {
+export function permissionChoices(program: { permissions: readonly string[] } | undefined, type = "agent.start"): string[] {
+  // Planning first ends with a question, and nobody is there to answer one of an `agent.run`.
+  // Leaving it out follows the CLI's settings there, so that is no choice of its own.
+  if (type === "agent.run") return (program?.permissions ?? []).filter((mode) => (AGENT_RUN_PERMISSION_MODES as readonly string[]).includes(mode));
   return ["cli", ...(program?.permissions ?? [])];
+}
+
+/** The program whose settings a step's form offers: the one it names, or Claude Code, which an `agent.run` always runs. */
+export function programIdOf(node: Pick<WorkflowNode, "type" | "config">): string {
+  return node.type === "agent.run" ? "claude" : typeof node.config.program === "string" ? node.config.program : "";
+}
+
+/** Whether the host a step names cannot do it, as far as this page knows: Claude is not run without a screen on a Windows host. */
+export function hostCannot(type: string, host: ScopedHost | undefined): boolean {
+  return type === "agent.run" && (host?.os ?? "").toLowerCase().startsWith("windows");
 }
 
 /**
@@ -687,6 +706,7 @@ export function nodeSummary(node: WorkflowNode, copy: Copy, locale = "en"): stri
     case "host.exec":
       return [text(config.command), ...(Array.isArray(config.args) ? config.args.map(String) : [])].join(" ");
     case "agent.judge":
+    case "agent.run":
       return text(config.prompt).replace(/\s+/g, " ");
     case "session.check":
       // The rules by id: what the author named them is what they mean to the author.

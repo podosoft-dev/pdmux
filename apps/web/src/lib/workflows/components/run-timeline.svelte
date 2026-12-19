@@ -54,6 +54,7 @@
     limit = TIMELINE_LIMIT,
     selected,
     now,
+    runEnd = null,
     onSelect,
     said = [],
     byHand = null,
@@ -73,6 +74,8 @@
     limit?: number;
     /** The node a person picked that has no line: a change that made it is marked. */
     selected: string | null; now: number;
+    /** When the run ended; null while it goes on. */
+    runEnd?: string | null;
     /** A press on a change's line, with the node it is about. */
     onSelect: (nodeId: string) => void;
     /** Sentences the page already says whole above the timeline: a row that would repeat one says its reason short. */
@@ -168,7 +171,7 @@
         {:else}
         {@const step = event.step}
         {@const node = nodes.get(step.nodeId)}
-        {@const elapsed = stepElapsedMs(step, now)}
+        {@const elapsed = stepElapsedMs(step, now, runEnd)}
         {@const inner = taskActions(step.nodeType, step.output)}
         {@const decided = taskDecisions(step.nodeType, step.output)}
         {@const decidedHeld = decisionHeldText(step.output, copy)}
@@ -181,7 +184,7 @@
         {@const isOpen = detail !== undefined && open === step.id}
         {@const title = node ? nodeTitle(node, copy) : typeLabel(step.nodeType, copy)}
         {@const tries = attemptsMade(step)}
-        {@const state = stepShownStatus(step.status, step.nodeType, step.branch)}
+        {@const state = stepShownStatus(step.status, step.nodeType, step.branch, step)}
         <li class={["min-w-0", isOpen && "bg-surface outline-line-soft rounded-md outline-1 [--muted-foreground:var(--quiet-on-band)]"]} data-testid={isOpen ? "workflow-timeline-open" : undefined} data-step-id={step.id}>
           <!-- `-top-3 sm:-top-4`: the page's scroller pads its content by as much, and an open line stays at its very edge. Its own colour covers what passes under it. -->
           <Button

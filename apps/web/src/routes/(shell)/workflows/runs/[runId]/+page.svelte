@@ -89,7 +89,7 @@
   import { indexIssues } from "#lib/workflows/graph.js";
   import { shownInputs } from "#lib/workflows/empty-input.js";
   import { BetweenSteps } from "#lib/workflows/between-steps.svelte.js";
-  import { bringIntoSight, heldPlace, keepPlace, SLACK } from "#lib/workflows/keep-place.js";
+  import { bringIntoSight, holdClock, holdRun, keepPlace, SLACK } from "#lib/workflows/keep-place.js";
   import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus, TIMELINE_LIMIT } from "#lib/workflows/run-model.js";
   import { linesBack, newestRow, NO_OFFER, openingRow, pressRow, stepOffer, stepsNow, type StepAct, type StepOffer } from "#lib/workflows/run-rows.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
@@ -234,7 +234,7 @@
   // Sessions a cancel tried to interrupt and did not stop: their CLI may still be working.
   const notStopped = $derived(interruptNotices(run.changes ?? [], run.steps, copy));
   const marks = $derived.by(() => {
-    const states = nodeStates(run.steps, now);
+    const states = nodeStates(run.steps, now, run.finishedAt);
     const out = new Map<string, NodeRunMark>();
     for (const node of definition?.nodes ?? []) {
       const state = states.get(node.id);
@@ -316,7 +316,7 @@
   const lines = $derived(Math.max(lineLimit, linesBack(split.main, run.changes ?? [], openStep), linesBack(split.cleanup, [], openStep)));
 
   /** Makes a change that no person asked for, with the open line, or what they scrolled to, held in its place. */
-  const hold = (change: () => void): Promise<void> => keepPlace(scroller, heldPlace(scroller, '[data-testid="workflow-timeline-open"]', "[data-step-id]"), change);
+  const hold = (change: () => void): Promise<void> => holdRun(scroller, change);
 
   /** Opens a step's line, or closes it. The pressed line stays under the finger, whatever closes above it. */
   async function toggleLine(stepId: string, line: HTMLElement): Promise<void> {
@@ -553,7 +553,7 @@
   onMount(() => {
     stopListening = shell.feed.onWorkflowsChanged(() => void reload());
     ticker = setInterval(() => {
-      if (isRunActive(run.status) || run.cleanup?.status === "running") now = Date.now();
+      if (isRunActive(run.status) || run.cleanup?.status === "running") void holdClock(scroller, () => (now = Date.now()));
     }, 1_000);
   });
   onDestroy(() => {
@@ -745,7 +745,7 @@
       {/each}
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">
           <h2 class="text-muted-foreground text-xs font-medium uppercase">{copy.runView.timeline}</h2>
-          <RunTimeline steps={split.main} changes={run.changes ?? []} byHand={run.onlyNodeId ? run.id : null} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={aheadNode?.id ?? null} {now} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />
+          <RunTimeline steps={split.main} changes={run.changes ?? []} byHand={run.onlyNodeId ? run.id : null} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={aheadNode?.id ?? null} {now} runEnd={run.finishedAt} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />
         </section>
         {#if cleanupShown}
           <!-- After the run ended, apart from it: its own outcome word, coloured only when it did not finish its work. -->
@@ -759,7 +759,7 @@
                 </Button>
               {/if}
             </div>
-            <RunTimeline steps={split.cleanup} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={null} {now} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />
+            <RunTimeline steps={split.cleanup} {definition} original={data.definition} open={openStep} onToggle={(stepId, line) => void toggleLine(stepId, line)} {detail} limit={lines} selected={null} {now} runEnd={run.finishedAt} said={saidAbove} onSelect={(nodeId) => void pickNode(nodeId)} />
           </section>
         {/if}
       </div>
@@ -833,6 +833,9 @@
     offer={offerOf(step.nodeId, step.id)}
     skippable={!run.onlyNodeId}
     {busy}
+    askOutput={(stepId, since) => workflowsApi.stepOutput(run.id, stepId, since)}
+    askConversation={(stepId, attempt, since) => workflowsApi.stepConversation(run.id, stepId, attempt, since)}
+    runGoesOn={run.finishedAt === null}
     onAct={(what) => act(step.nodeId, what)}
   />
 {/snippet}

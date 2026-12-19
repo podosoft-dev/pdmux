@@ -7,6 +7,7 @@ import {
 } from "@pdmux/protocol";
 import { HostsService } from "../hosts/hosts.service";
 import { AgentRegistryService } from "./agent-registry.service";
+import type { LiveOutputs } from "./live-output";
 
 /**
  * The close a desktop's link agent receives when its link is revoked (`DELETE /desktop/link`,
@@ -64,6 +65,8 @@ export class AgentDisconnectService {
   constructor(
     private readonly hosts: HostsService,
     private readonly registry: AgentRegistryService,
+    /** What the host's commands print while they run: a deleted host's goes with it. */
+    private readonly live?: Pick<LiveOutputs, "forgetHost">,
   ) {}
 
   connect(): void {
@@ -101,6 +104,7 @@ export class AgentDisconnectService {
    * again and enroll the agent on that machine (`docs/OPERATIONS.md` §2-5).
    */
   applyRemoved(hostId: string): void {
+    this.live?.forgetHost(hostId);
     if (this.registry.closeHost(hostId, AGENT_CLOSE_HOST_DELETED, "host deleted")) {
       this.logger.log(`Disconnected agent host=${hostId}: the host was deleted`);
     }

@@ -165,7 +165,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
   "a key that must match a session the host reported: a NUL or a lone surrogate matches none, so the claim ends as session not found": [
     "WorkClaim.sessionKey",
   ],
-  "a note's session: a UUID or a tmux id that SessionNotesService.send finds in its host's last report (assertRunning), else 404": [
+  "a note's session: a UUID or a tmux id that SessionNotesService.send finds in its host's last report (receiver), else 404": [
     "SessionNote.sessionKey",
   ],
   "a session whose notes are off: the route checks a UUID (native) or a tmux id (MuxSessionDto)": [

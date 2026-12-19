@@ -2,8 +2,8 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
 import { WELL_FORMED_JSON } from "../common/text-cut";
 import type { InterventionBasis } from "./intervention";
 
-/** Who holds a slot: a session dispatch, a lease, or a workflow step. */
-export type SlotKind = "dispatch" | "lease" | "flow";
+/** Who holds a slot: a session dispatch, a lease, a workflow step, or a job a step started (`workflows/agent-run-jobs.ts`). */
+export type SlotKind = "dispatch" | "lease" | "flow" | "job";
 
 /**
  * Permissions a person's approval attached to a workflow run's lease (`grants`).
@@ -57,7 +57,7 @@ export class AutomationSlot {
   @Column({ type: "varchar", length: 8 })
   kind!: SlotKind;
 
-  /** The dispatch id, the lease's own id, or the workflow step's (an account slot: its lease's). */
+  /** The dispatch id, the lease's own id, or the workflow step's (an account slot: its lease's). One step can hold a `flow` and a `job` row. */
   @Column({ type: "uuid" })
   holderId!: string;
 

@@ -11,12 +11,12 @@ import { assertTraceCaller } from "./trace-input";
 import { firstStartedAt, launchedAt, withoutTranscripts } from "./exec-attempts";
 import { ANSWERING_STEPS, answersCost, attemptCosts } from "./judge-attempts";
 import type { JudgeApiKey } from "./judge-login";
-import { commandCost, judgeApiKey } from "./run-costs";
+import { agentRunCost, commandCost, judgeApiKey } from "./run-costs";
 import type { DryRunFiles } from "./dry-run-files";
 import { assertFilled, assertNodeRunPerson, onlyNode, putIn, type NodeRunInput } from "./node-run";
 import { tracedInputs } from "./trace-inputs";
 import { traceWithPatterns } from "./trace-patterns";
-import { runForReadKey } from "./run-redaction";
+import { runForReadKey, traceForReadKey } from "./run-redaction";
 import type { SeenTyping, StoppedLease, TypedSinceEnd } from "./run-leases";
 import { DEFAULT_OUTCOME_PERIOD, emptyOutcomes, outcomePeriod, workflowOutcomes, type OutcomePeriod, type WorkflowOutcomes } from "./workflow-outcomes";
 import { OPEN_RUNS, runsWhere, type RunStatusFilter } from "./open-runs";
@@ -246,6 +246,8 @@ export interface RunDetail extends RunView {
    * in US dollars; null when none did. Not in `judgeCostUsd`; carried-over steps are left out as there. Null for a read-tier key.
    */
   commandCostUsd: number | null;
+  /** What the run's `agent.run` steps cost, every attempt counted, as their CLI estimated; null when none said. Not in the other two. */
+  agentRunCostUsd: number | null;
   /** True while it waits only because its workflow is switched off: it goes on when a person switches that on. */
   held: boolean;
   /**
@@ -843,7 +845,9 @@ export class WorkflowsService {
     if (triggerWithheld && input.trigger === undefined && wanted) {
       result.notes.push({ kind: "withheld", code: "TRIGGER_WITHHELD", nodeId: wanted.nodeId, pass: null, message: "The run's trigger payload is not given to a trace: the run page does not show it. Give the trigger to fill it in" });
     }
-    return { ...result, workflow: { id: workflow.id, name: definition.name, version }, from };
+    const view = { ...result, workflow: { id: workflow.id, name: definition.name, version }, from };
+    // A draft is the caller's own text; a saved definition is read as `definitionForReadKey` gives it.
+    return reader.readKey && version !== null ? traceForReadKey(view) : view;
   }
 
   /**
@@ -885,6 +889,7 @@ export class WorkflowsService {
       judgeCostUsd: judgeCost(read.steps),
       judgeApiKey: judgeApiKey(read.steps),
       commandCostUsd: commandCost(read.steps),
+      agentRunCostUsd: agentRunCost(read.steps),
       held: run.status === "queued" && (await heldBack(this.repos.runs, run.id)),
       stopped: await this.engine.stoppedLeases(run),
       typedSinceEnd: await this.engine.typedSinceEnd(run, steps),
@@ -1330,6 +1335,13 @@ export class WorkflowsService {
    * Where a run is filed and its workflow, whatever scope asks: what a team share is decided through
    * (`team-access.ts`). Ids only; null when there is no such run.
    */
+  /** A step of a run this scope has, for what is read of it beside the run's detail (its live output, its conversation). */
+  async stepOfRun(organizationId: string, runId: string, stepId: string): Promise<WorkflowStep> {
+    const run = await this.findRun(organizationId, runId);
+    if (!PLACE_ID.test(stepId)) throw new AppException("STEP_NOT_FOUND", "Step not found", 404);
+    return this.findStep(run, stepId);
+  }
+
   async placeOfRun(runId: string): Promise<{ organizationId: string; workflowId: string } | null> {
     if (!PLACE_ID.test(runId)) return null;
     const run = await this.repos.runs.findOne({ where: { id: runId }, select: { id: true, organizationId: true, workflowId: true } });
