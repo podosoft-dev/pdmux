@@ -2745,6 +2745,7 @@
       "HTTP_BODY_NOT_ALLOWED": "A GET request sends no body.",
       "ISSUE_UPDATE_EMPTY": "Say what to change: a comment, labels, an assignee or a status.",
       "ISSUE_LABEL_CONFLICT": "A label is both added and removed.",
+      "ISSUE_LABEL_NOT_TEMPLATE": "{{ }} does nothing here, so no issue would be left out. Write the label itself.",
       "ISSUE_LABELS_CONTRADICT": "The same label is in “Labels” too, so no issue can match. Take it out of one of them.",
       "ISSUE_QUERY_ORDER": "Leave ORDER BY out; the order field sets it.",
       "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters.",

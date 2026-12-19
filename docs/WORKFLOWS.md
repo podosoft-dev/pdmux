@@ -457,7 +457,8 @@ against either tracker by changing only the connection.
   status is left alone, and a status no transition reaches fails with `ISSUE_TRANSITION_NOT_FOUND`.
 - **Leaving issues out (`withoutLabels`).** Up to 10 labels: an issue that carries any of them is not
   found, such as one marked as on hold. GitHub compares labels without regard to case. A label that is
-  also in `labels` is refused when the workflow is saved (`ISSUE_LABELS_CONTRADICT`). On Jira the query
+  also in `labels` is refused when the workflow is saved (`ISSUE_LABELS_CONTRADICT`), and so is one with
+  `{{`, which is not filled in here and would leave nothing out (`ISSUE_LABEL_NOT_TEMPLATE`). On Jira the query
   gets `(labels is EMPTY OR labels not in ("hold"))`, so an issue without any label is still found.
 - **Only members' issues (`fromMembers`, GitHub).** With `fromMembers: true` only an issue opened by the
   repository's owner or a member of its organization is found: GitHub's `author_association` is `OWNER`

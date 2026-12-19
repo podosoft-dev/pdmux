@@ -42,6 +42,11 @@ describe('[TC-PDAUTO-441] a saved definition may name labels to leave out and as
 		expect(refusals({ labels: ['ready'], withoutLabels: ['not ready'] })).toEqual([]);
 	});
 
+	it('[TC-PDAUTO-463] refuses a template as a label to leave out: compared as written it leaves nothing out', () => {
+		expect(refusals({ withoutLabels: ['hold', '{{ inputs.hold }}'] })).toEqual(['ISSUE_LABEL_NOT_TEMPLATE withoutLabels']);
+		expect(refusals({ withoutLabels: ['{hold}'] })).toEqual([]);
+	});
+
 	it('[TC-PDAUTO-441] a definition from before, with neither, loads as it was', () => {
 		const config = { connection: 'github', project: 'acme/app', labels: ['bug', 'BUG'], author: 'octo', order: 'newest', skip: { held: 'workflow' } };
 		for (const stored of [true, false]) {

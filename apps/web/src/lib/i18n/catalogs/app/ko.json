@@ -2745,6 +2745,7 @@
       "HTTP_BODY_NOT_ALLOWED": "GET 요청은 본문을 보내지 않습니다.",
       "ISSUE_UPDATE_EMPTY": "바꿀 것을 정하세요. 댓글, 라벨, 담당자, 상태 중 하나는 있어야 합니다.",
       "ISSUE_LABEL_CONFLICT": "같은 라벨을 붙이면서 떼고 있습니다.",
+      "ISSUE_LABEL_NOT_TEMPLATE": "이 칸에서는 {{ }}를 쓸 수 없어서, 그대로 두면 아무 이슈도 빠지지 않습니다. 라벨을 그대로 적어 주세요.",
       "ISSUE_LABELS_CONTRADICT": "「라벨」 칸에도 같은 라벨이 있어서 맞는 이슈가 있을 수 없습니다. 한쪽에서 빼세요.",
       "ISSUE_QUERY_ORDER": "ORDER BY는 빼세요. 순서는 「순서」 칸이 정합니다.",
       "BAD_PATTERN": "패턴이 정규식이 아니거나 256자보다 깁니다.",

@@ -8,7 +8,7 @@ export function findOnlyLooks(config: Record<string, unknown>): boolean {
 
 /** What is wrong with one setting; `code` where the plain `FIELD_INVALID` would not say what to do about it. */
 export interface IssueFindProblem extends IssueSkipProblem {
-	code?: 'ISSUE_LABELS_CONTRADICT';
+	code?: 'ISSUE_LABELS_CONTRADICT' | 'ISSUE_LABEL_NOT_TEMPLATE';
 }
 
 /** The first label both lists name, compared without case as GitHub compares them. */
@@ -29,6 +29,10 @@ export function issueFindProblems(config: Record<string, unknown>, stored = fals
 	}
 	if (config.recentMinutes !== undefined && !findOnlyLooks(config)) {
 		problems.push({ field: 'recentMinutes', message: 'recentMinutes asks whether there is anything new, without taking it: set peek to true beside it' });
+	}
+	// Compared as it is written, such a label leaves nothing out, and the run takes what it was to pass over.
+	if (Array.isArray(config.withoutLabels) && config.withoutLabels.some((label) => String(label).includes('{{'))) {
+		problems.push({ field: 'withoutLabels', code: 'ISSUE_LABEL_NOT_TEMPLATE', message: 'withoutLabels is not a template: write the label itself' });
 	}
 	const contradicted = askedAndLeftOut(config.labels, config.withoutLabels);
 	if (contradicted !== undefined) {
