@@ -147,7 +147,10 @@ as JSON instead (the text cleaned the same way).
 
 `send --to` takes a tmux id (`$3`) or a native session id, on this host unless `--host` names
 another host of the organization; `--claim` sends to the session holding that work claim. A
-session cannot send to a session of another organization.
+session cannot send to a session of another organization. A session's name is not an id: names
+are not unique. A value that cannot be an id, and a text no request can carry (more than 2000
+characters before cleaning), are refused before anything is sent, with exit code 2 and one line
+that names the option and what it accepts.
 
 | Exit | Meaning |
 |---|---|

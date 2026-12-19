@@ -148,6 +148,12 @@ func TestNoteList(t *testing.T) {
 	})
 }
 
+// Ids as the contract carries them: the command refuses anything else before it asks.
+const (
+	noteHostID  = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+	noteClaimID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+)
+
 func TestNoteSendAndAck(t *testing.T) {
 	sent := answered(local.Response{Code: "ok", Session: session3(), NoteSend: &protocol.LocalNoteSendResult{ID: "n9"}})
 	str := func(value *string) string {
@@ -167,8 +173,8 @@ func TestNoteSendAndAck(t *testing.T) {
 			want string
 		}{
 			{[]string{"send", "--to", "$4", "wait", "for", "me"}, "tmux $4 - - -"},
-			{[]string{"send", "--to", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--host", "h2", "wait for me"}, "native - aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa h2 -"},
-			{[]string{"send", "--claim", "c1", "wait for me"}, "- - - - c1"},
+			{[]string{"send", "--to", "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", "--host", noteHostID, "wait for me"}, "native - aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa " + noteHostID + " -"},
+			{[]string{"send", "--claim", noteClaimID, "wait for me"}, "- - - - " + noteClaimID},
 		} {
 			run := runNote(t, "", sent, c.argv...)
 			if run.code != 0 || run.stdout != "left note n9\n" || run.asked[0].Op != "noteSend" || run.asked[0].NoteSend.Text != "wait for me" {
@@ -190,15 +196,15 @@ func TestNoteSendAndAck(t *testing.T) {
 	t.Run("[TC-PDAGENT-239] refuses, without asking, a target that is both or neither, no text, and a flag of another action", func(t *testing.T) {
 		for _, argv := range [][]string{
 			{"send", "x"},
-			{"send", "--claim", "c1", "--to", "$4", "x"},
-			{"send", "--claim", "c1", "--host", "h2", "x"},
+			{"send", "--claim", noteClaimID, "--to", "$4", "x"},
+			{"send", "--claim", noteClaimID, "--host", noteHostID, "x"},
 			{"send", "--to", "$4"},
 			{"send", "--to", "$4", " "},
 			{"send", "--to", "$4", "--peek", "x"},
 			{"list", "--to", "$4"},
 			{"list", "extra"},
 			{"ack"},
-			{"ack", "--all", "n1"},
+			{"ack", "--all", noteClaimID},
 			{"forget"},
 			{},
 		} {
@@ -210,8 +216,8 @@ func TestNoteSendAndAck(t *testing.T) {
 	})
 
 	t.Run("[TC-PDAGENT-239] ack marks the ids it is given", func(t *testing.T) {
-		run := runNote(t, "", notesAnswer(), "ack", "n1", "n2")
-		if run.code != 0 || run.stdout != "marked 2 note(s) read\n" || strings.Join(run.asked[0].NoteAck.IDs, ",") != "n1,n2" {
+		run := runNote(t, "", notesAnswer(), "ack", noteHostID, noteClaimID)
+		if run.code != 0 || run.stdout != "marked 2 note(s) read\n" || strings.Join(run.asked[0].NoteAck.IDs, ",") != noteHostID+","+noteClaimID {
 			t.Errorf("exit %d, %q, %+v", run.code, run.stdout, run.asked)
 		}
 	})

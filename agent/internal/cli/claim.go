@@ -117,6 +117,10 @@ func commandClaim(ctx context.Context, argv []string, deps Deps, ask LocalAsk) i
 		request.Op, request.ClaimRelease = "claimRelease", &protocol.LocalClaimRelease{Repo: *repo}
 	}
 
+	if problem := claimProblem(*repo, *stage, *issue, *branch, *ttl, paths); problem != "" {
+		return refuseValue(deps, "claim "+action, problem)
+	}
+
 	path := local.SocketPath(deps.Env)
 	response, err := ask(ctx, path, request)
 	if err != nil {
