@@ -144,6 +144,33 @@ describe("a step that is passed over into nothing", () => {
     }
   });
 
+  it("[TC-PDAUTO-560] a key ends no pass by a branch before an approval in it, or one its next pass asks, was asked", async () => {
+    const loop = { id: "loop", type: "repeat", config: { max: 2 } };
+    const inside = { group: "loop" };
+    // The approval is on the way beside the step that stopped.
+    const beside = flow([loop, exec("first", inside), choose(inside), { id: "build", type: "delay", config: { ms: 30_000 }, ...inside }, gate(inside), exec("pack", inside), exec("deploy")],
+      [["start", "loop"], ["first", "choose"], ["first", "build"], ["build", "gate"], ["gate", "pack", "ok"], ["choose", "loop", "ask"], ["loop", "deploy", "ship"], ["loop", "deploy", "done"]]);
+    // Only a second pass asks, and the other branch asks for one.
+    const later = flow([loop, { id: "once", type: "condition", config: { left: "{{ repeat.loop.pass }}", op: "eq", right: "1" }, ...inside }, gate(inside), exec("fix", inside), choose(inside), exec("deploy")],
+      [["start", "loop"], ["once", "fix", "true"], ["once", "gate", "false"], ["gate", "fix", "ok"], ["fix", "choose"], ["choose", "loop", "ask"], ["loop", "deploy", "ship"]]);
+    for (const [raw, refused] of [[beside, ["ship", "ask"]], [later, ["ship"]]] as Array<[Json, string[]]>) {
+      const one = await stopped(raw);
+      for (const branch of refused) expect(await one.skip("choose", branch, [])).toMatchObject({ status: 403, code: "APPROVAL_NEEDS_PERSON", details: { approval: "gate" } });
+      const mcp = mcpOf({ service: one.e.service } as unknown as Fixture, "admin", { keyId: "tok-1", keyName: "laptop", canApprove: false });
+      const { id } = (await one.e.steps(one.runId)).get("choose")!;
+      await expect(mcp.workflowStepSkip(one.runId, id, one.revision, "ship")).rejects.toMatchObject({ code: "APPROVAL_NEEDS_PERSON" });
+      // What it looked at is the run the skip would change, or it says so.
+      await expect(mcp.workflowStepSkip(one.runId, id, one.revision - 1, "ship")).rejects.toMatchObject({ code: "RUN_REVISION_CHANGED", details: { revision: one.revision } });
+      expect(ran(one.e)).not.toContain("deploy");
+      expect(await one.e.run(one.runId)).toMatchObject({ status: "failed", revision: one.revision });
+      expect(await one.skip("choose", "ship")).toEqual(OK);
+      expect(ran(one.e)).toContain("deploy");
+    }
+    const asks = await stopped(later);
+    expect(await asks.skip("choose", "ask", [])).toEqual(OK);
+    expect((await asks.e.steps(asks.runId)).get("gate")?.status).toBe("waiting");
+  });
+
   it("[TC-PDAUTO-498] the same in a repeat group, where the pass ends into what the approval guards", async () => {
     const one = await stopped(flow([{ id: "loop", type: "repeat", config: { max: 2 } }, choose({ group: "loop" }), gate({ group: "loop" }), exec("small", { group: "loop" }), exec("release")],
       [["start", "loop"], ["choose", "gate", "ask"], ["choose", "small", "ship"], ["gate", "loop", "no"], ["loop", "release", "done"]]));

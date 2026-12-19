@@ -615,7 +615,8 @@ key, with the `workflow:approve` scope or without it (`POST /workflows`, `POST /
 
 A skip is held to the same two doors (`skipRefusal`): no key skips an approval step, and a key without
 `workflow:approve` does not skip a repeat group that holds an approval, wherever in the group it is. With the
-scope it does, and a group without an approval is skipped by any key that may change the run.
+scope it does, and a group without an approval is skipped by any key that may change the run. Nor does a key without the
+scope name a branch that goes around an approval the run could still have asked (WORKFLOWS.md §5.1).
 
 **Continuing past an approval nobody granted is deciding it.** A continue carries the steps
 before the one it starts from and runs that one and all after it. From past an approval that

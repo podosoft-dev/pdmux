@@ -365,7 +365,7 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
       return audit(pdmux, request, session, "workflow.run.skip",
         async () => {
           // ⚠ As over MCP: skipping an approval, the group it is in, or a step by a branch around one, decides it (`skipRefusal`).
-          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, params.stepId, async () => !(await keyWithoutRight(session, isServerAdmin)), input.branch);
+          const refused = keyOf(session) === null ? null : await skipRefusal(service, resolveScopeId(session), params.runId, { stepId: params.stepId, revision: input.revision, branch: input.branch }, async () => !(await keyWithoutRight(session, isServerAdmin)));
           if (refused) {
             await pdmux.audit.recordRequest("workflow.run.skip", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: params.stepId, refused: refused.code } });
             throw refused;

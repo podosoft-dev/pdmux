@@ -2913,8 +2913,8 @@ instead of changing a run that is no longer the one the person saw.
   as for trying again, with the same question about a person's typing.
 - **Skipping by a branch.** `branch` names one of the step's own branches (`true`, an AI decision's choice, a task's
   outcome, a group's `done` or `exhausted`), and the run goes on as if the step had ended with it: along its edge, as
-  "again" in a repeat group, or out of the group by the group's edge for it. A branch that leads nowhere ends that path, as in
-  a run. The branch is kept on the step and in the run's `changes`.
+  "again" in a repeat group, or out of the group by the group's edge for it. A branch that leads nowhere ends
+  that path, as in a run. The branch is kept on the step and in the run's `changes`.
   - A step with lines from named branches and no `success` edge leads nowhere by itself, so a skip that names no branch
     is refused with 409 `SKIP_BRANCH_REQUIRED`, and nothing changes. A branch the step does not have, and one the engine only takes where an
     edge leaves it (a command's outcome, `waiting`) when none does, is 409 `SKIP_BRANCH_INVALID`. Both list what can be chosen in `details.branches`.
@@ -2922,9 +2922,14 @@ instead of changing a run that is no longer the one the person saw.
     So an approval takes no `branch`, nor does a repeat group that holds one, and either is refused with 409 `SKIP_DECIDES_APPROVAL`
     (`details.approval`) where only a branch would lead on: try the approval again to ask once more, or try again or skip the
     step inside the group that failed.
-  - **A key goes around no approval.** Where one branch of a step leads to an approval and another reaches what that
-    approval guards without it, naming the other decides that nobody is asked. A key needs the approval right for that
-    (`APPROVAL_NEEDS_PERSON`, `details.approval`), as for a group that holds an approval; a person signed in does not.
+  - **A key goes around no approval.** Naming a branch decides that nobody is asked where the run could still have come to an
+    approval another way, and the named branch reaches what that approval guards without it. That is so when another branch of the
+    step leads to the approval, in this pass of a repeat group or by another pass; and when the named branch ends the pass, which
+    ends it for every step in it: an approval beside the step that this pass has not asked is not asked any more. Only an
+    approval somebody answered in this pass is left out. A key needs the approval right for such a branch
+    (`APPROVAL_NEEDS_PERSON`, `details.approval`), as for a group that holds an approval; a person signed in does not. The run is
+    read at the revision the skip names (409 `RUN_REVISION_CHANGED` when it has moved on). It reads what can be reached, so it
+    refuses too much rather than too little.
 - **Recorded** on the run as `changes`: who, when, which action, which step, the new step's id and
   the names of the settings changed — never their values. The newest 200 are kept.
 

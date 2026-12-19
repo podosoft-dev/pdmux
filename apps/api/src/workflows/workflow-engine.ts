@@ -175,6 +175,7 @@ import { blockersOf, frontOfLine, groupFree, groupOfRun, groupsInLine, groupUseO
 import { assertNodeRunHost, busyOr, recordNodeRun, type PutIn } from "./node-run";
 import { laterSend, SENDS_FROM, stepSend, type TurnSend } from "./last-send";
 import { skipBranch } from "./skip-branch";
+import { phaseOf } from "./step-phase";
 import { acknowledgedUpTo, heldPicks, lastPick, leasesToRelease, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
@@ -6702,22 +6703,6 @@ function insideOf(definition: WorkflowDefinition, groupId: string): Set<string> 
 /** The pass a group is on: the highest any of its steps ran in, 0 before its first. */
 function passOf(steps: readonly WorkflowStep[], inside: ReadonlySet<string>): number {
   return steps.reduce((most, step) => (step.pass > 0 && inside.has(step.nodeId) ? Math.max(most, step.pass) : most), 0);
-}
-
-function phaseOf(status: WorkflowStepStatus): StepState["phase"] {
-  switch (status) {
-    case "succeeded":
-      return "succeeded";
-    case "skipped":
-      return "skipped";
-    case "failed":
-    case "cancelled":
-      return "failed";
-    case "needs-attention":
-      return "paused";
-    default:
-      return "active";
-  }
 }
 
 /** The session an approval's grants go to, as the run's record names it. */

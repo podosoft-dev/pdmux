@@ -51,9 +51,7 @@ export async function assertRunEditKeepsGate(service: Reader, organizationId: st
   // ⚠ THE PREVIEW HOLDS ONLY AT THE REVISION IT READ. A run's definition changes only with
   // its revision, and the engine applies an edit only at the revision it is given — so
   // when the two agree here, the definition checked is the one the edit will change.
-  if (run.revision !== edit.revision) {
-    throw new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: run.revision });
-  }
+  assertRevision(run, edit.revision);
   // Null is "as its version has it" — an un-edited run is checked against that, not skipped.
   const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
   const started = new Set(run.steps.filter((step) => step.started).map((step) => step.nodeId));
@@ -78,20 +76,31 @@ export async function assertContinueKeepsGate(service: Reader, organizationId: s
 /**
  * Why a key may not skip the step `stepId`, or null. An approval is skipped by a person only. A repeat group that holds
  * one, in a group inside it too, goes on past an approval nobody answered: a key needs the approval right for it. So it does to
- * name a branch that goes around an approval another branch of the step leads to (`skipAroundApproval`).
+ * name a branch that goes around an approval the run could still have asked (`skipAroundApproval`).
+ *
+ * ⚠ THE ANSWER HOLDS ONLY AT THE REVISION IT READ, as a run edit's does: the engine skips only at the revision it is given, so when
+ * the two agree here, the run looked at is the one the skip changes.
  */
-export async function skipRefusal(service: Reader, organizationId: string, runId: string, stepId: string, mayApprove: () => boolean | Promise<boolean>, branch?: string): Promise<AppException | null> {
+export async function skipRefusal(
+  service: Reader, organizationId: string, runId: string, skip: { stepId: string; revision: number; branch?: string }, mayApprove: () => boolean | Promise<boolean>,
+): Promise<AppException | null> {
+  const { stepId, branch } = skip;
   const run = await service.getRun(organizationId, runId);
   const step = run.steps.find((candidate) => candidate.id === stepId);
   if (step?.nodeType === APPROVAL) return approvalSkipNeedsPerson(step.nodeId);
   // `success` is where a skip that names no branch goes.
   const named = branch === "success" ? undefined : branch;
   if (!step || (step.nodeType !== REPEAT_TYPE && named === undefined) || (await mayApprove())) return null;
+  assertRevision(run, skip.revision);
   const definition = run.definition ?? (await service.definition(organizationId, run.workflowId, run.version));
   const [approval] = step.nodeType === REPEAT_TYPE ? approvalsIn(definition, step.nodeId) : [];
   if (approval !== undefined) return groupSkipNeedsPerson(step.nodeId, approval);
-  const around = named === undefined ? null : skipAroundApproval(definition, step.nodeId, named);
+  const around = named === undefined ? null : skipAroundApproval(definition, step, named, run.steps);
   return around === null || named === undefined ? null : branchSkipNeedsPerson(step.nodeId, named, around);
+}
+
+function assertRevision(run: { revision: number }, asked: number): void {
+  if (run.revision !== asked) throw new AppException("RUN_REVISION_CHANGED", "The run moved on since it was read; look at it again", 409, { revision: run.revision });
 }
 
 /** The engine's edit from what was asked; what the engine does not take is dropped. */

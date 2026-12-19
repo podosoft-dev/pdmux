@@ -1,7 +1,10 @@
-import { approvalApprovers, approvalGrants, effectiveEdges, sessionNodeOf, type WorkflowEdge, type WorkflowNode } from "@pdmux/core";
+import {
+  approvalApprovers, approvalGrants, effectiveEdges, repeatFrontier, repeatPasses, sessionNodeOf, workflowFrontier, type StepState, type WorkflowEdge, type WorkflowNode,
+} from "@pdmux/core";
 import { APPROVAL_GATE_NOTE } from "@pdmux/mcp";
 
 import { AppException } from "../common/app-exception";
+import { phaseOf } from "../workflows/step-phase";
 import { APPROVAL, followed, groupsAround, type FollowedGraph, type Graph } from "./approval-groups";
 
 /** Nothing saved yet: what a new workflow is checked against. */
@@ -186,39 +189,97 @@ export function continuePastApproval(definition: Graph, steps: readonly Answered
   return null;
 }
 
+/** The step a person or a key passes over, in the pass of its repeat group it stopped in (0 outside one). */
+interface SkippedStep {
+  nodeId: string;
+  pass?: number;
+}
+
 /**
- * The approval that passing over the step `nodeId` by its branch `branch` goes around, or null.
+ * The approval that passing over `skipped` by its branch `branch` goes around, or null. `steps` are the run's, as far as it came.
  *
  * ⚠ THE WAY A STEP CHOOSES CAN BE THE WAY PAST AN APPROVAL. An AI decision, a condition or a command says here whether a person is
  * asked: one branch goes on, another goes through an approval to the same steps. Whoever names the first branch in the step's
- * place has decided that nobody is asked. So it is one that another branch of the step leads to, in this pass, and that guards
- * something the named branch reaches without it. ⚠ NOT ONE THAT ONLY THE NAMED BRANCH LEADS TO: what is drawn beside an approval
- * runs beside it whenever the step ends that way, and the question is still asked.
+ * place has decided that nobody is asked. So it is one that another branch of the step leads to, in this pass of a repeat group or
+ * a later one, and that guards something the named branch reaches without it. ⚠ NOT ONE THAT ONLY THE NAMED BRANCH LEADS TO: what
+ * is drawn beside an approval runs beside it whenever the step ends that way, and the question is still asked.
+ *
+ * ⚠ A BRANCH THAT ENDS THE PASS ENDS IT FOR EVERY STEP IN IT. Nothing more starts in the pass, so an approval beside the step is not
+ * asked any more, and the group leaves by this branch whatever the steps beside it said (`repeatFrontier`). So an approval in the
+ * group that this pass can still ask is gone around, and what the steps beside it lead to counts as the step's own.
+ *
+ * Only an approval a person answered in this pass is left out: asking it again in a later pass is the workflow's to decide.
+ * Like the rest of this file it reads what can be reached, not what will be: it refuses too much rather than too little.
  */
-export function skipAroundApproval(definition: Graph, nodeId: string, branch: string): string | null {
+export function skipAroundApproval(definition: Graph, skipped: SkippedStep, branch: string, steps: readonly AnsweredStep[]): string | null {
+  const { nodeId, pass = 0 } = skipped;
   const graph = followed(definition);
-  const ways = stepsOf(graph);
-  const around = groupsAround(graph, nodeId);
-  const inner = around[0];
-  const drawn = effectiveEdges(definition).filter((edge) => edge.from === nodeId);
-  const left = inner === undefined ? [] : effectiveEdges(definition).filter((edge) => edge.from === inner && edge.when === branch);
+  const effective = effectiveEdges(definition);
+  const inner = groupsAround(graph, nodeId)[0];
+  const inGroup = (id: string): boolean => inner !== undefined && groupsAround(graph, id).includes(inner);
+  // The last pass starts no other: what asks for one there ends the group.
+  const last = pass >= passesOf(graph, inner);
+  const ways = stepsOf(graph).filter((edge) => edge.to !== inner || !last);
+  const lines = [...ways, ...effective.filter((edge) => edge.to !== inner || !last)];
+  const drawn = effective.filter((edge) => edge.from === nodeId);
+  const left = inner === undefined ? [] : effective.filter((edge) => edge.from === inner && edge.when === branch);
   // As the engine follows a branch: the step's own edge, its group's, and its `success` edge where neither is drawn.
   const named = drawn.filter((edge) => edge.when === branch);
   const takes = named.length > 0 ? named : left.length > 0 ? left : drawn.filter((edge) => edge.when === "success");
   const taken = takes.map((edge) => edge.to);
+  const endsPass = inner !== undefined && (takes === left || taken.includes(inner));
   // The pass may end here, and then the run goes on from where the group ends.
   const ends = inner !== undefined && (taken.length === 0 || taken.includes(inner)) ? graph.ends.filter((end) => end.edge.from === nodeId).map((end) => end.edge.to) : [];
   const own = (edge: Pick<WorkflowEdge, "from" | "to">): boolean => edge.from === nodeId && taken.includes(edge.to) && !drawn.some((other) => other.to === edge.to && !takes.includes(other));
-  // Another pass asks again: an approval met only in it is not one this step leads to now.
-  const ahead = reachable(ways.filter((edge) => !around.includes(edge.to) && !own(edge)), [nodeId], null);
+  const beside = besideStep(graph, skipped, steps);
+  // A step that waits for this one, or for its group, starts once nothing more can lead to it from here: by what the steps beside this one lead to it.
+  const mine = [nodeId, ...groupsAround(graph, nodeId)];
+  const after = reachable(lines.filter((edge) => !mine.includes(edge.to) && (edge.from === nodeId || !mine.includes(edge.from) || !inGroup(edge.to))), mine, null);
+  const waits = ways.filter((edge) => after.has(edge.to) && !mine.includes(edge.to) && !after.has(edge.from) && beside.leads(edge)).map((edge) => edge.to);
+  const others = ways.filter((edge) => !own(edge));
+  const speaksFor = (edge: WorkflowEdge): boolean => endsPass && inGroup(edge.from) && !inGroup(edge.to) && beside.leads(edge);
+  const ahead = reachable(others, [...waits, ...others.filter((edge) => edge.from === nodeId || speaksFor(edge)).map((edge) => edge.to)], null);
   for (const gate of graph.nodes) {
-    if (gate.type !== APPROVAL || gate.id === nodeId || !ahead.has(gate.id)) continue;
-    const guarded = reachable(ways, [gate.id, ...endsAround(graph, gate.id).map((end) => end.edge.to)], null);
+    if (gate.type !== APPROVAL || gate.id === nodeId) continue;
+    const here = inGroup(gate.id);
+    if (here && steps.some((step) => step.nodeId === gate.id && (step.pass ?? 0) === pass && step.status === "succeeded" && step.decision)) continue;
+    if (here && endsPass && !beside.dead.has(gate.id)) return gate.id;
+    if (!ahead.has(gate.id)) continue;
+    const around = groupsAround(graph, gate.id);
+    const guarded = reachable(lines, [gate.id, ...effective.filter((edge) => around.includes(edge.from)).map((edge) => edge.to)], null);
     guarded.delete(gate.id);
-    const reached = reachable(ways, [...taken, ...ends], gate.id);
+    const reached = reachable(ways, [...taken, ...ends, ...waits], gate.id);
     if ([...guarded].some((id) => reached.has(id))) return gate.id;
   }
   return null;
+}
+
+/** How many passes the repeat group `groupId` may run. */
+function passesOf(graph: Pick<Graph, "nodes">, groupId: string | undefined): number {
+  return repeatPasses(graph.nodes.find((node) => node.id === groupId)?.config ?? {}) ?? 0;
+}
+
+/**
+ * What the steps beside the one passed over still say, from what the run did: the steps that do not run any more (`dead`), in its
+ * pass and outside its group, and whether an edge is one its step took or may yet take (`leads`).
+ */
+function besideStep(graph: Graph, { nodeId, pass = 0 }: SkippedStep, steps: readonly AnsweredStep[]): { dead: Set<string>; leads: (edge: WorkflowEdge) => boolean } {
+  const groupId = graph.nodes.find((node) => node.id === nodeId)?.group;
+  const groupOf = new Map(graph.nodes.map((node) => [node.id, node.group] as const));
+  const inPass = (step: AnsweredStep): boolean => (step.pass ?? 0) === (groupOf.get(step.nodeId) === undefined ? 0 : groupOf.get(step.nodeId) === groupId ? pass : Number.NaN);
+  const states = new Map<string, StepState>(steps.filter(inPass).map((step) => [step.nodeId, { phase: phaseOf(step.status), branch: step.branch }]));
+  // The skip opens them again.
+  for (const id of [nodeId, groupId]) if (id !== undefined) states.set(id, { phase: "active" });
+  const dead = new Set([...workflowFrontier(graph, states).dead, ...(groupId === undefined ? [] : repeatFrontier(graph, groupId, states, pass, passesOf(graph, groupId)).dead)]);
+  return {
+    dead,
+    leads: ({ from, when }) => {
+      const state = states.get(from);
+      if (dead.has(from) || dead.has(groupOf.get(from) ?? from)) return false;
+      if (!state || state.phase === "active" || state.phase === "paused" || when === "done" || when === "exhausted") return true;
+      return when === "success" || when === (state.phase === "failed" ? "failure" : state.branch);
+    },
+  };
 }
 
 /** As the engine decides it when it makes a run: asked for, or a webhook by default. */

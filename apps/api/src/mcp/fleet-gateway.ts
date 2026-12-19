@@ -1154,7 +1154,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   /** ⚠ SKIPPING AN APPROVAL IS DECIDING IT: one that timed out stops the run, and passing over it, over the group it is in, or over a step by a branch around one, lets the run on (`skipRefusal`). */
   async workflowStepSkip(runId: string, stepId: string, revision: number, branch?: string): Promise<unknown> {
     const { service } = this.workflows;
-    const refused = await skipRefusal(service, this.scope, runId, stepId, () => this.identity.canApprove, branch);
+    const refused = await skipRefusal(service, this.scope, runId, { stepId, revision, branch }, () => this.identity.canApprove);
     if (refused) {
       this.deps.audit({ tool: "workflow_step_skip", target: { type: "workflow-run", id: runId }, metadata: { stepId, refused: refused.code } });
       throw refused;
