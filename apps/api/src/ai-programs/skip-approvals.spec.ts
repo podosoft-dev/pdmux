@@ -18,18 +18,13 @@ const stored = (acceptEditsArgs: string[]): AiProgramSpec => ({
 });
 
 describe("a flag that skips approvals in an organization's AI program", () => {
-  it("[TC-PDAUTO-443] the flags known are the built-in profiles' own", () => {
+  it("[TC-PDAUTO-443] the flags known hold the built-in profiles' own, and none of a mode that asks", () => {
     for (const profile of AI_PROFILES) {
       const flags = SKIP_APPROVAL_FLAGS[profile.id] ?? [];
       const modes = profile.launch?.permission ?? [];
       const skips = modes.filter(({ mode }) => mode === "bypass" || mode === "planBypass");
       for (const { mode, args } of skips) expect(hasSkipFlag(args ?? [], flags), `${profile.id} ${mode}`).toBe(true);
       for (const { mode, args } of modes.filter((entry) => !skips.includes(entry))) expect(hasSkipFlag(args ?? [], flags), `${profile.id} ${mode}`).toBe(false);
-      // None the profile does not have, but the one other spelling.
-      for (const { flag, value } of flags) {
-        if (value === "bypassPermissions") continue;
-        expect(skips.some(({ args }) => (args ?? []).includes(flag) && (value === undefined || (args ?? []).includes(value))), `${profile.id} ${flag}`).toBe(true);
-      }
     }
     expect(Object.keys(SKIP_APPROVAL_FLAGS).every((id) => AI_PROFILES.some((profile) => profile.id === id))).toBe(true);
   });

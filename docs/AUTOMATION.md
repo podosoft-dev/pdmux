@@ -103,8 +103,11 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
 - **A flag that skips approvals stands only in the arguments of `bypass` and `planBypass`.** A definition that has one
   anywhere else (`--dangerously-skip-permissions` in its plan arguments, `--permission-mode bypassPermissions`, gemini's
   `--approval-mode yolo`, or such a flag whose value a workflow fills in) is not saved: `AI_PROGRAM_INVALID`, with the field and
-  `AI_PROGRAM_ARGS_SKIP_APPROVALS` in `details.problems`. The flags known are those of the built-in profiles. They are matched for the
-  CLI the definition starts (by its id, command or process names), and all of them for a command pdmux does not know. A definition
+  `AI_PROGRAM_ARGS_SKIP_APPROVALS` in `details.problems`. The flags known are those of the built-in profiles and the CLIs' other
+  spellings: Codex's `--yolo`, `--ask-for-approval never`, `--sandbox danger-full-access` and the same two as `-c` settings, gemini's
+  `--yolo`, and the mode inside Claude Code's `--settings`. They are matched for the CLI the definition starts, and all of them for a
+  command pdmux does not know, whatever the definition's id is. ⚠ What a settings file, a Codex profile or a list of allowed tools
+  lets a CLI do without asking is not looked at. A definition
   stored before this was refused keeps working, but a start whose arguments hold such a flag counts as `bypass` wherever that needs
   permission: a workflow needs `allowBypass`, an MCP call the `admin` tier.
 - **Gemini CLI** is read by its screen alone, as version 0.74.0 draws it; the agent sets up no hooks for it. It takes a model and

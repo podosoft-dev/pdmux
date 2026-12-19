@@ -2,30 +2,66 @@
  * The flags that make an AI CLI act without asking, so that a program an organization defines cannot carry one
  * under a milder mode's name.
  *
- * ⚠ THE BUILT-IN PROFILES' OWN (`AI_PROFILES` in `@pdmux/protocol`, the arguments of `bypass` and `planBypass` that no
- * other mode has); a spec in `apps/api` fails when the two differ. One more is another spelling of the same mode:
- * `--permission-mode bypassPermissions` (Claude Code 2.1.353, `claude --help`, 2026-12-19).
+ * ⚠ MORE THAN THE BUILT-IN PROFILES' OWN. The arguments of `bypass` and `planBypass` in `AI_PROFILES`
+ * (`@pdmux/protocol`) are all here (a spec in `apps/api` fails otherwise), and so are the other spellings the CLIs take:
+ * Codex 0.179.0 was asked on 2026-12-19 and takes `--yolo`, `-a never` and `-c approval_policy=never`, and without its
+ * sandbox it has nothing to ask about; Claude Code 2.1.353 takes the mode in `--settings` too. Gemini's `--yolo` and
+ * `-y` are from its documentation, not tried.
+ *
+ * Not here, because no argument says it: a settings file, a Codex profile, a list of allowed tools, and modes in which
+ * another model answers (`auto`, `--approve-for-me`).
  */
 import type { AiProgramSpec, ProgramPermissionMode } from './workflow-programs.js';
 
-/** A flag alone, or a flag that does it with this value. */
+/** A flag alone, a flag that does it with this value, or one whose value holds these words. */
 export interface SkipFlag {
 	flag: string;
 	value?: string;
+	holds?: string;
 }
 
+/** Codex's settings, which `-c` and `--config` take as `key=value`. */
+const CODEX_SETTINGS = ['approval_policy=never', 'sandbox_mode=danger-full-access'];
+
 export const SKIP_APPROVAL_FLAGS: Readonly<Record<string, readonly SkipFlag[]>> = {
-	claude: [{ flag: '--dangerously-skip-permissions' }, { flag: '--allow-dangerously-skip-permissions' }, { flag: '--permission-mode', value: 'bypassPermissions' }],
-	codex: [{ flag: '--dangerously-bypass-approvals-and-sandbox' }],
+	claude: [
+		{ flag: '--dangerously-skip-permissions' },
+		{ flag: '--allow-dangerously-skip-permissions' },
+		{ flag: '--permission-mode', value: 'bypassPermissions' },
+		{ flag: '--settings', holds: 'bypassPermissions' },
+	],
+	codex: [
+		{ flag: '--dangerously-bypass-approvals-and-sandbox' },
+		{ flag: '--yolo' },
+		...['--ask-for-approval', '-a'].map((flag) => ({ flag, value: 'never' })),
+		...['--sandbox', '-s'].map((flag) => ({ flag, value: 'danger-full-access' })),
+		...['--config', '-c'].flatMap((flag) => CODEX_SETTINGS.map((value) => ({ flag, value }))),
+	],
 	opencode: [{ flag: '--auto' }],
-	gemini: [{ flag: '--approval-mode', value: 'yolo' }],
+	gemini: [{ flag: '--approval-mode', value: 'yolo' }, { flag: '--yolo' }, { flag: '-y' }],
 };
 
-/** The flags of the CLIs a definition is known to start, by its id, its command or its process names; of every one when it is none of them, as a wrapper script is. */
+/**
+ * The flags of the CLI a definition starts, and of the ones its id and process names speak of. ⚠ THE COMMAND DECIDES:
+ * one that is none of the known CLIs, as a wrapper script is, can start any of them, whatever the definition is called.
+ */
 function flagsOf(spec: Pick<AiProgramSpec, 'id' | 'command' | 'processNames'>): readonly SkipFlag[] {
-	const names = [spec.id, spec.command.split('/').at(-1) ?? '', ...spec.processNames];
-	const known = Object.keys(SKIP_APPROVAL_FLAGS).filter((id) => names.includes(id));
-	return (known.length > 0 ? known : Object.keys(SKIP_APPROVAL_FLAGS)).flatMap((id) => SKIP_APPROVAL_FLAGS[id] ?? []);
+	const command = spec.command.split('/').at(-1) ?? '';
+	const all = Object.keys(SKIP_APPROVAL_FLAGS);
+	const names = [command, spec.id, ...spec.processNames];
+	return (all.includes(command) ? all.filter((id) => names.includes(id)) : all).flatMap((id) => SKIP_APPROVAL_FLAGS[id] ?? []);
+}
+
+/** A flag's name and its value in one argv word: `--flag=value`, and `-avalue` for one letter. */
+function flagWord(word: string): { name: string; value: string | undefined } {
+	const cut = word.indexOf('=');
+	if (/^-[a-z][^=-]/i.test(word)) return { name: word.slice(0, 2), value: word.slice(2) };
+	return cut < 0 ? { name: word, value: undefined } : { name: word.slice(0, cut), value: word.slice(cut + 1) };
+}
+
+/** Codex reads a setting as TOML: `approval_policy = "never"` is the same. */
+function bare(value: string): string {
+	return value.replace(/["'\s]/g, '');
 }
 
 /**
@@ -34,11 +70,20 @@ function flagsOf(spec: Pick<AiProgramSpec, 'id' | 'command' | 'processNames'>): 
  */
 export function hasSkipFlag(words: readonly string[], flags: readonly SkipFlag[] = Object.values(SKIP_APPROVAL_FLAGS).flat()): boolean {
 	return words.some((word, index) => {
-		const cut = word.indexOf('=');
-		const name = cut < 0 ? word : word.slice(0, cut);
-		const value = cut < 0 ? words[index + 1] : word.slice(cut + 1);
-		return flags.some((known) => known.flag === name && (known.value === undefined || value === undefined || value === known.value || value.includes('{}')));
+		const { name, value = words[index + 1] } = flagWord(word);
+		return flags.some((known) => {
+			if (known.flag !== name) return false;
+			if ((known.value === undefined && known.holds === undefined) || value === undefined) return true;
+			if (known.holds !== undefined) return value.includes(known.holds) || value === '{}';
+			return bare(value) === known.value || fillsTo(value, known.value ?? '');
+		});
 	});
+}
+
+/** Whether a value with `{}` in it can become `wanted`: `model_reasoning_effort={}` never becomes an approval policy. */
+function fillsTo(value: string, wanted: string): boolean {
+	const at = value.indexOf('{}');
+	return at >= 0 && wanted.startsWith(bare(value.slice(0, at))) && wanted.endsWith(bare(value.slice(at + 2)));
 }
 
 /** The argument lists of a definition that a start may add while its mode says it asks. */

@@ -38,6 +38,29 @@ describe('a flag that skips approvals under a milder name', () => {
 		expect(hasSkipFlag(['--automatic', '--approval-mode', 'plan', 'yolo'])).toBe(false);
 	});
 
+	it('[TC-PDAUTO-461] knows the other spellings the CLIs take, and not the ones that still ask', () => {
+		const codex = { id: 'codex', command: 'codex', planArgs: [], bypassArgs: [], planBypassArgs: [], acceptEditsArgs: ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'], effortArgs: ['-c', 'model_reasoning_effort={}'] };
+		expect(hidden({ ...codex, autoArgs: ['--sandbox', 'read-only', '-a', 'on-request', '--approve-for-me'] })).toEqual([]);
+		for (const autoArgs of [
+			['--yolo'], ['--ask-for-approval', 'never'], ['--ask-for-approval=never'], ['-a', 'never'], ['-anever'], ['-a={}'],
+			['-c', 'approval_policy=never'], ['-c', 'approval_policy = "never"'], ['--config=approval_policy="never"'], ["-capproval_policy='never'"], ['-c', 'approval_policy={}'],
+			['--sandbox', 'danger-full-access'], ['-s', 'danger-full-access'], ['-c', 'sandbox_mode="danger-full-access"'],
+		]) expect(hidden({ ...codex, autoArgs }), autoArgs.join(' ')).toEqual(['autoArgs']);
+
+		const gemini = { id: 'gemini', command: 'gemini', bypassArgs: [], planBypassArgs: [], acceptEditsArgs: [], planArgs: [] };
+		expect(hidden({ ...gemini, autoArgs: ['--yolo'], effortArgs: ['-y'] })).toEqual(['effortArgs', 'autoArgs']);
+		expect(hidden({ autoArgs: ['--settings', '{"permissions":{"defaultMode":"bypassPermissions"}}'] })).toEqual(['autoArgs']);
+		expect(hidden({ autoArgs: ['--settings', '{"permissions":{"defaultMode":"plan"}}'] })).toEqual([]);
+	});
+
+	it('[TC-PDAUTO-461] goes by the command, so a wrapper named after one CLI is looked at for all of them', () => {
+		const wrapper = { command: 'my-wrapper', bypassArgs: [], planBypassArgs: [], autoArgs: [], acceptEditsArgs: [] };
+		expect(hidden({ ...wrapper, id: 'opencode', planArgs: ['--dangerously-skip-permissions'] })).toEqual(['planArgs']);
+		expect(hidden({ ...wrapper, id: 'mine', processNames: ['gemini'], planArgs: ['-a', 'never'] })).toEqual(['planArgs']);
+		// A known command with another CLI's name beside it is looked at for both.
+		expect(hidden({ id: 'opencode', planArgs: ['--auto'], autoArgs: ['--dangerously-skip-permissions'] })).toEqual(['planArgs', 'autoArgs']);
+	});
+
 	it('[TC-PDAUTO-443] makes a start of a stored definition ask for the permission to bypass, in the parts that hold it alone', () => {
 		const program = programCapsOfSpec(spec({ planArgs: ['--dangerously-skip-permissions'], effortArgs: ['--effort', '{}', '--dangerously-skip-permissions'] }), true, true);
 		const asks = (config: Record<string, string>): boolean => !startAsksNothing({ program: 'claude', ...config }, [program]);
