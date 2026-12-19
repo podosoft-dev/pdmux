@@ -2976,7 +2976,10 @@ step before it. A wait that ended while the run was paused is over: the step sta
 
 **Resources.** Steps claim what they need in `automation_slots`, all or nothing: the session
 dispatch's own slots, a host's command slots (`host:<id>:exec`, two per host), an account. A step
-that cannot claim stays queued, and whoever releases the resource wakes the oldest waiter.
+that cannot claim stays queued, and whoever releases the resource wakes the oldest waiter. A host's
+place, for a command or for a job, goes on from a waiter that does not take it (its run is paused, or
+the host is too busy for an AI CLI) to the next in line. The one passed over keeps its turn: it is
+the first to be asked when another place comes free.
 
 **AI-start load gate.** Before `agent.start`, the host's `load1` per core (above 1.5), CPU (above
 90 %, used when the core count is unknown) and memory (above 90 %) are checked. A busy host defers

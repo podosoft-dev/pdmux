@@ -139,7 +139,7 @@ export function startsJob(step: Pick<WorkflowStep, "nodeType" | "output" | "disp
 export const dueNow = (at: Date): { wakeAt: Date } => ({ wakeAt: at });
 
 /** The host's places for jobs, as a step in line for one waits under them. */
-export const jobFamily = (hostId: string): string => `host:${hostId}:job`;
+const jobFamily = (hostId: string): string => `host:${hostId}:job`;
 
 /** The key a step waits under until its host is there. */
 export const jobHostKey = (hostId: string): string => `host:${hostId}`;
@@ -457,26 +457,30 @@ export class AgentRunJobs {
     if (ask.length > 0) this.deps.jobs.check(hostId, ask);
   }
 
-  /** The jobs a host was sent and has not said to be gone. `waited`: their step waits for their end; the others are to stop. */
-  private async jobsOn(hostId: string, within?: EntityManager): Promise<{ id: string; step: WorkflowStep | null; waited: boolean }[]> {
+  /**
+   * The jobs a host was sent and has not said to be gone. `waited`: their step waits for their end; the others are to stop. `begins`: a
+   * step has its place and has not written its job down yet. ⚠ NOT WHAT A STEP LEFT THAT WAS TRIED AGAIN: that place is older than the look it is in.
+   */
+  private async jobsOn(hostId: string, within?: EntityManager): Promise<{ id: string; step: WorkflowStep | null; waited: boolean; begins: boolean }[]> {
     const places = await this.deps.slots.ofKind("job", hostId, within);
     if (places.length === 0) return [];
     const steps = await (within?.getRepository(this.deps.steps.target) ?? this.deps.steps).find({ where: { id: In(places.map((place) => place.holderId)) } });
-    return places.map(({ id, holderId }) => {
+    return places.map(({ id, holderId, createdAt }) => {
       const step = steps.find((one) => one.id === holderId) ?? null;
       const job = step && ACTIVE.includes(step.status) ? heldJob(step) : null;
-      return { id, step, waited: job?.id === id && !job.stop };
+      return { id, step, waited: job?.id === id && !job.stop, begins: step?.status === "running" && step.dispatchId === null && createdAt >= step.updatedAt };
     });
   }
 
   /**
    * Whether a job that this workflow started on the host is to stop and may still work there: it is being stopped, or that could not
    * be confirmed. ⚠ NOTHING OF THE WORKFLOW STARTS BESIDE IT, as it may write in the same folder; its host is told to stop it whenever
-   * it answers (`tell`). Over when the host says that it is gone or not known, and when the host is removed.
+   * it answers (`tell`). Over when the host says that it is gone or not known, and when the host is removed. One that begins at the same
+   * moment is no earlier one: it would hold the other back with nothing to wake it.
    */
   async earlier(hostId: string, workflowId: string): Promise<boolean> {
-    for (const { step, waited } of await this.jobsOn(hostId)) {
-      if (!waited && step && (await this.deps.runOf(step.runId))?.workflowId === workflowId) return true;
+    for (const { step, waited, begins } of await this.jobsOn(hostId)) {
+      if (!waited && !begins && step && (await this.deps.runOf(step.runId))?.workflowId === workflowId) return true;
     }
     return false;
   }

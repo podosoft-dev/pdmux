@@ -138,8 +138,8 @@ import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
-import { agentRunCommand, agentRunWouldSend, hadConversation, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
-import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobFamily, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
+import { agentRunCommand, agentRunWouldSend, hadConversation, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
+import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -229,6 +229,11 @@ export type QueueReason =
   | { code: "WORKFLOW_LIMIT"; limit: number; open: number };
 /** A host's command slots for workflow steps; at most the agent's own `execSlots`. */
 export const HOST_EXEC_CAPACITY = 2;
+/** Where a step stands in line for a place: who came first goes first, and two of one moment by their ids. */
+type PlaceInLine = Pick<WorkflowStep, "id" | "createdAt">;
+const inOrder = (a: PlaceInLine, b: PlaceInLine): number => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : Number(a.id > b.id));
+/** The places `family` by name: a host's for commands (`host:<id>:exec`) or for jobs (`jobFamily`). */
+const placesOf = (family: string): string[] => Array.from({ length: family.endsWith(":job") ? HOST_JOB_CAPACITY : HOST_EXEC_CAPACITY }, (_, index) => `${family}#${index}`);
 const RETENTION_MS = 30 * 24 * 60 * 60_000;
 const DAY_MS = 24 * 60 * 60_000;
 /** How many check-only runs one sweep pass removes, and how many passes an organization gets in a sweep. */
@@ -3063,10 +3068,22 @@ export class WorkflowEngine {
 
   // ---------------------------------------------------------------- steps
 
-  /** The step job: one look at one step. Idempotent — a duplicate or late job finds nothing to do. */
+  /**
+   * The step job: one look at one step. `place`: the step was woken for a place that came free (`wakeSlotWaiters`), and whatever
+   * became of its look, what is free after it goes to the next in line.
+   */
   async step(payload: unknown): Promise<void> {
     const stepId = isRecord(payload) && typeof payload.stepId === "string" ? payload.stepId : null;
     if (!stepId) return;
+    try {
+      await this.look(stepId);
+    } finally {
+      if (isRecord(payload) && typeof payload.place === "string") await this.passPlaceOn(stepId, payload.place);
+    }
+  }
+
+  /** Idempotent: a duplicate or late job finds nothing to do. */
+  private async look(stepId: string): Promise<void> {
     const step = await this.repos.steps.findOne({ where: { id: stepId } });
     if (!step || (step.status !== "queued" && step.status !== "waiting")) return;
     const run = await this.repos.runs.findOne({ where: { id: step.runId } });
@@ -4400,10 +4417,7 @@ export class WorkflowEngine {
     }
     // Beside an earlier job of the workflow that may still run there nothing starts. ⚠ IN LINE FOR THAT JOB TO BE GONE, not for a
     // place: one that came free would wake this step, which cannot use it, and not the one behind it, which can.
-    if (await this.agentRuns.earlier(hostId, run.workflowId)) {
-      await this.passPlaceOn(step, hostId);
-      return { kind: "blocked", wakeKey: jobHostKey(hostId), hostId };
-    }
+    if (await this.agentRuns.earlier(hostId, run.workflowId)) return { kind: "blocked", wakeKey: jobHostKey(hostId), hostId };
     return this.agentRuns.start(run, step, hostId, call);
   }
 
@@ -4425,7 +4439,7 @@ export class WorkflowEngine {
     const family = `host:${hostId}:exec`;
     const commandId = randomUUID();
     const slot = await this.deps.slots.claimOne(
-      Array.from({ length: HOST_EXEC_CAPACITY }, (_, index) => `${family}#${index}`),
+      placesOf(family),
       { id: commandId, organizationId: run.organizationId, hostId, kind: "flow", holderId: step.id, expiresAt: this.date(timeoutMs + EXEC_GRACE_MS) },
     );
     if (!slot) return { kind: "blocked", wakeKey: family, hostId };
@@ -5069,7 +5083,6 @@ export class WorkflowEngine {
     }
     // A look of its own every half minute: the old job can go between this question and the write that makes the step wait for it.
     if (!resent && (await this.agentRuns.earlier(host.id, run.workflowId))) {
-      await this.passPlaceOn(step, host.id);
       return { kind: "wait", wakeKind: "job", wakeKey: jobHostKey(host.id), hostId: host.id, wakeAt: this.date(LOAD_RECHECK_MS), output: waitsForEarlier(step.output, this.now()) };
     }
     const held = resent ? null : aiStartBlocked({ load1: host.resource?.load1 ?? null, cores: this.ports.coresOf(host.id), cpuPct: host.resource?.cpuPct ?? null, memPct: host.resource?.memPct ?? null });
@@ -6138,6 +6151,7 @@ export class WorkflowEngine {
         );
         if (!moved.affected) break;
         await this.rewakeIfMissed(step);
+        await this.freeMeanwhile(run, step, result);
         if (result.output) this.changed(run.organizationId);
         break;
       }
@@ -6773,9 +6787,9 @@ export class WorkflowEngine {
   /**
    * Asks for a look at a step. `wakes` moves first with a conditional write, so two
    * wakers racing for one step enqueue one job between them and each job has a key of
-   * its own (`step:<id>:try:<n>`).
+   * its own (`step:<id>:try:<n>`). `place`: woken for one of these places (`passPlaceOn`).
    */
-  private async wake(stepId: string, delayMs = 0, touch = true): Promise<void> {
+  private async wake(stepId: string, delayMs = 0, touch = true, place?: string): Promise<void> {
     for (let attempt = 0; attempt < 5; attempt++) {
       const step = await this.repos.steps.findOne({ where: { id: stepId } });
       if (!step) return;
@@ -6783,7 +6797,7 @@ export class WorkflowEngine {
       // deadline queued for later would read as a step somebody just looked at.
       const moved = await this.repos.steps.update({ id: stepId, wakes: step.wakes }, { wakes: step.wakes + 1, updatedAt: touch ? this.date() : step.updatedAt });
       if (!moved.affected) continue;
-      await this.enqueue(FLOW_STEP_JOB, { stepId }, { ...(delayMs > 0 ? { delayMs } : {}), deduplicationKey: `step:${stepId}:try:${step.wakes + 1}` });
+      await this.enqueue(FLOW_STEP_JOB, { stepId, ...(place ? { place } : {}) }, { ...(delayMs > 0 ? { delayMs } : {}), deduplicationKey: `step:${stepId}:try:${step.wakes + 1}` });
       return;
     }
   }
@@ -6797,20 +6811,48 @@ export class WorkflowEngine {
     }
   }
 
-  /** The oldest step waiting for each freed command slot goes next. */
+  /** For each place on a host that came free, a command's or a job's, the oldest step in line for one looks. */
   private async wakeSlotWaiters(resources: string[]): Promise<void> {
     for (const resource of resources) {
       const family = resource.replace(/#[0-9]+$/, "");
-      if (family === resource) continue;
-      const next = await this.repos.steps.findOne({ where: { status: "queued", wakeKind: "slot", wakeKey: family }, order: { createdAt: "ASC" } });
-      if (next) await this.wake(next.id);
+      if (family !== resource) await this.wakeNextInLine(family);
     }
   }
 
-  /** A step that stood in line for one of the host's places for jobs and does not take it: the next in line is told, which would wait for the sweep else. */
-  private async passPlaceOn(step: WorkflowStep, hostId: string): Promise<void> {
-    const family = jobFamily(hostId);
-    if (step.wakeKind === "slot" && step.wakeKey === family) await this.wakeSlotWaiters([`${family}#0`]);
+  /**
+   * A step that was woken for one of the places `family` has looked. ⚠ IT NEED NOT HAVE TAKEN ONE: its run is paused, the host is too
+   * busy for it, an earlier job holds it back, it failed or is gone. Nobody can say that before the look, so after it, while a place is
+   * free, the next in line is woken, which would wait for the sweep else. Two that came free at once are given out this way too.
+   *
+   * ⚠ ALWAYS TO THE ONE BEHIND, never back to the front: so it ends at the end of the line, also when nobody there can go. Who passed it on
+   * keeps its place in the line, and is the first to be woken again.
+   */
+  private async passPlaceOn(stepId: string, family: string): Promise<void> {
+    if (!(await this.deps.slots.anyFree(placesOf(family)))) return;
+    const from = await this.repos.steps.findOne({ where: { id: stepId }, select: { id: true, createdAt: true } });
+    await this.wakeNextInLine(family, from);
+  }
+
+  /**
+   * A step has just gone back in line. ⚠ WHAT IT WAITS FOR CAN HAVE GONE AWAY WHILE IT WAS STILL `running`: whoever looked through the
+   * line then did not find it there, and nobody looks again before the sweep. So it is asked once more from the line: a place that is free
+   * now is offered to the front of it, as ever, and an earlier job that is gone holds this step no longer. ⚠ NOTHING IS WOKEN WHILE THE ANSWER
+   * IS STILL NO, so a full host costs one read for each step that goes back.
+   */
+  private async freeMeanwhile(run: WorkflowRun, step: WorkflowStep, { wakeKey, hostId }: { wakeKey: string; hostId: string }): Promise<void> {
+    if (wakeKey !== jobHostKey(hostId)) {
+      if (await this.deps.slots.anyFree(placesOf(wakeKey))) await this.wakeNextInLine(wakeKey);
+    } else if (!(await this.agentRuns.earlier(hostId, run.workflowId))) await this.wake(step.id);
+  }
+
+  /**
+   * Wakes the oldest step in line for one of the places `family`, or the oldest behind the step `from`. The order is made here and not by
+   * the database: one keeps a time finer than it is read, so that a step could stand behind itself.
+   */
+  private async wakeNextInLine(family: string, from: PlaceInLine | null = null): Promise<void> {
+    const line: PlaceInLine[] = await this.repos.steps.find({ where: { status: "queued", wakeKind: "slot", wakeKey: family }, select: { id: true, createdAt: true } });
+    const next = line.filter((step) => !from || inOrder(from, step) < 0).sort(inOrder)[0];
+    if (next) await this.wake(next.id, 0, true, family);
   }
 
   /** A session dispatch reached its outcome: the step that sent it looks again. */

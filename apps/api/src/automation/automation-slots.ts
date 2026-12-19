@@ -1,4 +1,4 @@
-import { In, IsNull, LessThan, MoreThan, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { recordAudit } from "../common/audit-text";
@@ -184,6 +184,11 @@ export class AutomationSlots {
     if (!given) return given === null ? null : [];
     this.ended([given], "released");
     return [given.resource];
+  }
+
+  /** Whether one of `resources` can be taken now: nobody holds it, or only a claim past its time, which the next one clears (`claim`). */
+  async anyFree(resources: readonly string[]): Promise<boolean> {
+    return (await this.slots.count({ where: { resource: In([...resources]), expiresAt: MoreThanOrEqual(new Date(this.now())) } })) < resources.length;
   }
 
   async holder(resource: string): Promise<AutomationSlot | null> {
