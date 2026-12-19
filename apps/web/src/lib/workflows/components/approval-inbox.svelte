@@ -69,12 +69,13 @@
     </Popover.Trigger>
     <Popover.Content
       {align}
+      collisionPadding={8}
       class="grid max-h-[min(70dvh,var(--bits-popover-content-available-height))] w-96 max-w-[calc(100vw-1rem)] gap-2 overflow-y-auto p-2"
       data-testid="workflow-inbox-panel"
     >
-      <p class="px-1 text-sm font-medium">{copy.inbox}</p>
+      <p class="px-2 text-sm font-medium">{copy.inbox}</p>
       {#if approvals.state === "failed"}
-        <p class="text-status-danger px-1 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
+        <p class="text-status-danger px-2 text-xs" data-testid="workflow-inbox-failed">{copy.failed}</p>
       {/if}
       {#if count === 0 && asking.length === 0 && approvals.state === "ok"}
         <div class="text-muted-foreground flex flex-col items-center gap-2 px-1 py-3 text-center text-sm" data-testid="workflow-inbox-empty">

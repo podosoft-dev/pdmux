@@ -76,3 +76,24 @@ test("[TC-PDAUTO-448] many sessions scroll inside the panel, with the way to the
   await expect(page.getByTestId("workflow-inbox-open-list")).toBeInViewport();
   await shot(page, "inbox-many-390");
 });
+
+for (const width of [390, 320]) {
+  test(`[TC-PDAUTO-473] the popup keeps clear of both screen edges and its lines share one left edge (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    // On the phone's home page two more buttons stand right of this one.
+    await page.addInitScript(() => addEventListener("DOMContentLoaded", () => document.head.insertAdjacentHTML("beforeend", "<style>[data-testid='workflow-inbox'] { margin-inline-end: 88px }</style>")));
+    await open(page, "lang=ko&waiting=2");
+    const box = (await panel(page).boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(7.5);
+    expect(width - box.x - box.width).toBeGreaterThanOrEqual(7.5);
+    const left = (locator: ReturnType<Page["locator"]>) => locator.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getBoundingClientRect().left;
+    });
+    await shot(page, `inbox-edges-${width}`);
+    const title = await left(panel(page).locator("> p").first());
+    expect(Math.abs(title - (await left(page.getByTestId("workflow-inbox-sessions").locator("> p"))))).toBeLessThan(1);
+    expect(await clipped(page, "[data-testid=workflow-inbox-panel]")).toEqual([]);
+  });
+}
