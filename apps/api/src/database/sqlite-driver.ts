@@ -76,6 +76,11 @@ export class BunSqliteDatabaseAdapter {
     return this.database.query<Record<string, unknown>, []>(`PRAGMA ${source}`).all();
   }
 
+  /** Takes back the transaction the connection is in, if it is in one: SQLite ends one itself on a full disk. */
+  takeBack(): void {
+    if (this.database.inTransaction) this.database.run("ROLLBACK");
+  }
+
   close(): void {
     this.database.close();
   }
@@ -129,6 +134,8 @@ class ConnectionTurns {
 class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
   /** Ends this runner's turn; set while its transaction is open. */
   private endTurn: (() => void) | null = null;
+  /** The queries of that transaction which are not done. */
+  private readonly inside = new Set<Promise<unknown>>();
 
   constructor(driver: PdmuxSqliteDriver, private readonly turns: ConnectionTurns, statements: Map<string, unknown>) {
     super(driver);
@@ -137,7 +144,15 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
   }
 
   override async query(query: string, parameters?: unknown[], useStructuredResult?: boolean): ReturnType<BetterSqlite3QueryRunner["query"]> {
-    if (this.endTurn) return super.query(query, parameters, useStructuredResult);
+    if (this.endTurn) {
+      const asked = super.query(query, parameters, useStructuredResult);
+      this.inside.add(asked);
+      try {
+        return await asked;
+      } finally {
+        this.inside.delete(asked);
+      }
+    }
     const end = await this.turns.take();
     try {
       return await super.query(query, parameters, useStructuredResult);
@@ -154,7 +169,7 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
       await super.startTransaction(isolationLevel);
     } catch (error: unknown) {
       // Where BEGIN went through and what listens to it failed, the rollback that follows ends the turn.
-      if (this.transactionDepth === 0) this.giveTurnBack();
+      if (this.transactionDepth === 0 || this.isReleased) this.leave();
       throw error;
     }
   }
@@ -162,7 +177,7 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
   override async commitTransaction(): Promise<void> {
     await super.commitTransaction();
     // ⚠ A COMMIT THAT FAILED KEEPS THE TURN: its transaction is still open, and the rollback that follows ends it.
-    if (!this.isTransactionActive) this.giveTurnBack();
+    if (!this.isTransactionActive) this.leave();
   }
 
   override async rollbackTransaction(): Promise<void> {
@@ -170,13 +185,33 @@ class PdmuxSqliteQueryRunner extends BetterSqlite3QueryRunner {
     try {
       await super.rollbackTransaction();
     } finally {
-      if (outermost) this.giveTurnBack();
+      // Also where the rollback fails: SQLite had ended the transaction itself, on a full disk for one.
+      if (outermost) this.leave();
     }
   }
 
-  private giveTurnBack(): void {
-    this.endTurn?.();
-    this.endTurn = null;
+  /**
+   * ⚠ A RUNNER MAY BE RELEASED WITH ITS TRANSACTION OPEN. Of two transactions inside one, begun together, TypeORM
+   * gives both the same savepoint, and when one fails it takes back neither, nor the one around them. The turn kept
+   * then would keep every later query of the process waiting. As on a PostgreSQL pool, a runner that was released runs
+   * nothing more: a part still at work would write outside the transaction it was in.
+   */
+  override async release(): Promise<void> {
+    this.isReleased = true;
+    await Promise.allSettled(this.inside);
+    this.leave();
+    await super.release();
+  }
+
+  /** Gives the turn back, if this runner has it, with no transaction left open for the next caller to be in. */
+  private leave(): void {
+    if (!this.endTurn) return;
+    try {
+      (this.driver.databaseConnection as BunSqliteDatabaseAdapter).takeBack();
+    } finally {
+      this.endTurn();
+      this.endTurn = null;
+    }
   }
 }
 

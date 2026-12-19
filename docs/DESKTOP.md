@@ -41,7 +41,8 @@ SQLite stores PodoKit authentication tables, module settings and audit entries a
 TypeORM entities. PostgreSQL JSON, timestamp, and array entity metadata is translated by one SQLite
 driver adapter, keeping repository and service code shared. SQLite has one connection, and the adapter
 lets a transaction have it from its beginning to its end while other queries wait for their turn, as if
-each had a connection of its own; code inside a transaction uses only the manager it is given. Raw SQL writes bind JSON strings and
+each had a connection of its own; code inside a transaction uses only the manager it is given. A
+transaction still open when the code that began it is done with it is rolled back. Raw SQL writes bind JSON strings and
 ISO timestamps explicitly, including audit metadata and runtime authentication settings.
 Desktop startup is idempotent: Better
 Auth migrations and application schema synchronization can run again after an interrupted update.

@@ -123,6 +123,58 @@ describe("what else writes at the moment a claim is refused", () => {
   });
 });
 
+describe("a transaction nobody ends", () => {
+  /** The next query of somebody else, or "waits" when it never gets its turn. */
+  const next = (): Promise<string[] | "waits"> => Promise.race([layouts.find().then((found) => found.map((row) => row.name)), Bun.sleep(1_000).then(() => "waits" as const)]);
+
+  it("[TC-PDAUTO-458] is taken back when its runner is released, and the next caller has its turn", async () => {
+    const runner = db.createQueryRunner();
+    await runner.startTransaction();
+    await runner.manager.insert(UserLayout, layout("open"));
+    await runner.release();
+    expect(await next()).toEqual([]);
+    await expect(runner.query("SELECT 1")).rejects.toThrow("released");
+    await expect(runner.startTransaction()).rejects.toThrow("released");
+    expect(await next()).toEqual([]);
+    expect(await slots.claim([claimOf("after")])).toBe(true);
+  });
+
+  it("[TC-PDAUTO-458] of two begun together inside one the failure of either takes back all, what is still at work too", async () => {
+    await db.query("CREATE TABLE IF NOT EXISTS part (number integer)");
+    let working: Promise<unknown> = Promise.resolve();
+    const failed = db.transaction(async (manager) => {
+      await manager.insert(UserLayout, layout("around"));
+      working = manager.transaction(async (inner) => {
+        // Each a statement of its own, prepared anew: one is under way whenever the other part fails.
+        for (let index = 0; index < 50; index += 1) await inner.query(`INSERT INTO part VALUES (${index})`);
+      });
+      await Promise.all([working, manager.transaction(() => Promise.reject(new Error("the other part")))]);
+    });
+    await expect(failed).rejects.toThrow("the other part");
+    await expect(working).rejects.toThrow();
+    expect(await next()).toEqual([]);
+    expect(await db.query<unknown[]>("SELECT number FROM part")).toEqual([]);
+    expect(await slots.claim([claimOf("after")])).toBe(true);
+  });
+
+  it("[TC-PDAUTO-458] SQLite ended itself, its disk full, gives the turn back before its runner is released", async () => {
+    const [pages] = await db.query<Array<{ page_count: number }>>("PRAGMA page_count");
+    await db.query(`PRAGMA max_page_count = ${(pages?.page_count ?? 0) + 2}`);
+    const runner = db.createQueryRunner();
+    try {
+      await runner.startTransaction();
+      const fill = async (): Promise<void> => { for (let index = 0; index < 50; index += 1) await runner.manager.insert(UserLayout, { ...layout(`big-${index}`), payload: { text: "x".repeat(8_000) } }); };
+      await expect(fill()).rejects.toThrow("full");
+      await expect(runner.rollbackTransaction()).rejects.toThrow("no transaction is active");
+      expect(await next()).toEqual([]);
+    } finally {
+      await runner.release();
+      await db.query("PRAGMA max_page_count = 1073741823");
+    }
+    expect(await slots.claim([claimOf("after")])).toBe(true);
+  });
+});
+
 describe("the statements of the one connection", () => {
   it("[TC-PDAUTO-458] are prepared once for every caller, and anew after the database was closed", async () => {
     const own = createAppDataSource(createDataSourceOptions({ DATABASE_PROVIDER: "sqlite", DATABASE_URL: `sqlite://${join(root, "again.sqlite")}` }));
