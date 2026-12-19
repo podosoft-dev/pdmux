@@ -66,3 +66,31 @@ test.describe('[TC-PDAUTO-028] the usage hint never changes its row', () => {
 		}
 	});
 });
+
+test.describe('[TC-PDWEB-140] the usage hint between two other rows', () => {
+	test.skip(!enabled, 'set PDMUX_BROWSER_TEST=1 to run the browser geometry checks');
+
+	test('a 44px control takes presses over its whole 44px, the part that lies over its neighbours too', async ({ page }) => {
+		await page.goto('/');
+		await page.waitForSelector('[data-pdmux-grid]');
+		const pressed = await page.evaluate(() => {
+			const list = document.createElement('ul');
+			list.className = 'pdmux pdmux-widget';
+			list.style.cssText = 'position:fixed;left:40px;top:40px;width:243px;list-style:none;margin:0;padding:0;z-index:9';
+			const row = (name: string, hint: string): string =>
+				`<li class="pdmux-row" data-pdmux-agent="${name}"><span class="pdmux-agent-label">${name}</span><b class="pdmux-agent-count">2</b>` +
+				`<span class="pdmux-meta" data-pdmux-empty="usage">no budget reported</span>${hint}</li>`;
+			list.innerHTML = row('gemini', '') + row('claude', '<span class="pdmux-usage-hint"><button type="button" style="width:44px;height:44px;padding:0;border:0"></button></span>') + row('codex', '');
+			document.body.append(list);
+			const button = list.querySelector('button')!;
+			const box = button.getBoundingClientRect();
+			const lands = (x: number, y: number): boolean => document.elementFromPoint(x, y) === button;
+			const middle = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+			const count = (at: (step: number) => boolean): number => Array.from({ length: 44 }, (_, step) => at(step)).filter(Boolean).length;
+			const result = { drawn: [box.width, box.height], across: count((step) => lands(box.left + step + 0.5, middle.y)), down: count((step) => lands(middle.x, box.top + step + 0.5)) };
+			list.remove();
+			return result;
+		});
+		expect(pressed).toEqual({ drawn: [44, 44], across: 44, down: 44 });
+	});
+});

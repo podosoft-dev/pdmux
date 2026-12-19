@@ -1425,8 +1425,11 @@ button.pdmux-card-pane:focus-visible {
    overflows it: a pointer button is 24px and a touch target 44px, both taller than the line.
    Letting either set the height grew the row on a phone (21px to 38px), and because the name
    and count sit at the top while the sentence is centred, the sentence dropped below them
-   (2026-12-10, 320px). The row stays the height of its text. */
+   (2026-12-10, 320px). The row stays the height of its text.
+   `relative` draws the control over the rows beside it: the next row came later and took the
+   presses on the control's lower edge (35px of 44 left, 2026-12-18). */
 .pdmux-usage-hint {
+	position: relative;
 	flex: none;
 	display: inline-flex;
 	align-items: center;
