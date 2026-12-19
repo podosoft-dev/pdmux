@@ -129,7 +129,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   };
   const answer = async (dispatch: SessionDispatchService, hostId: string, sent: Extract<AgentDownstream, { type: "dispatch" }>["dispatch"]): Promise<void> => {
     const ref: NoteSessionRef = { hostId, backend: sent.backend, sessionKey: (sent.backend === "native" ? sent.sessionId : sent.tmuxId) ?? "" };
-    const host = await hosts.get(ORG, hostId);
+    const host = await db.getRepository(Host).findOneByOrFail({ id: hostId });
     const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, ref.backend) === ref.sessionKey);
     const seen = live.get(sessionSenderKey(ref)) ?? session?.activity?.state ?? "shell";
     if (seen !== "idle") {
@@ -145,7 +145,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
     typed, frames, audited, state, live, process,
     async beat(hostId: string, sessions: MuxSession[], on: CallsProcess = first): Promise<void> {
       await h.report(hostId, sessions);
-      const host = await hosts.get(ORG, hostId);
+      const host = await db.getRepository(Host).findOneByOrFail({ id: hostId });
       for (const session of sessions) {
         const backend = session.backend ?? "tmux";
         live.delete(sessionSenderKey({ hostId, backend, sessionKey: sessionKeyOf(session, backend) ?? "" }));

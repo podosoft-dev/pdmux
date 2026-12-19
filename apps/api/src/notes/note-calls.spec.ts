@@ -4,6 +4,7 @@ import type { MuxSession } from "@pdmux/protocol";
 import { AgentIngestService } from "../agents/agent-ingest.service";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { tmux } from "../claims/testing/claims-harness";
+import { Host } from "../hosts/host.entity";
 import { NoteWaiting } from "./note-waiting";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
 import { HOST_A, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness } from "./testing/note-calls-harness";
@@ -59,6 +60,7 @@ describe("[TC-PDCOORD-204] a host's report reaches the notice and the wake, in i
   it("[TC-PDCOORD-204] what an organization the host left behind holds for it sets off nothing", async () => {
     const h = await harness();
     // The host is another organization's now; the note and the switch were given by the old one.
+    await h.db.getRepository(Host).update({ id: HOST_A }, { organizationId: "org-2" });
     await idle(h, ingestOf(h, "org-2"));
     expect([h.notified, await h.wakes()]).toEqual([[], []]);
     // Its own switch, with the old organization's note: still nothing of its own waits.
