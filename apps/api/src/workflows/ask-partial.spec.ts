@@ -1,14 +1,14 @@
 import { describe, expect, it } from "bun:test";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 import type { MuxAsk } from "@pdmux/protocol";
-import { PARTIAL_REASON, PARTIAL_WORDS } from "./ask-decide";
+import { PARTIAL_FILE_REASON, PARTIAL_REASON, PARTIAL_WORDS, partialRefusal } from "./ask-decide";
 import { HELD_REASON, withQuestions, type DeskPort, type DeskResult, type DeskStep } from "./ask-desk";
 
 type Run = { id: string; dryRun: boolean };
 type Session = { hostId: string };
 
 /** A desk on a task step with the judge and the agent faked; `delivered` are the agent's answers to each press, in order. */
-function harness(opts: { absent?: boolean; hookedDesk?: boolean } = {}) {
+function harness(opts: { absent?: boolean; hookedDesk?: boolean; resultFile?: string } = {}) {
   const calls: string[] = [];
   const sent: { text: string; act: string }[] = [];
   let now = 1_000_000;
@@ -41,6 +41,7 @@ function harness(opts: { absent?: boolean; hookedDesk?: boolean } = {}) {
     allowed: (_r, _s, _h, entry) => calls.push(`audit:${entry.decision}:${entry.by}`),
     hasBranch: () => false,
     hooksAbsent: async () => opts.absent === true,
+    resultFile: () => opts.resultFile ?? null,
   };
   const node = { id: "task", type: "agent.task", config: { session: "pick", text: "x", questions: { by: "ai" } }, position: { x: 0, y: 0 } } as unknown as WorkflowNode;
   const definition = { nodes: [node], edges: [] } as unknown as WorkflowDefinition;
@@ -62,8 +63,8 @@ const waitingNoAsk: DeskResult = { kind: "done", status: "succeeded", branch: "w
 const running: DeskResult = { kind: "wait", wakeKind: "session" };
 
 /** One question: the judge allows it, the agent says the dialog shows it in part. */
-async function allowedInPart(h: ReturnType<typeof harness>, n: number): Promise<DeskResult> {
-  h.queue(asked(bash(n)));
+async function allowedInPart(h: ReturnType<typeof harness>, n: number, ask: MuxAsk = bash(n)): Promise<DeskResult> {
+  h.queue(asked(ask));
   await h.go(); // the judge
   h.verdict();
   await h.go(); // the AI's allow goes to the agent
@@ -151,5 +152,61 @@ describe("[TC-PDFLOW-690] a turn that goes on without a report ends the 10 s clo
     h.queue(waitingNoAsk);
     const end = await h.go();
     expect({ clock, kind: end.kind, held: h.desk().held?.why ?? null }).toEqual({ clock: null, kind: "wait", held: null });
+  });
+});
+
+describe("[TC-PDAUTO-454] a Write or an Edit its dialog shows only in part: pdmux refuses it and asks for smaller pieces", () => {
+  const path = "/home/user/practice/words.txt";
+  const file = (tool: "Write" | "Edit", n: number, text = path): MuxAsk => ({ kind: "permission", tool, text, questions: [], id: `f${n}` });
+
+  it("the AI's allow is not repeated: a refusal in pdmux's own words, at no cost, and the turn goes on", async () => {
+    for (const tool of ["Write", "Edit"] as const) {
+      const h = harness();
+      await allowedInPart(h, 1, file(tool, 1));
+      expect(h.sent.map((s) => s.act)).toEqual(["allow", "refuse"]);
+      expect(h.sent[1]?.text).toBe(
+        "pdmux can check what you write to a file only when its question shows all of it. Do it in smaller pieces: write at most 10 lines of at most 70 characters first, then add or change the rest with the Edit tool, at most 6 lines at a time.",
+      );
+      h.queue(running);
+      await h.go();
+      expect(h.desk().held).toBeNull();
+      expect(h.desk().decisions.at(-1)).toMatchObject({ by: "pdmux", reason: PARTIAL_FILE_REASON, costUsd: null });
+    }
+  });
+
+  it("the piece written next to the same path is judged like any other Write", async () => {
+    const h = harness();
+    await allowedInPart(h, 1, file("Write", 1));
+    h.queue(asked(file("Write", 2)));
+    await h.go();
+    h.verdict();
+    await h.go();
+    expect(h.sent.map((s) => s.act)).toEqual(["allow", "refuse", "allow"]);
+  });
+
+  it("commands and files are counted together, and the third goes to a person", async () => {
+    const h = harness();
+    await allowedInPart(h, 1);
+    await h.go();
+    await allowedInPart(h, 2, file("Write", 2));
+    await h.go();
+    await allowedInPart(h, 3, file("Edit", 3));
+    expect(h.sent.filter((s) => s.act === "refuse").map((s) => s.text)).toEqual([PARTIAL_WORDS, partialRefusal(file("Write", 2), null).words]);
+    expect(h.desk().held?.why).toBe("partial");
+  });
+
+  it("the step's result file, which takes no Edit, is asked for whole and shorter", async () => {
+    const resultFile = "~/.pdmux/run/result.md";
+    const h = harness({ resultFile });
+    // pdmux allows its own file without a judge; the agent shows it in part.
+    h.queue(asked(file("Write", 1, "/home/user/.pdmux/run/result.md")));
+    await h.go();
+    h.deliver(partial);
+    await h.go();
+    expect(h.calls).not.toContain("judge");
+    expect(h.sent.map((s) => s.act)).toEqual(["allow", "refuse"]);
+    expect(h.sent[1]?.text).toContain("This is your result file: write it again, whole, with the Write tool, in at most 10 lines of at most 70 characters.");
+    expect(h.sent[1]?.text).not.toContain("Edit");
+    expect(partialRefusal(file("Write", 2), resultFile).words).toContain("with the Edit tool");
   });
 });

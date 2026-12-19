@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { cutText } from "@pdmux/core";
 import { EXEC_STDIN_MAX, type AgentDispatch, type ExecResult, type MuxAsk } from "@pdmux/protocol";
 import { maskValues } from "./ask-mask";
-import { COMMAND_ADVICE } from "./prompt-added";
+import { COMMAND_ADVICE, COMMAND_FITS, FILE_FITS } from "./prompt-added";
 import { CLI_OUTPUT_FLAGS, JUDGE_DEFAULT_COMMAND, JUDGE_NO_RECORD, readCliResult } from "./judge";
 import { signInOutput, type ApiKeySource } from "./judge-login";
 
@@ -367,14 +367,31 @@ export function askPress(act: Exclude<AskAct, { kind: "person" }>, ask: MuxAsk, 
 }
 
 /**
- * What pdmux types when the CLI's dialog shows only the end of a command (the agent's `ANSWER_PARTIAL`):
- * its own words, no judge. ⚠ THE SIZE FITS A TERMINAL OF 80 × 24 (`COMMAND_FITS`), and a prompt whose
+ * What pdmux types when the CLI's dialog shows only the end of a command (the agent's `ANSWER_PARTIAL`;
+ * `partialRefusal` for a file): its own words, no judge. ⚠ THE SIZE FITS A TERMINAL OF 80 × 24 (`COMMAND_FITS`), and a prompt whose
  * questions an AI answers was told the same before the work (`PROMPT_ADDED`).
  */
 export const PARTIAL_WORDS = `pdmux can check a command only when its question shows all of it. ${COMMAND_ADVICE}`;
 
 /** The reason a decision gives when pdmux refused a command its dialog showed only in part; the run page says it in the reader's language. */
 export const PARTIAL_REASON = "pdmux refused it: the CLI's dialog showed only a part of the command, and pdmux allows only what it can check whole";
+
+/** `PARTIAL_REASON` for a Write or an Edit. */
+export const PARTIAL_FILE_REASON = "pdmux refused it: the CLI's dialog showed only a part of what it writes to the file, and pdmux allows only what it can check whole";
+
+/**
+ * What pdmux types, and the reason it records, when the dialog of `ask` shows only its end: for a command
+ * `PARTIAL_WORDS`; for a Write or an Edit to do it in pieces whose questions fit (`FILE_FITS`). The step's own
+ * result file takes only a Write (`ownResultFile`), so it cannot grow piece by piece: the CLI writes it whole, shorter.
+ */
+export function partialRefusal(ask: MuxAsk, resultFile: string | null): { words: string; reason: string } {
+  if (ask.tool !== "Write" && ask.tool !== "Edit") return { words: PARTIAL_WORDS, reason: PARTIAL_REASON };
+  const size = `at most ${FILE_FITS.lines} lines of at most ${COMMAND_FITS.characters} characters`;
+  const how = ownResultFile(ask, resultFile)
+    ? `This is your result file: write it again, whole, with the Write tool, in ${size}.`
+    : `Do it in smaller pieces: write ${size} first, then add or change the rest with the Edit tool, at most ${FILE_FITS.changed} lines at a time.`;
+  return { words: `pdmux can check what you write to a file only when its question shows all of it. ${how}`, reason: PARTIAL_FILE_REASON };
+}
 
 /**
  * What pdmux types when the AI allowed a write outside the session's working folder (the agent's `ANSWER_OUTSIDE`):

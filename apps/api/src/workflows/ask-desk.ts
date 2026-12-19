@@ -3,7 +3,7 @@ import { QUESTIONS_REPEAT_LIMIT, readQuestions, type QuestionsConfig } from "@pd
 import { muxAskSchema, type ExecResult, type MuxActivity, type MuxAsk } from "@pdmux/protocol";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 import { personAnswerOutput } from "./person-answer";
-import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OUTSIDE_REASON, outsideWords, OWN_FILE_REASON, OWN_REFUSALS, ownRefusal, PARTIAL_REASON, PARTIAL_WORDS, ownResultFile, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict, type OwnRefusal } from "./ask-decide";
+import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OUTSIDE_REASON, outsideWords, OWN_FILE_REASON, OWN_REFUSALS, ownRefusal, ownResultFile, partialRefusal, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict, type OwnRefusal } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
 import { withAnswer, type JudgeApiKey } from "./judge-login";
@@ -579,7 +579,7 @@ class Desk<Run, Step extends DeskStep, Session> {
 
   /**
    * The agent did not press what the AI allowed, for a reason pdmux can tell the CLI itself: the dialog shows only
-   * the end of the command (`ANSWER_PARTIAL`), or the file is outside the working folder (`ANSWER_OUTSIDE`). pdmux
+   * the end of the command or of what is written to a file (`ANSWER_PARTIAL`), or the file is outside the working folder (`ANSWER_OUTSIDE`). pdmux
    * refuses it with its own words, no judge, by `pdmux`, and the turn goes on. ⚠ A REFUSAL IS ALL IT SENDS: the
    * agent's check stands, and nothing here allows what it kept back. After `OWN_REFUSALS` of that kind in this step
    * the question is a person's, saying why. The count is saved before the refusal leaves.
@@ -587,10 +587,11 @@ class Desk<Run, Step extends DeskStep, Session> {
   private async refuse(why: OwnRefusal, ask: MuxAsk, cost: { costUsd: number | null; durationMs: number | null }): Promise<DeskResult> {
     const count = (this.desk[why] ?? 0) + 1;
     if (count > OWN_REFUSALS) return this.hold(ask, why, HELD_REASON[why], cost);
+    const resultFile = this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null;
     const own =
       why === "partial"
-        ? { words: PARTIAL_WORDS, reason: PARTIAL_REASON, counted: { partial: count } }
-        : { words: outsideWords(this.port.resultFile?.(this.context.run, this.context.node, this.step) ?? null), reason: OUTSIDE_REASON, counted: { outside: count } };
+        ? { ...partialRefusal(ask, resultFile), counted: { partial: count } }
+        : { words: outsideWords(resultFile), reason: OUTSIDE_REASON, counted: { outside: count } };
     const press = askPress({ kind: "refuse", words: own.words }, ask, "manual");
     const verdict = { reason: own.reason, costUsd: null, durationMs: null, by: "pdmux" as const, refused: why };
     if (!(await this.save({ phase: "answer", ask, press, verdict, judgeUntil: null, ...own.counted }))) return this.conflict();
@@ -632,7 +633,7 @@ export const HELD_REASON: Record<AskHeld, string> = {
   max: "This step asked the AI as many times as it may",
   "agent-too-old": "The host's agent is too old to name each question it holds; update it from the dashboard",
   moved: "A person answered in the terminal, or the CLI went on, before the AI's answer went in, so nothing was pressed",
-  partial: "The CLI's dialog showed only a part of the command again after pdmux refused such commands twice in this step, so a person answers",
+  partial: "The CLI's dialog again showed only a part of the command or of what it writes to a file, after pdmux refused that twice in this step, so a person answers",
   outside: "The AI allowed a write outside the session's working folder again after pdmux refused such writes twice in this step, so a person answers",
   "not-pressed": "The agent did not press the answer",
   "auto-mode": "In auto mode a permission the CLI still asks for is a person's; the AI may not allow it",

@@ -1,0 +1,24 @@
+ 45 +line_45 = 45
+ 46 +line_46 = 46
+ 47 +line_47 = 47
+ 48 +line_48 = 48
+ 49 +line_49 = 49
+ 50 +line_50 = 50
+ 51 +line_51 = 51
+ 52 +line_52 = 52
+ 53 +line_53 = 53
+ 54 +line_54 = 54
+ 55 +line_55 = 55
+ 56 +line_56 = 56
+ 57 +line_57 = 57
+ 58 +line_58 = 58
+ 59 +line_59 = 59
+ 60 +line_60 = 60
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to make this edit to table.py?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session
+      (shift+tab)
+   3. No
+ ↑ 108 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel

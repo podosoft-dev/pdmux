@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -415,7 +416,7 @@ func dialogIsAsk(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder s
 	}
 	frame, ok := frameOf(lines, rows, mark)
 	if !ok {
-		return cutDialog(lines, rows, ask, other)
+		return cutDialog(lines, rows, ask, folder, other)
 	}
 	if frame.counted() && (ask.Kind != activity.AskPermission || !frame.queued()) {
 		return refuse("ANSWER_QUEUED", "More than one question of the CLI may be open (the dialog shows a counter); a person answers")
@@ -462,17 +463,7 @@ func dialogIsAsk(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder s
 			return other
 		}
 	case fileTools[tool] != nil:
-		if !frame.titled(fileTools[tool]...) || len(frame.body) == 0 || cells(strings.TrimRight(frame.body[0], " ")) >= frame.width-1 {
-			return other
-		}
-		shown := strings.TrimSpace(frame.body[0])
-		if !filepath.IsAbs(shown) {
-			if folder == "" {
-				return other
-			}
-			shown = filepath.Join(folder, shown)
-		}
-		if shown == "" || filepath.Clean(shown) != filepath.Clean(ask.Text) {
+		if !frame.titled(fileTools[tool]...) || len(frame.body) == 0 || !drawnPathIs(frame.body[0], ask.Text, folder, frame.width) {
 			return other
 		}
 	case tool == "WebFetch":
@@ -642,10 +633,23 @@ func (d dispatcher) personSees(seen dispatchLook) error {
 // question and the rows follow, and below the rows the CLI says ` ↑ 4 more lines`.
 var moreLines = regexp.MustCompile(`^\s*↑ \d+ more lines?$`)
 
-// cutDialog is the refusal for a dialog with no frame above its rows. Only one
-// form is told apart (ANSWER_PARTIAL): a Bash dialog whose visible part is
-// exactly the END of the judged command, from the start of one of its lines.
-// On it the agent presses a refusal and never an allow (ask_press.go).
+// What a Write or Edit dialog taller than the terminal shows (Claude Code 2.1.353,
+// 2026-12-19, at 110 and 80 columns by 24 rows): the end of the file's content or of
+// the change, each line behind its number (`  45 word 45`, ` 45 +word`), the bottom
+// fence, `Do you want to create <name>?` (`overwrite` for a file that is there, `make
+// this edit to` for an Edit; the file's own name, never its folder), the rows and
+// ` ↑ N more lines`. With one to three lines cut the title, the path and the top fence
+// are still there, under no rule.
+var (
+	contentLine   = regexp.MustCompile(`^ +\d+(?: |$)`)
+	fileQuestions = map[string][]string{"Write": {"create", "overwrite"}, "Edit": {"make this edit to"}}
+)
+
+// cutDialog is the refusal for a dialog with no frame above its rows. Two forms
+// are told apart (ANSWER_PARTIAL): a Bash dialog whose visible part is exactly the
+// END of the judged command, from the start of one of its lines, and a Write or
+// Edit dialog whose question names the judged file (cutFileDialog). On them the
+// agent presses a refusal and never an allow (ask_press.go).
 //
 // ⚠ ONLY ON THE RIGHT DIALOG. Every screen line above the bottom fence is a
 // line of the command (no rule, no title, no other fence); between that fence
@@ -654,8 +658,9 @@ var moreLines = regexp.MustCompile(`^\s*↑ \d+ more lines?$`)
 // part that starts inside a line of the command, or the whole command, is no
 // end of it. Never seen: a dialog that shows the BEGINNING of a command; it
 // is a person's.
-func cutDialog(lines []string, rows dialogRows, ask *protocol.MuxAsk, other error) error {
-	if ask.Kind != activity.AskPermission || deref(ask.Tool) != "Bash" || rows.top <= 0 || rows.top > len(lines) {
+func cutDialog(lines []string, rows dialogRows, ask *protocol.MuxAsk, folder string, other error) error {
+	tool := deref(ask.Tool)
+	if ask.Kind != activity.AskPermission || tool != "Bash" && fileQuestions[tool] == nil || rows.top <= 0 || rows.top > len(lines) {
 		return other
 	}
 	for _, text := range askTexts(ask) {
@@ -663,10 +668,18 @@ func cutDialog(lines []string, rows dialogRows, ask *protocol.MuxAsk, other erro
 			return refuse("ANSWER_DRAWN", "The question holds %s, which could pass for the dialog's own; a person answers", why)
 		}
 	}
-	fence := -1
+	questions := []string{"Do you want to proceed?"}
+	if tool != "Bash" {
+		questions = nil
+		for _, what := range fileQuestions[tool] {
+			questions = append(questions, "Do you want to "+what+" "+filepath.Base(ask.Text)+"?")
+		}
+	}
+	fence, asked := -1, false
 	for i := rows.top - 1; i >= 0; i-- {
 		line := strings.TrimRight(lines[i], " ")
-		if line == "" || strings.TrimSpace(line) == "Do you want to proceed?" {
+		if line == "" || slices.Contains(questions, strings.TrimSpace(line)) {
+			asked = asked || line != ""
 			continue
 		}
 		if isRule(line, '╌') && strings.HasPrefix(line, "╌") {
@@ -693,6 +706,12 @@ func cutDialog(lines []string, rows dialogRows, ask *protocol.MuxAsk, other erro
 		return other
 	}
 	shown := lines[:fence]
+	if tool != "Bash" {
+		if !asked || !cutFileDialog(shown, tool, ask.Text, folder) {
+			return other
+		}
+		return refuse("ANSWER_PARTIAL", "The dialog shows only the end of what is written to the file; nothing but a refusal is pressed on it")
+	}
 	for _, line := range shown {
 		if line = strings.TrimRight(line, " "); line != " │" && !strings.HasPrefix(line, " │ ") {
 			return other
@@ -711,4 +730,54 @@ func cutDialog(lines []string, rows dialogRows, ask *protocol.MuxAsk, other erro
 		at += next + 1
 	}
 	return other
+}
+
+// cutFileDialog is whether shown, the screen above the bottom fence, is the end of a
+// Write or Edit dialog for path: lines of content, each with its number or going on
+// from the one above, after what the cut left of the dialog's head. The content is
+// not compared: the ask holds the path alone. The question below names the file, and
+// a refusal is all that is ever pressed here.
+func cutFileDialog(shown []string, tool, path, folder string) bool {
+	for i, line := range shown[:min(3, len(shown))] {
+		if !isRule(line, '╌') || !strings.HasPrefix(line, "╌") {
+			continue
+		}
+		if i > 0 && !drawnPathIs(shown[i-1], path, folder, cells(strings.TrimRight(line, " "))) {
+			return false
+		}
+		if i > 1 && !(dialogFrame{title: shown[0]}).titled(fileTools[tool]...) {
+			return false
+		}
+		shown = shown[i+1:]
+		break
+	}
+	numbered := false
+	for _, line := range shown {
+		line = strings.TrimRight(line, " ")
+		if line != "" && !strings.HasPrefix(line, " ") || strings.HasPrefix(line, " │") {
+			return false
+		}
+		numbered = numbered || contentLine.MatchString(line)
+	}
+	return numbered
+}
+
+// drawnPathIs is whether line, the one below a Write or Edit dialog's title, shows
+// path: whole, so not up to the dialog's edge, and relative to the CLI's folder
+// unless it is absolute.
+func drawnPathIs(line, path, folder string, width int) bool {
+	if cells(strings.TrimRight(line, " ")) >= width-1 {
+		return false
+	}
+	shown := strings.TrimSpace(line)
+	if shown == "" {
+		return false
+	}
+	if !filepath.IsAbs(shown) {
+		if folder == "" {
+			return false
+		}
+		shown = filepath.Join(folder, shown)
+	}
+	return filepath.Clean(shown) == filepath.Clean(path)
 }

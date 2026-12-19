@@ -9,6 +9,13 @@ import { readQuestions, TASK_TYPE, type WorkflowDefinition, type WorkflowNode } 
  */
 export const COMMAND_FITS = { lines: 10, characters: 70 } as const;
 
+/**
+ * The most a Write and an Edit may be for their question to show all of it, in the same terminal. Measured with
+ * Claude Code 2.1.353 at 80 × 24 on 2026-12-19: a Write of 12 lines shows whole; an Edit draws up to three lines
+ * that stay on each side of the change, and 13 lines in all did not.
+ */
+export const FILE_FITS = { lines: 10, changed: 6 } as const;
+
 /** How to keep a command checkable: what the refusal advises and what a prompt answered by an AI is told first. */
 export const COMMAND_ADVICE = `Keep each command within ${COMMAND_FITS.lines} lines of at most ${COMMAND_FITS.characters} characters; write a longer script into a file inside the working folder first, then run it, one command at a time.`;
 

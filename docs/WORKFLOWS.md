@@ -1064,6 +1064,17 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
   with no counter on the screen. Anything else goes to a person, as before. At most two such
   refusals per step and pass; the third goes to a person (`partial`). A dialog that shows the
   beginning of a command was never seen, and goes to a person.
+- **A file the dialog shows only in part.** A Write or an Edit dialog taller than the terminal shows
+  the end of what is written, each line behind its number, and the same `↑ N more lines` (measured
+  with Claude Code 2.1.353). Nothing the AI allows is pressed on it. pdmux refuses it as it does such
+  a command, counted with them: "pdmux can check what you write to a file only when its question shows
+  all of it. Do it in smaller pieces: write at most 10 lines of at most 70 characters first, then add
+  or change the rest with the Edit tool, at most 6 lines at a time." Both sizes fit a terminal of
+  80 × 24, where an Edit also draws up to three unchanged lines on each side. The step's own result
+  file takes only a Write, so there it asks for the whole file again, in at most 10 lines. The agent
+  presses that refusal only when the question between the dialog's bottom fence and its rows names
+  the judged file, and above the fence there are only numbered lines (and what is left of the
+  dialog's head: its title, and that file's path). Anything else goes to a person.
 - **A write outside the working folder.** When the AI allows a Write or an Edit of a file that, after
   following links and `..`, is outside the CLI's working folder, the agent presses nothing and
   answers `ANSWER_OUTSIDE`. pdmux then refuses it with its own words and no judge (`by` is `pdmux`,

@@ -1,0 +1,24 @@
+  45 word 45
+  46 word 46
+  47 word 47
+  48 word 48
+  49 word 49
+  50 word 50
+  51 word 51
+  52 word 52
+  53 word 53
+  54 word 54
+  55 word 55
+  56 word 56
+  57 word 57
+  58 word 58
+  59 word 59
+  60 word 60
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to create words.txt?
+ ❯ 1. Yes
+   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session
+      (shift+tab)
+   3. No
+ ↑ 48 more lines
+ tab to amend · ctrl+x r to report unwanted prompt · esc to cancel
