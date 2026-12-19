@@ -546,21 +546,30 @@ func (s NoteStore) Read(id string) (*Note, error) {
 	return &note, nil
 }
 
-// Folders are the repositories' folders of the notes kept for sessions other
-// than this one.
-func (s NoteStore) Folders(backend, session string) map[string]bool {
-	folders := map[string]bool{}
+// Firsts are the notes that say who worked in the folders of made, each with
+// the second its worktree was made: of the notes kept for sessions other than
+// this one, the earliest there that is no older than that. An older one is of a
+// worktree that was in the folder before.
+func (s NoteStore) Firsts(backend, session string, made map[string]int64) map[string]*Note {
+	firsts := map[string]*Note{}
 	entries, err := os.ReadDir(s.Dir)
 	if err != nil {
-		return folders
+		return firsts
 	}
 	for _, entry := range entries {
 		note, err := s.Read(strings.TrimSuffix(entry.Name(), ".json"))
-		if err == nil && note.Top != "" && (note.Backend != backend || !strings.EqualFold(note.Session, session)) {
-			folders[filepath.ToSlash(note.Top)] = true
+		if err != nil || note.Backend == backend && strings.EqualFold(note.Session, session) {
+			continue
+		}
+		folder := filepath.ToSlash(note.Top)
+		if second, asked := made[folder]; !asked || note.At/1000 < second {
+			continue
+		}
+		if first := firsts[folder]; first == nil || note.At < first.At {
+			firsts[folder] = note
 		}
 	}
-	return folders
+	return firsts
 }
 
 // Prune drops notes older than NoteMaxAge, and the oldest past noteMaxCount.
@@ -621,9 +630,9 @@ type RunNote struct {
 	Err  error
 	// Backend and Session are the checked session's, compared with the note's.
 	Backend, Session string
-	// Others are the folders noted for other sessions: the work of other runs.
-	// Asked only about a worktree made since the note.
-	Others func() map[string]bool
+	// Others are the first notes of other sessions in worktrees made since the
+	// note (NoteStore.Firsts). Asked only when there is such a worktree.
+	Others func(made map[string]int64) map[string]*Note
 }
 
 // paths are the NUL-separated paths of a git call, and whether the output

@@ -1625,8 +1625,14 @@ outward (a push, a deploy), do not rely on this step: take the permission away f
     Whether a worktree was there is read from the file git writes when it makes one, not from the dates
     in its reflog.
   - **Files left in a worktree made during the run** count in `run-uncommitted`, whoever made the
-    worktree, unless a CLI that pdmux started in another session was started in it: that session's own
-    check answers for them. Ignored files do not count, and neither does a worktree whose folder is gone.
+    worktree, unless pdmux noted the folder for another session there since the worktree was made:
+    that session's own check answers for what changed after its note. Of several such notes the
+    earliest decides. The files it already listed as changed still count for this run, and when it
+    could not list every changed file, one it does not name answers `run-start-partial`. A note from
+    before the worktree was made is about an earlier one in the same folder and changes nothing.
+    Ignored files do not count, and neither does a worktree whose folder is gone. A folder that is
+    there but is no longer that worktree (its `.git` is gone) answers `run-start-partial` too, even
+    inside another repository.
   - **What nobody can be named for counts.** Leaving out work of the run would say it is pushed when
     it is lost, so without that evidence it counts as the run's, and the reason says that pdmux may
     not be able to tell who made it: commits of a worktree made during the run (the run's own, or

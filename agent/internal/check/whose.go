@@ -70,17 +70,26 @@ type headLogs struct {
 	others [][]logEntry
 }
 
-// since is whether the worktree was made after the note, or whether that cannot
-// be told. ⚠ BY THE FILE, NOT BY THE REFLOG: git writes commondir once, when it
-// makes the worktree, while the times in a reflog are whatever
-// GIT_COMMITTER_DATE said. One of the note's own second may have been made by
-// the run.
-func (t otherTree) since(note *Note) bool {
+// made is the second the worktree was made, and whether that can be told; the
+// main worktree was always there. ⚠ BY THE FILE, NOT BY THE REFLOG: git writes
+// commondir once, when it makes the worktree, while the times in a reflog are
+// whatever GIT_COMMITTER_DATE said.
+func (t otherTree) made() (int64, bool) {
 	if t.admin == "" {
-		return false
+		return 0, true
 	}
 	info, err := os.Lstat(filepath.Join(t.admin, "commondir"))
-	return err != nil || info.ModTime().Unix() >= note.At/1000
+	if err != nil {
+		return 0, false
+	}
+	return info.ModTime().Unix(), true
+}
+
+// since is whether the worktree was made after the note, or whether that cannot
+// be told. One of the note's own second may have been made by the run.
+func (t otherTree) since(note *Note) bool {
+	second, ok := t.made()
+	return !ok || second >= note.At/1000
 }
 
 // folder is where the worktree's files are, written as git names a top folder.
@@ -100,37 +109,80 @@ func (t otherTree) folder() (string, error) {
 	return filepath.ToSlash(folder), nil
 }
 
+// status lists what differs from HEAD in the worktree at folder. ⚠ git looks
+// for a repository in the folders above too: in a folder that lost its .git the
+// one around it would answer.
+func (t otherTree) status(ctx context.Context, folder string) ([]statusEntry, error) {
+	g := NewGit(folder)
+	output, _, err := g.call(ctx, gitLocalLimit, []string{"rev-parse", "--absolute-git-dir"}, nil)
+	if err != nil {
+		return nil, err
+	}
+	answering, err := os.Stat(strings.TrimRight(output, "\r\n"))
+	if err != nil {
+		return nil, err
+	}
+	if own, err := os.Stat(t.admin); err != nil || !os.SameFile(own, answering) {
+		return nil, errors.New("not the worktree's repository")
+	}
+	output, _, err = g.call(ctx, gitLocalLimit, statusArgs, nil)
+	if err != nil {
+		return nil, err
+	}
+	return parseStatus(output), nil
+}
+
 // leftInLaterTrees counts the files that differ from HEAD in the worktrees made
-// since the note, and the worktrees that cannot be read. One noted for another
-// session is that run's to answer for. One whose folder is gone holds nothing.
-func (g *Git) leftInLaterTrees(ctx context.Context, note *Note, others func() map[string]bool) (left, unsure int) {
+// since the note, and the worktrees for which that cannot be told. Where another
+// session started, its run answers for what was not changed there before it; what
+// was is this run's. One whose folder is gone holds nothing.
+func (g *Git) leftInLaterTrees(ctx context.Context, note *Note, others func(map[string]int64) map[string]*Note) (left, unsure int) {
 	trees, err := g.otherTrees(ctx, note.Top)
 	if err != nil {
 		return 0, 1
 	}
-	trees = slices.DeleteFunc(trees, func(tree otherTree) bool { return !tree.since(note) })
-	if len(trees) == 0 {
-		return 0, 0
-	}
-	noted := map[string]bool{}
-	if others != nil {
-		noted = others()
-	}
+	later, made := map[string]otherTree{}, map[string]int64{}
 	for _, tree := range trees {
+		if !tree.since(note) {
+			continue
+		}
 		folder, err := tree.folder()
 		if err != nil {
 			unsure++
 			continue
 		}
-		if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) || noted[folder] {
+		if _, err := os.Stat(folder); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		output, _, err := NewGit(folder).call(ctx, gitLocalLimit, statusArgs, nil)
+		later[folder] = tree
+		if second, ok := tree.made(); ok {
+			made[folder] = second
+		}
+	}
+	firsts := map[string]*Note{}
+	if others != nil && len(made) > 0 {
+		firsts = others(made)
+	}
+	for folder, tree := range later {
+		files, err := tree.status(ctx, folder)
 		if err != nil {
 			unsure++
 			continue
 		}
-		left += len(parseStatus(output))
+		first := firsts[folder]
+		unlisted := 0
+		for _, file := range files {
+			if first == nil {
+				left++
+			} else if _, listed := first.Entries[PathKey(file.path)]; listed {
+				left++
+			} else {
+				unlisted++
+			}
+		}
+		if unlisted > 0 && !first.Complete {
+			unsure++
+		}
 	}
 	return left, unsure
 }

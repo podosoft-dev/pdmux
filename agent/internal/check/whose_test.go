@@ -2,6 +2,7 @@ package check
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -235,32 +236,171 @@ func TestRunLaterWorktrees(t *testing.T) {
 		expect(t, changes(t, note), false, ReasonRunStartPartial, 1)
 	})
 
+	// made has the run make the worktree late in root.
+	made := func(t *testing.T, work, root string) string {
+		t.Helper()
+		late := filepath.Join(root, "late")
+		byRun(t, work, "worktree", "add", "-q", "-b", "late", late)
+		return late
+	}
+
 	t.Run("[TC-PDAUTO-462] the worktree another session's run started in is that run's", func(t *testing.T) {
 		work, root := upstreamed(t)
 		note := noted(t, work)
-		late := filepath.Join(root, "late")
-		byRun(t, work, "worktree", "add", "-q", "-b", "late", late)
-		put(t, late, "new.txt", "new\n")
+		late := made(t, work, root)
 		theirs := noted(t, late)
+		put(t, late, "new.txt", "new\n")
 		store := NoteStore{Dir: filepath.Join(root, "notes")}
-		const id = "00000000-0000-4000-8000-000000000001"
-		check := func() protocol.SessionCheckVerdict {
-			t.Helper()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			return runChanges(ctx, runRule(), RunNote{Note: &note, Backend: "tmux", Session: "$1", Others: func() map[string]bool { return store.Folders("tmux", "$1") }})
-		}
 		// Noted for the same session, it is this run's.
-		if err := store.Write(id, theirs, time.Now()); err != nil {
+		keep(t, store, 1, "$1", theirs)
+		expect(t, against(t, note, store), false, ReasonRunUncommitted, 1)
+		keep(t, store, 1, "$2", theirs)
+		expectOwn(t, against(t, note, store), true, ReasonRunClean, 0, 0)
+
+		// Noted in the very second git made the worktree.
+		info, err := os.Stat(filepath.Join(work, ".git", "worktrees", "late", "commondir"))
+		if err != nil {
 			t.Fatal(err)
 		}
-		expect(t, check(), false, ReasonRunUncommitted, 1)
-		theirs.Session = "$2"
-		if err := store.Write(id, theirs, time.Now()); err != nil {
-			t.Fatal(err)
-		}
-		expectOwn(t, check(), true, ReasonRunClean, 0, 0)
+		theirs.At = info.ModTime().Unix() * 1000
+		keep(t, store, 1, "$2", theirs)
+		expectOwn(t, against(t, note, store), true, ReasonRunClean, 0, 0)
 	})
+
+	t.Run("[TC-PDAUTO-462] a note of an earlier worktree in the same folder takes nothing off the run", func(t *testing.T) {
+		work, root := upstreamed(t)
+		late := made(t, work, root)
+		theirs := noted(t, late)
+		theirs.At -= 3_600_000
+		byRun(t, work, "worktree", "remove", late)
+		byRun(t, work, "branch", "-q", "-D", "late")
+		store := NoteStore{Dir: filepath.Join(root, "notes")}
+		keep(t, store, 1, "$2", theirs)
+
+		note := noted(t, work)
+		put(t, made(t, work, root), "lost.txt", "lost\n")
+		expect(t, against(t, note, store), false, ReasonRunUncommitted, 1)
+	})
+
+	t.Run("[TC-PDAUTO-462] what the run left before another session started in the worktree still counts", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		late := made(t, work, root)
+		put(t, late, "lost.txt", "lost\n")
+		store := NoteStore{Dir: filepath.Join(root, "notes")}
+		keep(t, store, 1, "$2", noted(t, late))
+		expect(t, against(t, note, store), false, ReasonRunUncommitted, 1)
+		put(t, late, "theirs.txt", "theirs\n")
+		expect(t, against(t, note, store), false, ReasonRunUncommitted, 1)
+		if err := os.Remove(filepath.Join(late, "lost.txt")); err != nil {
+			t.Fatal(err)
+		}
+		expectOwn(t, against(t, note, store), true, ReasonRunClean, 0, 0)
+	})
+
+	t.Run("[TC-PDAUTO-462] of several sessions noted in the worktree the first one decides", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		late := made(t, work, root)
+		first := noted(t, late)
+		put(t, late, "theirs.txt", "the first session's\n")
+		later := noted(t, late)
+		later.At = first.At + 1
+		store := NoteStore{Dir: filepath.Join(root, "notes")}
+		// Read in the order of their names: the first one in the middle.
+		keep(t, store, 1, "$2", later)
+		keep(t, store, 2, "$3", first)
+		keep(t, store, 3, "$4", later)
+		expectOwn(t, against(t, note, store), true, ReasonRunClean, 0, 0)
+	})
+
+	t.Run("[TC-PDAUTO-462] a note that could not list every file there cannot tell whose the others are", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		late := made(t, work, root)
+		theirs := noted(t, late)
+		theirs.Complete = false
+		store := NoteStore{Dir: filepath.Join(root, "notes")}
+		keep(t, store, 1, "$2", theirs)
+		expectOwn(t, against(t, note, store), true, ReasonRunClean, 0, 0)
+		put(t, late, "somebody.txt", "somebody's\n")
+		expect(t, against(t, note, store), false, ReasonRunStartPartial, 1)
+	})
+
+	t.Run("[TC-PDAUTO-462] another repository around it does not answer for a worktree without its .git", func(t *testing.T) {
+		work, root := upstreamed(t)
+		outer := filepath.Join(root, "outer")
+		runGit(t, root, "init", "-q", "-b", "main", "outer")
+		put(t, outer, ".git/info/exclude", "*\n")
+		note := noted(t, work)
+		late := made(t, work, outer)
+		put(t, late, "lost.txt", "lost\n")
+		if err := os.Remove(filepath.Join(late, ".git")); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, changes(t, note), false, ReasonRunStartPartial, 1)
+	})
+
+	t.Run("[TC-PDAUTO-462] a worktree git's files about it do not tell of is not taken as somebody's", func(t *testing.T) {
+		// When it was made is unknown: it may be the run's.
+		work, other, root := beside(t)
+		note := noted(t, work)
+		commits(t, other, "o.txt")
+		expectOwn(t, changes(t, note), true, ReasonRunClean, 0, 0)
+		if err := os.Remove(filepath.Join(work, ".git", "worktrees", "other", "commondir")); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, changes(t, note), false, ReasonRunUnpushed, 1)
+
+		// Where it is is unknown: what it holds cannot be told.
+		work, root = upstreamed(t)
+		note = noted(t, work)
+		made(t, work, root)
+		if err := os.Remove(filepath.Join(work, ".git", "worktrees", "late", "gitdir")); err != nil {
+			t.Fatal(err)
+		}
+		expect(t, changes(t, note), false, ReasonRunStartPartial, 1)
+	})
+
+	t.Run("[TC-PDAUTO-462] a worktree reached through a link is the folder its own note names", func(t *testing.T) {
+		work, root := upstreamed(t)
+		note := noted(t, work)
+		if err := os.Mkdir(filepath.Join(root, "then"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		made(t, work, filepath.Join(root, "then"))
+		// Its folder moved, and a link was left where git noted it.
+		if err := os.Rename(filepath.Join(root, "then"), filepath.Join(root, "now")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("now", filepath.Join(root, "then")); err != nil {
+			t.Fatal(err)
+		}
+		late := filepath.Join(root, "now", "late")
+		store := NoteStore{Dir: filepath.Join(root, "notes")}
+		keep(t, store, 1, "$2", noted(t, late))
+		put(t, late, "theirs.txt", "theirs\n")
+		expectOwn(t, against(t, note, store), true, ReasonRunClean, 0, 0)
+	})
+}
+
+// keep writes the note as the one kept for a dispatch to the session.
+func keep(t *testing.T, store NoteStore, dispatch int, session string, note Note) {
+	t.Helper()
+	note.Session = session
+	if err := store.Write(fmt.Sprintf("00000000-0000-4000-8000-%012d", dispatch), note, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// against is changes with the notes other sessions keep in store.
+func against(t *testing.T, note Note, store NoteStore) protocol.SessionCheckVerdict {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	return runChanges(ctx, runRule(), RunNote{Note: &note, Backend: "tmux", Session: "$1", Others: func(made map[string]int64) map[string]*Note {
+		return store.Firsts("tmux", "$1", made)
+	}})
 }
 
 func TestRunStashesOfThisWorktree(t *testing.T) {
