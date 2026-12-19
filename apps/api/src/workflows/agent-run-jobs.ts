@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import type { AgentJobStart, AgentJobState, ExecResult } from "@pdmux/protocol";
-import { In, IsNull, type Repository } from "typeorm";
+import { In, IsNull, type EntityManager, type Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
 import type { AuditEntry } from "../audit/audit-events";
@@ -23,6 +23,10 @@ import type { WorkflowRun, WorkflowStep, WorkflowStepStatus } from "./workflow.e
  * ⚠ A JOB'S PLACE ON ITS HOST IS ITS RECORD. The row (`automation_slots`, kind `job`, its id the job's, its holder the step) is there before
  * anything is sent and goes only when the host says the job is gone. So a job whose step has ended, was tried again or was
  * deleted is still known, is asked to stop until it is gone, and keeps its place for as long as it may be running.
+ *
+ * ⚠ A JOB'S END AND ITS PLACE GO IN ONE TRANSACTION (`AutomationSlots.releaseWith`), so a place that is there says that nothing of the
+ * end was written yet, and one that is gone that all of it was. In two, a server that stopped between them heard the same end once
+ * more, after the step had gone on from it: it wrote over what the step came to, or counted the cost a second time.
  *
  * ⚠ AN AGENT'S WORD CAN COME TWICE, LATE OR NOT AT ALL. An end written to a socket that was already dying is found only by
  * asking: every job that is waited for is asked about when its host comes back, and once a minute. Nothing here relies on a
@@ -82,11 +86,12 @@ export interface AgentRunDeps {
   wakePlaces(resources: string[]): Promise<void>;
   /** A step was closed here: its places and its live output go, and its run goes on. */
   closed(step: WorkflowStep): Promise<void>;
-  lateCost(stepId: string, jobId: string, said: Output): Promise<void>;
+  /** Counts what a job cost whose step gave it up, and gives its place back with that; as `releaseWith` answers, and nothing too when there is no cost. */
+  lateCost(stepId: string, jobId: string, said: Output): Promise<string[] | null>;
   /** A command's job is over: its answer goes onto the step, or counts as what came too late, and its place goes back. False when its run is gone. */
   answered(step: WorkflowStep, hostId: string, result: ExecResult & { sent: boolean }): Promise<boolean>;
   /** Runs `write`, which puts an end onto the step, with what this job cost of all that its conversation did (`countingTotal`). */
-  counted(step: Pick<WorkflowStep, "runId">, said: Output, write: (said: Output, steps: Repository<WorkflowStep>) => Promise<boolean>): Promise<void>;
+  counted(within: EntityManager, step: Pick<WorkflowStep, "runId">, said: Output, write: (said: Output, steps: Repository<WorkflowStep>) => Promise<boolean>): Promise<void>;
   runOf(runId: string): Promise<WorkflowRun | null>;
   /** How long the removal of a host waits for its jobs to be gone. */
   leavingMs?: number;
@@ -125,6 +130,12 @@ export function startsJob(step: Pick<WorkflowStep, "nodeType" | "output" | "disp
   if (job) return Boolean(job.again && !job.stop && !job.end);
   return !isCommand(step) && JOB_STEPS.includes(step.nodeType) && step.dispatchId === null;
 }
+
+/**
+ * What is written with the end of a job: the step is due. Its wake follows, but a server that stops first takes that with it, and
+ * the step may have hours to wait by its own times. The sweep looks at one that is due within a minute.
+ */
+export const dueNow = (at: Date): { wakeAt: Date } => ({ wakeAt: at });
 
 /** The key a step waits under until its host is there. */
 export const jobHostKey = (hostId: string): string => `host:${hostId}`;
@@ -342,18 +353,15 @@ export class AgentRunJobs {
     }
     const end = readAgentRunEnd(state);
     if (!end) return;
-    let kept = false;
-    if (step && waited) {
-      await this.deps.counted(step, end.said, async (said, steps) => {
-        const put = await this.put(stepId, jobId, (held) => (held.end ? held : { ...held, ...(held.startedAt === undefined && state.startedAt ? { startedAt: isoOf(state.startedAt) } : {}), end: { ...end, said, endedAt: state.endedAt ? isoOf(state.endedAt) : null } }), steps);
-        kept = put !== "gone";
-        return put === "written";
-      });
-    }
+    let released: string[] | null = [];
+    if (step && waited) released = await this.deps.slots.releaseWith(jobId, (manager) => this.putEnd(manager, step, jobId, state, end));
     // ⚠ ASKED OF THE ROW, NOT OF WHAT WAS READ ABOVE: the step can have given the job up since.
-    if (!kept && step) await this.gone(step, jobId, end);
+    if (step && released?.length === 0) released = await this.gone(step, jobId, end);
+    // The same end, twice: whoever took the place wrote it, and does what follows.
+    if (!released) return;
     this.deps.live?.forget(hostId, jobId);
-    const released = await this.release(jobId);
+    if (released.length > 0) await this.deps.wakePlaces(released);
+    else released = await this.release(jobId);
     // Another step of its workflow may have waited for this one to be gone (`earlier`).
     await this.deps.wakeWaiting(jobHostKey(hostId));
     // ⚠ ONLY WHO GAVE THE PLACE BACK WRITES IT DOWN, AND TELLS THE PAGES: the same end can come twice. They are told here, as the
@@ -364,24 +372,34 @@ export class AgentRunJobs {
     if (waited) await this.deps.wake(stepId);
   }
 
-  /** A job is gone whose step had given it up: the step says so now, and what it cost counts. */
-  private async gone(step: WorkflowStep, jobId: string, end: AgentRunEnd): Promise<void> {
-    if (step.dispatchId !== jobId || !heldJob(step)) {
-      await this.deps.lateCost(step.id, jobId, end.said);
-      return;
-    }
+  /** Puts the end onto the step that waits for it, which is settled by it at its next look; false when it does not wait for it any more. */
+  private async putEnd(within: EntityManager, step: WorkflowStep, jobId: string, state: AgentJobState, end: AgentRunEnd): Promise<boolean> {
+    let kept = false;
+    await this.deps.counted(within, step, end.said, async (said, steps) => {
+      const put = await this.put(step.id, jobId, (held) => (held.end ? held : { ...held, ...(held.startedAt === undefined && state.startedAt ? { startedAt: isoOf(state.startedAt) } : {}), end: { ...end, said, endedAt: state.endedAt ? isoOf(state.endedAt) : null } }), steps);
+      kept = put !== "gone";
+      return put === "written";
+    });
+    return kept;
+  }
+
+  /** A job is gone whose step had given it up: the step says so now, and what it cost counts. As `releaseWith` answers. */
+  private async gone(step: WorkflowStep, jobId: string, end: AgentRunEnd): Promise<string[] | null> {
+    if (step.dispatchId !== jobId || !heldJob(step)) return this.deps.lateCost(step.id, jobId, end.said);
     for (let tries = 0; tries < PATCH_TRIES; tries++) {
       const now = await this.deps.steps.findOne({ where: { id: step.id, dispatchId: jobId } });
-      if (!now) return this.deps.lateCost(step.id, jobId, end.said);
-      // The same end, twice: the step has ended by it.
-      if (!heldJob(now)) return;
-      let moved = false;
-      await this.deps.counted(now, end.said, async (said, steps) => {
-        moved = ((await steps.update({ id: step.id, dispatchId: jobId, updatedAt: now.updatedAt }, stepPatch({ output: { ...now.output, ...said, goneAt: this.date().toISOString() }, updatedAt: this.date() }))).affected ?? 0) > 0;
+      if (!now || !heldJob(now)) return this.deps.lateCost(step.id, jobId, end.said);
+      const released = await this.deps.slots.releaseWith(jobId, async (manager) => {
+        let moved = false;
+        await this.deps.counted(manager, now, end.said, async (said, steps) => {
+          moved = ((await steps.update({ id: step.id, dispatchId: jobId, updatedAt: now.updatedAt }, stepPatch({ output: { ...now.output, ...said, goneAt: this.date().toISOString() }, updatedAt: this.date() }))).affected ?? 0) > 0;
+          return moved;
+        });
         return moved;
       });
-      if (moved) return;
+      if (released?.length !== 0) return released;
     }
+    return [];
   }
 
   /** A host's agent is back: it is asked about every job that is waited for, and told again to stop the others. */
@@ -471,7 +489,10 @@ export class AgentRunJobs {
     return (await this.put(stepId, jobId, change, this.deps.steps)) !== "gone";
   }
 
-  /** `same`: `change` left it as it was. ⚠ READ AGAIN WHEN THE ROW MOVED: a loop and a host's word write it at once. */
+  /**
+   * `same`: `change` left it as it was. With its end the step is due at once (`dueNow`).
+   * ⚠ READ AGAIN WHEN THE ROW MOVED: a loop and a host's word write it at once.
+   */
   private async put(stepId: string, jobId: string, change: (held: HeldJob) => HeldJob, steps: Repository<WorkflowStep>): Promise<"written" | "same" | "gone"> {
     for (let tries = 1; ; tries++) {
       const step = await steps.findOne({ where: { id: stepId, dispatchId: jobId, status: In(ACTIVE) } });
@@ -480,7 +501,7 @@ export class AgentRunJobs {
       const next = change(held);
       if (next === held) return "same";
       const asRead = tries < PATCH_TRIES ? { updatedAt: step.updatedAt } : {};
-      const moved = await steps.update({ id: stepId, dispatchId: jobId, status: In(ACTIVE), ...asRead }, stepPatch({ output: { ...step.output, job: next }, updatedAt: this.date() }));
+      const moved = await steps.update({ id: stepId, dispatchId: jobId, status: In(ACTIVE), ...asRead }, stepPatch({ output: { ...step.output, job: next }, ...(next.end && !held.end ? dueNow(this.date()) : {}), updatedAt: this.date() }));
       if (moved.affected) return "written";
     }
   }

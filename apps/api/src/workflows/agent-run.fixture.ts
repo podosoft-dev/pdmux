@@ -150,3 +150,12 @@ export function runHarnesses(): (view?: () => Partial<HostView>) => Promise<RunH
 
 export const runFlow = (config: Json = {}, node: Json = {}, extra: Json = {}): Json =>
   engineFlow([{ id: "work", type: "agent.run", config: { hostId: HOST, prompt: "Fix it: s3cret", timeLimitMinutes: 60, ...config }, ...node }], [["start", "work"]], extra);
+
+/**
+ * From here on the database refuses this write, so what asks for it comes no further, as a server that stops there. Returns what
+ * ends that. ⚠ IN THE DATABASE, not in a function of the server: it holds whatever the server calls to write.
+ */
+export async function refusing(h: EngineHarness, write: "DELETE ON automation_slots" | "UPDATE ON workflow_steps"): Promise<() => Promise<void>> {
+  await h.versions().query(`CREATE TRIGGER stopped BEFORE ${write} BEGIN SELECT RAISE(ABORT, 'the server went away'); END`);
+  return async () => { await h.versions().query("DROP TRIGGER stopped"); };
+}

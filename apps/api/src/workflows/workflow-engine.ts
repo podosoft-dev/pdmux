@@ -139,7 +139,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
 import { agentRunCommand, agentRunWouldSend, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
-import { AgentRunJobs, conversationBusy, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
+import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -1238,14 +1238,14 @@ export class WorkflowEngine {
         if (!run) return false;
         const node = (await this.runDefinition(run)).definition.nodes.find((candidate) => candidate.id === step.nodeId);
         const reading = node ? execReading(node, step.output) : { command: heldJob(step)?.command ?? "", argCount: 0 };
-        await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, result, reading);
+        await this.finishExec(run, step.id, result.commandId, hostId, reading.command, reading.argCount, result, reading, true);
         return true;
       },
-      lateCost: (stepId, jobId, said) => this.addLateCost(stepId, jobId, totalOfJob(said)),
-      counted: async (step, said, write) => {
+      lateCost: (stepId, jobId, said) => this.addLateCost(stepId, jobId, totalOfJob(said), true),
+      counted: async (within, step, said, write) => {
         const total = conversationTotal(totalOfJob(said));
-        const run = total ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
-        await countingTotal(this.repos.steps.manager, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), (growth, manager) =>
+        const run = total ? await within.getRepository(this.repos.runs.target).findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
+        await countingTotal(within, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), (growth, manager) =>
           // What the conversation cost in all is said where it is more than this job did.
           write(growth && growth.costUsd !== total?.totalCostUsd ? { ...said, costUsd: growth.costUsd, totalCostUsd: total?.totalCostUsd } : said, manager.getRepository(this.repos.steps.target)));
       },
@@ -4488,7 +4488,12 @@ export class WorkflowEngine {
     return true;
   }
 
-  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, { judge, line, read, report, pending }: ExecReading): Promise<void> {
+  /**
+   * What a command answered goes onto its step, is counted and audited, and its place on the host goes back. `job`: it ran detached.
+   * ⚠ A JOB'S END CAN COME MORE THAN ONCE, so its answer is written in the transaction that gives its place back, and who finds
+   * the place gone does nothing: the step may have gone on from that answer, and what is written here would take its place.
+   */
+  private async finishExec(run: WorkflowRun, stepId: string, commandId: string, hostId: string, command: string, argCount: number, result: ExecResult & { sent: boolean }, { judge, line, read, report, pending }: ExecReading, job = false): Promise<void> {
     // ⚠ LENGTHS AND CODES ONLY, as for MCP's run_command: arguments are where a secret
     // passed on a command line would land.
     const call = {
@@ -4501,6 +4506,7 @@ export class WorkflowEngine {
       stderrBytes: Buffer.byteLength(result.stderr, "utf8"),
     };
     let audited: Record<string, unknown>[] = [call];
+    let released: string[] | null = [];
     const summary = {
       commandId,
       sent: result.sent,
@@ -4535,19 +4541,25 @@ export class WorkflowEngine {
       };
       const total = conversationTotal(reported);
       let kept = false;
-      await countingTotal(this.repos.steps.manager, total && { ...total, workflowId: run.workflowId }, this.date(), async (growth, manager) => {
-        const written = await this.writeAnswer(stepId, commandId, (held) => answer(held, withGrowth(reported, growth)), manager);
-        kept = written !== "gone";
-        return written === "written";
-      });
-      if (!kept) {
+      const write = async (within: EntityManager): Promise<boolean> => {
+        await countingTotal(within, total && { ...total, workflowId: run.workflowId }, this.date(), async (growth, manager) => {
+          const written = await this.writeAnswer(stepId, commandId, (held) => answer(held, withGrowth(reported, growth)), manager);
+          kept = written !== "gone";
+          return written === "written";
+        });
+        return kept;
+      };
+      if (job) released = await this.deps.slots.releaseWith(commandId, write);
+      else await write(this.repos.steps.manager);
+      if (released && !kept) {
         audited = [call];
-        await this.addLateCost(stepId, commandId, verdict ?? reported);
+        released = await this.addLateCost(stepId, commandId, verdict ?? reported, job);
       }
     }
     // ⚠ THIS COMMAND'S PLACE, NOT THE STEP'S: when a person tried the step again, or a judge has asked its next question, the
     // step holds the place of the command that runs now. Giving that back, the host would run one more than it has places for.
-    const released = await this.deps.slots.releaseClaim(commandId);
+    if (released?.length === 0) released = await this.deps.slots.releaseClaim(commandId);
+    if (!released || (job && released.length === 0)) return;
     for (const [at, row] of audited.entries()) {
       if (at > 0) passMillisecond();
       this.auditExec(run, hostId, row);
@@ -4589,8 +4601,7 @@ export class WorkflowEngine {
       const answered = answer(step.output);
       if (!answered) return "there";
       const asRead = tries < ANSWER_TRIES ? { updatedAt: step.updatedAt } : {};
-      // Of a job the step may still have hours to wait: the sweep looks at it soon, should the wake that follows be lost.
-      const soon = heldJob(step) ? { wakeAt: this.date() } : {};
+      const soon = heldJob(step) ? dueNow(this.date()) : {};
       const moved = await steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answered, ...soon, updatedAt: this.date() }));
       if (moved.affected) return "written";
     }
@@ -4600,26 +4611,31 @@ export class WorkflowEngine {
    * An AI's answer, or a command's report, that came after its step had given it up, or after a person tried the step again:
    * what it cost still counts, and of a conversation's total what that grew by. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
    * without what came since: the cost waits for it.
+   * Of a `job` its place on the host goes back with the cost; the answer is as `AutomationSlots.releaseWith` gives it, and nothing when nothing was written.
    */
-  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown; conversationId?: unknown; totalCostUsd?: unknown }): Promise<void> {
+  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown; conversationId?: unknown; totalCostUsd?: unknown }, job = false): Promise<string[] | null> {
     const total = conversationTotal(late);
-    if (typeof late.costUsd !== "number" && !total) return;
+    if (typeof late.costUsd !== "number" && !total) return [];
     for (let tries = 0; tries < LATE_COST_TRIES; tries++) {
       const step = await this.repos.steps.findOne({ where: { id: stepId } });
-      if (!step) return;
+      if (!step) return [];
       if (step.status === "running") {
         await new Promise((next) => setTimeout(next, LATE_COST_WAIT_MS));
         continue;
       }
       const run = total ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
-      const written = await countingTotal(this.repos.steps.manager, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), async (growth, manager) => {
+      let written = false;
+      const write = async (within: EntityManager): Promise<boolean> => (written = await countingTotal(within, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), async (growth, manager) => {
         const costUsd = typeof late.costUsd === "number" ? late.costUsd : (growth?.costUsd ?? 0);
         const output = step.nodeType === "agent.judge" || step.nodeType === "host.exec" || step.nodeType === "agent.run" ? withLateCost(step.output, commandId, costUsd, signInOutput(late)) : withLateAnswer(step.output, costUsd, signInOutput(late));
         const moved = await manager.getRepository(this.repos.steps.target).update({ id: stepId, updatedAt: step.updatedAt }, { output: output as QueryDeepPartialEntity<Record<string, unknown>>, updatedAt: this.date() });
         return (moved.affected ?? 0) > 0;
-      });
-      if (written) return;
+      }));
+      const released = job ? await this.deps.slots.releaseWith(commandId, write) : [];
+      if (!job) await write(this.repos.steps.manager);
+      if (written || !released) return released;
     }
+    return [];
   }
 
   /**

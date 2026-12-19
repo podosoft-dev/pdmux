@@ -1,4 +1,4 @@
-import { In, IsNull, LessThan, MoreThan, Not, type DataSource, type Repository } from "typeorm";
+import { In, IsNull, LessThan, MoreThan, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
 
 import type { AuditEntry } from "../audit/audit-events";
 import { recordAudit } from "../common/audit-text";
@@ -160,6 +160,30 @@ export class AutomationSlots {
     if (held.length === 0 || !(await this.slots.delete({ id })).affected) return [];
     this.ended(held, "released");
     return held.map((slot) => slot.resource);
+  }
+
+  /**
+   * Gives one claim back in the transaction that writes what came of it (`write`): both are done or neither, and of two that do this
+   * at once the second finds the claim gone and writes nothing. Returns its resource; nothing when `write` says false, and the claim
+   * stays; null when the claim was gone already, and `write` was not called.
+   * ⚠ `write` uses only the manager it is given.
+   */
+  async releaseWith(id: string, write: (manager: EntityManager) => Promise<boolean>): Promise<string[] | null> {
+    const postgres = this.dataSource.options.type === "postgres";
+    const work = async (manager: EntityManager): Promise<AutomationSlot | false | null> => {
+      const slots = manager.getRepository(AutomationSlot);
+      // SQLite has one connection, which the transaction has for itself.
+      const held = await slots.findOne({ where: { id }, ...(postgres ? { lock: { mode: "pessimistic_write" as const } } : {}) });
+      if (!held) return null;
+      if (!(await write(manager))) return false;
+      await slots.delete({ id });
+      return held;
+    };
+    // READ COMMITTED by name: who waited for the row must see that its last holder took it away.
+    const given = await (postgres ? this.dataSource.transaction("READ COMMITTED", work) : this.dataSource.transaction(work));
+    if (!given) return given === null ? null : [];
+    this.ended([given], "released");
+    return [given.resource];
   }
 
   async holder(resource: string): Promise<AutomationSlot | null> {
