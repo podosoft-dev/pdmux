@@ -393,7 +393,7 @@ func (d dispatcher) answer(ctx context.Context, target dispatchTarget, command p
 		if seen, err = d.settleOn(ctx, target, ready); err != nil {
 			return seen, err
 		}
-		if seen, err = d.paste(ctx, target, seen, words, ready); err != nil {
+		if seen, err = d.paste(ctx, target, seen, words, lookFor(target, ready)); err != nil {
 			return seen, err
 		}
 		if err := target.write(ctx, seen, "\r", false, false); err != nil {

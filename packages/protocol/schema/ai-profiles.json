@@ -32,6 +32,10 @@
           "Send or clear your message to answer"
         ]
       },
+      "box": {
+        "bottom": "─$",
+        "top": "─$"
+      },
       "bypassWarning": {
         "accept": "^Yes, I accept$",
         "cursor": "❯",
@@ -164,6 +168,10 @@
       ]
     },
     {
+      "box": {
+        "bottom": "─$",
+        "top": "─$"
+      },
       "commands": [
         "codex"
       ],

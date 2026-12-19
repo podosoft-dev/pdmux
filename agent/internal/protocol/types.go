@@ -1124,6 +1124,9 @@ type AiProfile struct {
 	Prompt     *string          `json:"prompt,omitempty"`
 	Model      *string          `json:"model,omitempty"`
 	Launch     *AiProfileLaunch `json:"launch,omitempty"`
+	// Box is the frame of the CLI's empty input box; absent means a text is typed
+	// on `idle` alone.
+	Box *AiProfileBox `json:"box,omitempty"`
 	// Interrupt is the key that stops a turn; absent means escape.
 	Interrupt *string `json:"interrupt,omitempty"`
 	// BypassWarning is the warning the CLI shows the first time it starts in a
@@ -1135,6 +1138,13 @@ type AiProfile struct {
 	// Answers are the words of the rows of the dialogs an AI may answer during
 	// a turn; absent means the agent answers none of them for an AI.
 	Answers *AiProfileAnswers `json:"answers,omitempty"`
+}
+
+// AiProfileBox is the rows right above and right below the prompt's row of an
+// empty input box.
+type AiProfileBox struct {
+	Top    string `json:"top"`
+	Bottom string `json:"bottom"`
 }
 
 // AiProfileAnswers names dialog rows by their whole words, as read on the CLI

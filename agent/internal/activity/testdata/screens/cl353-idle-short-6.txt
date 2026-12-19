@@ -1,0 +1,7 @@
+# cursor 2 5 Claude Code 2.1.353, 110 columns and 6 rows, the screen ends at the prompt row, 2026-12-19
+
+❯ /rename build the thing
+  ⎿  Session renamed to: build the thing
+
+──────────────────────────────────────────────────────────────────────────────────────────── build the thing ─
+❯ Send a message to try again

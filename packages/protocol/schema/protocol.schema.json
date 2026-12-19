@@ -1850,6 +1850,9 @@
         "answers": {
           "$ref": "#/$defs/aiProfileAnswers"
         },
+        "box": {
+          "$ref": "#/$defs/aiProfileBox"
+        },
         "bypassWarning": {
           "$ref": "#/$defs/aiProfileDialog"
         },
@@ -2042,6 +2045,26 @@
       "required": [
         "readOn",
         "cursor"
+      ],
+      "type": "object"
+    },
+    "aiProfileBox": {
+      "additionalProperties": true,
+      "properties": {
+        "bottom": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "top": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "top",
+        "bottom"
       ],
       "type": "object"
     },

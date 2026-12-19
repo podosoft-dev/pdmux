@@ -1,0 +1,41 @@
+# cursor 2 34 Codex 0.179.0, 20 columns, the empty input box, 2026-12-19
+
+  >_ OpenAI Codex (…
+     ~/w/issue-42
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────
+› Ask Codex to do a
+────────────────────
+  GPT-6.2-Sol
+  default · ~/w/
+  issue-42
+  ← for agents  ⚠ 1

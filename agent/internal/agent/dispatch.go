@@ -122,6 +122,9 @@ type dispatcher struct {
 	// settleFor is how long a started CLI may leave the shell in front before
 	// that reads as "it did not start".
 	settleFor time.Duration
+	// boxFor is how long an idle CLI may show no input box before a prompt is
+	// refused (promptBox).
+	boxFor time.Duration
 	// sightEvery is how often a start that may answer a start question looks
 	// until it first sees the CLI it ran in front: that first screen has to be
 	// read before the CLI draws its question, and a fast one draws it well
@@ -167,7 +170,7 @@ func (d dispatcher) marked(seen dispatchLook, profile string) {
 }
 
 func newDispatcher(profiles []activity.Profile) dispatcher {
-	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond, askHookWait: 500 * time.Millisecond, askHookEvery: 20 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 3 * time.Second, pollEvery: 250 * time.Millisecond, steadyFor: 2 * time.Second, settleFor: 5 * time.Second, boxFor: time.Second, sightEvery: 20 * time.Millisecond, keyGap: 80 * time.Millisecond, keysSettle: 300 * time.Millisecond, askHookWait: 500 * time.Millisecond, askHookEvery: 20 * time.Millisecond}
 }
 
 // ownPrompt tells the observer a prompt of the dispatch's own is under way in
@@ -245,18 +248,27 @@ func (d dispatcher) wait(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// lookFor looks at the session and says whether it is ready.
+func lookFor(target dispatchTarget, ready func(dispatchLook) error) func(context.Context) (dispatchLook, error) {
+	return func(ctx context.Context) (dispatchLook, error) {
+		seen, err := target.look(ctx)
+		if err != nil {
+			return seen, err
+		}
+		return seen, ready(seen)
+	}
+}
+
 // paste writes text against a fresh look, looking again when only the program's
-// output moved (a status line that redrew), up to three times.
-func (d dispatcher) paste(ctx context.Context, target dispatchTarget, seen dispatchLook, text string, ready func(dispatchLook) error) (dispatchLook, error) {
+// output moved (a status line that redrew), up to three times; again looks and
+// says whether the session is still ready for the text.
+func (d dispatcher) paste(ctx context.Context, target dispatchTarget, seen dispatchLook, text string, again func(context.Context) (dispatchLook, error)) (dispatchLook, error) {
 	for attempt := 0; ; attempt++ {
 		err := target.write(ctx, seen, text, true, true)
 		if err == nil || err.Error() != "SEND_OUTPUT_CHANGED" || attempt == 2 {
 			return seen, err
 		}
-		if seen, err = target.look(ctx); err != nil {
-			return seen, err
-		}
-		if err := ready(seen); err != nil {
+		if seen, err = again(ctx); err != nil {
 			return seen, err
 		}
 	}
@@ -270,6 +282,36 @@ func readyForPrompt(seen dispatchLook) error {
 		return refuse("NOT_READY", "The session is %s; a prompt goes only to an AI CLI that is idle", seen.state())
 	}
 	return nil
+}
+
+// promptBox looks at the session until the AI CLI in it is idle and shows its own
+// input box, empty, for a text to go into (activity.BoxShown). A CLI whose box
+// cannot be told is taken at its state.
+//
+// ⚠ IDLE ALONE IS NOT THE BOX. A menu a person opened in the CLI stands in its
+// place and reads idle, and a text pasted then goes to the menu. A redraw can be
+// read halfway, so the box has boxFor to show before the prompt is refused.
+func (d dispatcher) promptBox(ctx context.Context, target dispatchTarget) (dispatchLook, error) {
+	deadline := time.Now().Add(d.boxFor)
+	for {
+		seen, err := target.look(ctx)
+		if err != nil {
+			return seen, err
+		}
+		if err := readyForPrompt(seen); err != nil {
+			return seen, err
+		}
+		profile, _ := d.profile(seen.profile())
+		if shown, known := activity.BoxShown(profile, seen.screen); shown || !known {
+			return seen, nil
+		}
+		if !time.Now().Before(deadline) {
+			return seen, refuse("NOT_READY", "The CLI shows no input box to type into (a menu may be open in it); nothing was typed")
+		}
+		if err := d.wait(ctx, d.pollEvery); err != nil {
+			return seen, err
+		}
+	}
 }
 
 func emptyShell(seen dispatchLook) error {
@@ -291,11 +333,9 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if len(text) > protocol.DispatchTextMax {
 		return dispatchLook{}, refuse("SEND_TOO_LONG", "The text is longer than %d bytes", protocol.DispatchTextMax)
 	}
-	seen, err := target.look(ctx)
+	box := func(ctx context.Context) (dispatchLook, error) { return d.promptBox(ctx, target) }
+	seen, err := box(ctx)
 	if err != nil {
-		return seen, err
-	}
-	if err := readyForPrompt(seen); err != nil {
 		return seen, err
 	}
 	launch, _ := d.launch(seen.profile())
@@ -310,7 +350,7 @@ func (d dispatcher) send(ctx context.Context, target dispatchTarget, text string
 	if d.observer != nil && seen.key != "" {
 		d.observer.NoteSent(seen.key, text)
 	}
-	if seen, err = d.paste(ctx, target, seen, text, readyForPrompt); err != nil {
+	if seen, err = d.paste(ctx, target, seen, text, box); err != nil {
 		return seen, err
 	}
 	if seen, err = d.drafted(ctx, target); err != nil || !submit {
@@ -481,7 +521,7 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 			}
 		}
 		defer d.ownPrompt(seen)()
-		if seen, err = d.paste(ctx, target, seen, text, waiting); err != nil {
+		if seen, err = d.paste(ctx, target, seen, text, lookFor(target, waiting)); err != nil {
 			return seen, err
 		}
 		if submit {
@@ -752,7 +792,7 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	}
 	d.noted(ctx, cwd)
 	d.marked(seen, program)
-	if seen, err = d.paste(ctx, target, seen, line, emptyShell); err != nil {
+	if seen, err = d.paste(ctx, target, seen, line, lookFor(target, emptyShell)); err != nil {
 		return seen, err
 	}
 	// The shell's rows stay above an inline CLI: they are not the CLI's screen.

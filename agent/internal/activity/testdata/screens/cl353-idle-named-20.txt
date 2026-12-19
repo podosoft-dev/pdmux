@@ -1,0 +1,40 @@
+# cursor 2 36 Claude Code 2.1.353, 20 columns, the empty input box of a session with a name, 2026-12-19
+       • ~/.claude/a
+     gents/     (all
+     projects)
+
+     Docs:
+     https://code.cl
+     aude.com/docs/e
+     n/sub-agents
+
+❯ /status
+  ⎿  Settings dialog
+     dismissed
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /theme
+  ⎿  Theme picker
+     dismissed
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /rename build the
+thing
+  ⎿  Session renamed
+     to: build the
+     thing-snappy-di
+     jkstra ("build
+     the thing" is
+     held by another
+     live session
+     on this
+     machine)
+
+ build the thing-… ─
+❯ Send a message to…
+────────────────────
+  ⏸ manual mode on

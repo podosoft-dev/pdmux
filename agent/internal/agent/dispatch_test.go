@@ -49,12 +49,17 @@ func (s *scripted) write(_ context.Context, _ dispatchLook, text string, _, _ bo
 	return nil
 }
 
-// at is a look in state; an AI CLI's is the process 600 its shell ran.
+// at is a look in state; an AI CLI's is the process 600 its shell ran, and an
+// idle one shows its empty input box, as a real one does.
 func at(state, profile string) dispatchLook {
 	look := dispatchLook{activity: &protocol.MuxActivity{State: state, Source: "screen"}}
 	if profile != "" {
 		look.activity.Profile = &profile
 		look.aiPID, look.aiBefore = 600, 600
+	}
+	if mark := map[string]string{"claude": "❯ ", "codex": "› "}[profile]; mark != "" && state == activity.StateIdle {
+		rule := strings.Repeat("─", 40)
+		look.screen = activity.Screen{Lines: []string{"", rule, mark, rule, "  ? for shortcuts"}, CursorX: 2, CursorY: 2}
 	}
 	return look
 }
@@ -74,7 +79,7 @@ func quick() dispatcher {
 			profiles[i].Launch = &copied
 		}
 	}
-	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, keyGap: time.Millisecond, keysSettle: 20 * time.Millisecond, askHookWait: 150 * time.Millisecond, askHookEvery: 2 * time.Millisecond}
+	return dispatcher{profiles: profiles, verifyFor: 30 * time.Millisecond, pollEvery: time.Millisecond, steadyFor: 5 * time.Millisecond, settleFor: 20 * time.Millisecond, boxFor: 10 * time.Millisecond, keyGap: time.Millisecond, keysSettle: 20 * time.Millisecond, askHookWait: 150 * time.Millisecond, askHookEvery: 2 * time.Millisecond}
 }
 
 // dialog is a CLI asking a question that redraws a while after a key: until

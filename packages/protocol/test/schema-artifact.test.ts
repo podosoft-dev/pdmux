@@ -85,6 +85,7 @@ const EXPECTED_DEFS = [
 	'agentUsage',
 	'aiProfile',
 	'aiProfileAnswers',
+	'aiProfileBox',
 	'aiProfileDialog',
 	'aiProfileLaunch',
 	'aiProfilePermission',

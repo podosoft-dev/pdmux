@@ -1,0 +1,40 @@
+# cursor 8 14 Claude Code 2.1.353, 50 columns, /help open over an idle session, 2026-12-19
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/w/issue-42
+
+
+❯ Say hello
+
+∷ API Error: Connection refused — a
+  firewall or proxy may be blocking it
+  (ECONNREFUSED)
+
+❯ /help
+
+──────────────────────────────────────────────────
+  Help  General   Commands   Custom commands
+
+  Claude understands your codebase, makes edits
+  with your permission, and runs commands —
+  right from your terminal.
+  Shortcuts
+  ! for shell  esc twice to       ctrl+shift+_
+  mode         clear input        to undo
+  / for        shift+tab to       ctrl+z to
+  commands     cycle modes        suspend
+  @ for file   ctrl+o to see      ctrl+v to
+  paths        full transcript    paste images
+  /btw for     ctrl+t to toggle   alt+p to
+  side         tasks              switch model
+  question     backslash (\)      ctrl+s to
+               then enter to add  stash prompt
+               a line             ctrl+g to edit
+                                  in $EDITOR
+                                  /keybindings
+                                  to customize
+
+  For more help:
+  https://code.claude.com/docs/en/overview
+
+  ←/→ to switch · esc to close

@@ -86,6 +86,8 @@ export function profileOfSpec(spec: AiProgramSpec): AiProfileInput {
   };
   const prompt = spec.promptPattern ?? (ownRules ? undefined : builtin?.prompt);
   if (prompt !== undefined) profile.prompt = prompt;
+  // The frame belongs to the built-in's prompt row: with a pattern of its own the agent types on `idle` alone.
+  if (!ownRules && spec.promptPattern === undefined && builtin?.box !== undefined) profile.box = builtin.box;
   if (!ownRules && builtin?.model !== undefined) profile.model = builtin.model;
   // The warning and the folder-trust question are drawn by the CLI, like its screen: kept while
   // the built-in's screen rules are. Without them the agent never accepts either for this

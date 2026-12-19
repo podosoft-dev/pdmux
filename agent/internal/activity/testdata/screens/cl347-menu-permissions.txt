@@ -1,0 +1,27 @@
+# cursor 34 17 Claude Code 2.1.347, 110 columns, /permissions open over an idle session, 2026-12-19
+ ▐▛███▛█   Claude Code v2.1.347
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/w/issue-42
+
+
+❯ Say hello
+
+∷ API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)
+
+❯ /rename build the thing
+  ⎿  Session renamed to: build the thing-delegated-cake ("build the thing" is held by another live session on
+     this machine)
+
+❯ /permissions
+───────────────────────────────────────────────────────────────────────────── build the thing-delegated-cake ─
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Permissions  Recently blocked   Allow   Ask   Deny   Auto mode   Workspace
+
+  Claude Code won't ask for these. Rules off in auto mode aren't listed.
+
+  ⌕ type to search
+
+  ❯ Add a new rule…
+
+  ↓ to navigate · ←/→ to switch · / to search · esc to close

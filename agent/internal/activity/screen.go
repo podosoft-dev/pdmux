@@ -92,12 +92,7 @@ func drafting(profile Profile, screen Screen) bool {
 	if profile.Prompt == nil || screen.CursorY < 0 || screen.CursorY >= len(screen.Lines) {
 		return false
 	}
-	row := screen.Lines[screen.CursorY]
-	// A screen read as text loses its trailing blanks, and with them the space
-	// after an empty prompt (`  ┃`, not `  ┃  `); the cursor's cell was there.
-	if width := ansi.StringWidth(row); width < screen.CursorX {
-		row += strings.Repeat(" ", screen.CursorX-width)
-	}
+	row := cursorRow(screen)
 	prefix := profile.Prompt.FindStringIndex(row)
 	if prefix == nil || prefix[0] != 0 {
 		return belowPrompt(profile, screen)

@@ -1,0 +1,28 @@
+# cursor 34 18 Claude Code 2.1.353, 110 columns, /permissions open over an idle session, 2026-12-19
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  Opus 5.5 · API Usage Billing
+ ▝▝   ▝▝   ~/w/issue-42
+
+
+❯ Say hello
+
+∷ API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)
+
+❯ /help
+  ⎿  Help dialog dismissed
+
+❯ /config
+  ⎿  Config dialog dismissed
+
+❯ /permissions
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Permissions  Recently blocked   Allow   Ask   Deny   Auto mode   Workspace
+
+  Claude Code won't ask before using allowed tools.
+
+  ⌕ type to search
+
+  ❯ Add a new rule…
+
+  ↓ to navigate · ←/→ to switch · / to search · esc to close

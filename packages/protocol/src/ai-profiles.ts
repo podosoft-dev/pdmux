@@ -89,6 +89,16 @@ export const aiProfileDialogSchema = z.object({
 });
 export type AiProfileDialog = z.infer<typeof aiProfileDialogSchema>;
 
+/**
+ * The frame of the CLI's empty input box: the row right above the row `prompt` matches, and the
+ * row right below it. The agent types a text only while the cursor stands at the start of the
+ * prompt's row and both rows match (the screen may cut off one of them); a menu a person opened
+ * in the CLI takes the box's place and reads `idle` by the prompts echoed above it. Absent means
+ * the agent types on `idle` alone, as an agent before 0.1.54 does with every profile.
+ */
+export const aiProfileBoxSchema = z.object({ top: patternSchema, bottom: patternSchema });
+export type AiProfileBox = z.infer<typeof aiProfileBoxSchema>;
+
 const rowWordsSchema = z.array(z.string().min(1).max(256)).max(4).default([]);
 
 /**
@@ -129,6 +139,7 @@ export const aiProfileSchema = z.object({
 	rules: z.array(aiProfileRuleSchema).max(32).default([]),
 	/** The prefix of the input row: text left of the cursor on it is a prompt not sent. */
 	prompt: patternSchema.optional(),
+	box: aiProfileBoxSchema.optional(),
 	/** Finds the model and effort on the screen, in groups named `model` and `effort`. */
 	model: patternSchema.optional(),
 	launch: aiProfileLaunchSchema.optional(),
@@ -210,6 +221,10 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			{ state: 'idle', pattern: '^❯[ \\x{00A0}]' },
 		],
 		prompt: '^❯[ \\x{00A0}]',
+		// Read off Claude Code 2.1.340 to 2.1.353 at 12 to 160 columns. A session with a name has it in
+		// the rule above (`──── build the thing ─`), and in a narrow pane only the rule's end is left
+		// (` build th… ─`), so a row is known by how it ends.
+		box: { top: '─$', bottom: '─$' },
 		// The second row of its header: `Opus 5.5 with xhigh effort · Claude Max`, and without an
 		// effort `Opus 5.5 · Claude Max` (2.1.353, which shows the effort beside the input box).
 		model: '\\s(?P<model>[A-Z][\\w.\\- ]*?)(?: with (?P<effort>\\w+) effort\\b| · (?:Claude [A-Z]\\w+|API Usage Billing)$)',
@@ -350,6 +365,8 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			{ state: 'idle', pattern: '^› ' },
 		],
 		prompt: '^› ',
+		// Read off Codex 0.174.0, 0.175.0 and 0.179.0 at 20 to 140 columns.
+		box: { top: '─$', bottom: '─$' },
 		// Flags as `codex --help` lists them (0.175.0, which has no --full-auto).
 		launch: {
 			command: 'codex',

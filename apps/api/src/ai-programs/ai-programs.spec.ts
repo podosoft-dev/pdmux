@@ -207,6 +207,18 @@ describe("[TC-PDFLOW-153] a definition that replaces Claude keeps its folder-tru
   });
 });
 
+describe("[TC-PDAUTO-466] a definition that replaces Claude keeps the frame of its input box while it keeps its patterns", () => {
+  it("[TC-PDAUTO-466] carries the built-in frame with the built-in patterns, and drops it with a screen or prompt pattern of its own", () => {
+    const claude = AI_PROFILES.find((profile) => profile.id === "claude");
+    const override = { id: "claude", label: "Claude", command: "/opt/claude/bin/claude", modelArgs: ["--model", "{}"], effortArgs: [], efforts: [], models: [], acceptEditsArgs: [], bypassArgs: [], processNames: [], listModels: [], paste: true };
+    expect(claude?.box).toBeDefined();
+    expect(profileOfSpec(override).box).toEqual(claude?.box);
+    expect(profileOfSpec({ ...override, readyPattern: "^> " })).not.toHaveProperty("box");
+    expect(profileOfSpec({ ...override, promptPattern: "^> " })).not.toHaveProperty("box");
+    expect(profileOfSpec({ ...override, id: "aider", command: "aider" })).not.toHaveProperty("box");
+  });
+});
+
 describe("[TC-PDFLOW-056] a program starts in plan mode only with arguments for it", () => {
   it("[TC-PDFLOW-056] sends the plan arguments to the agent and offers plan only to a program that has them", async () => {
     const { programs } = service();

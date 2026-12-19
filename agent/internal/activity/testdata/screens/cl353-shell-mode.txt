@@ -1,0 +1,34 @@
+# cursor 2 30 Claude Code 2.1.353, 110 columns, shell mode (`!`), nothing typed, 2026-12-19
+     run claude mcp reset-project-choices, then restart. For config problems, run claude doctor. To add one,
+     run claude mcp --help or see https://code.claude.com/docs/en/mcp
+
+❯ /agents
+  ⎿  The /agents wizard has been removed.
+
+     Ask Claude to create or update subagents for you (e.g. "create a code-reviewer subagent that ..."),
+     or edit the files directly:
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /status
+  ⎿  Settings dialog dismissed
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /rename build the thing
+  ⎿  Session renamed to: build the thing-snappy-dijkstra ("build the thing" is held by another live session on
+     this machine)
+
+──────────────────────────────────────────────────────────────────────────── build the thing-snappy-dijkstra ─
+! 
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode

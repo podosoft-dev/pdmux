@@ -1,0 +1,26 @@
+# cursor 2 22 Claude Code 2.1.353, 110 columns, the empty input box of a session with a name, 2026-12-19
+       • .claude/agents/       (this project)
+       • ~/.claude/agents/     (all projects)
+
+     Docs: https://code.claude.com/docs/en/sub-agents
+
+❯ /status
+  ⎿  Settings dialog dismissed
+
+❯ /memory
+  ⎿  Closed memory
+
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /rename build the thing
+  ⎿  Session renamed to: build the thing-snappy-dijkstra ("build the thing" is held by another live session on
+     this machine)
+
+──────────────────────────────────────────────────────────────────────────── build the thing-snappy-dijkstra ─
+❯ Send a message to try again
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

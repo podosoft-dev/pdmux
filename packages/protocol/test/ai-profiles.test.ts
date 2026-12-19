@@ -26,6 +26,25 @@ describe('[TC-PDAUTO-006] the built-in AI profiles', () => {
 	});
 });
 
+describe('[TC-PDAUTO-466] the frame of the empty input box', () => {
+	it('[TC-PDAUTO-466] is optional and both of its rows, so a profile without one and an agent that does not know it read as before', () => {
+		expect(aiProfileSchema.parse({ id: 'x' })).not.toHaveProperty('box');
+		expect(aiProfileSchema.parse({ id: 'x', box: { top: '─$', bottom: '─$' } }).box).toEqual({ top: '─$', bottom: '─$' });
+		expect(aiProfileSchema.safeParse({ id: 'x', box: { top: '─$' } }).success).toBe(false);
+		// A side built before the field strips the key and keeps the profile.
+		const claude = AI_PROFILES.find((profile) => profile.id === 'claude');
+		expect(claude).toHaveProperty('box');
+		const older = aiProfileSchema.omit({ box: true }).parse(claude);
+		expect(older).not.toHaveProperty('box');
+		expect(older.prompt).toBe(claude?.prompt);
+	});
+
+	it('[TC-PDAUTO-466] is told only for a CLI with a prompt, and not for those whose box was not told from a menu', () => {
+		expect(AI_PROFILES.filter((profile) => profile.box).map((profile) => profile.id)).toEqual(['claude', 'codex']);
+		expect(AI_PROFILES.every((profile) => !profile.box || profile.prompt)).toBe(true);
+	});
+});
+
 describe('[TC-PDPROTO-023] the claude profile at a narrow width', () => {
 	const claude = AI_PROFILES.find((profile) => profile.id === 'claude');
 	const rules = claude?.rules ?? [];

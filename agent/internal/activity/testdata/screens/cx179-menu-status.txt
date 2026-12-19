@@ -1,0 +1,40 @@
+# cursor 52 38 Codex 0.179.0, 110 columns, /status open over an idle session, 2026-12-19
+
+  >_ OpenAI Codex (v0.179.0)
+     ~/w/issue-42
+
+
+› Say hello
+
+
+• Unrecognized command '/approvals'. Type "/" for a list of supported commands.
+
+■ Conversation interrupted - use /feedback if something went wrong
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  >_ Session status                                                                                 v0.179.0
+
+   Overview   Configuration   Session
+
+  Server:              Local background server
+  Model:               GPT-6.2-Sol (reasoning low)
+  Token usage:         0 total  (0 input + 0 output)
+  Limits:              data not available yet
+
+
+
+  ←/→ tabs · ↑/↓/j/k select · c copy all · esc close

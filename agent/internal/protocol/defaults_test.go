@@ -113,6 +113,7 @@ var objectDefs = map[string]objectUnderTest{
 	"aiProfileDialog":         {func() any { return new(AiProfileDialog) }, func() any { v := NewAiProfileDialog(); return &v }},
 	"aiProfileLaunch":         {func() any { return new(AiProfileLaunch) }, func() any { v := NewAiProfileLaunch(); return &v }},
 	"aiProfilePermission":     {func() any { return new(AiProfilePermission) }, func() any { v := NewAiProfilePermission(); return &v }},
+	"aiProfileBox":            {func() any { return new(AiProfileBox) }, func() any { v := NewAiProfileBox(); return &v }},
 	"aiProfileRule":           {func() any { return new(AiProfileRule) }, func() any { v := NewAiProfileRule(); return &v }},
 	"aiProgram":               {func() any { return new(AiProgram) }, func() any { v := NewAiProgram(); return &v }},
 	"aiPrograms":              {func() any { return new(AiPrograms) }, func() any { v := NewAiPrograms(); return &v }},

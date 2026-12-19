@@ -1,0 +1,4 @@
+# cursor 2 0 Claude Code 2.1.353, 110 columns and 4 rows, the screen begins at the prompt row, 2026-12-19
+❯ Send a message to try again
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

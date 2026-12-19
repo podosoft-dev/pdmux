@@ -42,6 +42,17 @@ still in a state where writing is safe, and writes nothing otherwise:
 - **`send` goes only to an AI CLI that is idle.** A shell, another program (an editor, a dev
   server) or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is
   never typed into a shell prompt.
+- **The CLI's own input box has to be on the screen.** A menu a person opened in the CLI (`/config`,
+  `/permissions`, `/help`, `/hooks`, `/resume`) takes the box's place, and the session still reads
+  `idle`, because the prompts echoed above the menu look like the box's row. A text pasted then
+  would go to the menu, such as the search field of `/config`. So right before it types, the agent
+  looks for the row with the prompt's mark, in its frame, with the cursor at its start (the
+  profile's `box`, §2.1). It looks for one second, because a redraw can be read halfway; then the
+  answer is `NOT_READY`, nothing was typed, and the menu is as the person left it. This holds for
+  every text that goes in as a prompt: a workflow's, an MCP client's, the sentence about waiting
+  notes, and the command that ends a program. Claude Code and Codex have a `box`. Gemini CLI reads
+  `idle` by its empty box already. For opencode, and for a program an organization defined with
+  patterns of its own, `idle` alone decides.
 - **`start` goes only to an empty shell**, with the model, effort and permission mode given
   (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto`, `cli`). The values become words of a
   command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and
@@ -96,7 +107,8 @@ What "idle", "busy" and "asking" look like on a CLI's screen, which process is t
   for the ready, busy and asking screens. The server turns it into a profile, sends the
   organization's profiles to its connected agents at once, and keeps a built-in's screen rules
   when a definition with that id leaves the patterns empty; deleting that definition restores
-  the built-in. The built-in's `bypassWarning` and `folderTrust` (the dialogs the agent may
+  the built-in. The built-in's `box`, the frame of its empty input box (§2), is kept as long as the
+  definition has no screen or prompt pattern of its own. The built-in's `bypassWarning` and `folderTrust` (the dialogs the agent may
   accept, §5, with `folderTrust.declares`, which only names what a question declares) are kept the same way. A definition with its own screen patterns has neither, so
   both are left for a person. A program with no ready pattern can be typed but never finishes a `start`, so a
   workflow that starts it is refused (`PROGRAM_NOT_DETECTED`).

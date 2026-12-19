@@ -1,0 +1,40 @@
+# cursor 4 12 Claude Code 2.1.353, 50 columns, /config open over an idle session, 2026-12-19
+∷ API Error: Connection refused — a
+  firewall or proxy may be blocking it
+  (ECONNREFUSED)
+
+❯ /help
+  ⎿  Help dialog dismissed
+
+❯ /config
+
+──────────────────────────────────────────────────
+  Settings  Status   Config   Usage   Stats
+
+  ⌕ Search settings…
+
+  ❯ Auto-compact
+      on
+    Auto-compact window
+      auto (400k tokens) ›
+    Idle compaction
+      on
+    Continue automatically at usage limit
+      on
+    Switch models when a message is flagged
+      Switch automatically ›
+    Show tips
+      on
+    Reduce motion
+      off
+    Thinking mode
+      on
+    Session recap
+      on
+    Rewind code (checkpoints)
+      on
+    Dynamic workflows
+      on
+    ↓ 29 more
+
+  ↑ to switch tabs · esc to go back

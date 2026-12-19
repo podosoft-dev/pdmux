@@ -55,6 +55,9 @@ type Profile struct {
 	// Prompt is the prefix of the input row. A cursor on such a row with text
 	// to its left means somebody is typing a prompt that was not sent.
 	Prompt *regexp.Regexp
+	// Box is the frame of the empty input box (BoxShown); nil means it cannot be
+	// told on this CLI's screen.
+	Box *Box
 	// Model finds the model and effort on the screen: named groups `model` and
 	// `effort`, either may be absent.
 	Model *regexp.Regexp
@@ -167,6 +170,9 @@ func compileProfile(def protocol.AiProfile) (Profile, error) {
 	}
 	var err error
 	if profile.Prompt, err = optionalPattern("prompt", def.Prompt); err != nil {
+		return Profile{}, err
+	}
+	if profile.Box, err = compileBox(def.Box); err != nil {
 		return Profile{}, err
 	}
 	if profile.Model, err = optionalPattern("model", def.Model); err != nil {
