@@ -494,14 +494,14 @@ func (d dispatcher) answerRefused(ctx context.Context, target dispatchTarget, se
 		if another(now) {
 			return now, refuse(refusedNoWords, "The refusal went in; the CLI asks another question now, so its words were not sent and nothing more was pressed")
 		}
-		switch now.state() {
-		case activity.StateIdle:
+		switch {
+		case now.state() == activity.StateIdle:
 			sent, err := d.send(ctx, target, answerLead+words, true)
 			if err != nil {
 				return sent, refuse(refusedNoWords, "The refusal went in; its words were not sent: %s", err.Error())
 			}
 			return sent, nil
-		case activity.StateDraft:
+		case d.draftShown(now):
 			return now, refuse(refusedNoWords, "The refusal went in; a person's text is in the CLI's input box, so its words were not sent")
 		}
 	}

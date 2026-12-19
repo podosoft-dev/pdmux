@@ -116,6 +116,9 @@ type remembered struct {
 	notice, box bool
 	// changed is the first pass that saw the target's current Revision.
 	changed time.Time
+	// overAt is the time of the hook event whose turn something other than a hook
+	// ended (judgeAI); a draft under that same event is no running turn's.
+	overAt int64
 	// boxFrom is the first pass that saw the input box, idle, while the hook
 	// said a question was open; zero when the last pass did not.
 	boxFrom time.Time
@@ -803,6 +806,13 @@ func humanInputBy(keysAt int64, judged aiJudgement) *protocol.MuxHumanInput {
 // the CLI said it did (HookRecord.Rest); only the CLI's own interrupt notice
 // still outranks that.
 //
+// ⚠ NOR DOES A DRAFT, WHILE THE HOOK SAYS BUSY. A person types the next prompt while
+// a turn runs, and the screen that shows no mark of work then reads draft. What ends
+// a turn under an idle box ends it under a draft, and keeps it ended until the hook
+// speaks again or the screen shows work: the person's next letters change the screen
+// and scroll the notice away. A hook that says waiting is not followed: a question
+// takes the box's place, and a session that reads waiting is given an answer's keys.
+//
 // Measured with Claude Code 2.1.346 at 50 columns (2026-12-14): with a
 // background shell running, the status line reads `· 1 shell · esc to i…` or
 // `· 2 shells · esc to …`, the busy rule finds no `esc to interrupt`, and the
@@ -869,9 +879,14 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	switch {
 	case verdict.State != "":
 		state, source = verdict.State, SourceScreen
-		if verdict.State != StateIdle || !turnRunning(hook) {
+		if verdict.State == StateBusy {
+			memory.overAt = 0
+		}
+		draft := verdict.State == StateDraft && hook != nil && hook.State == StateBusy && hook.At != memory.overAt
+		if verdict.State != StateIdle && !draft || !turnRunning(hook) {
 			break
 		}
+		memory.overAt = hook.At
 		pressed := !memory.pressedAt.IsZero() && memory.pressedAt.UnixMilli() >= hook.At
 		over := cmp.Or(hook.Rest.Ended, EndedInterrupt)
 		quiet := hook.State == StateBusy && target.Revision != "" && p.at.Sub(memory.changed) >= quietTurnEnd &&
@@ -881,10 +896,11 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 			ended = EndedInterrupt
 		case pressed, waitingBox && p.at.Sub(memory.boxFrom) >= waitingGrace:
 			ended = over
+		case quiet && draft:
 		case quiet:
 			ended, source = over, SourceQuiet
 		default:
-			state, source = hook.State, SourceHook
+			state, source, memory.overAt = hook.State, SourceHook, 0
 		}
 	case hook != nil:
 		state, source = hook.State, SourceHook
