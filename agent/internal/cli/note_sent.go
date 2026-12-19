@@ -58,6 +58,13 @@ func sentAnswer(answer local.Response) local.Response {
 	return answer
 }
 
+// wakeLimits is when pdmux asks a session that it wakes for notes to read them.
+//
+// ⚠ A LIMIT, NOT A PROMISE. More can stand in the way than a line can name: a run that holds
+// the session, subagents at work, a menu or a half-typed text, three wakes with no person in
+// between (docs/SESSION-NOTES.md §9).
+const wakeLimits = "nobody has typed there for 2 minutes, unless something stands in the way, and at most once in 10 minutes."
+
 // receiverLine says how the session a note went to was, and what that means for when it is read.
 func receiverLine(receiver *protocol.LocalNoteReceiver) string {
 	if receiver == nil {
@@ -71,6 +78,7 @@ func receiverLine(receiver *protocol.LocalNoteReceiver) string {
 	if !receiver.Connected {
 		return who + ": its host is not connected now. The note waits for it up to 24 hours, and goes if the session ends first."
 	}
+	wakes := receiver.Wakes != nil && *receiver.Wakes
 	if !receiver.Told {
 		is := map[string]string{"idle": "is idle", "busy": "is working", "waiting": "waits for a person's answer", "draft": "has somebody typing in it"}[state]
 		if is != "" {
@@ -78,11 +86,22 @@ func receiverLine(receiver *protocol.LocalNoteReceiver) string {
 		} else {
 			who += ":"
 		}
-		return who + " nothing there tells it that a note waits. It reads this only if it looks (`note list`, `note wait`) or somebody tells it to."
+		who += " nothing there tells it that a note waits."
+		switch {
+		case wakes && state == "idle":
+			return who + " pdmux asks it to read its notes once " + wakeLimits
+		case wakes && is != "":
+			return who + " Once it is idle, pdmux asks it to read its notes when " + wakeLimits
+		}
+		return who + " It reads this only if it looks (`note list`, `note wait`) or somebody tells it to."
 	}
 	switch state {
 	case "idle":
-		return who + " is idle: it hears of this note when somebody next types there, or at once if it runs `note wait`."
+		who += " is idle: it hears of this note when somebody next types there, or at once if it runs `note wait`."
+		if wakes {
+			who += " Without that, pdmux asks it to read its notes once " + wakeLimits
+		}
+		return who
 	case "busy":
 		return who + " is working: it hears of this note after one of its next tool calls, or at its next prompt."
 	case "waiting":

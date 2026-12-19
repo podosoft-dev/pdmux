@@ -36,6 +36,7 @@
 		"exec-cause-not-a-word": "exec.context.cause: Invalid string: must match pattern /^[a-z][a-z0-9-]{0,31}$/",
 		"exec-attempt-zero": "exec.context.attempt: Too small: expected number to be >=1",
 		"dispatch-session-created-at-text": "dispatch.sessionCreatedAt: Invalid input: expected number, received string",
-		"dispatch-session-created-at-fraction": "dispatch.sessionCreatedAt: Invalid input: expected int, received number"
+		"dispatch-session-created-at-fraction": "dispatch.sessionCreatedAt: Invalid input: expected int, received number",
+		"local-result-note-send-receiver-wakes-text": "result.noteSend.receiver.wakes: Invalid input: expected boolean, received string"
 	}
 }

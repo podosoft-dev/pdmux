@@ -2212,6 +2212,12 @@ export const localNoteReceiverSchema = z.object({
 	connected: z.boolean(),
 	/** The program there is told that notes wait without being asked; false: it finds out only by looking. */
 	told: z.boolean(),
+	/**
+	 * A person lets pdmux wake this session for notes like this one (`docs/SESSION-NOTES.md` §9):
+	 * once it rests, pdmux asks it to read them, within the limits there. ⚠ ABSENT MEANS UNKNOWN,
+	 * as from a server that predates the field, and is not the same as `false`.
+	 */
+	wakes: z.boolean().optional(),
 });
 export type LocalNoteReceiver = z.infer<typeof localNoteReceiverSchema>;
 

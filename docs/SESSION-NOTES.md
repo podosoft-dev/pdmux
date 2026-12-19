@@ -305,12 +305,18 @@ send by name is two.
 | waiting for a person's answer | once somebody has answered |
 | somebody is typing in it | when they send that |
 | a state the host did not report | at its next prompt or after one of its next tool calls |
+| idle, and pdmux wakes it for notes (§9) | the line for idle, and then that pdmux asks it to read its notes once nobody has typed there for 2 minutes, unless something stands in the way, and at most once in 10 minutes |
+
+Where nothing tells such a session of its notes, the last row's sentence stands in place of the one that it
+reads this only if it looks, also while it works, asks or somebody types in it: pdmux asks once it is idle.
 
 pdmux tells a session of its notes by the hook alone (§3), so the second row is every session whose
 program is not Claude Code, and every host where pdmux's hook is not installed for it or does not
 report. It is what the host last reported, and no promise: `note sent` says what happened. With
-`--json` it is `noteSend.receiver` (`name`, `hostLabel`, `state`, `connected`, `told`). A server before
-0.27.0 does not say how the session was, and the line says that.
+`--json` it is `noteSend.receiver` (`name`, `hostLabel`, `state`, `connected`, `told`, `wakes`). A server
+before 0.27.0 does not say how the session was, and the line says that. One that does not say whether it
+wakes the session leaves `wakes` out, and the line says nothing of it. `who` lists names and addresses
+alone, not how each session is, so it says nothing of it either.
 
 ### Replying
 

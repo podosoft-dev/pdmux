@@ -767,6 +767,57 @@
 					}
 				}
 			}
+		},
+		{
+			"id": "local-result-note-send-receiver-wakes",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "The sender hears that pdmux asks the resting session to read the note. local-result-note-send-receiver is the same from a server that does not say: no key, not false.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSend",
+					"code": "ok",
+					"noteSend": {
+						"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+						"receiver": {
+							"name": "plan",
+							"hostLabel": "build-2",
+							"state": "idle",
+							"connected": true,
+							"told": true,
+							"wakes": true
+						}
+					}
+				}
+			}
+		},
+		{
+			"id": "local-result-note-send-receiver-later-field",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "What a later server adds about the receiver is dropped. The note was left, and the sender has to hear its id.",
+			"frame": {
+				"type": "localResult",
+				"result": {
+					"requestId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+					"op": "noteSend",
+					"code": "ok",
+					"noteSend": {
+						"id": "7b2f9c10-4d3e-4a5b-9c6d-1e2f3a4b5c6d",
+						"receiver": {
+							"name": "plan",
+							"hostLabel": "build-2",
+							"state": "idle",
+							"connected": true,
+							"told": true,
+							"wakes": false,
+							"wakesAt": "2026-12-19T01:02:03.000Z"
+						}
+					}
+				}
+			}
 		}
 	]
 }
