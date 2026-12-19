@@ -586,6 +586,65 @@
 				"timeoutMs": 60000
 			},
 			"type": "exec"
+		},
+		"dispatch-session-created-at": {
+			"dispatch": {
+				"acceptBypassWarning": false,
+				"acceptFolderTrust": false,
+				"action": "send",
+				"backend": "tmux",
+				"busyOnly": false,
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"judgeStartQuestions": false,
+				"keys": [],
+				"noteFolder": false,
+				"permissionMode": "default",
+				"sessionCreatedAt": 1797218304,
+				"submit": true,
+				"text": "go on",
+				"timeoutMs": 60000,
+				"tmuxId": "$0"
+			},
+			"type": "dispatch"
+		},
+		"dispatch-without-session-created-at": {
+			"dispatch": {
+				"acceptBypassWarning": false,
+				"acceptFolderTrust": false,
+				"action": "send",
+				"backend": "tmux",
+				"busyOnly": false,
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"judgeStartQuestions": false,
+				"keys": [],
+				"noteFolder": false,
+				"permissionMode": "default",
+				"submit": true,
+				"text": "go on",
+				"timeoutMs": 60000,
+				"tmuxId": "$0"
+			},
+			"type": "dispatch"
+		},
+		"dispatch-later-field": {
+			"dispatch": {
+				"acceptBypassWarning": false,
+				"acceptFolderTrust": false,
+				"action": "send",
+				"backend": "tmux",
+				"busyOnly": false,
+				"commandId": "3c1d2e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f",
+				"judgeStartQuestions": false,
+				"keys": [],
+				"noteFolder": false,
+				"permissionMode": "default",
+				"sessionCreatedAt": 1797218304,
+				"submit": true,
+				"text": "go on",
+				"timeoutMs": 60000,
+				"tmuxId": "$0"
+			},
+			"type": "dispatch"
 		}
 	},
 	"rejected": {}

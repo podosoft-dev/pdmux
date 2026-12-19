@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/activity"
@@ -30,16 +31,67 @@ type tmuxDispatch struct {
 	// buffer names the paste buffer, so a dispatch never reuses or clobbers one a
 	// person or another dispatch left behind.
 	buffer string
+	// made is the session the server meant, by when tmux created it; nil when the
+	// server did not say.
+	made *sessionMade
 }
 
+// sessionMade tells the session a dispatch was sent for from one that a restarted tmux
+// server gave the same id.
+//
+// ⚠ IN WHOLE SECONDS, AS TMUX SAYS IT. A session created in the same second as the one
+// before it cannot be told from it.
+type sessionMade struct {
+	// at is when the server saw it created, in seconds.
+	at int64
+	// typed says this dispatch has written into it.
+	typed bool
+}
+
+// check compares at with what tmux says now.
+//
+// ⚠ SESSION_MAY_BE_ANOTHER SAYS THAT NOTHING WAS TYPED, and a caller may send the same
+// again on it. Once this dispatch wrote something, the session that has it is gone.
+func (m *sessionMade) check(id, created string) error {
+	if m == nil {
+		return nil
+	}
+	at, err := strconv.ParseInt(created, 10, 64)
+	switch {
+	case err == nil && at == m.at:
+		return nil
+	case m.typed:
+		return refuse("SESSION_NOT_FOUND", "The session this was typed into has ended; another tmux session has its id %s now", id)
+	case err != nil:
+		return refuse("SESSION_MAY_BE_ANOTHER", "tmux does not say when the session %s was created; nothing was typed", id)
+	}
+	return refuse("SESSION_MAY_BE_ANOTHER", "The tmux session %s was created at another time than the one this was sent for; nothing was typed", id)
+}
+
+// wrote notes that something goes into the session now.
+func (m *sessionMade) wrote() {
+	if m != nil {
+		m.typed = true
+	}
+}
+
+// activePane is the pane a key or a text goes to: every look and every write reads it,
+// and with it whether the session is still the one the dispatch was sent for.
 func (t tmuxDispatch) activePane(ctx context.Context) (activity.Pane, error) {
 	if !tmuxSessionID.MatchString(t.id) {
 		return activity.Pane{}, refuse("SESSION_NOT_FOUND", "%q is not a tmux session id", t.id)
 	}
-	result := sys.Run(ctx, t.tmux, []string{"display-message", "-p", "-t", t.id, "#{pane_id}"}, sys.Options{TimeoutMs: 4000})
-	id := strings.TrimSpace(result.Stdout)
+	format := "#{pane_id}"
+	if t.made != nil {
+		format += " #{session_created}"
+	}
+	result := sys.Run(ctx, t.tmux, []string{"display-message", "-p", "-t", t.id, format}, sys.Options{TimeoutMs: 4000})
+	id, created, _ := strings.Cut(strings.TrimSpace(result.Stdout), " ")
 	if result.Code != 0 || id == "" {
 		return activity.Pane{}, refuse("SESSION_NOT_FOUND", "There is no tmux session %s", t.id)
+	}
+	if err := t.made.check(t.id, created); err != nil {
+		return activity.Pane{}, err
 	}
 	panes, ok := activity.ListPanes(ctx, t.tmux)
 	if !ok {
@@ -110,8 +162,8 @@ func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, err
 	return seen, nil
 }
 
-// still reads the pane again right before a write: the same pane active, not in
-// copy mode, the same foreground process group.
+// still reads the pane again right before a write: the same session, the same pane
+// active, not in copy mode, the same foreground process group.
 func (t tmuxDispatch) still(ctx context.Context, seen dispatchLook) (activity.Pane, error) {
 	pane, err := t.activePane(ctx)
 	if err != nil {
@@ -182,6 +234,7 @@ func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) 
 	if t.moved(ctx, seen, pane) {
 		return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; the key was not pressed")
 	}
+	t.made.wrote()
 	argv := append([]string{"send-keys", "-t", pane.ID}, args...)
 	if result := sys.Run(ctx, t.tmux, argv, sys.Options{TimeoutMs: 4000}); result.Code != 0 {
 		return refuse("DISPATCH_FAILED", "tmux did not take the key")
@@ -203,6 +256,7 @@ func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string,
 	}
 	options := sys.Options{TimeoutMs: 4000}
 	if !paste {
+		t.made.wrote()
 		if result := sys.Run(ctx, t.tmux, []string{"send-keys", "-t", pane.ID, "Enter"}, options); result.Code != 0 {
 			return refuse("DISPATCH_FAILED", "tmux did not take the key")
 		}
@@ -218,6 +272,7 @@ func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string,
 		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})
 		return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; nothing was typed")
 	}
+	t.made.wrote()
 	// -p marks the paste when the program asked for that; -d drops the buffer.
 	if result := sys.Run(ctx, t.tmux, []string{"paste-buffer", "-p", "-d", "-b", t.buffer, "-t", pane.ID}, options); result.Code != 0 {
 		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})

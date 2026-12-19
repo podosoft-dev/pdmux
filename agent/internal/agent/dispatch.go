@@ -1886,7 +1886,12 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 		}
 		target = nativeDispatch{client: native, observer: observer, id: *command.SessionID}
 	case command.Backend == "tmux" && command.TmuxID != nil:
+		var made *sessionMade
+		if command.SessionCreatedAt != nil {
+			made = &sessionMade{at: *command.SessionCreatedAt}
+		}
 		target = tmuxDispatch{
+			made:     made,
 			tmux:     sys.ResolveBinary("tmux", ""),
 			observer: observer,
 			snapshot: activity.Snapshot,
