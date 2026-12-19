@@ -106,8 +106,16 @@
     connections = null;
     asking = { id, questions };
     // The first field is the connection when there is one to choose: wait for the list before focusing.
-    await loadConnections(questions.tracker);
+    const read = loadConnections(questions.tracker);
     await tick();
+    // ⚠ A LIST THAT COMES LATE FINDS THE PERSON IN A FIELD: the focus is theirs from their first key or press, or the rest
+    // of what they type opens the connections. Where the focus stands says nothing: the window puts it in the form itself.
+    const asked = form;
+    let inUse = false;
+    for (const kind of ["pointerdown", "keydown"]) asked?.addEventListener(kind, () => (inUse = true), { once: true });
+    await read;
+    await tick();
+    if (inUse || form !== asked) return;
     form?.querySelector<HTMLElement>("[data-template-field]")?.focus();
   }
 

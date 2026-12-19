@@ -1,6 +1,7 @@
 <script lang="ts">
-  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the workflow list, the run page, the trace panel, and a judge's settings with the button that runs only it, with nothing behind them. */
+  /** The lock group's parts of the run page, a status board card and the workflow's settings, what says that a workflow paused itself, the workflow list, the run page, the trace panel, a judge's settings with the button that runs only it, and the new-workflow window, with nothing behind them. */
   import { parseWorkflow, WORKFLOW_SCHEMA, type WorkflowConcurrency, type WorkflowPauseEnd } from "@pdmux/core";
+  import TemplateGallery from "../../src/lib/workflows/components/template-gallery.svelte";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
   import NodePanel from "../../src/lib/workflows/components/node-panel.svelte";
   import PauseSettings from "../../src/lib/workflows/components/pause-settings.svelte";
@@ -49,6 +50,7 @@
   const nothing = (): void => undefined;
   let pauseOn = $state<WorkflowPauseEnd[] | undefined>(["failed"]);
   let started = $state(0);
+  let galleryOpen = $state(true);
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
 </script>
 {#if query.get("part") === "run-page"}
@@ -64,6 +66,8 @@
   <main class="bg-background text-foreground h-dvh min-w-0 overflow-auto p-4" data-testid="part"><WorkflowRuns workflowId="w1" /></main>
 {:else if query.get("part") === "list-column"}
   <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><ListColumn current="w2" /></main>
+{:else if query.get("part") === "gallery"}
+  <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><TemplateGallery bind:open={galleryOpen} /></main>
 {:else if query.get("part") === "trace"}
   {#await fetch("/api/test/trace").then((answer) => answer.json()) then definition}
     <main class="bg-background text-foreground flex h-dvh min-w-0" data-testid="part"><TracePanel workflowId="w1" {definition} dirty={false} placement={innerWidth < 900 ? "bottom" : "side"} onClose={() => undefined} onResult={() => undefined} /></main>
