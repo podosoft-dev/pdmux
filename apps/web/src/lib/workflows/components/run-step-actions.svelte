@@ -17,9 +17,11 @@
   import type { StepAct, StepOffer } from "../run-rows";
   import SessionActions from "./session-actions.svelte";
 
-  let { offer, session = null, skippable = true, busy, onAct }: {
+  let { offer, session = null, run = null, skippable = true, busy, onAct }: {
     offer: StepOffer;
     session?: RunSession | null;
+    /** The run the step is of: its session opens read only when a team shares the run with me (`SessionActions`). */
+    run?: { sharing?: unknown } | null;
     /** A run of one node has nothing after the step to go on to. */
     skippable?: boolean;
     busy: boolean;
@@ -47,7 +49,7 @@
   <div class="grid min-w-0 gap-2">
     {#if session || buttons.length > 0}
       <div class="flex min-w-0 flex-wrap gap-2">
-        {#if session}<SessionActions {session} />{/if}
+        {#if session}<SessionActions {session} {run} />{/if}
         {#if buttons.length > 0}
           <div class="flex min-w-0 flex-wrap gap-2" role="group" aria-label={copy.changeActions} data-testid="workflow-step-actions">
             {#each buttons as { act, label, icon: Icon } (act)}

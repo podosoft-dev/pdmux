@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { editorAccess, runAccess } from "./share-access.js";
+import { editorAccess, runAccess, runSessionReadOnly } from "./share-access.js";
 
 const me = { userId: "me", canManage: false };
 const admin = { userId: "me", canManage: true };
@@ -43,5 +45,48 @@ describe("the run page's actions", () => {
     expect(runAccess({ ownerId: "me" }, me)).toEqual({ change: true, cancel: true });
     expect(runAccess({ ownerId: "lead" }, admin)).toEqual({ change: true, cancel: true });
     expect(runAccess({ ownerId: "lead" }, me)).toEqual({ change: false, cancel: false });
+  });
+});
+
+describe("[TC-PDTEAM-199] the run page's View terminal dialog", () => {
+  const SESSION = "11111111-2222-4333-8444-555555555555";
+  const native = { hostId: "h1", sessionId: SESSION };
+  const tmux = { hostId: "h1" };
+  const host = (sharing: unknown): { id: string; sharing?: unknown } => ({ id: "h1", ...(sharing === undefined ? {} : { sharing }) });
+  const hostShare = (level: "view" | "operate") => ({ origin: "team", share: { teamId: "t1", teamName: "Ops", level } });
+  const sessionShare = (level: "view" | "operate") => ({ hostId: "h1", hostLabel: "box", sessionKey: SESSION, origin: "team" as const, share: { teamId: "t1", teamName: "Ops", level } });
+
+  it("[TC-PDTEAM-199] a run a team shares with me opens its session read only, unless a host or session share lets me operate it", () => {
+    for (const level of ["view", "run"] as const) {
+      const run = { sharing: team(level) };
+      // Not reachable through any host or session share I have, or reachable at view: read only.
+      expect(runSessionReadOnly(run, undefined, [], native)).toBe(true);
+      expect(runSessionReadOnly(run, undefined, [], tmux)).toBe(true);
+      expect(runSessionReadOnly(run, host(hostShare("view")), [], tmux)).toBe(true);
+      expect(runSessionReadOnly(run, undefined, [sessionShare("view")], native)).toBe(true);
+      // A host or the session shared with me to operate: as the dashboard opens it.
+      expect(runSessionReadOnly(run, host(hostShare("operate")), [], tmux)).toBe(false);
+      expect(runSessionReadOnly(run, host(hostShare("view")), [sessionShare("operate")], native)).toBe(false);
+    }
+  });
+
+  it("[TC-PDTEAM-199] my own run's session opens as before, and as the dashboard would open it", () => {
+    for (const run of [{}, { sharing: { origin: "personal" } }, { sharing: { origin: "organization" } }]) {
+      expect(runSessionReadOnly(run, host({ origin: "personal" }), [], native)).toBe(false);
+      expect(runSessionReadOnly(run, host(undefined), [], tmux)).toBe(false);
+      expect(runSessionReadOnly(run, undefined, [], native)).toBe(false);
+      // A host a team shares with me to view is read only on the dashboard too.
+      expect(runSessionReadOnly(run, host(hostShare("view")), [], tmux)).toBe(true);
+    }
+  });
+
+  it("[TC-PDTEAM-199] the dialog's grid is told which panes are read only, from the run and the shell's shares", () => {
+    const dialog = readFileSync(fileURLToPath(new URL("./components/session-actions.svelte", import.meta.url)), "utf8");
+    expect(dialog).toMatch(/readOnlyFor=\{[^}]*runSessionReadOnly\(/);
+    const page = readFileSync(fileURLToPath(new URL("../../routes/(shell)/workflows/runs/[runId]/+page.svelte", import.meta.url)), "utf8");
+    // Every place the run page draws the session's actions passes the run.
+    const uses = page.match(/<SessionActions [^>]*\/>/g) ?? [];
+    expect(uses.length).toBeGreaterThan(0);
+    for (const use of uses) expect(use).toContain("{run}");
   });
 });

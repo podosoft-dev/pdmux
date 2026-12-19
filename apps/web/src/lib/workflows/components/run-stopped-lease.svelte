@@ -57,7 +57,7 @@
           {#if mayChange}
             <Button variant="outline" size="sm" class="pointer-coarse:h-11" disabled={busy !== null} onclick={() => void letGoOn(lease)} data-testid="workflow-run-let-go-on">{words.letGoOn}</Button>
           {/if}
-          <SessionActions session={{ hostId: lease.hostId, hostLabel: lease.hostLabel ?? "", backend: lease.backend, sessionKey: lease.sessionKey, sessionName: nameOf(lease) }} />
+          <SessionActions session={{ hostId: lease.hostId, hostLabel: lease.hostLabel ?? "", backend: lease.backend, sessionKey: lease.sessionKey, sessionName: nameOf(lease) }} {run} />
         </div>
       </div>
     {/each}

@@ -666,7 +666,7 @@
           </h2>
           <p class={["text-sm break-words whitespace-pre-line select-text", !handoff.message && "text-muted-foreground"]} data-testid="workflow-run-handoff-message">{handoff.message || copy.runView.handoff.noMessage}</p>
           {#if handoffFrom}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-run-handoff-from">{handoffFrom}</p>{/if}
-          {#if handoff.session}<SessionActions session={handoff.session} />{/if}
+          {#if handoff.session}<SessionActions session={handoff.session} {run} />{/if}
           {@render showStop()}
         </section>
       {/if}
@@ -697,7 +697,7 @@
           {#each notStopped as notice, index (`${notice.hostId}/${notice.sessionKey}/${index}`)}
             <div class="grid min-w-0 gap-2" data-testid="workflow-run-interrupt" data-miss={notice.miss} data-host-id={notice.hostId} data-session-key={notice.sessionKey}>
               <p class={["text-sm break-words", notice.needsHand ? "text-status-warning" : "text-muted-foreground"]} data-testid="workflow-run-interrupt-text">{notice.text}</p>
-              {#if notice.needsHand && notice.session}<SessionActions session={notice.session} />{/if}
+              {#if notice.needsHand && notice.session}<SessionActions session={notice.session} {run} />{/if}
             </div>
           {/each}
         </section>
@@ -716,7 +716,7 @@
             <div class="bg-card border-line-soft grid min-w-0 gap-2 rounded-lg border border-s-[3px] border-s-status-warning p-3" data-testid="workflow-run-held-question" data-node-id={held.step.nodeId}>
               <p class="text-status-warning text-sm font-medium">{copy.runView.waitingFor.approval}</p>
               <p class="text-sm break-words">{copy.runView.heldQuestion}</p>
-              {#if held.session}<SessionActions session={held.session} />{/if}
+              {#if held.session}<SessionActions session={held.session} {run} />{/if}
             </div>
           {/each}
         </section>
@@ -740,7 +740,7 @@
       {#each cardSteps as step (step.id)}
         {@const offer = { ...NO_OFFER, recover: offerOf(step.nodeId, step.id).recover }}
         <RunNow {step} node={defOf(step.nodeId)} {now} host={hostOf(step)}>
-          {#snippet actions()}<RunStepActions {offer} session={sessionOf(step.nodeId)} skippable={!run.onlyNodeId} {busy} onAct={(what) => act(step.nodeId, what)} />{/snippet}
+          {#snippet actions()}<RunStepActions {offer} session={sessionOf(step.nodeId)} {run} skippable={!run.onlyNodeId} {busy} onAct={(what) => act(step.nodeId, what)} />{/snippet}
         </RunNow>
       {/each}
         <section class="grid min-w-0 gap-1" data-testid="workflow-run-timeline">

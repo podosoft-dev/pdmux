@@ -31,8 +31,13 @@
   import { desktopTerminalSurface } from "#lib/desktop/terminal-preferences.svelte.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { findSessionPane, sessionSlotTarget, type RunSession } from "../run-model";
+  import { runSessionReadOnly } from "../share-access.js";
 
-  let { session }: { session: RunSession } = $props();
+  let { session, run = null }: {
+    session: RunSession;
+    /** The run the session is of: one a team shares with me opens read only (`runSessionReadOnly`). */
+    run?: { sharing?: unknown } | null;
+  } = $props();
 
   const shell = useShellState();
   const i18n = getI18n();
@@ -47,6 +52,7 @@
   // A cell id of its own, so it never collides with a dashboard cell the relay knows.
   let layout = $state<TerminalLayout>(defaultLayout());
   const hosts = $derived(gridHosts(shell.feed.hosts));
+  const hostById = $derived(new Map(shell.feed.hosts.map((host) => [host.id, host])));
 
   function view(): void {
     layout = { ...defaultLayout(), mode: "tab", sidebarOpen: false, dockOpen: false, focusId: "workflow-session", slots: [{ id: "workflow-session", ...target }] };
@@ -102,6 +108,7 @@
           onFocus={(slotId: string) => (layout = focusSlot(layout, slotId))}
           onZoom={(slotId: string) => (layout = focusSlot(layout, slotId))}
           transport={shell.relayStatus}
+          readOnlyFor={(slot) => runSessionReadOnly(run ?? {}, hostById.get(slot.hostId), shell.sharedSessions, { hostId: slot.hostId, ...(slot.sessionId ? { sessionId: slot.sessionId } : {}) })}
           transportFor={(hostId: string) => shell.hostTransports[hostId] ?? "idle"}
           connectionLostFor={(hostId: string) => shell.paneCutOff(hostId)}
         />

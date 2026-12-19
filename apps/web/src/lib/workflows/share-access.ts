@@ -1,4 +1,5 @@
-import { isTeamEntry, sharingOf } from "#lib/team-shares/list-origin.js";
+import type { SharedSession } from "@pdmux/protocol/shares";
+import { isTeamEntry, paneViewOnly, sharingOf } from "#lib/team-shares/list-origin.js";
 
 /**
  * What the workflow editor and the run page offer, mirrored from the API's rules so that nothing is offered
@@ -64,4 +65,23 @@ export function runAccess(run: { ownerId: string; sharing?: unknown; startedByYo
   if (level !== null) return { change: false, cancel: level === "run" && run.startedByYou === true };
   const change = viewer.canManage || run.ownerId === viewer.userId;
   return { change, cancel: change };
+}
+
+/**
+ * Whether the run page's "View terminal" dialog opens the run's session read only: then the pane draws the
+ * read-only line, offers no "fit to this screen", and words a gone session for a viewer.
+ *
+ * A host or session a team shares with me decides as on the dashboard (`paneViewOnly`). A run a team shares
+ * with me (at `view` or `run`; a workflow share gives no terminal) on a host that no share of mine reaches is
+ * someone else's session: read only. My own run's session opens as before. The server decides either way.
+ */
+export function runSessionReadOnly(
+  run: { sharing?: unknown },
+  listed: { sharing?: unknown } | undefined,
+  sessions: readonly Pick<SharedSession, "hostId" | "sessionKey" | "share">[],
+  pane: { hostId: string; sessionId?: string },
+): boolean {
+  const shared = pane.sessionId !== undefined && sessions.some((entry) => entry.hostId === pane.hostId && entry.sessionKey === pane.sessionId);
+  if (shared || listed) return paneViewOnly(listed, sessions, pane);
+  return teamLevel(run) !== null;
 }

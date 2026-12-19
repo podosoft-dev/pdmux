@@ -71,7 +71,7 @@
     /** The page says above the steps what this step waits for (a held question's card): the step does not say it again. */
     waitingSaidAbove?: boolean;
     /** The run the step is of: whether a dry run's issue files are still on the host is the run's to say. */
-    run?: (FilesRun & Pick<WorkflowRunView, "finishedAt">) | null;
+    run?: (FilesRun & Pick<WorkflowRunView, "finishedAt"> & { sharing?: unknown }) | null;
     /** The name of the host it ran on, where the page knows it. */
     host?: string | null;
     /** When the run began: a step of another day says its date, which its line does not. */
@@ -251,7 +251,7 @@
           {/if}
         </ul>
       {/if}
-      <RunStepActions {offer} {session} {skippable} {busy} {onAct} />
+      <RunStepActions {offer} {session} {run} {skippable} {busy} {onAct} />
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}
       {#if step.nodeType === "agent.run"}
         <AgentRunResult {step} />
