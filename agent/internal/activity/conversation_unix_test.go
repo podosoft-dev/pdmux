@@ -205,111 +205,124 @@ func openHere(t *testing.T, name string) bool {
 	return false
 }
 
-// [TC-PDAGENT-348] The name read again must still be the regular file opened:
+// The name read again must still be the regular file opened:
 // a link that took the file's inode number (as one did in review on ext4 once
 // the file was closed) is not.
 func TestTranscriptSameRegular(t *testing.T) {
-	dir := t.TempDir()
-	path, link := filepath.Join(dir, "own.jsonl"), filepath.Join(dir, "link.jsonl")
-	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(path, link); err != nil {
-		t.Fatal(err)
-	}
-	opened, err := os.Lstat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now, err := os.Lstat(link)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !sameRegular(opened, opened) {
-		t.Fatal("the file itself is not the file opened")
-	}
-	sameFile = func(os.FileInfo, os.FileInfo) bool { return true }
-	defer func() { sameFile = os.SameFile }()
-	if sameRegular(opened, now) {
-		t.Fatal("a link with the file's inode number was read as the file opened")
-	}
+	t.Run("[TC-PDAGENT-348] the name read again is the regular file opened, not a link that took its inode number", func(t *testing.T) {
+		dir := t.TempDir()
+		path, link := filepath.Join(dir, "own.jsonl"), filepath.Join(dir, "link.jsonl")
+		if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(path, link); err != nil {
+			t.Fatal(err)
+		}
+		opened, err := os.Lstat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now, err := os.Lstat(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !sameRegular(opened, opened) {
+			t.Fatal("the file itself is not the file opened")
+		}
+		other := filepath.Join(dir, "other.jsonl")
+		if err := os.WriteFile(other, []byte("{}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if another, err := os.Lstat(other); err != nil || sameRegular(opened, another) {
+			t.Fatalf("another regular file was read as the file opened (%v)", err)
+		}
+		sameFile = func(os.FileInfo, os.FileInfo) bool { return true }
+		defer func() { sameFile = os.SameFile }()
+		if sameRegular(opened, now) {
+			t.Fatal("a link with the file's inode number was read as the file opened")
+		}
+	})
 }
 
-// [TC-PDAGENT-349] What the report check keeps out, as a heartbeat carries it:
+// What the report check keeps out, as a heartbeat carries it:
 // a record edited by hand to hold a path with an empty or a dot part (the
 // server refuses the whole heartbeat for one) and a file directly in the CLI's
 // projects folder (a transcript is in a project's folder) go out as the
 // conversation's id alone; a check that does not end in time holds no pass.
 func TestTranscriptReportBounds(t *testing.T) {
-	shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "zsh"}
-	claude := Proc{PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}
-	clock := time.Now()
-	store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
-	root := filepath.Join(t.TempDir(), "projects")
-	project := filepath.Join(root, "-work-proj")
-	if err := os.MkdirAll(project, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{filepath.Join(project, conversationA+".jsonl"), filepath.Join(root, conversationA+".jsonl")} {
-		if err := os.WriteFile(name, []byte("{}\n"), 0o600); err != nil {
+	t.Run("[TC-PDAGENT-349] a path with an empty or a dot part, a file right below the projects folder and a check past its bound go out as the id alone", func(t *testing.T) {
+		shell := Proc{PID: 100, PPID: 1, PGID: 100, TPGID: 600, Comm: "zsh"}
+		claude := Proc{PID: 600, PPID: 100, PGID: 600, TPGID: 600, Comm: "claude"}
+		clock := time.Now()
+		store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity")}
+		root := filepath.Join(t.TempDir(), "projects")
+		project := filepath.Join(root, "-work-proj")
+		if err := os.MkdirAll(project, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	observer := NewObserver(Options{Snapshot: fakeTable{procs: []Proc{shell, claude}}.snapshot, Hooks: store, Now: func() time.Time { return clock }, TranscriptRoots: []string{root}})
-	frame := func(transcript string) string {
-		t.Helper()
-		record := HookRecord{Adapter: "claude", State: StateIdle, Event: "SessionStart", PID: 600, At: clock.UnixMilli(), Boot: BootID(),
-			Conversation: conversationA, ConversationTranscript: transcript}
-		if err := store.Write("n-hand", record); err != nil {
-			t.Fatal(err)
+		for _, name := range []string{filepath.Join(project, conversationA+".jsonl"), filepath.Join(root, conversationA+".jsonl")} {
+			if err := os.WriteFile(name, []byte("{}\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
-		data, err := json.Marshal(observer.Begin().Observe(Target{Key: "n-hand", ShellPID: 100}))
-		if err != nil {
-			t.Fatal(err)
+		observer := NewObserver(Options{Snapshot: fakeTable{procs: []Proc{shell, claude}}.snapshot, Hooks: store, Now: func() time.Time { return clock }, TranscriptRoots: []string{root}})
+		frame := func(transcript string) string {
+			t.Helper()
+			record := HookRecord{Adapter: "claude", State: StateIdle, Event: "SessionStart", PID: 600, At: clock.UnixMilli(), Boot: BootID(),
+				Conversation: conversationA, ConversationTranscript: transcript}
+			if err := store.Write("n-hand", record); err != nil {
+				t.Fatal(err)
+			}
+			data, err := json.Marshal(observer.Begin().Observe(Target{Key: "n-hand", ShellPID: 100}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return string(data)
 		}
-		return string(data)
-	}
-	good := filepath.Join(project, conversationA+".jsonl")
-	if got := frame(good); !strings.Contains(got, `"conversation":{"id":"`+conversationA+`","transcript":"`+good+`"}`) {
-		t.Fatalf("the clean path did not go out: %s", got)
-	}
-	for _, path := range []string{
-		root + "//-work-proj/" + conversationA + ".jsonl",
-		root + "/./-work-proj/" + conversationA + ".jsonl",
-		root + "/-work-proj/../-work-proj/" + conversationA + ".jsonl",
-		filepath.Join(root, conversationA+".jsonl"),
-	} {
-		if got := frame(path); !strings.Contains(got, `"conversation":{"id":"`+conversationA+`"}`) {
-			t.Errorf("%s: %s", path, got)
+		good := filepath.Join(project, conversationA+".jsonl")
+		if got := frame(good); !strings.Contains(got, `"conversation":{"id":"`+conversationA+`","transcript":"`+good+`"}`) {
+			t.Fatalf("the clean path did not go out: %s", got)
 		}
-	}
+		for _, path := range []string{
+			root + "//-work-proj/" + conversationA + ".jsonl",
+			root + "/./-work-proj/" + conversationA + ".jsonl",
+			root + "/-work-proj/../-work-proj/" + conversationA + ".jsonl",
+			filepath.Join(root, conversationA+".jsonl"),
+		} {
+			if got := frame(path); !strings.Contains(got, `"conversation":{"id":"`+conversationA+`"}`) {
+				t.Errorf("%s: %s", path, got)
+			}
+		}
 
-	// A check held past rowReadLimit (a home on a file system that stopped
-	// answering): the report goes without the path, at the bound, and the next
-	// report does not wait on the held one.
-	release := make(chan struct{})
-	transcriptOpened = func(string) { <-release }
-	defer func() { transcriptOpened = nil }()
-	checks := newTranscriptChecks()
-	start := time.Now()
-	if checks.reportable(good, []string{root}) {
-		t.Fatal("a held check reported the path")
-	}
-	if took := time.Since(start); took < rowReadLimit || took > rowReadLimit+time.Second {
-		t.Fatalf("a held check took %v", took)
-	}
-	start = time.Now()
-	if checks.reportable(good, []string{root}) || time.Since(start) > 50*time.Millisecond {
-		t.Fatalf("a second check waited on the held one: %v", time.Since(start))
-	}
-	close(release)
-	transcriptOpened = nil
-	for deadline := time.Now().Add(5 * time.Second); checks.busy.Load(); time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the held check never ended")
+		// A check held past rowReadLimit (a home on a file system that stopped
+		// answering): the report goes without the path, at the bound, and the next
+		// report does not wait on the held one.
+		release := make(chan struct{})
+		transcriptOpened = func(string) { <-release }
+		defer func() { transcriptOpened = nil }()
+		checks := newTranscriptChecks()
+		start := time.Now()
+		if checks.reportable(good, []string{root}) {
+			t.Fatal("a held check reported the path")
 		}
-	}
-	if !checks.reportable(good, []string{root}) {
-		t.Fatal("a check after the held one ended did not report the path")
-	}
+		if took := time.Since(start); took < rowReadLimit || took > rowReadLimit+time.Second {
+			t.Fatalf("a held check took %v", took)
+		}
+		start = time.Now()
+		if checks.reportable(good, []string{root}) || time.Since(start) > 50*time.Millisecond {
+			t.Fatalf("a second check waited on the held one: %v", time.Since(start))
+		}
+		close(release)
+		// The held check read transcriptOpened; it is put back only once that check
+		// said it ended (busy), or the two are a data race.
+		for deadline := time.Now().Add(5 * time.Second); checks.busy.Load(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the held check never ended")
+			}
+		}
+		transcriptOpened = nil
+		if !checks.reportable(good, []string{root}) {
+			t.Fatal("a check after the held one ended did not report the path")
+		}
+	})
 }

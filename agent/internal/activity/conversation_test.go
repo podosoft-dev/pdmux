@@ -339,43 +339,45 @@ func TestConversationActivity(t *testing.T) {
 
 }
 
-// [TC-PDAGENT-347] A record written before records said their boot is this
+// A record written before records said their boot is this
 // boot's when it was written at or after this boot began, so an update with
 // live sessions keeps a held question and the prompt marks; one written
 // before is an earlier boot's; and where the start of the boot cannot be read,
 // it is this boot's, as before.
 func TestHookStoreUnmarkedRecordBoot(t *testing.T) {
-	if began, ok := BootBegan(); runtime.GOOS == "linux" && (!ok || began <= 0 || began > time.Now().UnixMilli()) {
-		t.Fatalf("this boot began at %d (%v)", began, ok)
-	}
-	const pid = 600
-	began := int64(1_784_000_000_000)
-	ask := &protocol.MuxAsk{Kind: "permission", Text: "Allow Bash?"}
-	for _, c := range []struct {
-		name     string
-		at       int64
-		readable bool
-		kept     bool
-	}{
-		{"written after this boot began", began + 60_000, true, true},
-		{"written as this boot began", began, true, true},
-		{"written before this boot began", began - 1, true, false},
-		{"the start of the boot unreadable", began - 60_000, false, true},
-	} {
-		store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity"), boot: func() string { return "this" }, began: func() (int64, bool) { return began, c.readable }}
-		old := HookRecord{Adapter: "claude", State: StateWaiting, Event: "PermissionRequest", PID: pid, At: c.at, Seq: 9_000_000_000, Ask: ask, AskID: "tool-1",
-			PromptAt: c.at, PromptTag: "task", Conversation: "c-1", ConversationTranscript: "/t/c-1.jsonl"}
-		if err := store.Write("n-up", old); err != nil {
-			t.Fatal(err)
+	t.Run("[TC-PDAGENT-347] a record that names no boot is this boot's when written at or after it began, an earlier one's before", func(t *testing.T) {
+		if began, ok := BootBegan(); runtime.GOOS == "linux" && (!ok || began <= 0 || began > time.Now().UnixMilli()) {
+			t.Fatalf("this boot began at %d (%v)", began, ok)
 		}
-		// The first event of the updated agent's hook, about the same wait.
-		if err := store.ApplyAt("n-up", "claude", HookUpdate{State: StateWaiting, Event: "Notification", KeepAsk: true}, pid, began+120_000, 9_500_000_000); err != nil {
-			t.Fatal(err)
+		const pid = 600
+		began := int64(1_784_000_000_000)
+		ask := &protocol.MuxAsk{Kind: "permission", Text: "Allow Bash?"}
+		for _, c := range []struct {
+			name     string
+			at       int64
+			readable bool
+			kept     bool
+		}{
+			{"written after this boot began", began + 60_000, true, true},
+			{"written as this boot began", began, true, true},
+			{"written before this boot began", began - 1, true, false},
+			{"the start of the boot unreadable", began - 60_000, false, true},
+		} {
+			store := &HookStore{Dir: filepath.Join(t.TempDir(), "activity"), boot: func() string { return "this" }, began: func() (int64, bool) { return began, c.readable }}
+			old := HookRecord{Adapter: "claude", State: StateWaiting, Event: "PermissionRequest", PID: pid, At: c.at, Seq: 9_000_000_000, Ask: ask, AskID: "tool-1",
+				PromptAt: c.at, PromptTag: "task", Conversation: "c-1", ConversationTranscript: "/t/c-1.jsonl"}
+			if err := store.Write("n-up", old); err != nil {
+				t.Fatal(err)
+			}
+			// The first event of the updated agent's hook, about the same wait.
+			if err := store.ApplyAt("n-up", "claude", HookUpdate{State: StateWaiting, Event: "Notification", KeepAsk: true}, pid, began+120_000, 9_500_000_000); err != nil {
+				t.Fatal(err)
+			}
+			record, ok := store.Read("n-up")
+			kept := record.Ask != nil && record.AskID == "tool-1" && record.PromptAt == c.at && record.Conversation == "c-1"
+			if !ok || kept != c.kept || record.Event != "Notification" {
+				t.Errorf("%s: kept %v, want %v: %+v", c.name, kept, c.kept, record)
+			}
 		}
-		record, ok := store.Read("n-up")
-		kept := record.Ask != nil && record.AskID == "tool-1" && record.PromptAt == c.at && record.Conversation == "c-1"
-		if !ok || kept != c.kept || record.Event != "Notification" {
-			t.Errorf("%s: kept %v, want %v: %+v", c.name, kept, c.kept, record)
-		}
-	}
+	})
 }

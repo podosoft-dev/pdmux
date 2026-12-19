@@ -122,8 +122,41 @@ describe('[TC-PDFLOW-276] positions are optional: none, all, auto, or refused', 
 		}
 		expect(at.get('review')).toEqual({ x: frame.x, y: frame.y });
 		expect(at.get('person')!.y).toBeGreaterThanOrEqual(frame.y + frame.height);
-		// [TC-PDFLOW-293] the frame holds its steps by design: that is not a crowd, and only the steps of one level are compared.
 		expect(crowdedCards(definition)).toEqual([]);
+	});
+
+	it('[TC-PDFLOW-293] a frame holds its steps by design: that is no crowd, and only the steps of one level are compared', () => {
+		const definition = parsed({
+			schema: WORKFLOW_SCHEMA,
+			name: 'Frames',
+			inputs: [],
+			layout: 'auto',
+			nodes: [
+				{ id: 'start', type: 'trigger.manual', config: {} },
+				{ id: 'review', type: 'repeat', config: { max: 3 } },
+				{ id: 'check', type: 'notify', group: 'review', config: { title: 'Check' } },
+				{ id: 'fix', type: 'notify', group: 'review', config: { title: 'Fix' } },
+				{ id: 'tell', type: 'notify', config: { title: 'Tell' } },
+			],
+			edges: [
+				{ id: 'e1', from: 'start', to: 'review', when: 'success' },
+				{ id: 'e2', from: 'check', to: 'fix', when: 'success' },
+				{ id: 'e3', from: 'review', to: 'tell', when: 'success' },
+			],
+		});
+		const at = (id: string, other: string): Pick<WorkflowDefinition, 'nodes'> => {
+			const position = definition.nodes.find((node) => node.id === other)!.position;
+			return { nodes: definition.nodes.map((node) => (node.id === id ? { ...node, position } : node)) };
+		};
+		const step = definition.nodes.find((node) => node.id === 'check')!;
+		const frame = frameBox(definition, definition.nodes.find((node) => node.id === 'review')!);
+		expect(step.position.x >= frame.x && step.position.y >= frame.y && step.position.y + NODE_HEIGHT <= frame.y + frame.height).toBe(true);
+		expect(crowdedCards(definition)).toEqual([]);
+		// Two steps of one level on one place are a crowd, inside the frame and outside it.
+		expect(crowdedCards(at('fix', 'check'))).toEqual(['check', 'fix']);
+		expect(crowdedCards(at('start', 'tell'))).toEqual(['start', 'tell']);
+		// A card outside on a step inside meets the frame, its own level, and never the step.
+		expect(crowdedCards(at('tell', 'check'))).toEqual(['review', 'tell']);
 	});
 });
 

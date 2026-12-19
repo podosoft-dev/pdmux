@@ -47,47 +47,49 @@ func keyBeat(h *harness, termID string) (time.Duration, bool) {
 	return time.Since(typed), false
 }
 
-// [TC-PDAGENT-290] A key typed into a native session through the agent's viewer
+// A key typed into a native session through the agent's viewer
 // brings the heartbeat forward once a dispatch named that session, and not
 // before. The native engine stamps the key itself; the viewer tells the agent
 // by the session's id.
 func TestNativeTypedBeat(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	root := t.TempDir()
-	program := newFakePty()
-	go func() {
-		_ = nativeSession.Serve(ctx, root, "0.1.0-spec", func(int, int, string) (nativeSession.Process, error) { return program, nil })
-	}()
-	client := &nativeSession.Client{Root: root, Version: "0.1.0-spec"}
-	waitUntil(t, "the helper", func() bool {
-		_, err := client.Request(ctx, nativeSession.Request{Action: "ping"})
-		return err == nil
+	t.Run("[TC-PDAGENT-290] a key typed into a native session through the agent's viewer brings the heartbeat forward once a dispatch named it, not before", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		root := t.TempDir()
+		program := newFakePty()
+		go func() {
+			_ = nativeSession.Serve(ctx, root, "0.1.0-spec", func(int, int, string) (nativeSession.Process, error) { return program, nil })
+		}()
+		client := &nativeSession.Client{Root: root, Version: "0.1.0-spec"}
+		waitUntil(t, "the helper", func() bool {
+			_, err := client.Request(ctx, nativeSession.Request{Action: "ping"})
+			return err == nil
+		})
+		attachment, err := client.Attach(ctx, nativeSession.Request{Action: "create", Name: "typed", Cols: 80, Rows: 24})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer attachment.Close()
+		id := attachment.Info.ID
+
+		h := start(t, func(options *Options) { options.NativeSessions = client })
+		h.session.send(&protocol.WelcomeFrame{HostID: testHostID, Config: testConfig(func(config *protocol.AgentConfig) { config.HeartbeatSec = 3600 }), ServerVersion: "0.1.0-spec", TerminalScreenProtocol: 1})
+		waitUntil(t, "the first heartbeat", func() bool { return countFrames[*protocol.HeartbeatFrame](h) > 0 })
+		backend, name := "native", "typed"
+		target := protocol.NewTerminalTarget()
+		target.Kind, target.Backend, target.Session, target.SessionID = protocol.TerminalSession, &backend, &name, &id
+		target.Cols, target.Rows = 80, 24
+		h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "n1", Target: target}})
+		waitUntil(t, "the native terminal to open", func() bool { return h.agent.terminals.Count() == 1 })
+
+		if _, beat := keyBeat(h, "n1"); beat {
+			t.Fatal("a key in a native session no dispatch named brought a heartbeat forward")
+		}
+		lookAt(h, "native", id)
+		if took, beat := keyBeat(h, "n1"); !beat || took > time.Second {
+			t.Fatalf("the heartbeat came %v after the key (one came: %v)", took, beat)
+		}
 	})
-	attachment, err := client.Attach(ctx, nativeSession.Request{Action: "create", Name: "typed", Cols: 80, Rows: 24})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer attachment.Close()
-	id := attachment.Info.ID
-
-	h := start(t, func(options *Options) { options.NativeSessions = client })
-	h.session.send(&protocol.WelcomeFrame{HostID: testHostID, Config: testConfig(func(config *protocol.AgentConfig) { config.HeartbeatSec = 3600 }), ServerVersion: "0.1.0-spec", TerminalScreenProtocol: 1})
-	waitUntil(t, "the first heartbeat", func() bool { return countFrames[*protocol.HeartbeatFrame](h) > 0 })
-	backend, name := "native", "typed"
-	target := protocol.NewTerminalTarget()
-	target.Kind, target.Backend, target.Session, target.SessionID = protocol.TerminalSession, &backend, &name, &id
-	target.Cols, target.Rows = 80, 24
-	h.session.send(&protocol.TerminalDownstream{Frame: &protocol.TerminalOpen{Type: protocol.TermOpen, TermID: "n1", Target: target}})
-	waitUntil(t, "the native terminal to open", func() bool { return h.agent.terminals.Count() == 1 })
-
-	if _, beat := keyBeat(h, "n1"); beat {
-		t.Fatal("a key in a native session no dispatch named brought a heartbeat forward")
-	}
-	lookAt(h, "native", id)
-	if took, beat := keyBeat(h, "n1"); !beat || took > time.Second {
-		t.Fatalf("the heartbeat came %v after the key (one came: %v)", took, beat)
-	}
 }
 
 // [TC-PDAGENT-289] A session a dispatch named keeps the early beat for as long

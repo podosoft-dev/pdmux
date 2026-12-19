@@ -1085,7 +1085,8 @@ describe("[TC-PDFLOW-544] a run start answers 404 for an unknown workflow before
 });
 
 describe("[TC-PDFLOW-545] a step typed into a run is refused by the rule of a saved definition, on PostgreSQL", () => {
-  it("refuses a NUL or a lone surrogate in a later step's title, and changes nothing", async () => {
+  /** A run that waits for a person, and what each title no database stores was answered in its later step. */
+  async function typedInto() {
     const h = await harness(async () => answer("{}"));
     const flow = await h.service.create(ORG, OWNER, definition(
       [{ id: "ask", type: "approval", config: { title: "Go?", message: "Go on?", options: [{ id: "go", label: "Go" }, { id: "stop", label: "Stop" }] } }, { id: "wait", type: "delay", config: { ms: 5000 } }],
@@ -1093,13 +1094,22 @@ describe("[TC-PDFLOW-545] a step typed into a run is refused by the rule of a sa
     ));
     const run = await h.service.runManual(ORG, flow.id, OWNER, {});
     const before = await h.run(run.id);
+    const refusals: AppException[] = [];
     for (const bad of [BAD("Later"), SURROGATE("Later")]) {
-      const refusal = await refused(h.service.editRun(ORG, run.id, OWNER, { revision: before.revision, action: "update", nodeId: "wait", node: { name: bad, config: { ms: 6000 } } }));
-      expect([refusal.code, refusal.statusCode]).toEqual(["TEXT_NOT_STORABLE", 400]);
-      // [TC-PDFLOW-568] It names the step the way the other writers do: a path under `nodes`, which the screen resolves to the step's title.
-      expect((refusal.details as { fields?: string[] }).fields).toEqual(["definition.nodes[0].name"]);
+      refusals.push(await refused(h.service.editRun(ORG, run.id, OWNER, { revision: before.revision, action: "update", nodeId: "wait", node: { name: bad, config: { ms: 6000 } } })));
     }
-    expect(JSON.stringify((await h.run(run.id)).definition ?? "")).not.toContain("Later");
+    return { refusals, after: await h.run(run.id) };
+  }
+
+  it("refuses a NUL or a lone surrogate in a later step's title, and changes nothing", async () => {
+    const { refusals, after } = await typedInto();
+    expect(refusals.map((refusal) => [refusal.code, refusal.statusCode])).toEqual([["TEXT_NOT_STORABLE", 400], ["TEXT_NOT_STORABLE", 400]]);
+    expect(JSON.stringify(after.definition ?? "")).not.toContain("Later");
+  });
+
+  it("[TC-PDFLOW-568] names the step as the other writers do: a path under `nodes`, which the screen resolves to the step's title", async () => {
+    const { refusals } = await typedInto();
+    expect(refusals.map((refusal) => (refusal.details as { fields?: string[] }).fields)).toEqual([["definition.nodes[0].name"], ["definition.nodes[0].name"]]);
   });
 });
 
