@@ -549,7 +549,9 @@ describe("[TC-PDFLOW-220] every string a tracker supplies is capped, not only th
   const HUGE = "x".repeat(1_000_000);
 
   it("[TC-PDFLOW-220] GitHub: title, labels, state, author, url, comment id, author and time", async () => {
-    const hostile = { ...issue47, title: HUGE, labels: Array.from({ length: 500 }, () => ({ name: HUGE })), state: HUGE, user: { login: HUGE }, html_url: `https://github.com/${HUGE}`, assignee: { login: HUGE } };
+    // Five times as many labels as are kept, each 25 times as long as one may be: with `HUGE` ones this answer took gigabytes.
+    const label = "x".repeat(5_000);
+    const hostile = { ...issue47, title: HUGE, labels: Array.from({ length: 500 }, () => ({ name: label })), state: HUGE, user: { login: HUGE }, html_url: `https://github.com/${HUGE}`, assignee: { login: HUGE } };
     const { send } = fakeTracker({
       "GET /repos/acme/app/issues/47": { status: 200, json: { ...hostile, comments: 1 } },
       "GET /repos/acme/app/issues/47/comments?per_page=10&page=1": { status: 200, json: [{ id: HUGE, created_at: HUGE, user: { login: HUGE }, body: "b" }] },

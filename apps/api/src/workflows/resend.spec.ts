@@ -254,6 +254,18 @@ describe("[TC-PDAUTO-200] every other refusal fails the step at once, as it did"
       });
     }
 
+    it(`[TC-PDAUTO-200] ${name}: text somebody left in the box meanwhile stops it, also when no report says who typed`, async () => {
+      const { h, at } = await refused(next);
+      // Typed at a tmux client of the host: the reports never carry `humanInputAt`, so the prompt is sent once more.
+      await h.beat(idle(), 12_000);
+      expect(h.requests()).toEqual(["done ok", "refused NOT_READY", "sent"]);
+      h.turnsTo("draft");
+      await h.deliver();
+      expect([h.typed.length, await at()]).toEqual([1, "failed NOT_READY"]);
+      await h.beat(idle(), 30_000);
+      expect(h.requests()).toHaveLength(3);
+    });
+
     it(`[TC-PDAUTO-200] ${name}: a person who typed has the session`, async () => {
       const { h, at } = await refused(next);
       await h.beat({ state: "busy", humanInputAt: Math.floor(h.clock.now / 1000) });

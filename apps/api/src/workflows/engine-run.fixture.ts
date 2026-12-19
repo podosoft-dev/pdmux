@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { DataSource } from "typeorm";
@@ -105,9 +105,35 @@ const inPlace: PatternEvaluator = {
   stats: () => ({ started: 0, ended: 0, alive: 0, waiting: 0 }),
 };
 
+let schema: Promise<Buffer> | null = null;
+
+/** An empty database file with every table: made once for the process, for making it takes most of a short test's time. */
+function emptyDatabase(): Promise<Buffer> {
+  schema ??= (async () => {
+    const root = await mkdtemp(join(tmpdir(), "pdmux-engine-schema-"));
+    const file = join(root, "schema.sqlite");
+    const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: file, entities: APP_ENTITIES, synchronize: true });
+    await db.initialize();
+    await db.destroy();
+    const bytes = await readFile(file);
+    await rm(root, { recursive: true, force: true });
+    return bytes;
+  })();
+  return schema;
+}
+
 export async function engineRun(extra: Partial<EngineDependencies> = {}): Promise<EngineRun> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-run-"));
-  const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
+  const database = join(root, "test.sqlite");
+  await writeFile(database, await emptyDatabase());
+  const db = createAppDataSource({
+    type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database, entities: APP_ENTITIES, synchronize: false,
+    // The file lives as long as the test: nothing is to survive a power cut.
+    prepareDatabase: (raw: { pragma: (source: string) => unknown }) => {
+      raw.pragma("synchronous = OFF");
+      raw.pragma("journal_mode = MEMORY");
+    },
+  });
   await db.initialize();
   made.push({ db, root });
   const repos = {
