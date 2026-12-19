@@ -92,7 +92,7 @@ func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, err
 	pass := t.observer.Begin()
 	target.Screen = func() (activity.Screen, bool) { return screen, read }
 	judged := pass.Observe(target)
-	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}
+	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, scrolled: pane.History, shellPID: pane.PID, key: pane.Key(), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}
 	seen.drawn = func(ctx context.Context) ([]string, error) {
 		rows, ok := activity.CaptureDrawn(ctx, t.tmux, pane)
 		if !ok {
@@ -152,6 +152,24 @@ func tmuxKeyArgs(key string) ([]string, bool) {
 	return nil, false
 }
 
+// moved says whether the screen changed since a look that guards the output. tmux
+// keeps no count of the program's output: the screen itself is read again, and at a
+// shell's prompt the cursor with it, which alone shows a space typed there.
+func (t tmuxDispatch) moved(ctx context.Context, seen dispatchLook, pane activity.Pane) bool {
+	if !seen.guardOutput {
+		return false
+	}
+	screen, read := activity.CapturePane(ctx, t.tmux, pane)
+	if !read || !slices.Equal(screen.Lines, seen.screen.Lines) {
+		return true
+	}
+	return seen.state() == activity.StateShell && (screen.CursorX != seen.screen.CursorX || screen.CursorY != seen.screen.CursorY)
+}
+
+func (t tmuxDispatch) clear(ctx context.Context) (dispatchLook, error) {
+	return clearLine(ctx, t, t.observer, lineWaits)
+}
+
 func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) error {
 	args, ok := tmuxKeyArgs(key)
 	if !ok {
@@ -161,11 +179,8 @@ func (t tmuxDispatch) press(ctx context.Context, seen dispatchLook, key string) 
 	if err != nil {
 		return err
 	}
-	if seen.guardOutput {
-		// tmux keeps no count of the program's output: the screen itself, read again.
-		if screen, read := activity.CapturePane(ctx, t.tmux, pane); !read || !slices.Equal(screen.Lines, seen.screen.Lines) {
-			return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; the key was not pressed")
-		}
+	if t.moved(ctx, seen, pane) {
+		return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; the key was not pressed")
 	}
 	argv := append([]string{"send-keys", "-t", pane.ID}, args...)
 	if result := sys.Run(ctx, t.tmux, argv, sys.Options{TimeoutMs: 4000}); result.Code != 0 {
@@ -199,6 +214,10 @@ func (t tmuxDispatch) write(ctx context.Context, seen dispatchLook, text string,
 		return refuse("DISPATCH_FAILED", "tmux did not take the text")
 	}
 	options.Stdin = nil
+	if t.moved(ctx, seen, pane) {
+		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})
+		return refuse("SEND_OUTPUT_CHANGED", "The screen changed since it was read; nothing was typed")
+	}
 	// -p marks the paste when the program asked for that; -d drops the buffer.
 	if result := sys.Run(ctx, t.tmux, []string{"paste-buffer", "-p", "-d", "-b", t.buffer, "-t", pane.ID}, options); result.Code != 0 {
 		_ = sys.Run(ctx, t.tmux, []string{"delete-buffer", "-b", t.buffer}, sys.Options{TimeoutMs: 4000})

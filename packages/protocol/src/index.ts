@@ -1346,6 +1346,12 @@ export const agentTerminalAbilitySchema = z.object({
 	 * owner turned it off locally, which the server must not override.
 	 */
 	dispatch: z.boolean().optional(),
+	/**
+	 * A `start` empties the shell's line before it types the CLI's command, and types nothing
+	 * where it cannot be sure the line is empty (`NOT_SHELL`). Absent on an agent that types
+	 * after whatever stands at the prompt: half a command there and the CLI's run as one.
+	 */
+	startClearsLine: z.boolean().optional(),
 });
 export type AgentTerminalAbility = z.infer<typeof agentTerminalAbilitySchema>;
 

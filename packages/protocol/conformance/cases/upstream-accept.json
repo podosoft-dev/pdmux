@@ -837,6 +837,31 @@
 			}
 		},
 		{
+			"id": "hello-start-clears-line",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "A start on this host empties the shell's line before it types.",
+			"frame": {
+				"type": "hello",
+				"hello": {
+					"protocolVersion": 1,
+					"agentVersion": "0.2.0",
+					"hostname": "build-01",
+					"os": "linux",
+					"arch": "amd64",
+					"capabilities": [
+						"terminal"
+					],
+					"terminal": {
+						"nativeSessions": true,
+						"screenProtocol": 1,
+						"dispatch": true,
+						"startClearsLine": true
+					}
+				}
+			}
+		},
+		{
 			"id": "heartbeat-tmux-session-created",
 			"direction": "upstream",
 			"expect": "accept",

@@ -1386,6 +1386,9 @@
           "default": 0,
           "minimum": 0,
           "type": "integer"
+        },
+        "startClearsLine": {
+          "type": "boolean"
         }
       },
       "type": "object"

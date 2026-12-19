@@ -880,6 +880,10 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
 - An agent that can run dispatches says so with `hello.terminal.dispatch: true`; `false` means
   its config turned automated input off. A server sends nothing to an agent that does not
   advertise it (`HOST_DISPATCH_UNSUPPORTED`).
+- `hello.terminal.startClearsLine: true` says that a `start` on this agent empties the shell's line
+  before it types the CLI's command, and answers `NOT_SHELL` with nothing typed where it cannot be
+  sure the line is empty (`AUTOMATION.md` §2). ⚠ An agent that does not say so types after whatever
+  stands at the prompt, and half a command there runs as one with the CLI's.
 - A result can arrive after the agent reconnected: replies go out on whichever connection is
   current, so a dropped socket settles nothing by itself.
 - An older agent answers `keys` and `interrupt` with `DISPATCH_UNSUPPORTED` and an unknown
