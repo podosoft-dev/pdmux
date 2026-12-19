@@ -239,6 +239,9 @@ const PATTERN_ALLOW = [
 	// PodoKit's managed notification fitting spec: Korean as a multi-byte fixture (ntfy counts
 	// bytes, not characters) and the Korean cut notice a reader of that locale gets.
 	{ file: 'apps/api/src/notify/notify-fit.spec.ts', ids: ['korean'] },
+	// pdmux's tagged notifier fitting spec: the same Hangul fixture, written as escapes; it is
+	// data (three UTF-8 bytes a character for the ntfy byte limit), not prose.
+	{ file: 'apps/api/src/notifications/notify-fit-tagged.spec.ts', ids: ['korean'] },
 	// The schedule sentence is assembled from catalogue words in an order each language
 	// owns (weekday list, AM/PM before the time); the spec pins the Korean order.
 	{ file: 'apps/web/test/workflow-schedule-text.test.ts', ids: ['korean'] },
