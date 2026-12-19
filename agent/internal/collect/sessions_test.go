@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/sys"
 )
 
@@ -189,6 +191,81 @@ func TestTmuxServer(t *testing.T) {
 		}
 		if first.TmuxServer == "" || second.TmuxServer == "" || first.TmuxServer == second.TmuxServer {
 			t.Fatalf("servers = %q then %q, want two different named servers", first.TmuxServer, second.TmuxServer)
+		}
+	})
+}
+
+func TestTmuxSessionCreated(t *testing.T) {
+	created := func(rows []protocol.MuxSession) []int64 {
+		var out []int64
+		for _, row := range rows {
+			if row.CreatedAt == nil {
+				out = append(out, 0)
+			} else {
+				out = append(out, *row.CreatedAt)
+			}
+		}
+		return out
+	}
+
+	t.Run("[TC-PDAUTO-545] a tmux session says when it was created, and one whose tmux does not say has no time", func(t *testing.T) {
+		rows := parseSessions("main|1|2|$1|0!|1797218304|4242:1797218300\nold|0|1|$2|||4242:1797218300\nodd|0|1|$3||now|4242:1797218300\nzero|0|1|$4||0|4242:1797218300\n")
+		if got := created(rows); !slices.Equal(got, []int64{1797218304, 0, 0, 0}) {
+			t.Fatalf("created = %v", got)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-545] a separator in a name moves no other field", func(t *testing.T) {
+		text := "a|b|9||0|1|$5|0!|1797218304|4242:1797218300\n"
+		rows := parseSessions(text)
+		if len(rows) != 1 || rows[0].Name != "a|b|9|" || rows[0].TmuxID == nil || *rows[0].TmuxID != "$5" || rows[0].Windows != 1 || created(rows)[0] != 1797218304 {
+			t.Fatalf("session = %+v", rows)
+		}
+		if bells := parseBells(text); len(bells["$5"]) != 1 {
+			t.Fatalf("bells = %v", bells)
+		}
+	})
+
+	t.Run("[TC-PDAUTO-545] real tmux: a session with a separator in its name has its time, and the same id on the next server another", func(t *testing.T) {
+		tmux, err := exec.LookPath("tmux")
+		if err != nil {
+			t.Skip("no tmux on this machine")
+		}
+		dir, err := os.MkdirTemp("/tmp", "pdtmux")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		t.Setenv("TMUX", "")
+		wrapper := filepath.Join(dir, "tmux")
+		previous := resolveMux
+		t.Cleanup(func() { resolveMux = previous })
+		resolveMux = func() string { return wrapper }
+		read := func(socket string) protocol.MuxSession {
+			t.Helper()
+			socket = filepath.Join(dir, socket)
+			if err := os.WriteFile(wrapper, []byte(fmt.Sprintf("#!/bin/sh\nexec %q -S %q -f /dev/null \"$@\"\n", tmux, socket)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if out, err := exec.Command(wrapper, "new-session", "-d", "-s", "a|b").CombinedOutput(); err != nil {
+				t.Fatalf("tmux: %v %s", err, out)
+			}
+			t.Cleanup(func() { _ = exec.Command(tmux, "-S", socket, "kill-server").Run() })
+			reading := ReadSessions(t.Context(), fakeTimeoutMs)
+			if len(reading.Sessions) != 1 {
+				t.Fatalf("reading = %+v", reading)
+			}
+			return reading.Sessions[0]
+		}
+		before := time.Now().Unix()
+		first := read("one")
+		time.Sleep(1100 * time.Millisecond)
+		second := read("two")
+		if first.Name != "a|b" || first.CreatedAt == nil || *first.CreatedAt < before || *first.CreatedAt > time.Now().Unix() {
+			t.Fatalf("first = %+v", first)
+		}
+		if *first.TmuxID != *second.TmuxID || second.CreatedAt == nil || *second.CreatedAt == *first.CreatedAt {
+			t.Fatalf("%s created %d, then %s created %v: want one id and two times", *first.TmuxID, *first.CreatedAt, *second.TmuxID, second.CreatedAt)
 		}
 	})
 }

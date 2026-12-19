@@ -850,7 +850,11 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   Code 2.1.353) names the folder in the group `pathOnly` instead of `path`. Only an agent from
   0.1.54 reads that group; an older one finds no folder, presses nothing, and a person answers.
 - ⚠ **A session is named by id, never by name**: `sessionId` for native, `tmuxId` (`$3`) for
-  tmux. A name can change under a running workflow; the id cannot.
+  tmux. A name can change under a running workflow; the id cannot. ⚠ **A `tmuxId` is an id of one
+  tmux server**: it numbers from `$0` again after a restart, so `$3` can come to be another session.
+  `sessions[].createdAt` in the heartbeat, the second tmux created the session in, tells the two
+  apart. It is absent for a native session, from an older agent, and where tmux does not say;
+  absent says nothing about whether the session is the same.
 - `text` is at most 4084 UTF-8 bytes (`DISPATCH_TEXT_MAX`). `model` and `effort` become words of
   a command line and match `LAUNCH_VALUE_PATTERN` (`[A-Za-z0-9._:/@-]+`).
 - ⚠ **`code` is an open string**: `ok`, or why nothing (or not everything) was done. A reason a
