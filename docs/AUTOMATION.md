@@ -48,11 +48,28 @@ still in a state where writing is safe, and writes nothing otherwise:
   would go to the menu, such as the search field of `/config`. So right before it types, the agent
   looks for the row with the prompt's mark, in its frame, with the cursor at its start (the
   profile's `box`, §2.1). It looks for one second, because a redraw can be read halfway; then the
-  answer is `NOT_READY`, nothing was typed, and the menu is as the person left it. This holds for
+  answer is `NOT_READY`, nothing was typed, and the menu is as the person left it. Claude Code's list
+  of agents (Left on an empty box) has an input box in the same frame, where a text starts a new
+  session in the background; the agent knows it by its hint and refuses it the same way. This holds for
   every text that goes in as a prompt: a workflow's, an MCP client's, the sentence about waiting
   notes, and the command that ends a program. Claude Code and Codex have a `box`. Gemini CLI reads
   `idle` by its empty box already. For opencode, and for a program an organization defined with
   patterns of its own, `idle` alone decides.
+- **The input box has to be empty.** A person's half-typed text whose cursor was moved back to its
+  start (Home, or a command Codex does not know) reads `idle`: by its text it is the same as the hint
+  a CLI shows in its empty box, such as `Try "fix lint errors"` or a suggested next prompt. What
+  differs is how it is drawn. So when there is a text in the `box`, the agent also reads that row with
+  its attributes, right before it types and at no other time. It goes on only when the whole text is in
+  the one style of a hint: faint, the grey of a light theme, or the colour a custom theme gives it. Any
+  other text, and a row that cannot be read, is `NOT_READY` with nothing typed. The two cannot be told
+  apart in two cases, and then the agent types as it did before: where Claude Code draws no colours at
+  all (`NO_COLOR`, `TERM=dumb`), and in a native session whose engine is older than agent 0.1.54.
+- **`keys` go only to a question.** Keys and answers are for an AI CLI that asks something
+  (`NOT_WAITING` otherwise). Claude Code's menus `/model`, `/theme`, `/effort` and `/rewind` end like
+  its questions, so a session with one of them open reads `waiting` too, and a digit in `/model` changes
+  the model for every new session. The agent knows these menus by their title or last row and presses
+  nothing there: `NOT_WAITING`, or `ASK_CHANGED` for an answer that names its question. The session
+  still shows as waiting, since the menu waits for the person who opened it.
 - **`start` goes only to an empty shell**, with the model, effort and permission mode given
   (`default`, `acceptEdits`, `plan`, `bypass`, `planBypass`, `auto`, `cli`). The values become words of a
   command line, so they are limited to `[A-Za-z0-9._:/@-]`. The agent waits until the CLI is ready for a prompt and

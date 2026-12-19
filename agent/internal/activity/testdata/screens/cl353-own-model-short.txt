@@ -1,0 +1,12 @@
+# cursor 2 5 Claude Code 2.1.353, 110 columns and 12 rows, /model open over the main screen, 2026-12-19
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Select model
+  Your pick is the default for new sessions. For other models, use --model.
+
+  ❯ 1. Default (recommended) ✔  Use the default model (currently Opus 5.5) · $4/$20 per Mtok
+    ↓ 4 more
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  ↑/↓ to navigate · s to use this session only · enter to save · esc to cancel

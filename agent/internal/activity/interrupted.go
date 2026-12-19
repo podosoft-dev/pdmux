@@ -45,7 +45,7 @@ func interruptedOnScreen(profile Profile, screen Screen) bool {
 	if notice == nil || input < 0 {
 		return false
 	}
-	y := input - 1
+	y := input - 2 // above the box's frame, which may hold the session's name
 	for y >= 0 && (strings.TrimSpace(screen.Lines[y]) == "" || border(screen.Lines[y])) {
 		y--
 	}
@@ -58,7 +58,7 @@ func interruptedOnScreen(profile Profile, screen Screen) bool {
 }
 
 // inputRow is the row of the CLI's input box: the last row the profile's prompt
-// starts, with the box's border right above it. -1 when there is none.
+// starts, with the top of the box's frame right above it. -1 when there is none.
 //
 // ⚠ THE PROMPT ALONE IS NOT THE INPUT BOX. Claude Code echoes each prompt with
 // the same `❯ ` at the start of the row, and while a question, a permission or
@@ -67,19 +67,32 @@ func interruptedOnScreen(profile Profile, screen Screen) bool {
 // waiting rule does not see it, and a prompt's echo still on screen matches
 // the idle rule (Claude Code 2.1.346, 2026-12-14). The border above tells the
 // box from an echo, which has a blank row or text above it.
+//
+// ⚠ THE BORDER OF A SESSION WITH A NAME HOLDS THE NAME (`──── build the thing ─`,
+// after `/rename` or with `--name`; Claude Code 2.1.353, 2026-12-19), so where the
+// profile says what its frame looks like, that is what is looked for (BoxShown).
 func inputRow(profile Profile, screen Screen) int {
 	if profile.Prompt == nil {
 		return -1
 	}
 	for y := len(screen.Lines) - 1; y > 0; y-- {
 		if at := profile.Prompt.FindStringIndex(screen.Lines[y]); at != nil && at[0] == 0 {
-			if border(screen.Lines[y-1]) {
+			if frameTop(profile, screen.Lines[y-1]) {
 				return y
 			}
 			return -1
 		}
 	}
 	return -1
+}
+
+// frameTop is whether line is the top of the profile's input box; like a border,
+// it may end in a replacement character where the terminal cut it.
+func frameTop(profile Profile, line string) bool {
+	if profile.Box != nil {
+		return profile.Box.Top.MatchString(strings.TrimRight(line, " �"))
+	}
+	return border(line)
 }
 
 // border is whether a row is a horizontal rule: box-drawing lines and nothing

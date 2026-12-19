@@ -1,0 +1,40 @@
+# cursor 0 39 Claude Code 2.1.353, 30 columns, /effort open over the main screen, 2026-12-19
+
+● Declined to answer Claude's
+  questions:
+  ⎿  · Which colour should the
+     button have? (Green /
+     Blue)
+
+❯ /model
+  ⎿  Kept model as Opus 5.5
+     (default)
+
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /model
+  ⎿  Kept model as Opus 5.5
+     (default)
+
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /effort
+──────────── build the thing ─
+
+──────────────────────────────
+  Effort
+
+          ‹ medium ›
+
+
+        Ultracode  off
+        tab to toggle
+
+  ←/→ to adjust · s to use
+  this session only · enter
+  to save · esc to cancel

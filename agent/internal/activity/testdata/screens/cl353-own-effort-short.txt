@@ -1,0 +1,12 @@
+# cursor 0 11 Claude Code 2.1.353, 110 columns and 12 rows, /effort open over the main screen, 2026-12-19
+──────────────────────────────────────────────────────────────────────────────────────────── build the thing ─
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Effort
+
+                        Faster                             Smarter
+                        ──────────▲───────────────────────────────      Ultracode  off
+                        low     medium     high     xhigh      max      tab to toggle
+
+
+  ←/→ to adjust · s to use this session only · enter to save · esc to cancel

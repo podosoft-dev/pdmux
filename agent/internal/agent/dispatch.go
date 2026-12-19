@@ -52,6 +52,10 @@ type dispatchTarget interface {
 type dispatchLook struct {
 	activity *protocol.MuxActivity
 	screen   activity.Screen
+	// drawn reads the rows around the cursor with their attributes
+	// (activity.OnlyHint); nil where the session's engine cannot say, as one
+	// from before agent 0.1.54.
+	drawn func(ctx context.Context) ([]string, error)
 	// The guard: whom the terminal delivers input to, and a person's typing and
 	// the program's output as the session engine counts them.
 	pgid                int
@@ -285,8 +289,8 @@ func readyForPrompt(seen dispatchLook) error {
 }
 
 // promptBox looks at the session until the AI CLI in it is idle and shows its own
-// input box, empty, for a text to go into (activity.BoxShown). A CLI whose box
-// cannot be told is taken at its state.
+// input box, empty, for a text to go into (activity.BoxShown, textInBox). A CLI
+// whose box cannot be told is taken at its state.
 //
 // ⚠ IDLE ALONE IS NOT THE BOX. A menu a person opened in the CLI stands in its
 // place and reads idle, and a text pasted then goes to the menu. A redraw can be
@@ -302,16 +306,45 @@ func (d dispatcher) promptBox(ctx context.Context, target dispatchTarget) (dispa
 			return seen, err
 		}
 		profile, _ := d.profile(seen.profile())
-		if shown, known := activity.BoxShown(profile, seen.screen); shown || !known {
+		shown, known := activity.BoxShown(profile, seen.screen)
+		if !known {
 			return seen, nil
 		}
+		why := "The CLI shows no input box to type into (a menu may be open in it); nothing was typed"
+		if shown {
+			if why = textInBox(ctx, profile, seen); why == "" {
+				return seen, nil
+			}
+		}
 		if !time.Now().Before(deadline) {
-			return seen, refuse("NOT_READY", "The CLI shows no input box to type into (a menu may be open in it); nothing was typed")
+			return seen, refuse("NOT_READY", "%s", why)
 		}
 		if err := d.wait(ctx, d.pollEvery); err != nil {
 			return seen, err
 		}
 	}
+}
+
+// textInBox is why nothing may be typed into the input box seen shows: a
+// person's text stands in it, with the cursor moved back to its start (the Home
+// key, or Codex after a command it does not know). "" when the box is empty,
+// shows the CLI's own hint, or the two cannot be told apart.
+//
+// ⚠ THE SCREEN'S TEXT DOES NOT SAY WHOSE IT IS, only how it is drawn does
+// (activity.OnlyHint), so those rows are read here, right before the text goes
+// in, and not on each heartbeat. Rows that could not be read are not an empty box.
+func textInBox(ctx context.Context, profile activity.Profile, seen dispatchLook) string {
+	if seen.drawn == nil || !activity.BoxText(profile, seen.screen) {
+		return ""
+	}
+	rows, err := seen.drawn(ctx)
+	if err != nil {
+		return "The agent could not read how the text in the CLI's input box is drawn; nothing was typed"
+	}
+	if hint, told := activity.OnlyHint(profile, seen.screen, rows); told && !hint {
+		return "A text is in the CLI's input box already; nothing was typed"
+	}
+	return ""
 }
 
 func emptyShell(seen dispatchLook) error {
@@ -465,6 +498,25 @@ func (d dispatcher) keys(ctx context.Context, target dispatchTarget, keys []stri
 	return d.keysAsked(ctx, target, keys, text, submit, program, "")
 }
 
+// notOwnMenu refuses a menu a person opened in the CLI, which waits like a question
+// (activity.OwnMenu): as one that changed for an answer that names its ask, and
+// as none for keys that name nothing.
+//
+// ⚠ THE ASK'S ID DOES NOT SAY SO. The hooks' record keeps a permission question a
+// person has answered until its tool ends, and a person can open a menu meanwhile:
+// the look then holds the menu with that ask's id.
+func (d dispatcher) notOwnMenu(look dispatchLook, askID string) error {
+	profile, ok := d.profile(look.profile())
+	if !ok || !activity.OwnMenu(profile, look.screen) {
+		return nil
+	}
+	code := "NOT_WAITING"
+	if askID != "" {
+		code = "ASK_CHANGED"
+	}
+	return refuse(code, "A menu is open in the CLI, not a question; nothing was pressed")
+}
+
 // keysAsked is keys that, with an ask's id, presses nothing unless that ask is
 // still the open one, and types no text into another ask either.
 func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys []string, text string, submit bool, program, askID string) (dispatchLook, error) {
@@ -485,7 +537,10 @@ func (d dispatcher) keysAsked(ctx context.Context, target dispatchTarget, keys [
 		if look.state() != activity.StateWaiting {
 			return refuse("NOT_WAITING", "The session is %s; keys go only to an AI CLI that is asking something", look.state())
 		}
-		return askStill(look, askID)
+		if err := askStill(look, askID); err != nil {
+			return err
+		}
+		return d.notOwnMenu(look, askID)
 	}
 	if err := waiting(seen); err != nil {
 		return seen, err
@@ -1604,7 +1659,16 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 	if early != nil {
 		aiBefore = early.FrontAI(activity.Target{Key: target.Key, ShellPID: *info.PID})
 	}
-	return dispatchLook{activity: judged, screen: screen, pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
+	return dispatchLook{activity: judged, screen: screen, drawn: drawnBy(reply), pgid: facts.ForegroundPgid, inputSeq: facts.InputSeq, outputSeq: facts.OutputSeq, paste: facts.BracketedPaste, key: activity.NativeKey(n.id), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}, nil
+}
+
+// drawnBy is dispatchLook.drawn of a helper's answer, read with the screen itself;
+// nil when the helper is older than those rows.
+func drawnBy(reply nativeSession.Reply) func(context.Context) ([]string, error) {
+	if len(reply.Drawn) == 0 {
+		return nil
+	}
+	return func(context.Context) ([]string, error) { return reply.Drawn, nil }
 }
 
 // press writes the key's bytes through the helper's guarded send. A helper

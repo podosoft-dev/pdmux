@@ -748,7 +748,8 @@ agent  -> server  { type: 'dispatchResult', result: { commandId, code, message, 
   no typing by a person since the agent looked. It presses `keys` in order, then, if `text` is
   not empty, types it (pasted where the CLI takes a paste) and, with `submit`, presses Enter. It
   answers when the state or the asked question changed, or at `timeoutMs`. Codes: `ok`,
-  `NOT_WAITING`, `KEYS_NO_EFFECT`, and the guard codes `send` has.
+  `NOT_WAITING` (also while a person has a menu of the CLI open), `KEYS_NO_EFFECT`, and the guard
+  codes `send` has.
 - `keys[]` holds at most 32 names from `DISPATCH_KEYS`: `enter`, `escape`, `tab`, `backtab`,
   `up`, `down`, `left`, `right`, `space`, `backspace`, `ctrl-c`, the digits `0`–`9`, `y` and
   `n`. ⚠ **A closed list**: an unknown name rejects the frame, because a key the agent cannot map

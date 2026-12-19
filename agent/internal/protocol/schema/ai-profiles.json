@@ -165,8 +165,8 @@
     },
     {
       "box": {
-        "bottom": "─$",
-        "top": "─$"
+        "bottom": "(?:─|^)$",
+        "top": "(?:─|^)$"
       },
       "commands": [
         "codex"

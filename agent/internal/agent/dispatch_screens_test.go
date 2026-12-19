@@ -44,6 +44,8 @@ func recorded(t *testing.T, profile, name string) dispatchLook {
 			}
 			look := at(state, profile)
 			look.screen = screen
+			// Each recorded idle screen with text in its box shows the CLI's own hint.
+			look.drawn = drawnBox(screen, true)
 			return look
 		}
 	}

@@ -1,0 +1,41 @@
+# cursor 2 37 Claude Code 2.1.353, 110 columns, the list of agents (Left on an empty input box), 2026-12-19
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/w/issue-42
+ ▝▝   ▝▝   1 awaiting input · 1 completed
+
+  Your session moved to the background · enter to open · esc to return · ctrl+c twice to exit and keep it
+  running
+
+  Needs input
+❯ ✻ Say hello     Done.                                                                                     0s
+
+  Completed
+  ∙ bg            stopped                                                                                   5m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to return · space to reply · ctrl+x to remove · ? for shortcuts

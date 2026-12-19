@@ -366,8 +366,9 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			{ state: 'idle', pattern: '^› ' },
 		],
 		prompt: '^› ',
-		// Read off Codex 0.174.0, 0.175.0 and 0.179.0 at 20 to 140 columns.
-		box: { top: '─$', bottom: '─$' },
+		// Read off Codex 0.174.0, 0.175.0 and 0.179.0 at 20 to 140 columns. Without colours (`NO_COLOR`)
+		// it draws no frame and leaves both rows blank; in its menus the cursor stands elsewhere.
+		box: { top: '(?:─|^)$', bottom: '(?:─|^)$' },
 		// Flags as `codex --help` lists them (0.175.0, which has no --full-auto).
 		launch: {
 			command: 'codex',

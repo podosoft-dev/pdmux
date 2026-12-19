@@ -1,0 +1,26 @@
+# cursor 2 22 Claude Code 2.1.353, 110 columns, the list of agents over the main screen, 2026-12-19
+user@host:~/work/issue-42$ claude --permission-mode default
+
+ ▐▛███▛█   Claude Code v2.1.353
+▝▜██████▀  New sessions: Opus 5.5 · medium effort · ~/w/issue-42
+ ▝▝   ▝▝   1 awaiting input
+
+  Your session moved to the background · enter to open · esc to return · ctrl+c twice to exit and end it
+
+  Needs input
+  Sessions that have a question or need your decision land here
+❯ ✻ current session  issue-42                                                                               0s
+
+  Working
+  Sessions at work, even after you exit. New ones default to a git worktree
+
+  Completed
+  Finished sessions wait here for you to review
+
+  A different way to work with Claude: hand off a bigger task than you would chat through, and Claude
+  organizes it in the sections above so you know when it needs you.
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to return · space to reply · ctrl+x to remove · ? for shortcuts

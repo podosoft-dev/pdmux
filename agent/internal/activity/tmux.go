@@ -104,6 +104,18 @@ func CapturePane(ctx context.Context, tmux string, pane Pane) (Screen, bool) {
 	return Screen{Lines: lines, CursorX: pane.CursorX, CursorY: pane.CursorY}, true
 }
 
+// CaptureDrawn is the rows around the pane's cursor with their attributes, for
+// OnlyHint: the cursor's row, the one above and the one below it, as far as the
+// screen has them.
+func CaptureDrawn(ctx context.Context, tmux string, pane Pane) ([]string, bool) {
+	first, last := strconv.Itoa(max(0, pane.CursorY-1)), strconv.Itoa(pane.CursorY+1)
+	result := sys.Run(ctx, tmux, []string{"capture-pane", "-p", "-e", "-S", first, "-E", last, "-t", pane.ID}, sys.Options{TimeoutMs: tmuxTimeoutMs})
+	if result.Code != 0 {
+		return nil, false
+	}
+	return strings.Split(strings.TrimRight(result.Stdout, "\n"), "\n"), true
+}
+
 // rank orders states by how much a person needs to know: a session with one
 // pane waiting is a session waiting, and only a session whose every pane is a
 // prompt with nothing running is free.

@@ -916,22 +916,29 @@ func (e *Engine) Send(id, data string, guard *SendGuard) (Info, error) {
 // blanks trimmed, and its Activity — what the agent reads to tell a prompt that
 // is waiting from one that is working. Plain text because the agent matches
 // words, and styles would make every rule a regular expression over escapes.
-func (e *Engine) Tail(id string) (Info, []string, error) {
+//
+// drawn is the cursor's row with its attributes, and the row above and the one
+// below it, as far as the screen has them: how the CLI draws the text in its
+// input box says whether that text is its own hint.
+func (e *Engine) Tail(id string) (info Info, lines, drawn []string, err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	s := e.sessions[id]
 	if s == nil {
-		return Info{}, nil, fmt.Errorf("SESSION_NOT_FOUND")
+		return Info{}, nil, nil, fmt.Errorf("SESSION_NOT_FOUND")
 	}
-	info := s.info
+	info = s.info
 	info.Cols, info.Rows = s.cols, s.rows
 	info.Attached = len(s.views)
 	info.Activity = s.activity()
-	lines := make([]string, 0, s.rows)
+	lines = make([]string, 0, s.rows)
 	for y := 0; y < s.vt.Height(); y++ {
 		lines = append(lines, plainRow(s.vt, y))
+		if at := y - info.Activity.CursorY; at >= -1 && at <= 1 {
+			drawn = append(drawn, renderRow(s.vt, 0, y, s.cols))
+		}
 	}
-	return info, lines, nil
+	return info, lines, drawn, nil
 }
 
 func (e *Engine) History(id string) ([]string, bool, error) {

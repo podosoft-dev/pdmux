@@ -1191,8 +1191,9 @@ what the task is for, and the run gives the answer. `agent.task` and `agent.wait
 - **The same occurrence, or nothing.** The agent gives every ask an id of its own (`id`), new each
   time, also when the CLI asks the same thing again. The answer names it (`askId`); the agent
   presses nothing when another ask is open (`ASK_CHANGED`) or none (`NOT_WAITING`): a person
-  answered meanwhile, or the CLI moved on. That question then counts as a person's. An agent that
-  gives no id is never sent an AI answer.
+  answered meanwhile, opened a menu of the CLI ([AUTOMATION.md](AUTOMATION.md) §2), or the CLI
+  moved on. That question then counts as a person's. An agent that gives no id is never sent an
+  AI answer.
 - **The next question, right after an answer.** A CLI that opens its next dialog at once stays
   `waiting`, so the agent's `since` does not move; a question with another id than the one just
   answered is new all the same, and is judged. A wait the step still cannot take up (it began before

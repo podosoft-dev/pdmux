@@ -1,0 +1,9 @@
+# cursor 2 5 Claude Code 2.1.353, 110 columns and 8 rows, the list of agents, 2026-12-19
+
+  Needs input
+❯ ✻ Say hello     Done.                                                                                    25s
+
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to return · space to reply · ctrl+x to remove · ? for shortcuts

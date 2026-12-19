@@ -161,7 +161,7 @@ func TestClipboardRecipient(t *testing.T) {
 		lab.clock.advance(5 * time.Second)
 		lab.print("before" + osc52(copiedText) + "after")
 		lab.wantCopy(a, copiedText, "the last moment")
-		_, lines, err := lab.e.Tail(lab.id)
+		_, lines, _, err := lab.e.Tail(lab.id)
 		if err != nil || !strings.HasPrefix(lines[0], "beforeafter.") {
 			t.Fatalf("the screen shows %q (%v)", lines[0], err)
 		}

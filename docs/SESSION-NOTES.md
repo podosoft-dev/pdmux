@@ -498,7 +498,7 @@ switch.
 
 The bounds are counted from stored requests, so a restart resets none of them, nor does turning the switch
 off and on. Each is checked again when the sentence goes out: when the notes were read, somebody began to
-type or a menu of the CLI is open there ([AUTOMATION.md](AUTOMATION.md) §2), nothing is sent. A wake that
+type, or the CLI shows a menu or a half-typed text there ([AUTOMATION.md](AUTOMATION.md) §2), nothing is sent. A wake that
 was refused or did not arrive is not repeated for the same note, and one whose answer was lost still counts.
 The notice above tells a person, once for each note: it does not come back when the session then worked on
 something else and left the note unread.

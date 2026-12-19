@@ -29,7 +29,7 @@ func TestNativeShellSessionID(t *testing.T) {
 		want := "SID=[" + info.ID + "]"
 		deadline := time.Now().Add(5 * time.Second)
 		for {
-			_, lines, err := engine.Tail(info.ID)
+			_, lines, _, err := engine.Tail(info.ID)
 			screen := strings.Join(lines, "\n")
 			if err == nil && strings.Contains(screen, want) {
 				break

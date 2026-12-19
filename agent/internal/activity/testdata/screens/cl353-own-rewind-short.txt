@@ -1,0 +1,12 @@
+# cursor 2 4 Claude Code 2.1.353, 110 columns and 12 rows, /rewind open over the main screen, 2026-12-19
+    ↑ 2 more
+    /effort
+    No code changes
+
+  ❯ (current)
+
+
+
+
+  ↑/↓ to navigate · enter to continue · esc to cancel
+──────────────────────────────────────────────────────────────────────────────────────────── build the thing ─

@@ -93,6 +93,13 @@ func (t tmuxDispatch) read(ctx context.Context, ordered bool) (dispatchLook, err
 	target.Screen = func() (activity.Screen, bool) { return screen, read }
 	judged := pass.Observe(target)
 	seen := dispatchLook{activity: judged, screen: screen, pgid: t.foreground(pane.PID), pane: pane.ID, key: pane.Key(), aiPID: pass.FrontAI(target), front: pass.FrontGroup(target), aiBefore: aiBefore}
+	seen.drawn = func(ctx context.Context) ([]string, error) {
+		rows, ok := activity.CaptureDrawn(ctx, t.tmux, pane)
+		if !ok {
+			return nil, refuse("DISPATCH_FAILED", "tmux did not say how the screen is drawn")
+		}
+		return rows, nil
+	}
 	if judged != nil && judged.Profile != nil {
 		for _, profile := range t.profiles {
 			if profile.ID == *judged.Profile && profile.Launch != nil {

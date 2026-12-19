@@ -20,9 +20,11 @@ var openMenus = map[string]string{
 	"cl353-menu-help": "claude", "cl353-menu-help-50": "claude",
 	"cl353-menu-hooks": "claude", "cl353-menu-hooks-50": "claude",
 	"cl353-menu-resume": "claude", "cl353-menu-resume-50": "claude",
+	"cl353-menu-rewind-30":   "claude",
 	"cl347-menu-permissions": "claude",
 	"cl353-history-search":   "claude", "cl353-shell-mode": "claude",
 	"cx179-menu-status": "codex",
+	"cl353-agents":      "claude", "cl353-agents-50": "claude", "cl353-agents-classic": "claude", "cl353-agents-short": "claude",
 }
 
 func TestDispatchIntoAnOpenMenu(t *testing.T) {
@@ -34,6 +36,19 @@ func TestDispatchIntoAnOpenMenu(t *testing.T) {
 			}
 			target := &scripted{looks: []dispatchLook{menu}}
 			_, err := quick().send(context.Background(), target, "/exit", true)
+			codeIs(t, err, "NOT_READY")
+			if len(target.writes) != 0 {
+				t.Errorf("%s: wrote %q", name, target.writes)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-470] nothing is typed into the list of agents, and its box is refused also where its rows cannot be read as drawn", func(t *testing.T) {
+		for _, name := range []string{"cl353-agents", "cl353-agents-50", "cl353-agents-classic", "cl353-agents-short"} {
+			list := recorded(t, "claude", name)
+			list.drawn = nil
+			target := &scripted{looks: []dispatchLook{list}}
+			_, err := quick().send(context.Background(), target, "hello", true)
 			codeIs(t, err, "NOT_READY")
 			if len(target.writes) != 0 {
 				t.Errorf("%s: wrote %q", name, target.writes)

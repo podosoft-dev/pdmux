@@ -228,7 +228,7 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 		}
 	case "tail":
 		var info Info
-		info, reply.Lines, err = engine.Tail(r.ID)
+		info, reply.Lines, reply.Drawn, err = engine.Tail(r.ID)
 		if err == nil {
 			reply.Info = &info
 		}

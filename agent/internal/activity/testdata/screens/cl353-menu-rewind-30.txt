@@ -1,0 +1,40 @@
+# cursor 2 32 Claude Code 2.1.353, 30 columns, /rewind open over the main screen, 2026-12-19
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /effort
+  ⎿  Cancelled
+
+❯ /model
+  ⎿  Kept model as Opus 5.5
+     (default)
+
+❯ /theme
+  ⎿  Theme picker dismissed
+
+❯ /effort
+  ⎿  Cancelled
+
+──────────────────────────────
+  Rewind
+
+  Restore the code and/or
+  conversation to the point
+  before…
+
+    ask me
+    No code changes
+
+    /effort
+    No code changes
+
+    /effort
+    No code changes
+
+  ❯ (current)
+
+
+
+  enter to continue · esc to
+  cancel
+──────────── build the thing ─

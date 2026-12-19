@@ -10,6 +10,22 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
+// agentsHints are the hints of input boxes that look like the prompt's own and
+// take a text for something else, by profile id. Claude Code's list of agents (Left on
+// an empty input box, or `claude agents`) has the same mark in the same frame, and
+// a text sent there starts a new session in the background (2.1.353, 2026-12-19).
+//
+// ⚠ NOT A PROFILE RULE, like interruptNotices: the list reads `idle` and is shown
+// so; only a text to be typed has to keep away from it.
+var agentsHints = map[string]string{"claude": "describe a task for a new session"}
+
+// agentsList is whether text, what stands after the prompt's mark, is the hint of
+// such a box, or its start where a narrow pane breaks it.
+func agentsList(profile Profile, text string) bool {
+	text = strings.TrimSpace(text)
+	return text != "" && strings.HasPrefix(agentsHints[profile.ID], text)
+}
+
 // Box is the frame of a CLI's empty input box: the row right above the prompt's
 // row, and the row right below it.
 type Box struct {
@@ -42,7 +58,8 @@ func compileBox(def *protocol.AiProfileBox) (*Box, error) {
 // goes to the menu: the search field of `/config` took it, `/permissions` let it
 // fall (Claude Code 2.1.353, 2026-12-19). A search of old prompts (Ctrl+R) leaves
 // the frame on the screen and takes the cursor, so the cursor is asked for as
-// well; a text that goes in elsewhere never shows as a draft.
+// well; a text that goes in elsewhere never shows as a draft. The list of agents
+// has a box of its own (agentsList).
 //
 // In a pane of a few rows the screen's edge cuts the frame off; one of the two
 // rows is then enough (Claude Code 2.1.353 at 4 and 6 rows, 2026-12-19).
@@ -59,7 +76,10 @@ func BoxShown(profile Profile, screen Screen) (shown, known bool) {
 	if prefix == nil || prefix[0] != 0 || screen.CursorX < ansi.StringWidth(row[:prefix[1]]) {
 		return false, true
 	}
-	if y > 0 && !profile.Box.Top.MatchString(strings.TrimRight(screen.Lines[y-1], " ")) {
+	if agentsList(profile, row[prefix[1]:]) {
+		return false, true
+	}
+	if y > 0 && !frameTop(profile, screen.Lines[y-1]) {
 		return false, true
 	}
 	return y == last || profile.Box.Bottom.MatchString(strings.TrimRight(screen.Lines[y+1], " ")), true

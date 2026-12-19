@@ -1,0 +1,13 @@
+# cursor 2 9 Claude Code 2.1.353, 50 columns, a permission question refused with Escape in a session with a name, 2026-12-19
+
+
+❯ run it
+
+  Did not run 1 call
+  ⎿  $ touch made-here
+  ⎿  Interrupted · What should Claude do instead?
+
+────────────────── build the thing-parsed-church ─
+❯ 
+──────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts

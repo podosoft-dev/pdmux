@@ -90,6 +90,12 @@ func (r *realCLI) trust(t *testing.T, folder string) {
 	}
 	projects[folder] = map[string]any{"hasTrustDialogAccepted": true}
 	config["projects"] = projects
+	r.store(t, config)
+}
+
+// store writes the CLI's own file.
+func (r *realCLI) store(t *testing.T, config map[string]any) {
+	t.Helper()
 	data, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)

@@ -71,7 +71,7 @@ func TestSessionActivity(t *testing.T) {
 		view.Close()
 		quiet := activityOf(t, engine, info.ID)
 		eventually(t, func() bool {
-			_, lines, err := engine.Tail(info.ID)
+			_, lines, _, err := engine.Tail(info.ID)
 			return err == nil && strings.Contains(strings.Join(lines, "\n"), "UNWATCHED_MARK")
 		})
 		if after := activityOf(t, engine, info.ID); after.OutputSeq <= quiet.OutputSeq || after.LastOutputAt < quiet.LastOutputAt {
@@ -93,7 +93,7 @@ func TestSessionActivity(t *testing.T) {
 		var lines []string
 		var tailed session.Info
 		eventually(t, func() bool {
-			tailed, lines, err = engine.Tail(info.ID)
+			tailed, lines, _, err = engine.Tail(info.ID)
 			return err == nil && strings.Contains(strings.Join(lines, "\n"), "\nRED_MARK")
 		})
 		if len(lines) != 24 || tailed.Activity == nil {
@@ -108,7 +108,7 @@ func TestSessionActivity(t *testing.T) {
 		if cursor < 0 || cursor >= len(lines) || !strings.Contains(strings.Join(lines[:cursor+1], "\n"), "RED_MARK") {
 			t.Fatalf("cursor row %d is not after the output", cursor)
 		}
-		if _, _, err := engine.Tail("missing"); err == nil || err.Error() != "SESSION_NOT_FOUND" {
+		if _, _, _, err := engine.Tail("missing"); err == nil || err.Error() != "SESSION_NOT_FOUND" {
 			t.Fatalf("tail of a missing session: %v", err)
 		}
 	})

@@ -1,0 +1,40 @@
+# cursor 2 15 Claude Code 2.1.353, 30 columns, /theme open over the main screen, 2026-12-19
+  ⎿  Cancelled
+
+❯ /model
+  ⎿  Kept model as Opus 5.5
+     (default)
+
+❯ /theme
+
+──────────────────────────────
+  Theme
+  Choose the text style that
+  looks best with your
+  terminal
+
+      Auto (match terminal)
+  ❯ ✔ Dark mode
+      Light mode
+      Dark mode (colorblind…
+      Light mode (colorblin…
+      Dark mode (ANSI color…
+      Light mode (ANSI colo…
+      tdark    custom
+      tlight   custom
+      New custom theme…
+
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   1  function greet() {
+   2 -  console.log("Hello,
+     -World!");
+   2 +  console.log("Hello,
+     +Claude!");
+   3  }
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   Syntax theme: Monokai
+  Extended (ctrl+t to
+  disable)
+
+  esc to cancel
+──────────── build the thing ─

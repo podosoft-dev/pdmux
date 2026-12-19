@@ -192,14 +192,17 @@ type SendGuard struct {
 const MaxSendBytes = 4096 - 2*len("\x1b[200~")
 
 type Reply struct {
-	Protocol   int      `json:"protocol"`
-	Type       string   `json:"type"`
-	Error      string   `json:"error,omitempty"`
-	Version    string   `json:"version,omitempty"`
-	Info       *Info    `json:"info,omitempty"`
-	Sessions   []Info   `json:"sessions,omitempty"`
-	Screen     *Screen  `json:"screen,omitempty"`
-	Lines      []string `json:"lines,omitempty"`
+	Protocol int      `json:"protocol"`
+	Type     string   `json:"type"`
+	Error    string   `json:"error,omitempty"`
+	Version  string   `json:"version,omitempty"`
+	Info     *Info    `json:"info,omitempty"`
+	Sessions []Info   `json:"sessions,omitempty"`
+	Screen   *Screen  `json:"screen,omitempty"`
+	Lines    []string `json:"lines,omitempty"`
+	// Drawn answers `tail` (Engine.Tail): the rows around the cursor with their
+	// attributes. An engine from before agent 0.1.54 never sets it.
+	Drawn      []string `json:"drawn,omitempty"`
 	ScreenOnly bool     `json:"screenOnly,omitempty"`
 	Code       *int     `json:"code,omitempty"`
 	// Notices, NoticeSeq, NoticeEpoch and NoticesDropped answer `notices`:
