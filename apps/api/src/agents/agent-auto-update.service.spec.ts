@@ -159,6 +159,25 @@ describe("[TC-PDHOST-037] automatic agent updates", () => {
     expect(sent(old)).toEqual([LATEST]);
   });
 
+  it("a host updated by hand is not sent the version again when its report is stored before its hello", async () => {
+    const id = await host("by-hand", "1.1.0");
+    const why = { code: "SESSIONS_AT_RISK", message: "kept" };
+    await hello(id);
+    await report(id, "failed", undefined, why);
+    await ctx.updates.updateHost(ORG, id, { version: LATEST });
+    expect(sent(id)).toEqual([LATEST, LATEST]);
+    // The new process says hello and reports `done` at once; the report is stored first.
+    await report(id, "done");
+    expect(sent(id)).toEqual([LATEST, LATEST]);
+    await ctx.hostRepo.update({ id }, { agentVersion: LATEST });
+    await hello(id);
+    expect(sent(id)).toHaveLength(2);
+    // One put back on an older build since is outdated like any other, and its hello says so.
+    await ctx.hostRepo.update({ id }, { agentVersion: "1.1.0" });
+    await hello(id);
+    expect(sent(id)).toHaveLength(3);
+  });
+
   it("never sends a host again the version it rolled back from", async () => {
     const old = await host("old", "1.1.0");
     await hello(old);

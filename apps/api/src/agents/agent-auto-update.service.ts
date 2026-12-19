@@ -114,7 +114,7 @@ export class AgentAutoUpdateService {
   handleEvent(event: unknown): void {
     if (typeof event !== "object" || event === null) return;
     const { type, hostId } = event as { type?: unknown; hostId?: unknown };
-    if ((type === "host.hello" || type === "host.update") && typeof hostId === "string") this.schedule(hostId);
+    if ((type === "host.hello" || type === "host.update") && typeof hostId === "string") this.schedule(hostId, type === "host.update");
   }
 
   start(): void {
@@ -140,15 +140,16 @@ export class AgentAutoUpdateService {
   }
 
   /** Checks run one at a time, so two hellos cannot both take the last slot. */
-  private schedule(hostId: string): void {
+  private schedule(hostId: string, reported = false): void {
     this.chain = this.chain
-      .then(() => this.check(hostId))
+      .then(() => this.check(hostId, reported))
       .catch((error: unknown) => {
         this.logger.warn(`Check automatic agent update failed host=${hostId}: ${String(error)}`);
       });
   }
 
-  private async check(hostId: string): Promise<void> {
+  /** `reported`: the host sent an update's progress, rather than said hello. */
+  private async check(hostId: string, reported: boolean): Promise<void> {
     const host = await this.hosts.getById(hostId);
     const running = this.inFlight.get(hostId);
     if (running) {
@@ -188,6 +189,9 @@ export class AgentAutoUpdateService {
     if (order === null || order >= 0) return;
 
     const status = host.lastUpdate ?? null;
+    // ⚠ FRAMES ARE HANDLED AT ONCE (`AgentIngestService.handle`): an agent that just updated says hello and reports `done`
+    // together, and the report can be stored first, beside the version from before. Its hello looks again.
+    if (reported && status?.phase === "done" && status.targetVersion === latest) return;
     // Somebody's update is already on its way, by hand or from an earlier check.
     if (status !== null && RUNNING.has(status.phase) && !this.inFlight.has(hostId)) return;
     if (status !== null && FAILED.has(status.phase) && status.targetVersion === latest) {
