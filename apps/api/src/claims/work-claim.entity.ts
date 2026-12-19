@@ -112,4 +112,11 @@ export class WorkClaim {
 
   @Column({ type: "timestamptz" })
   expiresAt!: Date;
+
+  /**
+   * The lifetime it was last set with, in seconds; null is `CLAIM_LIMITS.ttlDefaultSec`. `expiresAt` moves by this
+   * much while the session works (`AddClaimLifetime1797400800000`).
+   */
+  @Column({ type: "int", nullable: true })
+  ttlSec!: number | null;
 }

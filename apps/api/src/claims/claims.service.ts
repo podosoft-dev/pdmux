@@ -139,6 +139,28 @@ export interface ClaimNotes {
   leaveOverlap(organizationId: string, to: ClaimSessionRef, text: string, shape: string, about: string, textKo: string | null): Promise<void>;
 }
 
+/** A claim is renewed while its session works, but never past this long after its owner last set it. */
+export const CLAIM_RENEWED_AT_MOST_MS = CLAIM_LIMITS.ttlMaxSec * 1000;
+
+/** The states in which a session works, or has work open in front of a person (`muxActivitySchema.state`). */
+const WORKING_STATES: ReadonlySet<string> = new Set(["busy", "waiting", "draft"]);
+
+/**
+ * The later end a claim gets because its session works, or null when it keeps the one it has. Only once less than half
+ * of its lifetime is left, so a claim is written about twice a lifetime and not on every heartbeat.
+ *
+ * ⚠ FROM `updatedAt`, WHICH ONLY ITS OWNER MOVES: a forgotten claim of a session that never rests still ends. A claim
+ * past its end stays ended, though the sweep has not removed it yet: nobody saw it any more.
+ */
+export function renewedClaimEnd(row: Pick<WorkClaim, "expiresAt" | "updatedAt" | "ttlSec">, state: string | undefined, now: number): Date | null {
+  if (state === undefined || !WORKING_STATES.has(state)) return null;
+  const left = row.expiresAt.getTime() - now;
+  const lifetime = (row.ttlSec ?? CLAIM_LIMITS.ttlDefaultSec) * 1000;
+  if (left <= 0 || left >= lifetime / 2) return null;
+  const end = Math.min(now + lifetime, row.updatedAt.getTime() + CLAIM_RENEWED_AT_MOST_MS);
+  return end > row.expiresAt.getTime() ? new Date(end) : null;
+}
+
 export const CLAIMS_SWEEP_JOB = "pdmux.claims.sweep";
 
 /**
@@ -235,8 +257,9 @@ function sameContent(row: WorkClaim, value: ClaimValue): boolean {
  * ⚠ SCOPED LIKE EVERYTHING ELSE. Every read and write takes the caller's organization; a
  * claim in another one answers the same 404 as a claim that does not exist.
  *
- * A claim ends when its owner sets nothing for its lifetime (`sweep`), when its session ends
- * (`noteHeartbeat`), when it is released, and with its host.
+ * A claim ends when its owner sets nothing for its lifetime (`sweep`), which a heartbeat makes
+ * longer while the session works, when its session ends (`noteHeartbeat`), when it is released,
+ * and with its host.
  */
 export class ClaimsService {
   private readonly logger = new ProductLogger(ClaimsService.name);
@@ -330,7 +353,7 @@ export class ClaimsService {
       const changed = !existing || !sameContent(existing, value);
       const adopted = leaseSlotId !== null && existing !== null && existing.leaseSlotId !== leaseSlotId;
       const row = existing ?? this.claims.create({ organizationId, hostId: ref.hostId, backend: ref.backend, sessionKey: ref.sessionKey, runId: null, leaseSlotId, revision: 1 });
-      Object.assign(row, { ...value, ownerName, expiresAt, revision: existing && changed ? existing.revision + 1 : row.revision });
+      Object.assign(row, { ...value, ownerName, expiresAt, ttlSec: input.ttlSec ?? null, revision: existing && changed ? existing.revision + 1 : row.revision });
       let saved: WorkClaim;
       try {
         saved = await this.claims.save(row);
@@ -440,7 +463,9 @@ export class ClaimsService {
   async holderOf(organizationId: string, claimId: string): Promise<ClaimSessionRef> {
     const row = await this.claims.findOne({ where: { id: claimId, organizationId, expiresAt: MoreThan(new Date(this.now())) } });
     // A claim no session holds (the reserved run owner) has nobody to leave a note for.
-    if (!row?.hostId || !row.backend || !row.sessionKey) throw new AppException("CLAIM_NOT_FOUND", "Claim not found", 404);
+    if (!row?.hostId || !row.backend || !row.sessionKey) {
+      throw new AppException("CLAIM_NOT_FOUND", "This claim ended, or there is no such claim here. Its session may still run: `pdmux-agent note who` lists the sessions, and `pdmux-agent note send --to '<name>@<host>'` leaves one a note.", 404);
+    }
     return { hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey };
   }
 
@@ -508,6 +533,10 @@ export class ClaimsService {
    * - a list at the protocol's cap (256) may have been cut, so it ends nothing.
    *
    * It also keeps the session's name current: a renamed session's claims show the new name.
+   *
+   * And a claim lives on while its session works (`renewedClaimEnd`). That is not the owner setting
+   * it: `updatedAt` and `revision` stay, and no overlap is announced again. A claim a workflow run
+   * holds still goes with the run's lease.
    */
   async noteHeartbeat(hostId: string, sessions: MuxSession[], nativeListed?: boolean): Promise<void> {
     const rows = await this.claims.find({ where: { hostId } });
@@ -523,10 +552,15 @@ export class ClaimsService {
     const nativeAnswered = nativeListed ?? sessions.some((session) => sessionKeyOf(session, "native") !== null);
     const ended: WorkClaim[] = [];
     const renamed: WorkClaim[] = [];
+    const renewed: WorkClaim[] = [];
+    const now = this.now();
     for (const row of rows) {
       const session = live.get(`${row.backend}/${row.sessionKey}`);
       if (session) {
         if (session.name && claimOwnerName(session.name) !== row.ownerName) renamed.push(Object.assign(row, { ownerName: claimOwnerName(session.name) }));
+        const end = renewedClaimEnd(row, session.activity?.state, now);
+        // ⚠ ONLY WHILE ITS END IS THE ONE READ: its owner may have set it, or released it, since.
+        if (end && (await this.claims.update({ id: row.id, expiresAt: row.expiresAt }, { expiresAt: end, updatedAt: () => '"updatedAt"' })).affected !== 0) renewed.push(row);
         continue;
       }
       if (cut) continue;
@@ -536,7 +570,7 @@ export class ClaimsService {
     // `update`, not `save`: a rename is not the owner setting the claim, so `updatedAt` stays.
     for (const row of renamed) await this.claims.update({ id: row.id }, { ownerName: row.ownerName, updatedAt: row.updatedAt });
     if (ended.length > 0) this.logger.log(`Ended sessions lost their claims host=${hostId} claims=${ended.length}`);
-    for (const scope of new Set([...ended, ...renamed].map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
+    for (const scope of new Set([...ended, ...renamed, ...renewed].map((row) => row.organizationId))) this.events.publishClaimsChanged(scope);
   }
 
   /** Removes the claims whose lifetime ended; returns how many. */

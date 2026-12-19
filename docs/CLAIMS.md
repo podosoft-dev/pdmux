@@ -81,6 +81,14 @@ carries the pattern pairs that meet, at most five.
 - **Its lifetime runs out.** A claim lives 24 hours unless set with `ttlSec` (60 seconds to 7
   days), and setting it again starts the lifetime over. A sweep removes expired claims every
   minute; an expired claim is not listed or compared even before the sweep.
+  - **While its session works the claim lives on.** A heartbeat that lists the session as `busy`,
+    `waiting` or `draft` ([`AUTOMATION.md`](AUTOMATION.md) §2.2) when less than half of the lifetime is
+    left moves the end to one lifetime from then, so a claim set for 10 minutes never has more than 10
+    minutes left. The list and `GET /claims` show the later end. A session at rest, or one whose agent
+    gives no activity, gets none, and a claim that ended is not brought back.
+  - **At most 7 days after its session last set it.** A forgotten claim of a session that never rests
+    ends too. Only a set moves `updatedAt`: a renewal changes neither that nor the revision, and
+    announces no overlap again.
 - **Its session ends.** The host's heartbeat is where pdmux learns that, with the rules the
   automation permissions use ([`AUTOMATION.md`](AUTOMATION.md) §1):
   - a tmux claim ends on the first heartbeat that does not list the session. A tmux that does
@@ -190,7 +198,8 @@ pdmux-agent claim release --repo org/app
 
 To tell the other session something, leave it a note: `pdmux-agent note send --claim <claim-id>`, or
 by name with `pdmux-agent note send --to '<name>@<host>'`, where `pdmux-agent note who` lists the
-sessions that can be left one ([SESSION-NOTES.md](SESSION-NOTES.md) §5). Where `pdmux-agent` on the
+sessions that can be left one ([SESSION-NOTES.md](SESSION-NOTES.md) §5). `--claim` with a claim that
+ended is refused (`CLAIM_NOT_FOUND`), and the message names those two commands. Where `pdmux-agent` on the
 `PATH` is an older file that knows none of these, run the agent by its full path; `doctor` says which
 file it is.
 
