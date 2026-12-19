@@ -16,7 +16,7 @@ function harness() {
       const frame = agentDownstreamSchema.parse(JSON.parse(JSON.stringify(raw)));
       if (frame.type !== "exec") throw new Error(`Unexpected ${frame.type}`);
       frames.push(frame.exec);
-      queueMicrotask(() => service.settle({ commandId: frame.exec.commandId, exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false, code: null, message: "" }));
+      queueMicrotask(() => service.settle({ commandId: frame.exec.commandId, exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false, code: null, message: "" }, HOST));
       return true;
     },
   };
@@ -59,5 +59,38 @@ describe("[TC-PDAUTO-280] a result that comes back after the server started agai
     restarted.settle(ran(commandId));
     await Bun.sleep(0);
     expect(heard).toEqual([[HOST, commandId]]);
+  });
+});
+
+describe("a command is answered by the host it was sent to", () => {
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  const said = (commandId: string, stdout: string) => ({ commandId, exitCode: 0, stdout, stderr: "", truncated: false, timedOut: false, code: null, message: "" });
+  const printed = (commandId: string, seq: number, stdout: string) => ({ commandId, seq, stdout, stderr: "", stdoutCut: false, stderrCut: false });
+
+  it("[TC-PDAUTO-449] another host's result and running output are dropped, and the right host's still count", async () => {
+    const sent: string[] = [];
+    const registry = { sendToHost: (hostId: string) => { sent.push(hostId); return true; }, commandAbility: () => ({ execOutput: true, jobs: true }) };
+    const hosts = { get: async () => ({ id: HOST, enabled: true, capabilities: ["exec"] }) };
+    const service = new AgentExecService(registry as unknown as AgentRegistryService, hosts as unknown as HostsService);
+    const unclaimed: string[] = [];
+    service.onUnclaimed(async (hostId) => { unclaimed.push(hostId); });
+    const commandId = "00000000-0000-4000-8000-0000000000d1";
+    let answer = "";
+    const answered = service.run("org", HOST, { command: "deploy", commandId, liveFor: "step" }).then((result) => { answer = result.stdout; });
+    await Bun.sleep(0);
+    expect(sent).toEqual([HOST]);
+
+    expect(await service.live.take(OTHER, printed(commandId, 0, "forged\n"))).toBe(false);
+    service.settle(said(commandId, "forged"), OTHER);
+    service.settle(said(commandId, "forged"));
+    await Bun.sleep(0);
+    expect([answer, unclaimed]).toEqual(["", []]);
+
+    // What the wrong host said ended nothing: the command is still followed and still waited for.
+    expect(await service.live.take(HOST, printed(commandId, 0, "building\n"))).toBe(true);
+    expect(service.live.read(commandId).text?.stdout.map((part) => part.text)).toEqual(["building\n"]);
+    service.settle(said(commandId, "deployed"), HOST);
+    await answered;
+    expect(answer).toBe("deployed");
   });
 });

@@ -25,6 +25,7 @@ const SERVER_GRACE_MS = 5_000;
 export type UnclaimedExec = (hostId: string, result: ExecResult) => Promise<unknown>;
 
 interface Pending {
+  hostId: string;
   resolve: (result: ExecResult) => void;
   timer: NodeJS.Timeout;
 }
@@ -53,6 +54,8 @@ export class AgentExecService {
    * ⚠ IT IS ALSO WHAT A RESTART LOOKS LIKE. The waiters live in this process, so a command that was
    * running when the server started again comes back to nobody here. It is offered to `onUnclaimed`,
    * which knows by the command's id whether a recorded step still waits for it.
+   * ⚠ ONLY THE HOST THE COMMAND WAS SENT TO ANSWERS IT. Another host that names its id is ignored,
+   * and the caller goes on waiting.
    */
   settle(result: ExecResult, hostId?: string): void {
     const waiter = this.pending.get(result.commandId);
@@ -63,6 +66,7 @@ export class AgentExecService {
       }
       return;
     }
+    if (waiter.hostId !== hostId) return;
     this.pending.delete(result.commandId);
     clearTimeout(waiter.timer);
     waiter.resolve(result);
@@ -126,7 +130,7 @@ export class AgentExecService {
           message: "The agent did not answer before the deadline",
         });
       }, timeoutMs + SERVER_GRACE_MS);
-      this.pending.set(commandId, { resolve, timer });
+      this.pending.set(commandId, { hostId, resolve, timer });
     });
 
     if (input.liveFor !== undefined) this.live.begin(commandId, hostId, input.liveFor, stream);
