@@ -1291,28 +1291,39 @@ func drawnAlike(folder string, breaks []activity.Break) bool {
 			end = start + next
 		}
 		name := folder[start:end]
+		// What is drawn of the name, between its breaks.
+		drawn, from := []string{}, 0
 		for _, at := range breaks {
 			if at.End < start || at.Start > end {
 				continue
 			}
+			drawn = append(drawn, name[from:max(from, at.Start-start)])
+			from = min(len(name), max(from, at.End-start))
+		}
+		if len(drawn) > 0 {
+			drawn = append(drawn, name[from:])
 			entries, err := os.ReadDir(folder[:start])
-			if err != nil {
+			if err != nil || slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() != name && drawnAs(entry.Name(), drawn) }) {
 				return true
-			}
-			head, tail := name[:max(0, at.Start-start)], name[min(len(name), max(0, at.End-start)):]
-			for _, entry := range entries {
-				other := entry.Name()
-				if other == name || len(other) < len(head)+len(tail) || !strings.HasPrefix(other, head) || !strings.HasSuffix(other, tail) {
-					continue
-				}
-				if strings.TrimSpace(other[len(head):len(other)-len(tail)]) == "" {
-					return true
-				}
 			}
 		}
 		start = end + 1
 	}
 	return false
+}
+
+// drawnAs is whether a name is these parts with nothing but spaces between them.
+func drawnAs(name string, parts []string) bool {
+	for i, part := range parts {
+		rest, found := strings.CutPrefix(name, part)
+		if !found {
+			return false
+		}
+		if name = rest; i < len(parts)-1 {
+			name = strings.TrimLeft(rest, " \t")
+		}
+	}
+	return name == ""
 }
 
 // namedFolder is the folder a start's cwd names, resolved.

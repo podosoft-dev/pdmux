@@ -127,6 +127,51 @@ func TestDispatchStartFolderTrustWrapped(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-444] a name broken over three rows is compared at both breaks at once", func(t *testing.T) {
+		folder := below(t, strings.Repeat("one-long-name-", 12))
+		rows := drawnFolder(folder)
+		if len(rows) != 3 {
+			t.Fatalf("drawn in %d rows", len(rows))
+		}
+		if accepted, _ := start(t, folder, folder); !accepted {
+			t.Fatal("not accepted on its own")
+		}
+		for _, c := range []struct {
+			other string
+			alike bool
+		}{
+			{rows[0] + " " + rows[1] + " " + rows[2], true},
+			{rows[0] + " " + rows[1] + rows[2], true},
+			{rows[0] + rows[1] + "  " + rows[2], true},
+			{rows[0] + " " + rows[1] + " " + rows[2] + "x", false},
+			{rows[0] + " " + rows[1][:9] + " " + rows[1][9:] + rows[2], false},
+		} {
+			if err := os.Mkdir(c.other, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if accepted, _ := start(t, folder, folder); accepted == c.alike {
+				t.Errorf("%q beside it: accepted %v", c.other, accepted)
+			}
+			if err := os.Remove(c.other); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-444] a folder beside which nothing can be listed is left to a person", func(t *testing.T) {
+		folder := below(t, long)
+		if err := os.Chmod(filepath.Dir(folder), 0o300); err != nil {
+			t.Fatal(err)
+		}
+		defer os.Chmod(filepath.Dir(folder), 0o755)
+		if _, err := os.ReadDir(filepath.Dir(folder)); err == nil {
+			t.Skip("this account lists any folder")
+		}
+		if accepted, keys := start(t, folder, folder); accepted || len(keys) != 0 {
+			t.Errorf("accepted %v, keys %q", accepted, keys)
+		}
+	})
+
 	t.Run("[TC-PDAUTO-444] while another folder is drawn the same, a person decides", func(t *testing.T) {
 		for _, c := range []struct{ name, space string }{{long, " "}, {long, "  "}, {spaced, "  "}} {
 			folder := below(t, c.name)
