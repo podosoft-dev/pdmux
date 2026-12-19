@@ -11,10 +11,18 @@
  *
  * The earlier attempts of a command (`host.exec`) are read as a judge's are, whole: what a judge's leave out is an answer nobody
  * followed, and a command gives none. Its output in an attempt is the same text as the `stdout` a step that failed for good has.
- * How long it waited for one that was not finished (`retry.pending`) is served as a field of the step, so no output has it.
+ *
+ * What the engine notes on a step for itself while it runs a command or an `agent.run` is no part of what that gave (`OWN_MARKS`).
  */
 
 type Output = Record<string, unknown>;
+
+/**
+ * The engine's own marks on an output, by the kind of step: how it waited for a command that was not finished (`retry.pending`) and
+ * when its commands were sent, which are fields of the step, and the job it waits for. A job stays there when nobody could say that
+ * it stopped, also after a person passed over the step.
+ */
+const OWN_MARKS: Readonly<Record<string, readonly string[]>> = { 'host.exec': ['pending', 'launchedAt', 'firstStartedAt', 'job'], 'agent.run': ['job'] };
 
 function record(value: unknown): Output | null {
 	return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Output) : null;
@@ -32,11 +40,8 @@ function withoutAnswer(whole: Output): Output {
 /** A step's output as the templates and conditions of other steps read it. */
 export function readableOutput(nodeType: string, output: Output | null | undefined): Output {
 	if (!output) return {};
-	if (nodeType === 'host.exec' && 'pending' in output) {
-		// How the step waited for its command (`retry.pending`) is a field of the step, not what the command gave.
-		const { pending: _wait, ...given } = output;
-		return given;
-	}
+	const marks = OWN_MARKS[nodeType];
+	if (marks?.some((key) => key in output)) return Object.fromEntries(Object.entries(output).filter(([key]) => !marks.includes(key)));
 	if (nodeType !== 'agent.judge') return output;
 	const own = withoutAnswer(output);
 	// `verdict`: what the engine read of the CLI's result before the step was settled by it.

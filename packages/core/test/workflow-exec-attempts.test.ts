@@ -14,6 +14,13 @@ describe('the earlier attempts of a command', () => {
 		expect(readableOutput('http.request', { pending: 1 })).toEqual({ pending: 1 });
 	});
 
+	it('[TC-PDAUTO-490] nor is what the engine notes on a step for itself: when it sent the command, and the job it waited for', () => {
+		const given = { exitCode: 0, stdout: 'built', previousAttempts: [{ startedAt: '2026-12-16T00:00:00.000Z' }] };
+		const marks = { launchedAt: '2026-12-16T00:00:00.000Z', firstStartedAt: '2026-12-16T00:00:00.000Z', job: { id: 'a', stop: { unconfirmed: true } } };
+		expect(readableOutput('host.exec', { ...given, ...marks })).toEqual(given);
+		expect(readableOutput('agent.run', { answer: 'done', startedAt: '2026-12-16T00:00:01.000Z', job: marks.job })).toEqual({ answer: 'done', startedAt: '2026-12-16T00:00:01.000Z' });
+	});
+
 	it('[TC-PDAUTO-352] the end of a text is cut between characters, and clean', () => {
 		expect(cutTextEnd('a😀bc', 3)).toBe('😀bc');
 		expect(cutTextEnd('a😀bc', 2)).toBe('bc');

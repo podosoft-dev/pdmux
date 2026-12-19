@@ -4689,7 +4689,7 @@ export class WorkflowEngine {
     if (!matched) return asIs();
     const values: Record<string, string> = {};
     for (const [name, template] of Object.entries(matched.set ?? {})) {
-      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: base.output ?? {} }, emptySetting(node, "outcomes", template));
+      const rendered = await this.render(run, template, "error", {}, undefined, { nodeId: node.id, output: readableOutput(node.type, base.output) }, emptySetting(node, "outcomes", template));
       if (!rendered.ok) {
         // The command has run: asking again would run it again.
         const failed = rendered.result;

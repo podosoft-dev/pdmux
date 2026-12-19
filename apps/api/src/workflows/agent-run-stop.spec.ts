@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from "bun:test";
 
 import { AGENT_RUN_STOP_WAIT_MS } from "./agent-run";
 import { CUT_STREAM, NOTICED_AFTER_MS, runFlow, runHarnesses, RUN_CONVERSATION, STREAM } from "./agent-run.fixture";
-import { HOST, OWNER } from "./engine.fixture";
+import { engineFlow, HOST, OWNER } from "./engine.fixture";
 import { WorkflowStep } from "./workflow.entity";
 
 const made = runHarnesses();
@@ -214,5 +214,28 @@ describe("agent.run stops its job", () => {
     const step = (await h.steps(runId)).get("work");
     expect(step).toMatchObject({ status: "needs-attention", code: "JOB_STOP_UNCONFIRMED" });
     expect(step?.message).toContain("removed");
+  });
+
+  it("[TC-PDAUTO-490] the job it waited for is nothing another step can read, also when a person passes over a step whose stop nobody confirmed", async () => {
+    const h = await made();
+    const titles: string[] = [];
+    h.engine.setPorts({ notifier: { notify: async (notice) => void titles.push(notice.title) } });
+    const { runId } = await h.start(engineFlow(
+      [{ id: "work", type: "agent.run", config: { hostId: HOST, prompt: "Fix it", timeLimitMinutes: 60 } }, { id: "tell", type: "notify", config: { title: "Stopped: {{ nodes.work.output.job.id }}" } }],
+      [["start", "work"], ["work", "tell"]],
+    ));
+    await h.hear();
+    h.host.ability = "away";
+    await h.engine.agentRuns.leaving(HOST);
+    await h.engine.noteHostEvent({ type: "host.removed", hostId: HOST });
+    await h.drain();
+    const work = (await h.steps(runId)).get("work")!;
+    expect(work).toMatchObject({ code: "JOB_STOP_UNCONFIRMED", output: { job: { id: expect.any(String) } } });
+    const run = await h.run(runId);
+    await h.engine.skipStep(run, work, run.revision, by);
+    await h.drain();
+    expect(titles).toHaveLength(1);
+    expect(titles[0]).toContain("Stopped:");
+    expect(titles[0]).not.toContain(h.jobId());
   });
 });
