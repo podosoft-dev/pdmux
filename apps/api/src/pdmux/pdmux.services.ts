@@ -7,9 +7,8 @@ import { SeenOverlapsService } from "../claims/seen-overlaps.service";
 import { registerClaimOperations } from "../claims/claims-local";
 import { registerNoteOperations } from "../notes/notes-local";
 import { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
-import { NoteNudge } from "../notes/note-nudge";
-import { NoteWaiting } from "../notes/note-waiting";
-import { NoteWake } from "../notes/note-wake";
+import { connectNoteCalls } from "../notes/note-calls";
+import type { NoteNudge } from "../notes/note-nudge";
 import { NOTES_SWEEP_JOB, SessionNotesService } from "../notes/session-notes.service";
 import { registerGrantOperations } from "../automation/lease-grants-local";
 import { AgentLocalService } from "../agents/agent-local.service";
@@ -446,16 +445,15 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   claims.setNotes(notes);
   agentIngest.setNotes(notes);
   // A note that waits calls a person, lets one ask the session to read it, or wakes the session where one allowed that.
-  const noteNudge = new NoteNudge(notes, hosts, sessionDispatch);
-  const noteRepos = { notes: dataSource.getRepository(SessionNote), mutes: dataSource.getRepository(SessionNoteMute) };
-  const noteWake = new NoteWake(
-    { ...noteRepos, dispatches: dataSource.getRepository(SessionDispatch), automations: dataSource.getRepository(SessionAutomation) },
-    hosts,
-    sessionDispatch,
-    recordAudit,
-  );
-  sessionDispatch.setNoteLook((row) => (row.via === "note" ? noteWake.look(row) : noteNudge.look(row)));
-  agentIngest.setNoteCalls([new NoteWaiting(noteRepos.notes, noteRepos.mutes, notices), noteWake]);
+  const { nudge: noteNudge } = connectNoteCalls({
+    notes, hosts, dispatches: sessionDispatch, notices, ingest: agentIngest, audit: recordAudit,
+    repos: {
+      notes: dataSource.getRepository(SessionNote),
+      mutes: dataSource.getRepository(SessionNoteMute),
+      dispatches: dataSource.getRepository(SessionDispatch),
+      automations: dataSource.getRepository(SessionAutomation),
+    },
+  });
   mcp.setClaimTools(claims);
   mcp.setNoteTools({ service: notes, nameOf: personName });
   // Questions a session asks through its agent (`pdmux-agent claim …`), answered as that session.

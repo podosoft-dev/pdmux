@@ -106,6 +106,17 @@ describe("[TC-PDCOORD-183] the button has an idle CLI read its notes", () => {
     await h.drain();
     expect([h.typed, h.frames]).toEqual([[], []]);
   });
+
+  it("[TC-PDCOORD-202] nor when the API restarted while the person waited, and nobody was left to take it back", async () => {
+    const h = await harness();
+    const row = await h.nudge.ask(ORG, A3, person);
+    const after = h.process();
+    h.clock.now += 60_000;
+    await after.dispatch.run({ id: row.id });
+    await h.drain(after);
+    expect([h.typed, h.frames]).toEqual([[], []]);
+    expect(await after.dispatch.waitFor(ORG, row.id, 1)).toMatchObject({ status: "expired", code: "NUDGE_NOT_SENT" });
+  });
 });
 
 describe("[TC-PDCOORD-184] nothing another session, a note or a host can shape goes into the session", () => {

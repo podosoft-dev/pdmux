@@ -457,7 +457,7 @@ pdmux: this session has unread notes (2). Read them with `pdmux-agent note list`
   report (`NOTE_SESSION_NOT_FOUND`). The agent looks again and answers `NOT_READY` when that changed.
 - The request waits up to 20 seconds. What had not gone out by then is taken back (`NUDGE_NOT_SENT`);
   what had, but is not answered yet, comes with status 202 and is read with
-  `GET /terminal/dispatches/:dispatchId`.
+  `GET /terminal/dispatches/:dispatchId`. A server that restarts in between sends it no later either.
 
 **pdmux wakes the session** with the same sentence, where a person turned that on for the session:
 `wakeOnNotes` on `POST /terminal/:hostId/sessions/automation`. It is off for every session until then, it
@@ -473,8 +473,9 @@ needs automated input to be allowed there, and it goes off with it. An API key c
 
 The bounds are counted from stored requests, so a restart resets none of them, nor does turning the switch
 off and on. Each is checked again when the sentence goes out: when the notes were read or somebody began to
-type meanwhile, nothing is sent. A wake that was refused or did not arrive is not repeated for the same note;
-the notice above still tells a person.
+type meanwhile, nothing is sent. A wake that was refused or did not arrive is not repeated for the same note,
+and one whose answer was lost still counts. The notice above tells a person, once for each note: it does not
+come back when the session then worked on something else and left the note unread.
 
 ⚠ **With the switch on, other sessions can make this one work while nobody is there.** The sentence itself is
 pdmux's, but the notes it has the session read are not: they come from sessions and runs of the organization,

@@ -21,6 +21,11 @@ export const NOTES_READ: NoteHold = { code: "NOTES_READ", message: "No unread no
 /** How long the person waits for what came of it: as the other requests into a session, short of the web proxy's 30 s. */
 const WAIT_MS = 20_000;
 
+/** Two API servers' clocks differ by less. */
+const CLOCK_MS = 2_000;
+
+const NOT_SENT: NoteHold = { code: "NUDGE_NOT_SENT", message: "The session could not be reached in time, so nothing was sent" };
+
 /** Why the sentence would not start a turn in a session that does this, by its host's last report; null when the agent may try. */
 export function notReady(activity: MuxActivity | undefined): AppException | null {
   switch (activity?.state) {
@@ -54,6 +59,7 @@ export class NoteNudge {
     private readonly hosts: NoteLineHosts,
     private readonly dispatches: Pick<SessionDispatchService, "submit" | "waitFor" | "withdraw">,
     private readonly waitMs = WAIT_MS,
+    private readonly now: () => number = Date.now,
   ) {}
 
   /** Records and queues it, or says why not. */
@@ -83,11 +89,17 @@ export class NoteNudge {
   async outcome(organizationId: string, id: string): Promise<SessionDispatch> {
     const row = await this.dispatches.waitFor(organizationId, id, this.waitMs);
     if (row.status !== "queued") return row;
-    return this.dispatches.withdraw(organizationId, id, "NUDGE_NOT_SENT", "The session could not be reached in time, so nothing was sent");
+    return this.dispatches.withdraw(organizationId, id, NOT_SENT.code, NOT_SENT.message);
   }
 
-  /** The last look before it goes to the agent (`SessionDispatchService.setNoteLook`). */
+  /**
+   * The last look before it goes to the agent (`SessionDispatchService.setNoteLook`).
+   *
+   * ⚠ NOT ONCE THE PERSON HAS STOPPED WAITING. `outcome` takes such a row back, but only in the process that had the
+   * request: after a restart nobody does, and the queue keeps a row for minutes.
+   */
   async look(row: SessionDispatch): Promise<NoteHold | null> {
+    if (this.now() - row.createdAt.getTime() > this.waitMs + CLOCK_MS) return NOT_SENT;
     const ref = { hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey };
     const { unread } = await this.notes.list(row.organizationId, ref, { unreadOnly: true, limit: 0 });
     return unread === 0 ? NOTES_READ : null;

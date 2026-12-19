@@ -19,13 +19,16 @@ export type SubmittedRow = Pick<SessionDispatch, "textBytes" | "request" | "sent
  * Text left in the input box without Enter is submitted by the person who presses it.
  */
 export function submittedAt(rows: readonly SubmittedRow[], typed: number): boolean {
+  return rows.some((row) => row.textBytes !== 0 && row.request?.submit !== false && row.finishedAt !== null && whileSent(row, typed));
+}
+
+/** Whether the second `typed` lies in the time a request was with the agent, whatever became of it. One that never ended: for as long as any can run. */
+export function whileSent(row: Pick<SubmittedRow, "sentAt" | "finishedAt">, typed: number): boolean {
+  if (!row.sentAt) return false;
   const from = typed * 1000;
   // The agent reports whole seconds: the prompt came in at any moment of this one.
   const to = from + 999;
-  return rows.some((row) => {
-    if (row.textBytes === 0 || row.request?.submit === false || !row.sentAt || !row.finishedAt) return false;
-    return row.sentAt.getTime() - MARGIN_MS <= to && from <= row.finishedAt.getTime() + MARGIN_MS;
-  });
+  return row.sentAt.getTime() - MARGIN_MS <= to && from <= (row.finishedAt?.getTime() ?? row.sentAt.getTime() + LONGEST_MS) + MARGIN_MS;
 }
 
 /**

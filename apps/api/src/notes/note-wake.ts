@@ -6,7 +6,7 @@ import { IsNull, Not, type Repository } from "typeorm";
 import type { AuditEntry } from "../audit/audit-events";
 import { isUniqueViolation } from "../automation/automation-slots";
 import { noteLine } from "../automation/note-line";
-import { submittedByPdmux } from "../automation/own-prompt";
+import { submittedByPdmux, whileSent } from "../automation/own-prompt";
 import type { SessionAutomation } from "../automation/session-automation.entity";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import { sessionKeyOf, type DispatchCaller, type NoteHold, type SessionDispatchService } from "../automation/session-dispatch.service";
@@ -155,7 +155,7 @@ export class NoteWake {
     if (now - (touched + 1) * 1000 < WAKE_LIMITS.quietMs) return TYPED;
     const sent = rows.filter((row) => row.sentAt !== null);
     if (sent.some((row) => now - row.createdAt.getTime() < WAKE_LIMITS.apartMs)) return TOO_SOON;
-    const typed = await this.typedAt(ref, activity);
+    const typed = await this.typedAt(ref, activity, sent);
     if (sent.filter((row) => row.createdAt.getTime() > typed).length >= WAKE_LIMITS.untilTyped) return SPENT;
     return null;
   }
@@ -171,12 +171,14 @@ export class NoteWake {
 
   /**
    * When a person last typed there, in ms; 0 when nobody is known to have. ⚠ AN OLDER AGENT CAN REPORT PDMUX'S OWN
-   * PROMPT AS A PERSON'S (`own-prompt.ts`): taken for one, each wake would start the count over.
+   * PROMPT AS A PERSON'S (`own-prompt.ts`): taken for one, each wake would start the count over. Nor does a wake whose
+   * answer was lost (`sent`, whatever became of it): its sentence may be what the host reports. A person who typed in
+   * that very time counts with their next key.
    */
-  private async typedAt(ref: NoteSessionRef, activity: MuxActivity): Promise<number> {
+  private async typedAt(ref: NoteSessionRef, activity: MuxActivity, sent: readonly SessionDispatch[]): Promise<number> {
     const typed = activity.humanInputAt;
-    if (typed === undefined || (await submittedByPdmux(this.repos.dispatches, ref.hostId, ref, typed))) return 0;
-    return typed * 1000;
+    if (typed === undefined || sent.some((row) => whileSent(row, typed))) return 0;
+    return (await submittedByPdmux(this.repos.dispatches, ref.hostId, ref, typed)) ? 0 : typed * 1000;
   }
 }
 

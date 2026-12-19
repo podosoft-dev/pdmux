@@ -1,5 +1,6 @@
 import type { AgentDownstream, AgentTerminalAbility, MuxActivity, MuxSession } from "@pdmux/protocol";
 
+import type { IngestNoteCalls } from "../../agents/agent-ingest.service";
 import type { AuditEntry } from "../../audit/audit-events";
 import { AutomationSlot } from "../../automation/automation-slot.entity";
 import { AutomationSlots } from "../../automation/automation-slots";
@@ -13,10 +14,11 @@ import { Host } from "../../hosts/host.entity";
 import { PdmuxNotices } from "../../notifications/pdmux-notices";
 import { PersonalFeed } from "../../notifications/personal-feed";
 import type { NotifyRequest } from "../../notify/notify-service";
-import { NoteNudge } from "../note-nudge";
+import { connectNoteCalls } from "../note-calls";
+import type { NoteNudge } from "../note-nudge";
 import { sessionSenderKey, type NoteSessionRef } from "../note-session";
-import { NoteWaiting } from "../note-waiting";
-import { NoteWake } from "../note-wake";
+import type { NoteWaiting } from "../note-waiting";
+import type { NoteWake } from "../note-wake";
 import { SessionNote, SessionNoteMute } from "../session-note.entity";
 import type { NoteSender } from "../session-notes.service";
 import { notesHarness, type NotesHarness } from "./notes-harness";
@@ -32,6 +34,8 @@ export interface CallsProcess {
   waiting: NoteWaiting;
   wake: NoteWake;
   nudge: NoteNudge;
+  /** What a beat is handed on to, as the ingest keeps it. */
+  calls: IngestNoteCalls[];
   feed: PersonalFeed;
   /** What the operator notifier was handed. */
   notified: NotifyRequest[];
@@ -53,6 +57,8 @@ export interface CallsHarness extends NotesHarness, CallsProcess {
   beat(hostId: string, sessions: MuxSession[], on?: CallsProcess): Promise<void>;
   /** Runs what the queue holds, and lets the agent answer. */
   drain(on?: CallsProcess): Promise<void>;
+  /** The agent's answers to what it was sent so far never come. */
+  lost(): void;
   wakes(): Promise<SessionDispatch[]>;
   dispatchRows(): Promise<SessionDispatch[]>;
 }
@@ -112,14 +118,14 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
     const notices = new PdmuxNotices(async (request) => { notified.push(request); }, () => "https://pdmux.example.test");
     const feed = new PersonalFeed({ now: () => clock.now });
     notices.setFeed(feed);
-    const waiting = new NoteWaiting(db.getRepository(SessionNote), db.getRepository(SessionNoteMute), notices, () => clock.now);
-    const wake = new NoteWake(
-      { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
-      hosts, dispatch, async (entry) => { audited.push(entry); }, () => clock.now,
-    );
-    const nudge = new NoteNudge(h.notes, hosts, dispatch, 50);
-    dispatch.setNoteLook((row) => (row.via === "note" ? wake.look(row) : nudge.look(row)));
-    return { dispatch, waiting, wake, nudge, feed, notified, queued };
+    const calls: IngestNoteCalls[] = [];
+    const { nudge, waiting, wake } = connectNoteCalls({
+      notes: h.notes, hosts, dispatches: dispatch, notices, now: () => clock.now, waitMs: 50,
+      ingest: { setNoteCalls: (given) => { calls.splice(0, calls.length, ...given); } },
+      audit: async (entry) => { audited.push(entry); },
+      repos: { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+    });
+    return { dispatch, waiting, wake, nudge, calls, feed, notified, queued };
   };
   const answer = async (dispatch: SessionDispatchService, hostId: string, sent: Extract<AgentDownstream, { type: "dispatch" }>["dispatch"]): Promise<void> => {
     const ref: NoteSessionRef = { hostId, backend: sent.backend, sessionKey: (sent.backend === "native" ? sent.sessionId : sent.tmuxId) ?? "" };
@@ -145,8 +151,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
         live.delete(sessionSenderKey({ hostId, backend, sessionKey: sessionKeyOf(session, backend) ?? "" }));
       }
       await h.notes.noteHeartbeat(hostId, sessions);
-      await on.waiting.noteHeartbeat(host, sessions);
-      await on.wake.noteHeartbeat(host, sessions);
+      for (const calls of on.calls) await calls.noteHeartbeat(host, sessions);
     },
     async drain(on: CallsProcess = first): Promise<void> {
       while (on.queued.length > 0 || answers.length > 0) {
@@ -154,6 +159,7 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
         for (const reply of answers.splice(0)) await reply();
       }
     },
+    lost: () => void answers.splice(0),
     wakes: () => db.getRepository(SessionDispatch).find({ where: { via: "note" }, order: { createdAt: "ASC" } }),
     dispatchRows: () => db.getRepository(SessionDispatch).find({ order: { createdAt: "ASC" } }),
   });

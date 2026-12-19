@@ -314,6 +314,27 @@ describe("[TC-PDCOORD-196] a restart forgets no wake", () => {
     expect(h.typed).toHaveLength(3);
   });
 
+  it("[TC-PDCOORD-203] nor does one whose answer was lost: the host reports its sentence, and pdmux knows only that it sent one", async () => {
+    const h = await harness();
+    for (let wake = 1; wake <= 5; wake += 1) {
+      const [last] = (await h.wakes()).slice(-1);
+      await send(h, `note ${wake}`);
+      const since = h.clock.now - MINUTE;
+      for (let beat = 0; beat < 2; beat += 1) {
+        h.clock.now += 5_000;
+        await h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", since, last?.sentAt ? { humanInputAt: Math.floor(last.sentAt.getTime() / 1000) } : {})]);
+      }
+      for (const id of h.queued.splice(0)) await h.dispatch.run({ id });
+      const [sent] = (await h.wakes()).slice(-1);
+      // The agent typed it and was gone before it could say so.
+      h.lost();
+      if (sent?.status === "sent") await h.dispatch.settle(HOST_A, { commandId: sent.id, code: "AGENT_SILENT", message: "The agent did not answer before the deadline", lines: [] });
+      await reads(h);
+      h.clock.now += WAKE_LIMITS.apartMs;
+    }
+    expect(h.frames.filter((frame) => frame.type === "dispatch")).toHaveLength(3);
+  });
+
   it("[TC-PDCOORD-196] two processes that read the same beats wake it once, also when they saw different newest notes", async () => {
     const h = await harness();
     const other = h.process();
