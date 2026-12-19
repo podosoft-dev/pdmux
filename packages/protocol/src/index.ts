@@ -1927,8 +1927,8 @@ export type LocalGrantCheck = z.infer<typeof localGrantCheckSchema>;
  * read with `pdmux-agent note list`. ⚠ NEVER TERMINAL INPUT AND NEVER AN INSTRUCTION:
  * a note is untrusted text for the program that reads it, and carries no permission.
  * The server applies the note rules (`NOTE_LIMITS` in `@pdmux/core`: code points,
- * lines, live notes, rate); these bounds only keep a frame small. `text` is bounded in
- * UTF-16 units, so twice the code points the server allows.
+ * lines, live notes, rate); these bounds only keep a frame small. `text` may be
+ * twice as long as the server allows, counted in code points as zod and the JSON schema do.
  */
 export const LOCAL_NOTES_MAX = 20;
 const localNoteText = z.string().min(1).max(2000);

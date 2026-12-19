@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ func contractTakes(request local.Request) bool {
 		RequestID: valueID, Op: request.Op, Session: *session3(),
 		ClaimSet: request.ClaimSet, ClaimCheck: request.ClaimCheck, ClaimRelease: request.ClaimRelease,
 		NoteAck: request.NoteAck, NoteSend: request.NoteSend, NoteTargets: request.NoteTargets,
+		GrantCheck: request.GrantCheck,
 	}})
 	return err == nil
 }
@@ -236,5 +238,67 @@ func TestClaimValues(t *testing.T) {
 		}
 		// An option given empty is one that was not given, as before.
 		mustSend(t, "empty options", runClaim(t, claimed, "set", "--repo", "org/app", "--stage", "plan", "--issue", "", "--branch", "", "--ttl", "0"))
+	})
+}
+
+func TestLeaseValues(t *testing.T) {
+	const want = "pdmux-agent lease can: a grant's name is 1 to 32 lowercase letters, digits and hyphens, starting with a letter (push-main)\n"
+	grantAnswer := func(held bool) func(local.Request) (local.Response, error) {
+		return answered(local.Response{Code: "ok", Session: session3(), GrantCheck: &protocol.LocalGrantCheckResult{Held: held}})
+	}
+	takes := func(grant string) bool {
+		return contractTakes(local.Request{Op: "grantCheck", GrantCheck: &protocol.LocalGrantCheck{Grant: grant}})
+	}
+	refused := func(t *testing.T, name string, run claimRun) {
+		t.Helper()
+		if run.code != 4 || len(run.asked) != 0 || run.stdout != "" || run.stderr != want {
+			t.Errorf("%s: exit %d, asked %d, stdout %q, stderr %q", name, run.code, len(run.asked), run.stdout, run.stderr)
+		}
+	}
+
+	t.Run("[TC-PDCOORD-155] refuses a name that cannot be a grant in one line that says which names are accepted", func(t *testing.T) {
+		for _, grant := range []string{
+			"Deploy", "pushMain", "DEPLOY", "", "1deploy", "_deploy", "-deploy", "push_main", "push.main", "push main",
+			" deploy", "deploy ", "\ndeploy", "deploy\n", "déploy", "d\u0435ploy", "\x1b[2J", strings.Repeat("a", 33),
+		} {
+			if takes(grant) {
+				t.Errorf("%q: the contract takes this name", grant)
+			}
+			refused(t, strconv.Quote(grant), runLease(t, grantAnswer(true), "can", "--", grant))
+		}
+	})
+
+	t.Run("[TC-PDCOORD-156] asks once about every name that worked before, as it was given", func(t *testing.T) {
+		for _, grant := range []string{"a", "z", "deploy", "push-main", "v2", "a0-9", "a-", "a--b", strings.Repeat("a", 32), "z" + strings.Repeat("9", 31)} {
+			if !takes(grant) {
+				t.Errorf("%s: the contract refuses this name", grant)
+			}
+			for held, code := range map[bool]int{true: 0, false: 1} {
+				run := runLease(t, grantAnswer(held), "can", grant)
+				if run.code != code || len(run.asked) != 1 || run.asked[0].GrantCheck == nil || run.asked[0].GrantCheck.Grant != grant {
+					t.Errorf("%s, held %v: exit %d, asked %+v, stderr %q", grant, held, run.code, run.asked, run.stderr)
+				}
+			}
+		}
+	})
+
+	t.Run("[TC-PDCOORD-157] answers a bad name with 4 whatever the agent would say and whatever options are given", func(t *testing.T) {
+		unreachable := func(local.Request) (local.Response, error) { return local.Response{}, errors.New("no socket") }
+		for name, answer := range map[string]func(local.Request) (local.Response, error){
+			"held": grantAnswer(true), "not held": grantAnswer(false), "no agent": unreachable,
+		} {
+			for _, argv := range [][]string{
+				{"can", "Deploy"}, {"can", "Deploy", "--json"}, {"can", "--json", "Deploy"}, {"can", "--session", "$3", "Deploy"},
+			} {
+				refused(t, name+" "+strings.Join(argv, " "), runLease(t, answer, argv...))
+			}
+		}
+		// The number of names is looked at first, and still answered with the usage text.
+		for _, argv := range [][]string{{"can"}, {"can", "Deploy", "Push"}, {"can", "deploy", "Push"}} {
+			run := runLease(t, grantAnswer(true), argv...)
+			if run.code != 4 || len(run.asked) != 0 || !strings.Contains(run.stderr, "name exactly one grant") || !strings.Contains(run.stderr, "Usage:") {
+				t.Errorf("%v: exit %d, asked %d, stderr %q", argv, run.code, len(run.asked), run.stderr)
+			}
+		}
 	})
 }

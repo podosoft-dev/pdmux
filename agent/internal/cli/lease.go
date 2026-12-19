@@ -37,6 +37,8 @@ const leaseHelp = `Usage:
 
 Asks whether the lease a workflow run holds on this session carries <grant>, a
 permission a person attached by choosing an approval's answer on the run's page.
+A grant's name is 1 to 32 lowercase letters, digits and hyphens, starting with a
+letter (push-main); any other name is refused without asking.
 The running agent decides which session is asking from this process and asks its
 server every time; --session only makes it refuse when that is not the one.
 pdmux enforces nothing on this host: a hook of your own decides on the answer.
@@ -75,6 +77,11 @@ func commandLease(ctx context.Context, argv []string, deps Deps, ask LocalAsk) i
 		return leaseExitError
 	}
 	grant := names[0]
+	if problem := leaseGrantProblem(grant); problem != "" {
+		// ⚠ Not refuseValue's own code: a hook reads this command's codes, where 4 is the error.
+		refuseValue(deps, "lease can", problem)
+		return leaseExitError
+	}
 	request := local.Request{Op: "grantCheck", Session: *session, GrantCheck: &protocol.LocalGrantCheck{Grant: grant}}
 
 	path := local.SocketPath(deps.Env)

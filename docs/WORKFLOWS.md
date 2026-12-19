@@ -2561,7 +2561,9 @@ gate an outward action (a push, a deploy) on a person's answer.
   grant. A retried run takes a new lease, without the old grants.
 - **Asking from the session**: `pdmux-agent lease can <grant>` exits 0 only when the lease on the
   calling session holds the grant (1 not held, 3 the agent or its server cannot be reached, 4 any
-  other error, bad arguments included; `--json` prints the answer). The agent finds the calling
+  other error, bad arguments included; `--json` prints the answer). A name that cannot be a grant
+  (`Deploy`) is refused before anything is sent, with exit code 4 and one line that says which
+  names are accepted. The agent finds the calling
   session from the process, as for `pdmux-agent claim` ([`CLAIMS.md`](CLAIMS.md) §8), and asks
   the server every time: no answer is kept on the host, so a grant that ended answers 1 on the
   next call. A session asks only about its own lease; `--session` naming another is refused
