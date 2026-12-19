@@ -142,10 +142,6 @@
           "state": "waiting"
         },
         {
-          "pattern": "(?:^\\s*|\\s·\\s)esc(?: to)?$",
-          "state": "waiting"
-        },
-        {
           "pattern": "^\\s*Send or clear your message\\b",
           "state": "waiting"
         },

@@ -196,8 +196,9 @@ export const AI_PROFILES: readonly AiProfileInput[] = [
 			{ state: 'waiting', pattern: '^\\s*Do you want to proceed\\?' },
 			// ⚠ A NARROW PANE WRAPS THAT LINE, in the middle of its last hint: a plan at 50 columns
 			// and a question with several answers at 30 end in `· esc to` and `cancel` (2.1.353,
-			// 2026-12-19), and the prompt's own echo above them would read idle.
-			{ state: 'waiting', pattern: '(?:^\\s*|\\s·\\s)esc(?: to)?$' },
+			// 2026-12-19). A pattern sees one row and not where it is, and an answer has rows that
+			// end in `esc` too, so no rule here says it: an agent from 0.1.54 reads the last two
+			// rows of the screen together (ReadScreen).
 			// Text typed while a question is open keeps the input box below it, and this row takes
 			// the place of the question's last one (2.1.347 and 2.1.353).
 			{ state: 'waiting', pattern: '^\\s*Send or clear your message\\b' },

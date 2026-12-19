@@ -1,6 +1,9 @@
 package activity
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestRecordedScreens353(t *testing.T) {
 	claude := profileNamed(t, "claude")
@@ -62,10 +65,25 @@ func TestRecordedScreens353(t *testing.T) {
 				t.Errorf("%s: read %q", name, got.State)
 			}
 		}
-		// No other row that holds the word passes for the end of that hint.
+		// Nor does a screen that ends in other words.
 		for _, line := range []string{"  Press esc to go on", "  ⏸ manual mode on · esc to interrupt", "  the key is called esc", "  ⏵⏵ bypass permissions on · esc to …"} {
-			if got := ReadScreen(claude, Screen{Lines: []string{line}, CursorY: 5}); got.State == StateWaiting {
+			if got := ReadScreen(claude, Screen{Lines: []string{line, "  cancelled"}, CursorY: 5}); got.State == StateWaiting {
 				t.Errorf("%q reads as a question", line)
+			}
+		}
+	})
+
+	t.Run("[TC-PDAUTO-456] an answer's row that ends in the words of that hint is not a question", func(t *testing.T) {
+		for name, state := range map[string]string{"idle": StateIdle, "done": StateIdle, "draft": StateDraft, "busy": StateBusy, "busy-30": StateBusy} {
+			recorded := loadScreen(t, "cl353-"+name)
+			if got := ReadScreen(claude, recorded); got.State != state {
+				t.Fatalf("%s: read %q", name, got.State)
+			}
+			for _, rows := range [][]string{{"  esc"}, {"esc"}, {"  Ctrl+C · esc"}, {"● Keys: enter · esc to"}, {"  Keys: enter · esc to", "  cancel"}} {
+				answered := Screen{Lines: slices.Insert(slices.Clone(recorded.Lines), 3, rows...), CursorX: recorded.CursorX, CursorY: recorded.CursorY + len(rows)}
+				if got := ReadScreen(claude, answered); got.State != state {
+					t.Errorf("%s with an answer's rows %q: read %q", name, rows, got.State)
+				}
 			}
 		}
 	})

@@ -37,8 +37,9 @@ type ScreenVerdict struct {
 // text will be queued behind.
 func ReadScreen(profile Profile, screen Screen) ScreenVerdict {
 	var verdict ScreenVerdict
+	end := lastRows(screen.Lines)
 	for _, rule := range profile.Rules {
-		if anyLine(screen.Lines, func(line string) bool { return rule.Pattern.MatchString(line) }) {
+		if anyLine(screen.Lines, func(line string) bool { return rule.Pattern.MatchString(line) }) || rule.State == StateWaiting && rule.Pattern.MatchString(end) {
 			verdict.State = rule.State
 			break
 		}
@@ -75,6 +76,24 @@ func anyLine(lines []string, match func(string) bool) bool {
 		}
 	}
 	return false
+}
+
+// lastRows is the last row with text joined to the one right above it, or "".
+//
+// ⚠ A NARROW PANE WRAPS A QUESTION'S LAST HINT. Claude Code 2.1.353 (2026-12-19) ends
+// a plan at 50 columns and a question with several answers at 30 in `· esc to` and
+// `cancel`, and the prompt's echo above them read idle. A question is drawn last, with
+// no input box below it, so only there are two rows read as one: above an input box the
+// same words are an answer's.
+func lastRows(lines []string) string {
+	last := len(lines) - 1
+	for last >= 0 && strings.TrimSpace(lines[last]) == "" {
+		last--
+	}
+	if last < 1 {
+		return ""
+	}
+	return strings.TrimRight(lines[last-1], " ") + " " + strings.TrimSpace(lines[last])
 }
 
 // draftRows is how far above the cursor a draft's prompt row may be.

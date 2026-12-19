@@ -349,8 +349,9 @@ that state stands (`source: hook`) until one of these says the turn is over:
   permission or a plan dialog takes the box's place while it is open, so the box coming back
   means the dialog closed. The box is the prompt row with the box's top border right above it;
   a prompt's echo in the scrollback has no border. At 50 columns the plan dialog's footer wraps
-  inside `esc to cancel`, and the profile reads its cut end as waiting too (measured on 2.1.346
-  and 2.1.353). Text typed while a question is open moves the footer away and puts a box below
+  inside `esc to cancel` (measured on 2.1.346 and 2.1.353). An agent from 0.1.54 reads the last
+  two rows of the screen as one, so that footer reads as waiting too, and the same words in an
+  answer, above the input box, do not. Text typed while a question is open moves the footer away and puts a box below
   the question; `Send or clear your message to answer` above that box still reads as waiting;
 - while the hook says `busy`: a screen that reads idle and has not changed for 90 seconds,
   with no hook event in that time. It ends as `interrupt` with `source: quiet`. During a
