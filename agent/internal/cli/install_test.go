@@ -264,6 +264,20 @@ func TestPlanInstallKillMode(t *testing.T) {
 	}
 }
 
+func TestPlanInstallDescription(t *testing.T) {
+	t.Run("[TC-PDAGENT-539] the systemd service's description names no agent version, which an update would leave behind", func(t *testing.T) {
+		for _, in := range []InstallInput{userInstall(), systemInstall()} {
+			unit := RenderUnit(in, "/opt/pdmux/bin/pdmux-agent")
+			if !strings.Contains(unit, "\nDescription=pdmux agent\n") {
+				t.Fatalf("description:\n%s", unit)
+			}
+			if strings.Contains(unit, AgentVersion) {
+				t.Fatalf("the unit holds the version %s:\n%s", AgentVersion, unit)
+			}
+		}
+	})
+}
+
 func TestPlanInstallLaunchd(t *testing.T) {
 	darwin := func(user bool) InstallInput {
 		in := systemInstall()
