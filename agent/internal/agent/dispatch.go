@@ -1254,18 +1254,65 @@ func acceptedDialogs(steps ...*startDialog) string {
 // ⚠ NO FOLDER, NO ANSWER. A start without a cwd runs in whatever folder the
 // shell was in; the consent is for the folder the step named, so the question
 // goes to a person. So does a folder that cannot be resolved, and a question that
-// names any other folder: compared whole, as the matcher read it.
+// names any other folder: compared whole, as the matcher read it. A path drawn over
+// several rows is the folder only when the rows are exactly how the CLI draws it and
+// no other folder on this host is drawn the same (drawnAlike).
 func folderNamed(cwd string) func(activity.DialogMatch) string {
 	return func(match activity.DialogMatch) string {
 		folder, err := namedFolder(cwd)
 		switch {
 		case err != nil:
 			return "the folder this start named could not be resolved"
+		case match.Wrapped != nil:
+			breaks, same := match.Wrapped.Is(folder)
+			if !same {
+				return "it names a folder this start did not name"
+			}
+			if drawnAlike(folder, breaks) {
+				return "its folder is drawn over several rows, and another folder could be drawn the same"
+			}
 		case match.Path != folder:
 			return "it names a folder this start did not name"
 		}
 		return ""
 	}
+}
+
+// drawnAlike says whether another folder may stand behind rows that show folder
+// broken at breaks. The CLI drops the space it breaks a row at, so `issue 42` and
+// `issue42` broken there are drawn the same, and the screen cannot tell them apart;
+// what is on the disk can. A name on folder's way that differs from folder's only
+// in the space at a break makes the answer yes, and so does a folder that cannot
+// be listed.
+func drawnAlike(folder string, breaks []activity.Break) bool {
+	for start := 1; start < len(folder); {
+		end := len(folder)
+		if next := strings.IndexByte(folder[start:], '/'); next >= 0 {
+			end = start + next
+		}
+		name := folder[start:end]
+		for _, at := range breaks {
+			if at.End < start || at.Start > end {
+				continue
+			}
+			entries, err := os.ReadDir(folder[:start])
+			if err != nil {
+				return true
+			}
+			head, tail := name[:max(0, at.Start-start)], name[min(len(name), max(0, at.End-start)):]
+			for _, entry := range entries {
+				other := entry.Name()
+				if other == name || len(other) < len(head)+len(tail) || !strings.HasPrefix(other, head) || !strings.HasSuffix(other, tail) {
+					continue
+				}
+				if strings.TrimSpace(other[len(head):len(other)-len(tail)]) == "" {
+					return true
+				}
+			}
+		}
+		start = end + 1
+	}
+	return false
 }
 
 // namedFolder is the folder a start's cwd names, resolved.

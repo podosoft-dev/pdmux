@@ -1,0 +1,13 @@
+# cursor 0 0 Claude Code 2.1.353, 110 columns, the folder-trust question at its first start in a folder whose path is wider than the question, broken in the middle of a name, behind the gutter that release draws, 2026-12-19; the folder is generic (as long as the real one), the cursor was not recorded
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Trust this folder?
+
+ │ /home/user/work/folders-of-many-checkouts-of-one-project/m/a-folder-with-a-rather-long-name-for-one-checko
+ │ ut/and-a-second-one-below-it/practice-run
+
+ Files here can run code without asking. Learn more
+
+ ❯ No, exit
+   Yes, I trust this folder
+
+ enter to confirm · esc to cancel

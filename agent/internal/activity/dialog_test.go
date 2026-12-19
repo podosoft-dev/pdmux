@@ -327,8 +327,8 @@ func TestFolderTrustPatterns(t *testing.T) {
 		}
 		for _, entry := range table.Cases {
 			lines := loadScreen(t, entry.Screen).Lines
-			if _, text, ok := trust.frame(lines); !ok || text != entry.Text {
-				t.Errorf("%s: the rows read %q, the table has %q", entry.Screen, text, entry.Text)
+			if _, rows, _, ok := trust.frame(lines); !ok || joinedRows(rows) != entry.Text {
+				t.Errorf("%s: the rows read %q, the table has %q", entry.Screen, joinedRows(rows), entry.Text)
 			}
 			match, accepts := trust.Match(lines)
 			words, _ := trust.Declared(lines)

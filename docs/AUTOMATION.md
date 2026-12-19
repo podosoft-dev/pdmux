@@ -826,9 +826,15 @@ never opens or reads a file. The home folder's own `.claude` is the account's se
 counted there; a `.mcp.json` in the home folder is. If any is there, or the question names
 anything, the start waits for a person, whatever the screen said.
 A start folder whose path does not fit on one line of the CLI's question (about 98 characters in a
-100-column terminal) always waits for a person too: the question then wraps the path, and the agent
-answers only a question it read whole. An agent older than 0.1.49 is not asked to answer these
-questions at all, so its start waits for a person.
+100-column terminal) is drawn over several rows. The agent takes them for the start's folder only
+when they are exactly what the CLI draws for that whole path: rows right below each other with the
+same margin, each one broken where it had no room for what follows, in the middle of a name or at a
+space, which the CLI then leaves out (measured with Claude Code 2.1.347, wide characters included).
+Because the left-out space does not show, `issue 42` and `issue42` broken there look the same: when
+a folder on the host would be drawn like the start's, or the agent cannot list the folders to see,
+the start waits for a person. So does every other path that is not letter for letter the start's. An
+agent older than 0.1.49 is not asked to answer these questions at all, so its start waits for a
+person.
 
 **The CLI keeps the answer for good.** Claude Code stores it for the host account in its own
 settings file in the home folder (`~/.claude.json`, `projects["<folder>"].hasTrustDialogAccepted`)
@@ -855,8 +861,8 @@ started the CLI:
   `Yes, I trust this folder`, the screen read again before Enter), and one more condition: the
   folder the question names must be the step's `cwd`, with `~` expanded to the agent's home
   folder and every link resolved. Both reads compare it. A step with no `cwd`, a `cwd` that cannot
-  be resolved, or a question about any other folder (a parent, a folder inside it, a path that
-  wrapped onto a second row) gets no key and answers `START_WAITING`. A key the CLI drops is
+  be resolved, or a question about any other folder (a parent, a folder inside it, a path over
+  several rows that are not exactly the `cwd`'s) gets no key and answers `START_WAITING`. A key the CLI drops is
   pressed again, at most three times, for either dialog: once, in a workflow on a loaded host,
   Claude Code dropped the first Down it was sent. A question is read only from the CLI's own
   screen. Before any key, and at every read after, the program in front of the session must be

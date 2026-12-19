@@ -296,6 +296,9 @@ const PATTERN_ALLOW = [
 	// A drafted prompt in wide glyphs: the screen rule finds the cursor past the typed
 	// text by display columns, which only two-column characters can get wrong.
 	{ file: 'agent/internal/activity/screen_test.go', ids: ['korean'] },
+	// The recorded trust question about a folder with wide characters in its name: the CLI
+	// breaks the path one column early before one, which is what the test reads.
+	{ file: 'agent/internal/activity/testdata/screens/cl347-folder-trust-wrapped-wide.txt', ids: ['korean'] },
 	// Quoted patch tests use Korean filenames to verify octal UTF-8 decoding and
 	// compatibility with stored paths. Translating these names removes the regression.
 	{ file: 'agent/internal/git/diff_paths_test.go', ids: ['korean'] },

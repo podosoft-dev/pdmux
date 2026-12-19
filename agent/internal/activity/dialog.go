@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"regexp"
 	"regexp/syntax"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
@@ -34,10 +36,21 @@ const pieceRunes = 8
 
 // DialogMatch is where a matched dialog's cursor is and which option says what
 // the caller wants, as indexes into Options, and the text Text captured in a
-// group called "path" ("" when it has none).
+// group called "path" ("" when it has none), its rows joined with one space.
 type DialogMatch struct {
 	Selected, Accept int
 	Path             string
+	// Wrapped is how Path was drawn when it took more than one row, and then
+	// the only thing that says which path it is (WrappedPath.Is); nil for one row.
+	Wrapped *WrappedPath
+}
+
+// dialogRow is one row of a dialog's text: its text without the margins, how
+// many columns the margin before it takes, how many the row reaches, and where
+// on the screen it is.
+type dialogRow struct {
+	text                   string
+	margin, reaches, index int
 }
 
 func compileDialog(field string, def *protocol.AiProfileDialog) (*Dialog, error) {
@@ -103,16 +116,18 @@ func compileDialog(field string, def *protocol.AiProfileDialog) (*Dialog, error)
 // the shell the CLI was started from, and a folder name in its prompt is text
 // anybody could have chosen; nothing there takes part in the match.
 func (d *Dialog) Match(lines []string) (DialogMatch, bool) {
-	match, text, ok := d.frame(lines)
+	match, rows, columns, ok := d.frame(lines)
 	if !ok {
 		return DialogMatch{}, false
 	}
-	found := d.Text.FindStringSubmatch(text)
+	text := joinedRows(rows)
+	found := d.Text.FindStringSubmatchIndex(text)
 	if found == nil {
 		return DialogMatch{}, false
 	}
-	if group := d.Text.SubexpIndex("path"); group > 0 {
-		match.Path = found[group]
+	if group := d.Text.SubexpIndex("path"); group > 0 && found[2*group] >= 0 {
+		match.Path = text[found[2*group]:found[2*group+1]]
+		match.Wrapped = wrappedPath(rows, found[2*group], found[2*group+1], columns)
 	}
 	return match, true
 }
@@ -122,10 +137,11 @@ func (d *Dialog) Match(lines []string) (DialogMatch, bool) {
 // pattern in Declares finds a phrase in that text, in the list's order. It
 // answers false when the screen is not the dialog.
 func (d *Dialog) Declared(lines []string) ([]string, bool) {
-	_, text, ok := d.frame(lines)
+	_, rows, _, ok := d.frame(lines)
 	if !ok {
 		return nil, false
 	}
+	text := joinedRows(rows)
 	var words []string
 	for _, word := range protocol.FolderTrustDeclares {
 		if pattern := d.Declares[word]; pattern != nil && pattern.MatchString(text) {
@@ -136,18 +152,18 @@ func (d *Dialog) Declared(lines []string) ([]string, bool) {
 }
 
 // frame finds the dialog's footer, options and top row as Match describes, and
-// returns where its cursor is, which option accepts, and its text rows joined
-// with one space.
-func (d *Dialog) frame(lines []string) (DialogMatch, string, bool) {
+// returns where its cursor is, which option accepts, its text rows, and how many
+// columns its top row takes.
+func (d *Dialog) frame(lines []string) (DialogMatch, []dialogRow, int, bool) {
 	if d == nil {
-		return DialogMatch{}, "", false
+		return DialogMatch{}, nil, 0, false
 	}
 	end := len(lines) - 1
 	for end >= 0 && strings.TrimSpace(lines[end]) == "" {
 		end--
 	}
 	if end < 0 || !d.Footer.MatchString(strings.TrimSpace(lines[end])) {
-		return DialogMatch{}, "", false
+		return DialogMatch{}, nil, 0, false
 	}
 	last := end - 1
 	for last >= 0 && strings.TrimSpace(lines[last]) == "" {
@@ -155,31 +171,31 @@ func (d *Dialog) frame(lines []string) (DialogMatch, string, bool) {
 	}
 	first := last - len(d.Options) + 1
 	if first < 0 {
-		return DialogMatch{}, "", false
+		return DialogMatch{}, nil, 0, false
 	}
 	match := DialogMatch{Selected: -1, Accept: -1}
 	for i, option := range d.Options {
 		row := strings.TrimSpace(lines[first+i])
 		if rest, ok := strings.CutPrefix(row, d.Cursor); ok {
 			if match.Selected >= 0 {
-				return DialogMatch{}, "", false
+				return DialogMatch{}, nil, 0, false
 			}
 			match.Selected, row = i, strings.TrimSpace(rest)
 		}
 		if !option.MatchString(row) {
-			return DialogMatch{}, "", false
+			return DialogMatch{}, nil, 0, false
 		}
 		if d.Accept.MatchString(row) {
 			if match.Accept >= 0 {
-				return DialogMatch{}, "", false
+				return DialogMatch{}, nil, 0, false
 			}
 			match.Accept = i
 		}
 	}
 	if match.Selected < 0 || match.Accept < 0 {
-		return DialogMatch{}, "", false
+		return DialogMatch{}, nil, 0, false
 	}
-	var text []string
+	var text []dialogRow
 	top := first - 1
 	for ; top >= 0; top-- {
 		row := strings.TrimSpace(lines[top])
@@ -187,13 +203,15 @@ func (d *Dialog) frame(lines []string) (DialogMatch, string, bool) {
 			break
 		}
 		if row != "" {
-			text = append([]string{row}, text...)
+			drawn := strings.TrimRight(lines[top], " ")
+			text = append(text, dialogRow{text: row, margin: len(drawn) - len(strings.TrimLeft(drawn, " ")), reaches: ansi.StringWidth(drawn), index: top})
 		}
 	}
 	if top < 0 {
-		return DialogMatch{}, "", false
+		return DialogMatch{}, nil, 0, false
 	}
-	return match, strings.Join(text, " "), true
+	slices.Reverse(text)
+	return match, text, ansi.StringWidth(strings.TrimSpace(lines[top])), true
 }
 
 // Shows says whether row could be a row of the dialog, drawn whole or cut
