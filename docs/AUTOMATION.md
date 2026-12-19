@@ -914,7 +914,9 @@ started the CLI:
   be resolved, or a question about any other folder (a parent, a folder inside it, a path over
   several rows that are not exactly the `cwd`'s) gets no key and answers `START_WAITING`. A key the CLI drops is
   pressed again, at most three times, for either dialog: once, in a workflow on a loaded host,
-  Claude Code dropped the first Down it was sent. A question is read only from the CLI's own
+  Claude Code dropped the first Down it was sent. Right before Enter on the folder-trust question
+  an agent from 0.1.54 looks at the folder once more, and if something for the CLI to load came to
+  be in the meantime it presses nothing more and leaves the question to a person. A question is read only from the CLI's own
   screen. Before any key, and at every read after, the program in front of the session must be
   the CLI this start ran from the session's shell (for tmux the pane's foreground process, for
   the native engine a child of the shell it started), or the start presses nothing and waits.

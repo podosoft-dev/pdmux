@@ -519,6 +519,37 @@ func TestDispatchStartFolderTrustDeclared(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-468] what comes into the folder between the first look and Enter leaves the question to a person", func(t *testing.T) {
+		for _, c := range []struct {
+			name, file string
+			want       []string
+			why        string
+		}{
+			{"settings in the folder", "p/.claude/settings.json", []string{"settings"}, ""},
+			{"servers above it", ".mcp.json", []string{"mcp"}, ""},
+			{"settings below it", "p/sub/.claude/settings.json", []string{"settings"}, protocol.FolderTrustWhyBelow},
+		} {
+			above := project(t)
+			place(t, above, "p/")
+			folder := filepath.Join(above, "p")
+			cli := &dialogsCLI{stages: []*stage{quietStage(t, "cl353-folder-trust", folder)}, after: at("idle", "claude")}
+			cli.moved = func(lines []string) []string {
+				place(t, above, c.file)
+				return lines
+			}
+			seen, err := quick().start(context.Background(), cli, "claude", "", "", "bypass", folder, startConsent{bypassWarning: true, folderTrust: true})
+			result := dispatchResult(protocol.AgentDispatch{CommandID: "c", Action: "start"}, seen, err)
+			why := ""
+			if result.FolderTrustWhy != nil {
+				why = *result.FolderTrustWhy
+			}
+			if keys := cli.keysAfterStart(t); !slices.Equal(keys, []string{"key:down"}) || result.Code != "START_WAITING" || result.FolderTrustAccepted ||
+				!slices.Equal(result.FolderTrustDeclares, c.want) || why != c.why || result.FolderTrustFolder == nil || *result.FolderTrustFolder != folder {
+				t.Errorf("%s: keys %q, result %+v", c.name, keys, result)
+			}
+		}
+	})
+
 	t.Run("[TC-PDAGENT-299] the result names what the question named and what the folder holds, beside accepted false, and the reason says it", func(t *testing.T) {
 		folder := project(t)
 		place(t, folder, ".mcp.json")

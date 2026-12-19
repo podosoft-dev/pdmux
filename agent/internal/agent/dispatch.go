@@ -822,6 +822,12 @@ func (d dispatcher) start(ctx context.Context, target dispatchTarget, program, m
 	// judged is what the start found about the folder-trust question, once it
 	// showed (trustLeft): the folder it pressed accept for, or why it left it.
 	var judged trustVerdict
+	if trust != nil {
+		trust.last = func(lines []string) string {
+			judged, _ = trustLeft(trust.dialog, lines, cwd)
+			return judged.reason
+		}
+	}
 	// wouldAnswerTrust and wouldAcceptWarning say what a start that only judges
 	// found a start with the consent would answer (judgeDialog).
 	var wouldAnswerTrust, wouldAcceptWarning bool
@@ -1089,7 +1095,10 @@ type startDialog struct {
 	dialog *activity.Dialog
 	what   string
 	// check says why a matched dialog must not be answered, or "".
-	check      func(activity.DialogMatch) string
+	check func(activity.DialogMatch) string
+	// last looks once more at what the dialog is about, right before Enter, and
+	// says why it must not be answered, or "".
+	last       func(lines []string) string
 	accepted   bool
 	acceptedAt time.Time
 }
@@ -1392,9 +1401,10 @@ func namedFolder(cwd string) (string, error) {
 // acceptDialog answers a dialog the profile describes with the option the caller
 // wants: it moves the cursor to the row that says so, reads the screen again, and
 // presses Enter only while that read shows the whole dialog with that row
-// selected, and passes the step's check (the folder) every time. A move the CLI
-// did not take is pressed again, at most three times. Anything else
-// answers START_WAITING and sends nothing more.
+// selected, and passes the step's check (the folder) every time and its last look
+// (what the folder declares) once more. A move the CLI did not take is pressed
+// again, at most three times. Anything else answers START_WAITING and sends
+// nothing more.
 //
 // ⚠ THE ROW IS FOUND BY WHAT IT SAYS, AND CHECKED AGAIN BEFORE ENTER. The keys
 // move a cursor; what Enter then chooses is whatever is selected by then. Claude
@@ -1464,6 +1474,14 @@ moves:
 			again, ok := dialog.Match(own)
 			if !ok || now.profile() != program || now.state() != activity.StateWaiting {
 				return stop(now, "the "+step.what+" changed before it was accepted")
+			}
+			// ⚠ LOOKED AT AGAIN WHILE THE ANSWER IS ONE KEY AWAY. The first look was
+			// before the keys that moved the cursor, which a slow CLI can make a matter
+			// of seconds, and Enter trusts whatever is there by then.
+			if step.last != nil && again.Selected == again.Accept {
+				if why := step.last(own); why != "" {
+					return stop(now, "a "+step.what+": "+why)
+				}
 			}
 			if why := checked(again); why != "" {
 				return stop(now, "a "+step.what+": "+why)

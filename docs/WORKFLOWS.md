@@ -1439,8 +1439,8 @@ judgement. The recipe below, with `planBypass`, is for what auto mode does not c
    a reworded dialog, or a question after these. **The folder-trust question is accepted only for
    a folder with nothing for the CLI to load**: never when the question names something
    (project settings, hooks, MCP servers), and never when the folder or a folder above it, up to
-   the home folder, has a `.claude` entry or an `.mcp.json`. The agent looks before any key,
-   whatever the question says, and Claude Code 2.1.353 no longer says it: that question is
+   the home folder, has a `.claude` entry or an `.mcp.json`. The agent looks before any key and,
+   from 0.1.54, once more right before Enter, whatever the question says, and Claude Code 2.1.353 no longer says it: that question is
    answered by an agent from 0.1.54 only. Before 0.1.54 an agent looked above the folder for
    `.claude/settings.json`, `.claude/settings.local.json` and `.mcp.json` alone; one before 0.1.49
    looks at nothing and is not asked to answer. That start waits, its output names what the
