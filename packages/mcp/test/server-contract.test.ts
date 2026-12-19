@@ -1757,6 +1757,7 @@ describe("[TC-PDAUTO-370] the tools say what a command reported, and what a cost
   it("[TC-PDAUTO-370] the workflow document: report is off unless set, and a resumed conversation reports only what is new", async () => {
     const text = JSON.stringify((await (await connectFleet("operate")).client.listTools()).tools.find((tool) => tool.name === "workflow_create"));
     expect(text).toContain("report: true on a host.exec (off unless you set it, and refused on any other node)");
+    expect(text).toContain("SETTING_TOO_LONG, whose message names the setting and its length");
     expect(text).toContain("reports only what is new since its last report");
     expect(text).toContain('pdmux-report: and a space, then one JSON object, { \\\"costUsd\\\": 0.42');
   });

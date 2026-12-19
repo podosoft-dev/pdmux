@@ -411,6 +411,22 @@ describe('[TC-PDFLOW-398] a text longer than a prompt carries fails the visit, a
 		expect(say.unfilled).toEqual([]);
 	});
 
+	it('[TC-PDAUTO-492] fails a command whose argument or folder is too long once filled in, and says which, never its text', () => {
+		const long = (extra: Record<string, unknown>, text: string): TraceVisit => visitOf(traceWorkflow({ definition: parsed({
+			schema: WORKFLOW_SCHEMA,
+			name: 'Long',
+			inputs: [{ key: 'text', label: 'Text', type: 'text', default: text }],
+			nodes: [{ id: 'start', type: 'trigger.manual', config: {}, position: at }, { id: 'work', type: 'host.exec', config: { hostId: BUILD, command: 'work', ...extra }, position: at }],
+			edges: [edge('start', 'work')],
+		}) }).visits, 'work');
+		const argument = long({ args: ['--body', '{{ inputs.text }}{{ inputs.text }}'] }, '界'.repeat(2049));
+		expect(argument).toMatchObject({ status: 'failed', code: 'SETTING_TOO_LONG', message: 'Argument 2 (args.1) has 4098 characters once filled in, and a host takes at most 4096', unfilled: [] });
+		expect(long({ cwd: '/{{ inputs.text }}' }, '😀'.repeat(1024))).toMatchObject({ status: 'failed', code: 'SETTING_TOO_LONG', message: 'The working folder (cwd) has 1025 characters once filled in, and a host takes at most 1024' });
+		// What fits by the agent's count goes on, though JavaScript's `length` says twice as many.
+		expect(long({ args: ['{{ inputs.text }}{{ inputs.text }}'], cwd: '/{{ inputs.text }}' }, '😀'.repeat(1023))).toMatchObject({ status: 'succeeded', code: null });
+		expect(long({ args: ['{{ inputs.text }}{{ inputs.text }}'] }, '😀'.repeat(2048))).toMatchObject({ status: 'succeeded', code: null });
+	});
+
 	it('takes a default branch where the step draws no edge', () => {
 		const raw: Raw = {
 			schema: WORKFLOW_SCHEMA,

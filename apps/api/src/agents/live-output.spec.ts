@@ -1,4 +1,4 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 
 import { agentDownstreamSchema, execOutputSchema, type AgentExec, type ExecOutput } from "@pdmux/protocol";
 
@@ -250,10 +250,13 @@ describe("[TC-PDAUTO-371] what a command printed is forgotten however it ends", 
   });
 
   it("[TC-PDAUTO-371] with its time, when the agent went away", async () => {
-    // Shorter than the contract allows, so that the server's own five seconds are not waited for.
+    // The command's second and the server's own five pass at once: only that one timer is shortened.
+    const real = globalThis.setTimeout;
+    const clock = spyOn(globalThis, "setTimeout").mockImplementation(Object.assign((run: () => void, ms?: number) => real(run, ms === 6_000 ? 20 : ms), real));
     const { exec } = service(true, false);
-    const answer = exec.run("org", HOST, { command: "make", commandId: COMMAND, timeoutMs: -5_000 + 20, liveFor: STEP });
+    const answer = exec.run("org", HOST, { command: "make", commandId: COMMAND, timeoutMs: 1_000, liveFor: STEP });
     await Bun.sleep(0);
+    clock.mockRestore();
     await exec.live.take(HOST, frame(0, "x"));
     expect(exec.live.size).toBe(1);
     expect((await answer).code).toBe("AGENT_SILENT");

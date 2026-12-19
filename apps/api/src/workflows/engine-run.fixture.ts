@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { DataSource } from "typeorm";
 
 import { prepareMatch, WORKFLOW_SCHEMA } from "@pdmux/core";
-import type { ExecResult } from "@pdmux/protocol";
+import { agentExecSchema, type ExecResult } from "@pdmux/protocol";
 
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
@@ -40,6 +40,9 @@ export interface Outbound {
   kind: "exec" | "dispatch" | "http" | "transfer" | "claim";
   what: Json;
 }
+
+/** ⚠ AS THE AGENT DOES: it drops a command that does not fit the contract and says nothing, so no answer ever comes. */
+const dropped = (exec: unknown): boolean => !agentExecSchema.safeParse(exec).success;
 
 export interface EngineRun {
   db: DataSource;
@@ -191,6 +194,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
     hosts: { list: async () => [view()], getView: async () => view(), getById: async () => ({ organizationId: ORG }), heartbeatReceivedAt: () => clock.now },
     exec: {
       run: async (_organizationId, hostId, input) => {
+        if (dropped({ ...input, args: input.args ?? [], cwd: input.cwd ?? null })) return new Promise<ExecResult>(() => undefined);
         out.push({ kind: "exec", what: { hostId, command: input.command, args: input.args ?? [], ...(input.cwd !== undefined ? { cwd: input.cwd } : {}), ...(input.stdin !== undefined ? { stdin: input.stdin } : {}) } });
         return { commandId: "c", exitCode: 0, stdout: "", stderr: "", truncated: false, timedOut: false, code: null, message: "", ...answers.get(input.command) } as unknown as ExecResult;
       },

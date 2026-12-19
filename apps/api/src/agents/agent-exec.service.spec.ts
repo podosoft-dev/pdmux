@@ -42,6 +42,23 @@ describe("the run a command is for", () => {
   });
 });
 
+describe("a command the agent would drop", () => {
+  it("[TC-PDAUTO-492] is answered with an error at once, for whoever sent it, and not sent", async () => {
+    const { service, frames } = harness();
+    const long = "秘密".repeat(2_049);
+    const commands: Array<[string, { command: string; args?: string[]; cwd?: string }]> = [["args.1", { command: "deploy", args: ["ok", long] }], ["cwd", { command: "deploy", cwd: long }], ["command", { command: long }]];
+    for (const [where, input] of commands) {
+      const refused = await service.run("org", HOST, input).catch((error: unknown) => error);
+      expect(refused).toMatchObject({ code: "EXEC_INVALID" });
+      expect(String((refused as Error).message)).toContain(`(${where})`);
+      expect(String((refused as Error).message)).not.toContain("秘密");
+    }
+    expect(frames).toEqual([]);
+    expect((await service.run("org", HOST, { command: "deploy", args: ["界".repeat(4_096), "😀".repeat(4_096)] })).exitCode).toBe(0);
+    expect(frames).toHaveLength(1);
+  });
+});
+
 describe("[TC-PDAUTO-280] a result that comes back after the server started again", () => {
   const ran = (commandId: string) => ({ commandId, exitCode: 0, stdout: "done", stderr: "", truncated: false, timedOut: false, code: null, message: "" });
 

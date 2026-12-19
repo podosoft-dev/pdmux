@@ -53,7 +53,8 @@ function sentenced(): Set<string> {
 }
 
 /** Written by the engine with no sentence: a problem of a definition, told when it is saved, never a step's or a run's. */
-const NO_SENTENCE: readonly string[] = ["INPUT_DEFAULT_REQUIRED"];
+// `SETTING_TOO_LONG`: until the run page says it, a person reads the step's own message, which names the setting and its length.
+const NO_SENTENCE: readonly string[] = ["INPUT_DEFAULT_REQUIRED", "SETTING_TOO_LONG"];
 
 /**
  * Found by review, not by the read: written onto a step from another folder. The read cannot see these, so the

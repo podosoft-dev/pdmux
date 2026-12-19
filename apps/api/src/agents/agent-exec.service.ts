@@ -1,7 +1,7 @@
 import { ProductLogger } from "../logging/product-logger";
 import { randomUUID } from "node:crypto";
 
-import type { ExecContext, ExecResult } from "@pdmux/protocol";
+import { agentExecSchema, type ExecContext, type ExecResult } from "@pdmux/protocol";
 
 import { AppException } from "../common/app-exception";
 import { HostsService } from "../hosts/hosts.service";
@@ -113,6 +113,14 @@ export class AgentExecService {
         ...(stream ? { stream } : {}),
       },
     };
+
+    // ⚠ AN AGENT DROPS A COMMAND THE CONTRACT DOES NOT ALLOW AND SAYS NOTHING, and the caller would wait out the whole time for an
+    // answer that was never coming. Said at once, by the name of what does not fit and never by its value.
+    const fits = agentExecSchema.safeParse(frame.exec);
+    if (!fits.success) {
+      const where = fits.error.issues[0]?.path.join(".") ?? "";
+      throw new AppException("EXEC_INVALID", `The command does not fit what a host takes${where ? ` (${where})` : ""}, so it was not sent`, 400);
+    }
 
     const answered = new Promise<ExecResult>((resolve) => {
       const timer = setTimeout(() => {

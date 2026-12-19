@@ -36,7 +36,7 @@ import { answerKeys, edgeConditions } from './workflow-definition.js';
 import { findOnlyLooks } from './issue-find.js';
 import { mayBeEmpty } from './workflow-empty-inputs.js';
 import { execOutcomes } from './workflow-exec.js';
-import { dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type ConditionOutcome, type FieldProblem } from './workflow-inputs.js';
+import { commandTextProblem, dispatchTextProblem, evaluateCondition, jsonSize, localizedOf, ordinaryBranch, outcomeOfOutput, renderNodeFields, fieldOf, type ConditionOutcome, type FieldProblem } from './workflow-inputs.js';
 import { cleanupEntryOutput, branchLeaves, execOutcomeLeaves, followedEdges, repeatFrontier, triggerOutput, takenEdges, workflowFrontier, type StepState } from './workflow-runtime.js';
 import { readableOutput } from './workflow-step-output.js';
 import { stepsPassed } from './workflow-trace-passed.js';
@@ -494,7 +494,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 		const problems: FieldProblem[] = rendered.problems.slice(0, TRACE_LIMITS.problems);
 		const hard = (problem: FieldProblem): boolean => problem.code !== 'TEMPLATE_MISSING' || (problem.marked !== true && certainMiss(problem.expression));
 		const text = node.type === 'agent.prompt' ? fieldOf(rendered, 'text') : node.type === 'agent.answer' ? fieldOf(rendered, 'text') : node.type === 'agent.task' ? fieldOf(rendered, 'text') : undefined;
-		const tooLong = text !== undefined && problems.length === 0 ? dispatchTextProblem(node.type, text) : null;
+		const tooLong: Pick<FieldProblem, 'code' | 'message'> | null = problems.length > 0 ? null : text !== undefined ? dispatchTextProblem(node.type, text) : commandTextProblem(node.type, rendered.fields);
 		const extra: TraceInput[] = [];
 		if (node.type === 'agent.answer') extra.push({ field: 'keys', value: answerKeys(node.config).join(' '), kind: 'fixed' });
 		// An approval's facts as its card would list them, `label: value`; one whose template names nothing is not given.
@@ -600,9 +600,8 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 				notes.push({ kind: 'computed', code: 'PATTERN_NOT_RUN', nodeId: node.id, pass: null, message: `${node.id} matches a pattern this trace did not work out, so it takes the branch given or the past run's` });
 			}
 		}
-		if (problems.length === 0 && tooLong) {
-			problems.push({ field: 'text', expression: '', code: 'TEXT_TOO_LONG', message: tooLong.message });
-		}
+		// Of the whole text, so it names no template: the visit says it, and no list of unfilled ones does.
+		if (problems.length === 0 && tooLong) problems.push({ field: '', expression: '', ...tooLong });
 		const first = problems.find(hard);
 		const sendsNothing = first !== undefined && status !== 'failed';
 		if (sendsNothing) {
@@ -627,7 +626,7 @@ export function traceWorkflow(request: TraceRequest): TraceResult {
 			code,
 			message,
 			inputs: inputsOf(node, rendered, extra),
-			unfilled: problems.filter((problem) => problem.code !== 'TEXT_TOO_LONG').map(({ field, expression, code: problemCode, message: problemMessage, marked }) => ({ field, expression, code: problemCode, message: problemMessage, fails: first !== undefined && problemCode === first.code && expression === first.expression, ...(marked ? { marked } : {}) })),
+			unfilled: problems.filter((problem) => problem.code !== 'TEXT_TOO_LONG' && problem.code !== 'SETTING_TOO_LONG').map(({ field, expression, code: problemCode, message: problemMessage, marked }) => ({ field, expression, code: problemCode, message: problemMessage, fails: first !== undefined && problemCode === first.code && expression === first.expression, ...(marked ? { marked } : {}) })),
 			output,
 			edges: [],
 		};

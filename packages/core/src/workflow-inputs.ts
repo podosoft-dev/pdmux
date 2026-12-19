@@ -13,13 +13,22 @@ import type { PatternAsk } from './workflow-match.js';
 import { execOutcomeBranches } from './workflow-exec.js';
 import { emptyInputMessage, emptySetting } from './workflow-empty-inputs.js';
 import { missingRule } from './workflow-person-text.js';
+import { textLength } from './workflow-task.js';
 import { nothingAt, PARTIAL_MISSING_MAX, renderJsonTemplate, renderTemplate, renderTemplatePartial, utf8Bytes, type RenderBudget, type TemplateContext } from './workflow-template.js';
-import { edgeConditions, HANDOFF_TYPE, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
+import { edgeConditions, HANDOFF_TYPE, HOST_TARGET_TYPES, httpMethodHasBody, type ConditionOperator, WORKFLOW_NODE_TYPES, type WorkflowGraph, type WorkflowNode } from './workflow-definition.js';
 
 /** The most bytes of text one prompt, one answer or one reminder may carry once its templates are filled in. */
 export const DISPATCH_TEXT_MAX = 4084;
 
-export type FieldProblemCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING' | 'TEXT_TOO_LONG';
+/**
+ * The most characters one argument and a working folder may have on their way to a host: `agentExecSchema` and
+ * `agentJobStartSchema` of the agent contract, which this package does not depend on (a test of the API holds the two
+ * together). ⚠ THE AGENT DROPS A FRAME OVER THEM WITHOUT A WORD, and the step would wait out its whole time for an answer.
+ */
+export const COMMAND_ARG_MAX = 4096;
+export const COMMAND_CWD_MAX = 1024;
+
+export type FieldProblemCode = 'TEMPLATE_SYNTAX' | 'TEMPLATE_MISSING' | 'TEXT_TOO_LONG' | 'SETTING_TOO_LONG';
 
 /** A setting of a node whose text could not be made: which, the expression in it, and why. */
 export interface FieldProblem {
@@ -66,6 +75,27 @@ export function dispatchTextProblem(type: string, value: string): { code: 'TEXT_
 	if (new TextEncoder().encode(value).length <= DISPATCH_TEXT_MAX) return null;
 	const what = type === 'agent.answer' ? "An answer's text" : 'A prompt';
 	return { code: 'TEXT_TOO_LONG', message: `${what} is at most ${DISPATCH_TEXT_MAX} bytes once filled in` };
+}
+
+/**
+ * The first argument or working folder of a command step that is longer, once filled in, than the host's agent takes; null
+ * when all fit. Counted in code points, as the contract and the agent count. ⚠ THE MESSAGE NEVER HOLDS THE TEXT, which may be
+ * somebody's issue or a secret: it says which setting, how long it is and what fits.
+ */
+export function commandTextProblem(type: string, fields: readonly RenderedField[]): { field: string; code: 'SETTING_TOO_LONG'; message: string } | null {
+	if (!HOST_TARGET_TYPES.includes(type)) return null;
+	for (const { field, value } of fields) {
+		const argument = field.startsWith('args.');
+		if (!argument && field !== 'cwd') continue;
+		const most = argument ? COMMAND_ARG_MAX : COMMAND_CWD_MAX;
+		// No text has more code points than UTF-16 units, so most are never counted.
+		if (value.length <= most) continue;
+		const length = textLength(value);
+		if (length <= most) continue;
+		const what = argument ? `Argument ${Number(field.slice('args.'.length)) + 1} (${field})` : 'The working folder (cwd)';
+		return { field, code: 'SETTING_TOO_LONG', message: `${what} has ${length} characters once filled in, and a host takes at most ${most}` };
+	}
+	return null;
 }
 
 /** The settings of `node` that hold templates, with the kind of each, in the order a step fills them in. */

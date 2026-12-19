@@ -19,6 +19,7 @@ import {
   cleanupLimitMs,
   cleanupRunsAfter,
   claimBranch,
+  commandTextProblem,
   compareCondition,
   type ConditionOperator,
   dispatchTextProblem,
@@ -3938,6 +3939,8 @@ export class WorkflowEngine {
     const filled = await this.fields(run, node);
     if (!filled.ok) return filled.result;
     const args = filled.rendered.fields.filter((item) => item.field.startsWith("args.")).map((item) => item.value);
+    const tooLong = commandTextProblem(node.type, filled.rendered.fields);
+    if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
     const timeoutMs = typeof node.config.execTimeoutMs === "number" ? node.config.execTimeoutMs : EXEC_TIMEOUT_MS;
     return this.launchExec(run, step, hostId, String(node.config.command), args, cwd, timeoutMs, { line: execOutcomes(node.config).length > 0, report: node.config.report === true, live: true });
@@ -4437,6 +4440,8 @@ export class WorkflowEngine {
     if (!filled.ok) return filled.result;
     const stdin = judgeStdin(fieldOf(filled.rendered, "prompt") ?? "", choices);
     if (stdin === null) return fail("JUDGE_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
+    const tooLong = commandTextProblem(node.type, filled.rendered.fields);
+    if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
     const model = typeof node.config.model === "string" ? node.config.model : undefined;
     const command = typeof node.config.command === "string" ? node.config.command : JUDGE_DEFAULT_COMMAND;
@@ -4463,6 +4468,8 @@ export class WorkflowEngine {
     if (!filled.ok) return filled.result;
     const prompt = fieldOf(filled.rendered, "prompt") ?? "";
     if (!promptFits(prompt)) return fail("AGENT_RUN_PROMPT_TOO_LONG", "The prompt, once filled in, is too long to send");
+    const tooLong = commandTextProblem(node.type, filled.rendered.fields);
+    if (tooLong) return fail("SETTING_TOO_LONG", tooLong.message);
     const cwd = fieldOf(filled.rendered, "cwd");
     const command = agentRunCommand(node.config);
     const { runJob } = this.outward(run, node);
