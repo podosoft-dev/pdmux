@@ -110,6 +110,7 @@ const (
 	TermResize         TerminalClientType = "resize"
 	TermClose          TerminalClientType = "close"
 	TermViewport       TerminalClientType = "viewport"
+	TermMouse          TerminalClientType = "mouse"
 	TermSessionControl TerminalClientType = "session-control"
 )
 
@@ -708,13 +709,16 @@ type TerminalRestored struct {
 type TerminalReady struct {
 	// Restored is set when this terminal is a NEW shell reopened under its saved
 	// identity because the host restarted. Absent otherwise, and from older agents.
-	Restored  *TerminalRestored  `json:"restored,omitempty"`
-	TmuxID    *string            `json:"tmuxId,omitempty"`
-	Backend   *string            `json:"backend,omitempty"`
-	SessionID *string            `json:"sessionId,omitempty"`
-	Type      TerminalServerType `json:"type"`
-	TermID    string             `json:"termId"`
-	Pid       *int               `json:"pid"`
+	Restored  *TerminalRestored `json:"restored,omitempty"`
+	TmuxID    *string           `json:"tmuxId,omitempty"`
+	Backend   *string           `json:"backend,omitempty"`
+	SessionID *string           `json:"sessionId,omitempty"`
+	// Mouse says that this pane takes TerminalMouse frames. A browser or app sends
+	// none without it: an engine from before them ends the pane at one.
+	Mouse  *bool              `json:"mouse,omitempty"`
+	Type   TerminalServerType `json:"type"`
+	TermID string             `json:"termId"`
+	Pid    *int               `json:"pid"`
 }
 
 type TerminalScreen struct {
@@ -860,6 +864,22 @@ type TerminalInput struct {
 	Type   TerminalClientType `json:"type"`
 	TermID string             `json:"termId"`
 	Data   string             `json:"data"`
+}
+
+// TerminalMouse is one mouse report in the older encoding, for a program that
+// asked for the mouse without SGR. From column 96 on its bytes are no text, so
+// TerminalInput cannot carry it. X and Y count from 1.
+type TerminalMouse struct {
+	Type   TerminalClientType `json:"type"`
+	TermID string             `json:"termId"`
+	Button int                `json:"button"`
+	X      int                `json:"x"`
+	Y      int                `json:"y"`
+}
+
+func (f *TerminalMouse) stampTerminalClient() TerminalClientType {
+	f.Type = TermMouse
+	return f.Type
 }
 
 // TerminalResize is how big a viewer now is. It sizes the session only when the
@@ -1134,6 +1154,8 @@ func decodeTerminalClient(raw []byte) (TerminalClientFrame, error) {
 		frame = new(TerminalOpen)
 	case TermInput:
 		frame = new(TerminalInput)
+	case TermMouse:
+		frame = new(TerminalMouse)
 	case TermResize:
 		frame = new(TerminalResize)
 	case TermClose:

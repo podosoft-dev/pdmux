@@ -217,6 +217,22 @@
 			}
 		},
 		{
+			"id": "terminal-mouse",
+			"direction": "downstream",
+			"expect": "accept",
+			"why": "A click at the last column the older mouse encoding has. The three values are numbers because the bytes they become are no text.",
+			"frame": {
+				"type": "terminal",
+				"frame": {
+					"type": "mouse",
+					"termId": "native",
+					"button": 0,
+					"x": 223,
+					"y": 5
+				}
+			}
+		},
+		{
 			"id": "terminal-resize-take",
 			"direction": "downstream",
 			"expect": "accept",

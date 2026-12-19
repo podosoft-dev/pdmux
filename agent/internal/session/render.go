@@ -401,9 +401,36 @@ func mouseOnly(data string) bool {
 	return sgrMouse.ReplaceAllString(data, "") == "" || strings.HasPrefix(data, "\x1b[M") && len([]rune(data[3:])) == 3
 }
 
-// Translate SGR and legacy UTF-8 mouse coordinates from the viewport to the PTY.
+// MouseMax is the largest button, column and row the older mouse encoding can
+// say: each is one byte, 32 above its value.
+const MouseMax = 223
+
+// ValidMouse reports whether the older encoding can say a report: X and Y from 1.
+func ValidMouse(button, x, y int) bool {
+	return button >= 0 && button <= MouseMax && x >= 1 && x <= MouseMax && y >= 1 && y <= MouseMax
+}
+
+// EncodeMouse writes a report in the older encoding: three bytes after the
+// prefix, from column 96 on none of them text. "" is a report it cannot say.
+func EncodeMouse(button, x, y int) string {
+	if !ValidMouse(button, x, y) {
+		return ""
+	}
+	return "\x1b[M" + string([]byte{byte(button + 32), byte(x + 32), byte(y + 32)})
+}
+
+// encodeMouse is EncodeMouse for this session's program, which may have asked for
+// each value as a UTF-8 character instead of a byte (mode 1005).
+func (s *running) encodeMouse(button, x, y int) string {
+	if s.modes[ansi.DECMode(1005)] && button >= 0 && x >= 1 && y >= 1 {
+		return "\x1b[M" + string([]rune{rune(button + 32), rune(x + 32), rune(y + 32)})
+	}
+	return EncodeMouse(button, x, y)
+}
+
+// Translate SGR and legacy mouse coordinates from the viewport to the PTY.
 // SGR is the mode advertised to new applications by xterm-compatible clients.
-func translateMouse(data string, x, y int) string {
+func (s *running) translateMouse(data string, x, y int) string {
 	if x == 0 && y == 0 {
 		return data
 	}
@@ -425,9 +452,7 @@ func translateMouse(data string, x, y int) string {
 	if strings.HasPrefix(data, "\x1b[M") {
 		coordinates := []rune(data[3:])
 		if len(coordinates) == 3 {
-			coordinates[1] += rune(x)
-			coordinates[2] += rune(y)
-			return "\x1b[M" + string(coordinates)
+			return s.encodeMouse(int(coordinates[0])-32, int(coordinates[1])-32+x, int(coordinates[2])-32+y)
 		}
 	}
 	return data

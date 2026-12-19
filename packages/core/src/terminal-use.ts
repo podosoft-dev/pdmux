@@ -34,6 +34,11 @@ function buttonUse(button: number): boolean {
 	return (button & 64) === 0 && !passing;
 }
 
+/** `isTerminalUse` for a mouse report that travels as numbers: true for a button, not for the wheel or a passing pointer. */
+export function isMouseUse(button: number): boolean {
+	return buttonUse(button);
+}
+
 /**
  * True for a key, a paste, and a mouse button pressed, dragged or released. False for the wheel,
  * a pointer that only passes over, the focus, and everything the terminal answers by itself.

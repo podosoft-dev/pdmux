@@ -209,6 +209,16 @@
 			"session": "$3",
 			"type": "fsResolve"
 		},
+		"terminal-mouse": {
+			"frame": {
+				"button": 0,
+				"termId": "native",
+				"type": "mouse",
+				"x": 223,
+				"y": 5
+			},
+			"type": "terminal"
+		},
 		"terminal-resize-take": {
 			"frame": {
 				"cols": 100,

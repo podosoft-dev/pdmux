@@ -41,6 +41,18 @@ export interface TerminalSize { cols: number; rows: number; owner: boolean }
 /** What the server says about an open pane's access (`TerminalConnection.onAccess`). */
 export type TerminalAccess = 'read-only' | 'ended';
 
+/**
+ * One mouse report in the older encoding, for a program that asked for the mouse without SGR.
+ * Numbers, because from column 96 on the bytes they become are no text (`parseMouseReport`).
+ */
+export interface TerminalMouse {
+	/** The button with its modifier, motion and wheel bits. */
+	button: number;
+	/** Column and row, from 1. */
+	x: number;
+	y: number;
+}
+
 export interface TerminalConnection {
 	/**
 	 * The tmux session this pane is on, as the layout now knows it: its id, and its name
@@ -70,6 +82,12 @@ export interface TerminalConnection {
 	 */
 	onAccess?(listener: (access: TerminalAccess) => void): () => void;
 	send(data: string, source?: 'wheel'): void;
+	/**
+	 * Send one mouse report in the older encoding. Drops it where the host does not take one, and is
+	 * absent where the transport has no frame for it: sent as text it would reach the program as
+	 * other characters.
+	 */
+	mouse?(report: TerminalMouse): void;
 	/**
 	 * This pane's box changed. It states how big this viewer is; it sizes the session only when
 	 * this viewer already owns it (typing makes a viewer the owner). Focus, a reattach and coming

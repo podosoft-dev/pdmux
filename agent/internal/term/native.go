@@ -86,6 +86,9 @@ func (m *Manager) openNative(id string, target protocol.TerminalTarget, restore 
 	m.opened.Add(1)
 	backend := "native"
 	ready := &protocol.TerminalReady{Type: protocol.TermReady, TermID: id, Pid: attachment.Info.PID, Backend: &backend, SessionID: &attachment.Info.ID}
+	if attachment.Mouse {
+		ready.Mouse = &attachment.Mouse
+	}
 	if restore || attachment.Info.Restored == session.RestoredReboot {
 		ready.Restored = &protocol.TerminalRestored{Reason: session.RestoredReboot}
 		m.logger.Info("Reopened a session after a host restart", log.F("termId", id), log.F("target", "session:"+attachment.Info.Name))

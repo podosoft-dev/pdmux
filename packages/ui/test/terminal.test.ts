@@ -1298,6 +1298,9 @@ describe('[TC-PDUI-048] the terminal opens on the previous client’s palette, n
 				onData(): { dispose: () => void } {
 					return { dispose: () => undefined };
 				}
+				onBinary(): { dispose: () => void } {
+					return { dispose: () => undefined };
+				}
 				getSelection(): string {
 					return '';
 				}

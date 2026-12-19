@@ -18,7 +18,7 @@
  * and because the default target is a multiplexer session, coming back reattaches to
  * work that kept running.
  */
-import { isTerminalUse } from "@pdmux/core";
+import { isMouseUse, isTerminalUse } from "@pdmux/core";
 import { SESSION_NAME_PATTERN, TERMINAL_WS_PATH, parseTerminalServerFrame } from "@pdmux/protocol/terminal";
 import type { TerminalAccess, TerminalAdapter, TerminalConnection, TerminalOpenTarget, TerminalSize } from "@pdmux/ui";
 
@@ -218,6 +218,8 @@ interface PaneEntry {
   waits: number;
   /** Waiting to ask again after such an answer. The server has forgotten the pane, so nothing is sent for it meanwhile. */
   askHandle: unknown;
+  /** Whether the host takes `mouse` frames for this pane, by its last `ready`. */
+  mouse?: boolean;
   /** When a person last used this pane (`isTerminalUse`), by `now`. */
   usedAt: number | null;
   closed: boolean;
@@ -361,6 +363,13 @@ export class TerminalRelay implements TerminalAdapter {
         if (entry.closed) return;
         if (isTerminalUse(data, source)) entry.usedAt = this.now();
         this.sendFor(connection, entry, { type: "input", data, ...(source ? { source } : {}) });
+      },
+      // ⚠ ONLY A HOST THAT SAID SO IS SENT ONE. An older one is not sent the same report as text
+      // either: from column 96 on its program would read other characters. The click is dropped.
+      mouse: (report): void => {
+        if (entry.closed || !entry.mouse) return;
+        if (isMouseUse(report.button)) entry.usedAt = this.now();
+        this.sendFor(connection, entry, { type: "mouse", ...report });
       },
       // This viewer's box. It sizes the session only when this viewer owns the size (the host
       // decides: typing makes a viewer the owner). An unchanged box sends nothing.
@@ -718,6 +727,8 @@ export class TerminalRelay implements TerminalAdapter {
   }
 
   private sendOpen(connection: HostConnection, pane: PaneEntry): void {
+    // Another agent, engine or server may answer this time.
+    pane.mouse = false;
     this.send(connection, {
       type: "open",
       termId: pane.termId,
@@ -778,6 +789,7 @@ export class TerminalRelay implements TerminalAdapter {
 
     switch (frame.type) {
       case "ready":
+        pane.mouse = frame.mouse === true;
         if (frame.tmuxId) { pane.tmuxId = frame.tmuxId; pane.backend = "tmux"; }
         if (frame.backend === "native" && frame.sessionId) {
           // Also the answer for a saved tmux pane the host reopened as native: every

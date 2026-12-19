@@ -193,7 +193,7 @@ func serveConnection(connection net.Conn, metadata endpoint, engine *Engine, shu
 			return
 		}
 		defer view.Close()
-		if sendReply(connection, Reply{Type: "ready", Info: &info, Version: metadata.Version}) != nil {
+		if sendReply(connection, Reply{Type: "ready", Info: &info, Version: metadata.Version, Mouse: true}) != nil {
 			return
 		}
 		finished := make(chan struct{})
@@ -497,7 +497,9 @@ func (c *Client) cachedExecutable() (string, error) {
 type Attachment struct {
 	Info Info
 	// Version is the agent version of the engine that serves the session.
-	Version    string
+	Version string
+	// Mouse is whether that engine takes the `mouse` action.
+	Mouse      bool
 	connection net.Conn
 	mu         sync.Mutex
 	replies    chan Reply
@@ -520,7 +522,7 @@ func (c *Client) attachAt(ctx context.Context, dir string, request Request) (*At
 		return nil, fmt.Errorf("SESSION_PROTOCOL_UNSUPPORTED")
 	}
 	_ = connection.SetReadDeadline(time.Time{})
-	a := &Attachment{Info: *ready.Info, Version: ready.Version, connection: connection, replies: make(chan Reply, 1), done: make(chan struct{})}
+	a := &Attachment{Info: *ready.Info, Version: ready.Version, Mouse: ready.Mouse, connection: connection, replies: make(chan Reply, 1), done: make(chan struct{})}
 	go func() {
 		defer close(a.replies)
 		defer a.Close()

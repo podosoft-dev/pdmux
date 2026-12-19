@@ -90,6 +90,9 @@ func buttonUse(button int) bool {
 	return button&64 == 0 && !(motion && none)
 }
 
+// MouseUse is pointerUse for a report that arrived as numbers (the `mouse` action).
+func MouseUse(button int) bool { return buttonUse(button) }
+
 // Use reports whether data is something a person did in the terminal: typing, or
 // a pointer button (pointerUse). It decides whose clipboard a copy may change.
 func Use(data, source string) bool {

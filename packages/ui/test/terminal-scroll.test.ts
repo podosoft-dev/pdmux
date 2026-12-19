@@ -148,6 +148,9 @@ async function surfaceWithFakeTerminal(rowHeight = 20, rows = 24) {
 			public onData(): { dispose(): void } {
 				return { dispose(): void {} };
 			}
+			public onBinary(): { dispose(): void } {
+				return { dispose(): void {} };
+			}
 			public getSelection(): string {
 				return '';
 			}

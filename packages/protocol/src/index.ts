@@ -12,7 +12,7 @@
  * breaking change bumps PROTOCOL_VERSION and the server keeps the old reader.
  */
 import { z } from 'zod';
-import { SESSION_NAME_PATTERN, TERMINAL_CLIPBOARD_MAX } from './terminal.js';
+import { SESSION_NAME_PATTERN, TERMINAL_CLIPBOARD_MAX, TERMINAL_MOUSE_MAX } from './terminal.js';
 import { fsTransferRequestSchema, fsTransferResultSchema } from './file-transfer.js';
 import { aiProfileSchema } from './ai-profiles.js';
 import { DISPATCH_KEYS } from './dispatch-keys.js';
@@ -1147,7 +1147,7 @@ export type RepoSnapshot = z.infer<typeof repoSnapshotSchema>;
  * binary has to narrow it the same way, and a second copy of the pattern is a second
  * copy that eventually disagrees with this one.
  */
-export { SESSION_NAME_PATTERN, TERMINAL_CLIPBOARD_MAX } from './terminal.js';
+export { SESSION_NAME_PATTERN, TERMINAL_CLIPBOARD_MAX, TERMINAL_MOUSE_MAX } from './terminal.js';
 
 /**
  * What a terminal attaches to.
@@ -1180,6 +1180,25 @@ export const terminalClientFrameSchema = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('session-control'), termId: z.string().min(1).max(64), action: z.enum(['history', 'terminate', 'rename']), sessionId: z.guid(), name: z.string().regex(SESSION_NAME_PATTERN).optional() }),
 	z.object({ type: z.literal('open'), termId: z.string().min(1).max(64), target: terminalTargetSchema }),
 	z.object({ type: z.literal('input'), termId: z.string().min(1).max(64), data: z.string(), source: z.literal('wheel').optional() }),
+	/**
+	 * One mouse report in the older encoding (`ESC [ M` and three bytes), for a program that asked
+	 * for the mouse without SGR (mode 1006). Each byte is a value plus 32, so from column 96 on it
+	 * is no text and `input` cannot carry it.
+	 *
+	 * NUMBERS, NOT BYTES: the host writes the report, so the frame can be nothing but a mouse report.
+	 *
+	 * ⚠ ONLY FOR A PANE WHOSE `ready` SAID `mouse`. An older agent drops the frame, and an older server
+	 * answers it with an `error` that names no pane.
+	 */
+	z.object({
+		type: z.literal('mouse'),
+		termId: z.string().min(1).max(64),
+		/** The button with its modifier, motion and wheel bits, as the report carries it. */
+		button: z.number().int().min(0).max(TERMINAL_MOUSE_MAX),
+		/** Column and row in the viewer's terminal, from 1. */
+		x: z.number().int().min(1).max(TERMINAL_MOUSE_MAX),
+		y: z.number().int().min(1).max(TERMINAL_MOUSE_MAX),
+	}),
 	z.object({
 		type: z.literal('resize'),
 		termId: z.string().min(1).max(64),
@@ -1212,7 +1231,15 @@ export type TerminalRestored = z.infer<typeof terminalRestoredSchema>;
 
 /** Agent -> server -> browser. */
 export const terminalServerFrameSchema = z.discriminatedUnion('type', [
-	z.object({ type: z.literal('ready'), termId: z.string(), pid: z.number().int().nullable().default(null), backend: z.enum(['native', 'tmux']).optional(), sessionId: z.guid().optional(), tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(), restored: terminalRestoredSchema.optional() }),
+	z.object({
+		type: z.literal('ready'), termId: z.string(), pid: z.number().int().nullable().default(null), backend: z.enum(['native', 'tmux']).optional(), sessionId: z.guid().optional(), tmuxId: z.string().regex(/^\$[0-9]{1,16}$/).optional(), restored: terminalRestoredSchema.optional(),
+		/**
+		 * This pane takes `mouse` frames, at every hop up to its program. Absent from an older agent, for a
+		 * session whose engine is older than its agent, for tmux, which asks its viewer for SGR itself, and
+		 * from an older server, which strips it.
+		 */
+		mouse: z.boolean().optional(),
+	}),
 	z.object({ type: z.literal('screen'), termId: z.string(), data: z.string().max(65536), sequence: z.number().int().nonnegative(), cols: z.number().int().positive().max(1000), rows: z.number().int().positive().max(500), canvasCols: z.number().int().positive().max(1000), canvasRows: z.number().int().positive().max(500), x: z.number().int().nonnegative().max(1000), y: z.number().int().nonnegative().max(500), follow: z.boolean(), alternate: z.boolean().optional(), history: z.number().int().nonnegative().max(5000).optional() }),
 	z.object({ type: z.literal('session-result'), termId: z.string(), lines: z.array(z.string()), screenOnly: z.boolean().default(false), error: z.string().max(512).default(''), name: z.string().regex(SESSION_NAME_PATTERN).optional() }),
 	z.object({

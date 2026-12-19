@@ -616,6 +616,24 @@ func (v *View) replies(stop <-chan struct{}, send func(Reply) bool) {
 	}
 }
 
+// queue hands data to the PTY writer in pieces, each with what input says about it. Callers hold e.mu.
+func (s *running) queue(data string, input queuedInput) error {
+	if len(data) > 256<<10 {
+		return fmt.Errorf("SESSION_INPUT_LIMIT")
+	}
+	for len(data) > 0 {
+		end := min(4096, len(data))
+		input.data = data[:end]
+		select {
+		case s.input <- input:
+			data = data[end:]
+		default:
+			return fmt.Errorf("SESSION_INPUT_BUSY")
+		}
+	}
+	return nil
+}
+
 func (v *View) Apply(r Request) error {
 	e := v.engine
 	e.mu.Lock()
@@ -658,24 +676,25 @@ func (v *View) Apply(r Request) error {
 		}
 		data := r.Data
 		if !v.pasting && mouseOnly(data) {
-			data = translateMouse(data, v.x, v.y)
+			data = v.session.translateMouse(data, v.x, v.y)
 		}
 		if start, end := strings.LastIndex(r.Data, "\x1b[200~"), strings.LastIndex(r.Data, "\x1b[201~"); start >= 0 || end >= 0 {
 			v.pasting = start > end
 		}
-		if len(data) > 256<<10 {
-			return fmt.Errorf("SESSION_INPUT_LIMIT")
+		return v.session.queue(data, input)
+	case "mouse":
+		// The same report as in an `input`, with the same rules: never typing, a
+		// button somebody presses is a use, none from a viewer reading the history,
+		// and none to a program that does not ask for the mouse. Inside a paste the
+		// bytes would become part of the pasted text.
+		input := queuedInput{mouse: true}
+		if v.history > 0 || v.pasting || !ValidMouse(r.Button, r.X, r.Y) || !v.session.acceptsInput(input) {
+			return nil
 		}
-		for len(data) > 0 {
-			end := min(4096, len(data))
-			select {
-			case v.session.input <- queuedInput{data: data[:end], wheel: input.wheel, mouse: input.mouse, focus: input.focus}:
-				data = data[end:]
-			default:
-				return fmt.Errorf("SESSION_INPUT_BUSY")
-			}
+		if buttonUse(r.Button) {
+			e.used(v.session, v)
 		}
-		return nil
+		return v.session.queue(v.session.encodeMouse(r.Button, r.X+v.x, r.Y+v.y), input)
 	case "resize":
 		// A resize says how big this viewer is. It sizes the screen only for the
 		// owner, or with take (R2, R3); anyone else gets a viewport of the screen.

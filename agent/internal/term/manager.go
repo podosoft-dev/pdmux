@@ -390,6 +390,8 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 				m.logger.Debug("Terminal write failed", log.F("termId", f.TermID), log.F("error", err.Error()))
 			}
 		}
+	case *protocol.TerminalMouse:
+		m.mouse(f)
 	case *protocol.TerminalResize:
 		if attachment := m.nativeFor(f.TermID); attachment != nil {
 			take := f.Take != nil && *f.Take
@@ -418,6 +420,33 @@ func (m *Manager) Handle(frame protocol.TerminalClientFrame) {
 		}
 	case *protocol.TerminalSessionControl:
 		go m.nativeControl(f)
+	}
+}
+
+// mouse hands one report in the older encoding to a pane's program, by the rules
+// of the same report in an input frame: it is never typing, and a button somebody
+// presses is a use. ⚠ Not to a tmux pane: tmux asks its viewer for SGR and writes
+// the older encoding for its programs itself, so no `ready` offers it there.
+func (m *Manager) mouse(f *protocol.TerminalMouse) {
+	if !session.ValidMouse(f.Button, f.X, f.Y) {
+		return
+	}
+	if attachment := m.nativeFor(f.TermID); attachment != nil {
+		if attachment.Mouse {
+			_ = attachment.Send(session.Request{Action: "mouse", Button: f.Button, X: f.X, Y: f.Y})
+		}
+		return
+	}
+	t := m.lookup(f.TermID)
+	if t == nil || t.kind != protocol.TerminalShell {
+		return
+	}
+	if t.copies != nil && !t.passive && session.MouseUse(f.Button) {
+		now := time.Now()
+		t.usedAt.Store(&now)
+	}
+	if err := t.pty.Write(session.EncodeMouse(f.Button, f.X, f.Y)); err != nil {
+		m.logger.Debug("Terminal write failed", log.F("termId", f.TermID), log.F("error", err.Error()))
 	}
 }
 
@@ -581,7 +610,12 @@ func (m *Manager) open(termID string, target protocol.TerminalTarget) {
 	m.opened.Add(1)
 	go m.pump(termID, t)
 	m.logger.Info("Opened terminal", log.F("termId", termID), log.F("target", resolved.Label))
-	m.emit(&protocol.TerminalReady{Type: protocol.TermReady, TermID: termID, Pid: process.Pid(), TmuxID: target.TmuxID})
+	ready := &protocol.TerminalReady{Type: protocol.TermReady, TermID: termID, Pid: process.Pid(), TmuxID: target.TmuxID}
+	if t.kind == protocol.TerminalShell {
+		mouse := true
+		ready.Mouse = &mouse
+	}
+	m.emit(ready)
 	if t.tmuxID != "" {
 		m.tmuxReady(t.tmuxID, termID)
 	}
