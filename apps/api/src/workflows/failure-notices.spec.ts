@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { WorkflowNotices } from "../notifications/workflow-notices";
-import { cleanEngineRuns, engineRun, flow, HOST, type EngineRun, type Json } from "./engine-run.fixture";
+import { cleanEngineRuns, engineRun, flow, HOST, ORG, OWNER, type EngineRun, type Json } from "./engine-run.fixture";
 import type { WorkflowEvents } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep } from "./workflow.entity";
 
@@ -204,6 +204,56 @@ describe("a failure in a repeat group whose edge led to no step that ran", () =>
       await t.f.settle();
       expect(t.events.filter((event) => event === STEP)).toHaveLength(bad);
     }
+  });
+});
+
+describe("failures of one pass that its steps leave to the repeat group", () => {
+  const inside = { group: "loop" };
+  /** Every step of `fails` runs after `first`, beside the others, and exits 2; `taken`: the group's failure leads on to `after`. */
+  const passWith = (fails: string[], taken: boolean): Json => flow(
+    [{ id: "loop", type: "repeat", config: { max: 2 } }, command("first", inside), ...fails.map((id) => command(id, inside)), ...(taken ? [command("after")] : [])],
+    [["start", "loop"], ...fails.map((id): [string, string] => ["first", id]), ...(taken ? [["loop", "after", "failure"] as [string, string, string]] : [])],
+  );
+  const failing = async (fails: string[]): Promise<Told> => {
+    const t = await told();
+    for (const id of fails) t.f.answers.set(id, { exitCode: 2 });
+    return t;
+  };
+
+  it("[TC-PDAUTO-581] are told once each but for the one the group fails with, from which the workflow goes on", async () => {
+    const cases: Array<[string[], string[]]> = [[["bad"], []], [["bad", "worse"], ["worse"]], [["bad", "worse", "worst"], ["worse", "worst"]]];
+    for (const [fails, heard] of cases) {
+      const t = await failing(fails);
+      const { id } = await t.f.start(passWith(fails, true));
+      await Bun.sleep(20);
+      expect(await t.f.run(id)).toMatchObject({ status: "succeeded" });
+      expect((await t.f.steps(id)).get("loop")).toMatchObject({ status: "failed", output: { nodeId: "bad" } });
+      expect(t.events).toEqual([START, ...heard.map(() => STEP), "workflow.run.succeeded"]);
+      expect(t.messages.slice(1, -1)).toEqual(heard.map((step) => expect.stringContaining(step)));
+    }
+    // Where nothing takes the group's failure each was told as it failed, and is not told again.
+    const t = await failing(["bad", "worse"]);
+    await t.f.start(passWith(["bad", "worse"], false));
+    await Bun.sleep(20);
+    expect(t.events).toEqual([START, STEP, STEP, "workflow.run.failed"]);
+  });
+
+  it("[TC-PDAUTO-581] are told by the next server when the one that ended the pass stopped before it had", async () => {
+    const t = await failing(["bad", "worse"]);
+    t.listen((events) => ({ ...events, stepFailed: () => new Promise<void>(() => undefined) }));
+    await t.f.service.runManual(ORG, (await t.f.service.create(ORG, OWNER, passWith(["bad", "worse"], true))).id, OWNER, {});
+    void t.f.settle();
+    await Bun.sleep(50);
+    t.f.restart();
+    t.listen();
+    for (let minute = 0; minute < 3; minute++) {
+      t.f.clock.now += 61_000;
+      await t.f.sweep();
+      await t.f.settle();
+      await Bun.sleep(20);
+    }
+    expect(t.events).toEqual([START, STEP, "workflow.run.succeeded"]);
+    expect(t.messages[1]).toContain("worse");
   });
 });
 

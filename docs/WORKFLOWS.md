@@ -2933,7 +2933,8 @@ group's, or by `onError: "continue"`) sends no `workflow.step.failed`: to hear o
 nobody takes does send it, and the run's own end follows it. So does one that only asked a repeat group for another pass when it
 was the last and no `exhausted` edge leaves the group. Inside a group an edge may still come to nothing: when another step of the pass asks for the
 next one, leaves the group or fails, nothing more starts in that pass (§5.5). A failure whose edge led to no step that ran is then told as the
-pass ends. So is one the run ended before anybody took, inside a group or outside: it is told with the run's end, also when a person
+pass ends. So is every failure but one when several steps of a pass leave theirs to the group: the group fails with one of them and
+names it in its output, and what its `failure` edge leads to speaks for that one. So is one the run ended before anybody took, inside a group or outside: it is told with the run's end, also when a person
 cancelled the run, and once, however often a person opens the run again. In a clean-up a step that could not begin is told of as well, as when the owner lost the authority for it.
 
 **Retries.**

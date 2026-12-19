@@ -364,6 +364,9 @@ export function repeatFrontier(definition: WorkflowGraph, groupId: string, state
  * ⚠ AN EDGE IS NOT YET A STEP THAT RUNS. Once a step beside the failed one asks for another pass, leaves the group by a branch or fails
  * itself, nothing more starts in the pass (`repeatFrontier`): the step on the failure edge is never made. An edge back to the group
  * has its way when the pass ends with another one, or with the `exhausted` edge.
+ *
+ * ⚠ A GROUP FAILS WITH ONE STEP, and names that one (`RepeatEnd`). What follows it speaks for that failure; of a second one
+ * that a step of the pass left to the group too, it says nothing.
  */
 export function failuresDropped(definition: WorkflowGraph, groupId: string | null, states: ReadonlyMap<string, StepState>, pass: number, end: RepeatEnd | null): string[] {
 	const group = definition.nodes.find((node) => node.id === groupId);
@@ -373,7 +376,8 @@ export function failuresDropped(definition: WorkflowGraph, groupId: string | nul
 	return (group ? repeatBody(definition, group.id) : outerGraph(definition)).nodes.flatMap((node) => {
 		if (states.get(node.id)?.phase !== 'failed' || !failureTaken(definition, node, pass)) return [];
 		const own = failures.filter((edge) => edge.from === node.id);
-		if (own.length === 0) return group && end === null && node.onError !== 'continue' ? [node.id] : [];
+		// Left to the group, which fails with one of them only.
+		if (own.length === 0) return group && node.onError !== 'continue' && !(end?.kind === 'failed' && end.nodeId === node.id) ? [node.id] : [];
 		return !own.some((edge) => (isAgainEdge(definition, edge) ? again : states.has(edge.to))) ? [node.id] : [];
 	});
 }
