@@ -8,7 +8,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
 
-// What `note` and `claim` check in a value before they ask the agent.
+// What `note`, `claim` and `lease can` check in a value before they ask the agent.
 //
 // The agent checks the whole frame against the contract, but the validator's answer lists
 // every branch of the frame union and never says which option was wrong. So a value the
@@ -36,6 +36,8 @@ var (
 	tmuxIDShape = regexp.MustCompile(`^\$[0-9]{1,16}$`)
 	// Any version and either case, as the contract reads a guid.
 	uuidShape = regexp.MustCompile(`^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$`)
+	// LEASE_GRANT_PATTERN in @pdmux/protocol.
+	grantShape = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 )
 
 func longerThan(text string, limit int) bool { return utf8.RuneCountInString(text) > limit }
@@ -112,6 +114,14 @@ func claimProblem(repo, stage, issue, branch string, ttl int, paths []string) st
 		if path == "" || longerThan(path, claimPathMax) {
 			return fmt.Sprintf("--path takes a pattern of 1 to %d characters", claimPathMax)
 		}
+	}
+	return ""
+}
+
+// leaseGrantProblem says why a name cannot be a grant's, or "".
+func leaseGrantProblem(grant string) string {
+	if !grantShape.MatchString(grant) {
+		return "a grant's name is 1 to 32 lowercase letters, digits and hyphens, starting with a letter (push-main)"
 	}
 	return ""
 }
