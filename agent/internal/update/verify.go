@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
+	"time"
 )
 
 // VerifyMode is the query parameter that asks the server for a NON-REGISTERING
@@ -55,7 +58,8 @@ func VerifyURL(serverURL string) (string, error) {
 	return parsed.String(), nil
 }
 
-// execVerify is the default Gate 1: run the CANDIDATE's own `verify` subcommand.
+// execVerify is the default Gate 1: run the CANDIDATE's own `verify` subcommand. A trial whose
+// time is over asks the previous binary the same way (trial.go).
 //
 // WHY THE CANDIDATE RUNS IT AND NOT US: the entire class being caught is "this
 // build cannot connect". Anything the running agent does proves something about
@@ -78,8 +82,12 @@ func execVerify(ctx context.Context, candidate string, spec VerifySpec) error {
 	// account on the box through /proc and `ps`, while a process environment is
 	// not. The flag would have been shorter and that is not a reason.
 	command.Env = append(os.Environ(), "PDMUX_TOKEN="+spec.Token)
+	// Ended with all it started, and not waited for longer than a second after that: a child
+	// that holds the output would otherwise keep this call for as long as it lives.
+	ownGroup(command)
+	command.WaitDelay = time.Second
 	output, err := command.CombinedOutput()
-	if err == nil {
+	if err == nil || errors.Is(err, exec.ErrWaitDelay) {
 		return nil
 	}
 	detail := strings.TrimSpace(string(output))
@@ -91,13 +99,29 @@ func execVerify(ctx context.Context, candidate string, spec VerifySpec) error {
 	// token and an operator reinstalling an agent.
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
-		return fmt.Errorf("the new binary failed its connection check (exit %d): %s",
-			exitErr.ExitCode(), firstLine(detail))
+		return fmt.Errorf("%s failed its connection check (exit %d): %s",
+			spec.Name, exitErr.ExitCode(), firstLine(detail))
 	}
 	if ctx.Err() != nil {
-		return fmt.Errorf("the new binary did not finish its connection check in time")
+		return fmt.Errorf("%s did not finish its connection check in time", spec.Name)
 	}
-	return fmt.Errorf("the new binary could not be run: %s", firstLine(detail))
+	return &notRun{message: fmt.Sprintf("%s could not be run: %s", spec.Name, firstLine(detail)), cause: err}
+}
+
+// notRun is a binary the system did not start.
+type notRun struct {
+	message string
+	cause   error
+}
+
+func (n *notRun) Error() string { return n.message }
+
+// neverRuns is whether err is of a binary that no later try starts either: there is no such
+// file, it may not be executed, or it is not a program. Out of memory, or of processes, is not.
+func neverRuns(err error) bool {
+	var n *notRun
+	return errors.As(err, &n) &&
+		(errors.Is(n.cause, fs.ErrNotExist) || errors.Is(n.cause, fs.ErrPermission) || errors.Is(n.cause, syscall.ENOEXEC))
 }
 
 // firstLine keeps the report inside the contract's 512-character message cap and

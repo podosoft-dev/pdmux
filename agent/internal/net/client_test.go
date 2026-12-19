@@ -628,6 +628,29 @@ func TestClient(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAGENT-538] dials now when told that the server answers", func(t *testing.T) {
+		// An hour, so that only DialNow can bring the next dial before accept gives up.
+		h := start(t, func(options *Options) {
+			options.Backoff = Backoff{Base: time.Hour, Max: time.Hour, Factor: 1, Jitter: 0}
+		})
+		conn := h.server.accept()
+		conn.next()
+		conn.drop()
+		for deadline := time.Now().Add(5 * time.Second); len(retryLines(h.lines.joined())) == 0; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the drop was never seen")
+			}
+		}
+		h.client.DialNow()
+		conn = h.server.accept()
+		conn.next()
+
+		// Told while a dial or a connection is under way: what began before may still fail.
+		h.client.DialNow()
+		conn.drop()
+		h.server.accept().next()
+	})
+
 	t.Run("reports a send on a socket that is not up as a failure", func(t *testing.T) {
 		// The producers (heartbeat timer, terminal pumps) run whether or not the
 		// socket is up, and a silent true would make a dropped frame look delivered.

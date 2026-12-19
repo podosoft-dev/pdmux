@@ -163,6 +163,8 @@ type Client struct {
 	writeTimeout time.Duration
 	slowWrite    time.Duration
 	now          func() time.Time
+	// dialNow ends the wait between two dials (DialNow).
+	dialNow chan struct{}
 
 	// mu guards the live socket and the counters. Send is called from the
 	// heartbeat timer, the git pass and every terminal pump while the reader
@@ -204,6 +206,7 @@ func New(options Options) *Client {
 		slowWrite:    options.SlowWriteThreshold,
 		now:          options.Now,
 		writes:       sample.New(0),
+		dialNow:      make(chan struct{}, 1),
 	}
 	if client.slowWrite <= 0 {
 		client.slowWrite = SlowWriteThreshold
@@ -311,8 +314,20 @@ func (c *Client) Run(ctx context.Context) {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-c.dialNow:
+			timer.Stop()
 		case <-timer.C:
 		}
+	}
+}
+
+// DialNow has the next dial come now instead of after the backoff, for a caller that has just
+// learned that the server answers. A dial that is under way began before that, so when it fails
+// the next one follows at once. The schedule goes on from where it was.
+func (c *Client) DialNow() {
+	select {
+	case c.dialNow <- struct{}{}:
+	default:
 	}
 }
 

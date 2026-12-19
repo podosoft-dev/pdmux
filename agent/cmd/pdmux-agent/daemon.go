@@ -8,6 +8,7 @@ import (
 	"github.com/podosoft-dev/pdmux/agent/internal/cli"
 	"github.com/podosoft-dev/pdmux/agent/internal/config"
 	"github.com/podosoft-dev/pdmux/agent/internal/local"
+	"github.com/podosoft-dev/pdmux/agent/internal/log"
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 	"github.com/podosoft-dev/pdmux/agent/internal/session"
 	"github.com/podosoft-dev/pdmux/agent/internal/update"
@@ -30,6 +31,9 @@ import (
 //     That is answered by RETURNING, not by exiting here: `run` owns the process,
 //     and a clean return keeps the exit-code contract (0) that makes the service
 //     manager start the restored binary;
+//   - a process on trial watches its own deadline from then on, before anything that a
+//     broken build could get stuck in: a build that stays up and never connects is started
+//     again by nobody, so `Startup` alone would leave its host offline;
 //   - the panes are wired after the agent exists, because the engine is an
 //     argument to agent.New and the terminals it reports belong to the agent
 //     built from it.
@@ -44,14 +48,20 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		ConfigPath: cfg.ConfigPath,
 		Version:    cfg.Version,
 		Logger:     cfg.Logger,
+		// Asked before a rollback, as the candidate asks it before an update (cli.commandVerify).
+		KeepSessions: func(ctx context.Context) string {
+			return cli.NewServiceRepair(cfg.ServiceRepairOff, cfg.Version, log.Silent()).KeepSessions(ctx)
+		},
 	})
 
 	// GATE 2, AND IT RUNS BEFORE THE NETWORK EXISTS. A rollback here has already
 	// restored the previous binary and left the breadcrumb that binary reports on
 	// its next connect; Startup logs what it decided, so there is nothing to add.
-	if outcome := updater.Startup(); outcome.Exit {
+	startup := updater.Startup()
+	if startup.Exit {
 		return nil
 	}
+	go updater.Watch(ctx, startup)
 
 	hookReporter := cli.NewHookReporter()
 	hookReporter.Off, hookReporter.ConfigPath, hookReporter.Logger = cfg.HooksOff, cfg.ConfigPath, cfg.Logger
@@ -94,5 +104,6 @@ func runDaemon(ctx context.Context, cfg cli.DaemonConfig) error {
 		LocalSocket: local.SocketPath(config.OSEnv()),
 	})
 	updater.SetPanes(daemon.TerminalPanes)
+	updater.SetReconnect(daemon.DialNow)
 	return daemon.Run(ctx)
 }

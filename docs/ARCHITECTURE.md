@@ -118,7 +118,16 @@ proofs** in front of it.
    process start but **a successful handshake** — a process that starts and cannot connect is
    exactly what is being guarded against, so "it started" is worth nothing here. Exceeding the
    grace period or the attempt count restores the `.bak` and exits, and the restored binary
-   connects to report `rolledBack`.
+   connects to report `rolledBack`. The process on probation watches the grace period itself, so a
+   build that stays up without ever connecting goes back with nobody restarting it.
+
+   **A server that is down is not the new build's fault.** A deploy is what sends updates, so the
+   server often goes away right after one, and then no host on probation can connect. When the
+   grace period is over, the process therefore has the `.bak` connect with the same `verify`. Only
+   when that succeeds, and this process has then dialled again without a handshake, does it go back.
+   While neither connects the probation goes on, and a handshake at any moment ends it. It does not
+   go back either while that restart would end open sessions or running jobs, which is what
+   an update is refused for. (A *start* after the grace period goes back at once, as before.)
 
 The swap is **`link` + `rename`** (not two renames). A hard link does not remove the original, so
 at every instant the executable path resolves to either the old inode or the new one. Two renames

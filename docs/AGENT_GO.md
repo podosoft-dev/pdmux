@@ -94,6 +94,7 @@ A few of these placements are worth keeping the reason for.
   `Startup()` to read the probation marker first — because the entire value of that marker
   is a **judgement on the host's own clock, with the server not involved**. A build that
   panics at start-up or is refused forever has nobody to report to.
+  `Watch()` starts right after it and keeps the deadline while the process runs (below).
 - **`log` owns masking.** Tokens appear in the connection URL, the configuration file, the
   installer's output and reconnect messages. A rule that says "do not log the token" is one
   format string away from leaving a live credential in journald for weeks. Register it once
@@ -550,6 +551,33 @@ can` use it. The code is `internal/local` (the socket, the caller's credentials,
 - A socket left by an agent that died is replaced. One that still answers belongs to a running
   agent and is left alone, so a second agent on the same state directory (an update's candidate)
   has no endpoint. A path that is not a socket is never deleted.
+
+### A trial whose time runs out
+
+After an update the new binary is on trial until its first `welcome`. `Startup()` judges that
+when a process starts; `Watch()` (`internal/update/trial.go`) does while it runs. When the time
+is over without a handshake:
+
+1. It runs `<exe>.bak verify`, the probe of Gate 1, with a limit of 60 seconds.
+2. If that connects, the server answers. The agent dials at once, whatever its backoff was, and
+   has 30 seconds for a handshake.
+3. If there is none, `.bak` is asked a second time. If it connects again, the binary goes back,
+   `PROBATION_EXPIRED` is left for it to report, and the process exits like after an update.
+
+So a build that cannot connect is gone about half a minute after its trial. The log has a line for
+each step.
+
+| What happens | What the agent does |
+|---|---|
+| `.bak` cannot connect either | the trial goes on; it is asked again after 60 to 90 seconds. A server takes 15 such dials in ten minutes from one host |
+| a handshake, also while `.bak` is asked | the update is committed, the probe is ended with all it started |
+| the restart would end open sessions or jobs (`KeepSessions`, as at an update) | it does not go back and asks again later |
+| another agent of the host is replacing the binary | the same |
+| `.bak` is missing or cannot be started | nothing to go back to: the process stays and `ROLLBACK_FAILED` is reported once it connects |
+| the machine sleeps | the time is time awake on Linux and macOS, so the rest of the trial follows. Windows counts the sleep |
+
+A process that is *started* after the deadline still goes back without asking: the deadline on the
+marker is a date.
 
 ### Going back by hand
 

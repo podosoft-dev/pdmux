@@ -118,6 +118,10 @@ func (a *Agent) commitUpdate() {
 	}
 }
 
+// DialNow has an agent that is not connected dial its server now. It exists for the updater: a
+// new binary on trial that learns the server answers must not wait out a backoff first.
+func (a *Agent) DialNow() { a.client.DialNow() }
+
 // handleUpdate routes one frame to the seam.
 func (a *Agent) handleUpdate(update protocol.AgentUpdate) {
 	request := UpdateRequest{

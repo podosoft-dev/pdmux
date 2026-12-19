@@ -12,8 +12,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +36,11 @@ const unreachable = "ws://127.0.0.1:1/agent/ws"
 // passed, with the two paths a rollback touches pointing at a temp directory —
 // never at the test binary, which is what os.Executable() resolves to here.
 func armMarker(t *testing.T, stateDir, version string) (exe, backup string) {
+	t.Helper()
+	return armMarkerUntil(t, stateDir, version, time.Now().Add(-time.Minute))
+}
+
+func armMarkerUntil(t *testing.T, stateDir, version string, deadline time.Time) (exe, backup string) {
 	t.Helper()
 	binDir := t.TempDir()
 	exe = filepath.Join(binDir, "pdmux-agent")
@@ -52,7 +61,7 @@ func armMarker(t *testing.T, stateDir, version string) (exe, backup string) {
 		"previousVersion": "0.1.0",
 		"exePath":         exe,
 		"backupPath":      backup,
-		"deadlineUnix":    time.Now().Add(-time.Minute).Unix(),
+		"deadlineUnix":    deadline.Unix(),
 	}
 	data, err := json.Marshal(marker)
 	if err != nil {
@@ -96,6 +105,65 @@ func TestRunDaemon(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(stateDir, "update", "pending.json")); err == nil {
 			t.Fatal("the marker survived the rollback; the next start would roll back again")
+		}
+	})
+
+	// What the watch does is internal/update's subject. Here: that this file starts it, and that
+	// it has the agent dial. The process does not end in this time: it has a whole try first.
+	t.Run("[TC-PDAGENT-538] a process on trial asks the previous binary itself, and then dials", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("a shell script stands for the previous binary")
+		}
+		stateDir := t.TempDir()
+		t.Setenv("PDMUX_STATE_DIR", stateDir)
+		t.Setenv("HOME", t.TempDir())
+		// The marker has whole seconds, so begin with one.
+		time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second)))
+		_, backup := armMarkerUntil(t, stateDir, "9.9.9", time.Now().Add(2*time.Second))
+		dialled := make(chan time.Time, 8)
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			dialled <- time.Now()
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		defer server.Close()
+		asked := filepath.Join(stateDir, "asked")
+		if err := os.WriteFile(backup, []byte("#!/bin/sh\n: > "+asked+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		ended := make(chan error, 1)
+		go func() {
+			ended <- runDaemon(ctx, cli.DaemonConfig{
+				URL: strings.Replace(server.URL, "http", "ws", 1) + "/agent/ws", Token: "agent-key", Version: "9.9.9", Logger: log.Silent(),
+				HooksOff: true, ServiceRepairOff: true,
+			})
+		}()
+		// When it was asked is the time on its file: the dial may come before this loop sees it.
+		var at time.Time
+		for {
+			if file, err := os.Stat(asked); err == nil {
+				at = file.ModTime()
+				break
+			}
+			if ctx.Err() != nil {
+				t.Fatal("the previous binary was never asked")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		// The agent's own dials come 0, 1 and 3 seconds after the start, give or take a tenth, and
+		// the question after 2. Told to, the agent dials in some 5 ms.
+		for next := (time.Time{}); !next.After(at); {
+			select {
+			case next = <-dialled:
+			case <-time.After(500 * time.Millisecond):
+				t.Fatal("the agent did not dial when the previous binary had connected")
+			}
+		}
+		cancel()
+		if err := <-ended; err != nil {
+			t.Fatalf("runDaemon returned %v", err)
 		}
 	})
 

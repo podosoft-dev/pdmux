@@ -23,9 +23,12 @@
 //	before it touches the network and clears it only after a successful handshake
 //	— `welcome` is the commit point, not process start, because a process that
 //	starts and then fails to connect is exactly the case being defended against.
-//	Deadline exceeded or too many attempts and it restores `.bak`, records the
-//	failure and exits; the service manager starts the restored binary, which
-//	reports `rolledBack` on its next connect.
+//	Too many starts, or a start after the deadline, and it restores `.bak`, records
+//	the failure and exits; the service manager starts the restored binary, which
+//	reports `rolledBack` on its next connect. A process that stays up watches the
+//	deadline itself (trial.go) and then does the same, once the previous binary has
+//	proved that the server answers: a server that is down is not the new build's
+//	fault, and that trial goes on until one of the two connects.
 //
 //	⚠ BE HONEST ABOUT GATE 2's LIMIT: the marker only protects a host whose
 //	CURRENTLY INSTALLED binary already knows what a marker is. The very first
@@ -51,6 +54,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -181,17 +185,26 @@ type Options struct {
 	// Exit ends the process so the service manager starts the new binary; nil is
 	// os.Exit.
 	Exit func(code int)
+	// Rand is the spread of the waits in a trial, 0 to 1; nil uses the process source.
+	Rand func() float64
 	// Verify runs Gate 1; nil execs the candidate's own `verify` subcommand.
 	Verify VerifyFunc
+	// KeepSessions makes sure that an exit of this process leaves the host's sessions and jobs
+	// running, and says why it must not end when it cannot. nil is a host that always keeps them.
+	// Gate 1 asks this of the candidate before an update; a rollback asks it here.
+	KeepSessions func(ctx context.Context) string
 }
 
 // VerifyFunc runs Gate 1 against a staged candidate. It returns nil when the
-// candidate completed a real handshake with the server.
+// candidate completed a real handshake with the server. Once ctx is over it has to
+// return, with nothing of the probe left running.
 type VerifyFunc func(ctx context.Context, candidate string, spec VerifySpec) error
 
 // VerifySpec is what the candidate needs to dial: everything it is told, so a
 // spec can assert on the invocation instead of guessing at it.
 type VerifySpec struct {
+	// Name is what an error calls the binary: "the new binary".
+	Name string
 	// URL is the agent's endpoint with the non-registering mode selected. See
 	// verify.go for what the server has to do with it.
 	URL string
@@ -216,6 +229,9 @@ type Engine struct {
 	// last is the most recently FINISHED job, kept for the same reason: a retry
 	// arriving after the outcome must see the outcome, not start a second attempt.
 	last *job
+
+	// trial is this process's own, if it is on one (trial.go).
+	trial trialState
 }
 
 type job struct {
@@ -255,6 +271,9 @@ func New(options Options) *Engine {
 	}
 	if options.Settle < 0 {
 		options.Settle = 0
+	}
+	if options.Rand == nil {
+		options.Rand = rand.Float64
 	}
 	if options.Verify == nil {
 		options.Verify = execVerify
@@ -534,15 +553,21 @@ func (e *Engine) panes() (int, int) {
 }
 
 func (e *Engine) verify(ctx context.Context, candidate string) error {
-	url, err := VerifyURL(e.opt.ServerURL)
-	if err != nil {
-		return refuse(CodeVerifyFailed, "cannot build a verify endpoint: %v", err)
-	}
-	e.opt.Logger.Info("Verifying the candidate binary", log.F("candidate", candidate), log.F("url", url))
-	if err := e.opt.Verify(ctx, candidate, VerifySpec{URL: url, ConfigPath: e.opt.ConfigPath, Token: e.opt.Token}); err != nil {
+	if err := e.probe(ctx, candidate, "the new binary"); err != nil {
 		return refuse(CodeVerifyFailed, "%v", err)
 	}
 	return nil
+}
+
+// probe has binary connect to this agent's server with this host's configuration, beside the
+// agent and not in its place. name is what an error calls it.
+func (e *Engine) probe(ctx context.Context, binary, name string) error {
+	url, err := VerifyURL(e.opt.ServerURL)
+	if err != nil {
+		return fmt.Errorf("cannot build a verify endpoint: %w", err)
+	}
+	e.opt.Logger.Info("Verifying that "+name+" can connect", log.F("binary", binary), log.F("url", url))
+	return e.opt.Verify(ctx, binary, VerifySpec{Name: name, URL: url, ConfigPath: e.opt.ConfigPath, Token: e.opt.Token})
 }
 
 // report is a nil-safe Report. A handler that panics here would take a pass

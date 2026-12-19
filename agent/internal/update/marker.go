@@ -82,7 +82,7 @@ type StartupOutcome struct {
 	Action StartupAction
 	// Exit is true when this process must end (cleanly) instead of connecting.
 	Exit bool
-	// Deadline is when probation ends, for logging.
+	// Deadline is when probation ends. Watch waits for it.
 	Deadline time.Time
 	Attempts int
 	Detail   string
@@ -138,8 +138,7 @@ func (e *Engine) Startup() StartupOutcome {
 	now := e.opt.Now()
 	switch {
 	case pending.DeadlineUnix > 0 && now.After(deadline):
-		return e.rollback(pending, CodeProbationExpired,
-			fmt.Sprintf("%s did not complete a handshake before probation ended", pending.TargetVersion))
+		return e.rollback(pending, CodeProbationExpired, notConnected(pending))
 	case pending.Attempts > e.opt.MaxAttempts:
 		return e.rollback(pending, CodeProbationAttempts,
 			fmt.Sprintf("%s failed to complete a handshake in %d starts", pending.TargetVersion, e.opt.MaxAttempts))
@@ -157,41 +156,51 @@ func (e *Engine) Startup() StartupOutcome {
 	}
 }
 
+// notConnected is what is reported of a build whose trial is over.
+func notConnected(pending Pending) string {
+	return fmt.Sprintf("%s did not complete a handshake before probation ended", pending.TargetVersion)
+}
+
 // rollback restores the previous binary and leaves the breadcrumb that turns
 // this into a REPORTED outcome rather than a version that quietly went back.
 func (e *Engine) rollback(pending Pending, code, detail string) StartupOutcome {
-	report := pendingReport{
+	if err := restore(pending.ExePath, pending.BackupPath); err != nil {
+		return e.cannotRollBack(pending, detail, err)
+	}
+
+	_ = clearPending(e.dir)
+	e.writeReport(pendingReport{
 		CommandID:     pending.CommandID,
 		Phase:         string(protocol.PhaseRolledBack),
 		Code:          code,
 		TargetVersion: pending.TargetVersion,
 		Message:       detail,
-	}
-	outcome := StartupOutcome{Action: StartupRolledBack, Exit: true, Attempts: pending.Attempts, Detail: detail}
-
-	if err := restore(pending.ExePath, pending.BackupPath); err != nil {
-		// Nothing left to fall back to. Clearing the marker is still right: another
-		// exit-and-restart cycle would not restore anything either, and a host that
-		// keeps exiting cannot even report why.
-		e.opt.Logger.Error("Cannot roll back to the previous binary",
-			log.F("backup", pending.BackupPath), log.F("error", err))
-		_ = clearPending(e.dir)
-		report.Phase = string(protocol.PhaseFailed)
-		report.Code = CodeRollbackFailed
-		report.Message = clamp(fmt.Sprintf("%s; and the backup could not be restored: %v", detail, err), 512)
-		e.writeReport(report)
-		// Do NOT exit: the broken binary is still the installed one, and staying up
-		// is the only chance it has of reaching the server to say so.
-		return StartupOutcome{Action: StartupNormal, Detail: report.Message}
-	}
-
-	_ = clearPending(e.dir)
-	e.writeReport(report)
+	})
 	e.opt.Logger.Error("Rolled back to the previous binary",
 		log.F("target", pending.TargetVersion),
 		log.F("previous", pending.PreviousVersion),
 		log.F("reason", code))
-	return outcome
+	return StartupOutcome{Action: StartupRolledBack, Exit: true, Attempts: pending.Attempts, Detail: detail}
+}
+
+// cannotRollBack ends a trial that has nothing left to fall back to. Clearing the marker is
+// still right: another exit-and-restart cycle would not restore anything either, and a host that
+// keeps exiting cannot even report why.
+func (e *Engine) cannotRollBack(pending Pending, detail string, err error) StartupOutcome {
+	e.opt.Logger.Error("Cannot roll back to the previous binary",
+		log.F("backup", pending.BackupPath), log.F("error", err))
+	_ = clearPending(e.dir)
+	message := clamp(fmt.Sprintf("%s; and the backup could not be restored: %v", detail, err), 512)
+	e.writeReport(pendingReport{
+		CommandID:     pending.CommandID,
+		Phase:         string(protocol.PhaseFailed),
+		Code:          CodeRollbackFailed,
+		TargetVersion: pending.TargetVersion,
+		Message:       message,
+	})
+	// Do NOT exit: the broken binary is still the installed one, and staying up is the only
+	// chance it has of reaching the server to say so.
+	return StartupOutcome{Action: StartupNormal, Detail: message}
 }
 
 // Connected is the commit point. The agent calls it once a `welcome` has
@@ -200,8 +209,11 @@ func (e *Engine) rollback(pending Pending, code, detail string) StartupOutcome {
 // It reports in on-disk order — the breadcrumb from a PREVIOUS update first,
 // then this process's own `done` — so a dashboard that receives both reads them
 // in the order they happened.
+//
+// A handshake that arrives once the previous binary is back in place changes nothing: the
+// process is ending, and the report is the restored binary's to send.
 func (e *Engine) Connected(reportStatus func(protocol.UpdateStatus)) {
-	if reportStatus == nil {
+	if !e.endTrialWelcomed() || reportStatus == nil {
 		return
 	}
 	if breadcrumb, ok := e.takeReport(); ok {
