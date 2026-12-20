@@ -26,6 +26,10 @@ const forgetAfter = 10 * time.Minute
 // the box's place while it is open (inputRow).
 const waitingGrace = 3 * time.Second
 
+// noticeGrace is how long after a hook event the CLI's interrupt notice on screen can
+// still be the one of the turn before: the screen can be older than the hook's record.
+const noticeGrace = 2 * time.Second
+
 // quietTurnEnd is how long a screen that reads idle must stay unchanged before
 // it ends a turn whose hook says it runs. See judgeAI.
 const quietTurnEnd = 90 * time.Second
@@ -114,11 +118,14 @@ type remembered struct {
 	// (interruptedOnScreen), and box whether it showed the CLI's input box
 	// (inputRow).
 	notice, box bool
+	// noticeFrom is the first of the latest looks that all showed that notice, and
+	// noticeNot the last look that did not.
+	noticeFrom, noticeNot time.Time
 	// changed is the first pass that saw the target's current Revision.
 	changed time.Time
-	// overAt is the time of the hook event whose turn something other than a hook
-	// ended (judgeAI); a draft under that same event is no running turn's.
-	overAt int64
+	// over is the turn that something other than a hook ended (judgeAI), which stays
+	// over while its hook says nothing new.
+	over turnOver
 	// boxFrom is the first pass that saw the input box, idle, while the hook
 	// said a question was open; zero when the last pass did not.
 	boxFrom time.Time
@@ -432,6 +439,13 @@ func (o *Observer) KeepTmuxTyped(live map[string]bool) {
 			delete(o.typed, id)
 		}
 	}
+}
+
+// turnOver is a turn found over while its hook still says busy: the time of the hook
+// event it ran under, and how and by what it was found over.
+type turnOver struct {
+	at            int64
+	ended, source string
 }
 
 // Target is one terminal to judge.
@@ -798,6 +812,20 @@ func humanInputBy(keysAt int64, judged aiJudgement) *protocol.MuxHumanInput {
 //
 // All of these but the hook's own end event end it as `interrupt`.
 //
+// ⚠ A NOTICE CAN BE THE LAST TURN'S. A dispatch's look takes the screen first and the
+// hook's record after it, so a prompt that goes in between is judged by a screen with the
+// old notice above the box. It ended the new turn, for good since an end is kept. So within
+// noticeGrace of a hook event a notice that was there before the event ends nothing, and
+// one that may have been is not kept. A look since the event that showed none, or a key the
+// agent pressed since, says that it is this turn's. (The CLI itself draws first: with
+// 2.1.353 the old notice was gone 4 ms after Enter and the hook ran 12 to 17 ms after it,
+// on a machine with nothing else to do, 2026-12-20.)
+//
+// ⚠ A BUSY TURN FOUND OVER STAYS OVER until the hook speaks again or the screen shows
+// work. The evidence passes: a notice scrolls away, and one letter typed and deleted is a
+// change on a quiet screen. Judged anew each time, the hook whose turn's end got lost made
+// an idle session busy for another 90 seconds, and a dispatch into it was refused.
+//
 // ⚠ UNLESS THE MAIN CONVERSATION HAD ALREADY SAID ITS TURN ENDED. A subagent
 // left running calls tools after the Stop, and the hook says busy again at an
 // idle prompt nobody interrupted: a command of its own that runs past
@@ -808,10 +836,9 @@ func humanInputBy(keysAt int64, judged aiJudgement) *protocol.MuxHumanInput {
 //
 // ⚠ NOR DOES A DRAFT, WHILE THE HOOK SAYS BUSY. A person types the next prompt while
 // a turn runs, and the screen that shows no mark of work then reads draft. What ends
-// a turn under an idle box ends it under a draft, and keeps it ended until the hook
-// speaks again or the screen shows work: the person's next letters change the screen
-// and scroll the notice away. A hook that says waiting is not followed: a question
-// takes the box's place, and a session that reads waiting is given an answer's keys.
+// a turn under an idle box ends it under a draft. A hook that says waiting is not
+// followed: a question takes the box's place, and a session that reads waiting is
+// given an answer's keys.
 //
 // Measured with Claude Code 2.1.346 at 50 columns (2026-12-14): with a
 // background shell running, the status line reads `· 1 shell · esc to i…` or
@@ -868,6 +895,11 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	if target.Revision == "" || target.Revision != memory.revision || memory.changed.IsZero() {
 		memory.changed = p.at
 	}
+	if !notice {
+		memory.noticeFrom, memory.noticeNot = time.Time{}, p.at
+	} else if memory.noticeFrom.IsZero() {
+		memory.noticeFrom = p.at
+	}
 	waitingBox := verdict.State == StateIdle && box && hook != nil && hook.State == StateWaiting && turnRunning(hook)
 	if !waitingBox || hook.At > memory.boxFrom.UnixMilli() {
 		memory.boxFrom = time.Time{}
@@ -880,27 +912,35 @@ func (p *Pass) judgeAI(target Target, profile Profile, aiPID int, members []Proc
 	case verdict.State != "":
 		state, source = verdict.State, SourceScreen
 		if verdict.State == StateBusy {
-			memory.overAt = 0
+			memory.over = turnOver{}
 		}
-		draft := verdict.State == StateDraft && hook != nil && hook.State == StateBusy && hook.At != memory.overAt
+		draft := verdict.State == StateDraft && hook != nil && hook.State == StateBusy
 		if verdict.State != StateIdle && !draft || !turnRunning(hook) {
 			break
 		}
-		memory.overAt = hook.At
 		pressed := !memory.pressedAt.IsZero() && memory.pressedAt.UnixMilli() >= hook.At
-		over := cmp.Or(hook.Rest.Ended, EndedInterrupt)
+		own := pressed || p.at.Sub(time.UnixMilli(hook.At)) >= noticeGrace || memory.noticeNot.UnixMilli() >= hook.At
+		how := cmp.Or(hook.Rest.Ended, EndedInterrupt)
 		quiet := hook.State == StateBusy && target.Revision != "" && p.at.Sub(memory.changed) >= quietTurnEnd &&
 			p.at.Sub(time.UnixMilli(hook.At)) >= quietTurnEnd
 		switch {
-		case notice:
+		case notice && (own || memory.noticeFrom.UnixMilli() >= hook.At):
 			ended = EndedInterrupt
 		case pressed, waitingBox && p.at.Sub(memory.boxFrom) >= waitingGrace:
-			ended = over
-		case quiet && draft:
+			ended = how
+		case hook.State == StateBusy && memory.over.ended != "" && hook.At == memory.over.at:
+			ended, source = memory.over.ended, memory.over.source
 		case quiet:
-			ended, source = over, SourceQuiet
+			ended, source = how, SourceQuiet
 		default:
-			state, source, memory.overAt = hook.State, SourceHook, 0
+			state, source = hook.State, SourceHook
+		}
+		memory.over = turnOver{}
+		if state != hook.State && (own || !notice) {
+			memory.over = turnOver{at: hook.At, ended: ended, source: source}
+		}
+		if draft && state == StateDraft {
+			source = SourceScreen
 		}
 	case hook != nil:
 		state, source = hook.State, SourceHook

@@ -386,7 +386,10 @@ that state stands (`source: hook`) until one of these says the turn is over:
 
 - an end event: `Stop`, `StopFailure` or `Interrupt` (Escape, or a declined permission or
   plan; these fire no `Stop`);
-- the CLI's own `Interrupted ·` notice as the last thing above its input box;
+- the CLI's own `Interrupted ·` notice as the last thing above its input box. A notice that was
+  there before the last hook event ends nothing in the first 2 seconds after that event: the
+  screen can have been read just before the prompt the hook reports, with the last turn's
+  notice still on it;
 - keys the agent pressed (an `interrupt` or `keys` dispatch) after the last hook event;
 - while the hook says `waiting`: the CLI's input box, idle, for 3 seconds. A question, a
   permission or a plan dialog takes the box's place while it is open, so the box coming back
@@ -406,12 +409,17 @@ that state stands (`source: hook`) until one of these says the turn is over:
 An end event sets `ended` itself; the notice, the keys and the box end the turn as `interrupt`
 with `source: screen`.
 
+**A turn found over this way stays over.** While the hook says `busy`, the end stands until the hook
+speaks again or the screen shows work. An older agent judged each look anew: a letter typed and deleted,
+another window size or a dispatch's own look changed the quiet screen, the old `busy` came back for 90
+seconds, and a dispatch into the idle session answered `NOT_READY`.
+
 **A draft does not end a running turn either.** A person often types the next prompt
 while the turn runs, and a screen that shows no mark of work then reads `draft`. While the hook says
 `busy`, the session stays `busy`; the notice, the keys and the 90 quiet seconds above end the turn,
-and then it reads `draft`, until the hook speaks again or the screen shows work. Nothing is typed into
-a `busy` session, as into a `draft` one. While the hook says `waiting`, the screen's `draft` stands: a
-box with text in it is no open question, and the keys of an answer would land in that text.
+and then it reads `draft`. Nothing is typed into a `busy` session, as into a `draft` one. While the
+hook says `waiting`, the screen's `draft` stands: a box with text in it is no open question, and the
+keys of an answer would land in that text.
 
 When the main conversation's turn had already ended and only a subagent's hooks said busy or
 waiting since, the keys, the box and the 90 quiet seconds keep the end the CLI gave (`stop` or
