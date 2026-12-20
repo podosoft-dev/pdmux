@@ -215,3 +215,98 @@ describe("a place on a host that comes free", () => {
     }
   });
 });
+
+describe("a step that has its place on a host and is just writing its job down", () => {
+  const begins: Array<[string, Json]> = [
+    ["a command", flow(JOBS, "work")],
+    ["an agent.run", engineFlow([{ id: "work", type: "agent.run", config: { hostId: HOST, prompt: "Fix it", timeLimitMinutes: 60 } }], [["start", "work"]])],
+  ];
+  /** `then` happens once, when a step has been given a place for its job and has not written the job down. */
+  const betweenPlaceAndJob = (h: RunHarness, then: (stepId: string) => Promise<void>): void => {
+    const { slots } = h.engine["deps"];
+    const claim = slots.claimOne.bind(slots);
+    let done = false;
+    slots.claimOne = async (resources, asked) => {
+      const place = await claim(resources, asked);
+      if (!done && place !== null && asked.kind === "job") {
+        done = true;
+        await then(asked.holderId);
+      }
+      return place;
+    };
+  };
+  const stopped = (h: RunHarness): string[] => h.host.frames.filter(({ type }) => type === "jobStop").map(({ id }) => id);
+  /** The job runs on, its step waits for it, and hears its end. */
+  const goesOn = async (h: RunHarness, runId: string): Promise<void> => {
+    const { status, code, dispatchId } = (await h.steps(runId)).get("work")!;
+    expect({ stopped: stopped(h), running: h.host.running, status, code }).toEqual({ stopped: [], running: 1, status: "waiting", code: null });
+    expect(dispatchId).toBe(h.jobId());
+    h.host.end(h.jobId());
+    await h.hear();
+    expect((await h.steps(runId)).get("work")?.status).toBe("succeeded");
+    expect(await h.engine["deps"].slots.ofKind("job", HOST)).toEqual([]);
+  };
+
+  it.each(begins)("[TC-PDAUTO-599] %s: its host, asked about its jobs at that moment, is told to stop none", async (_name, raw) => {
+    for (const woken of [false, true]) {
+      const h = await made();
+      betweenPlaceAndJob(h, async (stepId) => {
+        // Something else the step might have waited for can wake it at any time, and that is written on it.
+        if (woken) await h.engine.agentRuns["deps"].wake(stepId);
+        await h.engine.agentRuns.ready(HOST);
+        for (const state of h.host.outbox.splice(0)) await h.engine.agentRuns.take(HOST, state);
+      });
+      const { runId } = await h.start(raw);
+      await h.hear();
+      await goesOn(h, runId);
+    }
+  });
+
+  it.each(begins)("[TC-PDAUTO-599] %s: neither is it when what it runs was read at that moment and it is told after the start", async (_name, raw) => {
+    const h = await made();
+    const jobs = h.engine.agentRuns;
+    const started = Promise.withResolvers<void>();
+    const { port } = h.host;
+    const start = port.start;
+    port.start = (...args) => { const sent = start(...args); started.resolve(); return sent; };
+    let asked = Promise.resolve();
+    betweenPlaceAndJob(h, async () => {
+      const read = Promise.withResolvers<void>();
+      const jobsOn = jobs["jobsOn"].bind(jobs);
+      jobs["jobsOn"] = async (...args) => {
+        jobs["jobsOn"] = jobsOn;
+        const found = await jobsOn(...args);
+        read.resolve();
+        await started.promise;
+        return found;
+      };
+      asked = jobs.ready(HOST);
+      await read.promise;
+    });
+    const { runId } = await h.start(raw);
+    await asked;
+    await h.hear();
+    await goesOn(h, runId);
+  });
+
+  it.each(begins)("[TC-PDAUTO-599] %s: the place of a server that stopped there is given back, and the step has one", async (_name, raw) => {
+    const h = await made();
+    let left = "";
+    const gone = Promise.withResolvers<void>();
+    betweenPlaceAndJob(h, async () => {
+      left = (await h.engine["deps"].slots.ofKind("job", HOST))[0]!.id;
+      gone.resolve();
+      // That server does nothing more.
+      await new Promise<void>(() => undefined);
+    });
+    const { id } = await h.service.create(ORG, OWNER, raw);
+    const run = await h.service.runManual(ORG, id, OWNER, {});
+    void h.drain();
+    await gone.promise;
+    await h.later(3 * MINUTE);
+    await h.later(2 * MINUTE);
+    expect(stopped(h)).toEqual([left]);
+    expect((await h.engine["deps"].slots.ofKind("job", HOST)).map((place) => place.id)).toEqual([h.jobId()]);
+    expect((await h.steps(run.id)).get("work")).toMatchObject({ status: "waiting", dispatchId: h.jobId() });
+  });
+});

@@ -462,7 +462,9 @@ export class AgentRunJobs {
   }
 
   private async tell(hostId: string): Promise<void> {
-    const jobs = await this.jobsOn(hostId);
+    // ⚠ NOTHING OF ONE THAT BEGINS: its step has not written it down yet, and what is said here may reach the host before its start or
+    // after it. A host that has no such job yet says so, which gives the place away, and the job is then one nobody waits for.
+    const jobs = (await this.jobsOn(hostId)).filter(({ begins }) => !begins);
     for (const { id, waited } of jobs) if (!waited) this.deps.jobs.stop(hostId, id);
     const ask = jobs.flatMap(({ id, waited }) => (waited ? [id] : []));
     if (ask.length > 0) this.deps.jobs.check(hostId, ask);
@@ -470,7 +472,8 @@ export class AgentRunJobs {
 
   /**
    * The jobs a host was sent and has not said to be gone. `waited`: their step waits for their end; the others are to stop. `begins`: a
-   * step has its place and has not written its job down yet. ⚠ NOT WHAT A STEP LEFT THAT WAS TRIED AGAIN: that place is older than the look it is in.
+   * step has its place and has not written its job down yet. ⚠ NOT WHAT A STEP LEFT THAT WAS TRIED AGAIN: that place is older than the attempt.
+   * And not told by the row's last write (`updatedAt`): a wake writes the row too, while the step is worked on.
    */
   private async jobsOn(hostId: string, within?: EntityManager): Promise<{ id: string; step: WorkflowStep | null; waited: boolean; begins: boolean }[]> {
     const places = await this.deps.slots.ofKind("job", hostId, within);
@@ -479,7 +482,7 @@ export class AgentRunJobs {
     return places.map(({ id, holderId, createdAt }) => {
       const step = steps.find((one) => one.id === holderId) ?? null;
       const job = step && ACTIVE.includes(step.status) ? heldJob(step) : null;
-      return { id, step, waited: job?.id === id && !job.stop, begins: step?.status === "running" && step.dispatchId === null && createdAt >= step.updatedAt };
+      return { id, step, waited: job?.id === id && !job.stop, begins: step?.status === "running" && step.dispatchId === null && step.startedAt !== null && createdAt >= step.startedAt };
     });
   }
 
