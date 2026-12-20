@@ -90,7 +90,7 @@ describe.skipIf(server === null)("the drain over two servers on PostgreSQL", () 
     for (let round = 0; round < ROUNDS; round++) {
       // An owner of its own for each round, so no round counts against another's limit.
       const owner = { ...OWNER, id: `owner-${randomUUID().slice(0, 8)}` };
-      const runs: WorkflowRun[] = [];
+      const runs: Array<Pick<WorkflowRun, "id" | "revision">> = [];
       for (let n = 0; n < 4; n++) runs.push(await a.service.runManual(ORG, id, owner, {}));
       a.jobs.splice(0);
       const running = (): Promise<number> => b.db.getRepository(WorkflowRun).count({ where: { id: In(runs.map((run) => run.id)), status: "running" } });

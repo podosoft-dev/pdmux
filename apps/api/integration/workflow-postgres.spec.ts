@@ -1577,7 +1577,7 @@ describe("that a run began, on PostgreSQL", () => {
 
 describe("[TC-PDAUTO-504] a pick that goes round the hosts, on PostgreSQL", () => {
   it("[TC-PDAUTO-504] reads its turns from the picks before it, a dry run's left out, and without an order takes the first host", async () => {
-    const hosts = [randomUUID(), randomUUID()];
+    const hosts: string[] = [randomUUID(), randomUUID()];
     const view = (id: string) => ({
       id, label: id, online: true, enabled: true, tags: [], reportedAt: null,
       sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } }],
