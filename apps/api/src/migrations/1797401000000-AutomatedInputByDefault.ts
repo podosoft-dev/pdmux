@@ -1,6 +1,6 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
-import { carryChoices } from "../automation/carried-choices";
+import { carryChoices, forgetCarried } from "../automation/carried-choices";
 
 /**
  * Automated input and the wake on a note are on where nobody decided (`docs/AUTOMATION.md` §1), so an off has to be
@@ -8,7 +8,7 @@ import { carryChoices } from "../automation/carried-choices";
  *
  * - `session_automation_choices`: what somebody chose for a session; a null switch follows the organization's default.
  *   Filled with what the program before this one had allowed, and with the offs the audit trail has
- *   (`automation/carried-choices.ts`).
+ *   (`automation/carried-choices.ts`). The server does that again at each start, for what the older one still changed.
  * - `session_notes.wakesByDefault`: false on every note there is, so the notes that waited before this wake nobody by
  *   the default. False is the database's own default too: a note the old program writes while it is being replaced gets
  *   it, and the new program writes true.
@@ -17,12 +17,12 @@ import { carryChoices } from "../automation/carried-choices";
  * ⚠ `session_automations` STAYS, WITH ITS ROWS. A server that goes back to the program before this one without `down`
  * finds what it had allowed, less what was switched off since (`session-switches.ts`).
  *
- * Additive, so it can be applied while the server is up. The desktop's SQLite makes the same schema from the entities
- * and fills it by the same statements (`desktop-migrate.ts`).
+ * Additive, so it can be applied while the server is up. The desktop's SQLite makes the same schema from the entities,
+ * and the server fills it at its start by the same statements.
  *
  * `down` takes both out. What was switched on since is then not allowed in the older program; it has to be allowed again.
- * Going back without `down` leaves this recorded as applied, so an upgrade after that reads nothing again: what was
- * switched in between is not seen (`docs/AUTOMATION.md` §1.1).
+ * Going back without `down` leaves this recorded as applied; what was switched off in between is read at the start after
+ * the next upgrade (`docs/AUTOMATION.md` §1.1).
  */
 export class AutomatedInputByDefault1797401000000 implements MigrationInterface {
   name = "AutomatedInputByDefault1797401000000";
@@ -55,5 +55,6 @@ export class AutomatedInputByDefault1797401000000 implements MigrationInterface 
     await queryRunner.query(`ALTER TABLE "fleet_settings" DROP COLUMN "changedAt"`);
     await queryRunner.query(`ALTER TABLE "session_notes" DROP COLUMN "wakesByDefault"`);
     await queryRunner.query(`DROP TABLE "session_automation_choices"`);
+    await forgetCarried(queryRunner);
   }
 }

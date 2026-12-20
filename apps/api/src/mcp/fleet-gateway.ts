@@ -52,6 +52,7 @@ import { GitService } from "../git/git.service";
 import { HostServicesService } from "../hosts/host-services.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
+import { KEPT_AS_CHOICE } from "../automation/carried-choices";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
 import { chosenFirst, freeSessions } from "../automation/session-pool";
@@ -75,7 +76,7 @@ import type { WorkflowRunStatus } from "../workflows/workflow.entity";
 import { approvalForReadKey, definitionForReadKey, runForReadKey, runsForReader, workflowForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
-import { drainAudit, type WorkflowDrain } from "../workflows/workflow-drain";
+import type { WorkflowDrain } from "../workflows/workflow-drain";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
@@ -714,7 +715,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const { enabled, wakeOnNotes } = change;
     // One entry for each, as the menu leaves them: the first change stands when the second is refused.
     const audit = (changed: Record<string, boolean>): void =>
-      this.deps.audit({ tool: "session_automation_set", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, ...changed } });
+      this.deps.audit({ tool: "session_automation_set", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, ...changed, ...KEPT_AS_CHOICE } });
     if (enabled !== undefined) {
       await this.dispatcher.setEnabled(this.scope, ref.hostId, target, enabled, this.switchCaller);
       audit({ enabled });
@@ -1348,8 +1349,8 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
 
   async workflowDrainSet(draining: boolean): Promise<ServerDrain & { changed: boolean }> {
     await this.assertServerAdmin("drain the server");
-    const { changed, drain } = await this.serverDrain.turn(draining, (await this.workflowActor()).name);
-    if (changed) this.deps.audit({ tool: "workflow_drain_set", target: { type: "app-settings", id: "workflow-drain" }, metadata: { draining, ...drainAudit(drain) } });
+    const { changed, drain } = await this.serverDrain.turn(draining, (await this.workflowActor()).name, (counts) =>
+      this.deps.audit({ tool: "workflow_drain_set", target: { type: "app-settings", id: "workflow-drain" }, metadata: { draining, ...counts } }));
     return { ...drain, changed };
   }
 

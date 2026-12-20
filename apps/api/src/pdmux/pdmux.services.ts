@@ -49,6 +49,7 @@ import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import { interventionAudit } from "../automation/intervention";
 import { SessionAutomationChoice } from "../automation/session-automation-choice.entity";
+import { carryOlderChoices } from "../automation/carried-choices";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { runChipResolver } from "../workflows/run-chips";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
@@ -481,8 +482,12 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     }));
   // The transfer service resumes what the previous process left behind, which
   // needs the database, so it starts once the first connection is made.
+  // ⚠ The sessions somebody closed on the version before this one come first: they are open until they are read.
   const database = new ApplicationDatabase(dataSource, {
-    start: () => fileTransfers.initialize(),
+    start: async () => {
+      await carryOlderChoices(dataSource);
+      await fileTransfers.initialize();
+    },
     stop: () => fileTransfers.close(),
   });
   superviseApplicationDatabase(services, database);

@@ -31,6 +31,7 @@ const server = process.env.DATABASE_URL?.startsWith("postgres") ? process.env.DA
   : process.env.PDMUX_MIGRATION_TEST_ISOLATED === "1" ? databaseUrl(validateEnv(process.env), "postgres") : null;
 if (server === null) console.warn("Skipped: set DATABASE_URL to a PostgreSQL server to turn the drain against it");
 
+const unrecorded = (): void => undefined;
 /** How many times the race is run: one round can pass by luck. */
 const ROUNDS = 25;
 
@@ -136,17 +137,63 @@ describe.skipIf(server === null)("the drain over two servers on PostgreSQL", () 
     const run = await a.service.runManual(ORG, id, { ...OWNER, id: "owner-counts" }, {});
     await a.drain();
     const before = Date.now();
-    const { drain } = await b.serverDrain.turn(true, "Dana");
+    const { drain } = await b.serverDrain.turn(true, "Dana", unrecorded);
     expect(drain).toMatchObject({ state: "ready", by: "Dana", running: 0, cleanups: 0, waitingForPerson: 1, standing: 0, workflowsOff: false });
     expect(Math.abs(Date.parse(drain.since!) - before)).toBeLessThan(60_000);
     const late = await a.service.runManual(ORG, id, { ...OWNER, id: "owner-counts" }, {});
     await a.drain();
     expect((await b.serverDrain.view()).queued).toBeGreaterThanOrEqual(1);
     expect((await a.run(late.id)).status).toBe("queued");
-    await b.serverDrain.turn(false, "Dana");
+    await b.serverDrain.turn(false, "Dana", unrecorded);
     await b.drain();
     expect((await a.run(late.id)).status).toBe("running");
     expect((await a.run(run.id)).status).toBe("running");
     expect((await b.engine.drainEnd())!.getTime()).toBeGreaterThanOrEqual(before);
+  });
+
+  it("[TC-PDAUTO-579] the end of the drain wakes the runs that waited in the order they were made, however many, with one job from the request", async () => {
+    const id = (await a.service.create(ORG, OWNER, holding("Many"))).id;
+    await b.turn.turn(true, "Dana");
+    const first = await a.service.runManual(ORG, id, { ...OWNER, id: "owner-many" }, {});
+    const base = await a.run(first.id);
+    const rows = Array.from({ length: 250 }, (_, index) => ({ ...base, id: randomUUID(), ownerId: `many-${index}`, createdAt: new Date(base.createdAt.getTime() + 1 + Math.floor(index / 3)) }));
+    await a.db.getRepository(WorkflowRun).insert(rows as never);
+    const order = [base, ...rows.sort((x, y) => x.createdAt.getTime() - y.createdAt.getTime() || (x.id < y.id ? -1 : 1))].map((run) => run.id);
+    a.jobs.splice(0);
+    b.jobs.splice(0);
+    b.audits.splice(0);
+    await b.serverDrain.turn(false, "Dana", unrecorded);
+    expect(b.jobs).toHaveLength(1);
+    await b.drain();
+    const started = b.audits.filter((entry) => entry.action === "workflow.run.start").map((entry) => entry.metadata?.runId);
+    expect(started.filter((run) => order.includes(String(run)))).toEqual(order);
+    await a.db.getRepository(WorkflowRun).update({ workflowId: id }, { status: "cancelled" });
+  });
+
+  it("[TC-PDAUTO-579] a run whose start waits while the switch is being turned keeps its place in its group's line", async () => {
+    const owner = { ...OWNER, id: "owner-line" };
+    const group = { concurrency: { group: "line", mode: "exclusive", waitMinutes: 30 } };
+    const made: string[] = [];
+    for (const title of ["First", "Second"]) {
+      const { id } = await a.service.create(ORG, OWNER, holding(title, group));
+      made.push((await a.service.runManual(ORG, id, owner, {})).id);
+      await a.drain();
+    }
+    const second = await a.run(made[1]!);
+    expect(second).toMatchObject({ status: "queued", lockWaiting: true });
+    expect(second.lockWaitSince).not.toBeNull();
+    const turning = b.db.createQueryRunner();
+    await turning.connect();
+    await turning.startTransaction();
+    await turning.query(`SELECT pg_advisory_xact_lock(hashtextextended('workflow-drain', 0))`);
+    const start = a.engine.start({ runId: second.id });
+    await Bun.sleep(300);
+    await turning.query(`INSERT INTO "app_setting" ("key", "value") VALUES ('workflowsDraining', 'true') ON CONFLICT ("key") DO UPDATE SET "value" = 'true'`);
+    await turning.commitTransaction();
+    await turning.release();
+    await start;
+    expect(await a.run(second.id)).toMatchObject({ status: "queued", lockWaiting: false, lockLineSince: null, lockWaitSince: second.lockWaitSince });
+    await b.turn.turn(false, "Dana");
+    await a.db.getRepository(WorkflowRun).update({ id: In(made) }, { status: "cancelled" });
   });
 });

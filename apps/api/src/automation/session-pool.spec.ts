@@ -177,7 +177,7 @@ describe("[TC-PDAUTO-485] a run looks again once it holds the session", () => {
       await run.settle();
       const step = (await run.steps(id)).get("pick");
       expect([want, step?.status, step?.code, leased]).toEqual([want, "failed", "NO_SESSION", []]);
-      expect(step?.message).toContain("only a session a person switched automated input on for");
+      expect(step?.message).toContain("only a session somebody switched automated input on for");
       expect(step?.message).toContain("switch automated input off and on again in its pane menu");
       expect(step?.message).not.toMatch(/(turned|switched|is|are) off/);
     }
@@ -230,6 +230,16 @@ describe("[TC-PDAUTO-486] what names its session follows the default, also where
     await h.dispatch.setEnabled(ORG, HOST_A, T3, false, person);
     expect(await offered()).toEqual([]);
     await h.dispatch.setEnabled(ORG, HOST_A, T3, true, person);
+    expect(await offered()).toEqual([`${HOST_A}/w3`]);
+  });
+
+  it("[TC-PDAUTO-576] a key that switches the named session on offers it as a person does; one that switches only its wake on does not", async () => {
+    const { h, offered } = await conversation();
+    const key = { ...person, name: "ci", by: "key" } as const;
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, T3, true, key);
+    expect(await offered()).toEqual([]);
+    await h.dispatch.setEnabled(ORG, HOST_A, T3, true, key);
+    expect(await h.dispatch.switches(ORG, HOST_A, T3)).toMatchObject({ enabled: true, enabledFrom: "session" });
     expect(await offered()).toEqual([`${HOST_A}/w3`]);
   });
 });

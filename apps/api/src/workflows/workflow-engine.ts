@@ -260,6 +260,10 @@ const EXEC_GRACE_MS = 60_000;
 /** Past a check's own limit before nobody answering counts: the server's wait is 5 s past it. */
 const CHECK_GRACE_MS = 30_000;
 const LEASE_TTL_MS = 30 * 60_000;
+/** How many runs are woken at once when the server's drain ends (`wakeHeld`). */
+const HELD_WOKEN = 100;
+/** How long one start of a run may be taking its sessions back before another may try (`takeSessionsBack`). */
+const TAKE_BACK_MS = 60_000;
 const AUTO_RETRY_ATTEMPTS = 3;
 const AUTO_RETRY_DELAY_MS = 5_000;
 /** What a step keeps of a command's output, from the end. */
@@ -1057,10 +1061,17 @@ function responseOutput(response: EgressResponse): Record<string, unknown> {
 
 /** ⚠ NOT "AUTOMATED INPUT IS OFF": it is on by default, and a session can be on and still not be one to choose. */
 const NO_SESSION_MESSAGE =
-  "No session was free to choose before the step's timeout. A step chooses only a session a person switched automated input on for; the organization's default is not enough. " +
+  "No session was free to choose before the step's timeout. A step chooses only a session somebody switched automated input on for, in its pane menu or with a key that named it; the organization's default is not enough. " +
   "To offer a session, switch automated input off and on again in its pane menu.";
 
 const MAY_BE_ANOTHER = "SESSION_MAY_BE_ANOTHER";
+
+/** A person typed into sessions of `run` that it would take again (`unseen`, at least one). */
+function typedInto(run: Pick<WorkflowRun, "revision">, unseen: readonly TypedSinceEnd[]): AppException {
+  const [first] = unseen;
+  const name = first?.sessionName ?? first?.sessionKey;
+  return new AppException("LEASE_INTERVENED", `A person typed into the session ${name} after the run took it; look at it, then go on from the run's page`, 409, { revision: run.revision, nodeId: first?.nodeId, typed: unseen });
+}
 
 /** A run does not take back a tmux session that may have ended since, with its number on another one now (`same-session.ts`). */
 function mayBeAnother(name: string, details: Record<string, unknown>): AppException {
@@ -1502,6 +1513,7 @@ export class WorkflowEngine {
    * when it ended. A session that is gone or held by someone else refuses the continue
    * (`SESSION_TAKEN`), and so does one a person typed into (`LEASE_INTERVENED`, `expectRead`,
    * the question a retry and a skip ask): the steps after would type over that person.
+   * While the server drains it lets go of them again, and takes them once more when it starts (`takeSessionsBack`).
    *
    * It is otherwise an ordinary run: it waits for room behind its owner's and its
    * workflow's limits, waits for a start approval when the workflow asks for one, and is
@@ -1611,7 +1623,10 @@ export class WorkflowEngine {
       throw error;
     }
     await this.queueStart(row as WorkflowRun, definition, approval);
-    if (leases.length > 0) await this.refreshWatch();
+    if (leases.length > 0) {
+      if ((await this.drain()).on) await this.letGoOfSessions();
+      await this.refreshWatch();
+    }
     return this.repos.runs.findOneOrFail({ where: { id } });
   }
 
@@ -1722,6 +1737,71 @@ export class WorkflowEngine {
     return taken;
   }
 
+  /**
+   * While the server drains, a run that has not started holds no session: it cannot start before the drain ends, and a run under way
+   * may need that session to come to its end. Only a continued run has any by then.
+   */
+  private async letGoOfSessions(): Promise<void> {
+    const waiting = await this.repos.runs.find({ where: { trigger: "continue", status: In(["pending", "queued"]) }, select: { id: true, organizationId: true } });
+    for (const { id, organizationId } of waiting) {
+      for (const { leaseId } of (await this.deps.dispatch.leasesOfRun?.(organizationId, id)) ?? []) {
+        // ⚠ ASKED FOR EACH ONE: once the drain has ended, the run may have started with it.
+        if (!(await this.drain()).on) return;
+        // The minute's sweep tries again.
+        await this.deps.dispatch.releaseLease(organizationId, leaseId).catch(() => undefined);
+      }
+    }
+  }
+
+  /**
+   * Takes the sessions a continued run let go of while the server drained, now that it starts. One that is gone, held by somebody
+   * else or typed into since it was made ends the run, with what a continue would have been refused with. False when it does not start.
+   *
+   * ⚠ ONE START OF IT AT A TIME, on whichever server: the second would find the session held, by this same run, and end it for that.
+   */
+  private async takeSessionsBack(run: WorkflowRun): Promise<boolean> {
+    if (run.trigger !== "continue" || !this.deps.dispatch.leasesOfRun) return true;
+    const [first] = (await this.letGoPicks(run)).lost;
+    if (!first) return true;
+    const turn = randomUUID();
+    const claimed = await this.deps.slots.claim([{ resource: `take-back:${run.id}`, organizationId: run.organizationId, hostId: String(first.output.hostId), kind: "flow", holderId: turn, expiresAt: new Date(this.now() + TAKE_BACK_MS) }]);
+    if (!claimed) return false;
+    try {
+      return await this.takeLost(run);
+    } finally {
+      await this.deps.slots.release(turn);
+    }
+  }
+
+  /** The picks of a run whose lease is gone (`lost`), and the leases it has that none of its picks names. */
+  private async letGoPicks(run: WorkflowRun): Promise<{ steps: WorkflowStep[]; lost: ReturnType<typeof heldPicks>; strays: string[] }> {
+    const steps = await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } });
+    const held = ((await this.deps.dispatch.leasesOfRun?.(run.organizationId, run.id)) ?? []).map((lease) => lease.leaseId);
+    const picks = heldPicks(steps);
+    return { steps, lost: picks.filter((pick) => !held.includes(pick.output.leaseId)), strays: held.filter((leaseId) => !picks.some((pick) => pick.output.leaseId === leaseId)) };
+  }
+
+  private async takeLost(run: WorkflowRun): Promise<boolean> {
+    const { steps, lost, strays } = await this.letGoPicks(run);
+    // Taken by a start whose server stopped before it was written down.
+    if (lost.length > 0) for (const leaseId of strays) await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
+    let taken: Awaited<ReturnType<WorkflowEngine["leaseCarried"]>>;
+    try {
+      const typed = await this.typedSinceTaken(run, steps, lost);
+      if (typed.length > 0) throw typedInto(run, typed);
+      taken = await this.leaseCarried(run, lost, run.id);
+    } catch (error: unknown) {
+      if (!(error instanceof AppException)) throw error;
+      await this.finishRun(run, "failed", error.code, error.message, run.revision);
+      return false;
+    }
+    for (const lease of taken) await this.repos.steps.update({ id: lease.stepId }, stepPatch({ output: lease.output, updatedAt: this.date() }));
+    if (await this.repos.runs.existsBy({ id: run.id, status: "queued" })) return true;
+    // Cancelled meanwhile, by somebody who may have read the steps before these sessions were on them.
+    for (const lease of taken) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
+    return false;
+  }
+
   /** The start job: a queued run takes its owner's authority and begins, or keeps waiting for room. */
   async start(payload: unknown): Promise<void> {
     if (isRecord(payload) && typeof payload.workflowId === "string" && payload.scheduled === true) {
@@ -1730,6 +1810,10 @@ export class WorkflowEngine {
     }
     if (isRecord(payload) && payload.event !== undefined) {
       await this.fireEvent(payload.event);
+      return;
+    }
+    if (isRecord(payload) && payload.drainEnded !== undefined) {
+      await this.wakeHeld(payload.drainEnded);
       return;
     }
     const runId = isRecord(payload) && typeof payload.runId === "string" ? payload.runId : null;
@@ -1756,6 +1840,7 @@ export class WorkflowEngine {
       await this.finishRun(run, "failed", "OWNER_UNAUTHORIZED", "The workflow's owner no longer has access to this fleet");
       return;
     }
+    if (!(await this.takeSessionsBack(run))) return;
     // ⚠ THE PLACE IS TAKEN HERE, with the count in the same statement; the read above only spares the work.
     const patch = { status: "running", revision: run.revision + 1, ownerTier: tier, startedAt: this.date(), updatedAt: this.date(), ...(await this.startDue(run, definition)) } as const;
     const group = groupOfRun(run, definition, drainEndOf(drain));
@@ -1875,14 +1960,35 @@ export class WorkflowEngine {
   }
 
   /**
-   * A person turned the drain. On: nobody stands in a lock group's line meanwhile, where a wait runs out. Off: every queued run
-   * looks again, oldest first. One this server does not get to is found by the minute's sweep.
+   * A person turned the drain. On: nobody stands in a lock group's line meanwhile, where a wait runs out, and no run that waits
+   * holds a session. Off: every queued run looks again, oldest first.
+   *
+   * ⚠ THE REQUEST ONLY ASKS FOR THAT (`wakeHeld`): thousands may wait, and whoever turned it waits for the answer.
    */
   async drainTurned(on: boolean): Promise<void> {
-    if (on) await leaveLines(this.repos.runs);
-    else for (const run of await wakeable(this.repos.runs).addOrderBy("run.id", "ASC").select(["run.id", "run.revision", "run.createdAt"]).getMany()) await this.wakeRun(run);
+    if (on) {
+      await leaveLines(this.repos.runs);
+      await this.letGoOfSessions();
+    } else await this.enqueue(FLOW_START_JOB, { drainEnded: null }, {});
     const waiting = await this.repos.runs.createQueryBuilder("run").select("run.organizationId", "id").distinct(true).where(`"run"."status" = 'queued'`).getRawMany<{ id: string }>();
     for (const { id } of waiting) this.changed(id);
+  }
+
+  /**
+   * Wakes the runs the drain held back, a part at a time: each part's start jobs go into the queue before the job for the next,
+   * so the runs look for a place in the order they were made. `after` is the last run of the part before.
+   *
+   * Nothing is lost where this stops, with its server or because the drain was turned on again: a run that was not woken is
+   * still queued, and the minute's sweep or the next end of a drain finds it.
+   */
+  private async wakeHeld(after: unknown): Promise<void> {
+    if ((await this.drain()).on) return;
+    const held = wakeable(this.repos.runs).addOrderBy("run.id", "ASC").select(["run.id", "run.revision", "run.createdAt"]).take(HELD_WOKEN);
+    if (isRecord(after)) held.andWhere("(run.createdAt > :madeAt OR (run.createdAt = :madeAt AND run.id > :madeId))", { madeAt: new Date(String(after.createdAt)), madeId: String(after.id) });
+    const runs = await held.getMany();
+    for (const run of runs) await this.wakeRun(run);
+    const last = runs.at(-1);
+    if (last && runs.length === HELD_WOKEN) await this.enqueue(FLOW_START_JOB, { drainEnded: { createdAt: last.createdAt.toISOString(), id: last.id } }, {});
   }
 
   /** Takes a queued run out of its lock group's line; whoever stood behind it looks again. */
@@ -1906,7 +2012,7 @@ export class WorkflowEngine {
     this.expectRevision(run, expected);
     const use = groupUseOf(run);
     // Before the line: the drain took it out of there.
-    if (run.status === "queued" && (await this.drain()).on) throw drainRefusal(run.revision);
+    if (run.status === "queued" && (await this.drain()).on) throw drainRefusal(run.revision, "queued");
     if (run.status !== "queued" || !run.lockWaiting || !use) throw new AppException("GROUP_NOT_WAITING", "This run is not waiting for its lock group", 409, { revision: run.revision });
     const { definition } = await this.runDefinition(run);
     if (await this.ownerFull(run)) throw new AppException("OWNER_RUN_LIMIT", `The workflow's owner already has ${OWNER_RUN_CAP} runs going; try again once one of them has ended`, 409, { revision: run.revision });
@@ -3849,8 +3955,13 @@ export class WorkflowEngine {
   async typedSinceEnd(run: WorkflowRun, known?: readonly WorkflowStep[], taken?: readonly WorkflowStep[]): Promise<TypedSinceEnd[]> {
     if (!FINAL_RUN.includes(run.status)) return [];
     const steps = known ?? (await this.repos.steps.find({ where: { runId: run.id }, order: { createdAt: "ASC" } }));
+    return this.typedSinceTaken(run, steps, taken ?? steps);
+  }
+
+  /** As `typedSinceEnd`, of a run in any state: the typing into the sessions of `taken` since the run took them. */
+  private async typedSinceTaken(run: WorkflowRun, steps: readonly WorkflowStep[], taken: readonly WorkflowStep[]): Promise<TypedSinceEnd[]> {
     const typed: TypedSinceEnd[] = [];
-    for (const pick of heldPicks(taken ?? steps)) {
+    for (const pick of heldPicks(taken)) {
       const session = pickedSession(pick);
       const view = await this.deps.hosts.getView(run.organizationId, session.hostId).catch((error: unknown) => {
         // A host that is gone holds no session to take. ⚠ Any other failure is not "nobody typed".
@@ -3886,10 +3997,7 @@ export class WorkflowEngine {
   private async expectRead(run: WorkflowRun, steps: readonly WorkflowStep[], seen: readonly SeenTyping[], taken?: readonly WorkflowStep[]): Promise<SeenTyping[]> {
     const typed = await this.typedSinceEnd(run, steps, taken);
     const unseen = unseenTyping(typed, seen);
-    if (unseen[0]) {
-      const name = unseen[0].sessionName ?? unseen[0].sessionKey;
-      throw new AppException("LEASE_INTERVENED", `A person typed into the session ${name} after the run took it; look at it, then go on from the run's page`, 409, { revision: run.revision, nodeId: unseen[0].nodeId, typed: unseen });
-    }
+    if (unseen.length > 0) throw typedInto(run, unseen);
     return typed.map((one) => ({ nodeId: one.nodeId, ...(one.pass !== undefined ? { pass: one.pass } : {}), seen: one.typedAt }));
   }
 
@@ -6675,7 +6783,10 @@ export class WorkflowEngine {
     }
     await this.agentRuns.sweep();
     await this.sweepGroups();
-    const startable = (await this.drain()).on ? [] : await wakeable(this.repos.runs).andWhere("run.updatedAt < :stale", { stale }).take(100).getMany();
+    const draining = (await this.drain()).on;
+    // One that was made, or approved, while the drain was being turned on.
+    if (draining) await this.letGoOfSessions();
+    const startable = draining ? [] : await wakeable(this.repos.runs).andWhere("run.updatedAt < :stale", { stale }).take(100).getMany();
     for (const run of startable) await this.wakeRun(run);
     // A running run with nothing in flight lost its advance: move it on.
     for (const run of await this.repos.runs.find({ where: { status: "running", updatedAt: LessThan(stale) }, take: 100 })) {

@@ -13,6 +13,7 @@ import { refusesAccess } from "../terminal/terminal-access";
 import { asPersonal, audit, ownPersonalBesides, sessionFor } from "../pdmux/pdmux.http";
 import { PDMUX } from "../pdmux/pdmux.services";
 import { isReadKey } from "../workflows/run-redaction";
+import { KEPT_AS_CHOICE } from "./carried-choices";
 import { dispatchForReadKey } from "./dispatch-redaction";
 import type { MuxSessionDto } from "../terminal/dto/terminal-mux.dto";
 import {
@@ -206,7 +207,7 @@ export const automationHttpPlugin: AppPlugin = (context) => {
       const { enabled, wakeOnNotes } = input;
       assertSwitchChange({ enabled, wakeOnNotes });
       const organizationId = await scopeFor(session, params.hostId, target, "home");
-      const about = () => ({ type: "host", id: params.hostId, metadata: { backend: target.backend, sessionKey: target.sessionKey } });
+      const about = () => ({ type: "host", id: params.hostId, metadata: { backend: target.backend, sessionKey: target.sessionKey, ...KEPT_AS_CHOICE } });
       if (enabled !== undefined) {
         await audit(pdmux, request, session, enabled ? "session.automation.enable" : "session.automation.disable",
           () => dispatches.setEnabled(organizationId, params.hostId, target, enabled, switchCaller(session)), about);

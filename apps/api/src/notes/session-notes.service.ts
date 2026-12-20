@@ -7,7 +7,7 @@ import { AppException } from "../common/app-exception";
 import { wellFormed } from "../common/text-cut";
 import { isUniqueViolation } from "../automation/automation-slots";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
-import { HEARTBEAT_SESSIONS_MAX } from "../claims/claims.service";
+import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
 import { ProductLogger } from "../logging/product-logger";
 import type { NoticeLocale } from "../notifications/notice-copy";
 import { endedSince, readExchange, readExchanges, type ExchangePage, type ExchangesPage } from "./note-exchange";

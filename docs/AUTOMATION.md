@@ -54,7 +54,7 @@ how the two stand and where each comes from (§5).
 
 | To keep automated input out of | Do this |
 |---|---|
-| one session | turn off *Allow automated input* in its pane's menu, or `session_automation_set` over MCP. It ends a hold on the session, and stays off whatever the default becomes and over a restart of pdmux. A tmux session's off ends with the session: after its tmux server restarts, the new one follows the default |
+| one session | turn off *Allow automated input* in its pane's menu, or `session_automation_set` over MCP. It ends a hold on the session, and stays off whatever the default becomes and over a restart of pdmux. A tmux session's off ends with the session, with one exception on the safe side: after a restart of tmux, a session with the same number can be off too (below) |
 | every session nobody chose for | turn off *Allow automated input in every session* in the fleet settings (Automation), or `automation_defaults_set` over MCP with an admin key. Sessions somebody turned on by themselves stay on |
 | the organization, for now | *Pause automated input* in the fleet settings. It also stops the sessions that were turned on by themselves |
 | one host | `"dispatch": false` in its agent's config file |
@@ -74,22 +74,32 @@ each of the two switches. A person can switch it on again, and so can a key of t
 open to keys: on where nobody chose, off, and on again after an off that a key made. pdmux keeps for each switch whether
 a person or a key chose it (`enabledByKey`, `wakeOnNotesByKey`); a key that repeats a person's off does not take it over.
 
+**A session a key switched on by itself counts like one a person switched on**: a workflow may choose it and go back to it
+(§5.1 and §5.2 of [WORKFLOWS.md](WORKFLOWS.md)). Only the organization's default does not count. A key that may switch a session on may as well type
+into it by its name.
+
 A pane whose session its host has not reported yet, for some seconds after it was opened, shows the two switches as
 not known, and neither can be changed until then.
 
-- A tmux session's choice ends with the session (§4). One that is off has to be turned off again after its tmux
-  server restarted; to keep a host out for good, use its agent's config.
+- A tmux session's choice ends with the session (§4): tmux gives the number of a session that ended to a new one. An **on** ends
+  with the first report of the host without the session. An **off** ends with the first report that names another tmux
+  session of the host and not this one, or after a day of reports without any tmux session. A report without any is no
+  proof that they ended: the agent sends the same while the tmux program is being upgraded, and the sessions are there
+  again a moment later. So an off is never lost to that. The price: where tmux restarts, a new session that gets the number of one that was
+  off is off too, until it ends or somebody turns it on. The others have to be turned off again; to keep a host
+  out for good, use its agent's config.
 - A host that moves to another organization keeps only what was turned **off** for its sessions. What the first
   organization turned on does not hold in the second, whose default decides.
 - Up to 0.27.0 a session took input only after somebody allowed it. Those sessions stay on after the update. One that
   was allowed and then switched off stays off: 0.27.0 kept no row for it, so the update reads the last change of each
-  session from the audit trail. Where the trail does not have it (audit was off, or the entry is older than
+  session from the audit trail. Every start of the server does that again for the changes since, so what somebody switches off
+  on the old server between the migration and its replacement is kept too. Where the trail does not have it (audit was off, or the entry is older than
   `AUDIT_LOG_RETENTION_DAYS`), nobody has decided and the organization's default holds. An old entry names a tmux session
   by its number, so a session that has the number by now is off as well, until somebody switches it on.
 - A server that goes back to 0.27.0 reads only the sessions that were allowed then and not turned off since
-  (`session_automations`). What somebody switches there is not seen by a later update to the new version, because the
-  update runs once: a session switched off in between is on again if it was on before, and one allowed in between follows
-  the default. Look at the switches after such an update. A database restored from before the first update starts over.
+  (`session_automations`). What somebody switches **off** there stays off after the next update, read from the audit trail as above. What
+  somebody allows there is on after it, except for a session that was turned off before the server went back: that one stays off. A
+  database restored from before the first update starts over.
 
 A workflow's `agent.run` ([WORKFLOWS.md](WORKFLOWS.md) §3.21) writes into no session: it runs Claude as a job of the host's agent and waits for its end, so
 what the agent checks before it writes into a session (§2) does not apply to it, and there is no terminal of it to look at. The run page shows what it does.

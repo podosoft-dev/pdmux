@@ -1,4 +1,4 @@
-import { In, type Repository } from "typeorm";
+import { In, IsNull, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import type { FleetSettings } from "../fleet/fleet-settings";
@@ -183,15 +183,27 @@ export class SessionSwitches {
     });
   }
 
-  /** The host's tmux sessions that are not `live` any more lose what was chosen for them. Returns how many did. */
-  async forgetEndedTmux(hostId: string, live: ReadonlySet<string>): Promise<number> {
+  /**
+   * The host's tmux sessions that are not `live` any more lose what was chosen for them: an on at once, an off once
+   * `offsToo` (`OffLife`). Returns for how many sessions something changed.
+   */
+  async forgetEndedTmux(hostId: string, live: ReadonlySet<string>, offsToo: boolean): Promise<number> {
     const rows = await this.choices.find({ where: { hostId, backend: "tmux" } });
-    const ended = rows.filter((row) => !live.has(row.sessionKey)).map((row) => row.sessionKey);
+    const keeps = (row: SessionAutomationChoice): boolean =>
+      !offsToo && (row.enabled === false || row.wakeOnNotes === false) && row.enabled !== true && row.wakeOnNotes !== true;
+    const ended = rows.filter((row) => !live.has(row.sessionKey) && !keeps(row)).map((row) => row.sessionKey);
     if (ended.length === 0) return 0;
     const gone = { hostId, backend: "tmux" as const, sessionKey: In(ended) };
     await this.choices.manager.transaction(async (manager) => {
       await manager.withRepository(this.older).delete(gone);
-      await manager.withRepository(this.choices).delete(gone);
+      const choices = manager.withRepository(this.choices);
+      if (offsToo) {
+        await choices.delete(gone);
+        return;
+      }
+      await choices.update({ ...gone, enabled: true }, { enabled: null, enabledByKey: null });
+      await choices.update({ ...gone, wakeOnNotes: true }, { wakeOnNotes: null, wakeOnNotesByKey: null });
+      await choices.delete({ ...gone, enabled: IsNull(), wakeOnNotes: IsNull() });
     });
     return ended.length;
   }

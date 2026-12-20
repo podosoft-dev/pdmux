@@ -48,11 +48,17 @@ export async function readDrain(manager: EntityManager): Promise<DrainState> {
   return { on: row.value === "true", at: new Date(row.updatedAt), by: rows.find((candidate) => candidate.key === TURNED_BY)?.value ?? null };
 }
 
-/** Why a start that cannot wait in the queue is refused while the server drains. */
-export function drainRefusal(revision: number): AppException {
+/**
+ * Why a start that cannot wait in the queue is refused while the server drains. An `ended` run was to go on at one of its
+ * steps; a `queued` one was to start before its turn, and has no step yet.
+ */
+export function drainRefusal(revision: number, run: "ended" | "queued" = "ended"): AppException {
+  const instead = run === "queued"
+    ? "This run stays in the queue and starts by itself once it does"
+    : "Try again once it does, or continue the run from this step, which waits in the queue";
   return new AppException(
     "SERVER_DRAINING",
-    "The server starts no runs now: an administrator holds new ones back, for an upgrade for example. Try again once it does, or continue the run from this step, which waits in the queue",
+    `The server starts no runs now: an administrator holds new ones back, for an upgrade for example. ${instead}`,
     409,
     { revision },
   );

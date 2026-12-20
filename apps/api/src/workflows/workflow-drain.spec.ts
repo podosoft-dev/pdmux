@@ -1,6 +1,8 @@
-import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 
-import { DrainSwitch } from "./drain-switch";
+import { AppException } from "../common/app-exception";
+import { DrainSwitch, NEVER_DRAINED } from "./drain-switch";
 import { closeEngines, dropSchema, HOST, holding, ORG, OWNER, refusalOf, running } from "./run-places.fixture";
 import { drainFixture, type DrainFixture } from "./workflow-drain.fixture";
 import { WorkflowEngine } from "./workflow-engine";
@@ -41,8 +43,9 @@ async function tick(h: DrainFixture, workflowId: string): Promise<void> {
 }
 const statuses = async (h: DrainFixture, ids: string[]): Promise<string[]> => Promise.all(ids.map(async (id) => (await h.run(id)).status));
 const runsOf = (h: DrainFixture, workflowId: string): Promise<WorkflowRun[]> => h.db.getRepository(WorkflowRun).find({ where: { workflowId }, order: { createdAt: "ASC" } });
-const on = async (h: DrainFixture): Promise<void> => { await h.serverDrain.turn(true, "Dana"); await h.drain(); };
-const off = async (h: DrainFixture): Promise<void> => { await h.serverDrain.turn(false, "Dana"); await h.drain(); };
+const unrecorded = (): void => undefined;
+const on = async (h: DrainFixture): Promise<void> => { await h.serverDrain.turn(true, "Dana", unrecorded); await h.drain(); };
+const off = async (h: DrainFixture): Promise<void> => { await h.serverDrain.turn(false, "Dana", unrecorded); await h.drain(); };
 
 /** One command, then a clean-up command when it fails. */
 const tidied = (name: string, command: string): Json => {
@@ -165,7 +168,11 @@ describe("[TC-PDAUTO-524] a drained server starts no run and ends those it has",
     const place = (await h.run(second)).lockWaitSince;
     await on(h);
     expect(await h.run(second)).toMatchObject({ lockWaiting: false, lockWaitSince: place });
-    expect(await refusalOf(h.service.startNow(ORG, second, OWNER, (await h.run(second)).revision))).toMatchObject({ code: "SERVER_DRAINING" });
+    const refused = await h.service.startNow(ORG, second, OWNER, (await h.run(second)).revision).catch((error: unknown) => error);
+    expect(refused).toMatchObject({ code: "SERVER_DRAINING" });
+    // It has no step to continue from, and needs nothing done: it starts by itself.
+    expect((refused as AppException).message).toContain("This run stays in the queue and starts by itself");
+    expect((refused as AppException).message).not.toContain("continue the run");
     for (let hour = 0; hour < 3; hour++) {
       await h.pass(60 * MINUTE);
       await h.engine.sweep();
@@ -214,7 +221,7 @@ describe("[TC-PDAUTO-525] nothing that came during a drain is lost", () => {
 
     await h.turn.turn(false, "Dana");
     await restarted.drainTurned(false);
-    for (const job of h.jobs.splice(0).filter((entry) => entry.name === "pdmux.flow.start")) await restarted.start(job.payload);
+    for (let job = h.jobs.shift(); job; job = h.jobs.shift()) if (job.name === "pdmux.flow.start") await restarted.start(job.payload);
     expect(started).toEqual(order);
     expect(switches(await h.db.getRepository(Workflow).find({ order: { id: "ASC" } }))).toEqual(switches(before));
   });
@@ -346,12 +353,91 @@ describe("[TC-PDAUTO-527] the switch", () => {
   it("[TC-PDAUTO-527] it is the same after a restart, and turning it the way it is changes neither who turned it nor when", async () => {
     const h = await drainFixture();
     expect(await h.turn.turn(false, "Nobody")).toBe(false);
-    expect((await h.serverDrain.turn(true, "Dana")).changed).toBe(true);
+    expect((await h.serverDrain.turn(true, "Dana", unrecorded)).changed).toBe(true);
     const at = new Date(h.clock.now).toISOString();
     h.clock.now += MINUTE;
-    expect(await h.serverDrain.turn(true, "Kim")).toMatchObject({ changed: false, drain: { state: "ready", since: at, by: "Dana" } });
+    expect(await h.serverDrain.turn(true, "Kim", unrecorded)).toMatchObject({ changed: false, drain: { state: "ready", since: at, by: "Dana" } });
     expect(await new DrainSwitch(h.db.manager).read()).toEqual({ on: true, at: new Date(at), by: "Dana" });
-    expect((await h.serverDrain.turn(false, "Kim")).drain).toMatchObject({ state: "off", since: null, by: null });
+    expect((await h.serverDrain.turn(false, "Kim", unrecorded)).drain).toMatchObject({ state: "off", since: null, by: null });
     expect(await h.engine.drainEnd()).toEqual(new Date(h.clock.now));
+  });
+});
+
+/** `count` runs of `workflowId` that wait, each of an owner of its own, `together` of them made in the same moment. In the order they start. */
+async function waiting(h: DrainFixture, workflowId: string, count: number, together = 1): Promise<string[]> {
+  const first = await h.run(await go(h, workflowId));
+  const rows = Array.from({ length: count }, (_, index) => ({ ...first, id: randomUUID(), ownerId: `owner-${index}`, createdAt: new Date(first.createdAt.getTime() + 1_000 + Math.floor(index / together)) }));
+  const runs = h.db.getRepository(WorkflowRun);
+  for (let at = 0; at < rows.length; at += 50) await runs.insert(rows.slice(at, at + 50) as Parameters<typeof runs.insert>[0]);
+  return [first, ...rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1))].map((run) => run.id);
+}
+/** Grows by one for each run that is woken. */
+const revisions = async (h: DrainFixture): Promise<number> => Number(await h.db.getRepository(WorkflowRun).sum("revision"));
+const startedIn = (h: DrainFixture): unknown[] => h.audits.filter((entry) => entry.action === "workflow.run.start").map((entry) => entry.metadata?.runId);
+
+describe("[TC-PDAUTO-579] the end of a drain with many runs waiting", () => {
+  it("[TC-PDAUTO-579] asks for their starts with one job, and they start in the order they were made", async () => {
+    const h = await drainFixture();
+    const id = await make(h, holding("Many"));
+    await on(h);
+    const order = await waiting(h, id, 250, 3);
+    const before = await revisions(h);
+    h.jobs.splice(0);
+    await h.serverDrain.turn(false, "Dana", unrecorded);
+    // Nothing that grows with the runs is in the request.
+    expect([h.jobs.length, await revisions(h)]).toEqual([1, before]);
+    await h.drain();
+    expect(startedIn(h)).toEqual(order);
+  });
+
+  it("[TC-PDAUTO-579] a server that stops in the middle loses none: the sweeps go on where it was, oldest first", async () => {
+    const h = await drainFixture();
+    const id = await make(h, holding("Many"));
+    await on(h);
+    const order = await waiting(h, id, 250);
+    await h.serverDrain.turn(false, "Dana", unrecorded);
+    await h.engine.start(h.jobs.shift()!.payload);
+    // It ends after 30 starts, and its queue with it.
+    for (const job of h.jobs.splice(0).slice(0, 30)) await h.engine.start(job.payload);
+    h.jobs.splice(0);
+    expect(startedIn(h)).toEqual(order.slice(0, 30));
+    for (let sweeps = 0; sweeps < 3; sweeps++) {
+      h.clock.now += 10 * MINUTE;
+      await h.engine.sweep();
+      await h.drain();
+    }
+    expect(startedIn(h)).toEqual(order);
+  });
+
+  it("[TC-PDAUTO-579] turned on again in the middle, it wakes no more, and the next end of it wakes them all", async () => {
+    const h = await drainFixture();
+    const id = await make(h, holding("Many"));
+    await on(h);
+    const order = await waiting(h, id, 250);
+    const before = await revisions(h);
+    await h.serverDrain.turn(false, "Dana", unrecorded);
+    await h.engine.start(h.jobs.shift()!.payload);
+    const woken = (await revisions(h)) - before;
+    await on(h);
+    expect([woken < order.length, (await revisions(h)) - before, startedIn(h)]).toEqual([true, woken, []]);
+    await off(h);
+    expect(startedIn(h)).toEqual(order);
+  });
+
+  it("[TC-PDAUTO-579] a run that reads the switch just before it is turned keeps its place in its group's line", async () => {
+    const h = await drainFixture();
+    const group = { concurrency: { group: "release", mode: "exclusive", waitMinutes: 30 } };
+    const held = await go(h, await make(h, holding("First", group)));
+    const second = await go(h, await make(h, holding("Second", group)));
+    const third = await go(h, await make(h, holding("Third", group)));
+    const place = (await h.run(second)).lockWaitSince;
+    await on(h);
+    h.clock.now += MINUTE;
+    spyOn(h.turn, "read").mockResolvedValueOnce(NEVER_DRAINED);
+    await h.engine.start({ runId: second });
+    expect(await h.run(second)).toMatchObject({ status: "queued", lockWaiting: false, lockLineSince: null, lockWaitSince: place });
+    await off(h);
+    await h.choose(held, "ok");
+    expect(await statuses(h, [held, second, third])).toEqual(["succeeded", "running", "queued"]);
   });
 });

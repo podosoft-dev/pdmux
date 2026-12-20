@@ -24,7 +24,6 @@ import { conversationQuery, StepConversations } from "./step-conversation";
 import { WorkflowDecisionDto, WorkflowDrainDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, subjectGiven, traceGivenOf } from "./trace-input";
-import { drainAudit } from "./workflow-drain";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
 import { LEASE_NEEDS_PERSON, runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
@@ -232,8 +231,8 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .put("/workflows/drain", async ({ request, body }) => {
       const session = await pdmux.auth.requireAdmin(request);
       const { draining } = dto(WorkflowDrainDto, body);
-      const result = await drain.turn(draining, actorOf(session).name);
-      if (result.changed) await pdmux.audit.recordRequest(draining ? "workflow.drain.start" : "workflow.drain.end", request, session, { type: "app-settings", id: "workflow-drain", metadata: drainAudit(result.drain) });
+      const result = await drain.turn(draining, actorOf(session).name, (counts) =>
+        pdmux.audit.recordRequest(draining ? "workflow.drain.start" : "workflow.drain.end", request, session, { type: "app-settings", id: "workflow-drain", ...(counts ? { metadata: counts } : {}) }));
       return { drain: result.drain };
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {

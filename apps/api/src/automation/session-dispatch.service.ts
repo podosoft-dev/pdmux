@@ -17,6 +17,7 @@ import type { AutomationSlot } from "./automation-slot.entity";
 import { aiStartResource, leaseResource, sessionResource, type AutomationSlots } from "./automation-slots";
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import { isNoteLine, isNoteNudge } from "./note-line";
+import { OffLife } from "./off-life";
 import { submittedByPdmux } from "./own-prompt";
 import type { SessionAutomationChoice } from "./session-automation-choice.entity";
 import type { SessionAutomation } from "./session-automation.entity";
@@ -355,6 +356,7 @@ export class SessionDispatchService {
   private readonly switchStore: SessionSwitches;
   /** The tmux sessions each host's last report listed. Missing until the first one after a start. */
   private readonly tmuxListed = new Map<string, ReadonlySet<string>>();
+  private readonly offLife: OffLife;
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -367,6 +369,7 @@ export class SessionDispatchService {
     private readonly now: () => number = Date.now,
   ) {
     this.switchStore = new SessionSwitches(repos.choices, repos.automations, settings, now);
+    this.offLife = new OffLife(now);
   }
 
   /** How a run's chip is worded (`RunChipResolver`); without it a session shows no run chip. */
@@ -722,8 +725,9 @@ export class SessionDispatchService {
   }
 
   /**
-   * A tmux session the host no longer reports loses what somebody chose for it, its lease
-   * ends, and what is still queued for it is refused (`SESSION_GONE`).
+   * A tmux session the host no longer reports loses what somebody switched on for it, its lease
+   * ends, and what is still queued for it is refused (`SESSION_GONE`). What somebody switched
+   * off goes with it only once the reports prove that it ended (`OffLife`).
    *
    * ⚠ tmux NUMBERS SESSIONS FROM `$0` ON EVERY SERVER, so a tmux id names a session only
    * while the host keeps reporting it. Kept past that, the permission passes to whatever
@@ -745,7 +749,7 @@ export class SessionDispatchService {
   private async forgetEndedTmux(hostId: string, sessions: MuxSession[]): Promise<void> {
     const live = new Set(sessions.map((session) => sessionKeyOf(session, "tmux")).filter((key): key is string => key !== null));
     const listed = this.tmuxListed.get(hostId);
-    const forgotten = await this.switchStore.forgetEndedTmux(hostId, live);
+    const forgotten = await this.switchStore.forgetEndedTmux(hostId, live, this.offLife.over(hostId, sessions));
     const leases = (await this.slots.forHosts([hostId], "lease")).filter((slot) => {
       const parsed = parseSessionResource(slot.resource, "lease");
       return parsed?.backend === "tmux" && !live.has(parsed.sessionKey);

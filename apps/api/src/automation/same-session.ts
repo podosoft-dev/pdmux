@@ -25,8 +25,10 @@ export interface HeldBefore {
  *
  * ⚠ A tmux ID NAMES A SESSION ONLY WHILE ITS SERVER RUNS: the next server numbers from `$0` again, and automated input
  * is on by default, so without this a run types into whoever has `$1` now. Its creation time settles it where both
- * sides know it. Otherwise only a person's own switch counts: it ends with the session (`forgetEndedTmux`), and a new
- * session with the number has it only if a person switched that one on. A native key is never used again.
+ * sides know it. Otherwise only an on that was chosen for the session itself counts, by a person or by a key that named it:
+ * it ends with the session (`forgetEndedTmux`), and a new session with the number has one only if somebody switched that one
+ * on. ⚠ ASKED OF A SESSION THAT TAKES INPUT: an off is chosen for the session too, and may outlive it (`off-life.ts`). The
+ * lease the run takes first is refused there. A native key is never used again.
  */
 export function sameSession(held: HeldBefore, now: { createdAt: number | null; enabledFrom: SwitchSource | undefined }): boolean {
   if (held.backend === "native") return true;

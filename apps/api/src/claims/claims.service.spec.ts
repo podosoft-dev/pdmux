@@ -12,7 +12,8 @@ import { AddClaimLeases1792850000000 } from "../migrations/1792850000000-AddClai
 import { WidenClaimIssue1792880000000 } from "../migrations/1792880000000-WidenClaimIssue";
 import { AddClaimLifetime1797400800000 } from "../migrations/1797400800000-AddClaimLifetime";
 import { claimOverlapKey } from "./claim-notices";
-import { CLAIMS_PER_ORGANIZATION, HEARTBEAT_SESSIONS_MAX, type ClaimCompare, type ClaimSessionRef } from "./claims.service";
+import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
+import { CLAIMS_PER_ORGANIZATION, type ClaimCompare, type ClaimSessionRef } from "./claims.service";
 import {
   claimsHarness,
   HOST_A,

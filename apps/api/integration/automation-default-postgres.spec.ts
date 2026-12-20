@@ -4,8 +4,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { DataSource, type DataSourceOptions } from "typeorm";
 
-import { carryChoices } from "../src/automation/carried-choices";
-import { CARRIED, OLDER_SESSIONS, olderTrail } from "../src/automation/carried-choices.fixture";
+import { carryChoices, carryOlderChoices } from "../src/automation/carried-choices";
+import { addTrail, CARRIED, OLDER_SESSIONS, olderTrail, replacedInTurn } from "../src/automation/carried-choices.fixture";
 import { SessionAutomationChoice } from "../src/automation/session-automation-choice.entity";
 import { SessionAutomation } from "../src/automation/session-automation.entity";
 import { SessionSwitches, type SwitchCaller, type SwitchState } from "../src/automation/session-switches";
@@ -120,14 +120,6 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
   it("[TC-PDAUTO-541] what was switched off before it stays off, by the last change the audit trail has of each session", async () => {
     const other = { id: randomUUID(), organizationId: "org-carried", label: "build-2" };
     await db.getRepository(Host).insert(other);
-    const add = async (rows: ReturnType<typeof olderTrail>): Promise<void> => {
-      for (const row of rows) {
-        await db.query(
-          `INSERT INTO "audit_logs" ("id", "action", "actorId", "actorName", "targetType", "targetId", "metadata", "createdAt") VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-          [row.id, row.action, row.actorId, row.actorName, row.targetType, row.targetId, row.metadata && JSON.stringify(row.metadata), row.createdAt],
-        );
-      }
-    };
     const carried = async (): Promise<Map<string, unknown>> =>
       new Map((await db.getRepository(SessionAutomationChoice).findBy({ hostId: other.id })).map((row) => [row.sessionKey, [row.enabled, row.enabledByKey, row.wakeOnNotes, row.wakeOnNotesByKey]]));
     await migrate("down");
@@ -139,7 +131,7 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     for (const { backend, sessionKey, allowed } of OLDER_SESSIONS) {
       if (allowed) await db.getRepository(SessionAutomation).insert({ organizationId: other.organizationId, hostId: other.id, backend, sessionKey, enabledById: pat.id, enabledByName: pat.name, ...allowed });
     }
-    await add(olderTrail(other.id, new Date("2026-12-01T00:00:00.000Z")));
+    await addTrail(db, olderTrail(other.id, new Date("2026-12-01T00:00:00.000Z")));
     // Everything else a server records, which the statements do not read.
     await db.query(`INSERT INTO "audit_logs" ("id", "action", "targetType", "targetId", "metadata", "createdAt")
       SELECT gen_random_uuid(), 'host.update', 'host', $1, '{"backend":"tmux","sessionKey":"$20"}', now() - n * interval '1 minute' FROM generate_series(1, 20000) AS n`, [other.id]);
@@ -148,14 +140,32 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     expect(await carried()).toEqual(new Map(CARRIED));
     expect(await db.getRepository(SessionAutomationChoice).findOneByOrFail({ hostId: other.id, sessionKey: "$4" })).toMatchObject({ organizationId: "org-carried", decidedById: "u1", decidedByName: "MCP" });
 
+    // As the migration reads the trail, and as every start after it does.
     const statements: string[] = [];
-    await carryChoices({ query: async (sql) => void statements.push(sql), hasTable: async () => true }, "postgres");
-    for (const sql of statements.slice(1)) {
+    for (const read of [[], [{ value: "" }]]) await carryChoices({ query: async (sql) => (statements.push(sql), read), hasTable: async () => true }, "postgres");
+    const reading = statements.filter((sql) => sql.includes('"audit_logs"'));
+    expect(reading).toHaveLength(6);
+    for (const sql of reading) {
       const plan = ((await db.query(`EXPLAIN ${sql}`)) as { "QUERY PLAN": string }[]).map((row) => row["QUERY PLAN"]).join("\n");
       expect(plan).toContain("IDX_audit_logs_action_createdAt");
       expect(plan).not.toContain("Seq Scan on audit_logs");
     }
     await db.getRepository(Host).delete({ id: other.id });
+  });
+
+  it("[TC-PDAUTO-574] what the older server switches off between the migration and the start, or while it is back, stays off; also with two servers starting", async () => {
+    const replaced = { id: randomUUID(), organizationId: "org-replaced", label: "build-3" };
+    await db.getRepository(Host).insert(replaced);
+    const marked = async (): Promise<number> => ((await db.query(`SELECT 1 FROM "app_setting" WHERE "key" = 'sessionChoicesCarriedUpTo'`)) as unknown[]).length;
+    expect(await marked()).toBe(1);
+    await migrate("down");
+    // The next time up reads the trail from its beginning: what was read went with the table.
+    expect(await marked()).toBe(0);
+    const { left, expected } = await replacedInTurn(db, replaced, () => migrate("up"), async () => void (await Promise.all([carryOlderChoices(db), carryOlderChoices(db)])));
+    expect(left).toEqual(expected);
+    await db.getRepository(SessionAutomation).delete({ hostId: replaced.id });
+    await db.getRepository(SessionAutomationChoice).delete({ hostId: replaced.id });
+    await db.getRepository(Host).delete({ id: replaced.id });
   });
 
   it("[TC-PDAUTO-480] what is switched off after it is off for the older version too, and nothing more is on there", async () => {
@@ -165,7 +175,7 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
     await switches().choose(ORG, session("tmux", "$2"), { wakeOnNotes: false }, pat);
     await switches().choose(ORG, session("tmux", "$7"), { enabled: true, wakeOnNotes: true }, pat);
     // `$1` ended: the host reports the others.
-    expect(await switches().forgetEndedTmux(HOST.id, new Set(["$2", "$7"]))).toBe(1);
+    expect(await switches().forgetEndedTmux(HOST.id, new Set(["$2", "$7"]), true)).toBe(1);
     expect(await readByOlder()).toEqual([["$2", false]]);
     expect(await of("native", NATIVE)).toMatchObject({ enabled: false, enabledFrom: "session" });
     expect(await of("tmux", "$7")).toEqual({ enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "session" });
@@ -211,6 +221,22 @@ describe("[TC-PDAUTO-480] the upgrade on PostgreSQL", () => {
       await expect(switches().choose(ORG, session, { enabled: true }, key)).rejects.toMatchObject({ code: "AUTOMATION_OFF_BY_PERSON" });
     }
     await db.getRepository(SessionAutomationChoice).delete(session);
+  });
+
+  it("[TC-PDAUTO-575] a report that proves no end takes the ons and leaves the offs", async () => {
+    const only = { id: randomUUID(), organizationId: ORG, label: "build-4" };
+    await db.getRepository(Host).insert(only);
+    const on = (sessionKey: string) => ({ hostId: only.id, backend: "tmux", sessionKey }) as const;
+    await switches().choose(ORG, on("$1"), { enabled: false }, pat);
+    await switches().choose(ORG, on("$2"), { enabled: true, wakeOnNotes: false }, pat);
+    await switches().choose(ORG, on("$3"), { enabled: true }, pat);
+    expect(await switches().forgetEndedTmux(only.id, new Set(), false)).toBe(2);
+    const rows = async () => (await db.getRepository(SessionAutomationChoice).find({ where: { hostId: only.id }, order: { sessionKey: "ASC" } })).map((row) => [row.sessionKey, row.enabled, row.wakeOnNotes]);
+    expect(await rows()).toEqual([["$1", false, null], ["$2", null, false]]);
+    expect(await switches().forgetEndedTmux(only.id, new Set(), false)).toBe(0);
+    expect(await switches().forgetEndedTmux(only.id, new Set(), true)).toBe(2);
+    expect(await rows()).toEqual([]);
+    await db.getRepository(Host).delete({ id: only.id });
   });
 
   it("[TC-PDAUTO-480] the choice and what it takes from the older version are stored together or not at all", async () => {

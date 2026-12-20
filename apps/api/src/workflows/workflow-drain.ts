@@ -5,6 +5,7 @@ import { REPEAT_TYPE } from "@pdmux/core";
 import type { DrainSwitch } from "./drain-switch";
 import { WITH_JOB } from "./run-places";
 import type { WorkflowEngine } from "./workflow-engine";
+import { LINE_LEFT } from "./workflow-pause";
 import type { WorkflowRun } from "./workflow.entity";
 
 /**
@@ -75,11 +76,13 @@ async function countRuns(runs: Repository<WorkflowRun>, now: Date): Promise<Arra
  * of time there. Each keeps its place (`lockWaitSince`) for when it gets back in, and its wait is counted from then.
  */
 export async function leaveLines(runs: Repository<WorkflowRun>): Promise<void> {
-  await runs.createQueryBuilder().update().set({ lockWaiting: false, lockLineSince: null, lockNoticeAt: null }).where(`"status" = 'queued' AND "lockWaiting"`).execute();
+  await runs.createQueryBuilder().update().set(LINE_LEFT).where(`"status" = 'queued' AND "lockWaiting"`).execute();
 }
 
 /** What the audit row of a turn keeps: how much was under way and how much waited. */
-export function drainAudit(view: DrainView): Pick<DrainView, "running" | "cleanups" | "waitingForPerson" | "queued"> {
+export type DrainAudit = Pick<DrainView, "running" | "cleanups" | "waitingForPerson" | "queued">;
+
+function drainAudit(view: DrainView): DrainAudit {
   return { running: view.running, cleanups: view.cleanups, waitingForPerson: view.waitingForPerson, queued: view.queued };
 }
 
@@ -125,11 +128,18 @@ export class WorkflowDrain {
     };
   }
 
-  /** Turns it on or off; `changed` is false when it was so already. Off, the queue starts, oldest first. */
-  async turn(on: boolean, by: string): Promise<{ changed: boolean; drain: DrainView }> {
+  /**
+   * Turns it on or off; `changed` is false when it was so already. Off, the queue starts, oldest first.
+   *
+   * ⚠ A CHANGE IS RECORDED AS SOON AS IT HOLDS, before anything else that can fail: it holds for everybody's runs whatever comes
+   * after, and the next try finds it made and records nothing. `record` gets null where the runs could not be counted.
+   */
+  async turn(on: boolean, by: string, record: (counts: DrainAudit | null) => Promise<void> | void): Promise<{ changed: boolean; drain: DrainView }> {
     const changed = await this.deps.switch.turn(on, by);
-    if (changed) await this.deps.engine.drainTurned(on);
+    if (changed) {
+      await record(await this.view().then(drainAudit, () => null));
+      await this.deps.engine.drainTurned(on);
+    }
     return { changed, drain: await this.view() };
   }
 }
-

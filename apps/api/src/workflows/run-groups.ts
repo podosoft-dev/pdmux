@@ -6,7 +6,7 @@ import { GROUP_NOTICE_MINUTES, GROUP_WAIT_MINUTES, workflowGroup, type WorkflowD
 import { AppException } from "../common/app-exception";
 import { readDrain } from "./drain-switch";
 import { changeOne, hasPlace, noPlace, noPlaceRefusal, oneStartAtATime, type StartLimits } from "./run-places";
-import { heldBack, OUT_OF_LINE } from "./workflow-pause";
+import { heldBack, LINE_LEFT, OUT_OF_LINE } from "./workflow-pause";
 import type { WorkflowRun } from "./workflow.entity";
 
 /**
@@ -97,7 +97,8 @@ export async function startInGroup(
     if (!entered.affected && !(await own.existsBy({ ...here, lockWaiting: true }))) return "moved-on";
     if (await changeOne(manager, runs, run, here, { ...limits, group: groupFree(run.organizationId, group, "in-line") }, { ...patch, lockWaiting: false, lockTakenAt: now })) return "started";
     // ⚠ ASKED BEFORE THE GROUP: a run that may not wait for its group would otherwise end as `busy` because of the drain.
-    if ((await heldBack(own, run.id)) || (limits.server && (await readDrain(manager)).on)) return (await own.update(here, OUT_OF_LINE)).affected ? "off" : "moved-on";
+    const leaves = (await heldBack(own, run.id)) ? OUT_OF_LINE : limits.server && (await readDrain(manager)).on ? LINE_LEFT : null;
+    if (leaves) return (await own.update(here, leaves)).affected ? "off" : "moved-on";
     const full = await noPlace(own, run, limits);
     if (!full && group.waitMinutes > 0) return "in-line";
     const left = await own.update(here, { lockWaiting: false });

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
+import { afterAll, afterEach, describe, expect, it, setDefaultTimeout, spyOn } from "bun:test";
 
 import { ApiFleetGateway } from "../mcp/fleet-gateway";
 import { DrainSwitch } from "./drain-switch";
@@ -77,5 +77,40 @@ describe("[TC-PDAUTO-527] who may turn the drain, and what is kept of it", () =>
     expect(audited).toEqual([{ tool: "workflow_drain_set", target: { type: "app-settings", id: "workflow-drain" }, metadata: { draining: true, ...NOTHING } }]);
     expect(await new DrainSwitch(h.db.manager).read()).toMatchObject({ on: true, by: "Kim" });
     expect(await refusalOf(gateway.workflowDrain())).toMatchObject({ code: "none" });
+  });
+});
+
+describe("[TC-PDAUTO-578] a turn of the drain is audited once, whatever fails after it", () => {
+  const target = { type: "app-settings", id: "workflow-drain" };
+  /** What goes wrong once the switch is turned, and what the entry can still say. */
+  const failures: [string, (h: DrainFixture) => { mockRestore(): void }, object][] = [
+    ["the queue", (h) => spyOn(h.engine, "drainTurned").mockRejectedValue(new Error("the queue is gone")), NOTHING],
+    ["the count", (h) => spyOn(h.serverDrain, "view").mockRejectedValue(new Error("the database is gone")), {}],
+  ];
+
+  it.each(failures)("[TC-PDAUTO-578] over REST, when %s fails", async (_what, breaks, counts) => {
+    const h = await drainFixture();
+    const { audited, put } = rest(h);
+    const expected: unknown[] = [];
+    for (const draining of [true, false]) {
+      const broken = breaks(h);
+      expect((await put({ draining })).status).toBe(500);
+      broken.mockRestore();
+      expect((await h.turn.read()).on).toBe(draining);
+      // The next try finds it made and adds no entry.
+      expect((await put({ draining })).status).toBe(200);
+      expected.push({ action: `workflow.drain.${draining ? "start" : "end"}`, target: { ...target, ...(counts === NOTHING ? { metadata: NOTHING } : {}) } });
+      expect(audited).toEqual(expected as never);
+    }
+  });
+
+  it.each(failures)("[TC-PDAUTO-578] over MCP, when %s fails", async (_what, breaks, counts) => {
+    const h = await drainFixture();
+    const { gateway, audited } = mcp(h);
+    const broken = breaks(h);
+    await expect(gateway.workflowDrainSet(true)).rejects.toThrow("is gone");
+    broken.mockRestore();
+    expect(await gateway.workflowDrainSet(true)).toMatchObject({ changed: false, state: "ready" });
+    expect(audited).toEqual([{ tool: "workflow_drain_set", target, metadata: { draining: true, ...counts } }]);
   });
 });

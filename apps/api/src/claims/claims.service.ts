@@ -15,6 +15,7 @@ import { In, LessThanOrEqual, MoreThan, type Repository } from "typeorm";
 
 import { AppException } from "../common/app-exception";
 import { isUniqueViolation } from "../automation/automation-slots";
+import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
 import { sessionKeyOf } from "../automation/session-dispatch.service";
 import { ProductLogger } from "../logging/product-logger";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
@@ -123,12 +124,6 @@ export interface ClaimEvents {
  * every pair of claims in a repository.
  */
 export const CLAIMS_PER_ORGANIZATION = 500;
-
-/**
- * The most sessions a heartbeat carries (`heartbeat.sessions` in `@pdmux/protocol`). A list
- * at the cap may have been cut, so it proves nothing about which sessions ended.
- */
-export const HEARTBEAT_SESSIONS_MAX = 256;
 
 /**
  * The session notes (`notes/session-notes.service.ts`): an overlap leaves one for the other side,

@@ -3,7 +3,7 @@ import { NOTE_LIMITS } from "@pdmux/core";
 import { getMetadataArgsStorage, type QueryRunner } from "typeorm";
 
 import { AppException } from "../common/app-exception";
-import { HEARTBEAT_SESSIONS_MAX } from "../claims/claims.service";
+import { HEARTBEAT_SESSIONS_MAX } from "../automation/off-life";
 import { HOST_A, HOST_B, HOST_X, NATIVE_1, native, ORG, OTHER_ORG, tmux } from "../claims/testing/claims-harness";
 import { AddSessionNotes1792860000000 } from "../migrations/1792860000000-AddSessionNotes";
 import { KeepSessionNotes1797400600000 } from "../migrations/1797400600000-KeepSessionNotes";

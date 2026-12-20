@@ -573,7 +573,8 @@ describe("[TC-PDCOORD-198] a person turns it on, and that and each wake are reco
     const on = await set(h, { enabled: true, wakeOnNotes: true });
     expect([on.status < 300, on.body, on.needs]).toEqual([true, { enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "session" }, ["home"]]);
     expect(on.audited.map((entry) => entry.action)).toEqual(["session.automation.enable", "note.wake.enable"]);
-    expect(on.audited[1]?.metadata).toEqual({ backend: "tmux", sessionKey: "$3" });
+    // [TC-PDAUTO-574] Marked as kept already, or the next start would take it for the older server's and read it again.
+    for (const entry of on.audited) expect(entry.metadata).toEqual({ backend: "tmux", sessionKey: "$3", choice: true });
     const off = await set(h, { wakeOnNotes: false });
     expect([off.body, off.audited.map((entry) => entry.action)]).toEqual([{ enabled: true, enabledFrom: "session", wakeOnNotes: false, wakeOnNotesFrom: "session" }, ["note.wake.disable"]]);
     // What a client sends today goes on as it was.

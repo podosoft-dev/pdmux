@@ -41,7 +41,8 @@ export function clearsTypedLine(_view: Pick<HostView, "terminal">): boolean {
  * The sessions of one host that are free to be chosen.
  *
  * ⚠ FREE MEANS ALL FIVE: automated input is on for it, nobody holds it, nothing waits for it, the agent judged it to be
- * in the state asked for, and it is offered. Offered is a session a person switched on; one that is on only by the
+ * in the state asked for, and it is offered. Offered is a session that was switched on by itself, by a person or by a key
+ * that named it (a key that may switch a session on may as well send into it); one that is on only by the
  * default is offered where its host clears a shell's line and it is left alone (`leftAlone`), which no host does yet.
  * A session the agent could not judge is never free.
  *
@@ -59,14 +60,14 @@ export function freeSessions(view: Pick<HostView, "sessions" | "reportedAt" | "t
   });
 }
 
-/** For a sort: a session a person switched on comes before one that is on by the default. */
+/** For a sort: a session that was switched on by itself comes before one that is on by the default. */
 export function chosenFirst(a: { session: FreeHostSession }, b: { session: FreeHostSession }): number {
   return Number(b.session.automation.enabledFrom === "session") - Number(a.session.automation.enabledFrom === "session");
 }
 
 /**
  * Whether a session that is on only by the organization's default is there for others: a shell nobody has open and
- * nothing happened in for a while. A conversation with an AI CLI is somebody's until a person switches it on.
+ * nothing happened in for a while. A conversation with an AI CLI is somebody's until it is switched on by itself.
  *
  * ⚠ THE TIMES ARE THE HOST'S, AND SO IS "NOW" (`reportedAt`): by the server's clock, a shell opened a moment ago on a host
  * whose clock is behind would look long unused. A time that is not known is not long ago.

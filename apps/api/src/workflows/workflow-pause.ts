@@ -36,8 +36,10 @@ export async function heldBack(runs: Repository<WorkflowRun>, runId: string): Pr
   return (await runs.createQueryBuilder("run").where(`run.id = :runId AND NOT ${mayStart("run")}`, { runId }).getCount()) > 0;
 }
 
-/** What a held run gives up of its lock group's line: its place, and the time its wait is counted from. */
-export const OUT_OF_LINE = { lockWaiting: false, lockWaitSince: null, lockLineSince: null, lockNoticeAt: null } as const;
+/** What a run the server's drain holds back gives up of its lock group's line: its wait is counted anew, and its place (`lockWaitSince`) stays its own. */
+export const LINE_LEFT = { lockWaiting: false, lockLineSince: null, lockNoticeAt: null } as const;
+/** What a run its workflow holds gives up of the line: its place too. */
+export const OUT_OF_LINE = { ...LINE_LEFT, lockWaitSince: null } as const;
 
 /**
  * Takes every run its workflow holds out of its lock group's line, for the minute's sweep. `switchOff` does it at once;

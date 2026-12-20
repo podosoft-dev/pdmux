@@ -564,7 +564,7 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect(await gateway.sessionAutomationSet(ref, { enabled: true })).toMatchObject({ enabled: true, enabledFrom: "session" });
     expect(dispatcher.setEnabled.mock.calls[0]?.slice(0, 4)).toEqual([SCOPE, MINE, { backend: "native", sessionKey: ref.sessionId }, true]);
     expect(dispatcher.setEnabled.mock.calls[0]?.[4]).toEqual({ id: IDENTITY.userId, name: "MCP", by: "key" });
-    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_automation_set", metadata: expect.objectContaining({ enabled: true }) }));
+    expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_automation_set", metadata: expect.objectContaining({ enabled: true, choice: true }) }));
     await expect(gateway.sessionAutomationSet({ ...ref, hostId: THEIRS }, { enabled: false })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
   });
 

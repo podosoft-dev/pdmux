@@ -2485,7 +2485,8 @@ another conversation has a button of its own.
 - **When.** Only while a person has it open. Nothing is read before the button is pressed. It is asked for again every five seconds
   while the step, or the run around a session's step, is under way and the tab is visible; a file that did not change is not read again.
 - **What.** One part of the file, at most 1 MiB, goes from the host to the server: its end at first, and the part before it each time the
-  person presses **Show earlier**. The server picks the prompts, the answers, and the tools with
+  person presses **Show earlier**. Where such an earlier part ends inside a line, up to 1 MiB more is read once, from the start of that line, only to see that it is
+  longer than a part; nothing of it is sent on. The server picks the prompts, the answers, and the tools with
   their input and result out of it, and sends those to the one browser that asked: at most 400 in one answer, with at most 8,000
   characters of a text, 4,000 of a result and 1,000 of an input, 400,000 in all. What an answer has no room for is in the part before it. The AI's thinking, the system prompt, the CLI's own notes
   and pictures are not sent. A file can hold secrets a tool printed: what is in it is shown.
@@ -3070,7 +3071,8 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
     (`LEASE_INTERVENED`, `details.typed`): the question of a retry (§5.1), so a person signed in goes on by
     naming what they read in `typed`, which the new run's record keeps, and a key is always refused. The old
     run's leases went back when it ended; the new run takes
-    them again **when it is made**, and keeps them while it waits for room or a start approval.
+    them again **when it is made**, and keeps them while it waits for room or a start approval. While the server drains (§5.11) it
+    holds none and takes them when it starts.
   - the step types into a session or starts a program there (`agent.start`, `agent.prompt`,
     `agent.answer`, `agent.task`, `agent.stop`) and the request does not say `confirm: true` (`CONTINUE_CONFIRM_REQUIRED`, 400,
     with the session's name and host in `details.session`).
@@ -3695,6 +3697,9 @@ MCP tool `workflow_drain_set`. [OPERATIONS.md](OPERATIONS.md) §1-2 has the step
   and cancel them, and try or skip the step of a run that needs attention.
 - **A failed run is not opened again.** Trying or skipping its step would start it (§5.1), so it is refused with
   `SERVER_DRAINING` (409), and so is starting a run without waiting for its lock group.
+- **A run that waits to start holds no session.** A continued run (§5.2) lets go of the sessions it took again, so that a run under way can have them,
+  and takes them when it starts. If one is gone or held by somebody else by then, or a person typed into it since, the run ends as
+  `failed` with the code the continue would have been refused with (`SESSION_TAKEN`, `SESSION_MAY_BE_ANOTHER`, `LEASE_INTERVENED`); continue it once more.
 - **The line of a lock group stands still.** A run that waited in one leaves the line, so that its wait does not run out, and
   gets its place back afterwards.
 
@@ -3710,7 +3715,8 @@ command still runs is under way too, and so is an ended run while the AI it star
 automation paused in an organization (`standing` counts its runs). Nothing moves on there until somebody undoes that.
 
 **When it is turned off**, every waiting run looks for its place again, the oldest first, under the limits it always has: five at
-once for an owner, `maxRuns`, its lock group. A run the drain held back waits for a busy lock group at least a day, also where
+once for an owner, `maxRuns`, its lock group. The request does not wait for that. With thousands of runs it takes a moment until each has looked, and one
+that a restart of the server passed over is found within minutes. A run the drain held back waits for a busy lock group at least a day, also where
 `waitMinutes` is shorter or 0: deliveries that came hours apart start together now, and all but the first would be cancelled.
 No workflow's own switch, schedule or `enabledAt` has moved, and a run of a workflow that is turned off stays held (§5.9).
 
