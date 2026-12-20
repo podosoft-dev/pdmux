@@ -1,6 +1,6 @@
 import { cutTextEnd, textLength, type ExecPending } from "@pdmux/core";
 
-import { EXEC_ATTEMPT_TAIL, keptExecAttempts, launchedAt } from "./exec-attempts";
+import { EXEC_ATTEMPT_TAIL, keptExecAttempts, launchedAt, withExecKept } from "./exec-attempts";
 import { keptLost } from "./exec-lost";
 import { sumCosts } from "./reported-cost";
 import type { WorkflowRun, WorkflowStep } from "./workflow.entity";
@@ -39,6 +39,20 @@ function endedPending(output: Output | null | undefined): { pending?: Output } {
 export function withPendingKept<T extends { kind: string }>(end: T, held: Output | null | undefined): T {
   if (!("output" in end) || !isOutput(end.output)) return end;
   return { ...end, output: { ...end.output, ...endedPending(held) } };
+}
+
+/** A command's result as its step has it: what `result`, the answer as it is first written, says under the step's own names. */
+export function commandOutput(held: Output | null | undefined, { exitCode, stdout, stderr, truncated, timedOut }: Output): Output {
+  return { command: held?.command ?? null, argCount: held?.argCount ?? 0, exitCode, stdout, stderr, truncated, timedOut };
+}
+
+/**
+ * The output of a command step that is over, when the answer to its command is on it and nobody will look at that any more: what the
+ * command gave is where any command's is, for a person, a template and a clean-up. Null when there is no such answer on it.
+ */
+export function unreadOutput(held: Output | null | undefined): Output | null {
+  if (!isOutput(held?.result)) return null;
+  return withPendingKept(withExecKept({ kind: "done", output: { ...keptLost(held), ...commandOutput(held, held.result) } }, held), held).output;
 }
 
 /** The step of a run whose attempts are counted, and the changes persons made to the run. */

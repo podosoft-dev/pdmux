@@ -194,7 +194,7 @@ import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts"
 import { conversationTotal, execReportOutput, withGrowth, withJobGrowth, type ExecReport } from "./exec-report";
 import { countingTotal, sweepCostMarks } from "./cost-marks";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
-import { auditedCall, endedPendingCall, keptPending, lastAlikeCall, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, withPendingKept } from "./exec-pending";
+import { auditedCall, commandOutput, endedPendingCall, keptPending, lastAlikeCall, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, unreadOutput, withPendingKept } from "./exec-pending";
 import { keptAttempts, nextOutput, withLateAnswer, withLateCost } from "./judge-attempts";
 import { signInOutput } from "./judge-login";
 import { askOnOutput, countVote, keptVotes } from "./judge-votes";
@@ -3365,9 +3365,11 @@ export class WorkflowEngine {
   private async context(run: WorkflowRun): Promise<TemplateContext> {
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     const nodes: TemplateContext["nodes"] = {};
+    // A command that had ended, or was stopped, as its run was: a clean-up reads what it gave, although its step is cancelled.
+    const endedWithRun = (step: WorkflowStep): boolean => step.status === "cancelled" && step.nodeType === "host.exec" && typeof step.output?.exitCode === "number" && steps.some((one) => one.cleanup);
     // A step inside a repeat group has a row per pass: the latest that finished is the one read.
     for (const step of [...steps].sort((a, b) => a.pass - b.pass)) {
-      if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped") nodes[step.nodeId] = { output: readableOutput(step.nodeType, step.output) };
+      if (step.status === "succeeded" || step.status === "failed" || step.status === "skipped" || endedWithRun(step)) nodes[step.nodeId] = { output: readableOutput(step.nodeType, step.output) };
     }
     // How the run ended, which only its clean-up reads: recorded on the clean-up's entry step.
     const end = steps.find((step) => step.cleanup && step.nodeType === CLEANUP_ENTRY_TYPE)?.output;
@@ -4528,6 +4530,8 @@ export class WorkflowEngine {
       stdoutBytes: Buffer.byteLength(result.stdout, "utf8"),
       stderrBytes: Buffer.byteLength(result.stderr, "utf8"),
     };
+    /** Whether the step had ended before this answer came. */
+    let over = false;
     let audited: Record<string, unknown>[] = [call];
     let released: JobPlace = [];
     const summary = {
@@ -4547,26 +4551,32 @@ export class WorkflowEngine {
     if (read) {
       // ⚠ A JUDGE INSIDE A TASK OR A WAIT (`questions`) KEEPS THE STEP'S OWN STATE: its answer is added beside it, never in its place.
       const verdict = read(result);
-      const written = await this.writeAnswer(stepId, commandId, (held) => ({ output: { ...held, deskResult: { commandId, verdict } } }));
+      const written = await this.writeAnswer(stepId, commandId, ({ output }) => ({ output: { ...output, deskResult: { commandId, verdict } } }));
       if (written === "gone" && isRecord(verdict)) await this.addLateCost(stepId, commandId, verdict);
     } else {
       // ⚠ READ FROM THE WHOLE OUTPUT, as the first line is.
       const reported = report ? execReportOutput(result.stdout) : {};
       const verdict = judge ? readVerdict(result, judge) : null;
       // The earlier attempts, and the answers a judge has when it asks several times, stay on the step: this answer is written beside them.
-      const answer = (held: WorkflowStep["output"], counted: ExecReport): { output: Record<string, unknown> } | null => {
-        // ⚠ THE SAME ANSWER ONCE MORE, before the step has looked at the first: the total it reports has been counted by now, and
-        // read again it would come to nothing.
-        if (isRecord(held?.result) && held.result.commandId === commandId) return null;
-        const { rows, kept: wait } = auditedCall(held, call, pending !== undefined && this.waitsOn(pending, held, result), this.now());
-        audited = rows;
-        return { output: { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...counted, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) } };
+      const answer = (step: WorkflowStep, counted: ExecReport): { output: Record<string, unknown> } | null => {
+        const held = step.output;
+        over = !judge && !ACTIVE_STEP.includes(step.status);
+        // ⚠ THE SAME ANSWER ONCE MORE, whether or not the step has looked at the first: the total it reports has been counted by now,
+        // and read again it would come to nothing.
+        if ((isRecord(held?.result) && held.result.commandId === commandId) || (!judge && typeof held?.exitCode === "number")) return null;
+        const { rows, kept: wait } = auditedCall(held, call, !over && pending !== undefined && this.waitsOn(pending, held, result), this.now());
+        // Who ended the step wrote down the last of the calls answered alike before this one (`auditLastCall`).
+        audited = over ? [call] : rows;
+        const output = { command, argCount, result: summary, ...(verdict ? { verdict } : {}), ...counted, ...(judge ? { ...keptVotes(held), ...keptAttempts(held) } : { ...keptExecAttempts(held), ...keptLost(held), ...wait }) };
+        // ⚠ NOBODY LOOKS AT A STEP THAT IS OVER: its answer goes where the look would have put it. Its code goes on saying how the step
+        // ended, and `goneAt` that a job which could not be seen to stop is gone since, as of an `agent.run`.
+        return { output: over ? { ...unreadOutput(output), ...(job ? { goneAt: this.date().toISOString() } : {}) } : output };
       };
       const total = conversationTotal(reported);
       let kept = false;
       const write = async (within: EntityManager): Promise<boolean> => {
         await countingTotal(within, total && { ...total, workflowId: run.workflowId }, this.date(), async (growth, manager) => {
-          const written = await this.writeAnswer(stepId, commandId, (held) => answer(held, withGrowth(reported, growth)), manager);
+          const written = await this.writeAnswer(stepId, commandId, (step) => answer(step, withGrowth(reported, growth)), manager);
           kept = written !== "gone";
           return written === "written";
         });
@@ -4589,6 +4599,8 @@ export class WorkflowEngine {
       if (at > 0) passMillisecond();
       this.auditExec(run, hostId, row);
     }
+    // No look of the step shows this one to the open pages.
+    if (over) this.changed(run.organizationId);
     await this.wakeSlotWaiters(released);
     await this.wake(stepId);
   }
@@ -4618,14 +4630,15 @@ export class WorkflowEngine {
    * ⚠ ONTO THE ROW AS IT WAS READ, AND READ AGAIN WHEN THAT MOVED: what an earlier attempt cost may come in between (`addLateCost`)
    * and would be written over. The answer itself goes in whatever moves: without it the step would wait for good.
    */
-  private async writeAnswer(stepId: string, commandId: string, answer: (held: WorkflowStep["output"]) => { output: Record<string, unknown> } | null, manager?: EntityManager): Promise<"written" | "there" | "gone"> {
+  private async writeAnswer(stepId: string, commandId: string, answer: (step: WorkflowStep) => { output: Record<string, unknown> } | null, manager?: EntityManager): Promise<"written" | "there" | "gone"> {
     const steps = manager ? manager.getRepository(this.repos.steps.target) : this.repos.steps;
     for (let tries = 1; ; tries++) {
       const step = await steps.findOne({ where: { id: stepId, dispatchId: commandId } });
       if (!step) return "gone";
-      const answered = answer(step.output);
+      const answered = answer(step);
       if (!answered) return "there";
-      const asRead = tries < ANSWER_TRIES ? { updatedAt: step.updatedAt } : {};
+      // Its status as read whatever else moves: of a step that has ended meanwhile the answer is written in another way.
+      const asRead = tries < ANSWER_TRIES ? { updatedAt: step.updatedAt } : { status: step.status };
       const soon = heldJob(step) ? dueNow(this.date()) : {};
       const moved = await steps.update({ id: stepId, dispatchId: commandId, ...asRead }, stepPatch({ ...answered, ...soon, updatedAt: this.date() }));
       if (moved.affected) return "written";
@@ -4736,7 +4749,6 @@ export class WorkflowEngine {
 
   private awaitExec(step: WorkflowStep): StepResult {
     const result = isRecord(step.output?.result) ? step.output.result : null;
-    const base = { command: step.output?.command ?? null, argCount: step.output?.argCount ?? 0 };
     if (!result) {
       // ⚠ NO ANSWER PAST THE DEADLINE IS NOT A FAILURE: the command may have run. A person looks, unless the node says the
       // command may run twice (`retryLost`).
@@ -4745,7 +4757,7 @@ export class WorkflowEngine {
       }
       return { kind: "wait", wakeKind: "exec", wakeKey: step.dispatchId, hostId: step.hostId, deadlineAt: step.deadlineAt };
     }
-    const output = { ...base, exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr, truncated: result.truncated, timedOut: result.timedOut };
+    const output = commandOutput(step.output, result);
     const code = typeof result.code === "string" ? result.code : null;
     // A command whose folder is not there, for one, ended with -1 where it does not run detached, and the node's `retry` is for both.
     if (result.sent === false && code === JOB_START_FAILED) return fail(code, String(result.message ?? ""), "policy", output);
@@ -6348,14 +6360,21 @@ export class WorkflowEngine {
   private async closeStep(step: WorkflowStep, status: WorkflowStepStatus, code: string, message: string): Promise<boolean> {
     // ⚠ NOT BEFORE ITS JOB IS GONE: Claude, or a command that runs detached, would work on in a step that says it was stopped.
     if (JOB_STEPS.includes(step.nodeType) && (await this.agentRuns.close(step, { status, code, message }))) return false;
-    const moved = await this.repos.steps.update(
-      { id: step.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) },
-      { status, code, message, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date() },
-    );
-    if (!moved.affected) return false;
-    await this.auditLastCall(step);
-    await this.letGo(step.id);
-    return true;
+    const active = { id: step.id, status: In(ACTIVE_STEP as WorkflowStepStatus[]) };
+    for (let tries = 1; ; tries++) {
+      const now = await this.repos.steps.findOne({ where: active });
+      if (!now) return false;
+      // ⚠ A COMMAND'S ANSWER THAT THE STEP HAS NOT LOOKED AT YET is what the step leaves, and can come between this read and the write.
+      const output = now.nodeType === "host.exec" ? unreadOutput(now.output) : null;
+      const moved = await this.repos.steps.update(
+        { ...active, ...(now.nodeType === "host.exec" && tries < ANSWER_TRIES ? { updatedAt: now.updatedAt } : {}) },
+        stepPatch({ status, code, message, finishedAt: this.date(), wakeKind: null, wakeKey: null, updatedAt: this.date(), ...(output ? { output } : {}) }),
+      );
+      if (!moved.affected) continue;
+      await this.auditLastCall(now);
+      await this.letGo(step.id);
+      return true;
+    }
   }
 
   private async decideStartExpired(run: WorkflowRun, step: WorkflowStep): Promise<void> {

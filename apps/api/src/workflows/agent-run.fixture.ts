@@ -38,6 +38,8 @@ export class FakeHost {
   deaf = false;
   /** A job's processes do not end. */
   stubborn = false;
+  /** What a job had printed when it was stopped. */
+  printed = CUT_STREAM;
   refuse: string | null = null;
   readonly frames: Array<{ type: "jobStart" | "jobStop" | "jobCheck"; id: string }> = [];
   readonly starts: AgentJobStart[] = [];
@@ -88,7 +90,7 @@ export class FakeHost {
   private onStop(id: string): void {
     const job = this.jobs.get(id);
     if (job?.state === "running" && this.stubborn) return void this.outbox.push({ ...job, code: "JOB_STOP_UNCONFIRMED" });
-    if (job?.state === "running") this.jobs.set(id, { ...job, state: "stopped", exitCode: 143, endedAt: START_SEC + 600, stdout: CUT_STREAM });
+    if (job?.state === "running") this.jobs.set(id, { ...job, state: "stopped", exitCode: 143, endedAt: START_SEC + 600, stdout: this.printed });
     this.say(id);
   }
 

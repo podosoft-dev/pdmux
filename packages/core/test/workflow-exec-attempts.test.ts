@@ -21,6 +21,11 @@ describe('the earlier attempts of a command', () => {
 		expect(readableOutput('agent.run', { answer: 'done', startedAt: '2026-12-16T00:00:01.000Z', job: marks.job })).toEqual({ answer: 'done', startedAt: '2026-12-16T00:00:01.000Z' });
 	});
 
+	it('[TC-PDAUTO-586] nor is a command\'s answer that its step has not looked at: what it gave is read where any output has it', () => {
+		expect(readableOutput('host.exec', { result: { exitCode: 0, stdout: 'built' }, previousAttempts: [] })).toEqual({ previousAttempts: [] });
+		expect(readableOutput('http.request', { result: 1 })).toEqual({ result: 1 });
+	});
+
 	it('[TC-PDAUTO-352] the end of a text is cut between characters, and clean', () => {
 		expect(cutTextEnd('a😀bc', 3)).toBe('😀bc');
 		expect(cutTextEnd('a😀bc', 2)).toBe('bc');

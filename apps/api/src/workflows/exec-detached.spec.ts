@@ -267,7 +267,7 @@ describe("a detached command that is stopped", () => {
     expect([h.execs.length, h.host.starts.length]).toEqual([0, 1]);
     await h.hear();
     expect(h.host.frames.filter((frame) => frame.type === "jobStop")).toHaveLength(1);
-    expect(await stepOf(h, runId)).toMatchObject({ status: "cancelled", code: "RUN_ENDED", output: { result: { stdout: expect.stringContaining("init") } } });
+    expect(await stepOf(h, runId)).toMatchObject({ status: "cancelled", code: "RUN_ENDED", output: { exitCode: 143, stdout: expect.stringContaining("init") } });
     expect(h.execs.map((exec) => exec.command)).toEqual(["tidy"]);
     expect(h.host.running).toBe(0);
     await h.answerExec(0);

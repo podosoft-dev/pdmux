@@ -2395,6 +2395,9 @@ as an `agent.run` does (§3.21): apart from the agent, for up to 4 hours.
 - **It runs once**, whatever restarts meanwhile. pdmux names the job before it sends it, asks the host about it when the host comes back and once a minute, and sends the start again only when the host never
   had it. When the host itself restarted, nobody knows how the command ended: `EXEC_UNCONFIRMED`, and with `retryLost: true` it is sent again.
 - **Cancelling the run stops it**, with everything it started. The step stays open until the host says that it is gone, 45 seconds at most; until then the clean-up and the workflow's next run wait.
+  Where the host is known to be away nobody waits: the step ends at once with `EXEC_STOP_UNCONFIRMED`, the clean-up starts, and the host is told to stop the command when it is back.
+- **What a stopped command printed** is on its step as after any other end, in `stdout`, `stderr` and `exitCode` (143 where the SIGTERM ended it), and the clean-up can read it. When the stop could not be
+  confirmed there is no output yet. It is added once the host says that the command is gone, with `goneAt`, the time pdmux heard of it. The step keeps its status and its code.
 - **Its places** are the host's two for jobs, which it shares with `agent.run`, and none of those for commands. Without a free one it waits in line. So it does while
   a job of the same workflow that was told to stop may still run on the host, and steps behind it that are not held back go first then.
 - Its output can be followed on the run's page while it runs, as any command's. The step keeps the last 16,384 characters of each stream.
@@ -2412,7 +2415,7 @@ as an `agent.run` does (§3.21): apart from the agent, for up to 4 hours.
 | `JOB_LIMIT` | the host runs as many jobs as it takes; nothing started | yes |
 | `COMMAND_NOT_FOUND`, `JOB_START_FAILED` | no such program, or folder. Nothing started | never; with `retry` |
 | `EXEC_STOPPED` | something else stopped it on the host | never |
-| `EXEC_STOP_UNCONFIRMED` | it was told to stop, and the host did not say that it is gone: the step waits for a person, or ended with its run. pdmux asks again when the host answers, and what the command printed is on the step then | never |
+| `EXEC_STOP_UNCONFIRMED` | it was told to stop, and the host did not say that it is gone: the step waits for a person, or ended with its run. pdmux asks again when the host answers, and what the command printed is on the step then, with `goneAt` | never |
 
 A clean-up has one limit of its own and refuses `detached` (`CLEANUP_DETACHED`).
 
@@ -2686,7 +2689,7 @@ waits for the host, with that wait's limit. Other workflows on the host are not 
 
 **The output** is read from the first and the last line of what the CLI printed: `answer` (at most 16,384 characters; `answerCut`),
 `conversationId`, `cwd` (the folder the step was given), `turns`, `costUsd` (the CLI's estimate), `durationMs`, `apiKeySource`, `exitCode`, `jobId`, `startedAt`, `endedAt`, `timedOut`,
-the end of `stderr` of a failure, and `previousAttempts`. A failure keeps the cost and the conversation where they are known, and so does `AGENT_RUN_LOST`, from what the job had printed.
+the end of `stderr` of a failure, `goneAt` and `reportProblem` where there is one, and `previousAttempts`. A failure keeps the cost and the conversation where they are known, and so does `AGENT_RUN_LOST`, from what the job had printed.
 
 **Where the conversation is kept** (`transcriptPath`, `~/.claude/projects/<folder>/<conversationId>.jsonl`) is worked out when the job ends, not said by the
 CLI: its first line names its working folder and the conversation, and `<folder>` is that path with every character but a letter or a digit as `-` (2.1.352).
@@ -3210,8 +3213,8 @@ same definition.
   that left the organization (`HOST_NOT_FOUND`) or the workflow's `hostScope`, by id or by tag as they are then
   (`HOST_OUT_OF_SCOPE`), is sent nothing, and neither is any when the owner lost authority. When the pick never picked a session the step
   fails with `SESSION_NOT_PICKED`; it never goes to another host. `hostId` takes no template, so what started the run cannot name the machine.
-- **What it reads.** The inputs, the trigger data, the output of any step of the run that finished,
-  and how the run ended: `{{ end.status }}` (`failed` or `cancelled`), `{{ end.code }}`,
+- **What it reads.** The inputs, the trigger data, the output of any step of the run that finished, that of
+  a `host.exec` which had ended or was stopped when the run was cancelled, and how the run ended: `{{ end.status }}` (`failed` or `cancelled`), `{{ end.code }}`,
   `{{ end.message }}` and `{{ end.nodeId }}` (the step that ended it, empty when none did). `end`
   outside a clean-up step is refused (`TEMPLATE_END_OUTSIDE_CLEANUP`), as is any other key under it
   (`TEMPLATE_UNKNOWN_END`). Reading a step whose output the run never made fails that clean-up

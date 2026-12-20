@@ -19,10 +19,10 @@ type Output = Record<string, unknown>;
 
 /**
  * The engine's own marks on an output, by the kind of step: how it waited for a command that was not finished (`retry.pending`) and
- * when its commands were sent, which are fields of the step, and the job it waits for. A job stays there when nobody could say that
- * it stopped, also after a person passed over the step.
+ * when its commands were sent, which are fields of the step, the job it waits for, and a command's answer before the step has looked at
+ * it (`result`). A job stays there when nobody could say that it stopped, also after a person passed over the step.
  */
-const OWN_MARKS: Readonly<Record<string, readonly string[]>> = { 'host.exec': ['pending', 'launchedAt', 'firstStartedAt', 'job'], 'agent.run': ['job'] };
+const OWN_MARKS: Readonly<Record<string, readonly string[]>> = { 'host.exec': ['pending', 'launchedAt', 'firstStartedAt', 'job', 'result'], 'agent.run': ['job'] };
 
 function record(value: unknown): Output | null {
 	return typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Output) : null;
