@@ -392,7 +392,7 @@ export class AgentRunJobs {
     let released: string[] | null = [];
     if (step && waited) released = await this.deps.slots.releaseWith(jobId, (manager) => this.putEnd(manager, step, jobId, state, end));
     // ⚠ ASKED OF THE ROW, NOT OF WHAT WAS READ ABOVE: the step can have given the job up since.
-    if (step && released?.length === 0) released = await this.gone(step, jobId, end);
+    if (step && released?.length === 0) released = await this.gone(step, jobId, end, state.endedAt ? isoOf(state.endedAt) : null);
     // The same end, twice: whoever took the place wrote it, and does what follows.
     if (!released) return;
     this.deps.live?.forget(hostId, jobId);
@@ -419,16 +419,20 @@ export class AgentRunJobs {
     return kept;
   }
 
-  /** A job is gone whose step had given it up: the step says so now, and what it cost counts. As `releaseWith` answers. */
-  private async gone(step: WorkflowStep, jobId: string, end: AgentRunEnd): Promise<string[] | null> {
+  /**
+   * A job is gone whose step had given it up: the step says so now, and what it cost counts. ⚠ WITH WHAT ANY FINISHED STEP KEEPS OF ITS JOB, the
+   * folder above all: a later step that goes on in its conversation (`resume`) works there.
+   */
+  private async gone(step: WorkflowStep, jobId: string, end: AgentRunEnd, endedAt: string | null): Promise<string[] | null> {
     if (step.dispatchId !== jobId || !heldJob(step)) return this.deps.lateCost(step.id, jobId, end.said);
     for (let tries = 0; tries < PATCH_TRIES; tries++) {
       const now = await this.deps.steps.findOne({ where: { id: step.id, dispatchId: jobId } });
-      if (!now || !heldJob(now)) return this.deps.lateCost(step.id, jobId, end.said);
+      const job = now && heldJob(now);
+      if (!now || !job) return this.deps.lateCost(step.id, jobId, end.said);
       const released = await this.deps.slots.releaseWith(jobId, async (manager) => {
         let moved = false;
         await this.deps.counted(manager, now, end.said, async (said, steps) => {
-          moved = ((await steps.update({ id: step.id, dispatchId: jobId, updatedAt: now.updatedAt }, stepPatch({ output: { ...now.output, ...said, goneAt: this.date().toISOString() }, updatedAt: this.date() }))).affected ?? 0) > 0;
+          moved = ((await steps.update({ id: step.id, dispatchId: jobId, updatedAt: now.updatedAt }, stepPatch({ output: { ...now.output, ...said, ...jobFacts(job, { ...end, endedAt }), goneAt: this.date().toISOString() }, updatedAt: this.date() }))).affected ?? 0) > 0;
           return moved;
         });
         return moved;

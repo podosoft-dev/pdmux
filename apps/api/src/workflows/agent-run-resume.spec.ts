@@ -194,6 +194,26 @@ describe("a conversation that cannot be gone on in", () => {
     expect(h.host.starts).toHaveLength(1);
   });
 
+  it("[TC-PDAUTO-589] is there with its folder when the step before ended after its stop could not be confirmed", async () => {
+    const h = await made();
+    const { runId } = await h.start(both());
+    await h.hear();
+    h.host.stubborn = true;
+    await h.later(62 * 60_000);
+    await h.later(60_000);
+    expect(await stepOf(h, runId, "plan")).toMatchObject({ status: "needs-attention", code: "JOB_STOP_UNCONFIRMED" });
+    h.host.stubborn = false;
+    await ends(h, 0.5);
+    const plan = (await stepOf(h, runId, "plan"))!;
+    expect(plan.output).toMatchObject({ conversationId: RUN_CONVERSATION, cwd: "app", jobId: h.jobId(), command: "claude", endedAt: expect.any(String), goneAt: expect.any(String) });
+    const now = await h.run(runId);
+    await h.engine.skipStep(now, plan, now.revision, { id: OWNER.id, name: OWNER.name });
+    await h.hear();
+    expect(h.host.starts).toHaveLength(2);
+    expect(h.host.starts[1]).toMatchObject({ cwd: "app", stdin: "Do work" });
+    expect(after(argsOf(h, 1), "--resume")).toBe(RUN_CONVERSATION);
+  });
+
   it("[TC-PDAUTO-530] is on a host that is outside the workflow's scope by now", async () => {
     let tags = ["build"];
     const h = await made(() => ({ tags }));
