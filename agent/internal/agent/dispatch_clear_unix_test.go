@@ -410,3 +410,28 @@ func TestClearLineRefuses(t *testing.T) {
 		})
 	}
 }
+
+// anOpenShell is a native session in an engine that answers as it does, with bash at its prompt.
+type anOpenShell struct{ nativeDispatch }
+
+func (anOpenShell) look(context.Context) (dispatchLook, error) {
+	seen := at("shell", "")
+	seen.screen, seen.pgid = activity.Screen{Lines: []string{"$ victim x"}, CursorX: 11}, 1
+	return seen, nil
+}
+
+func (anOpenShell) ShellAtPrompt(int) (string, bool, bool) { return "bash", true, true }
+
+func TestClearLineInAnOlderEngine(t *testing.T) {
+	t.Run("[TC-PDAUTO-544] a session engine that takes no Ctrl-C gets no command, and the answer says what to do", func(t *testing.T) {
+		client, sends := standInEngine(t, func() string { return "" })
+		shell := anOpenShell{nativeDispatch{client: client, id: standInSession}}
+		_, err := clearLine(t.Context(), shell, shell, lineWaits)
+		if code, message := codeOf(err); code != "SESSION_ENGINE_UPDATE_REQUIRED" || !strings.Contains(message, "A session opened now") {
+			t.Errorf("%s: %s", code, message)
+		}
+		if len(sends) != 0 {
+			t.Errorf("sent %q", <-sends)
+		}
+	})
+}

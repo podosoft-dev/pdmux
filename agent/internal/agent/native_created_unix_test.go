@@ -23,8 +23,8 @@ import (
 // standInSession is the id of the one session a standInEngine has.
 const standInSession = "0f0e0d0c-0b0a-4908-8706-050403020100"
 
-// standInEngine is an engine with one session, whose facts begin with what says answers; it
-// hands on what is sent into it.
+// standInEngine is an engine with one session, whose facts begin with what says answers. It
+// takes no key but Enter, as engines from before agent 0.1.47, and hands on what it takes.
 func standInEngine(t *testing.T, says func() string) (*nativeSession.Client, chan string) {
 	t.Helper()
 	root := t.TempDir()
@@ -51,6 +51,10 @@ func standInEngine(t *testing.T, says func() string) (*nativeSession.Client, cha
 			case "tail":
 				answer = `{"protocol":1,"type":"result","version":"0.1.0-old","info":` + info + `,"lines":["","❯ "]}`
 			case "send":
+				if request.Data == "\x03" {
+					answer = `{"protocol":1,"type":"error","error":"SEND_INVALID_KEY"}`
+					break
+				}
 				sends <- request.Data
 			}
 			_, _ = connection.Write([]byte(answer + "\n"))
