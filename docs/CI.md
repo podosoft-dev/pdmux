@@ -8,7 +8,7 @@ to accept** — but a speed-up must never drop something the release proves.
 
 | Workflow | Trigger | Runners | What it proves |
 |---|---|---|---|
-| `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix | build, lint, unit tests, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS` |
+| `ci.yml` | push to `main`, every pull request (superseded runs cancelled) | Linux plus the native terminal matrix | build, lint, unit tests, the web app's component suites in a browser, migrations, database recovery, native migration images, agent version bump, reproducible agent binaries against the committed `SHA256SUMS` |
 | `native-terminal.yml` | called by `ci.yml` and `desktop.yml` | Linux, macOS, Windows | real PTYs and persistent sessions without installer packaging |
 | `readiness.yml` | pull request, manual | `ubuntu-24.04` | the production runtime with a real agent on SQLite and PostgreSQL |
 | `desktop.yml` | explicit manual run or called by `release.yml` | one shared agent job, four native installer runners, four clean verification runners | installers for macOS Intel and Apple Silicon, Windows x64, Linux x64, verified on fresh machines |
@@ -221,6 +221,40 @@ after it lands (`gh run view <id> --json jobs`). Measured locally on an
 8-CPU Linux machine, on top of the go suite: about 3 s with nothing changed, 10 s after a change in
 `internal/activity`, 20 s after a change in `internal/protocol`, and about 97 s once on a machine
 whose Go cache has none of the other four targets yet.
+
+## Component suites in a browser (2026-12-19)
+
+The folders `apps/web/test/*-ui` mount the web app's components in Chromium with a made-up server behind them:
+positions, contrast, touch and the words in both languages. Until this date they ran only by hand. The
+job `component screens` of `ci.yml` runs every one of them with `bun tools/test-web-ui.mjs --jobs 3`;
+`bun tools/test-web-ui.mjs page-hints-ui` runs one. The script finds the folders by itself, so a new one
+needs no line in the workflow, and `apps/web/test/component-suites.test.ts` fails for a folder that brings
+no config or shares a port.
+
+| Suite | Tests | Alone, 8 CPUs (s) | Three at a time, 4 CPUs (s) |
+|---|---:|---:|---:|
+| `workflow-groups-ui` | 258 | built: 193 | 317 |
+| `page-hints-ui` | 83 | 285, built: 108 | 143 |
+| `session-notes-ui` | 67 | 170, built: 86 | 105 |
+| `file-transfers-ui` | 27 | 55 | 78 |
+| `file-copy-ui` | 36 | 47 | 78 |
+| `human-input-ui` | 22 | 39 | 54 |
+| `select-names-ui` | 22 | 32 | 33 |
+| `admin-hints-ui` | 10 | 30 | 48 |
+| `info-hints-ui` | 20 | 29 | 34 |
+| `notify-body-ui` | 5 | 7 | 14 |
+| **all** | 550 | 888 one after another, only the first built | **318** |
+
+Measured on a development machine, the last column with the run held to four CPUs as on a hosted runner. With
+about 50 seconds to check out, install, build the packages and fetch Chromium, the job should take about
+six minutes. `verify` takes nine to ten, so CI takes no longer than before. The numbers of the first
+real run belong here.
+
+- **The three long suites are served built** (`apps/web/test/built-server.ts`): the development server
+  hands a page over module by module for every test. The two "built" times were taken with a second suite beside them.
+  `file-copy-ui` and `file-transfers-ui` answer requests from their development server, so they keep it.
+- **No cache key was added.** The apt packages come from the cache `readiness.yml` fills; installing them
+  and fetching the browser takes 24 seconds there, and the repository is at its 10 GB of Actions cache.
 
 ## Images do not wait for the installers (2026-10-27)
 

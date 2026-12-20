@@ -238,7 +238,7 @@ bun run --cwd apps/api test
 bun run --cwd apps/web test
 bun run --cwd apps/desktop test
 (cd agent && go test ./... && go vet ./...)
-(cd apps/web && bunx playwright test --config test/file-transfers-ui/playwright.config.ts)
+bun tools/test-web-ui.mjs file-transfers-ui
 bun run test:migrations
 ```
 

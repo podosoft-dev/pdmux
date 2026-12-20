@@ -197,6 +197,8 @@ default). Picking the related specs is part of the work — say which ones and w
 ```bash
 # unit, one package
 bun run --cwd packages/core test   # or packages/ui, apps/api, apps/web
+# components in a browser, one folder of apps/web/test/*-ui (CI runs all of them)
+bun tools/test-web-ui.mjs page-hints-ui
 # e2e, one spec file or one TC
 cd tests && bunx playwright test --project=ui --workers=1 ui/pdmux-dashboard.ui.spec.ts
 cd tests && bunx playwright test --project=ui-mobile --workers=1 -g 'TC-PDTERM-124'

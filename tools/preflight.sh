@@ -171,6 +171,8 @@ if [ ${#failures[@]} -eq 0 ]; then
 	      — minutes of cross-compilation, so run it when `agent/**` changed
 	    · traceability (`./check.sh` in the workspace) — the matrices live there, and
 	      CI cannot see them
+	    · the web app's component screens (`bun tools/test-web-ui.mjs [folder…]`) — they
+	      need Chromium, so run the folder of the page you changed
 	    · e2e — it needs a running stack
 	NOTE
 	exit 0

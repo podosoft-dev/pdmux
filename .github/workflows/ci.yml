@@ -119,6 +119,60 @@ jobs:
       - name: tools tests
         run: bun run test:tools
 
+  # The web app's components, each mounted in a real browser with nothing behind it: every folder
+  # `apps/web/test/*-ui`. Beside `verify`, not in it: that is the longest job as it is.
+  # `apps/web/test/component-suites.test.ts` fails when a folder is not run here.
+  component-screens:
+    name: component screens
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - run: bun ci
+
+      - name: build packages
+        run: |
+          bun run --filter @pdmux/desktop-protocol build
+          bun run --filter @pdmux/protocol build
+          bun run --filter @pdmux/core build
+          bun run --filter @pdmux/ui build
+
+      # As in readiness.yml, and from the same cache: apt from a runner's mirror is slow or stalls, so
+      # its packages are kept. The browser itself comes in seconds and is not.
+      - name: Keep apt packages for the Playwright system dependencies
+        run: |
+          mkdir -p "$HOME/.cache/apt-archives/partial"
+          printf 'Dir::Cache::Archives "%s/.cache/apt-archives";\nAPT::Keep-Downloaded-Packages "true";\nBinary::apt::APT::Keep-Downloaded-Packages "true";\nAcquire::Retries "3";\nAcquire::http::Timeout "30";\n' "$HOME" \
+            | sudo tee /etc/apt/apt.conf.d/90pdmux-playwright-archives
+      - name: Cache apt packages for Playwright
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/apt-archives
+          key: playwright-apt-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: playwright-apt-${{ runner.os }}-
+      - name: Install Chromium and its system packages
+        timeout-minutes: 6
+        run: bunx playwright install --with-deps --only-shell chromium
+
+      - name: component screens
+        run: bun tools/test-web-ui.mjs --jobs 3
+
+      - name: Let the cache step read the apt packages
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$HOME/.cache/apt-archives" 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: component-screens
+          path: apps/web/test-results/
+          if-no-files-found: ignore
+          retention-days: 3
+
   migration-images:
     name: migration image (${{ matrix.arch }})
     permissions:
