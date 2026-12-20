@@ -760,6 +760,5 @@ and an id carries the row's key.
 
 - *"Put it behind an InfoHint, or write … why it stays"*: the page draws a text that looks like an explanation.
   Move it, or add its key to `stays` with one of `state`, `format`, `danger`, `error`, `empty`, `choice`.
-- *"Take it out of todo"*: the text has moved, or its key is gone. `todo` and `long` only get shorter.
 - *"stays on the page … and … has it behind a hint only"*: a state, a format, an error or a warning went behind a
   circled i. Put it back; only what people choose by (`choice`) may be in both places.

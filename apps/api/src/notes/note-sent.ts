@@ -41,14 +41,21 @@ export interface ReceiverHost {
 
 /**
  * Whether the program in `session` hears of a note without looking for it. ⚠ TRUE ONLY WHERE IT IS
- * KNOWN: pdmux's hook in Claude Code is the one thing that tells, so the program is Claude Code, its
- * host reports the hooks installed, and nothing that host reports says that they reach no session.
+ * KNOWN: pdmux's hook in Claude Code is the one thing that tells, so the program is Claude Code, the
+ * hook ran in THIS session, and nothing the host reports says that a part of the hooks is missing or
+ * reaches no session.
+ *
+ * ⚠ THE HOST'S HOOKS ALONE ARE NOT ENOUGH. Claude Code reads its hooks when it starts, so one that was
+ * running when they were installed, or was started without them, hears of nothing on a host that has
+ * them. `conversation` is there only once a hook of this process has reported, and the first one runs
+ * at the start. It also answers for hooks that only a project's settings hold, which the host reads as
+ * `absent`.
  */
 export function hearsOfNotes(host: ReceiverHost, session: MuxSession): boolean {
-  if (session.activity?.profile !== "claude" || host.os === "windows") return false;
+  if (session.activity?.profile !== "claude" || !session.activity.conversation || host.os === "windows") return false;
   if (versionAtLeast(host.agentVersion, NOTE_HOOK_AGENT_VERSION) === false) return false;
   const claude = (hookReadings(host.hookState, null) ?? []).find((reading) => reading.id === "claude");
-  return claude?.kind === "installed" && claude.reason !== "no-signal";
+  return (claude?.kind === "installed" || claude?.kind === "absent") && claude.reason !== "no-signal";
 }
 
 /** The receiver as its host last reported it. `name` and `hostLabel` are fit to print already. */

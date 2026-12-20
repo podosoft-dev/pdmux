@@ -721,14 +721,6 @@
     "workflows.typeFieldRules.notify.minIntervalMinutes": "format",
     "workflows.unavailable": "state"
   },
-  "todo": {
-    "1": {},
-    "2": {},
-    "3": {},
-    "4": {},
-    "5": {}
-  },
-  "long": [],
   "repeated": [
     "desktop.sharing"
   ]

@@ -24,7 +24,9 @@ const B5 = ref(HOST_B, "tmux", "$5");
 
 /** `claude` with the hooks pdmux installs, as a host reports it. */
 const hooks = (over: Record<string, unknown> = {}): unknown => ({ checkedAt: 1_800_000_000, programs: [{ id: "claude", state: "installed", found: 10, expected: 10, version: "2.1.353", by: "agent", ...over }] });
-const running = (session: MuxSession, state: string, profile?: string): MuxSession => ({ ...session, activity: { state, since: 1_800_000_000, source: "hook", ...(profile ? { profile } : {}) } as MuxSession["activity"] });
+/** `heard`: a hook of this session's Claude Code has reported, so the host names its conversation. */
+const running = (session: MuxSession, state: string, profile?: string, heard = profile === "claude"): MuxSession =>
+  ({ ...session, activity: { state, since: 1_800_000_000, source: "hook", ...(profile ? { profile } : {}), ...(heard ? { conversation: { id: "0b9f6a4e-5c1d-4f7a-9a50-2f1f0f3f7c11" } } : {}) } as MuxSession["activity"] });
 
 interface SentHarness {
   h: NotesHarness;
@@ -125,11 +127,33 @@ describe("[TC-PDCOORD-170] a sender is told when nothing there will say that a n
     expect(await told(running(web, "idle"), installed)).toBe(false);
     expect(await told(running(web, "idle", "codex"), { hookState: { checkedAt: 1, programs: [{ id: "codex", state: "installed" }, { id: "claude", state: "installed" }] } as never })).toBe(false);
     expect(await told(claude, {})).toBe(false);
-    for (const state of ["partial", "absent", "unknown"]) expect(await told(claude, { hookState: hooks({ state }) as never })).toBe(false);
+    for (const state of ["partial", "unknown"]) expect(await told(claude, { hookState: hooks({ state }) as never })).toBe(false);
     expect(await told(claude, { hookState: hooks({ reason: "no-signal" }) as never })).toBe(false);
     expect(await told(claude, { ...installed, os: "windows" })).toBe(false);
     // An agent from before notes has a hook that never asks for them.
     expect(await told(claude, { ...installed, agentVersion: "0.1.48" })).toBe(false);
+  });
+});
+
+describe("[TC-PDAUTO-518] a sender is told that a session hears of notes only once a hook ran there", () => {
+  it("[TC-PDAUTO-518] says no for a Claude Code that started without the hooks, and yes after its first hook", async () => {
+    const { h, send, host } = await harness();
+    const web = tmux("$5", "web");
+    const told = async (session: MuxSession, hookState: unknown): Promise<boolean | undefined> => {
+      h.clock.now += NOTE_LIMITS.windowSec * 1000;
+      await host(HOST_B, { hookState, agentVersion: "0.1.54", os: "linux" } as never);
+      await h.report(HOST_B, [session]);
+      return (await send({ tmuxId: "$5", hostId: HOST_B })).receiver?.told;
+    };
+    for (const state of ["idle", "busy"]) {
+      expect(await told(running(web, state, "claude", false), hooks())).toBe(false);
+      expect(await told(running(web, state, "claude", true), hooks())).toBe(true);
+    }
+    // Hooks that only the project's settings hold: the host reads none, and the session has one that ran.
+    expect(await told(running(web, "busy", "claude", true), hooks({ state: "absent" }))).toBe(true);
+    expect(await told(running(web, "busy", "claude", false), hooks({ state: "absent" }))).toBe(false);
+    // Another program's conversation is not a hook that asks for notes.
+    expect(await told(running(web, "busy", "codex", true), hooks())).toBe(false);
   });
 });
 

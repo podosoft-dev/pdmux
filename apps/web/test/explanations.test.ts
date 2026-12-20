@@ -10,9 +10,6 @@ import lists from "./explanations.json";
  *
  * A text that looks like one, drawn in the open by a file of ours, has to be in `explanations.json`:
  * - `stays`: key -> why it stays on the page. `pattern.*` stands for a whole part of the catalogue.
- * - `todo`: group -> file -> the keys that still have to go behind a hint. It only gets shorter: moved, dropped with its
- *   key, or written down under `stays`.
- * - `long`: the hints that are longer than three sentences. It only gets shorter as well.
  * - `repeated`: texts that stay where people decide, and that a hint of another page says again.
  */
 const WEB = fileURLToPath(new URL("..", import.meta.url));
@@ -22,8 +19,6 @@ const MOST_SENTENCES = 3;
 
 type Catalogue = { [key: string]: Catalogue | string };
 const stays = lists.stays as Record<string, string>;
-const todo = lists.todo as Record<string, Record<string, string[]>>;
-const long = lists.long as string[];
 const repeated = lists.repeated as string[];
 
 const read = (path: string): string => readFileSync(join(ROOT, path), "utf8");
@@ -82,20 +77,18 @@ const texts = { en: flat(english), ko: flat(korean) };
 const page = drawnTexts(sources(), english, ours);
 const openAt = new Set(page.open.map((one) => `${one.key} ${one.at}`));
 const openKeys = new Set(page.open.map((one) => one.key));
-const waiting = new Set(Object.values(todo).flatMap((files) => Object.entries(files).flatMap(([file, keys]) => keys.map((key) => `${key} ${file}`))));
 const drawn = (under: string): boolean => (under.endsWith(".*") ? [...openKeys].some((key) => key.startsWith(under.slice(0, -1))) : openKeys.has(under));
 
 describe("explanations of a page", () => {
   it("[TC-PDWEB-506] no explanation is drawn in the open without a written reason", () => {
     const loose = page.open
-      .filter((one) => looksLikeExplanation(one, texts.en.get(one.key) ?? "") && !reasonOf(one.key) && !waiting.has(`${one.key} ${one.at}`))
+      .filter((one) => looksLikeExplanation(one, texts.en.get(one.key) ?? "") && !reasonOf(one.key))
       .map((one) => `${one.at}:${one.line} ${one.key}: "${texts.en.get(one.key)}". Put it behind an InfoHint, or write in test/explanations.json why it stays.`);
     expect(loose).toEqual([]);
   });
 
-  it("[TC-PDWEB-506] the list of texts still to move holds only texts that are still in the open", () => {
-    const done = [...waiting].filter((one) => !openAt.has(one)).map((one) => `${one}: no longer in the open there. Take it out of todo in test/explanations.json.`);
-    expect(done).toEqual([]);
+  it("[TC-PDWEB-506] there is no list to put a text on for later", () => {
+    expect(Object.keys(lists).sort()).toEqual(["repeated", "stays"]);
   });
 
   it("[TC-PDWEB-505] a text that has to stay is drawn in the open, and not behind a hint", () => {
@@ -116,8 +109,7 @@ describe("explanations of a page", () => {
   it("[TC-PDWEB-506] a hint is three sentences at most, in both languages, and holds nothing to press", () => {
     const over = (key: string): boolean => [texts.en, texts.ko].some((one) => sentences(one.get(key) ?? "") > MOST_SENTENCES);
     const keys = [...new Set(page.hints.map((one) => one.key))];
-    expect(keys.filter((key) => over(key) && !long.includes(key)), "longer than three sentences").toEqual([]);
-    expect(long.filter((key) => !keys.includes(key) || !over(key)), "no longer a long hint: take it out of long").toEqual([]);
+    expect(keys.filter(over), "longer than three sentences").toEqual([]);
     expect(page.pressable, "a link or a button inside a hint").toEqual([]);
   });
 });
