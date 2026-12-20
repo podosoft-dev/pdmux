@@ -10,12 +10,13 @@
    * list that long does not belong in a popup.
    */
   import { onMount } from "svelte";
-  import { TRACE_LIMITS, type WorkflowDefinition } from "@pdmux/core";
+  import { RUN_SUBJECT_KEY_MAX, RUN_SUBJECT_URL_MAX, TRACE_LIMITS, type WorkflowDefinition } from "@pdmux/core";
   import ShieldCheckIcon from "@lucide/svelte/icons/shield-check";
   import RouteIcon from "@lucide/svelte/icons/route";
   import XIcon from "@lucide/svelte/icons/x";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import { Button } from "#lib/components/ui/button/index.js";
+  import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
@@ -59,6 +60,8 @@
   let rows = $state<GivenRow[]>([]);
   let triggerText = $state("");
   let inputsText = $state("");
+  let subject = $state("");
+  let subjectUrl = $state("");
   let patterns = $state(false);
   let nextKey = 0;
   let busy = $state(false);
@@ -67,7 +70,7 @@
   const pauses = $derived(result ? pauseAtEnd(definition, result.end.kind, copy) : null);
   let open = $state(new Set<string>());
 
-  const requestParsed = $derived(traceRequestFrom({ definition, runId, rows, triggerText, inputsText, patterns }));
+  const requestParsed = $derived(traceRequestFrom({ definition, runId, rows, triggerText, inputsText, subject, subjectUrl, patterns }));
   const badWhy = $derived(requestParsed.ok ? null : requestParsed.why);
   const nameOf = (id: string | null): string => nodeNameOf(definition, id, copy);
   /** The steps a person can give an output for: every step of the draft except a clean-up's entry, which has none to give. */
@@ -230,6 +233,19 @@
       <Label for="workflow-trace-inputs-json" class="text-xs font-normal">{words.inputsLabel}</Label>
       <Textarea id="workflow-trace-inputs-json" class="min-h-16 font-mono text-xs" rows={2} spellcheck={false} autocapitalize="none" autocomplete="off" placeholder={'{"target": "web"}'} value={inputsText} oninput={(event) => (inputsText = event.currentTarget.value)} aria-invalid={badWhy === "inputs"} aria-describedby="workflow-trace-inputs-note" data-testid="workflow-trace-inputs-json" />
       <p class={["text-xs", badWhy === "inputs" ? "text-status-danger" : "text-muted-foreground"]} id="workflow-trace-inputs-note" data-testid="workflow-trace-inputs-note">{badWhy === "inputs" ? words.inputsBad : words.inputsHint}</p>
+    </div>
+    <div class="grid gap-3" role="group" aria-describedby="workflow-trace-subject-empty" aria-label={words.subjectGroup} data-testid="workflow-trace-subject">
+      <div class="grid gap-1">
+        <Label for="workflow-trace-subject-text" class="text-xs font-normal">{words.subjectLabel}</Label>
+        <Input id="workflow-trace-subject-text" class="tap-target" autocapitalize="none" autocomplete="off" placeholder="OPS-123" bind:value={subject} aria-invalid={badWhy === "subject" || undefined} aria-describedby="workflow-trace-subject-rule" data-testid="workflow-trace-subject-text" />
+        <p id="workflow-trace-subject-rule" class={["text-xs", badWhy === "subject" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-subject-rule">{fmt(copy.sheet.constraintText, { max: RUN_SUBJECT_KEY_MAX })}</p>
+      </div>
+      <div class="grid gap-1">
+        <Label for="workflow-trace-subject-url" class="text-xs font-normal">{words.subjectUrlLabel}</Label>
+        <Input id="workflow-trace-subject-url" class="tap-target" type="url" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck={false} placeholder="https://tracker.example/OPS-123" bind:value={subjectUrl} aria-invalid={badWhy === "subjectUrl" || undefined} aria-describedby="workflow-trace-subject-url-rule" data-testid="workflow-trace-subject-url" />
+        <p id="workflow-trace-subject-url-rule" class={["text-xs", badWhy === "subjectUrl" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-subject-url-rule">{fmt(words.subjectUrlRule, { max: RUN_SUBJECT_URL_MAX.toLocaleString(i18n.locale) })}</p>
+      </div>
+      <p id="workflow-trace-subject-empty" class="text-muted-foreground text-xs">{words.subjectEmpty}</p>
     </div>
     <div class="grid gap-1" data-testid="workflow-trace-patterns">
       <Label class="flex min-h-8 w-fit items-center gap-2 text-xs font-normal">

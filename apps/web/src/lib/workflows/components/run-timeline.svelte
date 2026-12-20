@@ -26,15 +26,16 @@
   import UserPenIcon from "@lucide/svelte/icons/user-pen";
   import { Button } from "#lib/components/ui/button/index.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
-  import { nodeTitle, typeLabel } from "../node-form";
+  import { edgeConditionLabel, nodeTitle, typeLabel } from "../node-form";
   import { changeText, timelineEvents } from "../run-changes";
-  import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT } from "../run-model";
+  import { approvalTimeText, claimLines, formatElapsed, grantedOf, grantedText, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, tellsEarlierAttempt, TIMELINE_LIMIT, waitsByItself } from "../run-model";
   import { attemptsMade, rowStart } from "../run-rows";
   import { failureWords, stepSaid } from "../error-words";
   import { goesOnAfterLost } from "../exec-lost";
   import { decisionByText, decisionHeldText, decisionReasonText, stepActionText, taskActions, taskDecisions, type DecisionView } from "../task-view";
   import { decisionAct, shortReason } from "../run-end";
   import { heldBackWords, wouldSendOf } from "../dry-run-view";
+  import { pendingShort } from "../step-pending";
   import { stopLines } from "../stop-view";
   import { formatFlowClock, formatFlowDateTime } from "../time";
   import type { WorkflowRunChange, WorkflowStepView } from "../types";
@@ -89,6 +90,8 @@
   /** What a step's row says beside its name: why a start left the folder-trust question to a person, in the reader's words. */
   /** A start's wait is said without its folder here: the step's panel draws the folder apart. */
   const saidOf = (step: WorkflowStepView): string | null => {
+    const pending = pendingShort(step, now, copy, i18n.locale);
+    if (pending !== null) return pending;
     const waiting = startWaitingText(step.output, copy.runView, false, step.code);
     // Else a code the product knows by its sentence (`stepSaidText`), never the message with its code in it.
     const text = waiting ? sentenceText(waiting) : stepSaidText(step);
@@ -124,6 +127,12 @@
     return node ? nodeTitle(node, copy) : nodeId;
   }
 
+  /** A branch a person chose, worded as the step's own line is. */
+  function branchOf(nodeId: string, branch: string): string {
+    const node = nodes.get(nodeId) ?? original?.nodes.find((candidate) => candidate.id === nodeId);
+    return edgeConditionLabel(node, branch, copy, i18n.locale, definition ?? original ?? undefined);
+  }
+
   function clock(value: string): string {
     return formatFlowClock(value, i18n.locale);
   }
@@ -142,7 +151,7 @@
 {#snippet changeLine(change: WorkflowRunChange)}
   <span class="text-muted-foreground w-14 shrink-0 font-mono text-2xs tabular-nums" title={formatFlowDateTime(change.at, i18n.locale)}>{clock(change.at)}</span>
   <!-- Wraps rather than truncates: who changed which step is the whole line. -->
-  <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy)}</span>
+  <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy, branchOf)}</span>
   <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={copy.runView.changedMark}>
     <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{copy.runView.changed}</span><span class="sr-only">{copy.runView.changedMark}</span>
   </span>
@@ -225,7 +234,7 @@
               {@const hand = step.carriedFromRunId === byHand}
               <span class="text-muted-foreground shrink-0 text-2xs" title={hand ? copy.nodeRun.byHandMark : copy.runView.carriedMark} data-testid="workflow-timeline-carried">{hand ? copy.nodeRun.byHand : copy.runView.carried}</span>
             {:else if elapsed !== null}<span class="text-muted-foreground shrink-0 text-right text-2xs tabular-nums min-[900px]:min-w-14" data-testid="workflow-timeline-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
-            <span class="inline-flex shrink-0 min-[900px]:min-w-22"><StepStatus status={state} iconWhenNarrow={state === "succeeded"} /></span>
+            <span class="inline-flex shrink-0 min-[900px]:min-w-22"><StepStatus status={state} iconWhenNarrow={state === "succeeded"} byItself={waitsByItself(step)} /></span>
             {#if detail}<ChevronDownIcon class={["text-muted-foreground size-3.5 motion-safe:transition-[rotate]", isOpen && "rotate-180"]} aria-hidden="true" />{/if}
           </Button>
           {#if inner.length > 0}

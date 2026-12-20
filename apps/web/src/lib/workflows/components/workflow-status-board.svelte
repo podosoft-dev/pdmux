@@ -16,7 +16,7 @@
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import { typeLabel } from "../node-form";
-  import { ACTIVE_RUN_STATUSES, STATUS_BOARD_LIMIT, approvalOfStep, currentSteps, formatElapsed, runElapsedMs, runSession, stepElapsedMs } from "../run-model";
+  import { ACTIVE_RUN_STATUSES, STATUS_BOARD_LIMIT, approvalOfStep, currentSteps, formatElapsed, runElapsedMs, runSession, stepElapsedMs, waitsByItself } from "../run-model";
   import type { WorkflowRunDetail } from "../types";
   import ApprovalCard from "./approval-card.svelte";
   import RunGroupWait from "./run-group-wait.svelte";
@@ -116,7 +116,7 @@
             <dt class="text-muted-foreground">{copy.board.step}</dt>
             <dd class="flex min-w-0 items-center gap-1.5" data-testid="workflow-board-step" data-node-id={step.nodeId}>
               <span class="min-w-0 truncate">{typeLabel(step.nodeType, copy)} · <span class="font-mono">{step.nodeId}</span></span>
-              <StepStatus status={step.status} />
+              <StepStatus status={step.status} byItself={waitsByItself(step)} />
               {#if elapsed !== null}<span class="text-muted-foreground shrink-0 tabular-nums">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
             </dd>
           {/each}

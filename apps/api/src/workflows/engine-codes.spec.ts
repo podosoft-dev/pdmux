@@ -53,9 +53,7 @@ function sentenced(): Set<string> {
 }
 
 /** Written by the engine with no sentence: a problem of a definition, told when it is saved, never a step's or a run's. */
-// `SETTING_TOO_LONG`, `EXEC_PENDING_TIMEOUT`: until the run page says them, a person reads the step's own message, which names the
-// setting and its length, or the exit code and the minutes.
-const NO_SENTENCE: readonly string[] = ["INPUT_DEFAULT_REQUIRED", "SETTING_TOO_LONG", "EXEC_PENDING_TIMEOUT"];
+const NO_SENTENCE: readonly string[] = ["INPUT_DEFAULT_REQUIRED"];
 
 /**
  * Found by review, not by the read: written onto a step from another folder. The read cannot see these, so the

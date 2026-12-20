@@ -11,8 +11,9 @@
   import { backgroundWaitText } from "../background-wait";
   import { failureWords } from "../error-words";
   import { nodeTitle, typeLabel } from "../node-form";
-  import { formatElapsed, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, tellsEarlierAttempt } from "../run-model";
+  import { formatElapsed, sentenceText, startWaitingText, stepElapsedMs, stepShownStatus, stepWaitingFor, tellsEarlierAttempt, waitsByItself } from "../run-model";
   import { rowStart } from "../run-rows";
+  import { pendingAway, pendingParts, waitsToLookAgain } from "../step-pending";
   import { formatFlowClock, formatFlowDateTime } from "../time";
   import type { WorkflowStepView } from "../types";
   import StepStatus from "./step-status.svelte";
@@ -35,9 +36,14 @@
   const said = $derived.by(() => {
     const waiting = startWaitingText(step.output, copy.runView, true, step.code);
     if (waiting) return sentenceText(waiting);
+    // Its host is away while it waits to look again: what the step does about it, not an error.
+    const away = pendingAway(step, copy);
+    if (away) return away;
     return !tellsEarlierAttempt(step) && (step.message || step.code) ? failureWords(step, copy.runView.noReason, copy.runView.cleanup.codes, copy.runView.codes).text : null;
   });
   const waitsFor = $derived.by(() => {
+    // Between two looks the step waits for the next one, which its facts say with the time.
+    if (waitsToLookAgain(step)) return null;
     // A Claude that has ended is not waited for: its row says that the step ends when the run goes on.
     const reason = agentRunDoing(step) === "ended" ? null : stepWaitingFor(step);
     return backgroundWaitText(step, node, copy) ?? (reason === null ? null : ((copy.runView.waitingFor as Record<string, string>)[reason] ?? null));
@@ -46,6 +52,7 @@
     ...(step.startedAt ? [fmt(copy.runView.rows.startedAt, { time: formatFlowClock(rowStart(step), i18n.locale) })] : []),
     ...(host ? [host] : []),
     ...(waitsFor ? [waitsFor] : []),
+    ...pendingParts(step, now, copy, i18n.locale),
   ]);
 </script>
 
@@ -58,7 +65,7 @@
 >
   <div class="flex min-w-0 flex-wrap items-center gap-2">
     <h2 class="min-w-0 truncate text-sm font-medium" {title}>{title}</h2>
-    <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch, step)} />
+    <StepStatus status={stepShownStatus(step.status, step.nodeType, step.branch, step)} byItself={waitsByItself(step)} />
     {#if elapsed !== null}<span class="text-muted-foreground text-xs tabular-nums" data-testid="workflow-run-now-elapsed">{formatElapsed(elapsed, copy.elapsed)}</span>{/if}
   </div>
   {#if said}<p class={["text-ui wrap-anywhere", attention && "text-status-danger"]} data-testid="workflow-run-now-said">{said}</p>{/if}

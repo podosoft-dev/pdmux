@@ -90,12 +90,15 @@
   import { shownInputs } from "#lib/workflows/empty-input.js";
   import { BetweenSteps } from "#lib/workflows/between-steps.svelte.js";
   import { bringIntoSight, holdClock, holdRun, keepPlace, SLACK } from "#lib/workflows/keep-place.js";
-  import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus, TIMELINE_LIMIT } from "#lib/workflows/run-model.js";
+  import { approvalOfStep, cleanupTone, heldQuestionOf, currentSteps, formatElapsed, handoffOf, isRunActive, latestSteps, nodeStates, repeatPassOf, runElapsedMs, sessionOfNode, splitCleanupSteps, stepShownStatus, TIMELINE_LIMIT, waitsByItself } from "#lib/workflows/run-model.js";
   import { linesBack, newestRow, NO_OFFER, openingRow, pressRow, stepOffer, stepsNow, type StepAct, type StepOffer } from "#lib/workflows/run-rows.js";
   import { continueOffer, continueRefusalText, continueSummary } from "#lib/workflows/run-continue.js";
   import { continueFailureWords, typedInRefusal, type ContinueFailure } from "#lib/workflows/continue-failure.js";
   import type { WorkflowRunDetail, WorkflowStepView, WorkflowTypedSinceEnd } from "#lib/workflows/types.js";
   import { runInTheWay } from "#lib/workflows/run-in-the-way.js";
+  import RunSkipWays from "#lib/workflows/components/run-skip-ways.svelte";
+  import { aboutTheWay, skipQuestion, type SkipQuestion } from "#lib/workflows/run-skip.js";
+  import { waitsToLookAgain } from "#lib/workflows/step-pending.js";
   import { heldRunNote, pauseAtEnd } from "#lib/workflows/self-pause.js";
   import { workflowError, workflowErrorWords } from "#lib/workflows/wording.js";
   import { failureWords } from "#lib/workflows/error-words.js";
@@ -191,6 +194,13 @@
     if (!continueOpen) continueFailure = null;
   });
   let skipOpen = $state(false);
+  /**
+   * The ways on past the step, as the open skip dialog asks about them, and the row chosen. ⚠ THE WAYS STAY AS THEY WERE
+   * READ while a person chooses: a row that moved under the finger would be another branch. The API refuses one that is gone.
+   */
+  let skipWaysAsked = $state.raw<SkipQuestion | null>(null);
+  let skipChosen = $state<number | null>(null);
+  let skipRefused = $state<string | null>(null);
   let retryOpen = $state(false);
   /**
    * What a person typed into the run's sessions, as the open retry, skip or continue dialog says it. ⚠ The request
@@ -243,7 +253,8 @@
       const pass = repeatPassOf(latest.get(node.id));
       out.set(node.id, {
         ...(pass ? { pass } : {}),
-        status: state ? stepShownStatus(state.status, node.type, latest.get(node.id)?.branch) : null,
+        status: state ? (waitsToLookAgain(latest.get(node.id)) ? "waiting" : stepShownStatus(state.status, node.type, latest.get(node.id)?.branch)) : null,
+        ...(waitsByItself(latest.get(node.id)) ? { byItself: true } : {}),
         elapsed: state?.elapsedMs == null ? null : formatElapsed(state.elapsedMs, copy.elapsed),
         changed: changed.has(node.id),
         carried: Boolean(latest.get(node.id)?.carriedFromRunId),
@@ -261,6 +272,8 @@
   const editable = $derived(mayChange ? editableNodes(run, definition, run.steps) : new Set<string>());
   const recoverable = $derived(mayChange ? recoverableStep(run, definition, run.steps) : null);
   const focusRecoverable = $derived(recoverable !== null && recoverable.nodeId === focusNode ? recoverable : null);
+  /** The skip dialog has ways to show: to choose from, or closed ones of a step that can still be skipped. */
+  const skipAsks = $derived(skipWaysAsked !== null && !skipWaysAsked.blocked && skipWaysAsked.ways.length + skipWaysAsked.closed.length > 0);
   const focusTitle = $derived(focusDef ? nodeTitle(focusDef, copy) : (focusNode ?? ""));
   function titleOf(nodeId: string): string {
     const node = definition?.nodes.find((candidate) => candidate.id === nodeId);
@@ -353,7 +366,11 @@
   function act(nodeId: string, what: StepAct): void {
     focusNode = nodeId;
     if (what === "retry") void askAgain(() => (retryOpen = true));
-    else if (what === "skip") void askAgain(() => (skipOpen = true));
+    else if (what === "skip") void askAgain(() => {
+      askSkipWays();
+      skipRefused = null;
+      skipOpen = true;
+    });
     else if (what === "continue") void askContinue();
     else if (what === "edit") openEditor();
     else if (what === "delete") deleteOpen = true;
@@ -396,7 +413,7 @@
    * One change a person asked for. A refusal because the run moved on says so and reads
    * the run again, so the next try names the revision that is there now.
    */
-  async function change(action: () => Promise<unknown>, done: string, sent?: unknown): Promise<boolean> {
+  async function change(action: () => Promise<unknown>, done: string, sent?: unknown, inDialog?: (cause: unknown) => Promise<boolean>): Promise<boolean> {
     if (busy) return false;
     busy = true;
     try {
@@ -412,6 +429,7 @@
         typedAgain = true;
         return false;
       }
+      if (inDialog && (await inDialog(cause))) return false;
       // `sent` is the step the person typed: a refusal inside it names the step by its title and keeps the path as the muted line.
       const words = workflowErrorWords(cause, copy, "", sent);
       const blocking = runInTheWay(cause);
@@ -441,6 +459,27 @@
     typedSince = run.typedSinceEnd ?? [];
     typedAgain = false;
     open();
+  }
+
+  /** Reads the ways on past the step in focus; the line for success is chosen where there is one. */
+  function askSkipWays(): void {
+    skipWaysAsked = skipQuestion(definition, focusNode, { titleOf, copy, locale: i18n.locale });
+    skipChosen = skipWaysAsked.required || skipWaysAsked.ways.length === 0 ? null : 0;
+  }
+
+  async function skip(): Promise<boolean> {
+    const step = focusRecoverable;
+    if (!step) return false;
+    skipRefused = null;
+    const branch = skipChosen === null ? null : (skipWaysAsked?.ways[skipChosen]?.branch ?? null);
+    return change(() => workflowsApi.skipStep(run.id, step.id, run.revision, branch, typedSince), copy.runView.skipped, undefined, async (cause) => {
+      if (!aboutTheWay(errorCode(cause))) return false;
+      // The graph may have changed since the dialog opened: it asks again over the ways there are now.
+      await reload();
+      askSkipWays();
+      skipRefused = workflowError(cause, copy);
+      return true;
+    });
   }
 
   /** The typing that matters to a continue from the step in focus: a session picked again is chosen anew. */
@@ -867,18 +906,25 @@
 
 <ConfirmDialog
   bind:open={skipOpen}
-  title={copy.runView.skipTitle}
-  warning={fmt(copy.runView.skipWarning, { node: focusTitle })}
+  title={skipWaysAsked?.blocked ? copy.runView.skipWays.cannot : copy.runView.skipTitle}
+  warning={skipWaysAsked?.blocked && skipWaysAsked.reason ? skipWaysAsked.reason : fmt(copy.runView.skipWarning, { node: focusTitle })}
   confirmLabel={copy.runView.skip}
   testId="workflow-step-skip-confirm"
-  details={typedSince.length > 0 ? typedDetails : undefined}
+  details={skipAsks || typedSince.length > 0 ? skipDetails : undefined}
   roomy
-  failure={typedAgain ? typedFailure : undefined}
-  onConfirm={() => {
-    const step = focusRecoverable;
-    return step ? change(() => workflowsApi.skipStep(run.id, step.id, run.revision, typedSince), copy.runView.skipped) : false;
-  }}
+  cannot={skipWaysAsked?.blocked ?? false}
+  blocked={skipWaysAsked !== null && skipWaysAsked.required && skipChosen === null}
+  failure={typedAgain || skipRefused ? skipFailure : undefined}
+  onConfirm={skip}
 />
+
+{#snippet skipDetails()}
+  <div class="grid min-w-0 gap-3">
+    {#if typedSince.length > 0}{@render typedDetails()}{/if}
+    {#if skipAsks && skipWaysAsked}<RunSkipWays question={skipWaysAsked} bind:chosen={skipChosen} />{/if}
+  </div>
+{/snippet}
+{#snippet skipFailure()}{skipRefused ?? copy.runView.typedSinceEnd.again}{/snippet}
 
 <ConfirmDialog
   bind:open={continueOpen}

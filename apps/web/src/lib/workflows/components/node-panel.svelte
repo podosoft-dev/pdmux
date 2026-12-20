@@ -12,7 +12,7 @@
    * button) asks the page to put the draft back as it was when the panel opened; Apply keeps
    * it. Where the panel edits a step of a running run instead, Apply sends it to the server.
    */
-  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
+  import { APPROVAL_FACTS_MAX, CLEANUP_ENTRY_TYPE, cleanupNodeIds, execOutcomeWarnings, ISSUE_SAVE_LIMITS, ISSUE_SKIP_DEFAULT, ISSUE_SKIP_HELD, ISSUE_SKIP_LIMITS, isTriggerType, NODE_RUN_TYPE, REPEAT_TYPE, QUESTIONS_MAX, QUESTIONS_PERSON_MINUTES, QUESTIONS_RULES_MAX, TASK_OUTCOMES_MAX, TASK_TYPE, type WorkflowNode } from "@pdmux/core";
   import TrashIcon from "@lucide/svelte/icons/trash-2";
   import PlusIcon from "@lucide/svelte/icons/plus";
   import SettingsIcon from "@lucide/svelte/icons/settings";
@@ -80,6 +80,8 @@
   } from "../node-form";
   import { asksSeveral, undecidedAfterRename } from "../judge-votes";
   import { catalogOf, modelChoices } from "../programs";
+  import { pendingProblems, retryShown, withRetryPart } from "../retry-form";
+  import RetryPendingField from "./retry-pending-field.svelte";
   import CheckRulesField from "./check-rules-field.svelte";
   import ExecOutcomesField from "./exec-outcomes-field.svelte";
   import IssueAgeField from "./issue-age-field.svelte";
@@ -202,7 +204,14 @@
     return node ? fieldMessages(problems, node, name, copy) : [];
   }
 
+  /**
+   * A command of the clean-up runs on a host, or on the host of a session the run picked: the run gave that session back,
+   * so `session` only names where, and the two are never set together.
+   */
+  const cleanupCommand = $derived(node?.type === "host.exec" && cleanupNodeIds(editor.draft).has(node.id));
+
   function fieldLabel(name: string): string {
+    if (cleanupCommand && name === "session") return copy.sheet.cleanupSession;
     return fieldLabelOf(node?.type ?? "", name, copy);
   }
 
@@ -275,14 +284,16 @@
     update(next);
   }
 
-  function setRetry(part: "attempts" | "delayMs", raw: string): void {
+  /** Sets where a step works. In a clean-up command the host and the session it names the host by take each other's place. */
+  function setTarget(name: string, value: string | undefined): void {
     if (!node) return;
-    const current = node.retry ?? { attempts: 0, delayMs: 5_000 };
-    const value = raw === "" ? undefined : Number(raw);
-    const next: WorkflowNode = { ...node };
-    if (part === "attempts" && value === undefined) delete next.retry;
-    else next.retry = { ...current, [part]: value ?? 0 };
-    update(next);
+    if (!cleanupCommand || value === undefined) return setField(name, value);
+    const { session: _session, hostId: _hostId, ...config } = node.config;
+    update({ ...node, config: { ...config, [name]: value } });
+  }
+
+  function setRetry(part: "attempts" | "delayMs", raw: string): void {
+    if (node) update(withRetryPart(node, part, raw));
   }
 
   function numberOf(raw: string): number | undefined {
@@ -556,10 +567,11 @@
     </Select.Root>
   {:else if spec.widget === "session"}
     {@const picks = sessionChoices(editor.draft, current)}
-    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full min-w-0" title={text(value) || copy.sheet.automatic} data-testid="workflow-field-select"><SelectName text={text(value) || copy.sheet.automatic} /></Select.Trigger>
+    {@const none = cleanupCommand ? copy.sheet.unset : copy.sheet.automatic}
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setTarget(spec.name, next === UNSET ? undefined : next)}>
+      <Select.Trigger {id} aria-describedby={described} class="tap-target w-full min-w-0" title={text(value) || none} data-testid="workflow-field-select"><SelectName text={text(value) || none} /></Select.Trigger>
       <Select.Content>
-        <Select.Item value={UNSET}>{copy.sheet.automatic}</Select.Item>
+        <Select.Item value={UNSET}>{none}</Select.Item>
         {#each picks as pick (pick)}<Select.Item value={pick}><SelectName text={pick} wrap /></Select.Item>{/each}
       </Select.Content>
     </Select.Root>
@@ -634,7 +646,7 @@
     </div>
     {#if chosen.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.anyHost}</p>{/if}
   {:else if spec.widget === "host"}
-    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
+    <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setTarget(spec.name, next === UNSET ? undefined : next)}>
       <Select.Trigger {id} aria-describedby={described} class="tap-target w-full min-w-0" title={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} data-testid="workflow-field-select"><SelectName text={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} /></Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
@@ -1082,14 +1094,16 @@
             <div class="grid grid-cols-2 items-end gap-2">
               <div class="grid gap-1.5">
                 <Label for="node-retry-attempts">{copy.fields.retryAttempts}</Label>
-                <Input class="tap-target" id="node-retry-attempts" type="number" inputmode="numeric" value={node.retry ? String(node.retry.attempts) : ""} disabled={!editable} oninput={(event) => setRetry("attempts", event.currentTarget.value)} />
+                <Input class="tap-target" id="node-retry-attempts" type="number" inputmode="numeric" value={retryShown(node).attempts} disabled={!editable} oninput={(event) => setRetry("attempts", event.currentTarget.value)} />
               </div>
               <div class="grid gap-1.5">
                 <Label for="node-retry-delay">{copy.fields.retryDelayMs}</Label>
-                <Input class="tap-target" id="node-retry-delay" type="number" inputmode="numeric" value={node.retry ? String(node.retry.delayMs) : ""} disabled={!editable || !node.retry} oninput={(event) => setRetry("delayMs", event.currentTarget.value)} />
+                <Input class="tap-target" id="node-retry-delay" type="number" inputmode="numeric" value={retryShown(node).delayMs} disabled={!editable || retryShown(node).attempts === ""} oninput={(event) => setRetry("delayMs", event.currentTarget.value)} />
               </div>
             </div>
-            {#each fieldProblems("retry") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
+            {#if node.type === "host.exec"}<RetryPendingField {node} {editable} onChange={update} />{/if}
+            <!-- The waiting says what is wrong with it under its own boxes. -->
+            {#if pendingProblems(node).size === 0}{#each fieldProblems("retry") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}{/if}
             <div class="grid gap-1.5">
               <Label for="node-on-error">{copy.fields.onError}</Label>
               <Select.Root type="single" value={node.onError ?? UNSET} disabled={!editable} onValueChange={(next) => setOwn("onError", next === UNSET ? undefined : next)}>

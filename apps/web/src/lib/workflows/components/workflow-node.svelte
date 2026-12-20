@@ -121,7 +121,7 @@
   </div>
   {#if onRun}
     <div class="flex min-w-0 items-center gap-1.5" data-testid="workflow-node-run">
-      <StepStatus status={data.status ?? ""} />
+      <StepStatus status={data.status ?? ""} byItself={data.byItself === true} />
       {#if data.carried}
         <!-- One word, not a time: the step ran in the run this one continues. -->
         <span class="text-muted-foreground truncate text-xs" title={i18n.t.workflows.runView.carriedMark} data-testid="workflow-node-carried">{i18n.t.workflows.runView.carried}</span>

@@ -43,6 +43,8 @@ export type WorkflowNodeData = {
   problems: number;
   /** A run's step status, when the canvas shows a run; absent while editing. */
   status?: string;
+  /** It waits for something nobody has to answer (`waitsByItself`). */
+  byItself?: boolean;
   /** The canvas shows a run; a node without a `status` is one the run has not reached. */
   run?: boolean;
   /** How long the step took or has been taking, in words. */
@@ -79,6 +81,8 @@ export type WorkflowFrameData = {
   /** On a run: the pass the group is on or ended at, and the most it had. */
   pass?: { pass: number; max: number };
   status?: string;
+  /** It waits for something nobody has to answer (`waitsByItself`). */
+  byItself?: boolean;
   run?: boolean;
   elapsed?: string;
   changed?: boolean;
@@ -90,6 +94,8 @@ export type WorkflowFrameData = {
 /** What a run says about one node: its step's status and, once it started, its time; and whether a person changed it. */
 export interface NodeRunMark {
   status: string | null;
+  /** It waits for something nobody has to answer (`waitsByItself`). */
+  byItself?: boolean;
   elapsed: string | null;
   changed?: boolean;
   carried?: boolean;
@@ -170,6 +176,7 @@ export function toFlowNodes(
         problems: issues.byNode.get(node.id)?.length ?? 0,
         ...(statuses ? { run: true } : {}),
         ...(mark?.status ? { status: mark.status } : {}),
+        ...(mark?.byItself ? { byItself: true } : {}),
         ...(mark?.elapsed ? { elapsed: mark.elapsed } : {}),
         ...(mark?.changed ? { changed: true } : {}),
         ...(mark?.carried ? { carried: true } : {}),
@@ -209,6 +216,7 @@ function frameNode(
       empty: !definition.nodes.some((candidate) => candidate.group === node.id),
       ...(run ? { run: true } : {}),
       ...(mark?.status ? { status: mark.status } : {}),
+      ...(mark?.byItself ? { byItself: true } : {}),
       ...(mark?.elapsed ? { elapsed: mark.elapsed } : {}),
       ...(mark?.changed ? { changed: true } : {}),
       ...(mark?.carried ? { carried: true } : {}),

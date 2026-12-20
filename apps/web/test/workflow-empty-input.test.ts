@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseWorkflow, resolveInputs, WORKFLOW_SCHEMA, type WorkflowInput } from "@pdmux/core";
+import { parseWorkflow, resolveInputs, WORKFLOW_SCHEMA, type WorkflowDefinition, type WorkflowInput } from "@pdmux/core";
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import english from "../src/lib/i18n/catalogs/app/en.json";
@@ -53,7 +53,24 @@ describe("[TC-PDWEB-417] the switch is there only where it says something", () =
     expect(withEmptyDefault(input({ default: "" }), false)).toEqual(input());
     expect(withRequired(input({ default: "" }), true)).toEqual(input({ required: true }));
     expect(withRequired(input({ default: "main" }), true)).toEqual(input({ default: "main", required: true }));
-    expect(withRequired(input({ required: true }), false)).toEqual(input());
+    expect(withRequired(input({ required: true }), false)).toEqual(input({ required: false }));
+  });
+});
+
+describe("[TC-PDWEB-531] an input switched to optional says so in the file", () => {
+  it("[TC-PDWEB-531] switching required off writes `required: false`, whatever the input had before", () => {
+    expect(withRequired(input({ required: true, default: "main" }), false)).toStrictEqual(input({ required: false, default: "main" }));
+    expect(withRequired(withRequired(input(), true), false)).toStrictEqual(input({ required: false }));
+    expect(JSON.parse(JSON.stringify(withRequired(input({ required: true }), false)))).toHaveProperty("required", false);
+  });
+
+  it("[TC-PDWEB-531] a workflow opened, changed elsewhere and saved gets no key its author did not write, and keeps the one they did", () => {
+    const opened = { schema: WORKFLOW_SCHEMA, name: "Flow", inputs: [input(), input({ key: "kept", required: false })], nodes: [{ id: "start", type: "trigger.manual", config: {} }], edges: [] } as unknown as WorkflowDefinition;
+    const editor = new WorkflowEditor(opened);
+    editor.apply({ ...editor.draft, name: "Renamed", inputs: editor.draft.inputs.map((one) => (one.key === "key" ? withEmptyDefault(one, true) : one)) });
+    // What a save sends is the draft itself.
+    const sent = JSON.parse(JSON.stringify(editor.draft)) as WorkflowDefinition;
+    expect(sent.inputs.map((one) => [one.key, Object.hasOwn(one, "required"), one.required])).toEqual([["key", false, undefined], ["kept", true, false]]);
   });
 });
 

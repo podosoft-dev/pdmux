@@ -85,13 +85,14 @@ export const workflowsApi = {
   /** `typed` is what the person read of the typing into the run's sessions; the API refuses when more came since. */
   retryStep: async (runId: string, stepId: string, revision: number, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }> =>
     api.post<{ run: WorkflowRunDetail; outcome: "retried" | "continued" }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/retry`, { revision, ...seenTyping(typed) }),
-  skipStep: async (runId: string, stepId: string, revision: number, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<WorkflowRunDetail> =>
-    (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/skip`, { revision, ...seenTyping(typed) })).run,
+  /** `branch` is the way the run goes on; left out, it follows the step's line for success, and a step without one is refused. */
+  skipStep: async (runId: string, stepId: string, revision: number, branch: string | null = null, typed: readonly WorkflowTypedSinceEnd[] = []): Promise<WorkflowRunDetail> =>
+    (await api.post<{ run: WorkflowRunDetail }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/skip`, { revision, ...(branch === null ? {} : { branch }), ...seenTyping(typed) })).run,
   /**
    * Where a definition goes with the outputs it is given. Reads only: nothing is sent or stored on the server.
    * `definition` is the editor's draft, saved or not; `fromRunId` takes its outputs from a past run.
    */
-  trace: async (id: string, request: { definition: WorkflowDefinition; fromRunId?: string; outputs?: TraceGiven[]; trigger?: Record<string, unknown>; inputs?: Record<string, unknown>; evaluatePatterns?: boolean }): Promise<TraceView> =>
+  trace: async (id: string, request: { definition: WorkflowDefinition; fromRunId?: string; outputs?: TraceGiven[]; trigger?: Record<string, unknown>; inputs?: Record<string, unknown>; evaluatePatterns?: boolean; subject?: string; subjectUrl?: string }): Promise<TraceView> =>
     (await api.post<{ trace: TraceView }>(`/workflows/${encodeURIComponent(id)}/trace`, request)).trace,
   /** Runs one judge node by itself, with values put in for the steps before it. ⚠ It asks the AI for real. */
   runNode: async (id: string, request: NodeRunRequest): Promise<WorkflowRunView> => (await api.post<{ run: WorkflowRunView }>(`/workflows/${encodeURIComponent(id)}/node-runs`, request)).run,

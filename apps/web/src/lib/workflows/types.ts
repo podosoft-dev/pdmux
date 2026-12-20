@@ -187,6 +187,19 @@ export interface WorkflowStepView {
   firstStartedAt?: string | null;
   startedAt: string | null;
   finishedAt: string | null;
+  /** A command that waits to look again (`step-pending.ts`); absent on any other step and on an older API. */
+  pending?: WorkflowStepPending | null;
+}
+
+export interface WorkflowStepPending {
+  since: string;
+  until: string;
+  /** How often it said that it is not ready: not the call that ended the step, nor one that did not reach the host. */
+  calls: number;
+  /** When it last said so. */
+  lastAt: string | null;
+  /** When it is run next; null while it runs, while it waits for a place, and once the step ended. */
+  nextAt: string | null;
 }
 
 /**
@@ -221,6 +234,12 @@ export interface WorkflowRunChange {
   seen?: string;
   /** A cancel that interrupted the AI CLIs: what each held session answered (`ok` or a code). */
   interrupts?: Array<{ hostId: string; sessionKey: string; outcome: string }>;
+  /** `skip`: the branch the person chose; absent when they chose none. */
+  branch?: string;
+  /** `retry`: the attempt it began, 0 for the first; absent on an older API. */
+  attempt?: number;
+  /** The pass of its repeat group the step was in. */
+  pass?: number;
 }
 
 /** A session an ended run held in which a person typed after the run took it: going on from the run takes the session again, so the dialog says it first. */
@@ -235,6 +254,8 @@ export interface WorkflowTypedSinceEnd {
   typedAt: string;
   /** What the typing was (`human-input.ts`); null when the host's agent does not say. */
   typedBy: { source: string; tag?: string; origin?: string } | null;
+  /** The pass of the repeat group whose pick took the session; 0 or absent outside one. */
+  pass?: number;
 }
 
 /** A session an open run holds in which a person typed, so that the run types nothing more there. */
@@ -250,6 +271,8 @@ export interface WorkflowStoppedLease {
   intervenedAt: string;
   /** What the typing was (`human-input.ts`); null when the host's agent does not say. */
   intervenedBy: { source: string; tag?: string; origin?: string } | null;
+  /** The pass of the repeat group whose pick took the session; 0 or absent outside one. */
+  pass?: number;
 }
 
 export interface WorkflowRunDetail extends WorkflowRunView {

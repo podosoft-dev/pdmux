@@ -84,7 +84,7 @@
       {/if}
     {/if}
     <span class="flex-1"></span>
-    {#if data.status}<StepStatus status={data.status} compact={level >= 1} />{/if}
+    {#if data.status}<StepStatus status={data.status} compact={level >= 1} byItself={data.byItself === true} />{/if}
     {#if data.problems > 0}
       <Badge variant="destructive" class="shrink-0" aria-label={fmt(copy.editor.nodeProblems, { count: data.problems })} data-testid="workflow-node-problems">{data.problems}</Badge>
     {/if}

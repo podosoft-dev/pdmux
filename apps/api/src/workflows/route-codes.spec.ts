@@ -29,6 +29,11 @@ const ROUTES: Record<string, readonly string[]> = {
     "RUN_NOT_RESUMABLE", "NODE_RUN_NEEDS_PERSON", "NODE_RUN_BUSY", "RUN_LIMIT_REACHED", "GROUP_BUSY", "SESSION_TAKEN", "SESSION_MAY_BE_ANOTHER", "SESSION_NOT_PICKED", "HOST_NOT_FOUND", "AGENT_STILL_WAITING", "SESSION_NOT_READY", "WORKFLOW_INVALID",
     "LEASE_INTERVENED", "AGENT_RUN_STOPPING", "SERVER_DRAINING",
   ],
+  "POST /workflows/runs/:runId/steps/:stepId/skip": [
+    "RUN_NOT_FOUND", "WORKFLOW_FORBIDDEN", "STEP_NOT_FOUND", "STEP_NOT_RETRYABLE", "SKIP_BRANCH_REQUIRED", "SKIP_BRANCH_INVALID", "SKIP_DECIDES_APPROVAL",
+    "RUN_REVISION_CHANGED", "RUN_HANDED_OVER", "CLEANUP_RAN", "RUN_NOT_RESUMABLE", "RUN_LIMIT_REACHED", "GROUP_BUSY", "SESSION_TAKEN", "SESSION_NOT_PICKED",
+    "LEASE_INTERVENED", "AGENT_RUN_STOPPING", "SERVER_DRAINING",
+  ],
   "POST /workflows/runs/:runId/start-now": [
     "WORKFLOWS_DISABLED", "RUN_NOT_FOUND", "WORKFLOW_FORBIDDEN", "APPROVAL_NEEDS_PERSON", "RUN_REVISION_CHANGED", "GROUP_NOT_WAITING", "OWNER_RUN_LIMIT",
     "RUN_LIMIT_REACHED", "OWNER_UNAUTHORIZED", "WORKFLOW_INVALID", "SERVER_DRAINING",
@@ -61,9 +66,6 @@ const OTHER_ROUTES: readonly string[] = [
   "STEP_STARTED", "TIER_INSUFFICIENT", "WEBHOOK_NOT_FOUND", "WEBHOOK_SIGNATURE_INVALID", "WORKFLOW_NOT_WEBHOOK", "WORKFLOW_RUNNING", "WORKFLOW_SCHEDULE_INVALID",
 ];
 
-/** Answered by the skip route, with sentences still to be written; until then a person reads the general one. The list only shrinks. */
-const ROUTE_SENTENCE_TO_COME: readonly string[] = ["SKIP_BRANCH_INVALID", "SKIP_BRANCH_REQUIRED", "SKIP_DECIDES_APPROVAL"];
-
 function errorsIn(language: string): Record<string, string> {
   const catalogue = JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as { workflows: { errors: Record<string, string> } };
   return catalogue.workflows.errors;
@@ -91,12 +93,10 @@ describe("[TC-PDFLOW-666] the codes of the continue, retry, start and approval r
   }
 
   it("every code this folder throws is listed under a route or under OTHER_ROUTES", () => {
-    const unplaced = [...thrownHere()].filter((code) => !answered.has(code) && !OTHER_ROUTES.includes(code) && !ROUTE_SENTENCE_TO_COME.includes(code)).sort();
+    const unplaced = [...thrownHere()].filter((code) => !answered.has(code) && !OTHER_ROUTES.includes(code)).sort();
     expect(unplaced).toEqual([]);
     // And the other list only names codes still thrown here, so it cannot hide a route's code.
     expect(OTHER_ROUTES.filter((code) => !thrownHere().has(code) || answered.has(code))).toEqual([]);
-    const said = [errorsIn("en"), errorsIn("ko")];
-    expect(ROUTE_SENTENCE_TO_COME.filter((code) => !thrownHere().has(code) || said.every((errors) => errors[code])), "said now, or no longer thrown: list it under its route or take it out").toEqual([]);
   });
 });
 
@@ -117,7 +117,7 @@ const STEP_CODES: readonly string[] = [
   "CLAIM_PATHS_TOO_MANY", "CLAIM_PATH_INVALID", "CLAIM_REPO_INVALID", "CLAIM_SESSION_NOT_FOUND", "CLAIM_TTL_INVALID", "CLEANUP_ENDED",
   "CLEANUP_STOPPED", "CLEANUP_TIMED_OUT", "COMMAND_NOT_FOUND", "CONNECTION_NOT_FOUND", "CONNECTION_NOT_TRACKER", "DISPATCH_DISABLED",
   "DISPATCH_FAILED", "DISPATCH_NOT_SENT", "DISPATCH_TIMEOUT", "DISPATCH_UNCONFIRMED", "DISPATCH_UNSUPPORTED", "EXEC_BUSY", "EXEC_FAILED",
-  "EXEC_NOT_SENT", "EXEC_OUTCOME_PATTERN", "EXEC_TIMEOUT", "EXEC_UNCONFIRMED", "EXIT_NONZERO", "GRANT_LIMIT_REACHED", "GRANT_NO_LEASE", "GROUP_BUSY", "GROUP_WAIT_EXPIRED",
+  "EXEC_NOT_SENT", "EXEC_OUTCOME_PATTERN", "EXEC_PENDING_TIMEOUT", "EXEC_TIMEOUT", "EXEC_UNCONFIRMED", "EXIT_NONZERO", "GRANT_LIMIT_REACHED", "GRANT_NO_LEASE", "GROUP_BUSY", "GROUP_WAIT_EXPIRED",
   "HOST_BUSY", "HOST_DISABLED", "HOST_DISPATCH_UNSUPPORTED", "HOST_EXEC_UNSUPPORTED", "HOST_NOT_FOUND", "HOST_OFFLINE",
   "HOST_OUT_OF_SCOPE", "HTTP_CONNECT_FAILED", "HTTP_FAILED", "HTTP_HOST_NOT_FOUND", "HTTP_METHOD_NOT_ALLOWED", "HTTP_ORIGIN_MISMATCH",
   "HTTP_PATH_INVALID", "HTTP_PRIVATE_ADDRESS", "HTTP_REDIRECT_NOT_FOLLOWED", "HTTP_STATUS", "HTTP_TIMEOUT", "HTTP_UNAVAILABLE",
@@ -135,18 +135,12 @@ const STEP_CODES: readonly string[] = [
   "SEND_FOREGROUND_CHANGED", "SEND_FOREGROUND_UNKNOWN", "SEND_INPUT_CHANGED", "SEND_INVALID", "SEND_INVALID_KEY", "SEND_INVALID_TEXT",
   "SEND_MULTILINE_UNMARKED", "SEND_OUTPUT_CHANGED", "SEND_PASTE_IN_PROGRESS", "SEND_TIMEOUT", "SEND_TOO_LONG", "SESSION_AUTOMATION_OFF",
   "SESSION_BUSY", "SESSION_ENGINE_UPDATE_REQUIRED", "SESSION_GONE", "SESSION_INPUT_BUSY", "SESSION_INPUT_LIMIT", "SESSION_LEASED",
-  "SESSION_NOT_FOUND", "SESSION_NOT_PICKED", "SKIPPED_BY_PERSON", "START_APPROVAL_EXPIRED", "START_FAILED", "START_REJECTED",
+  "SESSION_NOT_FOUND", "SESSION_NOT_PICKED", "SETTING_TOO_LONG", "SKIPPED_BY_PERSON", "START_APPROVAL_EXPIRED", "START_FAILED", "START_REJECTED",
   "START_TIMEOUT", "START_WAITING", "STEP_CONFLICT", "STEP_ERROR", "STEP_FAILED", "STOP_ASKED", "STOP_ASKING", "STOP_BUSY",
   "STOP_DRAFT", "STOP_NOT_AI", "STOP_NO_COMMAND", "STOP_PROMPT_RETURNED", "STOP_QUESTION_REFUSED", "STOP_UNCONFIRMED", "SUBMIT_UNCONFIRMED", "TAGS_NO_LEASE",
   "TASK_PATTERN_INVALID", "TASK_RESULT_UNSUPPORTED", "TEMPLATE_MISSING", "TEMPLATE_SYNTAX", "TEXT_TOO_LONG", "TIER_INSUFFICIENT",
   "UNKNOWN_NODE_TYPE", "WAIT_TIMEOUT",
 ];
-
-/**
- * Codes a step ends with whose sentences are still to be written. Until then the run page shows the step's own message, in English
- * on every page. The list only shrinks: a code that has its sentences in both languages moves to `STEP_CODES`.
- */
-const SENTENCE_TO_COME: readonly string[] = ["SETTING_TOO_LONG", "EXEC_PENDING_TIMEOUT"];
 
 function stepSentences(language: string): Record<string, string> {
   const catalogue = JSON.parse(readFileSync(join(__dirname, `../../../web/src/lib/i18n/catalogs/app/${language}.json`), "utf8")) as {
@@ -170,8 +164,6 @@ describe("[TC-PDWEB-381] the codes a step or a run ends with are said in words",
       for (const match of readFileSync(join(__dirname, name), "utf8").matchAll(/\bfail\(\s*"([A-Z][A-Z0-9_]+)"/g)) failed.add(match[1]!);
     }
     expect(failed.size).toBeGreaterThan(20);
-    expect([...failed].filter((code) => !STEP_CODES.includes(code) && !SENTENCE_TO_COME.includes(code)).sort()).toEqual([]);
-    const said = [stepSentences("en"), stepSentences("ko")];
-    expect(SENTENCE_TO_COME.filter((code) => !failed.has(code) || said.every((sentences) => sentences[code])), "said now, or no longer used: move it to STEP_CODES or take it out").toEqual([]);
+    expect([...failed].filter((code) => !STEP_CODES.includes(code)).sort()).toEqual([]);
   });
 });

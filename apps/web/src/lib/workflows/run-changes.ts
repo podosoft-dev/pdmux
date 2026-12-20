@@ -93,16 +93,28 @@ export function timelineEvents(steps: readonly WorkflowStepView[], changes: read
   return { entries: sorted.slice(dropped), dropped };
 }
 
-/** One change in words: who did what to which step. The setting names, never their values. */
-export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) => string, copy: Copy): string {
+/** The catalogue's sentence for a change (`runView.changes`). */
+function changeWords(change: WorkflowRunChange, unconfirmed: number): string {
+  if (change.action === "insert") return change.position === "before" ? "insertBefore" : "insertAfter";
+  if (change.action === "skip" && change.branch) return "skipTo";
+  if (change.action === "cancel" && unconfirmed > 0) return "cancelUnconfirmed";
+  return change.action;
+}
+
+/**
+ * One change in words: who did what to which step, the way they chose when they skipped one, and which pass and attempt
+ * of the step it was. The setting names, never their values. `branchOf` words a branch as the step's lines do.
+ */
+export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) => string, copy: Copy, branchOf: (nodeId: string, branch: string) => string = (_nodeId, branch) => branch): string {
   const words = copy.runView.changes as Record<string, string>;
   // An interrupt handed to the agent and not answered within the bound may still stop a turn:
   // said apart, so "stopped 0 of 2" is not read as "nothing reached the sessions".
   const unconfirmed = change.interrupts?.filter((entry) => entry.outcome === "SENT_UNCONFIRMED").length ?? 0;
-  const template = change.action === "insert"
-    ? (change.position === "before" ? words.insertBefore : words.insertAfter)
-    : (change.action === "cancel" && unconfirmed > 0 ? words.cancelUnconfirmed : words[change.action]);
-  return fmt(template ?? change.action, {
+  const template = words[changeWords(change, unconfirmed)];
+  // The server counts as a step does, 0 for the first attempt, and says it of a retry: the attempt that one began.
+  const attempt = change.attempt === undefined ? null : change.attempt + 1;
+  const which = [...((change.pass ?? 0) > 0 ? [fmt(copy.runView.passLabel, { pass: change.pass ?? 0 })] : []), ...(attempt === null ? [] : [fmt(copy.runView.attemptOf, { attempt })])];
+  const said = fmt(template ?? change.action, {
     name: change.byName,
     node: change.nodeId ? titleOf(change.nodeId) : "",
     added: change.newNodeId ? titleOf(change.newNodeId) : "",
@@ -110,7 +122,10 @@ export function changeText(change: WorkflowRunChange, titleOf: (nodeId: string) 
     stopped: change.interrupts?.filter((entry) => entry.outcome === "ok").length ?? 0,
     unconfirmed,
     ahead: change.aheadRunIds?.length ?? 0,
+    branch: change.nodeId && change.branch ? branchOf(change.nodeId, change.branch) : "",
   });
+  // The dot stays with the word before it: a line never begins with one.
+  return [said, ...which].join("\u00a0· ");
 }
 
 /**

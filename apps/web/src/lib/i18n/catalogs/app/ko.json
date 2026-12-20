@@ -1950,7 +1950,10 @@
       "INTERNAL_ERROR": "서버에 문제가 생겼습니다. 다시 시도하세요.",
       "BACKEND_UNAVAILABLE": "지금은 서버에 연결할 수 없습니다. 잠시 뒤에 다시 시도하세요.",
       "BACKEND_TIMEOUT": "서버의 답이 너무 늦습니다. 다시 시도하세요.",
-      "FLEET_SCOPE_REQUIRED": "먼저 조직을 고르세요."
+      "FLEET_SCOPE_REQUIRED": "먼저 조직을 고르세요.",
+      "SKIP_BRANCH_REQUIRED": "건너뛰지 않았습니다. 실행을 이어 갈 갈래를 고르세요.",
+      "SKIP_BRANCH_INVALID": "고른 갈래로 이어지는 선이 없습니다. 다른 갈래를 고르세요.",
+      "SKIP_DECIDES_APPROVAL": "건너뛰기로 사람 대신 승인에 답할 수 없습니다. 단계를 다시 시도한 뒤 답하세요."
     },
     "gallery": {
       "title": "새 워크플로",
@@ -2332,7 +2335,16 @@
       "defaultTaskNudge": "작업에서 말한 대로 지금 작업 결과를 {{ task.resultPath }} 에 쓰세요. 폴더가 없으면 만드세요.",
       "hostCannotRunClaude": "Windows 호스트에서는 화면 없이 Claude를 실행할 수 없습니다. Linux나 macOS 호스트를 고르세요.",
       "valueNotRunMessage": "메시지에 쓴 값 가운데 아직 돌지 않은 단계의 것은 —로 적힙니다.",
-      "valueNotRunComment": "댓글에 쓴 값 가운데 아직 돌지 않은 단계의 것은 —로 적힙니다."
+      "valueNotRunComment": "댓글에 쓴 값 가운데 아직 돌지 않은 단계의 것은 —로 적힙니다.",
+      "cleanupSession": "고른 세션의 호스트",
+      "pending": {
+        "label": "준비될 때까지 다시 실행",
+        "over": "기다리는 시간이 끝나면 단계가 실패합니다.",
+        "exitCodes": "준비되지 않았다는 종료 코드",
+        "exitCodesRule": "{min}부터 {max}까지의 수를 쉼표로 구분해 {most}개까지",
+        "everySec": "다시 실행하는 간격(초)",
+        "limitMinutes": "기다리는 시간(분)"
+      }
     },
     "fieldHints": {
       "waitBackground": "하위 에이전트가 끝나면 CLI가 그 결과로 일을 이어 가므로, 따로 정하지 않으면 하위 에이전트를 기다립니다. 남은 작업을 알려 주지 않는 호스트(Claude Code가 아닌 CLI, 오래된 에이전트)에서는 기다리지 않습니다.",
@@ -2807,7 +2819,7 @@
       "DEFAULT_BAD_TARGET": "시작 방식으로 들어오는 연결은 둘 수 없습니다.",
       "DEFAULT_CROSSES_CLEANUP": "기본 갈래는 정리로 이을 수 없습니다.",
       "DEFAULT_CYCLE": "기본 갈래가 고리를 만듭니다. 워크플로는 앞으로만 진행합니다.",
-      "CLEANUP_HOST_REQUIRED": "정리의 명령 실행은 호스트를 정해야 합니다.",
+      "CLEANUP_HOST_REQUIRED": "정리의 명령에는 호스트가 필요합니다. 호스트를 정하거나, 고른 세션의 호스트에서 실행하게 하세요.",
       "TEMPLATE_END_OUTSIDE_CLEANUP": "실행이 끝난 방식(end)은 정리 단계에서만 읽을 수 있습니다.",
       "TEMPLATE_UNKNOWN_END": "실행이 끝난 방식에는 status, code, message, nodeId만 있습니다.",
       "REPEAT_CROSSES_BORDER": "반복 틀을 넘는 연결은 둘 수 없습니다. 반복 노드 자체나 같은 틀 안의 단계로 이으세요.",
@@ -3362,7 +3374,9 @@
         "TASK_PATTERN_INVALID": "이 작업의 결과 갈래에 쓴 패턴을 쓸 수 없어서 단계를 멈췄습니다. 단계를 열어 더 단순한 패턴으로 고치세요.",
         "TEMPLATE_MISSING": "단계에 쓴 값 가운데 없거나 비어 있는 것이 있어서 단계를 멈췄습니다. 쓴 이름과 실행의 입력을 확인하세요.",
         "TEMPLATE_MISSING_NOT_YET": "설정 {setting}에 쓴 {value}에 아직 값이 없습니다. 그 단계가 이 반복 묶음에서 아직 끝난 적이 없습니다. 이 단계 앞에 {{ repeat.{group}.pass }} 를 보는 조건을 두고, 첫 회차는 그 값을 쓰지 않는 길로 보내세요.",
-        "BAD_PATTERN": "패턴이 정규식이 아니거나 256자보다 길어서 이 단계는 아무것도 확인하지 못했습니다. 워크플로에서 패턴을 고친 뒤 단계를 다시 실행하세요."
+        "BAD_PATTERN": "패턴이 정규식이 아니거나 256자보다 길어서 이 단계는 아무것도 확인하지 못했습니다. 워크플로에서 패턴을 고친 뒤 단계를 다시 실행하세요.",
+        "SETTING_TOO_LONG": "단계의 설정에 값을 채우면 너무 길어집니다. 채우는 값을 줄이세요.",
+        "EXEC_PENDING_TIMEOUT": "기다리는 시간이 끝날 때까지 명령이 준비되지 않았습니다."
       },
       "noReason": "이유가 전달되지 않았습니다.",
       "title": "실행",
@@ -3403,7 +3417,8 @@
         "older": "더 오래되어 남아 있지 않은 시도 {count}개",
         "other": "그 밖의 값",
         "tail": "출력 끝부분",
-        "printedNothing": "출력이 없습니다."
+        "printedNothing": "출력이 없습니다.",
+        "lastExitCode": "마지막 종료 코드"
       },
       "judge": {
         "title": "판단에 실패한 이유",
@@ -3505,7 +3520,7 @@
       "insertAfter": "뒤에 넣기",
       "deleteStep": "삭제",
       "deleteTitle": "이 단계를 실행에서 뺄까요?",
-      "deleteWarning": "이 실행은 “{node}” 를 실행하지 않습니다. 앞 단계가 바로 뒤 단계로 이어집니다. 워크플로 자체는 바뀌지 않습니다.",
+      "deleteWarning": "이 실행은 “{node}” 단계를 실행하지 않습니다. 앞 단계가 바로 뒤 단계로 이어집니다. 워크플로 자체는 바뀌지 않습니다.",
       "applyEdit": "이 실행에 적용",
       "edited": "이 실행의 단계를 바꿨습니다.",
       "inserted": "수동 단계를 넣었습니다. 무엇을 확인할지 수정해서 적으세요.",
@@ -3522,7 +3537,7 @@
       "continued": "CLI가 준비돼 있어 단계를 완료로 표시하고 실행을 이어 갑니다.",
       "skip": "건너뛰기",
       "skipTitle": "이 단계를 건너뛸까요?",
-      "skipWarning": "“{node}” 가 아무 결과 없이 끝난 것처럼 실행이 이어집니다. 그 결과를 읽는 단계는 실패할 수 있습니다.",
+      "skipWarning": "“{node}” 단계가 아무 결과 없이 끝난 것처럼 실행이 이어집니다. 그 결과를 읽는 단계는 실패할 수 있습니다.",
       "typedSinceEnd": {
         "title": "{host}의 {session} 세션에 사람이 입력했습니다.",
         "hint": "먼저 터미널을 보세요. 계속하면 실행이 이 세션에 다시 입력할 수 있습니다.",
@@ -3532,19 +3547,20 @@
       "changedMark": "사람이 바꿈",
       "changed": "바꿈",
       "changes": {
-        "update": "{name} 님이 {node} 를 바꿨습니다",
-        "delete": "{name} 님이 {node} 를 뺐습니다",
-        "insertBefore": "{name} 님이 {node} 앞에 {added} 를 넣었습니다",
-        "insertAfter": "{name} 님이 {node} 뒤에 {added} 를 넣었습니다",
+        "update": "{name} 님이 {node} 단계를 바꿨습니다",
+        "delete": "{name} 님이 {node} 단계를 뺐습니다",
+        "insertBefore": "{name} 님이 {node} 앞에 {added} 단계를 넣었습니다",
+        "insertAfter": "{name} 님이 {node} 뒤에 {added} 단계를 넣었습니다",
         "pause": "{name} 님이 실행을 일시정지했습니다",
         "resume": "{name} 님이 실행을 재개했습니다",
-        "retry": "{name} 님이 {node} 를 다시 시도했습니다",
-        "skip": "{name} 님이 {node} 를 건너뛰었습니다",
+        "retry": "{name} 님이 {node} 단계를 다시 시도했습니다",
+        "skip": "{name} 님이 {node} 단계를 건너뛰었습니다",
         "start-now": "{name} 님이 잠금 그룹에서 앞에 있던 실행 {ahead}개를 기다리지 않고 시작했습니다",
         "acknowledge": "{name} 님이 {node} 단계의 세션에 실행이 계속 입력하게 했습니다",
         "continue": "{name} 님이 {node} 다음으로 이어 갔습니다: CLI가 준비돼 있었습니다",
         "cancel": "{name} 님이 실행을 취소하고 세션 {sessions}개 가운데 {stopped}개에서 코딩 CLI의 작업을 중단했습니다",
-        "cancelUnconfirmed": "{name} 님이 실행을 취소하고 세션 {sessions}개 가운데 {stopped}개에서 코딩 CLI의 작업을 중단했습니다. {unconfirmed}개는 제때 답하지 않아 나중에 멈출 수도 있습니다"
+        "cancelUnconfirmed": "{name} 님이 실행을 취소하고 세션 {sessions}개 가운데 {stopped}개에서 코딩 CLI의 작업을 중단했습니다. {unconfirmed}개는 제때 답하지 않아 나중에 멈출 수도 있습니다",
+        "skipTo": "{name} 님이 {node} 단계를 건너뛰고 “{branch}” 갈래를 골랐습니다"
       },
       "interrupts": {
         "title": "취소로 멈추지 못한 작업",
@@ -3739,6 +3755,32 @@
         "turns": "주고받은 횟수",
         "nothingSaid": "Claude를 시작했고, 아직 한 말이 없습니다.",
         "noLive": "이 호스트의 에이전트는 Claude가 일하는 동안의 내용을 보내지 않습니다. 에이전트를 업데이트하면 여기서 볼 수 있습니다."
+      },
+      "attemptOf": "{attempt}번째 시도",
+      "skipWays": {
+        "title": "실행을 어디로 이어 갈까요?",
+        "required": "이 단계에는 성공했을 때 이어지는 선이 없습니다. 이어 갈 갈래를 고르세요.",
+        "usual": "성공한 것처럼",
+        "failed": "실패한 것처럼",
+        "to": "다음 단계: {steps}",
+        "again": "반복의 다음 회차",
+        "end": "이어지는 단계가 없습니다.",
+        "cannot": "이 단계는 건너뛸 수 없습니다",
+        "approvalStep": "사람이 답해야만 이어지는 단계입니다. 건너뛰어도 답이 되지 않습니다. 단계를 다시 시도한 뒤 답하세요.",
+        "approvalInside": "“{approval}” 단계는 사람이 답해야 합니다. 그래서 아래 갈래는 여기서 고를 수 없습니다.",
+        "approvalOnly": "이 반복 안의 “{approval}” 단계는 사람이 답해야 합니다. 그래서 반복을 건너뛸 수 없습니다. 반복 안에서 멈춘 단계를 다시 시도하거나 건너뛰세요."
+      },
+      "pending": {
+        "none": "아직 확인하지 않음",
+        "once": "1번 확인함",
+        "looked": "{count}번 확인함",
+        "waitedOnce": "준비되지 않음 1번",
+        "waited": "준비되지 않음 {count}번",
+        "last": "마지막 {time}",
+        "next": "다음 확인 {time}",
+        "soon": "곧 다시 확인함",
+        "until": "{time}까지 기다림",
+        "away": "호스트가 연결되어 있지 않습니다. 기다리는 시간이 끝날 때까지 다시 시도합니다."
       }
     },
     "session": {
@@ -4003,7 +4045,12 @@
       "outputBranch": "끝나는 방식",
       "outputBranchNone": "보통 방식",
       "outputJson": "출력(JSON 객체, 선택)",
-      "tooLargeHint": "채워 넣을 글을 줄이거나, 그것을 되풀이하는 단계를 줄입니다."
+      "tooLargeHint": "채워 넣을 글을 줄이거나, 그것을 되풀이하는 단계를 줄입니다.",
+      "subjectGroup": "무엇에 대한 실행인가",
+      "subjectLabel": "시험용 제목(subject.key)",
+      "subjectEmpty": "제목을 비워 두면 지난 실행의 제목과 주소를 쓰고, 여기에 적은 주소는 쓰지 않습니다.",
+      "subjectUrlLabel": "시험용 주소(subject.url)",
+      "subjectUrlRule": "http:// 또는 https:// 로 시작, {max}자까지"
     },
     "skipped": {
       "reason": {

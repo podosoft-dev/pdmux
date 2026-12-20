@@ -82,7 +82,7 @@ describe("run changes as the run view reads them", () => {
     const title = (id: string): string => id.toUpperCase();
     expect(changes.map((change) => changeText(change, title, copy))).toEqual(["Ada changed CMD", "Ada put APPROVAL before CMD", "Ada took AFTER out"]);
     const ko = korean.workflows as unknown as Messages["workflows"];
-    expect(changeText(changes[0] as WorkflowRunChange, title, ko)).toBe("Ada 님이 CMD 를 바꿨습니다");
+    expect(changeText(changes[0] as WorkflowRunChange, title, ko)).toBe("Ada 님이 CMD 단계를 바꿨습니다");
     for (const action of ["update", "delete", "insertBefore", "insertAfter", "pause", "resume", "retry", "skip", "continue"]) {
       expect(Object.keys(korean.workflows.runView.changes)).toContain(action);
     }
@@ -219,5 +219,25 @@ describe("[TC-PDFLOW-068] a cancel's interrupt that did not stop a session, in w
         if (notice.miss !== "gone") expect(notice.text.toLowerCase(), notice.text).toContain(program);
       }
     }
+  });
+});
+
+describe("[TC-PDWEB-525] a skip on the record of changes", () => {
+  const skipped = (extra: Partial<WorkflowRunChange>): WorkflowRunChange => ({ at: iso(5), byName: "Ada", action: "skip", revision: 5, nodeId: "cmd", ...extra });
+  const title = (id: string): string => id.toUpperCase();
+  const branch = (_node: string, when: string): string => `<${when}>`;
+
+  it("[TC-PDWEB-525] says the way that was chosen, in the words of the step's own line", () => {
+    const ko = korean.workflows as unknown as Messages["workflows"];
+    expect(changeText(skipped({ branch: "nothing" }), title, copy, branch)).toBe("Ada skipped CMD and chose “<nothing>”");
+    expect(changeText(skipped({ branch: "nothing" }), title, ko, branch)).toBe("Ada 님이 CMD 단계를 건너뛰고 “<nothing>” 갈래를 골랐습니다");
+    expect(changeText(skipped({}), title, copy, branch)).toBe("Ada skipped CMD");
+  });
+
+  it("[TC-PDWEB-525] a retry says the pass and the attempt it began, counted from 0 as the server does, and an older record neither", () => {
+    const retried = (extra: Partial<WorkflowRunChange>): string => changeText({ ...skipped(extra), action: "retry" }, title, copy, branch);
+    expect(retried({})).toBe("Ada tried CMD again");
+    expect(retried({ attempt: 0 })).toBe("Ada tried CMD again\u00a0· Attempt 1");
+    expect(retried({ attempt: 1, pass: 3 })).toBe("Ada tried CMD again\u00a0· Pass 3\u00a0· Attempt 2");
   });
 });

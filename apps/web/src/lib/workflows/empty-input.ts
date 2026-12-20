@@ -29,11 +29,14 @@ export function clearedDefault(input: WorkflowInput, wasEmptyText: boolean): Wor
   return wasEmptyText && offersEmptyDefault(none) ? withEmptyDefault(none, true) : none;
 }
 
-/** The input made required or optional. A required one has to be filled in, so an empty default says nothing there and goes. */
+/**
+ * The input made required or optional. A required one has to be filled in, so an empty default says nothing there and goes.
+ * ⚠ SWITCHED OFF IS WRITTEN DOWN, `required: false`: without the key the file would no longer say what its author chose,
+ * and a file that had the key would lose it. An input nobody switches keeps what it has, the key or none.
+ */
 export function withRequired(input: WorkflowInput, required: boolean): WorkflowInput {
-  const { required: _required, ...rest } = input;
-  if (!required) return rest;
-  return { ...(rest.default === "" ? withEmptyDefault(rest, false) : rest), required: true };
+  if (!required) return { ...input, required: false };
+  return { ...(input.default === "" ? withEmptyDefault(input, false) : input), required: true };
 }
 
 /**

@@ -33,6 +33,7 @@
   import { conversationsOf, type AskConversation } from "../conversation";
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
+  import { pendingAway, pendingParts, waitsToLookAgain } from "../step-pending";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import AgentRunLive from "./agent-run-live.svelte";
   import AgentRunResult from "./agent-run-result.svelte";
@@ -115,7 +116,7 @@
     }
     if (result?.ended) {
       const code = result.timedOut && result.exitCode < 0 ? [] : [String(result.exitCode)];
-      shown.push({ key: "exit", label: words.exitCode, value: [...code, ...(result.timedOut ? [words.overTime] : [])].join(", ") });
+      shown.push({ key: "exit", label: step !== null && waitsToLookAgain(step) ? words.lastExitCode : words.exitCode, value: [...code, ...(result.timedOut ? [words.overTime] : [])].join(", ") });
     }
     // A step with its session's buttons names the host there.
     if (host && !session) shown.push({ key: "host", label: words.host, value: host });
@@ -180,6 +181,9 @@
   const waitingFor = $derived(step ? stepWaitingFor(step) : null);
   /** The turn is over and the step waits for what the CLI left running, or the host never said what was. */
   const background = $derived(step ? backgroundWaitText(step, node, copy) : null);
+  /** A command that is run again until it is ready: how often it was, when it is next, until when; and that its host is away. */
+  const pending = $derived(step ? pendingParts(step, now, copy, i18n.locale).join("\u00a0· ") : "");
+  const away = $derived(step ? pendingAway(step, copy) : null);
   /** A wait that went the person's way: what the person did, or that it is not known. */
   const intervention = $derived(stepIntervention(step, i18n.t.humanInput));
   const answered = $derived(stepAnswer(step, i18n.t.humanInput.answered, (at) => formatFlowDateTime(at, i18n.locale)));
@@ -199,7 +203,9 @@
       <div class="text-muted-foreground grid min-w-0 gap-0.5 not-has-[*]:hidden">
         {#if carried}<p data-testid="workflow-step-carried">{carried}</p>{/if}
         {#if startSaid}<p data-testid="workflow-step-started">{fmt(copy.runView.started, { time: formatFlowDateTime(rowStart(step), i18n.locale) })}</p>{/if}
-        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if away}<p class="text-foreground break-words" data-testid="workflow-step-pending-away">{away}</p>{/if}
+        {#if pending}<p class="text-foreground break-words tabular-nums" data-testid="workflow-step-pending">{pending}</p>{/if}
+        {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}

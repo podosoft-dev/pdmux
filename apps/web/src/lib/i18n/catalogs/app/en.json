@@ -1950,7 +1950,10 @@
       "INTERNAL_ERROR": "The server ran into a problem. Try again.",
       "BACKEND_UNAVAILABLE": "The server cannot be reached right now. Try again shortly.",
       "BACKEND_TIMEOUT": "The server took too long to answer. Try again.",
-      "FLEET_SCOPE_REQUIRED": "Choose an organization first."
+      "FLEET_SCOPE_REQUIRED": "Choose an organization first.",
+      "SKIP_BRANCH_REQUIRED": "The step was not skipped. Choose the way the run goes on.",
+      "SKIP_BRANCH_INVALID": "No line leaves the step for the way you chose. Choose another one.",
+      "SKIP_DECIDES_APPROVAL": "Skipping cannot answer an approval for a person. Try the step again, then answer it."
     },
     "gallery": {
       "title": "New workflow",
@@ -2332,7 +2335,16 @@
       "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing.",
       "hostCannotRunClaude": "Claude cannot be run without a screen on a Windows host. Choose a Linux or macOS host.",
       "valueNotRunMessage": "In the message, the value of a step that has not run is written as —.",
-      "valueNotRunComment": "In the comment, the value of a step that has not run is written as —."
+      "valueNotRunComment": "In the comment, the value of a step that has not run is written as —.",
+      "cleanupSession": "Host of a picked session",
+      "pending": {
+        "label": "Run again until it is ready",
+        "over": "When the waiting time is over, the step fails.",
+        "exitCodes": "Exit codes for “not ready yet”",
+        "exitCodesRule": "1 to {most} numbers from {min} to {max}, separated by commas",
+        "everySec": "Run again every (seconds)",
+        "limitMinutes": "Wait at most (minutes)"
+      }
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
@@ -2807,7 +2819,7 @@
       "DEFAULT_BAD_TARGET": "Nothing may lead into the trigger.",
       "DEFAULT_CROSSES_CLEANUP": "A default may not lead into the clean-up.",
       "DEFAULT_CYCLE": "The default branches make a loop. A workflow only runs forward.",
-      "CLEANUP_HOST_REQUIRED": "A command in the clean-up names its host.",
+      "CLEANUP_HOST_REQUIRED": "A command in the clean-up needs a host: choose one, or the host of a picked session.",
       "TEMPLATE_END_OUTSIDE_CLEANUP": "Only a clean-up step can read how the run ended (end).",
       "TEMPLATE_UNKNOWN_END": "How the run ended has status, code, message and nodeId only.",
       "REPEAT_CROSSES_BORDER": "No connection crosses a repeat group's frame. Connect to the group itself, or to a step in the same frame.",
@@ -3362,7 +3374,9 @@
         "TASK_PATTERN_INVALID": "A pattern of this task's outcomes cannot be used, so the step stopped. Open the step and write a simpler pattern.",
         "TEMPLATE_MISSING": "A value the step uses is missing or empty, so the step stopped. Check the names it uses and the run's inputs.",
         "TEMPLATE_MISSING_NOT_YET": "The setting {setting} uses {value}, which has no value yet: that step has not finished in this repeat group. Put a condition on {{ repeat.{group}.pass }} before this step, and send the first pass a way that does not use it.",
-        "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again."
+        "BAD_PATTERN": "The pattern is not a regular expression, or is longer than 256 characters, so the step checked nothing. Fix the pattern in the workflow, then try the step again.",
+        "SETTING_TOO_LONG": "A setting of the step is too long once its values are filled in. Shorten what goes into it.",
+        "EXEC_PENDING_TIMEOUT": "The command was still not ready when the waiting time was over."
       },
       "noReason": "No reason was given.",
       "title": "Run",
@@ -3403,7 +3417,8 @@
         "older": "Older attempts no longer kept: {count}",
         "other": "Other values",
         "tail": "End of the output",
-        "printedNothing": "It printed nothing."
+        "printedNothing": "It printed nothing.",
+        "lastExitCode": "Last exit code"
       },
       "judge": {
         "title": "Why the decision failed",
@@ -3544,7 +3559,8 @@
         "acknowledge": "{name} let the run type again into the session of {node}",
         "continue": "{name} carried on past {node}: the CLI was ready",
         "cancel": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions",
-        "cancelUnconfirmed": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions; {unconfirmed} did not answer in time and may still stop"
+        "cancelUnconfirmed": "{name} cancelled the run and stopped the coding CLI's work in {stopped} of {sessions} sessions; {unconfirmed} did not answer in time and may still stop",
+        "skipTo": "{name} skipped {node} and chose “{branch}”"
       },
       "interrupts": {
         "title": "What the cancel did not stop",
@@ -3739,6 +3755,32 @@
         "turns": "Turns",
         "nothingSaid": "Claude has started and has not said anything yet.",
         "noLive": "This host's agent does not send what Claude does while it runs. Update the agent to see it here."
+      },
+      "attemptOf": "Attempt {attempt}",
+      "skipWays": {
+        "title": "Where does the run go on?",
+        "required": "This step has no line for success, so choose the way the run goes on.",
+        "usual": "As if it had succeeded",
+        "failed": "As if it had failed",
+        "to": "Next: {steps}",
+        "again": "the next pass of the repeat",
+        "end": "No step follows.",
+        "cannot": "This step cannot be skipped",
+        "approvalStep": "This step goes on only with a person’s answer, and skipping it gives none. Try the step again, then answer it.",
+        "approvalInside": "A person has to answer “{approval}”, so these ways cannot be chosen here:",
+        "approvalOnly": "“{approval}” in this repeat needs a person’s answer, so the repeat cannot be skipped. Try again or skip the step in it that stopped."
+      },
+      "pending": {
+        "none": "Not looked yet",
+        "once": "Looked once",
+        "looked": "Looked {count} times",
+        "waitedOnce": "Was not ready once",
+        "waited": "Was not ready {count} times",
+        "last": "last at {time}",
+        "next": "looks again at {time}",
+        "soon": "looks again now",
+        "until": "waits until {time}",
+        "away": "The host is not connected. The step keeps trying until its waiting time is over."
       }
     },
     "session": {
@@ -4003,7 +4045,12 @@
       "outputBranch": "Ends with",
       "outputBranchNone": "Ordinary way",
       "outputJson": "Output (JSON object, optional)",
-      "tooLargeHint": "Give less to fill in, or fewer steps that repeat it."
+      "tooLargeHint": "Give less to fill in, or fewer steps that repeat it.",
+      "subjectGroup": "What the run is about",
+      "subjectLabel": "Test subject (subject.key)",
+      "subjectEmpty": "Without a subject, the past run’s subject and address are used, and an address given here is not.",
+      "subjectUrlLabel": "Test address (subject.url)",
+      "subjectUrlRule": "Starts with http:// or https://, up to {max} characters"
     },
     "skipped": {
       "reason": {

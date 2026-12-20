@@ -10,6 +10,7 @@ import { factsOf } from "./approval-facts";
 import { approvalOptionLabel, approvalWords, type ApprovalFact, HANDOFF_TYPE, handoffMessage, REPEAT_TYPE, sessionNodeOf, WORKFLOW_NODE_TYPES, type GridCell, type WorkflowDefinition } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES } from "@pdmux/protocol";
 import { fmt } from "#lib/i18n/index.js";
+import { waitsToLookAgain } from "./step-pending";
 import { STOP_SAID } from "./stop-view";
 import type { ApprovalAnswerView, ApprovalOption, ApprovalRemindersView, GrantSessionView, WorkflowCleanupStatus, WorkflowRunStatus, WorkflowRunView, WorkflowStepView } from "./types";
 
@@ -41,8 +42,10 @@ export function isStepActive(status: string): boolean {
 /**
  * Whether a step's code and message tell how the attempt before went: the engine keeps them while the next one is under
  * way and writes them again only when that one ends. Before it is taken up again they say why it waits.
+ * A step that waits to look again at its command (`step-pending.ts`) keeps the last look's: nothing went wrong there either.
  */
-export function tellsEarlierAttempt(step: Pick<WorkflowStepView, "status" | "startedAt">): boolean {
+export function tellsEarlierAttempt(step: Pick<WorkflowStepView, "status" | "startedAt"> & Partial<Pick<WorkflowStepView, "pending">>): boolean {
+  if (waitsToLookAgain(step)) return true;
   return step.startedAt !== null && step.status !== "needs-attention" && isStepActive(step.status);
 }
 
@@ -59,7 +62,9 @@ export function stepTone(status: string | undefined): "active" | "bad" | "done" 
  * The status word a step is drawn with. A hand-over step that ran says what it did, the run's
  * own word, rather than "succeeded": its card, its timeline row and its detail agree with the run.
  */
-export function stepShownStatus(status: string, nodeType: string | undefined, branch?: string | null, step?: Pick<WorkflowStepView, "nodeType" | "status" | "output" | "waitingFor">): string {
+export function stepShownStatus(status: string, nodeType: string | undefined, branch?: string | null, step?: Pick<WorkflowStepView, "nodeType" | "status" | "output" | "waitingFor"> & Partial<Pick<WorkflowStepView, "pending">>): string {
+  // Between two looks nothing runs, whatever the engine calls the step meanwhile.
+  if (waitsToLookAgain(step)) return "waiting";
   // Claude works on its host, or is being stopped there, while the engine waits for its job.
   const claude = step ? agentRunStatus(step) : null;
   if (claude) return claude;
@@ -815,6 +820,23 @@ export function startWaitingText(output: WorkflowStepView["output"], copy: Refus
   if (output.folderTrustHeld === true) return withFolder([words.mayAsk, words.held, words.answerInSession, words.trustParent].join(" "), {}, null);
   return left;
 }
+/**
+ * Whether a step waits for something that comes by itself: a time, a free session or place, its command, an answer from
+ * a server, the next look at a command that is not ready. Read from what it waits for, never from its type. A person's
+ * answer, an approval's or a held question's, does not; nor does a wait that does not say for what.
+ */
+export function waitsByItself(step: (Pick<WorkflowStepView, "status" | "nodeType" | "output" | "waitingFor"> & Partial<Pick<WorkflowStepView, "pending">>) | undefined): boolean {
+  if (!step) return false;
+  if (waitsToLookAgain(step)) return true;
+  const what = stepWaitingFor(step);
+  return step.status === "waiting" && what !== null && what !== "approval";
+}
+
+/** The chip of a step: its status's, but a wait that nobody has to answer is work under way, not a call for a person. */
+export function stepKind(status: string, byItself: boolean): ReturnType<typeof statusKind> {
+  return byItself && status === "waiting" ? "info" : statusKind(status);
+}
+
 /**
  * Which status chip a run or a step wears (docs/DESIGN.md "Status"). A person is waiting to be
  * asked (`pending`, `waiting`), has paused it, or was handed the run (`handed-over`): warning.

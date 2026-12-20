@@ -51,6 +51,7 @@
         <p class="text-sm break-words" data-testid="workflow-run-stopped-what">
           {humanInputSentence(lease.intervenedBy, i18n.t.humanInput)}
           <time class="text-muted-foreground tabular-nums" datetime={lease.intervenedAt}>{formatFlowDateTime(lease.intervenedAt, i18n.locale)}</time>
+          {#if (lease.pass ?? 0) > 0}<span class="text-muted-foreground tabular-nums" data-testid="workflow-run-stopped-pass">{fmt(copy.runView.passLabel, { pass: lease.pass ?? 0 })}</span>{/if}
         </p>
         <p class="text-muted-foreground text-xs break-words">{mayChange ? words.hint : fmt(words.who, { name: run.ownerName })}</p>
         <div class="flex min-w-0 flex-wrap items-center gap-2">

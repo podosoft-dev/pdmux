@@ -23,6 +23,9 @@
    * `roomy` gives `details` up to half the window instead of a short list's height: for an answer that rests on
    * reading all of it, where the part below a short scroll area's edge would be answered unread.
    *
+   * `blocked` closes the confirm button while the details still need an answer. `cannot` is for what can not be done at
+   * all: the warning says why, and the only button is Close, as a button that never opens offers nothing.
+   *
    * `failure` is why the action was refused, said above the buttons while the dialog stays open.
    * A toast there sits over the confirm button on a tablet's sheet: the person who pressed it
    * would read the answer on top of the thing they pressed.
@@ -43,6 +46,8 @@
     testId = "confirm-dialog",
     details,
     roomy = false,
+    blocked = false,
+    cannot = false,
     failure,
     onConfirm,
   }: {
@@ -59,6 +64,10 @@
     details?: Snippet;
     /** The details are read before the answer, and get more height. */
     roomy?: boolean;
+    /** Nothing to confirm yet, for a reason the dialog says. */
+    blocked?: boolean;
+    /** Nothing to confirm at all: the warning is the reason. */
+    cannot?: boolean;
     /** Why the last confirm was refused; the caller clears it when the dialog closes. */
     failure?: Snippet;
     onConfirm: () => void | boolean | Promise<void | boolean>;
@@ -67,7 +76,7 @@
   const i18n = getI18n();
   let typed = $state("");
   let busy = $state(false);
-  const armed = $derived(label === "" || typed.trim() === label);
+  const armed = $derived(!blocked && !cannot && (label === "" || typed.trim() === label));
 
   // A reopened dialog must not still hold the previous confirmation.
   $effect(() => {
@@ -99,14 +108,18 @@
   {#if failure}
     <div class="text-status-danger min-w-0 text-sm wrap-anywhere" role="alert" data-testid={`${testId}-failure`}>{@render failure()}</div>
   {/if}
-  <ConfirmActions
-    label={confirmLabel ?? i18n.t.dash.form.confirm}
-    {tone}
-    disabled={!armed}
-    {busy}
-    testId={`${testId}-confirm`}
-    cancelLabel={i18n.t.dash.form.cancel}
-    onCancel={() => (open = false)}
-    onConfirm={() => void confirm()}
-  />
+  {#if cannot}
+    <ConfirmActions cancelTestId={`${testId}-close`} onCancel={() => (open = false)} />
+  {:else}
+    <ConfirmActions
+      label={confirmLabel ?? i18n.t.dash.form.confirm}
+      {tone}
+      disabled={!armed}
+      {busy}
+      testId={`${testId}-confirm`}
+      cancelLabel={i18n.t.dash.form.cancel}
+      onCancel={() => (open = false)}
+      onConfirm={() => void confirm()}
+    />
+  {/if}
 </ConfirmFrame>

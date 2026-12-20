@@ -10,6 +10,7 @@
   import { getI18n } from "#lib/i18n/index.js";
   import type { ExecResultView } from "../exec-attempts";
   import { keepPlace, readBox } from "../keep-place";
+  import { waitsToLookAgain } from "../step-pending";
   import { followOutput, liveSentence, liveStreams, NOTHING_YET, thisPage, type LiveShown, type LiveStepView, type StreamText } from "../live-output";
   import type { WorkflowStepView } from "../types";
   import OutputTail from "./output-tail.svelte";
@@ -24,7 +25,7 @@
 
   const i18n = getI18n();
   const copy = $derived(i18n.t.workflows.runView);
-  const underWay = $derived(step.nodeType === "host.exec" && !result?.ran && (step.status === "running" || step.status === "waiting"));
+  const underWay = $derived(step.nodeType === "host.exec" && !result?.ran && !waitsToLookAgain(step) && (step.status === "running" || step.status === "waiting"));
   const one = $derived(`${step.id}:${step.attempt}`);
   let shown = $state<LiveShown>(NOTHING_YET);
 

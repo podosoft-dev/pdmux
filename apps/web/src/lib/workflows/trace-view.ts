@@ -7,7 +7,7 @@
  * sends anything: the one request is `workflowsApi.trace`, which only reads.
  */
 import { ApiError } from "@podosoft/podokit-api-client";
-import { cutText, DISPATCH_TEXT_MAX, inspectCaller, textLength, type TraceGiven, type TraceNote, type TraceInput, type TraceResult, type TraceUnfilled, type TraceVisit, type WorkflowDefinition } from "@pdmux/core";
+import { cutText, DISPATCH_TEXT_MAX, inspectCaller, RUN_SUBJECT_KEY_MAX, RUN_SUBJECT_URL_MAX, textLength, type TraceGiven, type TraceNote, type TraceInput, type TraceResult, type TraceUnfilled, type TraceVisit, type WorkflowDefinition } from "@pdmux/core";
 import { fmt } from "#lib/i18n/index.js";
 import type { Messages } from "#lib/i18n/messages.js";
 import type { NodeRunMark } from "./canvas-model";
@@ -71,6 +71,9 @@ export interface TraceRequestParts {
   rows: readonly GivenRow[];
   triggerText: string;
   inputsText: string;
+  /** What the run would be about: `subject.key` and `subject.url`, in place of the past run's. */
+  subject?: string;
+  subjectUrl?: string;
   /** The switch: work out the conditions that match a pattern too. */
   patterns?: boolean;
 }
@@ -82,19 +85,32 @@ export interface TraceRequestBody {
   trigger?: Record<string, unknown>;
   inputs?: Record<string, unknown>;
   evaluatePatterns?: true;
+  subject?: string;
+  subjectUrl?: string;
+}
+
+
+/** Whether an address is one the server takes: a web page's, http or https in small letters, with no space in it. */
+export function subjectUrlFits(text: string): boolean {
+  if (textLength(text) > RUN_SUBJECT_URL_MAX || !/^https?:\/\/\S+$/u.test(text)) return false;
+  return URL.canParse(text);
 }
 
 /**
  * The request as the panel sends it, checked first: a bad value is named by where it is, and a request past the bounds the
  * server holds (the same walk, `inspectCaller`) is refused here with a sentence and not sent to be refused there.
  */
-export function traceRequestFrom(parts: TraceRequestParts): { ok: true; request: TraceRequestBody } | { ok: false; why: "outputs" | "trigger" | "inputs" | "size" } {
+export function traceRequestFrom(parts: TraceRequestParts): { ok: true; request: TraceRequestBody } | { ok: false; why: "outputs" | "trigger" | "inputs" | "subject" | "subjectUrl" | "size" } {
   const given = givenFromRows(parts.rows);
   if (!given.ok) return { ok: false, why: "outputs" };
   const trigger = jsonObjectFrom(parts.triggerText);
   if (!trigger.ok) return { ok: false, why: "trigger" };
   const inputs = jsonObjectFrom(parts.inputsText);
   if (!inputs.ok) return { ok: false, why: "inputs" };
+  const subject = parts.subject?.trim() ?? "";
+  if (textLength(subject) > RUN_SUBJECT_KEY_MAX) return { ok: false, why: "subject" };
+  const subjectUrl = parts.subjectUrl?.trim() ?? "";
+  if (subjectUrl !== "" && !subjectUrlFits(subjectUrl)) return { ok: false, why: "subjectUrl" };
   const request: TraceRequestBody = {
     definition: parts.definition,
     ...(parts.runId === "none" ? {} : { fromRunId: parts.runId }),
@@ -102,6 +118,8 @@ export function traceRequestFrom(parts: TraceRequestParts): { ok: true; request:
     ...(trigger.value === undefined ? {} : { trigger: trigger.value }),
     ...(inputs.value === undefined ? {} : { inputs: inputs.value }),
     ...(parts.patterns ? { evaluatePatterns: true as const } : {}),
+    ...(subject === "" ? {} : { subject }),
+    ...(subjectUrl === "" ? {} : { subjectUrl }),
   };
   if (!inspectCaller(request).ok) return { ok: false, why: "size" };
   return { ok: true, request };
