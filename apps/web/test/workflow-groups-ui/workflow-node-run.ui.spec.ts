@@ -13,8 +13,11 @@ const past = { ...base, id: "past", status: "handed-over", steps: [step("read", 
 const korean = JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { workflows: { errors: Record<string, string> } };
 const REASON = "The plan names both files it changes and a test for each, and the rollback is one command.";
 
-async function open(page: Page, query: string, ended: Record<string, unknown>): Promise<{ asked: unknown[] }> {
+/** `seen`: the run goes on until this settles, for a test that looks at it while it runs. */
+async function open(page: Page, query: string, ended: Record<string, unknown>, seen?: Promise<void>): Promise<{ asked: unknown[] }> {
   const asked: unknown[] = [];
+  let over = seen === undefined;
+  void seen?.then(() => (over = true));
   let reads = 0;
   const answer = (route: Route, json: unknown, status = 200): Promise<void> => route.fulfill({ status, json });
   await page.route("**/api/workflows/**", async (route) => {
@@ -26,7 +29,7 @@ async function open(page: Page, query: string, ended: Record<string, unknown>): 
     if (pathname.endsWith("/runs/past")) return answer(route, { run: past });
     if (pathname.endsWith("/runs/made")) {
       reads += 1;
-      return answer(route, { run: reads < 2
+      return answer(route, { run: reads < 2 || !over
         ? { ...base, id: "made", status: "running", onlyNodeId: "judge", dryRun: true, finishedAt: null, steps: [step("judge", "agent.judge", { status: "waiting", finishedAt: null })] }
         : { ...base, id: "made", onlyNodeId: "judge", dryRun: true, ...ended } });
     }
@@ -52,7 +55,9 @@ for (const size of SIZES) {
   for (const look of ["lang=en", "lang=ko", "lang=ko&dark"] as const) {
     test(`[TC-PDWEB-431] the values and the answer are whole in the panel, ${size.name} ${look}`, async ({ page }) => {
       await page.setViewportSize(size);
-      const { asked } = await open(page, look, { status: "succeeded", steps: [step("read", "host.exec", { carriedFromRunId: "past" }), step("judge", "agent.judge", { branch: "ready", output: { choice: "ready", reason: REASON, costUsd: 0.0213, durationMs: 21_000 } })] });
+      let end = (): void => undefined;
+      const seen = new Promise<void>((done) => (end = done));
+      const { asked } = await open(page, look, { status: "succeeded", steps: [step("read", "host.exec", { carriedFromRunId: "past" }), step("judge", "agent.judge", { branch: "ready", output: { choice: "ready", reason: REASON, costUsd: 0.0213, durationMs: 21_000 } })] }, seen);
       const section = page.getByTestId("workflow-node-run");
       await section.getByTestId("workflow-node-run-open").click();
       await section.getByTestId("workflow-node-run-past").click();
@@ -69,6 +74,7 @@ for (const size of SIZES) {
       await shot(page, `node-run-values-${size.name}-${look.replace(/\W/g, "-")}`);
       await section.getByTestId("workflow-node-run-submit").click();
       await expect(section.getByTestId("workflow-node-run-cancel")).toBeVisible();
+      end();
       await expect(section.getByTestId("workflow-node-run-choice")).toContainText("ready");
       await expect(section.getByTestId("workflow-node-run-reason")).toHaveText(REASON);
       await expect(section.getByTestId("workflow-node-run-cost")).toContainText("0.0213");
