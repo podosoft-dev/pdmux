@@ -2310,8 +2310,8 @@ export class WorkflowEngine {
    * Notes on the steps whose failure nobody took (`droppedIn`) that somebody has still to be told. ⚠ BEFORE WHAT ENDS THE PASS IS WRITTEN,
    * so that a server that stops after that leaves the note to the sweep.
    */
-  private async noteDropped(dropped: readonly WorkflowStep[]): Promise<void> {
-    if (dropped.length > 0) await this.repos.steps.update({ id: In(dropped.map((step) => step.id)), status: "failed", wakeKind: IsNull() }, { wakeKind: FAILURE_UNTOLD, updatedAt: this.date() });
+  private async noteDropped(dropped: readonly WorkflowStep[], steps: Repository<WorkflowStep> = this.repos.steps): Promise<void> {
+    if (dropped.length > 0) await steps.update({ id: In(dropped.map((step) => step.id)), status: "failed", wakeKind: IsNull() }, { wakeKind: FAILURE_UNTOLD, updatedAt: this.date() });
   }
 
   /**
@@ -2402,17 +2402,19 @@ export class WorkflowEngine {
 
   /**
    * At the end of a run: the failures it was to go on from, by a step that its end came before. In its own graph, and in the pass a
-   * group was in. A step that was made and had not begun by then took nothing on.
+   * group was in. A step that was made and had not begun by then took nothing on. Noted on them (`noteDropped`) with `manager`, the end's own
+   * transaction; whoever wrote the end tells them, and the sweep when that server stops first.
    */
-  private async tellLeft(run: WorkflowRun, steps: readonly WorkflowStep[]): Promise<void> {
-    if (!steps.some((step) => step.status === "failed" && !step.cleanup)) return;
-    const { definition } = await this.runDefinition(run);
+  private async noteLeft(manager: EntityManager, run: WorkflowRun, definition: WorkflowDefinition): Promise<WorkflowStep[]> {
+    const all = manager.getRepository(this.repos.steps.target);
+    const steps = await all.find({ where: { runId: run.id } });
+    if (!steps.some((step) => step.status === "failed" && !step.cleanup)) return [];
     const ran = steps.filter((step) => !step.cleanup && (!ACTIVE_STEP.includes(step.status) || stepHasStarted(step)));
     const open = ran.filter((step) => step.pass === 0 && step.nodeType === REPEAT_TYPE && ACTIVE_STEP.includes(step.status));
     const groups = open.flatMap((step) => definition.nodes.filter((node) => node.id === step.nodeId));
     const left = [...droppedIn(definition, null, ran, 0, null), ...groups.flatMap((group) => droppedIn(definition, group, ran, passOf(steps, insideOf(definition, group.id)), null))];
-    await this.noteDropped(left);
-    await this.tellDropped(run, left);
+    await this.noteDropped(left, all);
+    return left;
   }
 
   /** Starts pass `pass` of a repeat group at its entry, once. `dropped`: the failures the pass before it left with nobody. */
@@ -6409,15 +6411,21 @@ export class WorkflowEngine {
         ...(entry ? { cleanupStatus: "running" as const, cleanupDeadlineAt: this.date(cleanupLimitMs(entry)) } : {}),
       },
     );
+    // ⚠ WHATEVER IS WRONG WITH ITS DEFINITION, THE RUN ENDS, and its end is told.
+    const definition = run.onlyNodeId ? null : await this.runDefinition(run).then((read) => read.definition, (error: unknown) => {
+      this.logger.warn(`Read the failures left run=${run.id} failed: ${String(error)}`);
+      return null;
+    });
     // ⚠ A WORKFLOW THAT PAUSES ITSELF IS OFF IN THE SAME TRANSACTION. Between the two writes the next run could start:
-    // the place is free, and the workflow still on.
-    const [moved, off] = pause
-      ? await this.repos.runs.manager.transaction(async (manager): Promise<[UpdateResult, string[] | null]> => {
-        const ended = await end(manager.getRepository(this.repos.runs.target));
-        return [ended, ended.affected ? await switchOff(manager, run.workflowId, { runId: run.id, reason: pause.reason }, this.date()) : null];
-      })
-      : [await end(this.repos.runs), null];
-    if (!moved.affected) return false;
+    // the place is free, and the workflow still on. ⚠ AND THE FAILURES NOBODY WILL TAKE ANY MORE ARE NOTED IN IT: noted before, they would
+    // be told of a run that goes on when this end is refused, and after it a server that stops between the two writes would lose them.
+    const { moved, off, left } = await this.repos.runs.manager.transaction(async (manager) => {
+      const ended = await end(manager.getRepository(this.repos.runs.target));
+      if (!ended.affected) return { moved: false, off: null, left: [] };
+      const switched = pause ? await switchOff(manager, run.workflowId, { runId: run.id, reason: pause.reason }, this.date()) : null;
+      return { moved: true, off: switched, left: definition ? await this.noteLeft(manager, run, definition) : [] };
+    });
+    if (!moved) return false;
     if (off) await this.pausedItself(run, status, code);
     const steps = await this.repos.steps.find({ where: { runId: run.id } });
     // A dry run's own files go however it ended, after its clean-up when one runs: `removeDryRunFiles` waits for it and `endCleanup`
@@ -6442,7 +6450,7 @@ export class WorkflowEngine {
       metadata: { runId: run.id, code },
     });
     // ⚠ WHATEVER GOES WRONG WITH THAT, THE RUN'S OWN END IS STILL TO BE TOLD.
-    if (!run.onlyNodeId) await this.tellLeft(run, steps).catch((error: unknown) => this.logger.warn(`Tell the failures left run=${run.id} failed: ${String(error)}`));
+    await this.tellDropped(run, left).catch((error: unknown) => this.logger.warn(`Tell the failures left run=${run.id} failed: ${String(error)}`));
     // A run that only looked was never announced, so its success is not news either.
     const acted = status !== "succeeded" || (await this.acted(run, steps));
     // One that switched the workflow off is, whatever it did.

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { PdmuxNotice } from "../notifications/pdmux-notices";
 import { WorkflowNotices } from "../notifications/workflow-notices";
 import { cleanEngineRuns, engineRun, flow, HOST, ORG, OWNER, type EngineRun, type Json } from "./engine-run.fixture";
-import type { WorkflowEvents } from "./workflow-engine";
+import type { EngineDependencies, WorkflowEvents } from "./workflow-engine";
 import { Workflow, WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 /** Who is told when a step fails: nobody when the workflow goes on from it, the run's people when it does not. */
@@ -254,6 +254,80 @@ describe("failures of one pass that its steps leave to the repeat group", () => 
     }
     expect(t.events).toEqual([START, STEP, "workflow.run.succeeded"]);
     expect(t.messages[1]).toContain("worse");
+  });
+});
+
+describe("a failure the run ends before anybody went on from", () => {
+  const by = { id: OWNER.id, name: OWNER.name, person: true };
+
+  /** `bad` has failed in a run that stands still since before that, so what goes on from it is not made. */
+  async function failedWhilePaused(): Promise<{ t: Told; id: string }> {
+    const answer = Promise.withResolvers<void>();
+    const run: EngineDependencies["exec"]["run"] = async (_organizationId, _hostId, { command: name }) => {
+      await answer.promise;
+      return { commandId: "c", exitCode: name === "bad" ? 2 : 0, stdout: "", stderr: "", truncated: false, timedOut: false, code: null, message: "" };
+    };
+    const t = await told({ exec: { run } });
+    t.f.held = true;
+    const { id } = await t.f.start(flow([command("bad"), command("mend")], [["start", "bad"], ["bad", "mend", "failure"]]));
+    const open = await t.f.run(id);
+    await t.f.engine.pause(open, open.revision, by);
+    t.f.held = false;
+    answer.resolve();
+    await t.f.settle();
+    expect([...(await t.f.steps(id)).values()].filter((step) => step.nodeId !== "start")).toEqual([expect.objectContaining({ nodeId: "bad", status: "failed" })]);
+    return { t, id };
+  }
+
+  it("[TC-PDAUTO-591] is told once, also when the server stops right after it wrote the run's end", async () => {
+    for (const stops of [false, true]) {
+      const { t, id } = await failedWhilePaused();
+      const deps = t.f.engine["deps"];
+      const { audit } = deps;
+      if (stops) deps.audit = (entry) => { if (entry.action === "workflow.run.cancelled") throw new Error("the server went away"); audit(entry); };
+      const ended = t.f.engine.cancel(await t.f.run(id), by);
+      if (stops) await expect(ended).rejects.toThrow("went away");
+      else await ended;
+      deps.audit = audit;
+      const heard = (): number => t.events.filter((event) => event === STEP).length;
+      // Nothing waits for a notice, and a database on a network takes longer for it.
+      for (let tries = 0; !stops && heard() === 0 && tries < 200; tries++) await Bun.sleep(10);
+      expect((await t.f.run(id)).status).toBe("cancelled");
+      expect(heard()).toBe(stops ? 0 : 1);
+      t.f.restart();
+      t.listen();
+      for (let minute = 0; minute < 3; minute++) {
+        t.f.clock.now += 61_000;
+        await t.f.sweep();
+        await t.f.settle();
+        await Bun.sleep(20);
+      }
+      expect(t.messages.filter((message) => message.includes("bad")), String(stops)).toHaveLength(1);
+      expect((await t.f.steps(id)).has("mend")).toBe(false);
+    }
+  });
+
+  it("[TC-PDAUTO-591] is not told when the end of the run is refused, because a person was looking at an older one", async () => {
+    const { t, id } = await failedWhilePaused();
+    const run = await t.f.run(id);
+    // The run moves on between what `cancel` compares and what it writes.
+    await t.f.db.getRepository(WorkflowRun).update({ id }, { revision: run.revision + 1 });
+    await expect(t.f.engine.cancel(run, by, run.revision)).rejects.toThrow();
+    expect((await t.f.steps(id)).get("bad")?.wakeKind).toBeNull();
+    const now = await t.f.run(id);
+    await t.f.engine.resume(now, now.revision, by);
+    await t.f.settle();
+    await Bun.sleep(20);
+    expect(await t.f.run(id)).toMatchObject({ status: "succeeded" });
+    expect(t.events).not.toContain(STEP);
+  });
+
+  it("[TC-PDAUTO-591] a run whose definition cannot be read any more still ends", async () => {
+    const t = await told();
+    const { id } = await t.f.start(flow([{ id: "wait", type: "delay", config: { ms: 60_000 } }], [["start", "wait"]]));
+    await t.f.db.getRepository(WorkflowRun).update({ id }, { definition: "{}" });
+    await t.f.engine.cancel(await t.f.run(id), by);
+    expect(await t.f.run(id)).toMatchObject({ status: "cancelled" });
   });
 });
 
