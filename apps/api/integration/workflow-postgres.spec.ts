@@ -28,6 +28,7 @@ import { WorkClaim } from "../src/claims/work-claim.entity";
 import { AppException } from "../src/common/app-exception";
 import { AiProgram } from "../src/ai-programs/ai-program.entity";
 import { AiProgramsService } from "../src/ai-programs/ai-programs.service";
+import { AgentToken } from "../src/agents/agent-token.entity";
 import { AgentTokensService } from "../src/agents/agent-tokens.service";
 import { HttpConnection } from "../src/http-connections/http-connection.entity";
 import { HttpConnectionsService } from "../src/http-connections/http-connections.service";
@@ -64,7 +65,6 @@ import { SQL } from "bun";
 import { MemoryEventBus } from "@podosoft/podokit-runtime";
 import { AgentIngestService } from "../src/agents/agent-ingest.service";
 import { AgentRegistryService } from "../src/agents/agent-registry.service";
-import { AuditService } from "../src/audit/audit.service";
 import { guardedAudit } from "../src/common/audit-text";
 import { PdmuxNotices, type PdmuxNotice } from "../src/notifications/pdmux-notices";
 import { SessionAutomationChoice } from "../src/automation/session-automation-choice.entity";
@@ -202,6 +202,7 @@ async function harness(send: EgressSender, overrides: Partial<EngineDependencies
       heartbeatReceivedAt: () => null,
     },
     exec: { run: unused },
+    patterns: { test: unused, exec: unused, matches: unused, close: async () => undefined, stats: () => ({ started: 0, ended: 0, alive: 0, waiting: 0 }) },
     settings: { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
     authority: { ceilingFor: async () => "admin" },
     queue: {
@@ -881,7 +882,7 @@ describe("[TC-PDHOST-061] a key's label or scope and a token's name with a NUL o
     const userKeys = new UserMcpKeysService(db.getRepository(UserMcpKey), { ceilingFor: async () => "admin" } as never);
     await eachRefused(["label"], (_field, bad) => userKeys.mint(host.organizationId, "u-mint", { label: bad, expiresInDays: 30 as never, tier: "read" }));
     expect(await userKeys.list(host.organizationId, "u-mint")).toEqual([]);
-    const tokens = new AgentTokensService(db.getRepository((await import("../src/agents/agent-token.entity")).AgentToken), hosts);
+    const tokens = new AgentTokensService(db.getRepository(AgentToken), hosts, {} as never);
     await eachRefused(["name"], (_field, bad) => tokens.mint(host.organizationId, host.id, bad));
   });
 });
@@ -931,7 +932,6 @@ describe("[TC-PDFLOW-460] an HTTP connection and a fleet setting with a NUL or a
     const name = `c${randomUUID().slice(0, 8)}`;
     await http.create(org, mk({ name, headers: [{ name: "X-Key", value: SURROGATE("v") }] }));
     expect((await http.resolve(org, name))?.headers["X-Key"]).toBe(SURROGATE("v"));
-    const { FleetSettingsService } = await import("../src/fleet/fleet-settings.service");
     const fleet = new FleetSettingsService(db.getRepository(FleetSetting));
     fleet.setChangeListener(async () => undefined);
     const paths = [`/a${NUL_CHAR}b`, "/c\ud800d"];
@@ -1009,7 +1009,7 @@ describe("[TC-PDHOST-064] text typed into a session's send box is refused, and w
     }
     expect(await db.getRepository(SessionDispatch).countBy({ hostId: host.id, action: "send" })).toBe(0);
     const typed = await service.submit({ organizationId: host.organizationId, hostId: host.id, target, action: "send", request: { text: "caf\u00e9 \u{1F600}", submit: true }, caller });
-    expect((await db.getRepository(SessionDispatch).findOneOrFail({ where: { id: typed.id } })).request.text).toBe("caf\u00e9 \u{1F600}");
+    expect((await db.getRepository(SessionDispatch).findOneOrFail({ where: { id: typed.id } })).request?.text).toBe("caf\u00e9 \u{1F600}");
   });
 });
 
@@ -1135,6 +1135,7 @@ async function coordination(sessions: string[], db?: DataSource) {
       if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
       return host;
     },
+    reported: (organizationId: string, label?: string) => hosts.findBy({ organizationId, ...(label !== undefined ? { label } : {}) }),
   };
   const claims = new ClaimsService(
     source.getRepository(WorkClaim),

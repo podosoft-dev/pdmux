@@ -58,7 +58,7 @@ describe("[TC-PDWEB-403] the layout revision migration on a filled database", ()
     expect(up2.code, up2.tail).toBe(0);
     expect(await hasColumn()).toBe(1);
     expect(await snapshot()).toEqual(before);
-    expect(await db.query(`SELECT DISTINCT revision FROM user_layouts`)).toEqual([{ revision: 0 }]);
+    expect(await db.query<{ revision: number }[]>(`SELECT DISTINCT revision FROM user_layouts`)).toEqual([{ revision: 0 }]);
     await db.destroy();
   }, 180_000);
 });

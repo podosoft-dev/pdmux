@@ -10,7 +10,7 @@ import type { DataSource } from "typeorm";
 import { agentUpstreamSchema, fsTransferRequestSchema, type FileTransferManifestEntry, type FsTransferResult } from "@pdmux/protocol";
 import { FileTransfersService, type TransferAgent, type TransferOwner } from "../src/file-transfers/file-transfers.service";
 import { FileTransfer, FileTransferEntry } from "../src/file-transfers/file-transfer.entity";
-import { createAppDataSource } from "../src/database/data-source";
+import { createAppDataSource } from "../src/database/app-data-source";
 import { BunSqliteDatabaseAdapter } from "../src/database/sqlite-driver";
 import { Host } from "../src/hosts/host.entity";
 import { AppException } from "../src/common/app-exception";

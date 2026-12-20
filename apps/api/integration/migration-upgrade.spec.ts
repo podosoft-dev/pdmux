@@ -166,12 +166,12 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
 
       expect(await migrate()).toEqual({ code: 0, stderr: "" });
       expect(await snapshot(["teams"])).toEqual(before);
-      expect(await source.query(`SELECT value FROM app_setting WHERE key = 'teams'`)).toEqual([{ value: "false" }]);
+      expect(await source.query<{ value: string }[]>(`SELECT value FROM app_setting WHERE key = 'teams'`)).toEqual([{ value: "false" }]);
       expect(await accountIdentity()).toEqual(relaxedIdentity);
       expect(await count("SELECT count(*) FROM migrations")).toBe(built);
-      expect(await source.query(`SELECT id, role FROM member ORDER BY id`))
+      expect(await source.query<{ id: string; role: string }[]>(`SELECT id, role FROM member ORDER BY id`))
         .toEqual([{ id: "podokit-elsewhere", role: "member" }, { id: "podokit-owner", role: "owner" }]);
-      expect(await source.query(`SELECT id, "activeOrganizationId" AS open FROM session ORDER BY id`)).toEqual([
+      expect(await source.query<{ id: string; open: string | null }[]>(`SELECT id, "activeOrganizationId" AS open FROM session ORDER BY id`)).toEqual([
         { id: "podokit-in", open: "podokit-org" }, { id: "podokit-moved", open: "podokit-other" }, { id: "podokit-out", open: null },
       ]);
       await expect(source.query(`INSERT INTO member (id, "organizationId", "userId", role, "createdAt")
@@ -192,7 +192,7 @@ describe("[TC-PDHOST-030][TC-PDHOST-026][TC-PDCOORD-026] published migration upg
       // A layout carried over starts its write counter at 0. The column is left out of the
       // snapshot above (it is the only one a later migration added to user_layouts), so it is
       // pinned here, for every row the upgrade carried over.
-      expect(await source.query(`SELECT DISTINCT revision FROM user_layouts`)).toEqual([{ revision: 0 }]);
+      expect(await source.query<{ revision: number }[]>(`SELECT DISTINCT revision FROM user_layouts`)).toEqual([{ revision: 0 }]);
       expect(await count(`SELECT count(*) FROM hosts WHERE "hookState" IS NOT NULL`)).toBe(0);
       // Transfer counters must retain values beyond PostgreSQL's 32-bit integer range.
       const transfer = await runtime.getRepository(FileTransfer).save({

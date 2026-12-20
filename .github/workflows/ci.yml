@@ -60,7 +60,10 @@ jobs:
         run: bun run test:web-build
 
       - name: lint
-        run: bun run --workspaces --if-present lint
+        run: |
+          bun run --workspaces --if-present lint
+          # The API's lint covers `src` only.
+          bunx --bun tsc -p apps/api/integration/tsconfig.json
 
       - name: unit tests
         run: bun run --workspaces --if-present test

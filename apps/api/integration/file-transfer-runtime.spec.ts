@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { Elysia } from "elysia";
 import { agentConfigSchema, type AgentHello, type FileTransferEntryView, type FileTransferManifestEntry, type FileTransferView } from "@pdmux/protocol";
 import { AppException } from "../src/common/app-exception";
-import { createAppDataSource } from "../src/database/data-source";
+import { createAppDataSource } from "../src/database/app-data-source";
 import { BunSqliteDatabaseAdapter } from "../src/database/sqlite-driver";
 import { FileTransfer, FileTransferEntry } from "../src/file-transfers/file-transfer.entity";
 import { FileTransfersService } from "../src/file-transfers/file-transfers.service";

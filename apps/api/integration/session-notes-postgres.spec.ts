@@ -119,7 +119,10 @@ async function readBy({ sql, parameters }: Sent): Promise<{ scans: string[]; row
 function service(days = 30): SessionNotesService {
   return new SessionNotesService(
     db.getRepository(SessionNote), db.getRepository(SessionNoteMute),
-    { get: (organizationId, id) => db.getRepository(Host).findOneByOrFail({ id, organizationId }) },
+    {
+      get: (organizationId, id) => db.getRepository(Host).findOneByOrFail({ id, organizationId }),
+      reported: (organizationId, label) => db.getRepository(Host).findBy({ organizationId, ...(label !== undefined ? { label } : {}) }),
+    },
     { publishNotesChanged: () => undefined }, async () => days, () => clock.now,
   );
 }
@@ -195,7 +198,7 @@ describe("[TC-PDCOORD-171] what became of a sent note, on PostgreSQL", () => {
     clock.now += 1_000;
     await notes.ack(organizationId, answerer, [question.id], "session");
 
-    const asked = { id: question.id, toName: "web", toHost: "build-4", createdAt: question.createdAt, fate: "read", at: new Date(clock.now).toISOString() };
+    const asked = { id: question.id, toName: "web", toHost: "build-4", createdAt: question.createdAt, fate: "read" as const, at: new Date(clock.now).toISOString() };
     const sent = await sentBy(async () => {
       expect(await notes.sent(organizationId, asker, [question.id, answer.id], 20)).toEqual({ notes: [asked], more: 0 });
       expect(await notes.sent(organizationId, asker, undefined, 20)).toEqual({ notes: [asked], more: 0 });

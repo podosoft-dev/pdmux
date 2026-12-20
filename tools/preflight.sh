@@ -51,7 +51,8 @@ web_smoke() { bun run test:web-build; }
 
 # ⚠ `--workspaces`, NOT A LIST. Naming the workspaces is how one gets left out, which
 # is the failure this file exists for.
-lint() { bun run --workspaces --if-present lint; }
+# The API's own lint covers `src`; its integration specs have a tsconfig of their own.
+lint() { bun run --workspaces --if-present lint && bunx --bun tsc -p apps/api/integration/tsconfig.json; }
 unit() { bun run --workspaces --if-present test; }
 release_workflow() { bun run test:release-workflow; }
 migration_upgrade() { bun run test:migrations; }
