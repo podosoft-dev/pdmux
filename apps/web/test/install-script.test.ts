@@ -11,10 +11,10 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compareVersionStrings, parseSemver } from "@pdmux/protocol/semver";
 import { isPublicPath } from "../src/lib/server/guards";
 import {
@@ -89,6 +89,17 @@ describe("installer protocol boundary", () => {
 // ---------------------------------------------------------------------------
 
 const scratch = mkdtempSync(join(tmpdir(), "pdmux-install-script-"));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+/** The folders of the test that runs, gone when it is over, also when it failed. */
+const folders: string[] = [];
+function folder(prefix: string): string {
+  const path = mkdtempSync(join(tmpdir(), prefix));
+  folders.push(path);
+  return path;
+}
+afterEach(() => {
+  for (const path of folders.splice(0)) rmSync(path, { recursive: true, force: true });
+});
 let written = 0;
 
 function toFile(text: string): string {
@@ -165,7 +176,7 @@ describe("[TC-PDWEB-005] rendered install script", () => {
     expect(run(0, 0)).toBe("install --server s --no-hooks --code c");
     expect(run(0, 1)).toBe("install --server s --user --no-hooks --code c");
 
-    const home = mkdtempSync(join(tmpdir(), "pdmux-install-home-"));
+    const home = folder("pdmux-install-home-");
     mkdirSync(join(home, ".config", "pdmux"), { recursive: true });
     writeFileSync(join(home, ".config", "pdmux", "agent.json"), "{}\n");
     const refused = spawnSync("sh", [toFile(text), "--user", "--no-service", "--no-hooks"], {
@@ -181,7 +192,7 @@ describe("[TC-PDWEB-005] rendered install script", () => {
    * folder (the download, the service manager) is a stub that comes first on PATH, and the agents are small scripts.
    */
   function reinstall(manager: "systemd" | "launchd", enroll: number, over: { startFails?: boolean; newRuns?: boolean; code?: boolean; registerFails?: boolean; noService?: boolean; idle?: boolean; unit?: boolean; doctor?: number; service?: Service } = {}) {
-    const home = mkdtempSync(join(tmpdir(), "pdmux-reinstall-"));
+    const home = folder("pdmux-reinstall-");
     const bin = join(home, "stubs");
     const log = join(home, "log");
     mkdirSync(bin);
@@ -468,7 +479,7 @@ esac`;
     // Up to the guard that decides whose folder it is, which needs the rest of the script.
     const block = text.slice(start, text.indexOf("# Whose folder that is.", start));
     expect(block).toContain("mkdir -p");
-    const root = mkdtempSync(join(tmpdir(), "pdmux-install-dirs-"));
+    const root = folder("pdmux-install-dirs-");
     const kept = join(root, "kept");
     mkdirSync(kept, { mode: 0o700 });
     chmodSync(kept, 0o700);

@@ -22,10 +22,21 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { renderInstallScript } from "../src/lib/server/install-script/render";
 
 const VERSION = "0.1.0";
+
+/** The folders of the test that runs, gone when it is over, also when it failed. */
+const folders: string[] = [];
+function folder(prefix: string): string {
+  const path = mkdtempSync(join(tmpdir(), prefix));
+  folders.push(path);
+  return path;
+}
+afterEach(() => {
+  for (const path of folders.splice(0)) rmSync(path, { recursive: true, force: true });
+});
 
 interface Layout {
   home: string;
@@ -51,7 +62,7 @@ interface Options {
 }
 
 function upgrade(options: Options = {}) {
-  const home = mkdtempSync(join(tmpdir(), "pdmux-root-upgrade-"));
+  const home = folder("pdmux-root-upgrade-");
   const stubs = join(home, "stubs");
   const log = join(home, "log");
   const outside = join(home, "outside");

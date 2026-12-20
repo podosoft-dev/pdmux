@@ -1,9 +1,20 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { HOOK_FINDER, hookAccount, hookBinary, hookCommandLine, hookNote, hookReadings, hookStateAccount, shellQuote } from '../src/index.js';
+
+/** The folders of the test that runs, gone when it is over, also when it failed. */
+const folders: string[] = [];
+function folder(prefix: string): string {
+	const path = mkdtempSync(join(tmpdir(), prefix));
+	folders.push(path);
+	return path;
+}
+afterEach(() => {
+	for (const path of folders.splice(0)) rmSync(path, { recursive: true, force: true });
+});
 
 /**
  * The command the host page shows for the hooks runs as pasted, on the host, in a POSIX shell. A path is quoted, a
@@ -57,7 +68,7 @@ describe('[TC-PDAGENT-505] the shell never reads the path as anything but the pa
 	});
 
 	it.each(SHELLS)('[TC-PDAGENT-505] runs the named file and nothing else in %s', (shell) => {
-		const root = mkdtempSync(join(tmpdir(), 'pdmux-hook-cmd-'));
+		const root = folder('pdmux-hook-cmd-');
 		const names = ['with space', "it's", 'cost $HOME', 'tick `touch pwned1`', 'semi; touch pwned2', '$(touch pwned3)', "x'; touch pwned4; '"];
 		for (const name of names) {
 			const dir = join(root, name);
@@ -100,7 +111,7 @@ describe('[TC-PDAGENT-511] a path is never put in a command that a shell other t
 	});
 
 	it.each(OTHER_SHELLS)('[TC-PDAGENT-511] in %s, a quoted path runs the named file and nothing else', (shell) => {
-		const root = mkdtempSync(join(tmpdir(), 'pdmux-hook-other-'));
+		const root = folder('pdmux-hook-other-');
 		for (const name of ['with space', "it's", 'cost $HOME', 'tick `touch pwned1`', 'semi; touch pwned2', "x'; touch pwned3; '"]) {
 			const dir = join(root, name);
 			mkdirSync(dir);
@@ -124,7 +135,7 @@ function fakePs(fakes: string, listing: string): void {
 
 describe('[TC-PDAGENT-512] the finding line runs only an agent of the account that pastes it', () => {
 	it.each(SHELLS)('[TC-PDAGENT-512] in %s, passes over another user\'s process of the same name, and runs nothing when only that one runs', (shell) => {
-		const root = mkdtempSync(join(tmpdir(), 'pdmux-hook-owner-'));
+		const root = folder('pdmux-hook-owner-');
 		const mine = join(root, 'mine', 'pdmux-agent');
 		const planted = join(root, 'planted', 'pdmux-agent');
 		mkdirSync(join(root, 'mine'));
@@ -194,7 +205,7 @@ describe('[TC-PDAGENT-503] without a path the line finds the running agent', () 
 	});
 
 	it.each(SHELLS)('[TC-PDAGENT-503] in %s, runs the file ps names, spaces and all, and nothing when none runs', (shell) => {
-		const root = mkdtempSync(join(tmpdir(), 'pdmux-hook-find-'));
+		const root = folder('pdmux-hook-find-');
 		const app = join(root, 'Library', 'Application Support', 'pdmux-desktop', 'runtime', 'local-agent', 'abc');
 		mkdirSync(app, { recursive: true });
 		const agent = join(app, 'pdmux-link-desk-0123');
@@ -222,7 +233,7 @@ describe('[TC-PDAGENT-503] without a path the line finds the running agent', () 
 	});
 
 	it.runIf(process.platform === 'linux')('[TC-PDAGENT-503] the real Linux ps prints the whole command line, and the line keeps the path before run', () => {
-		const root = mkdtempSync(join(tmpdir(), 'pdmux hook ps '));
+		const root = folder('pdmux hook ps ');
 		const agent = join(root, 'pdmux-agent');
 		// A process whose command line is `<path with spaces> run --config …`, as the service starts the agent.
 		const child = spawnSync('bash', ['-c', 'exec -a "$0 run --config $0.json" sleep 30 >/dev/null 2>&1 & echo $!', agent], { encoding: 'utf8' });

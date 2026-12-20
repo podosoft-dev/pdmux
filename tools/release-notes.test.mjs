@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { releaseNotes } from "./release-notes.mjs";
@@ -49,13 +49,18 @@ describe("[TC-PDDESKTOP-060] the release body carries the version's changelog se
   });
 
   test("the command prints the section and exits non-zero when it cannot", () => {
-    const file = join(mkdtempSync(join(tmpdir(), "release-notes-")), "CHANGELOG.md");
-    writeFileSync(file, changelog);
-    const script = new URL("./release-notes.mjs", import.meta.url).pathname;
-    const ok = spawnSync("bun", [script, "0.2.0", file], { encoding: "utf8" });
-    expect([ok.status, ok.stdout]).toEqual([0, "- two\n"]);
-    const missing = spawnSync("bun", [script, "9.9.9", file], { encoding: "utf8" });
-    expect(missing.status).toBe(1);
-    expect(missing.stderr).toContain('no "## 9.9.9" section');
+    const folder = mkdtempSync(join(tmpdir(), "release-notes-"));
+    try {
+      const file = join(folder, "CHANGELOG.md");
+      writeFileSync(file, changelog);
+      const script = new URL("./release-notes.mjs", import.meta.url).pathname;
+      const ok = spawnSync("bun", [script, "0.2.0", file], { encoding: "utf8" });
+      expect([ok.status, ok.stdout]).toEqual([0, "- two\n"]);
+      const missing = spawnSync("bun", [script, "9.9.9", file], { encoding: "utf8" });
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toContain('no "## 9.9.9" section');
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 });
