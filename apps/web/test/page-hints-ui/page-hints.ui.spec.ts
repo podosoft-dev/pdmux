@@ -27,7 +27,7 @@ interface Place {
   /** Drawn on the page. */
   stays?: string[];
   /** Fields and dialogs a screen reader still reads with their explanation: role, name, the text. */
-  read?: [role: "textbox" | "dialog" | "combobox" | "menuitem" | "switch" | "group", name: string, text: string][];
+  read?: [role: "textbox" | "dialog" | "combobox" | "menuitem" | "switch" | "checkbox" | "group", name: string, text: string][];
 }
 const press = (testId: string) => async (page: Page): Promise<void> => page.getByTestId(testId).click();
 
@@ -37,7 +37,22 @@ const SETTINGS: Place[] = [
     read: [["switch", "personalNotices.bell", "personalNotices.bellHelp"]] },
   { name: "terminal", query: "part=settings&tab=terminal", hints: [["desktop.preferences.terminal", "settingsDialog.browserScope"]] },
   { name: "terminal-desktop", query: "part=settings&tab=terminal&desktop", hints: [["desktop.preferences.terminal", "desktop.preferences.scope"]] },
-  { name: "fleet", query: "part=settings&tab=fleet", hints: [["dash.fleet.title", "dash.fleet.subtitle", "dash.fleet.scopeNote"]], stays: ["dash.fleet.appliesNow"] },
+  { name: "fleet", query: "part=settings&tab=fleet",
+    hints: [["dash.fleet.title", "dash.fleet.subtitle", "dash.fleet.scopeNote"], ["dash.fleet.group.cadence.title", "dash.fleet.group.cadence.blurb"], ["dash.fleet.field.probeTimeoutMs.label", "dash.fleet.field.probeTimeoutMs.why"],
+      ["dash.fleet.group.history.title", "dash.fleet.group.history.blurb"], ["dash.fleet.field.sessionNoteRetentionDays.label", "dash.fleet.field.sessionNoteRetentionDays.why"],
+      ["dash.fleet.field.agentAutoUpdate.label", "dash.fleet.field.agentAutoUpdate.hint"], ["dash.fleet.group.hooks.title", "dash.fleet.group.hooks.blurb"], ["dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.hint"]],
+    stays: ["dash.fleet.appliesNow", "dash.fleet.field.agentHooks.warning"],
+    read: [["textbox", "dash.fleet.field.probeTimeoutMs.label", "dash.fleet.field.probeTimeoutMs.why"], ["checkbox", "dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.hint"], ["checkbox", "dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.warning"]] },
+  { name: "fleet-limits", query: "part=settings&tab=fleet", open: press("fleet-tab-limits"), hints: [["dash.fleet.group.caps.title", "dash.fleet.group.caps.blurb"], ["dash.fleet.group.lists.title", "dash.fleet.group.lists.blurb"]], stays: ["dash.fleet.listHint"],
+    read: [["textbox", "dash.fleet.field.gitRoots.label", "dash.fleet.listHint"]] },
+  { name: "fleet-access", query: "part=settings&tab=fleet", open: press("fleet-tab-access"), hints: [["dash.fleet.group.access.title", "dash.fleet.group.access.blurb"]], stays: ["dash.fleet.field.mcpUserTokens.warning"],
+    read: [["checkbox", "dash.fleet.field.mcpUserTokens.label", "dash.fleet.field.mcpUserTokens.warning"]] },
+  { name: "fleet-automation", query: "part=settings&tab=fleet", open: press("fleet-tab-automation"),
+    hints: [["dash.fleet.group.automation.title", "dash.fleet.group.automation.blurb"], ["dash.fleet.field.wakeOnNotesDefault.label", "dash.fleet.field.wakeOnNotesDefault.hint"], ["dash.fleet.field.automationPaused.label", "dash.fleet.field.automationPaused.hint"]],
+    stays: ["dash.fleet.field.automatedInputDefault.warning"],
+    read: [["checkbox", "dash.fleet.field.automatedInputDefault.label", "dash.fleet.field.automatedInputDefault.warning"], ["checkbox", "dash.fleet.field.wakeOnNotesDefault.label", "dash.fleet.field.wakeOnNotesDefault.hint"]] },
+  { name: "fleet-sweep", query: "part=settings&tab=fleet", open: press("fleet-tab-sweep"), hints: [["dash.fleet.title", "dash.fleet.subtitle"]], stays: ["dash.fleet.field.staleHostRetentionDays.why", "dash.fleet.sweep.offNote"],
+    read: [["textbox", "dash.fleet.field.staleHostRetentionDays.label", "dash.fleet.field.staleHostRetentionDays.why"]] },
   { name: "access", query: "part=settings&tab=access", hints: [["dash.mcpTokens.title", "dash.mcpTokens.blurb"]] },
   { name: "ai-programs", query: "part=settings&tab=aiPrograms", hints: [["aiPrograms.title", "aiPrograms.description"]] },
   { name: "http-connections", query: "part=settings&tab=httpConnections", hints: [["httpConnections.title", "httpConnections.description"]] },
@@ -201,7 +216,7 @@ test.describe("the settings window", () => {
   });
 
   test("[TC-PDWEB-509] an explanation left open does not follow to the next tab", async ({ page }) => {
-    await show(page, SETTINGS[4]!, "en");
+    await show(page, SETTINGS.find((one) => one.name === "access")!, "en");
     await help(page, "en", "dash.mcpTokens.title").click();
     await expect(content(page)).toBeVisible();
     await page.getByTestId("settings-tab-aiPrograms").click();
@@ -250,8 +265,6 @@ test("[TC-PDWEB-512] a window opens on what the person came for, not on the circ
   }
 });
 
-const LAID_OUT_ELSEWHERE = ["dash.fleet.field.agentAutoUpdate.label", "dash.fleet.field.agentHooks.label"];
-
 async function onPhone(browser: Browser, width: number, more: (page: Page, place: Place, lang: Lang) => Promise<void>): Promise<void> {
   for (const lang of ["en", "ko"] as const) {
     const context = await browser.newContext({ viewport: { width, height: width === 320 ? 568 : 844 }, hasTouch: true, isMobile: true, locale: "en-US", timezoneId: "UTC", baseURL: "http://127.0.0.1:5243" });
@@ -274,8 +287,7 @@ test("[TC-PDWEB-513] on a 320px phone every circled i takes a fingertip, stays i
       expect.soft(Math.min(spot.width, spot.height), `${what} is under 44px`).toBeGreaterThanOrEqual(44);
       expect.soft(spot.outside, `${what} is outside the window`).toBe(false);
       expect.soft(spot.on, `${what} lies on something`).toEqual([]);
-      // Two checkboxes of the fleet form are laid out by the form itself, which this page only shows.
-      if (!LAID_OUT_ELSEWHERE.some((key) => spot.name === say(lang, "dash.helpFor", { topic: say(lang, key) }))) expect.soft(Math.abs(spot.off), `${what} is off its line`).toBeLessThanOrEqual(6);
+      expect.soft(Math.abs(spot.off), `${what} is off its line`).toBeLessThanOrEqual(6);
       if (!spot.row) expect.soft(spot.gap, `${what} is not beside its label`).toBeLessThanOrEqual(30);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${place.name} scrolls sideways`).toBeLessThanOrEqual(0);
@@ -294,8 +306,6 @@ test("[TC-PDWEB-513] on a 320px phone every circled i takes a fingertip, stays i
 test("[TC-PDWEB-515] no card, dialog, fold or menu of these pages has more than three circled i's", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   for (const place of [...SETTINGS, ...HOSTS]) {
-    // The form of the hosts' shared settings has its own rows of fields, each with a hint.
-    if (place.name === "fleet") continue;
     await show(page, place, "en");
     const groups = new Map<string, string[]>();
     for (const spot of await spots(page)) groups.set(spot.group, [...(groups.get(spot.group) ?? []), spot.name]);
@@ -308,7 +318,7 @@ test("pictures of the changed places", async ({ browser, page }) => {
   test.setTimeout(300_000);
   await onPhone(browser, 390, async (phone, place, lang) => shot(phone, `${place.name}-390-${lang}`));
   await page.setViewportSize({ width: 1440, height: 900 });
-  for (const name of ["ai-program-dialog", "host-machine"]) {
+  for (const name of ["ai-program-dialog", "host-machine", "fleet", "fleet-automation"]) {
     await show(page, [...SETTINGS, ...HOSTS].find((one) => one.name === name)!, "en", "&dark");
     await shot(page, `${name}-1440-en-dark`);
   }

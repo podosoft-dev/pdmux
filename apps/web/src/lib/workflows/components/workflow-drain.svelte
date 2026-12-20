@@ -63,7 +63,7 @@
   <div class="flex min-w-0 items-center justify-between gap-3 pointer-coarse:min-h-11">
     <div class="flex min-w-0 items-center gap-1">
       <h2 id="workflow-drain-title" class="min-w-0 text-base font-semibold break-words">{copy.title}</h2>
-      <InfoHint label={copy.title} text={copy.help} />
+      <InfoHint label={copy.title} text={[copy.help, copy.notHeld]} />
     </div>
     {#if view}
       <!-- `checked` is the server's answer: a change that was refused leaves the switch where it was. -->
@@ -90,11 +90,12 @@
         {#if view.standing > 0}<p class="flex min-w-0 items-start gap-1.5"><CircleAlertIcon class="text-status-warning mt-0.5 size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 break-words">{fmt(copy.standing, { count: view.standing })}</span></p>{/if}
       </div>
     {/if}
-    <div class="text-muted-foreground grid min-w-0 gap-1 text-xs break-words">
-      {#if on && view.waitingForPerson > 0}<p data-testid="workflow-drain-person">{copy.person}</p>{/if}
-      <p>{copy.notHeld}</p>
-      {#if on}<p data-testid="workflow-drain-since">{view.since ? fmt(view.by ? copy.sinceBy : copy.since, { time: formatFlowDateTime(view.since, i18n.locale), name: view.by ?? "" }) : ""} {copy.stays}</p>{/if}
-    </div>
+    {#if on}
+      <div class="text-muted-foreground grid min-w-0 gap-1 text-xs break-words">
+        {#if view.waitingForPerson > 0}<p data-testid="workflow-drain-person">{copy.person}</p>{/if}
+        <p data-testid="workflow-drain-since">{view.since ? fmt(view.by ? copy.sinceBy : copy.since, { time: formatFlowDateTime(view.since, i18n.locale), name: view.by ?? "" }) : ""} {copy.stays}</p>
+      </div>
+    {/if}
   {:else if problem === null}
     <p class="text-muted-foreground text-sm" role="status">{copy.loading}</p>
   {/if}

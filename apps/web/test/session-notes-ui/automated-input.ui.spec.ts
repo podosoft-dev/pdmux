@@ -8,7 +8,7 @@ import type { HostState } from "./shell.svelte";
 const SIZES = { wide: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
 const DEFAULT: Switches = { enabled: true, enabledFrom: "organization", wakeOnNotes: true, wakeOnNotesFrom: "organization" };
 const LEASE = { leaseId: "l1", expiresAt: "2026-12-19T03:00:00.000Z", intervenedAt: null };
-type Words = { pdmux: { pane: { automation: { unread: string } } }; dash: { fleet: { field: Record<string, { label: string; hint: string }> } } };
+type Words = { pdmux: { pane: { automation: { allow: string; unread: string; wake: { allow: string; what: string } } } }; dash: { helpFor: string; fleet: { field: Record<string, { label: string; hint?: string; warning?: string }> } } };
 const words = (lang: string): Words => JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as Words;
 
 const host = (server: Server, more: object = {}): HostState => ({ session: { activity: { state: "idle", profile: "claude" }, automation: { ...shownAutomation(server), lease: null, pending: null, ...more } } }) as unknown as HostState;
@@ -61,16 +61,34 @@ for (const [size, viewport] of Object.entries(SIZES)) {
         await expect(item).toHaveAttribute("aria-checked", "mixed");
         await expect(item).toHaveAttribute("aria-disabled", "true");
       }
-      await expect(page.locator("[data-pdmux-automation-note]")).toHaveText(words(lang).pdmux.pane.automation.unread);
       await expect(badge(page)).toHaveCount(0);
       await shot(page, `auto-unread-${size}-${lang}`);
+      // Why is behind the circled i of each row, not a sentence in the menu, and a screen reader has it with the item.
+      const { dash, pdmux: { pane: { automation: copy } } } = words(lang);
+      const menu = page.getByTestId("pane-actions-menu");
+      const said = page.getByTestId("info-hint-content");
+      expect(await menu.innerText()).not.toContain(copy.unread);
+      for (const [item, label, texts] of [[wake(page), copy.wake.allow, [copy.wake.what, copy.unread]], [input(page), copy.allow, [copy.unread]]] as const) {
+        expect(await item.evaluate((one) => document.getElementById(one.getAttribute("aria-describedby")!)?.textContent)).toBe(texts.join(" "));
+        await page.getByRole("menuitem", { name: dash.helpFor.replace("{topic}", label), exact: true }).click();
+        for (const text of texts) await expect(said).toContainText(text);
+        await shot(page, `auto-unread-${label === copy.allow ? "input" : "wake"}-${size}-${lang}`);
+        await page.keyboard.press("Escape");
+        await expect(said).toHaveCount(0);
+        await expect(menu).toBeVisible();
+      }
+      expect(await menu.getByTestId("info-hint").count()).toBeLessThanOrEqual(3);
       // The report that names it: both as they stand, and they can be changed.
       await hostSays(page, host(server));
       for (const item of [input(page), wake(page)]) {
         await expect(item).toHaveAttribute("aria-checked", "true");
         await expect(item).not.toHaveAttribute("aria-disabled", "true");
       }
-      await expect(page.locator("[data-pdmux-automation-note]")).toHaveCount(0);
+      // The reason is gone, and with it the circled i that had nothing else to say, which had the focus. The keys still work.
+      await expect(page.getByTestId("pane-actions-menu").getByTestId("info-hint")).toHaveCount(1);
+      await expect(input(page)).not.toHaveAttribute("aria-describedby", /./);
+      await page.keyboard.press("End");
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("role"))).toMatch(/^menuitem/);
     });
   }
 }
@@ -95,9 +113,14 @@ for (const [size, viewport] of Object.entries(SIZES)) {
         const box = page.getByTestId(id);
         await expect(box).toBeChecked();
         await expect(page.getByLabel(field[key]!.label, { exact: true }).first()).toBeVisible();
-        const hint = page.getByTestId("fleet-group-automation").getByRole("button", { name: field[key]!.label });
-        await hint.click();
-        await expect(page.getByText(field[key]!.hint)).toBeVisible();
+        // What input can do once it is allowed is drawn; what waking does is behind the circled i.
+        const { label, hint, warning } = field[key]!;
+        const card = page.getByTestId("fleet-group-automation");
+        if (warning) await expect(card.getByText(warning)).toBeVisible();
+        if (hint) {
+          await card.getByRole("button", { name: label }).click();
+          await expect(page.getByTestId("info-hint-content")).toHaveText(hint);
+        }
         await shot(page, `fleet-${key}-${size}-${lang}`);
         await page.keyboard.press("Escape");
         await box.uncheck();

@@ -5,8 +5,11 @@
    * ⚠ THE CIRCLED i IS A MENU ITEM OF ITS OWN. A menu holds menu items only, and a button inside one is a button the
    * arrow keys never reach and a press there chooses the item. As an item it is the next stop of the arrow
    * keys; Enter, Space, a click or a tap opens the text, the menu stays, and the mouse resting on it shows the text too.
+   *
+   * Without a `text` the row is its item alone. An explanation that comes and goes while the menu is open takes only
+   * the circled i with it: the item stays the same element, and gets the focus when the circled i had it.
    */
-  import type { Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import InfoIcon from "@lucide/svelte/icons/info";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -20,13 +23,13 @@
     children,
   }: {
     label: string;
-    text: HintText;
+    text?: HintText;
     /** The item itself. It names the id it is given in `aria-describedby`, so it is read with its explanation. */
-    children: Snippet<[string]>;
+    children: Snippet<[string | undefined]>;
   } = $props();
   const i18n = getI18n();
   const descriptionId = $props.id();
-  const paragraphs = $derived(typeof text === "string" ? [text] : text);
+  const paragraphs = $derived(typeof text === "string" ? [text] : (text ?? []));
   /** Beside the menu there is room for the text from here up; on a narrower window it lies under its row. */
   const beside = new MediaQuery("min-width: 768px");
   let row = $state<HTMLElement | null>(null);
@@ -45,6 +48,17 @@
     pinned = false;
     open = false;
   }
+
+  // ⚠ A menu follows the keys of the item that has the focus. Were the circled i removed with it, no key would do anything.
+  $effect.pre(() => {
+    if (paragraphs.length > 0) return;
+    untrack(() => {
+      close();
+      if (trigger === null || trigger !== document.activeElement) return;
+      const item = row?.querySelector<HTMLElement>("[role^='menuitem']");
+      void tick().then(() => item?.focus());
+    });
+  });
 
   /** Keys that leave the text where it is; any other one takes the person to another item. */
   const STAYS = new Set(["Enter", " ", "Escape", "Shift", "Control", "Alt", "Meta"]);
@@ -73,7 +87,8 @@
 <svelte:window onpointerdowncapture={pressedElsewhere} />
 
 <div bind:this={row} role="none" class="flex items-center *:first:min-w-0 *:first:flex-1">
-  {@render children(descriptionId)}
+  {@render children(paragraphs.length > 0 ? descriptionId : undefined)}
+  {#if paragraphs.length > 0}
   <Tooltip.Provider delayDuration={200}>
     <Tooltip.Root bind:open={() => shown, (next: boolean) => (open = next)} disableCloseOnTriggerClick>
       <Tooltip.Trigger>
@@ -113,4 +128,5 @@
     </Tooltip.Root>
   </Tooltip.Provider>
   <span id={descriptionId} hidden>{paragraphs.join(" ")}</span>
+  {/if}
 </div>

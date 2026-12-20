@@ -126,8 +126,8 @@ test.describe.serial("pdmux fleet settings", () => {
     expect(fields).toBe(16);
     await page.locator("[data-testid='fleet-tab-collection']").click();
 
-    // Supporting explanations live behind the field's information button.
-    await page.getByRole("button", { name: "Help: Metric sample interval (seconds)", exact: true }).click();
+    // What the settings of a card have in common is behind the circled i at its title.
+    await page.getByRole("button", { name: "Help: Stored history", exact: true }).click();
     await expect(page.locator("[data-testid='info-hint-content']")).toContainText("use less storage");
     await page.keyboard.press("Escape");
     // The bounds are on screen, so an out-of-range value is knowable before it is typed.
@@ -136,11 +136,9 @@ test.describe.serial("pdmux fleet settings", () => {
     // The sweep says what is LOST — the cascade is why this is not just another
     // retention number, and it is the only reason a warning here is worth the space.
     await page.locator("[data-testid='fleet-tab-sweep']").click();
-    await page.getByRole("button", { name: "Help: Delete a host after (days of silence)", exact: true }).click();
-    const sweep = page.locator("[data-testid='info-hint-content']");
+    const sweep = page.locator("[data-testid='fleet-sweep-loses']");
     await expect(sweep).toContainText(/tokens and history|토큰 및 이력/);
     await expect(sweep).toContainText(/Register them again|재등록/);
-    await page.keyboard.press("Escape");
     // Off is the shipped state and the card says so rather than leaving `0` to be read.
     await expect(page.locator("[data-testid='fleet-sweep-state']")).toContainText(/deleted automatically|자동으로 삭제/);
   });
@@ -158,7 +156,7 @@ test.describe.serial("pdmux fleet settings", () => {
     await openSettings(page, "fleet");
     const panel = page.getByTestId("fleet-settings-panel");
     await panel.evaluate((element) => (element.scrollTop = 0));
-    const help = page.getByRole("button", { name: "Help: Heartbeat interval (seconds)", exact: true });
+    const help = page.getByRole("button", { name: "Help: Collection cadence", exact: true });
     const box = (await help.boundingBox())!;
     // Scroll a pixel a frame for ten frames and click straight away, at the button's spot:
     // `locator.click()` would wait for the scroll to settle and miss the case.

@@ -12,12 +12,12 @@
    * was one document. It belongs beside `/hosts`, which is scoped the same way and is
    * the screen these numbers are actually about.
    *
-   * ⚠ EVERY FIELD CARRIES ITS CONSEQUENCE, not just its name. A number with nothing
-   * attached is a number people guess at, and each of these is spent on somebody
-   * else's machine: a heartbeat is traffic per host, a metric step is ~17k rows a day,
-   * a git interval is a repository walk. The reasoning is the API's own field comments,
-   * moved onto the screen through i18n rather than left where only a reader of the
-   * server source would find it.
+   * ⚠ EVERY CARD SAYS WHAT ITS SETTINGS COST, not just their names. Each of these is spent
+   * on somebody else's machine: a heartbeat is traffic per host, a metric step is ~17k rows
+   * a day, a git interval is a repository walk. What the fields of a card have in common is
+   * one circled i at the card's title; a field has its own only where its name does not say
+   * enough, and no card has more than three (`docs/COMPONENTS.md` §5). What a switch opens
+   * or takes away is drawn under it.
    *
    * ⚠ AND ONE OF THEM DELETES MACHINES. `staleHostRetentionDays` is drawn apart from
    * everything above it, says what is lost by cascade, and cannot be armed without a
@@ -53,6 +53,7 @@
     type FleetGroupId,
     type FleetListKey,
     type FleetNumberKey,
+    type FleetToggleKey,
     type SweepCandidate,
     armsHostSweep,
     draftFrom,
@@ -115,7 +116,7 @@
    * screen can link to the integrations directly.
    */
   type FleetTab = "collection" | "limits" | "access" | "automation" | "integrations" | "sweep";
-  const TAB_GROUPS: Record<FleetTab, FleetGroupId[]> = {
+  const TAB_GROUPS = {
     collection: ["cadence", "history"],
     limits: ["caps", "lists"],
     access: ["access"],
@@ -124,7 +125,11 @@
     automation: ["automation"],
     integrations: [],
     sweep: ["sweep"],
-  };
+  } satisfies Record<FleetTab, FleetGroupId[]>;
+  /** The cards that are fields one under the other; the others are drawn one by one below. */
+  type FieldCard = (typeof TAB_GROUPS)["collection" | "limits"][number];
+  const cardsOf = (ids: readonly FieldCard[]): (FleetGroup & { id: FieldCard })[] =>
+    FLEET_FIELD_GROUPS.filter((group): group is FleetGroup & { id: FieldCard } => (ids as readonly FleetGroupId[]).includes(group.id));
   const isTab = (value: string | null): value is FleetTab => value !== null && value in TAB_GROUPS;
   const tabs = $derived((Object.keys(TAB_GROUPS) as FleetTab[]).filter((id) => id !== "integrations" || serverFeatures));
   const requestedTab = untrack(() => page.url.searchParams.get("tab"));
@@ -144,8 +149,9 @@
   }
 
   function tabInvalid(id: FleetTab): boolean {
+    const ids: readonly FleetGroupId[] = TAB_GROUPS[id];
     return FLEET_FIELD_GROUPS
-      .filter((group) => TAB_GROUPS[id].includes(group.id))
+      .filter((group) => ids.includes(group.id))
       .some((group) => group.keys.some((key) => (review.errors as Record<string, unknown>)[key] !== undefined));
   }
   const SWEEP_KEY = "staleHostRetentionDays";
@@ -165,12 +171,23 @@
     );
   }
 
+  /** What a number's name does not say. The others have what they share at their card's title. */
+  function whyOf(key: FleetNumberKey): string | undefined {
+    const { field } = i18n.t.dash.fleet;
+    if (key === "probeTimeoutMs") return field.probeTimeoutMs.why;
+    if (key === "workflowQuietRunRetentionDays") return field.workflowQuietRunRetentionDays.why;
+    if (key === "sessionNoteRetentionDays") return field.sessionNoteRetentionDays.why;
+    return undefined;
+  }
+
   function errorText(key: FleetNumberKey, reason: FieldError): string {
     if (reason === "required") return i18n.t.dash.fleet.error.required;
     if (reason === "integer") return i18n.t.dash.fleet.error.integer;
     const bounds = FLEET_NUMBER_BOUNDS[key];
     return fmt(i18n.t.dash.fleet.error.range, { min: bounds.min, max: bounds.max });
   }
+
+  const describedBy = (...ids: (string | false | undefined)[]): string | undefined => ids.filter(Boolean).join(" ") || undefined;
 
   function message(cause: unknown): string {
     const code = errorCode(cause);
@@ -286,8 +303,8 @@
     <Tabs.Content value="sweep" class="flex flex-none flex-col gap-4">{@render sweepCard()}</Tabs.Content>
   </Tabs.Root>
 
-{#snippet groups(ids: FleetGroupId[])}
-  {#each FLEET_FIELD_GROUPS.filter((group) => ids.includes(group.id)) as group (group.id)}
+{#snippet groups(ids: readonly FieldCard[])}
+  {#each cardsOf(ids) as group (group.id)}
     <Card.Root class="shrink-0" data-testid={`fleet-group-${group.id}`}>
       <Card.Header>
         <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group[group.id].title}<InfoHint label={i18n.t.dash.fleet.group[group.id].title} text={i18n.t.dash.fleet.group[group.id].blurb} /></Card.Title>
@@ -323,19 +340,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.access.title}<InfoHint label={i18n.t.dash.fleet.group.access.title} text={i18n.t.dash.fleet.group.access.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
-        <input
-          type="checkbox"
-          class="border-input mt-0.5 size-4 rounded"
-          checked={draft.mcpUserTokens === "true"}
-          disabled={blocked}
-          data-testid="fleet-mcp-user-tokens"
-          onchange={(event) => (draft.mcpUserTokens = String(event.currentTarget.checked))}
-        />
-        <span>
-          <span class="font-medium">{i18n.t.dash.fleet.field.mcpUserTokens.label}</span>
-        </span>
-      </label><InfoHint label={i18n.t.dash.fleet.field.mcpUserTokens.label} text={i18n.t.dash.fleet.field.mcpUserTokens.hint} /></div>
+      {@render switchField("mcpUserTokens", "fleet-mcp-user-tokens", undefined, i18n.t.dash.fleet.field.mcpUserTokens.warning)}
     </Card.Content>
   </Card.Root>
 {/snippet}
@@ -344,22 +349,10 @@
 {#snippet updatesCard()}
   <Card.Root class="shrink-0" data-testid="fleet-group-updates">
     <Card.Header>
-      <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.updates.title}<InfoHint label={i18n.t.dash.fleet.group.updates.title} text={i18n.t.dash.fleet.group.updates.blurb} /></Card.Title>
+      <Card.Title>{i18n.t.dash.fleet.group.updates.title}</Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
-        <input
-          type="checkbox"
-          class="border-input mt-0.5 size-4 rounded"
-          checked={draft.agentAutoUpdate === "true"}
-          disabled={blocked}
-          data-testid="fleet-agent-auto-update"
-          onchange={(event) => (draft.agentAutoUpdate = String(event.currentTarget.checked))}
-        />
-        <span>
-          <span class="font-medium">{i18n.t.dash.fleet.field.agentAutoUpdate.label}</span>
-        </span>
-      </label><InfoHint label={i18n.t.dash.fleet.field.agentAutoUpdate.label} text={i18n.t.dash.fleet.field.agentAutoUpdate.hint} /></div>
+      {@render switchField("agentAutoUpdate", "fleet-agent-auto-update", i18n.t.dash.fleet.field.agentAutoUpdate.hint)}
     </Card.Content>
   </Card.Root>
 {/snippet}
@@ -370,19 +363,7 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.hooks.title}<InfoHint label={i18n.t.dash.fleet.group.hooks.title} text={i18n.t.dash.fleet.group.hooks.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
-        <input
-          type="checkbox"
-          class="border-input mt-0.5 size-4 rounded"
-          checked={draft.agentHooks === "true"}
-          disabled={blocked}
-          data-testid="fleet-agent-hooks"
-          onchange={(event) => (draft.agentHooks = String(event.currentTarget.checked))}
-        />
-        <span>
-          <span class="font-medium">{i18n.t.dash.fleet.field.agentHooks.label}</span>
-        </span>
-      </label><InfoHint label={i18n.t.dash.fleet.field.agentHooks.label} text={i18n.t.dash.fleet.field.agentHooks.hint} /></div>
+      {@render switchField("agentHooks", "fleet-agent-hooks", i18n.t.dash.fleet.field.agentHooks.hint, i18n.t.dash.fleet.field.agentHooks.warning)}
     </Card.Content>
   </Card.Root>
 {/snippet}
@@ -394,48 +375,12 @@
     </Card.Header>
     <Card.Content class="grid gap-3">
       {#if saved.automatedInputDefault !== undefined}
-        <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
-          <input
-            type="checkbox"
-            class="border-input mt-0.5 size-4 rounded"
-            checked={draft.automatedInputDefault === "true"}
-            disabled={blocked}
-            data-testid="fleet-automated-input-default"
-            onchange={(event) => (draft.automatedInputDefault = String(event.currentTarget.checked))}
-          />
-          <span>
-            <span class="font-medium">{i18n.t.dash.fleet.field.automatedInputDefault.label}</span>
-          </span>
-        </label><InfoHint label={i18n.t.dash.fleet.field.automatedInputDefault.label} text={i18n.t.dash.fleet.field.automatedInputDefault.hint} /></div>
+        {@render switchField("automatedInputDefault", "fleet-automated-input-default", undefined, i18n.t.dash.fleet.field.automatedInputDefault.warning)}
       {/if}
       {#if saved.wakeOnNotesDefault !== undefined}
-        <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
-          <input
-            type="checkbox"
-            class="border-input mt-0.5 size-4 rounded"
-            checked={draft.wakeOnNotesDefault === "true"}
-            disabled={blocked}
-            data-testid="fleet-wake-on-notes-default"
-            onchange={(event) => (draft.wakeOnNotesDefault = String(event.currentTarget.checked))}
-          />
-          <span>
-            <span class="font-medium">{i18n.t.dash.fleet.field.wakeOnNotesDefault.label}</span>
-          </span>
-        </label><InfoHint label={i18n.t.dash.fleet.field.wakeOnNotesDefault.label} text={i18n.t.dash.fleet.field.wakeOnNotesDefault.hint} /></div>
+        {@render switchField("wakeOnNotesDefault", "fleet-wake-on-notes-default", i18n.t.dash.fleet.field.wakeOnNotesDefault.hint)}
       {/if}
-      <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
-        <input
-          type="checkbox"
-          class="border-input mt-0.5 size-4 rounded"
-          checked={draft.automationPaused === "true"}
-          disabled={blocked}
-          data-testid="fleet-automation-paused"
-          onchange={(event) => (draft.automationPaused = String(event.currentTarget.checked))}
-        />
-        <span>
-          <span class="font-medium">{i18n.t.dash.fleet.field.automationPaused.label}</span>
-        </span>
-      </label><InfoHint label={i18n.t.dash.fleet.field.automationPaused.label} text={i18n.t.dash.fleet.field.automationPaused.hint} /></div>
+      {@render switchField("automationPaused", "fleet-automation-paused", i18n.t.dash.fleet.field.automationPaused.hint)}
     </Card.Content>
   </Card.Root>
 {/snippet}
@@ -455,11 +400,11 @@
       <Card.Title class="flex items-center gap-2">
         <TriangleAlertIcon class="text-status-danger size-4" aria-hidden="true" />
         {i18n.t.dash.fleet.group.sweep.title}
-        <InfoHint label={i18n.t.dash.fleet.group.sweep.title} text={i18n.t.dash.fleet.group.sweep.blurb} />
       </Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
       {@render numberField(SWEEP_KEY)}
+      <p id="fleet-sweep-loses" class="text-muted-foreground text-xs" data-testid="fleet-sweep-loses">{i18n.t.dash.fleet.field.staleHostRetentionDays.why}</p>
       <p class="text-muted-foreground text-xs" data-testid="fleet-sweep-state">
         {sweepValue > 0 ? i18n.t.dash.fleet.sweep.onNote : i18n.t.dash.fleet.sweep.offNote}
       </p>
@@ -488,11 +433,37 @@
   </div>
   {/if}
 
+<!-- A switch: what it means is behind the circled i, what turning it opens or takes away is drawn under it. -->
+{#snippet switchField(key: FleetToggleKey, testId: string, help: string | undefined, warning?: string)}
+  <div class="grid gap-1">
+    <div class="flex items-center gap-1">
+      <label class="flex min-w-0 items-center gap-3 text-sm pointer-coarse:min-h-11">
+        <input
+          type="checkbox"
+          class="border-input size-4 shrink-0 rounded"
+          checked={draft[key] === "true"}
+          disabled={blocked}
+          aria-describedby={describedBy(help && `${testId}-help`, warning && `${testId}-warning`)}
+          data-testid={testId}
+          onchange={(event) => (draft[key] = String(event.currentTarget.checked))}
+        />
+        <span class="font-medium">{i18n.t.dash.fleet.field[key].label}</span>
+      </label>
+      {#if help}<span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.fleet.field[key].label} text={help} descriptionId={`${testId}-help`} /></span>{/if}
+    </div>
+    {#if warning}<p id={`${testId}-warning`} class="text-muted-foreground ps-7 text-xs">{warning}</p>{/if}
+  </div>
+{/snippet}
+
 {#snippet numberField(key: FleetNumberKey)}
   {@const bounds = FLEET_NUMBER_BOUNDS[key]}
   {@const reason = review.errors[key]}
+  {@const why = whyOf(key)}
   <div class="grid gap-1">
-    <div class="flex items-center gap-1"><Label for={`fleet-${key}`}>{i18n.t.dash.fleet.field[key].label}</Label><InfoHint label={i18n.t.dash.fleet.field[key].label} text={i18n.t.dash.fleet.field[key].why} /></div>
+    <div class="flex items-center gap-1">
+      <Label for={`fleet-${key}`}>{i18n.t.dash.fleet.field[key].label}</Label>
+      {#if why}<span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.fleet.field[key].label} text={why} descriptionId={`fleet-${key}-why`} /></span>{/if}
+    </div>
     <div class="flex flex-wrap items-center gap-2">
       <!-- `type="text"` with a numeric keypad hint, NOT `type="number"`: a number input
            hands back an empty string for anything it considers unparsable, so "12x"
@@ -507,7 +478,7 @@
         bind:value={draft[key]}
         disabled={blocked}
         aria-invalid={reason === undefined ? undefined : "true"}
-        aria-describedby={`fleet-${key}-bounds`}
+        aria-describedby={describedBy(why && `fleet-${key}-why`, key === SWEEP_KEY && "fleet-sweep-loses", `fleet-${key}-bounds`)}
         data-testid={`fleet-field-${key}`}
       />
       <span class="text-muted-foreground text-xs" id={`fleet-${key}-bounds`} data-testid={`fleet-bounds-${key}`}>
@@ -528,13 +499,15 @@
 
 {#snippet listField(key: FleetListKey)}
   <div class="grid gap-1">
-    <div class="flex items-center gap-1"><Label for={`fleet-${key}`}>{i18n.t.dash.fleet.field[key].label}</Label><InfoHint label={i18n.t.dash.fleet.field[key].label} text={`${i18n.t.dash.fleet.field[key].why}\n${i18n.t.dash.fleet.listHint}`} /></div>
+    <Label for={`fleet-${key}`}>{i18n.t.dash.fleet.field[key].label}</Label>
     <Input class="tap-target"
       id={`fleet-${key}`}
       bind:value={draft[key]}
       disabled={blocked}
+      aria-describedby={`fleet-${key}-format`}
       data-testid={`fleet-field-${key}`}
     />
+    <p id={`fleet-${key}-format`} class="text-muted-foreground text-xs">{i18n.t.dash.fleet.listHint}</p>
   </div>
 {/snippet}
 

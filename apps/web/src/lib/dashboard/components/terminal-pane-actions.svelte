@@ -38,6 +38,7 @@
   import { isTeamEntry, sharingOf } from "#lib/team-shares/list-origin.js";
   import { registerPaneOutput } from "../pane-output.js";
   import InfoHintMenuRow from "./info-hint-menu-row.svelte";
+  import type { HintText } from "./info-hint.svelte";
 
   let {
     actions,
@@ -90,6 +91,12 @@
   const wakeShown = $derived(!isTeamEntry(sharingOf(host ?? {})) && !(automation?.enabled && automation.wakeOnNotes === undefined));
   let wakePending = $state<boolean | null>(null);
   const wakes = $derived(allowed && (wakePending ?? automation?.wakeOnNotes ?? false));
+  /** What waking means and, while the switch cannot be turned, why not. */
+  const wakeHelp = $derived.by((): HintText => {
+    const { wake, unread: notReported } = i18n.t.pdmux.pane.automation;
+    if (unread) return [wake.what, notReported];
+    return allowed ? wake.what : [wake.what, wake.needs];
+  });
   const automationNow = $derived(automationState(automation));
   /** The run holding this session: its chip is on the head, and the menu opens it. */
   const holdingRun = $derived(sessionRun(automation?.lease));
@@ -347,22 +354,27 @@
           </DropdownMenu.Item>
         {/if}
         {#if nameable && host}
-          {#if automationNow || unread}
+          {#if automationNow}
             <DropdownMenu.Label class="text-xs font-normal break-words whitespace-normal text-muted-foreground" data-pdmux-automation-note>
-              {unread ? i18n.t.pdmux.pane.automation.unread : automationNow === "leased" && runHeldLine ? runHeldLine : automationLabel}
+              {automationNow === "leased" && runHeldLine ? runHeldLine : automationLabel}
             </DropdownMenu.Label>
           {/if}
-          <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
-            checked={allowed}
-            indeterminate={unread}
-            disabled={unread || pending !== null}
-            onCheckedChange={(next) => void setAllowed(next)}
-            data-pdmux-automation-switch
-          >
-            <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.allow}
-          </DropdownMenu.CheckboxItem>
+          <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.allow} text={unread ? i18n.t.pdmux.pane.automation.unread : undefined}>
+            {#snippet children(descriptionId)}
+              <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
+                checked={allowed}
+                indeterminate={unread}
+                disabled={unread || pending !== null}
+                onCheckedChange={(next) => void setAllowed(next)}
+                aria-describedby={descriptionId}
+                data-pdmux-automation-switch
+              >
+                <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.allow}
+              </DropdownMenu.CheckboxItem>
+            {/snippet}
+          </InfoHintMenuRow>
           {#if wakeShown}
-            <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.wake.allow} text={allowed || unread ? i18n.t.pdmux.pane.automation.wake.what : [i18n.t.pdmux.pane.automation.wake.what, i18n.t.pdmux.pane.automation.wake.needs]}>
+            <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.wake.allow} text={wakeHelp}>
               {#snippet children(descriptionId)}
                 <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
                   checked={wakes}

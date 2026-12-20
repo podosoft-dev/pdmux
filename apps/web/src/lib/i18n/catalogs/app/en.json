@@ -412,7 +412,7 @@
         "allow": "Allow automated input",
         "release": "Release the hold",
         "failed": "Could not change automated input",
-        "unread": "You can change these once the host has reported this session.",
+        "unread": "You can change this once the host has reported this session.",
         "state": {
           "pending": "Automated input waiting to go in",
           "leased": "Held by a workflow or tool",
@@ -852,31 +852,29 @@
       "group": {
         "cadence": {
           "title": "Collection cadence",
-          "blurb": "How often hosts collect information. Shorter intervals use more resources."
+          "blurb": "How often hosts send what they collect. Shorter intervals keep the screens more current and use more of the hosts' resources."
         },
         "history": {
           "title": "Stored history",
-          "blurb": "How often metrics are saved, and how long metrics, runs and notes are kept."
+          "blurb": "Metrics are samples of CPU, memory and disk. Longer intervals and shorter periods use less storage, and what is older than its period is deleted."
         },
         "caps": {
           "title": "Caps",
-          "blurb": "Limits on collected commits, files and text."
+          "blurb": "The most that is collected of commits, files and text. The terminal buffer is how much output is kept for each pane, and a larger one uses more memory."
         },
         "lists": {
           "title": "Lists",
-          "blurb": "Folders to scan and coding CLIs to report."
+          "blurb": "The folders are scanned on every host. A host with folders of its own uses those instead."
         },
         "sweep": {
-          "title": "Host sweep",
-          "blurb": "Automatically delete hosts that have not connected for a set period. Disabled by default."
+          "title": "Host sweep"
         },
         "access": {
           "title": "Fleet-wide CLI tokens",
           "blurb": "These tokens work across all hosts you can access. Keys created on a host page work only on that host."
         },
         "updates": {
-          "title": "Agent updates",
-          "blurb": "How hosts get a new agent after the server is updated."
+          "title": "Agent updates"
         },
         "hooks": {
           "title": "Coding CLI hooks",
@@ -884,33 +882,28 @@
         },
         "automation": {
           "title": "Automated input",
-          "blurb": "API keys, workflows and MCP can type into AI CLIs that sit idle. What is set here holds for the whole organization; one session is switched on or off in its pane menu."
+          "blurb": "What is set here holds for the whole organization. A session somebody switched on or off in its pane menu keeps its own choice, in tmux until that session ends."
         }
       },
       "field": {
         "heartbeatSec": {
-          "label": "Heartbeat interval (seconds)",
-          "why": "How often hosts send their status. Shorter intervals update cards more frequently."
+          "label": "Host status interval (seconds)"
         },
         "gitIntervalSec": {
-          "label": "Git collection interval (seconds)",
-          "why": "How often hosts refresh Git information. Shorter intervals use more host resources."
+          "label": "Git collection interval (seconds)"
         },
         "usageIntervalSec": {
-          "label": "Coding-agent usage interval (seconds)",
-          "why": "How often hosts check coding CLI usage."
+          "label": "Coding-agent usage interval (seconds)"
         },
         "probeTimeoutMs": {
           "label": "Service probe timeout (ms)",
           "why": "How long to wait for a service response before marking it unavailable."
         },
         "metricStepSec": {
-          "label": "Metric sample interval (seconds)",
-          "why": "How often CPU, memory and disk samples are saved. Longer intervals use less storage."
+          "label": "Metric sample interval (seconds)"
         },
         "metricRetentionDays": {
-          "label": "Metric history kept (days)",
-          "why": "How long metric history is kept. Older records are deleted."
+          "label": "Metric history kept (days)"
         },
         "workflowQuietRunRetentionDays": {
           "label": "Workflow runs that only checked, kept (days)",
@@ -921,32 +914,25 @@
           "why": "How long people can read the notes sessions exchanged. Older notes are deleted. What a session receives does not change: a session receives only notes from the last 24 hours."
         },
         "gitLimit": {
-          "label": "Commits per repository",
-          "why": "Maximum number of commits shown per repository."
+          "label": "Commits per repository"
         },
         "gitDetailBudget": {
-          "label": "New commit details per pass",
-          "why": "Maximum number of new commit details collected in one scan."
+          "label": "New commit details per scan"
         },
         "statusFileCap": {
-          "label": "Changed files per repository",
-          "why": "Maximum number of changed files reported per repository."
+          "label": "Changed files per repository"
         },
         "bodyMaxChars": {
-          "label": "Commit message body (characters)",
-          "why": "Maximum length of a saved commit message."
+          "label": "Commit message body (characters)"
         },
         "terminalBufferBytes": {
-          "label": "Terminal buffer per pane (bytes)",
-          "why": "Maximum terminal output kept per pane. Larger buffers use more memory."
+          "label": "Terminal buffer per pane (bytes)"
         },
         "gitRoots": {
-          "label": "Git roots",
-          "why": "Folders to scan on each host. Empty means no scan. A host-specific setting takes priority."
+          "label": "Folders to scan for Git repositories"
         },
         "usageProviders": {
-          "label": "Coding-agent providers",
-          "why": "Coding CLIs whose usage is collected."
+          "label": "Coding CLIs whose usage is collected"
         },
         "staleHostRetentionDays": {
           "label": "Delete a host after (days of silence)",
@@ -954,7 +940,7 @@
         },
         "mcpUserTokens": {
           "label": "Allow fleet-wide tokens",
-          "hint": "Turning this off stops existing tokens from working without deleting them. Turning it on restores them."
+          "warning": "Turning this off stops existing tokens from working without deleting them. Turning it on restores them."
         },
         "agentAutoUpdate": {
           "label": "Update agents automatically",
@@ -962,15 +948,16 @@
         },
         "agentHooks": {
           "label": "Install hooks automatically",
-          "hint": "Agents add their hooks to Claude Code and opencode by themselves, in one folder of their own; your settings file is not changed. Turning this off removes the hooks agents installed on every host of the organization, and keeps the ones a person installed. A host can also turn it off on its own."
+          "hint": "Agents add their hooks to Claude Code and opencode by themselves, in one folder of their own; your settings file is not changed. A host can also turn it off on its own.",
+          "warning": "Turning this off removes the hooks agents installed on every host of the organization, and keeps the ones a person installed."
         },
         "automatedInputDefault": {
           "label": "Allow automated input in every session",
-          "hint": "For every session nobody switched on or off by itself. API keys that may operate the fleet, workflows and MCP can then write to its idle AI CLI and start programs in its shell, and MCP can press keys such as Enter in a PDMux session at any time. To keep one session out, turn it off in its pane menu; in tmux that lasts until the session ends."
+          "warning": "API keys that may operate the fleet, workflows and MCP can then write to an idle AI CLI and start programs in a shell. MCP can press keys such as Enter in a PDMux session at any time."
         },
         "wakeOnNotesDefault": {
           "label": "Wake every session when a note arrives",
-          "hint": "In every session nobody switched on or off by itself, a note from another session or a workflow then makes an idle AI CLI work, at most 3 times until somebody types there. Notes that came before you turn this on wake nobody. It needs automated input, and one session is turned off in its pane menu."
+          "hint": "A note from another session or a workflow then makes an idle AI CLI work, at most 3 times until somebody types there. Notes that came before you turn this on wake nobody. Automated input has to be allowed as well."
         },
         "automationPaused": {
           "label": "Pause automated input",
@@ -978,7 +965,7 @@
         }
       },
       "sweep": {
-        "offNote": "0 — no host is ever deleted automatically. This is the shipped default.",
+        "offNote": "Off. This is the default.",
         "onNote": "On. Hosts silent for longer than the window are deleted on the next sweep, and the list warns for the last seven days before that.",
         "neverSwept": "A host that has never connected is never swept: a row with no last-seen is a machine whose installer has not run yet.",
         "armTitle": "Turn on automatic host deletion",
@@ -3029,7 +3016,7 @@
     },
     "drain": {
       "title": "Hold new runs back before an upgrade",
-      "help": "Lets the runs under way end before you upgrade the server or restart an agent. New runs wait in the queue and start in their order once you turn this off. None is lost, also when the server restarts.",
+      "help": "Switch this on before you upgrade the server or restart an agent: new runs wait in the queue, and the ones under way go on to their end. Switch it off and the waiting runs start in their order.",
       "loading": "Loading…",
       "retry": "Try again",
       "state": {
@@ -3050,7 +3037,7 @@
         "queued": "Runs waiting to start"
       },
       "person": "Runs that wait for a person are safe during an upgrade and go on after it. One that had started and gets its answer now goes on at once, and then this is no longer ready.",
-      "notHeld": "Input that API keys, MCP and notes send into sessions is not a workflow run and is not held back.",
+      "notHeld": "Input that API keys, MCP and notes send into sessions is not held back.",
       "standing": "Runs that cannot end now: {count}. Automation is paused in their organization, so turn it on again there.",
       "workflowsOff": "Workflows are switched off on this server: nothing under way can end, and waiting runs will not start. Switch them on again.",
       "since": "On since {time}.",

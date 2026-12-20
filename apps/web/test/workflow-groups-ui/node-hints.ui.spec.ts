@@ -28,7 +28,7 @@ const FULL: Record<string, Record<string, unknown>> = {
   "trigger.schedule": { cron: "0 9 * * 1-5", timezone: "UTC" },
   "trigger.event": { event: "host.offline" },
   "cleanup.start": { when: "always", timeoutSec: 600 },
-  "session.pick": { want: "idle", program: "claude", keepFree: 1 },
+  "session.pick": { want: "idle", program: "claude", order: "leastRecent", keepFree: 1 },
   "agent.start": { program: "claude", cwd: "~/app" },
   "agent.prompt": { text: "Read the plan" },
   "agent.answer": { choice: 1 },
@@ -61,7 +61,7 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
   "trigger.webhook": [about("trigger.webhook")],
   "trigger.event": [about("trigger.event")],
   "cleanup.start": [about("cleanup.start")],
-  "session.pick": [about("session.pick"), ["fields/keepFree", "fieldHints/keepFree"]],
+  "session.pick": [about("session.pick"), ["typeFields/session.pick/order", "typeFieldHints/session.pick/order"], ["fields/keepFree", "fieldHints/keepFree"]],
   "agent.start": [about("agent.start"), ["fields/permissionMode", "typeFieldHints/agent.start/permissionMode"], VARIABLES],
   "agent.prompt": [VARIABLES],
   "agent.answer": [about("agent.answer"), VARIABLES],
@@ -290,11 +290,11 @@ test("[TC-PDWEB-513] with a mouse the circled i keeps the line of its name as hi
 
 if (process.env.SHOTS) {
   // Pictures to look at, not a check: the whole form, as long as it is.
-  const LOOKED = ["issue.find", "issue.find+look", "agent.task", "approval", "host.exec", "agent.judge", "agent.run", "session.check", "issue.get", "agent.start", "notify", "session.screen", "claim.set"];
+  const LOOKED = ["issue.find", "issue.find+look", "agent.task", "approval", "host.exec", "agent.judge", "agent.run", "session.check", "issue.get", "agent.start", "notify", "session.screen", "session.pick", "claim.set"];
   for (const { name, width, finger } of [{ name: "1440", width: 1440, finger: false }, { name: "390", width: 390, finger: true }, { name: "320", width: 320, finger: true }]) {
     test.describe(`pictures at ${name}`, () => {
       test.use({ hasTouch: finger, isMobile: finger });
-      for (const type of LOOKED) for (const look of ["lang=ko", "lang=en", ...(["issue.find", "approval"].includes(type) ? ["lang=ko&dark", "lang=en&dark"] : [])]) test(`picture ${type} ${look}`, async ({ page }) => {
+      for (const type of LOOKED) for (const look of ["lang=ko", "lang=en", ...(["issue.find", "approval", "session.pick"].includes(type) ? ["lang=ko&dark", "lang=en&dark"] : [])]) test(`picture ${type} ${look}`, async ({ page }) => {
         if (width === 320 && look !== "lang=ko" && look !== "lang=en") return;
         await page.setViewportSize({ width, height: 900 });
         const panel = await open(page, type, { look });

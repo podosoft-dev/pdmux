@@ -330,7 +330,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
     await page.setViewportSize(viewport);
     await serve(page, everyKind());
     for (const lang of ["en", "ko"] as const) {
-      for (const [name, automation] of [["off", undefined], ["allowed", { enabled: true, wakeOnNotes: false, lease: null, pending: null }], ["on", { enabled: true, wakeOnNotes: true, lease: null, pending: null }]] as const) {
+      for (const [name, automation] of [["unread", undefined], ["off", { enabled: false, wakeOnNotes: false, lease: null, pending: null }], ["allowed", { enabled: true, wakeOnNotes: false, lease: null, pending: null }], ["on", { enabled: true, wakeOnNotes: true, lease: null, pending: null }]] as const) {
         await page.goto(`/?part=pane${query(says("idle", { automation }))}&lang=${lang}${name === "on" ? "&dark" : ""}`);
         await page.locator("[data-pdmux-pane-more]").click();
         await expect(page.locator("[data-pdmux-wake-switch]")).toBeVisible();
@@ -348,6 +348,7 @@ for (const [size, viewport] of Object.entries(SIZES)) {
 
 test("[TC-PDWEB-503] what waking means is behind the circled i of its row, and the menu stays while it is read", async ({ page, browser }) => {
   const allowed = { automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null } };
+  const off = { automation: { enabled: false, wakeOnNotes: false, lease: null, pending: null } };
   const menu = (on: Page): Locator => on.getByTestId("pane-actions-menu");
   const said = (on: Page): Locator => on.getByTestId("info-hint-content");
   const finger = await (await browser.newContext({ hasTouch: true, isMobile: true, viewport: SIZES.phone })).newPage();
@@ -355,7 +356,7 @@ test("[TC-PDWEB-503] what waking means is behind the circled i of its row, and t
   for (const [on, size] of [[page, "wide"], [finger, "phone"]] as const) {
     await serve(on, everyKind());
     for (const lang of ["en", "ko"] as const) {
-      for (const [name, state, dark] of [["off", {}, ""], ["allowed", allowed, "&dark"]] as const) {
+      for (const [name, state, dark] of [["off", off, ""], ["allowed", allowed, "&dark"]] as const) {
         await on.goto(`/?part=pane${query(says("idle", state))}&lang=${lang}${dark}`);
         const more = on.locator("[data-pdmux-pane-more]");
         await (size === "wide" ? more.click() : more.tap());
@@ -381,7 +382,7 @@ test("[TC-PDWEB-503] what waking means is behind the circled i of its row, and t
   }
   await finger.context().close();
   // By the keyboard, also while the switch itself cannot be turned: the arrow keys go past it to its circled i.
-  await page.goto(`/?part=pane${query(says("idle"))}`);
+  await page.goto(`/?part=pane${query(says("idle", off))}`);
   await page.locator("[data-pdmux-pane-more]").focus();
   await page.keyboard.press("Enter");
   const info = wakeHelp(page);
@@ -402,8 +403,11 @@ test("[TC-PDWEB-513] on a phone of 320px the switch, its circled i and the items
     await page.waitForTimeout(250);
     const small = await page.locator("[data-testid='pane-actions-menu'] [role^='menuitem']").evaluateAll((all) => all.filter((one) => Math.min(one.getBoundingClientRect().width, one.getBoundingClientRect().height) < 43.9).map((one) => one.textContent!.trim() || one.ariaLabel));
     expect(small, lang).toEqual([]);
-    const cut = await page.locator("[data-pdmux-wake-switch]").evaluate((one) => one.scrollWidth - one.clientWidth);
-    expect(cut, lang).toBeLessThanOrEqual(0);
+    // Its host has not reported this session: both switches have a circled i, the most this menu shows.
+    for (const item of ["[data-pdmux-automation-switch]", "[data-pdmux-wake-switch]"]) {
+      const cut = await page.locator(item).evaluate((one) => one.scrollWidth - one.clientWidth);
+      expect(cut, `${item} ${lang}`).toBeLessThanOrEqual(0);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth), lang).toBe(320);
     await shot(page, `wake-320-${lang}`);
   }
@@ -418,7 +422,8 @@ test("[TC-PDWEB-501] a pane's menu names each thing it does once, on a phone and
     await page.locator("[data-pdmux-pane-more]").click();
     const items = page.locator("[data-testid='pane-actions-menu'] [role^='menuitem']");
     await expect(items.filter({ hasText: "Scroll back through this session" })).toHaveCount(1);
-    const names = await items.evaluateAll((all) => all.map((one) => one.textContent!.trim()));
+    // A circled i has its name in words nowhere on the page.
+    const names = await items.evaluateAll((all) => all.map((one) => one.textContent!.trim() || one.ariaLabel));
     expect(names.filter((name, at) => names.indexOf(name) !== at), `${viewport.width}px`).toEqual([]);
   }
 });

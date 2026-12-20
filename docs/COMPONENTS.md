@@ -740,6 +740,9 @@ choosing it keeps the menu open, and the first press elsewhere in the menu only 
 </InfoHintMenuRow>
 ```
 
+An explanation that holds only at times, such as why the item cannot be used now, is `undefined` the rest of the time: the
+circled i comes and goes with it, and the item stays where the focus is. No sentence stands under an item of a menu.
+
 **A card in a loop.** The label is the card's own name, so that the buttons of a list differ for a screen reader,
 and an id carries the row's key.
 
