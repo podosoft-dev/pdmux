@@ -232,7 +232,7 @@
            unexplainable from this screen. -->
       {#if fleetGitRoots.length > 0}
         <p class="text-muted-foreground text-sm" data-testid="git-root-empty-fleet">
-          {fmt(i18n.t.dash.gitRoots.emptyFleet, { paths: fleetGitRoots.join(", ") })}<InfoHint label={i18n.t.dash.gitRoots.title} text={i18n.t.dash.gitRoots.emptyFleetHint}/>
+          {fmt(i18n.t.dash.gitRoots.emptyFleet, { paths: fleetGitRoots.join(", ") })} {i18n.t.dash.gitRoots.emptyFleetHint}
         </p>
       {:else}
         <p class="text-muted-foreground text-sm" data-testid="git-root-empty">

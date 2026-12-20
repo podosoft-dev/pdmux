@@ -93,3 +93,17 @@ for (const [width, height] of [[1024, 768], [820, 1180]] as const) {
     });
   }
 }
+
+test("[TC-PDWEB-513] on a touch screen every action in a session's menu is 44px high", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await serve(page, notes());
+  const row = await open(page, "list", does("idle"), "ko", false, "&pane");
+  await row.locator("xpath=..").getByRole("button").last().tap();
+  const menu = page.getByTestId("session-menu");
+  await expect(menu.getByTestId("session-menu-window")).toBeVisible();
+  await page.waitForTimeout(250);
+  for (const item of await menu.getByRole("menuitem").all()) expect(Math.round((await item.boundingBox())!.height), (await item.textContent())!).toBeGreaterThanOrEqual(44);
+  await shot(page, "session-menu-820-ko-touch");
+  await context.close();
+});

@@ -377,20 +377,24 @@
         disabled={!editable}
         onValueChange={(value) => (value === "interrupt" ? set({ onCancel: "interrupt" }) : set({}, ["onCancel"]))}
       >
-        <Select.Trigger id="workflow-on-cancel" class="tap-target w-full sm:w-80" aria-describedby="workflow-on-cancel-help" data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
+        <Select.Trigger id="workflow-on-cancel" class="tap-target w-full sm:w-80" aria-describedby={draft.onCancel === "interrupt" ? "workflow-on-cancel-interrupts workflow-on-cancel-help" : "workflow-on-cancel-help"} data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
         <Select.Content>
           {#each WORKFLOW_ON_CANCEL as value (value)}<Select.Item {value}>{copy.settings.onCancelValues[value]}</Select.Item>{/each}
         </Select.Content>
       </Select.Root>
+      {#if draft.onCancel === "interrupt"}<p id="workflow-on-cancel-interrupts" class="text-muted-foreground text-xs" data-testid="workflow-settings-on-cancel-interrupts">{copy.settings.onCancelInterrupts}</p>{/if}
       {@render problemList(problemsAt("onCancel"))}
     </div>
     <PauseSettings value={draft.pauseOn} {editable} problems={problemsAt("pauseOn")} onChange={(pauseOn) => (pauseOn ? set({ pauseOn }) : set({}, ["pauseOn"]))} />
     <div class="flex items-center justify-between gap-4 rounded-md border p-3">
-      <div class="flex min-w-0 items-center gap-1">
-        <Label for="workflow-layout-auto">{copy.settings.layoutAuto}</Label>
-        <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.settings.layoutAuto} text={copy.settings.layoutAutoHelp} descriptionId="workflow-layout-auto-help" /></span>
+      <div class="grid min-w-0 gap-0.5">
+        <div class="flex min-w-0 items-center gap-1">
+          <Label for="workflow-layout-auto">{copy.settings.layoutAuto}</Label>
+          <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.settings.layoutAuto} text={copy.settings.layoutAutoHelp} descriptionId="workflow-layout-auto-help" /></span>
+        </div>
+        <p id="workflow-layout-auto-moves" class="text-muted-foreground text-xs">{copy.settings.layoutAutoMoves}</p>
       </div>
-      <Switch id="workflow-layout-auto" class="tap-area" aria-describedby="workflow-layout-auto-help" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
+      <Switch id="workflow-layout-auto" class="tap-area" aria-describedby="workflow-layout-auto-moves workflow-layout-auto-help" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
     </div>
     <BypassSetting checked={draft.allowBypass === true} disabled={!editable} {canManage} onCheckedChange={(checked) => (checked ? set({ allowBypass: true }) : set({}, ["allowBypass"]))} />
     {#if webhookDraft}

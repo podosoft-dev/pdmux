@@ -515,10 +515,10 @@
       {#if socialProviders.length > 0}
         <div class="flex flex-col gap-1">
           <div class="flex min-w-0 items-center gap-1">
-            <Label class="flex min-w-0 items-center gap-2"><Checkbox bind:checked={form.socialOnly} aria-describedby="create-social-only-help" data-testid="create-social-only" />{fmt(i18n.t.users.socialOnly, { providers: providerList(socialProviders) })}</Label>
+            <Label class="flex min-w-0 items-center gap-2"><Checkbox bind:checked={form.socialOnly} aria-describedby={form.socialOnly ? "create-social-only-help create-social-only-check" : "create-social-only-help"} data-testid="create-social-only" />{fmt(i18n.t.users.socialOnly, { providers: providerList(socialProviders) })}</Label>
             <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={fmt(i18n.t.users.socialOnly, { providers: providerList(socialProviders) })} text={fmt(i18n.t.users.socialOnlyAbout, { providers: providerList(socialProviders) })} descriptionId="create-social-only-help" /></span>
           </div>
-          {#if form.socialOnly}<p class="text-muted-foreground text-xs">{i18n.t.users.socialOnlyCheck}</p>{/if}
+          {#if form.socialOnly}<p id="create-social-only-check" class="text-muted-foreground text-xs">{fmt(i18n.t.users.socialOnlyCheck, { providers: providerList(socialProviders) })}</p>{/if}
         </div>
       {/if}
       {#if !form.socialOnly || socialProviders.length === 0}

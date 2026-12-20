@@ -10,16 +10,31 @@ const ON = { since: "2026-12-16T03:00:00Z", by: "Bartholomew Featherstonehaugh-C
 const VIEWS = {
   off: { ...OFF, running: 2 },
   disabled: { ...OFF, workflowsOff: true },
-  draining: { ...OFF, ...ON, state: "draining", running: 12, cleanups: 3, waitingForPerson: 4, queued: 1280, standing: 2, workflowsOff: true },
+  draining: { ...OFF, ...ON, state: "draining", running: 12, cleanups: 3, waitingForPerson: 4, queued: 1280, standing: 2 },
   ready: { ...OFF, ...ON, state: "ready", waitingForPerson: 4, queued: 7 },
+  // Switched off while runs were under way, and after the last one had ended.
+  stuck: { ...OFF, ...ON, state: "draining", running: 2, queued: 7, workflowsOff: true },
+  stopped: { ...OFF, ...ON, state: "ready", queued: 7, workflowsOff: true },
 } satisfies Record<string, DrainView>;
-const copies = { en: en.workflows.drain, ko: ko.workflows.drain };
+type Copy = (typeof en)["workflows"]["drain"];
+/** The chip and the sentence beside it. */
+const SAYS: Record<keyof typeof VIEWS, (copy: Copy) => [string, string]> = {
+  off: (copy) => [copy.state.off, copy.says.off],
+  disabled: (copy) => [copy.state.off, copy.says.workflowsOff],
+  draining: (copy) => [copy.state.draining, copy.says.draining],
+  ready: (copy) => [copy.state.ready, copy.says.ready],
+  stuck: (copy) => [copy.state.stopped, copy.workflowsOff],
+  stopped: (copy) => [copy.state.stopped, copy.says.stopped],
+};
+const copies: Record<"en" | "ko", Copy> = { en: en.workflows.drain, ko: ko.workflows.drain };
 
 /** The server: it answers `state.view`, and keeps what was put. */
-async function open(page: Page, query: string, state: { view: DrainView; refuse?: boolean; puts?: unknown[] }, part = "drain"): Promise<void> {
+async function open(page: Page, query: string, state: { view: DrainView; refuse?: boolean; down?: boolean; puts?: unknown[]; reads?: number }, part = "drain"): Promise<void> {
   await page.route("**/api/workflows/drain", async (route) => {
     const request = route.request();
-    if (state.refuse) return route.fulfill({ status: 403, json: { error: { code: "ADMIN_REQUIRED", message: "x" } } });
+    if (request.method() === "GET") state.reads = (state.reads ?? 0) + 1;
+    if (state.down) return route.fulfill({ status: 503, json: { error: { code: "UNAVAILABLE", message: "x" } } });
+    if (state.refuse && request.method() === "PUT") return route.fulfill({ status: 403, json: { error: { code: "ADMIN_REQUIRED", message: "x" } } });
     if (request.method() === "PUT") {
       const body = request.postDataJSON() as { draining: boolean };
       state.puts?.push(body);
@@ -35,16 +50,17 @@ for (const width of [1440, 768, 390, 320]) {
     test(`[TC-PDAUTO-526] each state says what runs, what waits and what it is ready for, ${width} ${lang}`, async ({ page }) => {
       const copy = copies[lang];
       await page.setViewportSize({ width, height: 800 });
-      for (const [name, view] of Object.entries(VIEWS)) {
+      for (const [name, view] of Object.entries(VIEWS) as [keyof typeof VIEWS, DrainView][]) {
         for (const dark of width === 390 || width === 1440 ? ["", "&dark"] : [""]) {
           await page.unrouteAll();
           await open(page, `lang=${lang}${dark}`, { view });
-          await expect(page.getByTestId("workflow-drain-state")).toContainText(copy.state[view.state]);
-          await expect(page.getByTestId("workflow-drain-state")).toContainText(name === "disabled" ? copy.says.workflowsOff : copy.says[view.state]);
+          for (const text of SAYS[name](copy)) await expect(page.getByTestId("workflow-drain-state")).toContainText(text);
+          // What is not held back is said where somebody decides to upgrade.
+          await expect(page.getByTestId("workflow-drain-not-held")).toHaveCount(view.state === "off" ? 0 : 1);
           await expect(page.getByTestId("workflow-drain-switch")).toHaveAttribute("aria-checked", String(view.state !== "off"));
           const shown = await page.locator("[data-count]").evaluateAll((all) => Object.fromEntries(all.map((one) => [one.getAttribute("data-count"), Number(one.textContent)])));
           expect(shown).toEqual(Object.fromEntries((["running", "cleanups", "waitingForPerson", "queued"] as const).filter((key) => view[key] > 0).map((key) => [key, view[key]])));
-          await expect(page.getByTestId("workflow-drain-person")).toHaveCount(view.state === "off" ? 0 : 1);
+          await expect(page.getByTestId("workflow-drain-person")).toHaveCount(view.waitingForPerson > 0 ? 1 : 0);
           await expect(page.getByTestId("workflow-drain-standing")).toHaveCount(name === "draining" ? 1 : 0);
           expect(await clipped(page)).toEqual([]);
           await shot(page, `drain-${name}-${width}-${lang}${dark ? "-dark" : ""}`);
@@ -127,4 +143,75 @@ test("[TC-PDAUTO-527] on a touch screen the switch and the help are 44px targets
   await expect(page.getByTestId("info-hint-content")).toContainText(ko.workflows.drain.help);
   await shot(page, "drain-help-390-ko-touch");
   await context.close();
+});
+
+const ready = (page: Page) => page.getByTestId("workflow-drain-state").getByText(en.workflows.drain.state.ready, { exact: true });
+
+test("[TC-PDWEB-544] \"Try again\" turns the switch that was refused, and readings in between do not take the refusal away", async ({ page }) => {
+  const state: { view: DrainView; refuse?: boolean; puts: unknown[]; reads?: number } = { view: OFF, refuse: true, puts: [] };
+  await page.clock.install();
+  await open(page, "lang=en", state);
+  const toggle = page.getByTestId("workflow-drain-switch");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.click();
+  const problem = page.getByTestId("workflow-drain-problem");
+  await expect(problem).toBeVisible();
+  const before = state.reads ?? 0;
+  await page.clock.runFor(15_100);
+  await expect.poll(() => state.reads ?? 0).toBeGreaterThan(before);
+  await expect(problem).toBeVisible();
+  await shot(page, "drain-refused-1440-en");
+  expect(state.puts).toEqual([]);
+  state.refuse = false;
+  await page.getByTestId("workflow-drain-retry").click();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect(state.puts).toEqual([{ draining: true }]);
+  await expect(problem).toHaveCount(0);
+});
+
+for (const [width, lang, dark] of [[1440, "ko", ""], [390, "en", ""], [390, "ko", "&dark"], [320, "ko", ""]] as const) {
+  test(`[TC-PDWEB-544] it never says it is ready beside a reading that failed, and says it again when one works, ${width} ${lang}${dark}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const copy = copies[lang];
+    const state: { view: DrainView; down?: boolean } = { view: VIEWS.ready };
+    await page.clock.install();
+    await open(page, `lang=${lang}${dark}`, state);
+    const said = page.getByTestId("workflow-drain-state");
+    await expect(said).toContainText(copy.says.ready);
+    state.down = true;
+    await page.clock.runFor(5_100);
+    await expect(page.getByTestId("workflow-drain-problem")).toBeVisible();
+    await expect(said).not.toContainText(copy.says.ready);
+    await expect(said).toContainText(copy.state.unknown);
+    await expect(said).toContainText(copy.says.unknown);
+    // What was counted then is not how it is now.
+    await expect(page.getByTestId("workflow-drain-counts")).toHaveCount(0);
+    expect(await clipped(page)).toEqual([]);
+    await shot(page, `drain-unread-${width}-${lang}${dark ? "-dark" : ""}`);
+    state.down = false;
+    await page.getByTestId("workflow-drain-retry").click();
+    await expect(said).toContainText(copy.says.ready);
+    await expect(page.getByTestId("workflow-drain-problem")).toHaveCount(0);
+  });
+}
+
+test("[TC-PDWEB-544] it is not ready while workflows are switched off", async ({ page }) => {
+  for (const view of [VIEWS.stuck, VIEWS.stopped, { ...VIEWS.stopped, running: 1 }]) {
+    await page.unrouteAll();
+    await open(page, "lang=en", { view });
+    await expect(page.getByTestId("workflow-drain-state")).toContainText(en.workflows.drain.state.stopped);
+    await expect(ready(page)).toHaveCount(0);
+  }
+});
+
+test("[TC-PDWEB-544] a hold that another administrator switched on is seen without loading the page again", async ({ page }) => {
+  const state: { view: DrainView } = { view: OFF };
+  await page.clock.install();
+  await open(page, "lang=en", state);
+  const toggle = page.getByTestId("workflow-drain-switch");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  state.view = VIEWS.ready;
+  await page.clock.runFor(15_100);
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await expect(ready(page)).toBeVisible();
 });

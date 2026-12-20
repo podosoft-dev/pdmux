@@ -395,3 +395,19 @@ test("[TC-PDAUTO-355] a line says the first start, how often it was tried and th
   await expect(line(page, "s-write").getByTestId("workflow-timeline-elapsed")).toHaveText(took("13", "41"));
   await expect(line(page, "s-prepare-1").getByTestId("workflow-timeline-attempts")).toHaveCount(0);
 });
+
+test("[TC-PDWEB-513] on a touch screen the circled i's of the costs and of the run's kind stay on their own line, where no other target is", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await openRun(page, "lang=ko", { ...succeeded(), dryRun: true, judgeCostUsd: 0.31, agentRunCostUsd: 1.42, commandCostUsd: 3.41 });
+  await expect(page.getByTestId("workflow-run-costs").getByTestId("info-hint")).toHaveCount(2);
+  // Two sentences that end at the same place have their circled i's one above the other: only the line keeps them apart.
+  const found = await page.locator("[data-testid='workflow-run-header'], [data-testid='workflow-run-costs']").getByTestId("info-hint").evaluateAll((all) =>
+    all.map((one) => {
+      const [box, line] = [one, one.closest("p") ?? one.closest("span")!.parentElement!].map((element) => element.getBoundingClientRect());
+      return { size: [Math.round(box!.width), Math.round(box!.height)], over: Math.round(Math.max(0, line!.top - box!.top, box!.bottom - line!.bottom)) };
+    }));
+  expect(found).toEqual(Array.from({ length: 3 }, () => ({ size: [44, 44], over: 0 })));
+  await shot(page, "costs-390-ko-touch");
+  await context.close();
+});

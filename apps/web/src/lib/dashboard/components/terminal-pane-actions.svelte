@@ -27,7 +27,7 @@
   import FullscreenIcon from "@lucide/svelte/icons/fullscreen";
   import { toast } from "svelte-sonner";
   import { terminalApi, errorCode } from "#lib/dashboard/api.js";
-  import { automationState, automationText, sessionAutomation } from "#lib/dashboard/session-automation.js";
+  import { automationState, automationText, inputHeld, reportedSession, type InputGates } from "#lib/dashboard/session-automation.js";
   import { Badge } from "#lib/components/ui/badge/index.js";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
@@ -48,6 +48,7 @@
     canManage = false,
     now = Date.now(),
     standalone = false,
+    gates = {},
     onEditPresentation,
     onRenameSession,
   }: {
@@ -63,6 +64,8 @@
     canManage?: boolean;
     now?: number;
     standalone?: boolean;
+    /** The server's switch and the organization's pause, as the page read them. */
+    gates?: InputGates;
     onRenameSession?: (slot: TerminalPaneActionContext["slot"]) => void;
     onEditPresentation?: (slot: TerminalPaneActionContext["slot"]) => void;
   } = $props();
@@ -78,12 +81,28 @@
 
   // Only a session pdmux can name — a native UUID or a tmux id — can be allowed.
   const nameable = $derived(Boolean(actions.slot.sessionId || actions.slot.tmuxId) && actions.slot.kind !== "shell");
-  const automation = $derived(sessionAutomation(host, actions.slot));
+  const reported = $derived(reportedSession(host, actions.slot));
+  const automation = $derived(reported?.automation);
   /** The switch's own value while the request runs; the next host read replaces it. */
   let pending = $state<boolean | null>(null);
   const allowed = $derived(pending ?? automation?.enabled ?? false);
-  /** ⚠ NOT "OFF": a session just opened is not in its host's report yet, so what it takes is not known here for some seconds. */
-  const unread = $derived(automation === undefined);
+  /**
+   * ⚠ NOT "OFF": a session just opened is not in its host's report yet, so what it takes is not known here for some seconds.
+   * One that is in the report without its switches is of an older server, where nobody allowed it: that is off, and can be changed.
+   */
+  const unread = $derived(reported === undefined);
+  /**
+   * Nothing goes into any session now: the server's switch is off, or the organization paused it. An on is drawn as a dash then
+   * and not as a tick, which would say that it works. It can still be changed, for when the pause ends.
+   */
+  const held = $derived(inputHeld(host, gates));
+  /** Why, in the circled i of the row. An on that only the organization's default gives is not enough for a workflow that picks by itself. */
+  const allowHelp = $derived.by((): HintText | undefined => {
+    const copy = i18n.t.pdmux.pane.automation;
+    if (unread) return copy.unread;
+    if (held) return copy.held[held];
+    return allowed && automation?.enabledFrom === "organization" ? copy.byDefault : undefined;
+  });
   /**
    * "Wake it when a note arrives". Not where this person cannot turn it on: a session of a team's share (the server asks
    * for the organization's own people), or a server too old to know it, which answers an allowed session without the field.
@@ -93,9 +112,10 @@
   const wakes = $derived(allowed && (wakePending ?? automation?.wakeOnNotes ?? false));
   /** What waking means and, while the switch cannot be turned, why not. */
   const wakeHelp = $derived.by((): HintText => {
-    const { wake, unread: notReported } = i18n.t.pdmux.pane.automation;
+    const { wake, unread: notReported, held: why } = i18n.t.pdmux.pane.automation;
     if (unread) return [wake.what, notReported];
-    return allowed ? wake.what : [wake.what, wake.needs];
+    if (!allowed) return [wake.what, wake.needs];
+    return held ? [wake.what, why[held]] : wake.what;
   });
   const automationNow = $derived(automationState(automation));
   /** The run holding this session: its chip is on the head, and the menu opens it. */
@@ -359,13 +379,13 @@
               {automationNow === "leased" && runHeldLine ? runHeldLine : automationLabel}
             </DropdownMenu.Label>
           {/if}
-          <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.allow} text={unread ? i18n.t.pdmux.pane.automation.unread : undefined}>
+          <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.allow} text={allowHelp}>
             {#snippet children(descriptionId)}
               <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
-                checked={allowed}
-                indeterminate={unread}
+                checked={allowed && !held}
+                indeterminate={unread || (allowed && held !== null)}
                 disabled={unread || pending !== null}
-                onCheckedChange={(next) => void setAllowed(next)}
+                onCheckedChange={() => void setAllowed(!allowed)}
                 aria-describedby={descriptionId}
                 data-pdmux-automation-switch
               >
@@ -377,10 +397,10 @@
             <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.wake.allow} text={wakeHelp}>
               {#snippet children(descriptionId)}
                 <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
-                  checked={wakes}
-                  indeterminate={unread}
+                  checked={wakes && !held}
+                  indeterminate={unread || (wakes && held !== null)}
                   disabled={!allowed || pending !== null || wakePending !== null}
-                  onCheckedChange={(next) => void setWake(next)}
+                  onCheckedChange={() => void setWake(!wakes)}
                   aria-describedby={descriptionId}
                   data-pdmux-wake-switch
                 >

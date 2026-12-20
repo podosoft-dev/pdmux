@@ -23,7 +23,8 @@ const note = (size: number): string => line({ type: "attachment", text: "x".repe
 const LONG = Array.from({ length: 800 }, (_, index) => entry(index) + (index % 4 === 1 ? note(5_000) : "") + (index === 120 ? line({ type: "user", message: { content: "日".repeat(400_000) } }) : "")).join("");
 
 async function open(page: Page, { lang = "en", goesOn = false, dark = false, file = LONG } = {}) {
-  const server = { file: Buffer.from(file), asked: [] as string[], soon: 0 };
+  /** `lost`: the next question for an earlier part gets no answer, once this is settled. `ended`: the newest part is not given any more. */
+  const server = { file: Buffer.from(file), asked: [] as string[], soon: 0, lost: null as Promise<void> | null, held: 0, ended: false };
   const last = new Map<string, number>();
   const steps = [["start", "trigger.manual", {}], ["work", "agent.start", { sessionKey: "$1", conversationId: "00000000-0000-4000-8000-000000000003", transcriptPath: "/home/me/.claude/projects/-home-me-shop/00000000-0000-4000-8000-000000000003.jsonl" }]] as const;
   const definition = { schema: WORKFLOW_SCHEMA, name: "Nightly fix", inputs: [], edges: [{ id: "e", from: "start", to: "work", when: "success" }], nodes: steps.map(([id, type], index) => ({ id, type, name: id === "work" ? "Start Claude" : "Start", config: {}, position: { x: 0, y: index * 120 } })) };
@@ -45,6 +46,13 @@ async function open(page: Page, { lang = "en", goesOn = false, dark = false, fil
     }
     last.set(kind, Date.now());
     server.asked.push(url.search);
+    if (kind === "newest" && server.ended) return refuse(403, "HOST_DISABLED");
+    if (kind === "earlier" && server.lost) {
+      const { lost } = server;
+      [server.lost, server.held] = [null, server.held + 1];
+      await lost;
+      return refuse(502, "CONVERSATION_NO_ANSWER");
+    }
     const { file: bytes } = server;
     const version = `v${bytes.length}`;
     if (url.searchParams.get("since") === version) return route.fulfill({ json: { conversation: { version, unchanged: true } } });
@@ -144,6 +152,30 @@ test("[TC-PDAUTO-511] who follows the end goes on to follow it, and the live ref
   await expect(boxOf(page)).not.toContainText(en.workflows.runView.conversation.gap);
   expect(await read(page)).toEqual(reading);
   expect(await entries(page).first().textContent()).toBe(first);
+});
+
+test("[TC-PDWEB-545] pressed while a part in between is read, and that reading fails: the part that was asked for is read all the same", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const server = await open(page, { goesOn: true });
+  const button = page.getByTestId("workflow-step-conversation-earlier");
+  const said = page.getByTestId("workflow-step-conversation-earlier-said");
+  await button.click();
+  await expect(said).not.toBeEmpty({ timeout: 10_000 });
+  let lose = (): void => undefined;
+  server.lost = new Promise<void>((settle) => { lose = settle; });
+  server.file = Buffer.concat([server.file, Buffer.from(Array.from({ length: 900 }, (_, index) => entry(801 + index)).join(""))]);
+  await expect.poll(() => server.held, { timeout: 15_000 }).toBe(1);
+  await button.click();
+  await expect(button).toHaveAttribute("aria-disabled", "true");
+  await expect(said).toBeEmpty();
+  // The page stops asking by itself, so nothing but the press is left to get the part.
+  server.ended = true;
+  await expect(page.getByTestId("workflow-step-conversation-problem")).toBeVisible({ timeout: 15_000 });
+  const count = await entries(page).count();
+  lose();
+  await expect(said).not.toBeEmpty({ timeout: 15_000 });
+  expect(await entries(page).count()).toBeGreaterThan(count);
+  await expect(page.locator("[data-testid='workflow-step-conversation-earlier'][aria-disabled='true']")).toHaveCount(0);
 });
 
 test("[TC-PDAUTO-512] a file that became shorter says so and is read from its end again", async ({ page }) => {

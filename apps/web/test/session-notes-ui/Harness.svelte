@@ -42,7 +42,9 @@
     return [...groups.attention, ...groups.hosts.flatMap((group) => group.sessions)];
   });
   // What the server said of the organization's settings; `older` leaves out what a server before them does not know.
-  const fleet: FleetSettingsView = { ...FLEET_SETTING_FALLBACK, ...(query.has("older") ? { automatedInputDefault: undefined, wakeOnNotesDefault: undefined } : {}) };
+  const fleet: FleetSettingsView = { ...FLEET_SETTING_FALLBACK, ...(query.has("older") ? { automatedInputDefault: undefined, wakeOnNotesDefault: undefined } : {}), ...(query.has("paused") ? { automationPaused: true } : {}) };
+  // The two switches above a session's own: the server's, and the organization's pause.
+  const gates = { enabled: !query.has("serverOff"), paused: query.has("paused") };
   const none = (): void => undefined;
   const actions = { slot: { id: "s1", kind: "attach", hostId: "11111111-1111-4111-8111-111111111111", backend: "tmux", tmuxId: "$3", session: "checkout-api" }, index: 0, zoomed: false, scrollMode: false, canScrollback: true } as unknown as TerminalPaneActionContext;
 </script>
@@ -57,9 +59,9 @@
   {:else if part === "head"}
     <main class="bg-background text-foreground h-dvh min-w-0" data-testid="part"><PhoneTerminalHead current={listed[0] ?? null} sessions={listed} view="terminal" onView={none} onPick={none} onAdd={none} /></main>
   {:else if part === "pane"}
-    <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><TerminalPaneActions {actions} host={shell.feed.hosts[0]} slim compact={innerWidth < 900} onRenameSession={none} onEditPresentation={none} /></main>
+    <main class="bg-background text-foreground flex min-w-0 justify-end p-4" data-testid="part"><TerminalPaneActions {actions} {gates} host={shell.feed.hosts[0]} slim compact={innerWidth < 900} onRenameSession={none} onEditPresentation={none} /></main>
   {:else if part === "fleet"}
-    <main class="bg-background text-foreground flex h-dvh min-w-0 flex-col gap-4 overflow-y-auto p-6" data-testid="part"><FleetSettingsForm data={{ fleet, fleetOk: true, canManage: !query.has("member") }} hosts={[]} serverFeatures={false} /></main>
+    <main class="bg-background text-foreground flex h-dvh min-w-0 flex-col gap-4 overflow-y-auto p-6" data-testid="part"><FleetSettingsForm data={{ fleet, fleetOk: true, canManage: !query.has("member") }} hosts={[]} serverFeatures={false} inputEnabled={gates.enabled} /></main>
   {:else if part === "notices"}
     <main class="bg-background text-foreground h-dvh min-w-0 overflow-y-auto" data-testid="part"><NotificationSettings /></main>
     <NoticePresenter userId="anonymous" waiting={0} />

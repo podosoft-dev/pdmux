@@ -48,6 +48,23 @@ test("[TC-PDWEB-499] typing where the window itself put the focus keeps it too, 
   await shot(page, "connections-came-late");
 });
 
+test("[TC-PDWEB-499] on a touch screen no field that is typed into takes the focus, which would open the keyboard over the questions", async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  const { answer } = await ask(page, "lang=en");
+  const focus = () => page.evaluate(() => ({ tag: document.activeElement?.tagName, dialog: document.activeElement?.closest("[role='dialog']") !== null }));
+  await expect.poll(focus).toEqual({ tag: "DIV", dialog: true });
+  answer();
+  await expect(page.getByTestId("template-connection")).toBeVisible();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  const { tag, dialog } = await focus();
+  expect([tag !== "INPUT" && tag !== "TEXTAREA", dialog]).toEqual([true, true]);
+  // The explanation beside the title did not open by itself either.
+  await expect(page.getByTestId("info-hint-content")).toHaveCount(0);
+  await shot(page, "template-questions-390-en-touch");
+  await context.close();
+});
+
 test("[TC-PDWEB-499] with nobody in a field yet, the first field still takes the focus when the list comes", async ({ page }) => {
   const { answer } = await ask(page, "lang=en");
   answer();

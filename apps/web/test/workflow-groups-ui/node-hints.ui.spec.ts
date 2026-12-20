@@ -2,6 +2,7 @@ import { WORKFLOW_NODE_TYPES } from "@pdmux/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { clipped, shot } from "./looks";
 import { CATALOGUE, FULL, openNode, word, type Lang } from "./node-panel.fixture";
+import { MOST_SENTENCES, stacked } from "../sentences";
 
 /** What a node's settings say behind a circled i, what they keep on the page, and that a screen reader gets both: every node type, with every field it can show. */
 
@@ -29,8 +30,8 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
   notify: [about("notify"), [...VARIABLES, "sheet/valueNotRunMessage"], ["typeFields/notify/key", "typeFieldHints/notify/key"]],
   condition: [VARIABLES],
   "http.request": [about("http.request"), VARIABLES],
-  "issue.find": [about("issue.find"), ["fields/skip", "fieldHints/skip"]],
-  "issue.find+look": [about("issue.find"), ["fields/recentMinutes", "fieldHints/recentMinutes"]],
+  "issue.find": [about("issue.find"), ["fields/fromMembers", "fieldHints/fromMembers"], ["fields/skip", "fieldHints/skip"]],
+  "issue.find+look": [about("issue.find"), ["fields/fromMembers", "fieldHints/fromMembers"], ["fields/recentMinutes", "fieldHints/recentMinutes"]],
   "issue.get": [about("issue.get"), VARIABLES, ["fields/attachments", "fieldHints/attachments"]],
   "issue.update": [about("issue.update"), [...VARIABLES, "sheet/valueNotRunComment"], ["fields/assignee", "fieldHints/assignee"]],
   "claim.set": [about("claim.set"), VARIABLES],
@@ -40,16 +41,21 @@ const HINTS: Record<string, readonly (readonly [string, ...string[]])[]> = {
 };
 /** What a person goes wrong or gets stuck without stands on the page, where nobody has to ask for it. */
 const ON_THE_PAGE: Record<string, readonly string[]> = {
-  "agent.wait": ["fieldRules/waitBackground", "sheet/questionsPersonMinutesEmpty"],
-  "agent.task": ["fieldRules/waitBackground", "typeFieldRules/agent.task/result", "typeFieldRules/agent.task/folder", "typeFieldRules/agent.task/nudges"],
+  "session.pick": ["nodeRules/session.pick"],
+  "agent.wait": ["fieldRules/waitBackground", "sheet/questionsPersonMinutesEmpty", "sheet/questionsAiCost"],
+  "agent.stop": ["typeFieldRules/agent.stop/interrupt"],
+  "agent.task": ["fieldRules/waitBackground", "sheet/questionsAiCost", "typeFieldRules/agent.task/result", "typeFieldRules/agent.task/folder", "typeFieldRules/agent.task/nudges"],
   "session.check": ["fieldRules/rules", "checkRule/scopeRunHint"],
   "host.exec": ["fieldRules/readOnly", "fieldRules/report", "fieldRules/retryLost"],
-  "agent.judge": ["typeFieldRules/agent.judge/hostId", "typeFieldRules/agent.judge/votes"],
-  "agent.run": ["typeFieldRules/agent.run/permissionMode", "typeFieldRules/agent.run/cwd"],
+  "agent.judge": ["nodeRules/agent.judge", "typeFieldRules/agent.judge/hostId", "typeFieldRules/agent.judge/votes"],
+  "agent.run": ["nodeRules/agent.run", "typeFieldRules/agent.run/timeLimitMinutes", "typeFieldRules/agent.run/permissionMode", "typeFieldRules/agent.run/cwd"],
+  handoff: ["nodeRules/handoff"],
   approval: ["sheet/optionGrantsHint", "sheet/approversHint", "fieldRules/timeLimitMinutes", "sheet/languagesEmpty"],
   "issue.find+look": ["fieldRules/peek", "fieldRules/recentMinutes"],
   "issue.find": ["fieldRules/fromMembers", "sheet/skipCountHint", "sheet/skipResetHint", "sheet/skipCreatedHint"],
   "issue.get": ["sheet/saveGate", "sheet/saveFolderHint"],
+  "issue.update": ["fieldRules/assignee"],
+  "session.tag": ["typeFieldRules/session.tag/tags"],
 };
 const TYPES = [...Object.keys(WORKFLOW_NODE_TYPES), "issue.find+look"];
 
@@ -68,9 +74,14 @@ test("[TC-PDWEB-515] every node type is looked at, and none has more than three 
   expect(Object.entries(HINTS).filter(([, hints]) => hints.length > 3).map(([type]) => type)).toEqual([]);
 });
 
+test("[TC-PDWEB-541] no circled i of a node says more than three sentences, whatever texts it is put together from", () => {
+  const long = Object.entries(HINTS).flatMap(([type, hints]) => (["en", "ko"] as const).flatMap((lang) => hints.filter(([, ...texts]) => stacked(texts.map((path) => word(lang, path))) > MOST_SENTENCES).map(([label]) => `${type} ${label} ${lang}`)));
+  expect(long).toEqual([]);
+});
+
 for (const type of TYPES) {
   for (const lang of ["en", "ko"] as const) {
-    test(`[TC-PDWEB-507] [TC-PDWEB-515] ${type} explains itself behind the circled i, and only there (${lang})`, async ({ page }) => {
+    test(`[TC-PDWEB-540] [TC-PDWEB-507] [TC-PDWEB-515] ${type} explains itself behind the circled i, and only there (${lang})`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1000 });
       const panel = await openNode(page, type, { look: `lang=${lang}` });
       const hints = HINTS[type] ?? [];
@@ -124,7 +135,9 @@ for (const lang of ["en", "ko"] as const) {
       const own = hints.find(([, text]) => text?.startsWith("nodeTypes/"));
       // The panel opens with the focus on its title, so what the node does is read first.
       await expect(title).toBeFocused();
-      await expect(title, shape).toHaveAccessibleDescription(own ? flat(word(lang, own[1]!)) : "");
+      // What it costs or takes is read with what it does: both stand before the fields.
+      const rule = ON_THE_PAGE[shape]?.find((path) => path.startsWith("nodeRules/"));
+      await expect(title, shape).toHaveAccessibleDescription(flat([own?.[1], rule].map((path) => (path ? word(lang, path) : "")).join(" ")));
       for (const [label, path] of hints) {
         const name = /^(?:typeFieldHints\/[^/]+|fieldHints)\/(\w+)$/.exec(path!)?.[1];
         if (!name) continue;
@@ -216,7 +229,7 @@ test("[TC-PDWEB-513] with a mouse the circled i keeps the line of its name as hi
 
 if (process.env.SHOTS) {
   // Pictures to look at, not a check: the whole form, as long as it is.
-  const LOOKED = ["issue.find", "issue.find+look", "agent.task", "approval", "host.exec", "agent.judge", "agent.run", "session.check", "issue.get", "agent.start", "notify", "session.screen", "session.pick", "claim.set"];
+  const LOOKED = ["issue.find", "issue.find+look", "agent.task", "approval", "host.exec", "agent.judge", "agent.run", "session.check", "issue.get", "issue.update", "agent.stop", "session.tag", "handoff", "agent.start", "notify", "session.screen", "session.pick", "claim.set"];
   for (const { name, width, finger } of [{ name: "1440", width: 1440, finger: false }, { name: "390", width: 390, finger: true }, { name: "320", width: 320, finger: true }]) {
     test.describe(`pictures at ${name}`, () => {
       test.use({ hasTouch: finger, isMobile: finger });

@@ -549,6 +549,7 @@
     slim
     host={hostById.get(actions.slot.hostId)}
     canManage={data.canManage}
+    gates={{ enabled: data.automationEnabled, paused: data.fleet.automationPaused }}
     now={shell.feed.now}
     onRenameSession={(slot) => { renaming = slot; renameOpen = true; }}
     onEditPresentation={(slot) => { editingSlotId = slot.id; presentationOpen = true; }}

@@ -60,12 +60,19 @@ how the two stand and where each comes from (§5).
 | one host | `"dispatch": false` in its agent's config file |
 | the whole server | turn off *Automated input into sessions* in the application settings |
 
-*Wake it when a note arrives* and *Wake every session when a note arrives* are the same two places for the wake.
+*Wake it when a note arrives* and *Wake every session when a note arrives* are the same two places for the wake. A wake needs
+automated input as well, so while the one above it is off neither can be changed, and the page says which one to turn on first.
+
+**A switch that is on says nothing while one above it is off.** Where the server's switch is off, or the organization is paused, the
+pane menu shows a dash in place of the tick, with the reason behind the circled i, and the fleet settings say it above the
+switches. The session's own switch can still be changed then, and holds again when the pause ends. The page knows both from when it
+was loaded.
 
 **The default is enough for input that names its session, not for being chosen.** A workflow's `session.pick` and MCP's
 `session_find_free` take only a session somebody switched automated input on for. An AI conversation that is on only by
 the default is somebody's own. A shell that is on only by the default may have half a command typed in it, and that
-would run with the command a workflow starts there ([WORKFLOWS.md](WORKFLOWS.md) §4). To offer a session, switch *Allow automated input* off and on again in its pane's
+would run with the command a workflow starts there ([WORKFLOWS.md](WORKFLOWS.md) §4). The pane menu says so behind the circled i
+of the row. To offer a session, switch *Allow automated input* off and on again in its pane's
 menu, or call `session_automation_set` with `enabled: true`: from then on the choice is the session's own.
 
 **What a person switched off, a key does not switch on again.** A key of the write tier over the API, or of the operate

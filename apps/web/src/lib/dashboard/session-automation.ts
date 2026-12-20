@@ -1,4 +1,5 @@
 import { humanInputOf, humanInputSentence, type HumanInputWords } from "../human-input.js";
+import { isTeamEntry, sharingOf } from "../team-shares/list-origin.js";
 import type { HostView, SessionAutomation } from "./types.js";
 
 /** What the pane shows about automated input, most pressing first. */
@@ -10,15 +11,31 @@ export interface StoppedRunWords {
   stopped: string;
 }
 
-/** The automation block of the session a pane shows, found by the id pdmux names it by. */
-export function sessionAutomation(
+/** The session a pane shows as its host last reported it, found by the id pdmux names it by; undefined until a report names it. */
+export function reportedSession(
   host: Pick<HostView, "sessions"> | undefined,
   slot: { sessionId?: string; tmuxId?: string },
-): SessionAutomation | undefined {
+): HostView["sessions"][number] | undefined {
   if (!host || (!slot.sessionId && !slot.tmuxId)) return undefined;
-  const session = host.sessions.find((candidate) =>
+  return host.sessions.find((candidate) =>
     slot.tmuxId ? candidate.tmuxId === slot.tmuxId : candidate.sessionId === slot.sessionId);
-  return session?.automation;
+}
+
+/** What the page knows of the two switches above a session's own. A server older than one, or one that did not answer, leaves it out. */
+export interface InputGates {
+  /** The server's switch (`automationEnabled`). */
+  enabled?: boolean;
+  /** The organization's pause (`automationPaused`). */
+  paused?: boolean;
+}
+
+/** Why nothing goes into any session of a host now, whatever the session's own switch says; null when nothing is known to be in the way. */
+export function inputHeld(host: Pick<HostView, "origin" | "sharing"> | undefined, gates: InputGates): "serverOff" | "paused" | null {
+  // In the desktop app a server's host stands beside the app's own: the switches read there are the app's.
+  if (!host || host.origin?.kind === "server") return null;
+  if (gates.enabled === false) return "serverOff";
+  // A host that a team shares belongs to somebody else's organization: the pause read here is not that one's.
+  return gates.paused === true && !isTeamEntry(sharingOf(host)) ? "paused" : null;
 }
 
 /**

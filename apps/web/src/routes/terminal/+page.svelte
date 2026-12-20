@@ -13,6 +13,7 @@
   import { onDestroy, onMount, untrack } from "svelte";
   import { browser } from "$app/env";
   import { replaceState } from "$app/navigation";
+  import type { InputGates } from "#lib/dashboard/session-automation.js";
   import type { TerminalPaneActionContext } from "@pdmux/ui";
   import TerminalPaneActions from "#lib/dashboard/components/terminal-pane-actions.svelte";
   import TerminalPaneWarning from "#lib/dashboard/components/terminal-pane-warning.svelte";
@@ -45,7 +46,7 @@
   let {
     data,
   }: {
-    data: { hostId: string; kind: SlotKind; session: string | null; hostLabel: string; host: HostView | null; backend?: "native"; sessionId?: string; tmuxId?: string; canManage?: boolean; presentation?: TerminalPresentation; listed?: { sharing?: unknown } | null; sharedSessions?: SharedSession[] };
+    data: { hostId: string; kind: SlotKind; session: string | null; hostLabel: string; host: HostView | null; backend?: "native"; sessionId?: string; tmuxId?: string; canManage?: boolean; presentation?: TerminalPresentation; gates?: InputGates; listed?: { sharing?: unknown } | null; sharedSessions?: SharedSession[] };
   } = $props();
 
   const i18n = getI18n();
@@ -185,7 +186,7 @@
 
 {#snippet paneWarning()}<TerminalPaneWarning />{/snippet}
 
-{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} standalone host={host ?? undefined} {canManage} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
+{#snippet paneActions(actions: TerminalPaneActionContext)}<TerminalPaneActions {actions} standalone host={host ?? undefined} {canManage} gates={data.gates} {now} onRenameSession={(slot) => { renaming = slot; renameOpen = true; }} onEditPresentation={() => presentationOpen = true} />{/snippet}
 {#snippet paneVeil(_actions: TerminalPaneActionContext)}<VmPaneVeil host={host ?? undefined} {canManage} {now} />{/snippet}
 <SessionTerminateDialog bind:open={terminateOpen} slot={terminating} />
 <SessionRenameDialog bind:open={renameOpen} slot={renaming} onRenamed={(renamed) => { renamedHere(renamed); return readHost(); }} />

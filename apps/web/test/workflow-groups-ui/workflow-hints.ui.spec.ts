@@ -50,7 +50,7 @@ test("[TC-PDWEB-508][TC-PDWEB-505] the settings explain behind a hint, and keep 
     [settings.maxRuns, settings.maxRunsHelp], [settings.group, settings.groupHelp], [settings.groupMode, settings.groupModeHelp],
     [settings.onCancel, settings.onCancelHelp], [settings.pauseOn, settings.pauseOnHelp], [settings.layoutAuto, settings.layoutAutoHelp],
   ] as const) await expectBehind(page, page, label, text);
-  for (const text of [settings.inputsFormat, settings.scopeEmpty, settings.maxRunsEmpty, settings.groupFormat, settings.groupWaitEmpty, settings.groupNoticeEmpty, settings.pauseOnRisk, settings.requireStartApprovalWho]) await expect(page.getByText(text, { exact: true })).toBeVisible();
+  for (const text of [settings.inputsFormat, settings.scopeEmpty, settings.maxRunsEmpty, settings.groupFormat, settings.groupWaitEmpty, settings.groupNoticeEmpty, settings.pauseOnRisk, settings.layoutAutoMoves, settings.requireStartApprovalWho]) await expect(page.getByText(text, { exact: true })).toBeVisible();
 });
 
 test("[TC-PDWEB-515] no group of the settings has more than three hints", async ({ page }) => {
@@ -67,8 +67,19 @@ test("[TC-PDWEB-512] a setting is read with what its hint explains and with what
   await expect(page.locator("#workflow-lock-mode")).toHaveAccessibleDescription(settings.groupModeHelp);
   await expect(page.locator("#workflow-lock-wait")).toHaveAccessibleDescription(settings.groupWaitEmpty);
   await expect(page.locator("#workflow-on-cancel")).toHaveAccessibleDescription(settings.onCancelHelp);
-  await expect(page.locator("#workflow-layout-auto")).toHaveAccessibleDescription(settings.layoutAutoHelp);
+  await expect(page.locator("#workflow-layout-auto")).toHaveAccessibleDescription(`${settings.layoutAutoMoves} ${settings.layoutAutoHelp}`);
   await expect(page.getByRole("group", { name: settings.pauseOn, exact: true })).toHaveAccessibleDescription(`${settings.pauseOnHelp} ${settings.pauseOnRisk}`);
+});
+
+test("[TC-PDWEB-540] to interrupt the coding CLI on a cancel is said on the page once it is chosen, and not before", async ({ page }) => {
+  await open(page, "part=all-settings");
+  const line = page.getByTestId("workflow-settings-on-cancel-interrupts");
+  await expect(line).toHaveCount(0);
+  await page.locator("#workflow-on-cancel").click();
+  await page.getByRole("option", { name: settings.onCancelValues.interrupt, exact: true }).click();
+  await expect(line).toHaveText(settings.onCancelInterrupts);
+  await expect(page.locator("#workflow-on-cancel")).toHaveAccessibleDescription(`${settings.onCancelInterrupts} ${settings.onCancelHelp}`);
+  await shot(page, "settings-on-cancel-1440-en");
 });
 
 test("[TC-PDWEB-508] who may only read the settings can still open every hint", async ({ page }) => {

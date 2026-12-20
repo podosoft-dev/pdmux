@@ -143,6 +143,8 @@ export const load: LayoutServerLoad = async ({ locals, url, fetch, request, cook
     canManage: scope.value.canManage,
     /** Whether runs can start on this server: the approval inbox is drawn only then. Unknown is off. */
     workflowsEnabled: capabilities.value.appFlags?.workflowsEnabled === true,
+    /** Whether pdmux may type into sessions on this server at all. Left out when it is not known: nothing is said of it then. */
+    automationEnabled: capabilities.value.appFlags?.automationEnabled,
     /** Whether this server has teams: the account menu and the settings window then lead to them. */
     teams: capabilities.value.teams === true,
     /** Whether team sharing is on: those ways in then open a team on its Sharing tab. */

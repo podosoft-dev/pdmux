@@ -3714,6 +3714,11 @@ command still runs is under way too, and so is an ended run while the AI it star
 ⚠ **It cannot become ready while what is under way stands still**: workflows switched off on this server (`workflowsOff`), or
 automation paused in an organization (`standing` counts its runs). Nothing moves on there until somebody undoes that.
 
+**The settings page says *Ready* only on a fresh answer.** While its last reading failed it says *Not known* and draws no counts, and
+while workflows are switched off it says *Workflows are off*, also when `state` is `ready`: the waiting runs would not start again
+after the upgrade. *Try again* beside a turn of the switch that was refused turns it once more. The page asks every 5 seconds while
+the drain is on and every 15 while it is off, so a drain another administrator turned on is seen.
+
 **When it is turned off**, every waiting run looks for its place again, the oldest first, under the limits it always has: five at
 once for an owner, `maxRuns`, its lock group. The request does not wait for that. With thousands of runs it takes a moment until each has looked, and one
 that a restart of the server passed over is found within minutes. A run the drain held back waits for a busy lock group at least a day, also where

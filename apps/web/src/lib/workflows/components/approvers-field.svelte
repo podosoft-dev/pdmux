@@ -91,5 +91,5 @@
     {#if full}<p class="text-muted-foreground text-xs" data-testid="workflow-approvers-full">{fmt(copy.approversMax, { max: APPROVAL_APPROVERS_MAX })}</p>{/if}
   {/if}
   {#if failed}<p class="text-status-danger text-xs" data-testid="workflow-approvers-failed">{copy.membersFailed}</p>{/if}
-  <p class="text-muted-foreground text-xs" data-testid="workflow-approvers-hint">{copy.approversHint}</p>
+  <p class="text-muted-foreground text-xs" data-testid="workflow-approvers-hint">{#if ids.length > 0}{copy.approversToo}{" "}{/if}{copy.approversHint}</p>
 </div>

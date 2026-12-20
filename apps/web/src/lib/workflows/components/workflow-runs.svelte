@@ -136,4 +136,5 @@
       <Table.Cell class="text-muted-foreground text-xs {context.cellClass('finishedAt')}">{run.finishedAt ? formatFlowDateTime(run.finishedAt, i18n.locale) : ""}</Table.Cell>
     {/snippet}
   </DataTable>
+  <p class="text-muted-foreground text-xs" data-testid="workflow-runs-kept">{copy.runs.kept}</p>
 </div>

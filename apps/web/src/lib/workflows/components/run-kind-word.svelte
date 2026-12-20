@@ -24,5 +24,5 @@
 
 {#snippet kind(word: string, help: string, testid: string)}
   <span class={["text-muted-foreground shrink-0 whitespace-nowrap", size]} data-testid={testid}>{word}</span>
-  {#if explained}<span class="-my-3 -ms-1 inline-flex"><InfoHint label={word} text={help} /></span>{/if}
+  {#if explained}<span class="-my-3 -ms-1 inline-flex pointer-coarse:my-0"><InfoHint label={word} text={help} /></span>{/if}
 {/snippet}

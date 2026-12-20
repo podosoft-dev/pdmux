@@ -32,6 +32,7 @@
   import { invalidateAll, replaceState } from "$app/navigation";
   import { page } from "$app/state";
   import { toast } from "svelte-sonner";
+  import CircleAlertIcon from "@lucide/svelte/icons/circle-alert";
   import TriangleAlertIcon from "@lucide/svelte/icons/triangle-alert";
   import * as Alert from "#lib/components/ui/alert/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
@@ -64,11 +65,13 @@
   import type { HostView, FleetSettingsView } from "#lib/dashboard/types.js";
   import type { SettingsTarget } from "#lib/dashboard/api.js";
 
-  let { data, target = "local", serverFeatures = true, hosts }: {
+  let { data, target = "local", serverFeatures = true, hosts, inputEnabled }: {
     data: { fleet: FleetSettingsView; fleetOk: boolean; canManage: boolean };
     target?: SettingsTarget;
     serverFeatures?: boolean;
     hosts: HostView[];
+    /** The server's own switch of automated input (`automationEnabled`); left out when it is not known. */
+    inputEnabled?: boolean;
   } = $props();
   const settings = useSettings();
   let tabStrip = $state<HTMLElement | null>(null);
@@ -352,7 +355,7 @@
       <Card.Title>{i18n.t.dash.fleet.group.updates.title}</Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
-      {@render switchField("agentAutoUpdate", "fleet-agent-auto-update", i18n.t.dash.fleet.field.agentAutoUpdate.hint)}
+      {@render switchField("agentAutoUpdate", "fleet-agent-auto-update", i18n.t.dash.fleet.field.agentAutoUpdate.hint, i18n.t.dash.fleet.field.agentAutoUpdate.warning)}
     </Card.Content>
   </Card.Root>
 {/snippet}
@@ -374,15 +377,21 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.automation.title}<InfoHint label={i18n.t.dash.fleet.group.automation.title} text={i18n.t.dash.fleet.group.automation.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
+      <!-- The switches below say what would be, not what is, while one of these holds: so it is said first, and in the open. -->
+      {#if inputEnabled === false}{@render inputHeld(i18n.t.dash.fleet.inputHeld.serverOff, "fleet-input-server-off")}{:else if saved.automationPaused}{@render inputHeld(i18n.t.dash.fleet.inputHeld.paused, "fleet-input-paused")}{/if}
       {#if saved.automatedInputDefault !== undefined}
         {@render switchField("automatedInputDefault", "fleet-automated-input-default", undefined, i18n.t.dash.fleet.field.automatedInputDefault.warning)}
       {/if}
       {#if saved.wakeOnNotesDefault !== undefined}
-        {@render switchField("wakeOnNotesDefault", "fleet-wake-on-notes-default", i18n.t.dash.fleet.field.wakeOnNotesDefault.hint)}
+        {@render switchField("wakeOnNotesDefault", "fleet-wake-on-notes-default", i18n.t.dash.fleet.field.wakeOnNotesDefault.hint, undefined, draft.automatedInputDefault === "true" ? undefined : fmt(i18n.t.dash.fleet.field.wakeOnNotesDefault.needs, { setting: i18n.t.dash.fleet.field.automatedInputDefault.label }))}
       {/if}
       {@render switchField("automationPaused", "fleet-automation-paused", i18n.t.dash.fleet.field.automationPaused.hint)}
     </Card.Content>
   </Card.Root>
+{/snippet}
+
+{#snippet inputHeld(text: string, testId: string)}
+  <p class="flex min-w-0 items-start gap-1.5 text-sm" data-testid={testId}><CircleAlertIcon class="text-status-warning mt-0.5 size-4 shrink-0" aria-hidden="true" /><span class="min-w-0 break-words">{text}</span></p>
 {/snippet}
 
 {#snippet sweepCard()}
@@ -434,7 +443,8 @@
   {/if}
 
 <!-- A switch: what it means is behind the circled i, what turning it opens or takes away is drawn under it. -->
-{#snippet switchField(key: FleetToggleKey, testId: string, help: string | undefined, warning?: string)}
+<!-- `needs`: why it cannot be changed now. -->
+{#snippet switchField(key: FleetToggleKey, testId: string, help: string | undefined, warning?: string, needs?: string)}
   <div class="grid gap-1">
     <div class="flex items-center gap-1">
       <label class="flex min-w-0 items-center gap-3 text-sm pointer-coarse:min-h-11">
@@ -442,8 +452,8 @@
           type="checkbox"
           class="border-input size-4 shrink-0 rounded"
           checked={draft[key] === "true"}
-          disabled={blocked}
-          aria-describedby={describedBy(help && `${testId}-help`, warning && `${testId}-warning`)}
+          disabled={blocked || needs !== undefined}
+          aria-describedby={describedBy(help && `${testId}-help`, warning && `${testId}-warning`, needs && `${testId}-needs`)}
           data-testid={testId}
           onchange={(event) => (draft[key] = String(event.currentTarget.checked))}
         />
@@ -452,6 +462,7 @@
       {#if help}<span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.fleet.field[key].label} text={help} descriptionId={`${testId}-help`} /></span>{/if}
     </div>
     {#if warning}<p id={`${testId}-warning`} class="text-muted-foreground ps-7 text-xs">{warning}</p>{/if}
+    {#if needs}<p id={`${testId}-needs`} class="text-muted-foreground ps-7 text-xs" data-testid={`${testId}-needs`}>{needs}</p>{/if}
   </div>
 {/snippet}
 

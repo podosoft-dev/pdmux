@@ -1,9 +1,11 @@
 import { redirect } from "@sveltejs/kit";
 import type { PageServerLoad } from "./$types";
 import { requireBackendAvailable } from "#lib/server/guards.js";
-import type { FleetScopeView, HostView } from "#lib/dashboard/types.js";
+import type { InputGates } from "#lib/dashboard/session-automation.js";
+import type { FleetScopeView, FleetSettingsView, HostView } from "#lib/dashboard/types.js";
 import type { SharedSession } from "@pdmux/protocol/shares";
 import { normalizeTerminalPresentation } from "@pdmux/core";
+import { isTeamEntry, sharingOf } from "#lib/team-shares/list-origin.js";
 
 /**
  * A pane in its own window.
@@ -36,8 +38,9 @@ export const load: PageServerLoad = async ({ locals, url, fetch }) => {
   // How this person reaches the host, as the dashboard reads it: the host list's `sharing` (a whole host a team
   // shares), and the sessions a team shares on their own. `GET /hosts/:id` carries neither. Without them a view
   // pane here did not know it was one: no read-only line, and it offered "fit to this screen" (`paneViewOnly`).
-  const [hostAnswer, scopeAnswer, listAnswer, sharedAnswer] = await Promise.allSettled([
+  const [hostAnswer, scopeAnswer, listAnswer, sharedAnswer, flagsAnswer, fleetAnswer] = await Promise.allSettled([
     fetch(`/api/hosts/${hostId}`), fetch("/api/fleet/scope"), fetch("/api/hosts"), fetch("/api/shares/sessions"),
+    fetch("/api/account/capabilities"), fetch("/api/fleet/settings"),
   ]);
   try {
     if (hostAnswer.status === "fulfilled" && hostAnswer.value.ok) {
@@ -74,5 +77,15 @@ export const load: PageServerLoad = async ({ locals, url, fetch }) => {
     // As above.
   }
 
-  return { hostId, kind, session, hostLabel, host, backend, sessionId, tmuxId, canManage, presentation, listed, sharedSessions };
+  // Whether anything may go into the session at all. Not answered, nothing is said of it.
+  const gates: InputGates = {};
+  try {
+    if (flagsAnswer.status === "fulfilled" && flagsAnswer.value.ok) gates.enabled = ((await flagsAnswer.value.json()) as { appFlags?: Record<string, boolean> }).appFlags?.automationEnabled;
+    // A host a team shares is under its own organization's pause, not under the one read here, and `host` does not say that it is one.
+    if (listed && !isTeamEntry(sharingOf(listed)) && fleetAnswer.status === "fulfilled" && fleetAnswer.value.ok) gates.paused = ((await fleetAnswer.value.json()) as FleetSettingsView).automationPaused;
+  } catch {
+    // As above.
+  }
+
+  return { hostId, kind, session, hostLabel, host, backend, sessionId, tmuxId, canManage, presentation, listed, sharedSessions, gates };
 };

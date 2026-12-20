@@ -43,10 +43,19 @@ export interface Drawn {
   /** Looked up by a name this reading does not know: one of several it can be. */
   loose: boolean;
 }
+/** What one circled i holds: its paragraphs, each as the keys it can be, or a single text that stands for all of them (`whole`). */
+export interface Stack {
+  at: string;
+  line: number;
+  whole: string[];
+  paragraphs: string[][];
+}
 export interface Texts {
   open: Drawn[];
   /** The texts behind a circled i. */
   hints: Drawn[];
+  /** The same, by the circled i that holds them. */
+  stacks: Stack[];
   /** Hints that hold a link or a button. */
   pressable: string[];
 }
@@ -96,7 +105,7 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
   let next = new Map<string, Value>();
   /** What each file names outright. A lookup by an unknown name (`copy[name]`) is taken to be any of the other ones. */
   const spelled = new Set<string>();
-  let out: Texts = { open: [], hints: [], pressable: [] };
+  let out: Texts = { open: [], hints: [], stacks: [], pressable: [] };
 
   const under = (path: string): Catalogue | string | undefined => path.split("/").reduce<Catalogue | string | undefined>((at, key) => (key === "" ? at : typeof at === "object" ? at[key] : undefined), catalogue);
 
@@ -120,7 +129,9 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
           if (!place.endsWith("?")) spelled.add(`${at} ${one}`);
         }
       }
-      const parts = key === ANY ? [...value.parts.values()] : [value.parts.get(key), value.parts.get(ANY)].filter((part) => part !== undefined);
+      // What a list spread into another one holds has no place of its own there: it may be any of the numbered ones.
+      const spread = /^\d+$/.test(key) ? [...value.parts].filter(([name]) => name.includes("/")).map(([, part]) => part) : [];
+      const parts = key === ANY ? [...value.parts.values()] : [value.parts.get(key), value.parts.get(ANY), ...spread].filter((part) => part !== undefined);
       return union([result, ...parts]);
     };
 
@@ -197,8 +208,12 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
           const value = none();
           const items = list(expression.elements);
           items.forEach((item, index) => {
-            if (item.type === "SpreadElement") value.parts.set(ANY, either(value.parts.get(ANY) ?? none(), member(evaluate(node(item.argument), scope), ANY, here(item.start))));
-            else value.parts.set(String(index), evaluate(item, scope));
+            if (item.type !== "SpreadElement") return void value.parts.set(String(index), evaluate(item, scope));
+            const spread = evaluate(node(item.argument), scope);
+            // Each on its own, so that the paragraphs of a hint can be counted; the rows of a part of the catalogue are any of them.
+            for (const [name, part] of spread.parts) value.parts.set(`${index}/${name}`, part);
+            const rows = member({ ...spread, parts: new Map() }, ANY, here(item.start));
+            if (weight(rows) > 0) value.parts.set(ANY, either(value.parts.get(ANY) ?? none(), rows));
           });
           return value;
         }
@@ -303,9 +318,16 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
       return scope;
     }
 
+    /** The keys an expression can show, without the lists in it. */
+    const keys = (value: Value): string[] => [...value.paths.keys()].filter((path) => typeof under(path) === "string").map((path) => path.replaceAll("/", "."));
+    const paragraphs = (value: Value): string[][] => [...value.parts.values()].flatMap((part) => [keys(part), ...paragraphs(part)]).filter((one) => one.length > 0);
+    /** The paragraphs of a circled i that has its own markup, while that is read. */
+    let written: string[][] | null = null;
+
     type Where = { hint: boolean; hidden: boolean; muted: boolean };
     const draw = (value: Value, where: Where): void => {
       if (where.hidden) return;
+      if (where.hint && written) written.push(...[keys(value), ...paragraphs(value)].filter((one) => one.length > 0));
       for (const [path, place] of value.paths) {
         if (typeof under(path) !== "string") continue;
         const loose = place.endsWith("?");
@@ -377,12 +399,19 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
             const value = attribute(attr, scope);
             if (one.type !== "Component") continue;
             if (hint) {
-              if (attr.name === "text") draw(value, { ...inner, hint: true });
+              if (attr.name !== "text") continue;
+              draw(value, { ...inner, hint: true });
+              if (ours(at)) out.stacks.push({ at, line: one.start, whole: keys(value), paragraphs: paragraphs(value) });
             } else if (target) next.set(`${target}#${String(attr.name)}`, either(next.get(`${target}#${String(attr.name)}`) ?? none(), value));
             for (const callee of value.calls) if (callee.node.type === "SnippetBlock") snippet(callee, [], inner);
           }
           if (inner.hint && PRESSABLE.test(tag)) out.pressable.push(here(one.start));
-          return walk(one.fragment, scope, inner);
+          if (!hint || menu || written) return walk(one.fragment, scope, inner);
+          written = [];
+          walk(one.fragment, scope, inner);
+          if (written.length > 0 && ours(at)) out.stacks.push({ at, line: one.start, whole: [], paragraphs: written });
+          written = null;
+          return;
         }
       }
     };
@@ -397,7 +426,7 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
   // A property may be handed on by the component that gets it: each pass takes it one component further.
   for (let pass = 0, before = -1; pass < 6 && size(given) !== before; pass += 1) {
     before = size(given);
-    out = { open: [], hints: [], pressable: [] };
+    out = { open: [], hints: [], stacks: [], pressable: [] };
     next = new Map();
     for (const [at, tree] of trees) file(at, tree);
     given = next;
@@ -413,5 +442,5 @@ export function drawnTexts(files: ReadonlyMap<string, string>, catalogue: Catalo
     }
     return [...seen.values()].map((one) => ({ ...one, line: lineOf(one.at, one.line) }));
   };
-  return { open: once(out.open), hints: once(out.hints), pressable: [...new Set(out.pressable)].map((place) => place.replace(/(\d+)$/, (start) => String(lineOf(place.slice(0, place.lastIndexOf(":")), Number(start))))) };
+  return { open: once(out.open), hints: once(out.hints), stacks: out.stacks.map((one) => ({ ...one, line: lineOf(one.at, one.line) })), pressable: [...new Set(out.pressable)].map((place) => place.replace(/(\d+)$/, (start) => String(lineOf(place.slice(0, place.lastIndexOf(":")), Number(start))))) };
 }

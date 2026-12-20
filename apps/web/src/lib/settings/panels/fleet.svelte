@@ -49,7 +49,7 @@
     <Card.Root class="shrink-0"><Card.Content class="py-6"><p>{i18n.t.desktop.settings.signInRequired}</p><Button onclick={() => settings?.show("connection")} class="mt-3">{i18n.t.desktop.title}</Button></Card.Content></Card.Root>
   {:else}
     {#key `${data.settingsTarget}:${data.desktopStatus.serverUrl ?? ""}:${data.desktopStatus.scopeId ?? ""}`}
-      <FleetSettingsForm data={data.settingsData} target={data.settingsTarget} serverFeatures={!data.desktopStatus.local || data.settingsTarget === "server"} hosts={data.settingsTarget === "server" ? data.settingsHosts : localHosts} />
+      <FleetSettingsForm data={data.settingsData} target={data.settingsTarget} serverFeatures={!data.desktopStatus.local || data.settingsTarget === "server"} hosts={data.settingsTarget === "server" ? data.settingsHosts : localHosts} inputEnabled={data.settingsTarget === "server" ? undefined : data.automationEnabled} />
     {/key}
   {/if}
 {/snippet}

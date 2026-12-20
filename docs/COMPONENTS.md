@@ -674,6 +674,11 @@ reads its lists from `apps/web/test/explanations.json`.
 
 A text that does two of these is two keys, one for each half.
 
+**A price, a limit that stops something, and something deleted, replaced, interrupted or linked belong to the first group**, also
+when the rest of the text explains: *Each run costs model usage.* stands on the page, how the estimate is made does not. Write one
+short line for it. In the settings of a workflow step that line is `nodeRules` when it is about the whole step, and
+`fieldRules` or `typeFieldRules` when it is about one field. The one exception is the menu of a pane, which has no sentences.
+
 A hint says **three sentences at most** and holds **no link and no button**: one shown by the pointer closes when
 the pointer leaves it. One card, one field group or one menu has **at most three hints**. When it needs more,
 write better labels, keep one line on the page, or join the texts in one hint at the group's title. Texts with
@@ -759,6 +764,21 @@ and an id carries the row's key.
 ### When the check fails
 
 - *"Put it behind an InfoHint, or write … why it stays"*: the page draws a text that looks like an explanation.
-  Move it, or add its key to `stays` with one of `state`, `format`, `danger`, `error`, `empty`, `choice`.
+  Move it, or add its key to `stays` with one of `state`, `format`, `danger`, `error`, `empty`, `choice`, `once` (a page people
+  pass through once, such as signing in or adding a first host, says what comes next).
 - *"stays on the page … and … has it behind a hint only"*: a state, a format, an error or a warning went behind a
   circled i. Put it back; only what people choose by (`choice`) may be in both places.
+- *"speaks of a price, a limit, or something stopped, deleted, replaced or linked, behind a circled i"*: say that in one short
+  line on the page, and write under `consequences` the key of the text behind the hint with the key of that line. When the line stands
+  where the thing happens, write `elsewhere <key>`. When the words are there but nobody loses, pays or is stopped, write `nothing`;
+  when the label beside the hint says it already, `named`. ⚠ The check reads the English words and takes your reason at its word: a
+  limit said in other words, and a warning nobody wrote, it does not find.
+- *"more than three sentences behind one circled i"*: the paragraphs of one hint count together.
+
+---
+
+## 6. The colour of something that waits (the web app)
+
+`docs/DESIGN.md` lists the status colours. `warning` is kept for what a person has to do: a question, an
+approval, a session somebody has to free. Something that goes on by itself is `info`, also while it waits: for
+a time, for a free place, for a command that is not ready yet.

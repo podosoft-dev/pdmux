@@ -452,9 +452,12 @@
             {@render tipped("vm-p-vmid-min", i18n.t.vm.settings.form.vmidRange, i18n.t.vm.settings.form.vmidRangeTip)}
             <div class="flex gap-2"><Input id="vm-p-vmid-min" bind:value={vmidMin} inputmode="numeric" data-testid="vm-p-vmid-min" /><Input bind:value={vmidMax} inputmode="numeric" aria-label={i18n.t.vm.settings.form.vmidRange} data-testid="vm-p-vmid-max" /></div>
           </div>
-          <div class="flex items-center gap-2 text-sm sm:col-span-3">
-            <label class="flex items-center gap-2"><Checkbox bind:checked={fullClone} data-testid="vm-p-full-clone" />{i18n.t.vm.settings.form.fullClone}</label>
-            <InfoHint label={i18n.t.vm.settings.form.fullClone} text={i18n.t.vm.settings.form.fullCloneTip} />
+          <div class="grid gap-1 text-sm sm:col-span-3">
+            <div class="flex items-center gap-2">
+              <label class="flex items-center gap-2"><Checkbox bind:checked={fullClone} aria-describedby="vm-p-full-clone-needed" data-testid="vm-p-full-clone" />{i18n.t.vm.settings.form.fullClone}</label>
+              <InfoHint label={i18n.t.vm.settings.form.fullClone} text={i18n.t.vm.settings.form.fullCloneTip} />
+            </div>
+            <p id="vm-p-full-clone-needed" class="text-muted-foreground text-xs">{i18n.t.vm.settings.form.fullCloneNeeded}</p>
           </div>
         </Collapsible.Content>
       </Collapsible.Root>
@@ -477,7 +480,8 @@
           <div class="grid gap-1.5 sm:col-span-3 sm:grid-cols-2 sm:gap-3">
             <div class="grid gap-1.5">
               {@render tipped("vm-p-sleep-tag", i18n.t.vm.settings.form.sleepTag, i18n.t.vm.settings.form.sleepTagTip)}
-              <Input id="vm-p-sleep-tag" bind:value={sleepTag} placeholder={i18n.t.vm.settings.form.sleepTagAuto} data-testid="vm-p-sleep-tag" />
+              <Input id="vm-p-sleep-tag" bind:value={sleepTag} placeholder={i18n.t.vm.settings.form.sleepTagAuto} aria-describedby="vm-p-sleep-tag-backup" data-testid="vm-p-sleep-tag" />
+              <p id="vm-p-sleep-tag-backup" class="text-muted-foreground text-xs">{i18n.t.vm.settings.form.sleepTagBackup}</p>
             </div>
             <div class="grid gap-1.5">
               {@render tipped("vm-p-backup", i18n.t.vm.settings.form.backup, i18n.t.vm.settings.form.backupTip)}

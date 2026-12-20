@@ -8,10 +8,15 @@ import type { HostState } from "./shell.svelte";
 const SIZES = { wide: { width: 1440, height: 900 }, phone: { width: 390, height: 844 } } as const;
 const DEFAULT: Switches = { enabled: true, enabledFrom: "organization", wakeOnNotes: true, wakeOnNotesFrom: "organization" };
 const LEASE = { leaseId: "l1", expiresAt: "2026-12-19T03:00:00.000Z", intervenedAt: null };
-type Words = { pdmux: { pane: { automation: { allow: string; unread: string; wake: { allow: string; what: string } } } }; dash: { helpFor: string; fleet: { field: Record<string, { label: string; hint?: string; warning?: string }> } } };
+/** Switched on by hand, in the pane menu or by `pdmux-agent`. */
+const BY_HAND: Switches = { ...DEFAULT, enabledFrom: "session" };
+type Words = {
+  pdmux: { pane: { automation: { allow: string; unread: string; byDefault: string; held: Record<"serverOff" | "paused", string>; wake: { allow: string; what: string; needs: string } } } };
+  dash: { helpFor: string; fleet: { inputHeld: Record<"serverOff" | "paused", string>; field: Record<string, { label: string; hint?: string; warning?: string; needs?: string }> } };
+};
 const words = (lang: string): Words => JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as Words;
 
-const host = (server: Server, more: object = {}): HostState => ({ session: { activity: { state: "idle", profile: "claude" }, automation: { ...shownAutomation(server), lease: null, pending: null, ...more } } }) as unknown as HostState;
+const host = (server: Pick<Server, "automation">, more: object = {}): HostState => ({ session: { activity: { state: "idle", profile: "claude" }, automation: { ...shownAutomation(server), lease: null, pending: null, ...more } } }) as unknown as HostState;
 const badge = (page: Page): Locator => page.locator("[data-pdmux-automation]");
 const input = (page: Page): Locator => page.locator("[data-pdmux-automation-switch]");
 const wake = (page: Page): Locator => page.locator("[data-pdmux-wake-switch]");
@@ -77,9 +82,9 @@ for (const [size, viewport] of Object.entries(SIZES)) {
         await expect(said).toHaveCount(0);
         await expect(menu).toBeVisible();
       }
-      expect(await menu.getByTestId("info-hint").count()).toBeLessThanOrEqual(3);
-      // The report that names it: both as they stand, and they can be changed.
-      await hostSays(page, host(server));
+      expect(await menu.getByTestId("info-hint").count()).toBe(2);
+      // The report that names it, switched on by hand: both as they stand, and they can be changed.
+      await hostSays(page, host({ automation: BY_HAND }));
       for (const item of [input(page), wake(page)]) {
         await expect(item).toHaveAttribute("aria-checked", "true");
         await expect(item).not.toHaveAttribute("aria-disabled", "true");
@@ -109,7 +114,8 @@ for (const [size, viewport] of Object.entries(SIZES)) {
       await page.goto(`/?part=fleet&lang=${lang}`);
       await page.getByTestId("fleet-tab-automation").click();
       const { field } = words(lang).dash.fleet;
-      for (const [id, key] of [["fleet-automated-input-default", "automatedInputDefault"], ["fleet-wake-on-notes-default", "wakeOnNotesDefault"]] as const) {
+      // Waking first: without automated input it wakes nobody, and cannot be changed.
+      for (const [id, key] of [["fleet-wake-on-notes-default", "wakeOnNotesDefault"], ["fleet-automated-input-default", "automatedInputDefault"]] as const) {
         const box = page.getByTestId(id);
         await expect(box).toBeChecked();
         await expect(page.getByLabel(field[key]!.label, { exact: true }).first()).toBeVisible();
@@ -145,4 +151,119 @@ test("[TC-PDAUTO-481] a member sees the two and changes neither, and a server wi
   await expect(page.getByTestId("fleet-automation-paused")).toBeVisible();
   await expect(page.getByTestId("fleet-automated-input-default")).toHaveCount(0);
   await expect(page.getByTestId("fleet-wake-on-notes-default")).toHaveCount(0);
+});
+
+const pane = (automation: Switches, query = ""): string => `/?part=pane${query}&host=${encodeURIComponent(JSON.stringify(host({ automation })))}`;
+/** What a screen reader reads with a menu item, and what the circled i of its row shows. */
+async function explained(page: Page, item: Locator, lang: string, label: string): Promise<string | null> {
+  const help = page.getByRole("menuitem", { name: words(lang).dash.helpFor.replace("{topic}", label), exact: true });
+  const id = await item.getAttribute("aria-describedby");
+  if (!id) {
+    await expect(help).toHaveCount(0);
+    return null;
+  }
+  const read = await page.evaluate((one) => document.getElementById(one)?.textContent ?? "", id);
+  await help.click();
+  await expect(page.getByTestId("info-hint-content")).toBeVisible();
+  expect((await page.getByTestId("info-hint-content").innerText()).replace(/\s+/g, " ").trim()).toBe(read.replace(/\s+/g, " ").trim());
+  return read;
+}
+const put = async (page: Page): Promise<void> => {
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("info-hint-content")).toHaveCount(0);
+};
+const VIEWS = [["1440", 1440, "ko", ""], ["1440", 1440, "en", "&dark"], ["390", 390, "en", ""], ["390", 390, "ko", "&dark"], ["320", 320, "ko", ""]] as const;
+
+for (const [name, width, lang, dark] of VIEWS) {
+  test(`[TC-PDWEB-542] a session on by the default says that a workflow picking by itself passes it over, and one switched on by hand does not, ${name} ${lang}${dark}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const server = await serve(page, everyKind(), { automation: DEFAULT });
+    const copy = words(lang).pdmux.pane.automation;
+    await page.goto(pane(DEFAULT, `&lang=${lang}${dark}`));
+    await openMenu(page);
+    await expect(input(page)).toHaveAttribute("aria-checked", "true");
+    // No sentence in the menu itself: it stands behind the circled i of the row.
+    expect(await page.getByTestId("pane-actions-menu").innerText()).not.toContain(copy.byDefault);
+    expect(await explained(page, input(page), lang, copy.allow)).toBe(copy.byDefault);
+    await shot(page, `pane-default-${name}-${lang}${dark ? "-dark" : ""}`);
+    await put(page);
+    // Off and on again, as it says: that is by hand, and there is nothing left to say.
+    await input(page).click();
+    await expect.poll(() => server.writes.at(-1)?.body).toEqual({ backend: "tmux", tmuxId: "$3", enabled: false });
+    await hostSays(page, host({ automation: { ...BY_HAND, enabled: false } }));
+    await openMenu(page);
+    expect(await explained(page, input(page), lang, copy.allow)).toBeNull();
+    await input(page).click();
+    await expect.poll(() => server.writes.at(-1)?.body).toEqual({ backend: "tmux", tmuxId: "$3", enabled: true });
+    await hostSays(page, host({ automation: BY_HAND }));
+    await openMenu(page);
+    await expect(input(page)).toHaveAttribute("aria-checked", "true");
+    expect(await explained(page, input(page), lang, copy.allow)).toBeNull();
+  });
+
+  for (const why of ["serverOff", "paused"] as const) {
+    test(`[TC-PDWEB-543] a pane menu shows no tick where nothing goes in, and says why, ${why} ${name} ${lang}${dark}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      const server = await serve(page, everyKind(), { automation: BY_HAND });
+      const copy = words(lang).pdmux.pane.automation;
+      await page.goto(pane(BY_HAND, `&${why}&lang=${lang}${dark}`));
+      await openMenu(page);
+      for (const [item, label, texts] of [[wake(page), copy.wake.allow, [copy.wake.what, copy.held[why]]], [input(page), copy.allow, [copy.held[why]]]] as const) {
+        await expect(item).toHaveAttribute("aria-checked", "mixed");
+        await expect(item).not.toHaveAttribute("aria-disabled", "true");
+        expect(await explained(page, item, lang, label)).toBe(texts.join(" "));
+        if (label === copy.allow) await shot(page, `pane-${why}-${name}-${lang}${dark ? "-dark" : ""}`);
+        await put(page);
+      }
+      // The session's own switch is still its own: a press turns off what is on.
+      await input(page).click();
+      await expect.poll(() => server.writes.at(-1)?.body).toEqual({ backend: "tmux", tmuxId: "$3", enabled: false });
+      await hostSays(page, host({ automation: { ...BY_HAND, enabled: false, wakeOnNotes: false } }));
+      await openMenu(page);
+      await expect(input(page)).toHaveAttribute("aria-checked", "false");
+    });
+
+    test(`[TC-PDWEB-543] the settings say it in the open, ${why} ${name} ${lang}${dark}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await serve(page, everyKind());
+      await page.goto(`/?part=fleet&${why}&lang=${lang}${dark}`);
+      await page.getByTestId("fleet-tab-automation").click();
+      const line = page.getByTestId(why === "serverOff" ? "fleet-input-server-off" : "fleet-input-paused");
+      await expect(line).toBeVisible();
+      await expect(line).toHaveText(words(lang).dash.fleet.inputHeld[why]);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await shot(page, `card-${why}-${name}-${lang}${dark ? "-dark" : ""}`);
+    });
+  }
+
+  test(`[TC-PDWEB-543] waking every session cannot be changed while automated input is off, and says what it needs, ${name} ${lang}${dark}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await serve(page, everyKind());
+    await page.goto(`/?part=fleet&lang=${lang}${dark}`);
+    await page.getByTestId("fleet-tab-automation").click();
+    const { field } = words(lang).dash.fleet;
+    const needs = field.wakeOnNotesDefault!.needs!.replace("{setting}", field.automatedInputDefault!.label);
+    const wakes = page.getByTestId("fleet-wake-on-notes-default");
+    await expect(page.getByTestId("fleet-input-server-off")).toHaveCount(0);
+    await expect(page.getByTestId("fleet-input-paused")).toHaveCount(0);
+    await expect(wakes).toBeEnabled();
+    await expect(page.getByTestId("fleet-wake-on-notes-default-needs")).toHaveCount(0);
+    await page.getByTestId("fleet-automated-input-default").uncheck();
+    await expect(wakes).toBeDisabled();
+    await expect(page.getByTestId("fleet-wake-on-notes-default-needs")).toHaveText(needs);
+    await expect(wakes).toHaveAccessibleDescription(new RegExp(`${needs.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`));
+    await shot(page, `card-wake-needs-${name}-${lang}${dark ? "-dark" : ""}`);
+    await page.getByTestId("fleet-automated-input-default").check();
+    await expect(wakes).toBeEnabled();
+  });
+}
+
+test("[TC-PDWEB-543] an older server that says nothing of a session's switches: both are off, and can be switched on", async ({ page }) => {
+  const server = await serve(page, everyKind(), { automation: DEFAULT });
+  await page.goto(`/?part=pane&host=${encodeURIComponent(JSON.stringify({ session: { activity: { state: "idle", profile: "claude" } } }))}`);
+  await openMenu(page);
+  await expect(input(page)).toHaveAttribute("aria-checked", "false");
+  await expect(input(page)).not.toHaveAttribute("aria-disabled", "true");
+  await input(page).click();
+  await expect.poll(() => server.writes.at(-1)?.body).toEqual({ backend: "tmux", tmuxId: "$3", enabled: true });
 });

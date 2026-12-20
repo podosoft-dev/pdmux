@@ -41,7 +41,7 @@ const SETTINGS: Place[] = [
     hints: [["dash.fleet.title", "dash.fleet.subtitle", "dash.fleet.scopeNote"], ["dash.fleet.group.cadence.title", "dash.fleet.group.cadence.blurb"], ["dash.fleet.field.probeTimeoutMs.label", "dash.fleet.field.probeTimeoutMs.why"],
       ["dash.fleet.group.history.title", "dash.fleet.group.history.blurb"], ["dash.fleet.field.sessionNoteRetentionDays.label", "dash.fleet.field.sessionNoteRetentionDays.why"],
       ["dash.fleet.field.agentAutoUpdate.label", "dash.fleet.field.agentAutoUpdate.hint"], ["dash.fleet.group.hooks.title", "dash.fleet.group.hooks.blurb"], ["dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.hint"]],
-    stays: ["dash.fleet.appliesNow", "dash.fleet.field.agentHooks.warning"],
+    stays: ["dash.fleet.appliesNow", "dash.fleet.field.agentAutoUpdate.warning", "dash.fleet.field.agentHooks.warning"],
     read: [["textbox", "dash.fleet.field.probeTimeoutMs.label", "dash.fleet.field.probeTimeoutMs.why"], ["checkbox", "dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.hint"], ["checkbox", "dash.fleet.field.agentHooks.label", "dash.fleet.field.agentHooks.warning"]] },
   { name: "fleet-limits", query: "part=settings&tab=fleet", open: press("fleet-tab-limits"), hints: [["dash.fleet.group.caps.title", "dash.fleet.group.caps.blurb"], ["dash.fleet.group.lists.title", "dash.fleet.group.lists.blurb"]], stays: ["dash.fleet.listHint"],
     read: [["textbox", "dash.fleet.field.gitRoots.label", "dash.fleet.listHint"]] },
@@ -82,7 +82,7 @@ const HOSTS: Place[] = [
   { name: "vm-providers", query: "part=providers", hints: [["vm.settings.title", "vm.settings.description"]], stays: ["vm.settings.inUse"] },
   { name: "vm-provider-form", query: "part=providers", open: async (page) => { for (const id of ["vm-provider-add", "vm-p-perm-toggle", "vm-p-defaults-toggle", "vm-p-advanced-toggle"]) await page.getByTestId(id).click(); },
     hints: [["vm.settings.form.titleNew", "vm.settings.form.required"], ["vm.settings.form.sleepTag", "vm.settings.form.sleepTagTip"], ["vm.settings.form.backup", "vm.settings.form.backupTip"], ["vm.settings.form.enrollUrl", "vm.settings.form.enrollUrlTip"]],
-    stays: ["vm.settings.form.disk", "vm.settings.form.nodeFor", "vm.settings.form.storage", "vm.settings.form.pool", "vm.settings.perm.note"],
+    stays: ["vm.settings.form.fullCloneNeeded", "vm.settings.form.disk", "vm.settings.form.nodeFor", "vm.settings.form.storage", "vm.settings.form.pool", "vm.settings.perm.note"],
     read: [["dialog", "vm.settings.form.titleNew", "vm.settings.form.required"]] },
   { name: "team-shares", query: "part=shares", hints: [["teamShares.teamTitle", "teamShares.managerNote"], ["teamShares.mineTitle", "teamShares.mineSubtitle"]] },
   { name: "commit-dock", query: "part=commits", hints: [["dash.git.remoteTitle", "dash.git.remoteNote"]], stays: ["dash.git.remoteFetch"] },
@@ -91,8 +91,6 @@ const HOSTS: Place[] = [
     read: [["dialog", "sessionRename.title", "sessionRename.programsHelp"], ["dialog", "sessionRename.title", "sessionRename.description"]] },
   { name: "pane-labels", query: "part=presentation", hints: [["terminalPresentation.title", "terminalPresentation.description"]],
     read: [["dialog", "terminalPresentation.title", "terminalPresentation.description"]] },
-  { name: "transfers", query: "part=transfers", open: press("transfers-summary"), hints: [["dash.files.transfers.title", "dash.files.transfers.retention"]],
-    read: [["dialog", "dash.files.transfers.title", "dash.files.transfers.retention"]] },
   { name: "phone-layouts", query: "part=layouts", open: press("phone-session-button"), hints: [["dash.layouts.title", "dash.layouts.phoneHint"]] },
 ];
 
@@ -256,7 +254,7 @@ test("[TC-PDWEB-512] a screen reader still reads every field and dialog with the
 });
 
 test("[TC-PDWEB-512] a window opens on what the person came for, not on the circled i of its title", async ({ page }) => {
-  for (const name of ["ai-program-dialog", "http-connection-dialog", "host-token", "host-edit", "vm-provider-form", "session-rename", "pane-labels", "transfers"]) {
+  for (const name of ["ai-program-dialog", "http-connection-dialog", "host-token", "host-edit", "vm-provider-form", "session-rename", "pane-labels"]) {
     const place = [...SETTINGS, ...HOSTS].find((one) => one.name === name)!;
     await show(page, name === "vm-provider-form" ? { ...place, open: press("vm-provider-add") } : place, "en");
     await page.waitForTimeout(300);
@@ -264,6 +262,22 @@ test("[TC-PDWEB-512] a window opens on what the person came for, not on the circ
     expect(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")), name).not.toBe("info-hint");
   }
 });
+
+for (const [width, lang, dark] of [[1440, "en", ""], [1440, "ko", "&dark"], [390, "ko", ""], [390, "en", ""], [320, "ko", ""], [320, "en", ""]] as const)
+  test(`[TC-PDWEB-540] the window of transfers says in the open how long one is kept and what a cancel leaves, ${width} ${lang}${dark}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await serve(page);
+    await page.goto(`/?part=transfers&lang=${lang}${dark}`);
+    await press("transfers-summary")(page, lang);
+    const window = page.getByTestId("transfers-dialog");
+    // ⚠ NOT `toBeVisible`: what only a screen reader gets is a 1px box, and that counts as visible.
+    await expect(window).toBeVisible();
+    expect(await drawn(page)).toContain(say(lang, "dash.files.transfers.retention"));
+    await expect(window).toHaveAccessibleDescription(say(lang, "dash.files.transfers.retention"));
+    await expect(window.getByTestId("info-hint")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await shot(page, `transfers-${width}-${lang}${dark ? "-dark" : ""}`);
+  });
 
 async function onPhone(browser: Browser, width: number, more: (page: Page, place: Place, lang: Lang) => Promise<void>): Promise<void> {
   for (const lang of ["en", "ko"] as const) {

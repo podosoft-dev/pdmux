@@ -103,6 +103,8 @@
         }
         // Only for who asked: a part that is missing in between says so in its place, and is asked for again after the newest.
         if (asked) [came, wanted] = [{ problem }, false];
+        // ⚠ PRESSED WHILE THE PART IN BETWEEN WAS READ: that press started nothing of its own, so its part is read now.
+        else if (wanted) continue;
         break;
       }
       const focused = button?.hasFocus() === true;

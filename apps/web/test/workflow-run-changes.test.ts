@@ -129,7 +129,7 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
       // The palette's group names the program; the settings screen keeps its own title.
       const program = words.editor.groups.agent.toLowerCase();
       const settingsTab = catalog.aiPrograms.title.toLowerCase().replace(/s$/, "");
-      const cancelCopy = [words.runView.cancelInterrupt, words.settings.onCancelValues.interrupt, words.settings.onCancelHelp, words.runView.changes.cancel, words.runView.changes.cancelUnconfirmed];
+      const cancelCopy = [words.runView.cancelInterrupt, words.settings.onCancelValues.interrupt, words.settings.onCancelInterrupts, words.runView.changes.cancel, words.runView.changes.cancelUnconfirmed];
       for (const text of cancelCopy) expect(text.toLowerCase(), text).toContain(program);
       // PROGRAM_UNKNOWN is about the definition in settings, so it names the settings tab.
       const elsewhere = Object.entries(words.issues).filter(([code]) => code !== "PROGRAM_UNKNOWN").map(([, text]) => text).map((text) => text.toLowerCase().replaceAll(words.sheet.programSettings.toLowerCase(), ""));
@@ -137,7 +137,7 @@ describe("[TC-PDFLOW-061] a cancel that interrupted the AI CLIs, in the timeline
     }
     // Not "the programs this run started": the engine stops the turn in each session it still holds.
     expect(english.workflows.runView.cancelInterrupt).not.toMatch(/started/);
-    expect(english.workflows.settings.onCancelHelp).toMatch(/each session the run still holds/);
+    expect(english.workflows.settings.onCancelInterrupts).toMatch(/each session the run still holds/);
   });
 });
 

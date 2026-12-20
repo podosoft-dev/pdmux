@@ -82,13 +82,15 @@
         "disk": "Disk, at least (GB)",
         "change": "Change",
         "required": "pdmux uses this platform's API to create machines from a template and to start, sleep, restart and delete them. The token is stored encrypted and never shown again.",
-        "fullCloneTip": "Off: a linked clone that shares the template's disk — created in seconds and small. On: an independent full copy — slower, but the template can then be changed or removed, and it is required on storage that cannot link (plain LVM, for example).",
+        "fullCloneTip": "Off: a linked clone that shares the template's disk — created in seconds and small. On: an independent full copy — slower, but the template can then be changed or removed.",
+        "fullCloneNeeded": "Needed on storage that cannot link, such as plain LVM.",
         "optional": "Connection options",
         "optionalSummary": "Name: {name} · CA: {ca}",
         "caSystem": "the system's trusted CAs",
         "caStored": "stored ({fingerprint})",
         "caNew": "the one pasted",
-        "sleepTagTip": "A sleeping machine makes its scheduled backup fail, so tag the machines you took out of the backup schedule. Machines pdmux creates get the tag.",
+        "sleepTagTip": "Tag the machines you took out of the backup schedule. Machines pdmux creates get the tag.",
+        "sleepTagBackup": "A sleeping machine makes its scheduled backup fail.",
         "backupTip": "The machine is backed up only when its newest backup is older than a day.",
         "enrollUrlTip": "The address a new machine uses to reach this pdmux server. Set it when machines reach pdmux by another name than browsers do. Plain http is fine on a private network.",
         "templateTip": "The template new machines are cloned from. Empty: the one tagged pdmux-template — none, or several, is asked rather than guessed.",
@@ -412,6 +414,11 @@
         "release": "Release the hold",
         "failed": "Could not change automated input",
         "unread": "You can change this once the host has reported this session.",
+        "byDefault": "On by the organization's default. A workflow that picks a session by itself takes this one only after you turn it off and on again here.",
+        "held": {
+          "serverOff": "Automated input is turned off on this server, so nothing is typed into this session.",
+          "paused": "Automated input is paused for the whole organization, so nothing is typed into this session now."
+        },
         "state": {
           "pending": "Automated input waiting to go in",
           "leased": "Held by a workflow or tool",
@@ -839,6 +846,10 @@
       "saving": "Saving…",
       "saved": "Fleet settings saved",
       "reset": "Discard changes",
+      "inputHeld": {
+        "serverOff": "Automated input is turned off on this server, so nothing is typed into any session, whatever is set here. A server administrator can turn it on.",
+        "paused": "Paused now: nothing is typed into any session of this organization."
+      },
       "readOnly": "An organization's fleet is shared, so changing it is an administrator's job. Everything below is read-only for you.",
       "unavailable": "The settings could not be read, so these are the defaults — saving now would write them over the real values. Reload before changing anything.",
       "bounds": "{min} to {max}",
@@ -943,7 +954,8 @@
         },
         "agentAutoUpdate": {
           "label": "Update agents automatically",
-          "hint": "When an agent older than the newest build connects, the server sends it the update. A machine that is offline is updated when it comes back. One host goes first; two failures stop the rollout of that version."
+          "hint": "When an agent older than the newest build connects, the server sends it the update. A machine that is offline is updated when it comes back. One host goes first.",
+          "warning": "Once two hosts have failed to update to a version, no other host is sent it."
         },
         "agentHooks": {
           "label": "Install hooks automatically",
@@ -956,7 +968,8 @@
         },
         "wakeOnNotesDefault": {
           "label": "Wake every session when a note arrives",
-          "hint": "A note from another session or a workflow then makes an idle AI CLI work, at most 3 times until somebody types there. Notes that came before you turn this on wake nobody. Automated input has to be allowed as well."
+          "hint": "A note from another session or a workflow then makes an idle AI CLI work, at most 3 times until somebody types there. Notes that came before you turn this on wake nobody. Automated input has to be allowed as well.",
+          "needs": "Turn on “{setting}” first."
         },
         "automationPaused": {
           "label": "Pause automated input",
@@ -1053,8 +1066,7 @@
       "tab": "Single pane",
       "split2": "Two panes",
       "split4": "Four panes",
-      "split9": "Nine panes",
-      "hint": "Choose a split layout"
+      "split9": "Nine panes"
     },
     "nextPage": "Next page",
     "page": "Page {page}/{total}",
@@ -1910,7 +1922,7 @@
       "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After one ends, tmux gives its number to a new one. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
       "RUN_LIMIT_REACHED": "This workflow already has as many open runs as it may have. Try again once one of them has ended.",
       "GROUP_BUSY": "Another run holds this run's lock group, or is waiting for it. Try again once that run has ended.",
-      "SERVER_DRAINING": "New runs are being held back on this server, for example before an upgrade. Try again once an administrator lets runs go again.",
+      "SERVER_DRAINING": "New runs are being held back on this server, for example before an upgrade. Once an administrator lets runs go again, a waiting run starts by itself, and an ended one can be tried again.",
       "GROUP_NOT_WAITING": "This run is not waiting for its lock group any more.",
       "OWNER_RUN_LIMIT": "The workflow's owner already has as many runs going as a person may have. Try again once one of them has ended.",
       "OWNER_UNAUTHORIZED": "The workflow's owner no longer has access to these hosts. Ask an administrator to give the access back or to change the owner.",
@@ -1975,7 +1987,7 @@
       "runs": "How it runs",
       "runsAlone": "Without a person, to the end",
       "runsAsks": "Ask me at the important moments",
-      "runsInfo": {"alone": "When a person still answers", "blocked": "A command auto mode blocked", "folder": "Whether to trust a new folder", "judge": "A question the AI cannot judge", "terminal": "Answering the CLI’s question in the pdmux terminal keeps the run going. Typing anything else stops it."},
+      "runsInfo": {"alone": "When a person still answers", "blocked": "A command auto mode blocked", "folder": "Whether to trust a new folder", "judge": "A question the AI cannot judge", "terminal": "Answering the CLI’s question in the pdmux terminal keeps the run going, and typing anything else stops it."},
       "how": {"issueEndToEnd": {"alone": {"what": "You start it; after that nobody is asked. The CLI starts in auto mode, an AI answers its questions, and the checked work is pushed and opened as a pull request without an approval. A question the AI leaves to a person waits 30 minutes for you in the session, then the run stops and comes to you. Left for you: the pull request.", "risk": "A branch nobody has read is pushed. Auto mode asks less; it is no safety check. A host whose push hook asks pdmux refuses the push.", "again": "An issue still open when its run ends is taken again only by a run started 30 minutes later or more, up to three runs."}, "asks": {"what": "You start it. The CLI starts in Ask first, so its questions wait for you in the terminal. When the checks pass it asks you before the push: allowing it opens the pull request, and with no answer in 60 minutes the run stops and is left to you. Left for you: the pull request.", "risk": "The CLI does what the issue asks, and in Ask first it asks before it edits a file or runs a command.", "again": "An issue still open when its run ends is taken again only by a run started 30 minutes later or more, up to three runs."}}, "githubIssues": {"alone": {"what": "Nobody is asked: the CLI starts in auto mode and an AI answers its questions. When pdmux finds the CLI’s new commits and nothing uncommitted, it comments and closes the issue. A question the AI leaves to a person waits 30 minutes for you; anything else ends with a comment and is left to you. Left for you: the commits on the host, to review and push.", "risk": "The issue is closed before anyone reads the commits. Auto mode asks less; it is no safety check, and anybody can write an issue in a public repository.", "again": "Each issue is tried once: one left to you is not taken again."}, "asks": {"what": "Asks you before each issue starts. The CLI starts in Ask first, so its questions wait for you in the terminal. When it stops or waits for an answer, you say whether the work is done: done comments and closes the issue, blocked comments and leaves it open. Left for you: what it changed on the host, to review and push.", "risk": "The issue closes on your word; nothing checks for commits. The CLI does what the issue asks, and in Ask first it asks before it edits a file or runs a command.", "again": "An issue still open when its run ends comes back 30 minutes later, up to three runs. No label keeps it out."}}, "jiraIssues": {"alone": {"what": "Nobody is asked: the CLI starts in auto mode and an AI answers its questions. When pdmux finds the CLI’s new commits and nothing uncommitted, it comments and moves the issue to Done. A question the AI leaves to a person waits 30 minutes for you; anything else ends with a comment and is left to you. Left for you: the commits on the host, to review and push.", "risk": "The issue is done before anyone reads the commits. Auto mode asks less; it is no safety check, and anybody who can create issues in the project can give the CLI work.", "again": "Each issue is tried once: one left to you is not taken again."}, "asks": {"what": "Asks you before each issue starts. The CLI starts in Ask first, so its questions wait for you in the terminal. When it stops or waits for an answer, you say whether the work is done: done comments and moves the issue to Done, blocked comments and leaves it where it is. Left for you: what it changed on the host, to review and push.", "risk": "The issue moves to Done on your word; nothing checks for commits. The CLI does what the issue asks, and in Ask first it asks before it edits a file or runs a command.", "again": "An issue still open when its run ends comes back 30 minutes later, up to three runs. No label keeps it out."}}},
       "author": "Author to pick issues by",
       "authorHelp": {"github": "A GitHub login. Empty: issues by anybody.", "jira": "A Jira account id, not the name it shows. Empty: issues by anybody."},
@@ -2310,8 +2322,9 @@
       "approverRemove": "Remove {name}",
       "approverLeft": "Left the organization",
       "approversNone": "Only the run’s owner and administrators may answer.",
+      "approversToo": "The run’s owner and administrators can always answer too.",
       "approversMax": "An approval names at most {max} people.",
-      "approversHint": "Naming someone here does not notify them.",
+      "approversHint": "Only a person who is signed in may answer. Naming someone here does not notify them.",
       "membersFailed": "Could not load the members, so who has left the organization is not known.",
       "optionGrantsHint": "An answer can grant permissions to the session in “Session that gets the permissions”.",
       "optionGrantsWho": "Separate names with commas, such as push-main. Only a person signed in on the run’s page can choose such an answer, and the permissions end when the run lets go of the session.",
@@ -2326,6 +2339,7 @@
       "taskNudges": "Reminders",
       "taskQuestions": "Questions",
       "questionsAi": "An AI decides and answers",
+      "questionsAiCost": "Each question the AI is asked costs model usage.",
       "questionsPerson": "Hand it to a person",
       "questionsRules": "What to go by",
       "questionsRulesPlaceholder": "Left empty, the AI goes by what the task is for",
@@ -2348,9 +2362,10 @@
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
-      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them only where somebody switched automated input on for that session in its pane menu.",
+      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them only where automated input was switched on for that session itself: in its pane menu, with an API key or over MCP.",
       "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. Off: the run waits for a person.",
-      "assignee": "Replaces whoever the issue is assigned to. On GitHub, @none takes off every assignee. The step fails if the tracker does not do it.",
+      "assignee": "On GitHub, @none takes off every assignee. The step fails if the tracker does not do it.",
+      "fromMembers": "The repository's owner counts as a member. Issues of people from outside are left out, also of those who were given access to the repository.",
       "attachments": "Lists the names and links of the attached files. Nothing is downloaded unless you also save the issue to a host. GitHub has no list: these are the uploaded files linked in the description and the comments.",
       "recentMinutes": "Finds a new issue, one opened again (on Jira, one whose status changed), or, on GitHub, one given a label above.",
       "skip": "An issue is passed over when another run holds it, when this workflow has tried it as many times as allowed, or when its last try ended too recently. For another try: continue that run, or start a run by hand with the issue as its subject.",
@@ -2363,7 +2378,7 @@
     "fieldRules": {
       "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
       "retryLost": "When on, the command may run twice: turn it on only for one that may.",
-      "assignee": "GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee.",
+      "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee.",
       "comments": "Empty reads 10; the most is 50, oldest first. A comment is cut at 8,000 characters and all of them together at 64,000.",
       "choices": "An ID is lowercase letters, digits and dashes. With the label left empty, the graph shows the ID.",
       "recentMinutes": "Empty asks about every open issue. Make it longer than the schedule, since a tracker may show a change late.",
@@ -2372,7 +2387,7 @@
       "repo": "owner/name or host/owner/name, as the home page lists it. An address that holds a password or a token is refused.",
       "paths": "From the repository root. ** as a whole segment matches any depth (src/**), * matches inside one segment (*.ts). Empty means the whole repository.",
       "max": "1 to 10.",
-      "fromMembers": "GitHub only; the repository's owner counts as a member. The account of the connection must be able to see the organization's members, or their issues are left out too.",
+      "fromMembers": "GitHub only. The account of the connection must be able to see the organization's members, or their issues are left out.",
       "peek": "A run that only looks is kept out of the run list.",
       "readOnly": "A run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting). pdmux cannot check the mark.",
       "rules": "It catches mistakes; it is not a security boundary.",
@@ -2618,6 +2633,12 @@
       "no-record": "When there is no record",
       "no-result": "When there is no result"
     },
+    "nodeRules": {
+      "agent.judge": "Each run costs model usage.",
+      "agent.run": "Each run costs model usage.",
+      "handoff": "The run's clean-up steps do not run.",
+      "session.pick": "Takes only sessions whose own automated input was switched on: in the pane menu, with an API key or over MCP."
+    },
     "nodeTypes": {
       "trigger.manual": {
         "label": "Manual start",
@@ -2637,7 +2658,7 @@
       },
       "session.pick": {
         "label": "Pick a session",
-        "description": "Takes a free session and holds it. Only a session somebody switched automated input on for in its pane menu is taken."
+        "description": "Takes a free session and holds it."
       },
       "agent.start": {
         "label": "Start a coding CLI",
@@ -2709,7 +2730,7 @@
       },
       "agent.judge": {
         "label": "Ask an AI to decide",
-        "description": "Asks the Claude Code CLI on a host, headless, and takes the answer it picks as the branch. Each run costs model usage."
+        "description": "Asks the Claude Code CLI on a host, headless, and takes the answer it picks as the branch."
       },
       "agent.run": {
         "label": "Run Claude",
@@ -2729,11 +2750,11 @@
       },
       "session.tag": {
         "label": "Tag the session",
-        "description": "Sets up to four short tags on the picked session, beside the run's chip. They replace the tags this run set before; none clears them. They end when the run lets go of the session."
+        "description": "Sets up to four short tags on the picked session, beside the run's chip. They end when the run lets go of the session."
       },
       "handoff": {
         "label": "Hand over to a person",
-        "description": "Ends the run as handed over, with a message for whoever takes it on. Sessions stay as they are and no clean-up runs."
+        "description": "Ends the run as handed over, with a message for whoever takes it on. Sessions stay as they are."
       },
       "cleanup.start": {
         "label": "Clean-up",
@@ -2904,7 +2925,8 @@
       "groupNotice": "Notify after waiting (minutes)",
       "groupNoticeEmpty": "Empty: 240 (4 hours).",
       "onCancel": "When the run is cancelled",
-      "onCancelHelp": "Stopping the work interrupts the coding CLI's current turn in each session the run still holds, as Escape would. The coding CLI stays open. The cancel confirmation can change this for one cancel.",
+      "onCancelHelp": "It is interrupted as Escape would, and the coding CLI stays open. The cancel confirmation can change this for one cancel.",
+      "onCancelInterrupts": "A cancel then stops the coding CLI's current turn in each session the run still holds.",
       "onCancelValues": {
         "leave": "Leave as is",
         "interrupt": "Stop the coding CLI's work"
@@ -2923,7 +2945,8 @@
       "addDefault": "Add a default branch",
       "removeDefault": "Remove the default {branch} for {scope}",
       "layoutAuto": "Arrange automatically",
-      "layoutAutoHelp": "Cards cannot be dragged. The workflow is placed again whenever a step is added or removed. Turning it off keeps the cards where they are.",
+      "layoutAutoMoves": "Turning it on moves every card. While it is on, cards cannot be dragged.",
+      "layoutAutoHelp": "The workflow is placed again whenever a step is added or removed. Turning it off keeps the cards where they are.",
       "allowBypass": "Allow bypass",
       "allowBypassHelp": "Lets a coding CLI start in a mode that asks before nothing. Trusting a folder lets the files in it run code and change settings without asking, now and at every later start. The start step answers the folder question on the owner's behalf only for a new folder with nothing for the CLI to load, and waits for a person otherwise.",
       "allowBypassAdmin": "Only a pdmux administrator can turn this on.",
@@ -2972,12 +2995,13 @@
       "emptyQuiet": "No runs are shown. {count} that only checked are hidden.",
       "searchEmptyQuiet": "No run about that issue is shown. {count} that only checked are hidden.",
       "quietWord": "Only checked",
+      "kept": "Ended runs are deleted after 30 days. Those that only checked can go sooner.",
       "search": "Search"
     },
     "json": {
       "title": "Workflow document",
       "description": "The draft as JSON. Edit it and apply to replace the draft; the graph checks it the same way the server does.",
-      "apply": "Apply",
+      "apply": "Replace the draft",
       "invalid": "This is not a JSON object.",
       "download": "Download"
     },
@@ -3032,13 +3056,17 @@
       "state": {
         "off": "Off",
         "draining": "Finishing",
-        "ready": "Ready"
+        "ready": "Ready",
+        "stopped": "Workflows are off",
+        "unknown": "Not known"
       },
       "says": {
         "off": "New runs start as usual.",
         "workflowsOff": "Workflows are switched off on this server, so no run starts.",
         "draining": "New runs wait. The ones under way go on to their end.",
-        "ready": "No workflow run is under way any more. You can upgrade the server or restart an agent now."
+        "ready": "No workflow run is under way any more. You can upgrade the server or restart an agent now.",
+        "stopped": "Workflows are switched off on this server. Nothing is under way now, and waiting runs will not start until you switch them on again.",
+        "unknown": "How far it is could not be read. Wait with the upgrade until this says Ready."
       },
       "counts": {
         "running": "Runs under way",
@@ -4199,7 +4227,7 @@
         "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it."
       },
       "agent.stop": {
-        "interrupt": "On: presses the CLI's stop key once, then ends it. Off: waits for the turn to finish, up to the time limit (1 minute when none is set). When the CLI asks something, nothing is typed or pressed: the step fails, and a person answers."
+        "interrupt": "On: presses the CLI's stop key once, then ends it. Off: waits for the turn to finish, up to the time limit (1 minute when none is set). Nothing is typed or pressed while the CLI asks something, so that a person answers."
       },
       "issue.get": {
       },
@@ -4208,7 +4236,7 @@
       },
       "agent.run": {
         "prompt": "The prompt is sent to Claude and kept in no log.",
-        "timeLimitMinutes": "Claude is stopped when this time is over, whatever it is doing. The same time is how long the step waits for a host that is away or busy."
+        "timeLimitMinutes": "The same time is how long the step waits for a host that is away or busy."
       },
       "agent.start": {
         "permissionMode": "Ask first starts the program in its mode that asks before it edits a file or runs a command."
@@ -4218,11 +4246,14 @@
       }
     },
     "typeFieldRules": {
+      "agent.stop": {
+        "interrupt": "On, it cuts off what the CLI is doing. While the CLI asks something, the step fails."
+      },
       "session.pick": {
         "tags": "A host with any one of these tags will do. A tag has no spaces. Leave it empty to go by no tag."
       },
       "session.tag": {
-        "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. None clears them."
+        "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. They replace the tags this run set before, and none clears them."
       },
       "agent.judge": {
         "votes": "Every answer costs what one does.",
@@ -4249,6 +4280,7 @@
         "prompt": "Nobody can answer a question on the way, so say all it needs to know.",
         "cwd": "Name one: left empty, it is the folder the host's agent was started in, which is often the root folder (/).",
         "command": "Left empty, claude. Set it where the program has another name or place on the host.",
+        "timeLimitMinutes": "Claude is stopped when this time is over, whatever it is doing.",
         "permissionMode": "Nobody is there to ask: what Claude would ask permission for is denied. \"Ask before nothing (bypass)\" needs \"Allow bypass\" in the workflow's settings."
       }
     },
@@ -5216,8 +5248,8 @@
     }
   },
   "users": {
-    "socialOnlyAbout": "Creates the account without a password and marks its email verified, so signing in with {providers} using this address links to this account.",
-    "socialOnlyCheck": "Make sure the address belongs to that person."
+    "socialOnlyAbout": "Creates the account without a password and marks its email verified.",
+    "socialOnlyCheck": "Signing in with {providers} using this address links to this account. Make sure the address belongs to that person."
   },
   "account": {
     "backupCodesAbout": "Each code works once if you lose your authenticator.",

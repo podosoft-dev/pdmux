@@ -26,7 +26,7 @@
 
 {#if cost}
   <div class="min-w-0 break-words" data-testid={testid}>
-    <p class={["tabular-nums", quiet && "text-muted-foreground text-sm"]} data-cost>{words.before}<span class={["font-medium", quiet && "text-foreground"]}>{cost}</span>{words.after}{#if note}{" "}<span class="text-muted-foreground">{note}</span>{/if}{#if help}<span class="-my-3 ms-1 inline-flex align-middle"><InfoHint label={fmt(template, { cost })} text={help} /></span>{/if}</p>
+    <p class={["tabular-nums", quiet && "text-muted-foreground text-sm"]} data-cost>{words.before}<span class={["font-medium", quiet && "text-foreground"]}>{cost}</span>{words.after}{#if note}{" "}<span class="text-muted-foreground">{note}</span>{/if}{#if help}<span class="-my-3 ms-1 inline-flex align-middle pointer-coarse:my-0"><InfoHint label={fmt(template, { cost })} text={help} /></span>{/if}</p>
     {#if hint}<p class="text-muted-foreground text-xs" data-cost-hint>{hint}</p>{/if}
   </div>
 {/if}

@@ -175,6 +175,8 @@
   /** Types whose name and fields already say what their description would: nothing to explain beside the title. */
   const NAMED_ENOUGH = new Set(["trigger.manual", "trigger.schedule", "agent.prompt", "session.screen", "lease.release", "host.exec", "approval", "condition", "delay"]);
   const about = $derived(node && !NAMED_ENOUGH.has(node.type) ? ((copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? "") : "");
+  /** What somebody must know before the step is used, such as that it costs something: in the open, above its fields. */
+  const nodeRule = $derived(node ? (copy.nodeRules as Record<string, string | undefined>)[node.type] : undefined);
   /** The steps that write a text with a value missing instead of failing: what stands in its place is told with the values. */
   const NOT_RUN: Readonly<Record<string, "valueNotRunMessage" | "valueNotRunComment">> = { approval: "valueNotRunMessage", handoff: "valueNotRunMessage", notify: "valueNotRunMessage", "issue.update": "valueNotRunComment" };
   const variables = $derived([copy.sheet.templateHint, ...(node && NOT_RUN[node.type] ? [copy.sheet[NOT_RUN[node.type]!]] : [])]);
@@ -801,6 +803,7 @@
         </Select.Content>
       </Select.Root>
       {#if asked}
+        <p class="text-muted-foreground -mt-1.5 text-xs" data-testid="workflow-questions-cost">{copy.sheet.questionsAiCost}</p>
         <div class="grid gap-1.5">
           <Label for={`${id}-rules`}>{copy.sheet.questionsRules}</Label>
           <Textarea id={`${id}-rules`} rows={3} maxlength={QUESTIONS_RULES_MAX} value={asked.rules} placeholder={copy.sheet.questionsRulesPlaceholder} disabled={!editable}
@@ -1015,7 +1018,7 @@
     <header class="border-line-soft flex h-11 shrink-0 items-center gap-2 border-b pr-1 pl-4 pointer-coarse:h-12">
       <Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
       <div class="flex min-w-0 flex-1 items-center gap-1">
-        <h2 bind:this={heading} id="workflow-node-panel-title" tabindex="-1" class="min-w-0 truncate text-sm font-medium outline-none" aria-describedby={about ? "workflow-node-panel-about" : undefined} data-testid="workflow-node-panel-title">
+        <h2 bind:this={heading} id="workflow-node-panel-title" tabindex="-1" class="min-w-0 truncate text-sm font-medium outline-none" aria-describedby={[about && "workflow-node-panel-about", nodeRule && "workflow-node-panel-rule"].filter(Boolean).join(" ") || undefined} data-testid="workflow-node-panel-title">
           {typeLabel(node.type, copy)}{#if node.name}: {node.name}{/if}
         </h2>
         {#if about}<InfoHint label={typeLabel(node.type, copy)} text={about} descriptionId="workflow-node-panel-about" />{/if}
@@ -1026,6 +1029,7 @@
     </header>
       <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" data-testid="workflow-node-panel-body">
         <p class="text-muted-foreground font-mono text-2xs" data-testid="workflow-node-panel-id">{copy.sheet.id}: {node.id}</p>
+        {#if nodeRule}<p id="workflow-node-panel-rule" class="text-sm" data-testid="workflow-node-panel-rule">{nodeRule}</p>{/if}
         {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-panel-notice">{notice}</p>{/if}
         {#if nodeProblems.length > 0}
           <ul class="border-status-danger/40 bg-status-danger/5 text-status-danger grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-panel-problems">

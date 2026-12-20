@@ -6,6 +6,8 @@ export interface SettingsShellData {
   fleetOk: boolean;
   canManage: boolean;
   desktopStatus: DesktopStatusView;
+  /** Whether this server lets anything be typed into sessions at all; left out when it is not known. */
+  automationEnabled?: boolean;
 }
 export interface FleetPanelData extends SettingsShellData {
   settingsTarget: "local" | "server";

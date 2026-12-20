@@ -72,7 +72,7 @@ test("[TC-PDWEB-511][TC-PDWEB-512] the site's settings explain behind a hint, an
   await expect(page.locator(TAB).getByTestId("info-hint")).toHaveCount(2);
 });
 
-test("[TC-PDWEB-511][TC-PDWEB-512] an account for one provider only: what it means is behind the hint, what to check is on the page", async ({ page }) => {
+test("[TC-PDWEB-540][TC-PDWEB-511][TC-PDWEB-512] an account for one provider only: what it means is behind the hint, what to check is on the page", async ({ page }) => {
   await open(page, "part=users");
   await page.getByRole("button", { name: users.addUser }).click();
   const providers = "Google, GitHub";
@@ -84,9 +84,22 @@ test("[TC-PDWEB-511][TC-PDWEB-512] an account for one provider only: what it mea
   await expect(box).toHaveAccessibleName(label);
   await expect(box).toHaveAccessibleDescription(about);
   await box.click();
-  await expect(page.getByText(users.socialOnlyCheck)).toBeVisible();
-  await page.waitForTimeout(250);
-  await shot(page, "users-create");
+  // That signing in with the provider links to this account is read before the account is made, not only by who asks.
+  const check = users.socialOnlyCheck.replaceAll("{providers}", providers);
+  expect(check).toContain("links to this account");
+  await expect(page.locator("#create-social-only-check")).toHaveText(check);
+  await expect(box).toHaveAccessibleDescription(`${about} ${check}`);
+  for (const [width, lang, dark] of [[1440, "en", ""], [1440, "ko", "&dark"], [390, "ko", ""], [320, "ko", ""], [320, "en", ""]] as const) {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, `part=users&lang=${lang}${dark}`);
+    const copy = lang === "ko" ? korean.users : english.users;
+    await page.getByRole("button", { name: (lang === "ko" ? adminKorean : adminEnglish).users.addUser }).click();
+    await page.getByTestId("create-social-only").click();
+    await expect(page.locator("#create-social-only-check")).toHaveText(copy.socialOnlyCheck.replaceAll("{providers}", providers));
+    await page.waitForTimeout(250);
+    expect(await clipped(page, "[role=dialog]")).toEqual([]);
+    await shot(page, `users-create-${width}-${lang}${dark ? "-dark" : ""}`);
+  }
 });
 
 test("[TC-PDWEB-511][TC-PDWEB-512] the refused agents explain beside the title, and an organization's window is named for a screen reader", async ({ page }) => {

@@ -88,7 +88,7 @@
       </DropdownMenu.Item>
     {/if}
     {#if !phone}
-      <DropdownMenu.Item onSelect={() => window.open(terminalWindowUrl(session.slot), "_blank", "noopener")} data-testid="session-menu-window">
+      <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => window.open(terminalWindowUrl(session.slot), "_blank", "noopener")} data-testid="session-menu-window">
         <ExternalLinkIcon aria-hidden="true" />{i18n.t.pdmux.pane.detach}
       </DropdownMenu.Item>
     {/if}

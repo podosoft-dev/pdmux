@@ -111,7 +111,7 @@
     await tick();
     // The pressed card is gone with its focus. Left to itself the window gives it to the first thing there is, the hint
     // beside the title, and opens its text over the questions: until the list is here the first field that is has it.
-    form?.querySelector<HTMLElement>("[data-template-field]")?.focus();
+    focusFirst();
     // ⚠ A LIST THAT COMES LATE FINDS THE PERSON IN A FIELD: the focus is theirs from their first key or press, or the rest
     // of what they type opens the connections. Where the focus stands says nothing: the window puts it in the form itself.
     const asked = form;
@@ -120,7 +120,14 @@
     await read;
     await tick();
     if (inUse || form !== asked) return;
-    form?.querySelector<HTMLElement>("[data-template-field]")?.focus();
+    focusFirst();
+  }
+
+  /** ⚠ ON A TOUCH SCREEN NOT A FIELD SOMEBODY TYPES INTO: its focus opens the keyboard over questions nobody has read yet. */
+  function focusFirst(): void {
+    const first = form?.querySelector<HTMLElement>("[data-template-field]");
+    const typed = first instanceof HTMLInputElement && window.matchMedia("(pointer: coarse)").matches;
+    (typed ? form?.closest<HTMLElement>("[role='dialog']") : first)?.focus();
   }
 
   async function loadConnections(tracker: TemplateQuestions["tracker"]): Promise<void> {
