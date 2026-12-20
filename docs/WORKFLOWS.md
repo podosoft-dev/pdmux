@@ -2407,6 +2407,9 @@ as an `agent.run` does (§3.21): apart from the agent, for up to 4 hours.
 - **In the audit** it has a `workflow.exec` row when it starts (`phase` is `started`: the command name and the number of arguments) and one when it ends (`ended`). Calls
   of one wait (`retry.pending`) have one start.
 - **A dry run** runs it for real, as every command.
+- ⚠ **Before you go back to an older server, or run one beside this one.** One from before these settings came (0.27.0 is the last) knows neither `detached` nor `resume` (§3.21). It tells the host to stop a detached command, which it takes
+  for a job nobody waits for, within a minute, and cannot read a workflow that uses either setting, so a run of it goes no further there. First turn those workflows off, and let their open runs end or
+  cancel them: the run list shows them as running, waiting for a person, paused or queued. Then look for a step with `EXEC_STOP_UNCONFIRMED` that has no `goneAt`: its command may still run on its host.
 
 | Code | Meaning | Retried |
 |---|---|---|
@@ -3102,9 +3105,16 @@ instead of changing a run that is no longer the one the person saw.
 
 ⚠ **CANCELLING STOPS THE RUN, NOT THE PROGRAMS IT STARTED.** A cancel ends the run, releases its
 leases and its slots, and by default sends nothing to a host. A CLI that `agent.start` opened stays
-in its session at whatever prompt it was on — a question, a half-finished answer — and a command
-already sent finishes on its own. Look at the session after cancelling; to close the program, do
-it in the terminal.
+in its session at whatever prompt it was on — a question, a half-finished answer. Look at the
+session after cancelling; to close the program, do it in the terminal.
+
+**A command that runs when its run is cancelled.** An ordinary `host.exec` is not stopped: it goes on
+on its host until it ends or reaches its `execTimeoutMs`. Its step is `cancelled` at once and its place
+among the host's commands is free again, so the clean-up and the workflow's next run start **beside
+it**. When it ends, what it printed, its `exitCode` and the cost it reported are added to the cancelled
+step, and nothing follows from them. A detached command (§3.16.4) and an `agent.run` (§3.21) are
+stopped, and the clean-up and the next run wait for that. Use `detached: true` for a command that must
+not outlive its run.
 
 **Interrupting on cancel.** A workflow's `onCancel` is `"leave"` (the default, as above) or
 `"interrupt"`, and a cancel may override it once (`interrupt: true` or `false` on the REST cancel
