@@ -185,7 +185,13 @@ export function grantsOf(text: string): string[] {
  * What an optional choice means when it is left out, where that is one of its own values. The editor
  * shows that value as chosen, offers no separate "unset", and writes nothing for it.
  */
-export const CHOICE_DEFAULTS: Readonly<Record<string, string>> = { waitBackground: WAIT_BACKGROUND_DEFAULT };
+export const CHOICE_DEFAULTS: Readonly<Record<string, string>> = { waitBackground: WAIT_BACKGROUND_DEFAULT, order: "listed" };
+
+/** That value for one step's field. None where its field of that name does not have it: the `order` of `issue.find` is another choice. */
+export function choiceDefault({ name, field }: Pick<FieldSpec, "name" | "field">): string | undefined {
+  const value = CHOICE_DEFAULTS[name];
+  return value !== undefined && field.values?.includes(value) ? value : undefined;
+}
 
 /** What the editor writes for a choice: nothing where the value is what leaving it out means. */
 export function choiceWritten(name: string, value: string): string | undefined {

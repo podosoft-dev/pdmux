@@ -166,6 +166,7 @@ import { plainRef } from "../issue-trackers/issue-detail";
 import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfers } from "../issue-trackers/issue-save-write";
 import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, dryJob, drySender, dryTags, dryTracker, NotSent, type AgentRunNotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
+import { hostLast, HostTurns } from "./host-turns";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -1194,11 +1195,13 @@ export class WorkflowEngine {
   /** Where the next look at dry runs' files goes on from (`sweepDryRunFiles`). */
   private dryFilesAfter = NO_RUN;
   private readonly savedLook: SavedFilesLook;
+  private readonly hostTurns: HostTurns;
   private readonly now: () => number;
 
   constructor(private readonly deps: EngineDependencies) {
     this.now = deps.now ?? Date.now;
     this.savedLook = new SavedFilesLook(deps.repos.runs, deps.repos.steps);
+    this.hostTurns = new HostTurns(deps.repos.steps, this.now);
     this.agentRuns = new AgentRunJobs({
       steps: deps.repos.steps,
       slots: deps.slots,
@@ -3254,7 +3257,10 @@ export class WorkflowEngine {
     const views = await this.deps.hosts.list(run.organizationId);
     const program = typeof node.config.program === "string" ? node.config.program : null;
     const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
-    for (const candidate of pickCandidates(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId))) {
+    const candidates = pickCandidates(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId));
+    const turns = node.config.order === "leastRecent" ? this.hostTurns : null;
+    await turns?.sort(run.workflowId, candidates);
+    for (const candidate of candidates) {
       const target: DispatchTarget = { backend: candidate.backend, sessionKey: candidate.sessionKey };
       let leaseId: string;
       let expiresAt: string;
@@ -3262,12 +3268,15 @@ export class WorkflowEngine {
         ({ leaseId, expiresAt } = await this.deps.dispatch.lease(run.organizationId, candidate.hostId, target, this.caller(run), ttl, run.id));
       } catch (error: unknown) {
         // Taken a moment ago, or the host went away: the next candidate.
-        if (error instanceof AppException) continue;
-        throw error;
+        if (!(error instanceof AppException)) throw error;
+        if (turns) hostLast(candidates, candidate);
+        continue;
       }
+      if (!run.dryRun) turns?.took(leaseId, run.workflowId, candidate.hostId);
       // ⚠ LOOKED AT AGAIN, NOW THAT IT IS HELD: the lease asks only whether input is on and nobody holds it, and a person
       // may have opened the session, or typed there, since the list was read.
       if (!(await this.stillFree(run, node, candidate))) {
+        turns?.gaveBack(leaseId);
         await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
         continue;
       }
@@ -3283,6 +3292,7 @@ export class WorkflowEngine {
           expiresAt: new Date(expiresAt),
         }]);
         if (!taken) {
+          turns?.gaveBack(leaseId);
           await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
           continue;
         }

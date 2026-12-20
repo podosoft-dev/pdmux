@@ -248,6 +248,14 @@ describe("[TC-PDMCP-129] a key cannot write a grant, or send one to another sess
       (nodes.find((node) => node.id === "pick") as WorkflowNode).config = { want: "idle", tags: ["prod"] };
     });
     expect(grantChange(granting(), repicked)?.reason).toMatch(/changes which session the approval gate grants to/);
+    // [TC-PDAUTO-504] The order hosts are tried in decides which session it is too, also when it only says the default.
+    for (const order of ["leastRecent", "listed"]) {
+      const reordered = granting((nodes) => {
+        (nodes.find((node) => node.id === "pick") as WorkflowNode).config = { want: "shell", order };
+      });
+      expect(grantChange(granting(), reordered)?.reason, order).toMatch(/changes which session the approval gate grants to/);
+      expect(() => assertGateKept(granting(), reordered), order).toThrow(AppException);
+    }
   });
 
   it("[TC-PDMCP-129] leaves a grant taken away, and edits elsewhere, alone", () => {

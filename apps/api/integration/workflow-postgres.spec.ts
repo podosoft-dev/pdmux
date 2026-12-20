@@ -1574,6 +1574,33 @@ describe("that a run began, on PostgreSQL", () => {
   });
 });
 
+describe("[TC-PDAUTO-504] a pick that goes round the hosts, on PostgreSQL", () => {
+  it("[TC-PDAUTO-504] reads its turns from the picks before it, a dry run's left out, and without an order takes the first host", async () => {
+    const hosts = [randomUUID(), randomUUID()];
+    const view = (id: string) => ({
+      id, label: id, online: true, enabled: true, tags: [], reportedAt: null,
+      sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } }],
+    });
+    const h = await harness(async () => answer("{}"), {
+      hosts: { list: async () => hosts.map(view), getView: async (_organizationId: string, id: string) => view(id), getById: async () => ({ organizationId: ORG }), heartbeatReceivedAt: () => null } as unknown as EngineDependencies["hosts"],
+      dispatch: {
+        lease: async () => ({ leaseId: randomUUID(), expiresAt: new Date(Date.now() + 60_000).toISOString() }),
+        releaseLease: async () => ({ released: true }), leasesOfRun: async () => [], renewLease: async () => undefined, setRunTags: async () => false,
+      } as unknown as EngineDependencies["dispatch"],
+    });
+    const save = async (config: Json): Promise<string> => (await h.service.create(ORG, OWNER, definition([{ id: "pick", type: "session.pick", config: { want: "shell", ...config } }], [["start", "pick"]]))).id;
+    const go = async (workflowId: string, dryRun = false): Promise<number> => {
+      h.clock.now += 60_000;
+      const { id } = await h.service.runManual(ORG, workflowId, OWNER, {}, { dryRun });
+      await h.settle();
+      return hosts.indexOf(String((await h.steps(id)).get("pick")?.output?.hostId));
+    };
+    const [round, listed] = [await save({ order: "leastRecent" }), await save({})];
+    expect([await go(round), await go(round), await go(round, true), await go(round), await go(round)]).toEqual([0, 1, 0, 0, 1]);
+    expect([await go(listed), await go(listed)]).toEqual([0, 0]);
+  });
+});
+
 describe("[TC-PDAUTO-424] an agent.run's place on its host, on PostgreSQL", () => {
   const JOB_HOST = "11111111-1111-4111-8111-111111111111";
   const flow = (): Json => definition([{ id: "work", type: "agent.run", config: { hostId: JOB_HOST, prompt: "Fix it", timeLimitMinutes: 60 } }], [["start", "work"]]);

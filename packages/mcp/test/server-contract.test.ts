@@ -1568,6 +1568,17 @@ describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are ther
     expect(of("workflow_create")).toMatch(/only a session somebody switched automated input on for/);
     expect(client.getInstructions()).toMatch(/takes only a session somebody switched it on for/);
   });
+
+  it("[TC-PDAUTO-504] which host a workflow's pick tries first, and that the order adds nothing to choose from", async () => {
+    const { client } = await connectFleet("admin");
+    const { tools } = await client.listTools();
+    for (const name of ["workflow_create", "workflow_update"]) {
+      const said = JSON.stringify(tools.find((tool) => tool.name === name));
+      expect(said, name).toMatch(/order says which host it tries first: listed \(the default, the order of the host list\)/);
+      expect(said, name).toMatch(/leastRecent, the host this workflow took a session on longest ago/);
+      expect(said, name).toMatch(/it only sorts the sessions that may be picked/);
+    }
+  });
 });
 
 describe("[TC-PDMCP-079] keys are pressed from a short list, and said to count as a person's", () => {

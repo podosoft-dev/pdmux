@@ -2492,7 +2492,9 @@
       },
       "order": {
         "oldest": "Oldest first",
-        "newest": "Newest first"
+        "newest": "Newest first",
+        "listed": "First in the host list (default)",
+        "leastRecent": "Longest unused by this workflow"
       },
       "stage": {
         "plan": "Planning",
@@ -2516,6 +2518,9 @@
       }
     },
     "typeFields": {
+      "session.pick": {
+        "order": "Host to try first"
+      },
       "handoff": {
         "message": "Message for whoever takes over"
       },
@@ -4098,6 +4103,9 @@
       }
     },
     "typeFieldHints": {
+      "session.pick": {
+        "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first."
+      },
       "agent.judge": {
         "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it. Every answer costs what one does.",
         "undecided": "Taken when two answers are level, or when the most frequent one needs every answer and did not get it."

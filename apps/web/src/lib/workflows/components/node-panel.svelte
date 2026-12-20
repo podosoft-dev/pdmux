@@ -50,7 +50,7 @@
     withSkip,
     saveOf,
     withSave,
-    CHOICE_DEFAULTS,
+    choiceDefault,
     choiceWritten,
     configWith,
     constraintText,
@@ -494,11 +494,11 @@
     <Input class="tap-target" {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => { const keys = answerKeysOf(event.currentTarget.value); setField(spec.name, keys); event.currentTarget.value = keys.join(", "); }} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs" data-testid="workflow-field-keys-hint">{fmt(copy.sheet.keysHint, { keys: answerKeyNames() })}</p>
   {:else if spec.widget === "select"}
-    {@const chosen = text(value) || CHOICE_DEFAULTS[spec.name] || ""}
+    {@const chosen = text(value) || choiceDefault(spec) || ""}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : choiceWritten(spec.name, next))}>
       <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.unset}</Select.Trigger>
       <Select.Content>
-        {#if !spec.field.required && !CHOICE_DEFAULTS[spec.name]}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
+        {#if !spec.field.required && !choiceDefault(spec)}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
         {#each spec.field.values ?? [] as option (option)}<Select.Item value={option}>{valueLabel(spec.name, option)}</Select.Item>{/each}
       </Select.Content>
     </Select.Root>

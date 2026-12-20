@@ -475,6 +475,8 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			program: { kind: 'string', maxLength: 32, pattern: WORKFLOW_PROGRAM_PATTERN },
 			hostIds: { kind: 'strings', maxLength: 64, pattern: UUID_PATTERN },
 			tags: { kind: 'strings', maxLength: 32, pattern: TAG_PATTERN },
+			/** Which of those hosts comes first; `listed` when left out. It never adds a host or a session to what may be picked. */
+			order: { kind: 'enum', values: ['listed', 'leastRecent'] },
 			keepFree: { kind: 'number', min: 0, max: 16 },
 			leaseTtlSec: { kind: 'number', min: 60, max: 14_400 },
 		},
