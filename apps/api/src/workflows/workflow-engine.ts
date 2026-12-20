@@ -139,7 +139,7 @@ import { hostAiFacts } from "../hosts/host-ai-facts";
 import type { HostView } from "../hosts/host-view";
 import type { LiveOutputs } from "../agents/live-output";
 import { agentRunCommand, agentRunWouldSend, hadConversation, HOST_JOB_CAPACITY, leftConversation, promptFits, standsInLine, totalOfJob, waitsForEarlier, waitsForHost, type AgentRunCommand, type ResumedConversation } from "./agent-run";
-import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps } from "./agent-run-jobs";
+import { AgentRunJobs, conversationBusy, dueNow, heldJob, JOB_LOST, JOB_START_FAILED, JOB_STEPS, jobHostKey, startsJob, type AgentRunDeps, type JobPlace } from "./agent-run-jobs";
 import { EgressError, type EgressResponse, type EgressSender } from "../http-connections/http-egress";
 import type { ResolvedConnection } from "../http-connections/http-connections.service";
 import { issueTrackerClient, systemClock, TrackerFailure, type IssueChange, type IssueQuery, type IssueRead, type IssueTrackerClient, type TrackerClock } from "../issue-trackers";
@@ -244,6 +244,8 @@ const DRY_FILES_SLICE = 50;
 /** How often, and how far apart, a late answer's cost waits for a step that is being worked on (`addLateCost`). */
 const LATE_COST_TRIES = 50;
 const LATE_COST_WAIT_MS = 100;
+/** After that, in the background, ten times as far apart, for as long as it takes the sweep to free a step whose loop died, and more. */
+const LATE_COST_LONG_TRIES = 600;
 /** How often a command's answer is written against the row as it was read, before it is written whatever moved (`writeAnswer`). */
 const ANSWER_TRIES = 10;
 const MISSED_WAKE_MS = 60_000;
@@ -591,6 +593,8 @@ export interface EngineDependencies {
   programs?(organizationId: string): Promise<readonly ProgramCaps[]>;
   /** How long a notice may take to be handed over, in ms (`NOTICE_WAIT_MS`); a test says less. */
   noticeWaitMs?: number;
+  /** How long a late cost waits between two looks at a step that is being worked on (`addLateCost`). */
+  lateCostWaitMs?: number;
   now?: () => number;
 }
 
@@ -4526,7 +4530,7 @@ export class WorkflowEngine {
       stderrBytes: Buffer.byteLength(result.stderr, "utf8"),
     };
     let audited: Record<string, unknown>[] = [call];
-    let released: string[] | null = [];
+    let released: JobPlace = [];
     const summary = {
       commandId,
       sent: result.sent,
@@ -4576,6 +4580,8 @@ export class WorkflowEngine {
         released = await this.addLateCost(stepId, commandId, verdict ?? reported, job);
       }
     }
+    // Written down, and into the audit, when the host says it again.
+    if (released === "later") return;
     // ⚠ THIS COMMAND'S PLACE, NOT THE STEP'S: when a person tried the step again, or a judge has asked its next question, the
     // step holds the place of the command that runs now. Giving that back, the host would run one more than it has places for.
     if (released?.length === 0) released = await this.deps.slots.releaseClaim(commandId);
@@ -4631,16 +4637,28 @@ export class WorkflowEngine {
    * An AI's answer, or a command's report, that came after its step had given it up, or after a person tried the step again:
    * what it cost still counts, and of a conversation's total what that grew by. Read again when the step moved meanwhile. ⚠ A LOOP THAT HOLDS THE STEP WRITES ITS WHOLE OUTPUT when it is done,
    * without what came since: the cost waits for it.
-   * Of a `job` its place on the host goes back with the cost; the answer is as `AutomationSlots.releaseWith` gives it, and nothing when nothing was written.
+   * Of a `job` its place on the host goes back with the cost (`JobPlace`), and stays when the step is worked on for too long. A command's
+   * answer comes once: its cost goes on waiting in this process, and the command's place does not wait for that.
    */
-  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown; conversationId?: unknown; totalCostUsd?: unknown }, job = false): Promise<string[] | null> {
+  private async addLateCost(stepId: string, commandId: string, late: { costUsd?: unknown; conversationId?: unknown; totalCostUsd?: unknown }, job = false): Promise<JobPlace> {
+    const waitMs = this.deps.lateCostWaitMs ?? LATE_COST_WAIT_MS;
+    const added = await this.tryLateCost(stepId, commandId, late, job, LATE_COST_TRIES, waitMs);
+    if (job || added !== "later") return added;
+    void this.tryLateCost(stepId, commandId, late, false, LATE_COST_LONG_TRIES, 10 * waitMs)
+      .then((then) => { if (then === "later") throw new Error("the step was worked on all the time"); })
+      .catch((error: unknown) => this.logger.warn(`A late cost was not counted step=${stepId}: ${String(error)}`));
+    return [];
+  }
+
+  /** `later` when the step was worked on at each of `most` tries. */
+  private async tryLateCost(stepId: string, commandId: string, late: { costUsd?: unknown; conversationId?: unknown; totalCostUsd?: unknown }, job: boolean, most: number, waitMs: number): Promise<JobPlace> {
     const total = conversationTotal(late);
     if (typeof late.costUsd !== "number" && !total) return [];
-    for (let tries = 0; tries < LATE_COST_TRIES; tries++) {
+    for (let tries = 0; tries < most; tries++) {
       const step = await this.repos.steps.findOne({ where: { id: stepId } });
       if (!step) return [];
       if (step.status === "running") {
-        await new Promise((next) => setTimeout(next, LATE_COST_WAIT_MS));
+        await new Promise((next) => setTimeout(next, waitMs));
         continue;
       }
       const run = total ? await this.repos.runs.findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
@@ -4655,7 +4673,7 @@ export class WorkflowEngine {
       if (!job) await write(this.repos.steps.manager);
       if (written || !released) return released;
     }
-    return [];
+    return "later";
   }
 
   /**

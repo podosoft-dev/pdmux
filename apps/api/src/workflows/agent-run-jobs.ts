@@ -43,6 +43,13 @@ export interface Closing {
   message: string;
 }
 
+/**
+ * What became of a job's place as its end was to be written: the places that were given back, none when there was nothing to write or the
+ * step is gone, and null when somebody else had given it back. `later`: the step is being worked on, and a cost written now would be lost.
+ * The place stays then, and with it what is needed to write it: its host is told to stop the job again within a minute, and says the end again.
+ */
+export type JobPlace = string[] | null | "later";
+
 /** What a job is told to do. */
 export interface JobCall {
   command: string;
@@ -87,8 +94,8 @@ export interface AgentRunDeps {
   wakePlaces(resources: string[]): Promise<void>;
   /** A step was closed here: its places and its live output go, and its run goes on. */
   closed(step: WorkflowStep): Promise<void>;
-  /** Counts what a job cost whose step gave it up, and gives its place back with that; as `releaseWith` answers, and nothing too when there is no cost. */
-  lateCost(stepId: string, jobId: string, said: Output): Promise<string[] | null>;
+  /** Counts what a job cost whose step gave it up, and gives its place back with that. */
+  lateCost(stepId: string, jobId: string, said: Output): Promise<JobPlace>;
   /** A command's job is over: its answer goes onto the step, or counts as what came too late, and its place goes back. False when its run is gone. */
   answered(step: WorkflowStep, hostId: string, result: ExecResult & { sent: boolean }): Promise<boolean>;
   /** Runs `write`, which puts an end onto the step, with what this job cost of all that its conversation did (`countingTotal`). */
@@ -389,12 +396,12 @@ export class AgentRunJobs {
     }
     const end = readAgentRunEnd(state);
     if (!end) return;
-    let released: string[] | null = [];
+    let released: JobPlace = [];
     if (step && waited) released = await this.deps.slots.releaseWith(jobId, (manager) => this.putEnd(manager, step, jobId, state, end));
     // ⚠ ASKED OF THE ROW, NOT OF WHAT WAS READ ABOVE: the step can have given the job up since.
     if (step && released?.length === 0) released = await this.gone(step, jobId, end, state.endedAt ? isoOf(state.endedAt) : null);
     // The same end, twice: whoever took the place wrote it, and does what follows.
-    if (!released) return;
+    if (!released || released === "later") return;
     this.deps.live?.forget(hostId, jobId);
     if (released.length > 0) await this.deps.wakePlaces(released);
     else released = await this.release(jobId);
@@ -423,7 +430,7 @@ export class AgentRunJobs {
    * A job is gone whose step had given it up: the step says so now, and what it cost counts. ⚠ WITH WHAT ANY FINISHED STEP KEEPS OF ITS JOB, the
    * folder above all: a later step that goes on in its conversation (`resume`) works there.
    */
-  private async gone(step: WorkflowStep, jobId: string, end: AgentRunEnd, endedAt: string | null): Promise<string[] | null> {
+  private async gone(step: WorkflowStep, jobId: string, end: AgentRunEnd, endedAt: string | null): Promise<JobPlace> {
     if (step.dispatchId !== jobId || !heldJob(step)) return this.deps.lateCost(step.id, jobId, end.said);
     for (let tries = 0; tries < PATCH_TRIES; tries++) {
       const now = await this.deps.steps.findOne({ where: { id: step.id, dispatchId: jobId } });
@@ -439,7 +446,7 @@ export class AgentRunJobs {
       });
       if (released?.length !== 0) return released;
     }
-    return [];
+    return "later";
   }
 
   /** A host's agent is back: it is asked about every job that is waited for, and told again to stop the others. */

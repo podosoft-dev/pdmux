@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 
 import { refusing, RUN_CONVERSATION, runHarnesses, STREAM, type RunHarness } from "./agent-run.fixture";
 import { engineFlow, HOST, ORG, OWNER } from "./engine.fixture";
+import { WorkflowStep } from "./workflow.entity";
 
 /**
  * The end of a job on a host (`agent.run`, a detached `host.exec`) that reaches the server more than once, or as it stops: what it
@@ -35,6 +36,24 @@ const stopsAt = async (h: RunHarness, write: Parameters<typeof refusing>[1], sta
   await h.later(6 * MINUTE);
 };
 const endings = (h: RunHarness): Json[] => h.audits.filter((entry) => ["workflow.exec", "workflow.agent-run"].includes(entry.action)).map((entry) => entry.metadata as Json).filter((row) => "exitCode" in row);
+/** Waits until `true`, or fails. */
+const until = async (is: () => Promise<boolean>): Promise<void> => {
+  for (let tries = 0; tries < 500; tries++) {
+    if (await is()) return;
+    await Bun.sleep(2);
+  }
+  throw new Error("It did not come to that");
+};
+/** Puts a run's step into the hands of a loop that is slow with it; what that returns puts it back. A late cost waits 1 ms between two looks here. */
+const busyStep = async (h: RunHarness) => {
+  h.engine["deps"].lateCostWaitMs = 1;
+  const steps = h.versions().manager.getRepository(WorkflowStep);
+  return async (runId: string): Promise<() => Promise<void>> => {
+    const { id, status } = await stepOf(h, runId);
+    await steps.update({ id }, { status: "running", updatedAt: new Date(h.clock.now) });
+    return async () => void (await steps.update({ id }, { status, updatedAt: new Date(h.clock.now) }));
+  };
+};
 const WRITES = ["DELETE ON automation_slots", "UPDATE ON workflow_steps"] as const;
 
 describe("a job's end as the server stops", () => {
@@ -98,6 +117,50 @@ describe("a job's end as the server stops", () => {
       expect((await stepOf(h, runId)).output).not.toHaveProperty("earlierCostUsd");
       expect(endings(h)).toHaveLength(1);
     }
+  });
+
+  it("[TC-PDAUTO-590] what came while the step was worked on for long is counted when that is over, once", async () => {
+    for (const [flow, stdout] of [[suite(), reports({ costUsd: 3 })], [claude(), NAMELESS]] as const) {
+      const h = await made();
+      const busy = await busyStep(h);
+      const { runId } = await h.start(flow);
+      await h.hear();
+      h.host.stubborn = true;
+      await h.later(63 * MINUTE);
+      await h.engine.retryStep(await h.run(runId), await stepOf(h, runId), (await h.run(runId)).revision, by);
+      await h.hear();
+      h.host.stubborn = false;
+      const state = endOf(h, { stdout });
+      const free = await busy(runId);
+      await h.engine.agentRuns.take(HOST, state);
+      // Nothing of it is written down yet, so its place is not given back, and says so.
+      expect(endings(h)).toHaveLength(0);
+      expect(await h.engine["deps"].slots.ofKind("job")).toHaveLength(1);
+      await free();
+      await h.later(MINUTE);
+      expect((await stepOf(h, runId)).output).toMatchObject({ previousAttempts: [{ costUsd: 3 }] });
+      expect((await stepOf(h, runId)).output).not.toHaveProperty("earlierCostUsd");
+      expect(endings(h)).toHaveLength(1);
+      expect(h.host.starts).toHaveLength(2);
+    }
+  });
+
+  it("[TC-PDAUTO-590] so is the cost of an ordinary command, whose answer comes once", async () => {
+    const h = await made();
+    const busy = await busyStep(h);
+    const { runId } = await h.start(engineFlow([{ id: "work", type: "host.exec", config: { hostId: HOST, command: "suite", execTimeoutMs: MINUTE, report: true } }], [["start", "work"]]));
+    await h.later(10 * MINUTE);
+    expect(await stepOf(h, runId)).toMatchObject({ status: "needs-attention", code: "EXEC_UNCONFIRMED" });
+    await h.engine.retryStep(await h.run(runId), await stepOf(h, runId), (await h.run(runId)).revision, by);
+    await h.hear();
+    expect(h.execs).toHaveLength(2);
+    const free = await busy(runId);
+    await Promise.race([h.answerExec(0, { stdout: reports({ costUsd: 3 }) }), until(async () => endings(h).length === 1)]);
+    const cost = async (): Promise<unknown> => ((await stepOf(h, runId)).output?.previousAttempts as Json[])[0]?.costUsd;
+    expect(await cost()).toBeUndefined();
+    await free();
+    await until(async () => (await cost()) === 3);
+    expect(endings(h)).toHaveLength(1);
   });
 
   it("[TC-PDAUTO-567] a host that says it twice at once, by itself and because it was asked, is heard once", async () => {
