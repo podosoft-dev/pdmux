@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { prepareMatch, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { muxActivitySchema, type ExecResult, type SessionCheckResult } from "@pdmux/protocol";
+import type { DataSource } from "typeorm";
 
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { LiveOutputs } from "../agents/live-output";
@@ -83,10 +84,9 @@ export function engineFlow(nodes: Json[], edges: Array<[string, string, string?]
   };
 }
 
-export async function engineHarness(options: { agentVersion?: string; tags?: string[]; jobs?: EngineDependencies["jobs"]; view?: () => Partial<HostView>; fleetPaused?: () => boolean; onChange?: () => void; moving?: boolean } = {}): Promise<EngineHarness> {
+export async function engineHarness(options: { agentVersion?: string; tags?: string[]; jobs?: EngineDependencies["jobs"]; view?: () => Partial<HostView>; fleetPaused?: () => boolean; onChange?: () => void; moving?: boolean; db?: DataSource } = {}): Promise<EngineHarness> {
   const root = await mkdtemp(join(tmpdir(), "pdmux-engine-"));
-  const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
-  await db.initialize();
+  const db = options.db ?? await createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true }).initialize();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
   /** `moving`: time passes between two looks at the clock, as it does. A write held to the time of a row it read long ago then misses. */
   const time = (): number => (options.moving ? ++clock.now : clock.now);

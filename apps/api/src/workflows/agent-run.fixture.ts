@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { agentJobStartSchema, agentJobStateSchema, type AgentJobStart, type AgentJobState } from "@pdmux/protocol";
+import type { DataSource } from "typeorm";
 
 import type { HostView } from "../hosts/host-view";
 import type { AgentRunDeps } from "./agent-run-jobs";
@@ -120,8 +121,11 @@ export interface RunHarness extends EngineHarness {
   jobId(): string;
 }
 
-/** Harnesses that are closed after each test; call once in a spec file's body. */
-export function runHarnesses(): (view?: () => Partial<HostView>) => Promise<RunHarness> {
+/**
+ * Harnesses that are closed after each test; call once in a spec file's body. `database` opens one for each harness, which closes it;
+ * without it each has its own SQLite file.
+ */
+export function runHarnesses(database?: () => Promise<DataSource>): (view?: () => Partial<HostView>) => Promise<RunHarness> {
   const open: EngineHarness[] = [];
   afterEach(async () => {
     for (const one of open.splice(0)) await one.close();
@@ -131,7 +135,7 @@ export function runHarnesses(): (view?: () => Partial<HostView>) => Promise<RunH
   return async (view) => {
     const host = new FakeHost();
     const fleet = { paused: false, told: 0 };
-    const h = await engineHarness({ jobs: host.port, fleetPaused: () => fleet.paused, onChange: () => { fleet.told += 1; }, moving: true, ...(view ? { view } : {}) });
+    const h = await engineHarness({ jobs: host.port, fleetPaused: () => fleet.paused, onChange: () => { fleet.told += 1; }, moving: true, ...(view ? { view } : {}), ...(database ? { db: await database() } : {}) });
     open.push(h);
     host.now = () => h.clock.now;
     const hear = async (): Promise<void> => {

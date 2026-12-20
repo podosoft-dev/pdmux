@@ -142,7 +142,9 @@ a fresh database and a populated `0.11.5` application schema. It checks transact
 execution, and compatibility with old writes omitting the new column. On the same server, in a
 database of its own made by the same migrations, it then runs the workflow engine's PostgreSQL spec
 (`apps/api/integration/workflow-postgres.spec.ts`): the paths the SQLite engine spec cannot see, such
-as the advisory lock that lets one run take an issue and what `jsonb` refuses. To repeat the same test with
+as the advisory lock that lets one run take an issue and what `jsonb` refuses. The specs beside it do the
+same for what two connections write at the same moment, such as one job's end heard twice
+(`job-locks-postgres.spec.ts`). To repeat the same test with
 a locally built final API image, run `bun tools/test-migration-upgrade.mjs <image>` after building the
 API (that runs the upgrade spec only: the engine spec needs the source). `bun tools/check-api-image-migrations.mjs <image>` inspects its embedded registry without a
 database or network; the release workflow runs this for each native image before publishing its tag.
