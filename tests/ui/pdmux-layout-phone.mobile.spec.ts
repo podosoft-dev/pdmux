@@ -61,35 +61,37 @@ test("[TC-PDWEB-133] a phone switches layouts from the session sheet, and only s
   await expect(sheet).toBeVisible();
   const section = sheet.getByTestId("phone-layout-section");
   await section.scrollIntoViewIfNeeded();
-  await expect(sheet.getByTestId("phone-layout-hint")).toHaveText("On a phone, a layout sets which terminals you move between and in what order.");
+  // What a layout is on a phone is behind the circled i of the heading.
+  const help = section.getByRole("button", { name: "Help: Layouts", exact: true });
+  await help.tap();
+  await expect(page.getByTestId("info-hint-content")).toHaveText("On a phone, a layout sets which terminals you move between and in what order.");
+  await help.tap();
+  await expect(page.getByTestId("info-hint-content")).toHaveCount(0);
   const items = sheet.getByTestId("phone-layout-item");
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toHaveAttribute("aria-current", "true");
   // Switching only: nothing here makes, renames or deletes a layout.
   for (const id of ["layout-menu-save-as", "layout-menu-rename", "layout-menu-delete", "layout-menu"]) await expect(sheet.getByTestId(id)).toHaveCount(0);
-  await expect(section.getByRole("button")).toHaveCount(2);
+  await expect(section.getByRole("button")).toHaveCount(3);
 
   // Fingertip rows, and nothing past the sheet's edge at 320 (a long name truncates in its row).
   const geometry = await section.evaluate((node) => {
     const sheetBox = node.closest("[data-testid='phone-session-sheet']")!.getBoundingClientRect();
-    const parts = [...node.querySelectorAll<HTMLElement>("h3, p, [data-testid='phone-layout-item']")];
+    const parts = [...node.querySelectorAll<HTMLElement>("h3, [data-testid='info-hint'], [data-testid='phone-layout-item']")];
     return {
       heights: [...node.querySelectorAll<HTMLElement>("[data-testid='phone-layout-item']")].map((item) => item.getBoundingClientRect().height),
       outside: parts.filter((part) => {
         const box = part.getBoundingClientRect();
         return box.left < sheetBox.left - 0.5 || box.right > sheetBox.right + 0.5 || box.width === 0;
       }).length,
-      wrappedHint: (() => {
-        const hint = node.querySelector<HTMLElement>("[data-testid='phone-layout-hint']")!;
-        return hint.scrollWidth > hint.clientWidth;
-      })(),
+      help: node.querySelector<HTMLElement>("[data-testid='info-hint']")!.getBoundingClientRect().height,
       sheetRight: sheetBox.right,
     };
   });
   test.info().annotations.push({ type: "measured 320x568, Chromium iPhone 13 emulation", description: JSON.stringify(geometry) });
   expect(Math.min(...geometry.heights), "a layout row under 44px").toBeGreaterThanOrEqual(44);
   expect(geometry.outside).toBe(0);
-  expect(geometry.wrappedHint).toBe(false);
+  expect(geometry.help, "the circled i under 44px").toBeGreaterThanOrEqual(44);
   expect(geometry.sheetRight).toBeLessThanOrEqual(320);
 
   // Switch: the panes and their order change, and the sheet closes.

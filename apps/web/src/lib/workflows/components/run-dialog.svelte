@@ -24,6 +24,7 @@
   import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import type { WorkflowRunView } from "../types";
@@ -93,14 +94,13 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content showCloseButton={false} data-testid="workflow-run-dialog" class="max-h-[90dvh] overflow-y-auto">
-    <Dialog.Header>
+  <Dialog.Content showCloseButton={false} onOpenAutoFocus={focusPastHint} data-testid="workflow-run-dialog" class="max-h-[90dvh] overflow-y-auto">
+    <Dialog.Header class="min-w-0">
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={PlayIcon} />{copy.run.title}</Dialog.Title>
       <Dialog.Description class="break-words">{name}</Dialog.Description>
     </Dialog.Header>
     {#if inputs.length > 0}
       <form class="grid gap-4" onsubmit={(event) => { event.preventDefault(); void start(); }}>
-        <p class="text-muted-foreground text-sm">{copy.run.description}</p>
         {#each inputs as input (input.key)}
           <div class="grid gap-1.5" data-testid="workflow-run-input" data-input={input.key}>
             <Label for={`run-${input.key}`}>{input.label}{input.required ? " *" : ""}</Label>
@@ -127,16 +127,14 @@
     {/if}
     <div class="grid gap-1.5 border-t pt-3" data-testid="workflow-run-dry">
       <div class="flex items-center justify-between gap-3">
-        <Label for="run-dry-run">{copy.dryRun.switch}</Label>
-        <Switch id="run-dry-run" checked={dryRun} onCheckedChange={(checked) => (dryRun = checked)} data-testid="workflow-run-dry-switch" />
+        <div class="flex items-center gap-1"><Label for="run-dry-run">{copy.dryRun.switch}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.dryRun.switch} text={dryRunFiles && issueFiles.saves ? copy.dryRun.switchHintFiles : copy.dryRun.switchHint} descriptionId="run-dry-run-help" /></span></div>
+        <Switch id="run-dry-run" aria-describedby="run-dry-run-help" checked={dryRun} onCheckedChange={(checked) => (dryRun = checked)} data-testid="workflow-run-dry-switch" />
       </div>
-      <p class="text-muted-foreground text-xs break-words">{dryRunFiles && issueFiles.saves ? copy.dryRun.switchHintFiles : copy.dryRun.switchHint}</p>
       {#if dryRun && issueFiles.saves}
         <div class="flex items-center justify-between gap-3 pt-1.5" data-testid="workflow-run-dry-files">
-          <Label for="run-dry-files">{copy.dryRun.filesSwitch}</Label>
-          <Switch id="run-dry-files" checked={dryRunFiles} onCheckedChange={(checked) => (dryRunFiles = checked)} data-testid="workflow-run-dry-files-switch" />
+          <div class="flex min-w-0 items-center gap-1"><Label for="run-dry-files">{copy.dryRun.filesSwitch}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.dryRun.filesSwitch} text={copy.dryRun.filesHint} descriptionId="run-dry-files-help" /></span></div>
+          <Switch id="run-dry-files" aria-describedby="run-dry-files-help" checked={dryRunFiles} onCheckedChange={(checked) => (dryRunFiles = checked)} data-testid="workflow-run-dry-files-switch" />
         </div>
-        <p class="text-muted-foreground text-xs break-words">{copy.dryRun.filesHint}</p>
         {#if issueFiles.judged && !dryRunFiles}<p class="text-xs break-words" data-testid="workflow-run-dry-files-unread">{copy.dryRun.filesUnread}</p>{/if}
       {/if}
       {#if dryRun}<p class="text-xs break-words" data-testid="workflow-run-dry-real">{copy.dryRun.stillReal}</p>{/if}

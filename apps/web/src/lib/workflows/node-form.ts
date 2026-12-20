@@ -574,7 +574,7 @@ export function hostCannot(type: string, host: ScopedHost | undefined): boolean 
  * program with no mode says so; plan first with
  * bypass on offer says what its plan mode does not ask about (Claude Code's own start
  * notice), since "plan" reads as "changes nothing yet" and here it is not held back by
- * prompts; the mode that never asks says so; every other choice keeps the line about Ask first.
+ * prompts; the mode that never asks says so; every other choice says what Ask first does not ask about.
  */
 export function permissionHint(chosen: string, program: { label: string; permissions: readonly string[] } | undefined, copy: Copy): string {
   if (chosen === "cli") return copy.sheet.permissionCli;
@@ -582,7 +582,7 @@ export function permissionHint(chosen: string, program: { label: string; permiss
   if (chosen === "planBypass") return copy.sheet.permissionPlanBypass;
   if (chosen === "auto") return copy.sheet.permissionAuto;
   if (chosen === "bypass") return copy.sheet.permissionBypass;
-  return copy.sheet.permissionHint;
+  return copy.sheet.permissionLimits;
 }
 
 /**

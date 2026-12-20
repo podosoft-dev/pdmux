@@ -77,7 +77,6 @@
 <Card.Root>
   <Card.Header>
     <Card.Title class="flex items-center gap-2"><LabelIcon icon={UserRoundPlusIcon} size="section" />{i18n.t.auth.createTitle}</Card.Title>
-    <Card.Description>{i18n.t.auth.createDesc}</Card.Description>
   </Card.Header>
   <Card.Content>
     <form class="flex flex-col gap-4" onsubmit={submit}>

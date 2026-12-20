@@ -30,6 +30,7 @@
   import PhoneHeadLabel from "./phone-head-label.svelte";
   import { joinIsolated, sessionRun, type TerminalTag } from "@pdmux/core";
   import SessionTerminateDialog from "./session-terminate-dialog.svelte";
+  import InfoHint from "./info-hint.svelte";
   import AllNotesLink from "#lib/notes/components/all-notes-link.svelte";
   import { SessionRowActions } from "./session-row-actions.svelte.js";
   import { useShellState } from "../shell-state.svelte.js";
@@ -221,8 +222,10 @@
     {#if layouts && layouts.presets.length > 1}
       {@const layoutCopy = i18n.t.dash.layouts}
       <section class="border-line-soft border-t py-1" aria-labelledby="phone-layouts-title" data-testid="phone-layout-section">
-        <h3 id="phone-layouts-title" class="text-muted-foreground px-4 pt-2 text-xs font-medium">{layoutCopy.title}</h3>
-        <p class="text-muted-foreground px-4 pt-0.5 pb-1 text-xs" data-testid="phone-layout-hint">{layoutCopy.phoneHint}</p>
+        <div class="flex min-w-0 items-center gap-1 px-4">
+          <h3 id="phone-layouts-title" class="text-muted-foreground min-w-0 text-xs font-medium">{layoutCopy.title}</h3>
+          <InfoHint label={layoutCopy.title} text={layoutCopy.phoneHint} />
+        </div>
         <ul data-testid="phone-layout-list">
           {#each layouts.presets as preset (preset.name)}
             {@const selected = preset.name === layouts.active}

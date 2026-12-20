@@ -32,6 +32,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { errorCode } from "#lib/dashboard/api.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { connectionsApi, type HttpConnectionBody, type HttpConnectionRow } from "#lib/workflows/connections.js";
@@ -137,6 +138,7 @@
     deployment: draft.kind === "jira" ? draft.deployment : null,
     siteUrl: draft.kind === "jira" && draft.siteUrl.trim() !== "" ? draft.siteUrl.trim() : null,
   }));
+  const title = $derived(row ? fmt(copy.dialog.titleEdit, { name: row.name }) : copy.dialog.titleNew);
   const savedNames = $derived(row?.headerNames ?? []);
   const problems = $derived(httpConnectionProblems(body, savedNames));
 
@@ -178,6 +180,7 @@
         <span class="text-muted-foreground shrink-0">{copy.title}</span>
         <span class="text-muted-foreground" aria-hidden="true">/</span>
         <span class="min-w-0 truncate font-medium">{row ? row.name : copy.dialog.titleNew}</span>
+        <InfoHint label={title} text={copy.dialog.description} />
       </div>
       {@render formBody()}
       <div class="border-line-soft flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3 max-[899px]:[&>*]:h-11 max-[899px]:[&>*]:flex-1" data-pdmux-popup-footer>
@@ -190,9 +193,12 @@
   <!-- Focus goes to the dialog, not its first field: on a phone a focused input raises the keyboard over the form. -->
   <Dialog.Content showCloseButton={false} bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-xl" data-testid="http-connection-dialog"
     onOpenAutoFocus={(event) => { event.preventDefault(); content?.focus(); }}>
-    <Dialog.Header class="border-b p-4 pr-12">
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={GlobeIcon} />{row ? fmt(copy.dialog.titleEdit, { name: row.name }) : copy.dialog.titleNew}</Dialog.Title>
-      <Dialog.Description>{copy.dialog.description}</Dialog.Description>
+    <Dialog.Header class="min-w-0 border-b p-4 pr-12">
+      <div class="flex min-w-0 items-center gap-1">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={GlobeIcon} /><span class="min-w-0 truncate">{title}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={title} text={copy.dialog.description} /></span>
+      </div>
+      <Dialog.Description class="sr-only">{copy.dialog.description}</Dialog.Description>
     </Dialog.Header>
     {@render formBody()}
 
@@ -212,17 +218,19 @@
         <Input id="http-connection-name" class="font-mono text-sm" value={draft.name} disabled={row !== null} aria-invalid={problemOf("name") !== null}
           oninput={(event) => { draft.name = event.currentTarget.value; }} />
         {#if problemOf("name")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("name")}</p>{/if}
-        <p class="text-muted-foreground text-xs">{copy.dialog.nameHint}</p>
+        <p class="text-muted-foreground text-xs">{copy.dialog.nameFixed}</p>
       </div>
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-kind">
-        <Label for="http-connection-kind">{copy.dialog.kind}</Label>
+        <div class="flex items-center gap-1">
+          <Label for="http-connection-kind">{copy.dialog.kind}</Label>
+          <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.dialog.kind} text={copy.dialog.kindHint} descriptionId="http-connection-kind-help" /></span>
+        </div>
         <Select.Root type="single" value={draft.kind} onValueChange={(value) => chooseKind(value as HttpConnectionKind)}>
-          <Select.Trigger id="http-connection-kind" class="w-full" data-testid="http-connection-kind">{copy.kinds[draft.kind]}</Select.Trigger>
+          <Select.Trigger id="http-connection-kind" class="w-full" aria-describedby="http-connection-kind-help" data-testid="http-connection-kind">{copy.kinds[draft.kind]}</Select.Trigger>
           <Select.Content>
             {#each HTTP_CONNECTION_KINDS as kind (kind)}<Select.Item value={kind} data-testid={`http-connection-kind-${kind}`}>{copy.kinds[kind]}</Select.Item>{/each}
           </Select.Content>
         </Select.Root>
-        <p class="text-muted-foreground text-xs">{copy.dialog.kindHint}</p>
       </div>
       {#if draft.kind === "jira"}
         <div class="grid content-start gap-1.5" data-testid="http-connection-field-deployment">
@@ -237,11 +245,13 @@
         </div>
       {/if}
       <div class="grid content-start gap-1.5" data-testid="http-connection-field-baseUrl">
-        <Label for="http-connection-url">{copy.dialog.baseUrl}</Label>
-        <Input id="http-connection-url" class="font-mono text-sm" value={draft.baseUrl} inputmode="url" aria-invalid={problemOf("baseUrl") !== null}
+        <div class="flex items-center gap-1">
+          <Label for="http-connection-url">{copy.dialog.baseUrl}</Label>
+          <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.dialog.baseUrl} text={copy.dialog.baseUrlHint} descriptionId="http-connection-url-help" /></span>
+        </div>
+        <Input id="http-connection-url" class="font-mono text-sm" value={draft.baseUrl} inputmode="url" aria-describedby="http-connection-url-help" aria-invalid={problemOf("baseUrl") !== null}
           oninput={(event) => { draft.baseUrl = event.currentTarget.value; }} />
         {#if problemOf("baseUrl")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("baseUrl")}</p>{/if}
-        <p class="text-muted-foreground text-xs">{copy.dialog.baseUrlHint}</p>
       </div>
       {#if draft.kind === "jira"}
         <div class="grid content-start gap-1.5" data-testid="http-connection-field-siteUrl">
@@ -249,7 +259,7 @@
           <Input id="http-connection-site" class="font-mono text-sm" value={draft.siteUrl} inputmode="url" placeholder="https://your-site.atlassian.net" aria-invalid={problemOf("siteUrl") !== null}
             oninput={(event) => { draft.siteUrl = event.currentTarget.value; }} />
           {#if problemOf("siteUrl")}<p class="text-status-danger text-xs" data-testid="http-connection-problem">{problemOf("siteUrl")}</p>{/if}
-          <p class="text-muted-foreground text-xs">{copy.dialog.siteUrlHint}</p>
+          <p class="text-muted-foreground text-xs">{copy.dialog.siteUrlWhen}</p>
         </div>
       {/if}
       <fieldset class="grid gap-2" data-testid="http-connection-field-methods">
@@ -265,7 +275,7 @@
       </fieldset>
       <fieldset class="grid gap-2" data-testid="http-connection-field-headers">
         <legend class="text-sm font-medium">{copy.dialog.headers}</legend>
-        <p class="text-muted-foreground text-xs">{copy.dialog.headersHint}</p>
+        <p class="text-muted-foreground text-xs">{copy.dialog.headersStored}</p>
         {#if authHint}<p class="text-muted-foreground text-xs" data-testid="http-connection-auth-hint">{authHint}</p>{/if}
         {#each draft.headers as header, index (index)}
           <div class="flex items-center gap-2" data-testid="http-connection-header-row">

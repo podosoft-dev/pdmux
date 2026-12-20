@@ -368,7 +368,7 @@
     {/if}
     <div class="ml-auto flex shrink-0 items-center gap-1 min-[900px]:gap-2">
       {#if access.trace}
-        <Button variant="outline" class="max-[899px]:hidden" onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} title={copy.trace.openHint} data-testid="workflow-trace">
+        <Button variant="outline" class="max-[899px]:hidden" onclick={() => (traceOpen ? closeTrace() : openTrace())} aria-pressed={traceOpen} data-testid="workflow-trace">
           <RouteIcon class="size-4" aria-hidden="true" />{copy.trace.open}
         </Button>
       {/if}

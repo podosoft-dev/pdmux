@@ -73,9 +73,7 @@
 
 <form class="grid gap-4" oninput={() => (saved = false)} onchange={() => (saved = false)} onsubmit={event => { event.preventDefault(); void save(); }} data-testid="terminal-settings-form">
   <Card.Root>
-    <!-- No card title: the settings window's head already names the tab. What the card would have
-         hidden behind a hint (where these settings apply) is the one line it says instead. -->
-    <Card.Header><Card.Description>{local ? text.scope : i18n.t.settingsDialog.browserScope}</Card.Description></Card.Header>
+    <!-- No card title: the settings window's head names the tab, and says where these settings apply. -->
     <Card.Content class="grid gap-5 sm:grid-cols-2">
       <div class="grid content-start gap-2">
         <div class="flex items-center gap-1"><Label for="terminal-font">{text.font}</Label><InfoHint label={text.font} text={text.fontHelp} /></div>
@@ -87,7 +85,7 @@
         {#if fontAccess}<Button type="button" variant="outline" size="sm" class="tap-target w-fit max-w-full whitespace-normal" disabled={fontsPending || pending} onclick={() => void readFonts()} data-testid="terminal-fonts-load">{fontsPending ? text.fontsLoading : fontsLoaded ? text.fontsRefresh : text.fontsLoad}</Button>{/if}
         {#if fontStatus}<p class="text-muted-foreground text-xs" role="status" data-testid="terminal-fonts-status">{fontStatus}</p>{/if}
       </div>
-      <div class="grid content-start gap-2"><div class="flex min-h-6 items-center pointer-coarse:min-h-11"><Label for="terminal-size">{text.fontSize}</Label></div><Input class="tap-target" id="terminal-size" type="number" min={8} max={32} step={1} bind:value={draft.fontSize} disabled={!ready || pending} data-testid="terminal-font-size" /></div>
+      <div class="grid content-start gap-2"><div class="flex items-center sm:min-h-6 sm:pointer-coarse:min-h-11"><Label for="terminal-size">{text.fontSize}</Label></div><Input class="tap-target" id="terminal-size" type="number" min={8} max={32} step={1} bind:value={draft.fontSize} disabled={!ready || pending} data-testid="terminal-font-size" /></div>
       <div class="grid content-start gap-2">
         <Label for="terminal-theme">{text.theme}</Label>
         <Select.Root type="single" value={draft.theme} onValueChange={value => { if (value === "pdmux" || value === "dracula" || value === "light") { draft.theme = value; saved = false; } }}><Select.Trigger class="tap-target w-full min-w-0" id="terminal-theme" disabled={!ready || pending} data-testid="terminal-theme"><span class="truncate">{text.themes[draft.theme]}</span></Select.Trigger><Select.Content>{#each ["pdmux", "dracula", "light"] as theme}<Select.Item value={theme}>{text.themes[theme as TerminalPreferences["theme"]]}</Select.Item>{/each}</Select.Content></Select.Root>

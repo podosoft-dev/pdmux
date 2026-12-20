@@ -30,6 +30,7 @@
   import { Button } from "#lib/components/ui/button/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import ConfirmActions from "#lib/popups/confirm-actions.svelte";
   import ConfirmFrame from "#lib/popups/confirm-frame.svelte";
@@ -240,10 +241,9 @@
     </div>
   {:else}
     <section class="flex flex-col gap-3" data-testid="team-shares-team">
-      <div>
-        <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={Share2Icon} size="section" />{copy.teamTitle}</h2>
-        <p class="text-muted-foreground text-sm">{fmt(copy.teamSubtitle, { team: team.name })}</p>
-        {#if canManage}<p class="text-muted-foreground text-sm" data-testid="team-shares-manager-note">{copy.managerNote}</p>{/if}
+      <div class="flex min-w-0 items-center gap-1">
+        <h2 class="flex min-w-0 items-center gap-2 text-base font-semibold"><LabelIcon icon={Share2Icon} size="section" />{copy.teamTitle}</h2>
+        {#if canManage}<InfoHint label={copy.teamTitle} text={copy.managerNote} />{/if}
       </div>
       <DataTable
         columns={sharedColumns}
@@ -280,9 +280,9 @@
     </section>
 
     <section class="flex flex-col gap-3" data-testid="team-shares-mine">
-      <div>
-        <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={FolderIcon} size="section" />{copy.mineTitle}</h2>
-        <p class="text-muted-foreground text-sm">{fmt(copy.mineSubtitle, { team: team.name })}</p>
+      <div class="flex min-w-0 items-center gap-1">
+        <h2 class="flex min-w-0 items-center gap-2 text-base font-semibold"><LabelIcon icon={FolderIcon} size="section" />{copy.mineTitle}</h2>
+        <InfoHint label={copy.mineTitle} text={fmt(copy.mineSubtitle, { team: team.name })} />
       </div>
       <DataTable
         columns={mineColumns}

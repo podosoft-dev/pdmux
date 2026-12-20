@@ -38,6 +38,7 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import DialogClose from "#lib/popups/dialog-close.svelte";
   import { MORE_BELOW, watchMoreBelow } from "#lib/dashboard/more-below.js";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { WINDOW_PHONE } from "#lib/popups/popup-classes.js";
   import { workflowsApi } from "../api";
@@ -108,6 +109,9 @@
     // The first field is the connection when there is one to choose: wait for the list before focusing.
     const read = loadConnections(questions.tracker);
     await tick();
+    // The pressed card is gone with its focus. Left to itself the window gives it to the first thing there is, the hint
+    // beside the title, and opens its text over the questions: until the list is here the first field that is has it.
+    form?.querySelector<HTMLElement>("[data-template-field]")?.focus();
     // ⚠ A LIST THAT COMES LATE FINDS THE PERSON IN A FIELD: the focus is theirs from their first key or press, or the rest
     // of what they type opens the connections. Where the focus stands says nothing: the window puts it in the form itself.
     const asked = form;
@@ -218,10 +222,12 @@
   });
 </script>
 
-{#snippet labelField(field: TemplateAnswerField, title: string, value: string, set: (next: string) => void, help?: string)}
+{#snippet labelField(field: TemplateAnswerField, title: string, value: string, set: (next: string) => void, help?: string, about?: string)}
   {@const problem = shown[field]}
   <div class="grid gap-1.5">
-    <Label for="template-{field}">{title}</Label>
+    {#if about}
+      <div class="flex items-center gap-1"><Label for="template-{field}">{title}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={title} text={about} descriptionId="template-{field}-about" /></span></div>
+    {:else}<Label for="template-{field}">{title}</Label>{/if}
     <Input
       id="template-{field}"
       class="tap-target"
@@ -230,7 +236,7 @@
       autocomplete="off"
       spellcheck={false}
       aria-invalid={problem ? "true" : undefined}
-      aria-describedby={problem ? `template-${field}-problem` : help ? `template-${field}-help` : undefined}
+      aria-describedby={[problem ? `template-${field}-problem` : help ? `template-${field}-help` : "", about ? `template-${field}-about` : ""].filter(Boolean).join(" ") || undefined}
       oninput={(event) => set(event.currentTarget.value)}
       data-template-field={field}
     />
@@ -244,20 +250,23 @@
     showCloseButton={false}
     class={[CENTRED, WINDOW_PHONE, asking ? ["flex flex-col overflow-hidden", low ? LOW_HEIGHT : QUESTIONS_HEIGHT] : "overflow-y-auto"]}
     style={placed}
+    onOpenAutoFocus={focusPastHint}
     data-testid="workflow-gallery"
     data-step={asking ? "questions" : "list"}
     data-low={low ? "" : undefined}
   >
     {#if asking}
       {@const questions = asking.questions}
-      <Dialog.Header class="shrink-0">
-        <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} />{copy.templates[asking.id].title}</Dialog.Title>
+      <Dialog.Header class="min-w-0 shrink-0">
+        <div class="flex min-w-0 items-center gap-1 pe-8">
+          <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} /><span class="min-w-0 truncate">{copy.templates[asking.id].title}</span></Dialog.Title>
+          <span class="-my-3 inline-flex"><InfoHint label={copy.templates[asking.id].title} text={copy.templates[asking.id].description} /></span>
+        </div>
+        <Dialog.Description class="sr-only" data-testid="template-description">{copy.templates[asking.id].description}</Dialog.Description>
       </Dialog.Header>
       <form bind:this={form} class="flex min-h-0 flex-1 flex-col {low ? 'gap-2' : 'gap-4'}" novalidate onsubmit={submit} data-testid="workflow-template-questions" data-template={asking.id}>
         <!-- Only this part scrolls; px-1 keeps the fields' focus rings inside it. -->
         <div bind:this={body} class="-mx-1 grid min-h-0 flex-1 content-start gap-4 overflow-y-auto px-1 pb-1 {MORE_BELOW}" data-testid="template-questions-body">
-        <!-- The template's description scrolls with the questions: with the keyboard open, a fixed one left the field no room. -->
-        <Dialog.Description data-testid="template-description">{copy.templates[asking.id].description}</Dialog.Description>
         <div class="grid gap-1.5">
           <Label for="template-connection">{words.connection}</Label>
           {#if connections === null}
@@ -295,7 +304,7 @@
         </div>
         {@render labelField("project", questions.tracker === "github" ? words.repository : words.projectKey, answers.project, (next) => (answers.project = next), questions.tracker === "github" ? words.repositoryHelp : words.projectKeyHelp)}
         <HowItRuns template={asking.id} bind:value={() => answers.runs ?? "alone", (next) => (answers.runs = next)} />
-        {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelHelp)}
+        {@render labelField("label", words.label, answers.label, (next) => (answers.label = next), alone ? words.labelHelpAlone : words.labelEmpty, words.labelHelp)}
         {@render labelField("author", words.author, answers.author ?? "", (next) => (answers.author = next), (alone ? words.authorHelpAlone : words.authorHelp)[questions.tracker])}
         {#if questions.progress}
           <div class="grid gap-3">
@@ -325,9 +334,12 @@
         </div>
       </form>
     {:else}
-      <Dialog.Header>
-        <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} />{words.title}</Dialog.Title>
-        <Dialog.Description>{words.description}</Dialog.Description>
+      <Dialog.Header class="min-w-0">
+        <div class="flex min-w-0 items-center gap-1 pe-8">
+          <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={LayoutTemplateIcon} /><span class="min-w-0 truncate">{words.title}</span></Dialog.Title>
+          <span class="-my-3 inline-flex"><InfoHint label={words.title} text={words.description} /></span>
+        </div>
+        <Dialog.Description class="sr-only">{words.description}</Dialog.Description>
       </Dialog.Header>
       <ul bind:this={list} class="grid gap-3 sm:grid-cols-2">
         {#each WORKFLOW_TEMPLATE_IDS as id (id)}

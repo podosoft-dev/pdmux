@@ -27,7 +27,7 @@
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import * as ToggleGroup from "#lib/components/ui/toggle-group/index.js";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
-  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { vmApi } from "./api";
   import { useVmPower } from "./power-controller.svelte";
@@ -245,6 +245,8 @@
     });
   }
 
+  const formTitle = $derived(editing ? fmt(i18n.t.vm.settings.form.titleEdit, { name: editing.name }) : i18n.t.vm.settings.form.titleNew);
+
   /** The name the server gives a connection left unnamed: the address's host. */
   const derivedName = $derived.by(() => {
     try {
@@ -280,8 +282,7 @@
 {#if providers && (providers.length > 0 || canManage)}
   <Card.Root class="shrink-0" data-testid="vm-providers">
     <Card.Header>
-      <Card.Title class="flex items-center gap-2"><ServerCogIcon class="size-4" aria-hidden="true" />{i18n.t.vm.settings.title}</Card.Title>
-      <Card.Description>{i18n.t.vm.settings.description}</Card.Description>
+      <Card.Title class="flex items-center gap-2"><ServerCogIcon class="size-4" aria-hidden="true" />{i18n.t.vm.settings.title}<span class="-my-3 inline-flex"><InfoHint label={i18n.t.vm.settings.title} text={i18n.t.vm.settings.description} /></span></Card.Title>
       {#if canManage}
         <Card.Action>
           <Button size="sm" onclick={openNew} data-testid="vm-provider-add">{i18n.t.vm.settings.add}</Button>
@@ -315,6 +316,7 @@
             {#if provider.caFingerprint}
               <p class="text-muted-foreground truncate font-mono text-xs" title={provider.caFingerprint}>{i18n.t.vm.settings.form.fingerprint}: {provider.caFingerprint}</p>
             {/if}
+            {#if canManage && provider.machineCount > 0}<p id={`vm-provider-in-use-${provider.id}`} class="text-muted-foreground text-xs" data-testid="vm-provider-in-use">{i18n.t.vm.settings.inUse}</p>{/if}
             <p class={`text-xs ${provider.lastErrorCode ? "text-status-danger" : "text-muted-foreground"}`} data-testid="vm-provider-status">{status(provider)}</p>
           </div>
           {#if canManage}
@@ -327,7 +329,7 @@
                 size="sm"
                 variant="destructive"
                 disabled={provider.machineCount > 0}
-                title={provider.machineCount > 0 ? fmt(i18n.t.vm.settings.inUse, { count: provider.machineCount }) : undefined}
+                aria-describedby={provider.machineCount > 0 ? `vm-provider-in-use-${provider.id}` : undefined}
                 onclick={() => { removing = provider; removeOpen = true; }}
                 data-testid="vm-provider-remove"
               >{i18n.t.vm.settings.remove}</Button>
@@ -341,10 +343,13 @@
 
 <Dialog.Root bind:open={formOpen}>
   <!-- The fields scroll between a fixed header and footer: on a short screen Save stays in view. -->
-  <Dialog.Content showCloseButton={false} class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="vm-provider-form">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={ServerCogIcon} />{editing ? fmt(i18n.t.vm.settings.form.titleEdit, { name: editing.name }) : i18n.t.vm.settings.form.titleNew}</Dialog.Title>
-      <Dialog.Description>{i18n.t.vm.settings.form.required}</Dialog.Description>
+  <Dialog.Content showCloseButton={false} class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="vm-provider-form" onOpenAutoFocus={focusPastHint}>
+    <Dialog.Header class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1 pe-8">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={ServerCogIcon} /><span class="min-w-0 truncate">{formTitle}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={formTitle} text={i18n.t.vm.settings.form.required} /></span>
+      </div>
+      <Dialog.Description class="sr-only">{i18n.t.vm.settings.form.required}</Dialog.Description>
     </Dialog.Header>
     <!-- Only what a connection cannot do without is open: the platform, the address and the
          token. Everything optional is folded, each fold saying in one line what it holds. -->
@@ -433,7 +438,7 @@
           <div class="grid gap-1.5"><Label for="vm-p-cores">{i18n.t.vm.settings.form.cores}</Label><Input id="vm-p-cores" bind:value={cores} inputmode="numeric" data-testid="vm-p-cores" /></div>
           <div class="grid gap-1.5"><Label for="vm-p-memory">{i18n.t.vm.settings.form.memory}</Label><Input id="vm-p-memory" bind:value={memoryGb} inputmode="decimal" data-testid="vm-p-memory" /></div>
           <div class="grid gap-1.5">
-            {@render tipped("vm-p-disk", i18n.t.vm.settings.form.disk, i18n.t.vm.settings.form.diskTip)}
+            <Label for="vm-p-disk">{i18n.t.vm.settings.form.disk}</Label>
             <Input id="vm-p-disk" bind:value={diskGb} inputmode="numeric" data-testid="vm-p-disk" />
           </div>
           <div class="grid gap-1.5 sm:col-span-2">
@@ -458,25 +463,25 @@
         {@render fold(i18n.t.vm.settings.form.advanced, null, advancedOpen, "vm-p-advanced", i18n.t.vm.settings.form.change)}
         <Collapsible.Content class="grid items-end gap-3 pt-3 sm:grid-cols-3">
           <div class="grid gap-1.5">
-            {@render tipped("vm-p-node", i18n.t.vm.settings.form.node, i18n.t.vm.settings.form.nodeTip)}
+            <Label for="vm-p-node">{i18n.t.vm.settings.form.nodeFor}</Label>
             <Input id="vm-p-node" bind:value={defaultNode} placeholder={i18n.t.vm.settings.form.nodeAuto} />
           </div>
           <div class="grid gap-1.5">
-            {@render tipped("vm-p-storage", i18n.t.vm.settings.form.storage, i18n.t.vm.settings.form.storageTip)}
+            <Label for="vm-p-storage">{i18n.t.vm.settings.form.storage}</Label>
             <Input id="vm-p-storage" bind:value={storage} placeholder={i18n.t.vm.settings.form.storageAuto} />
           </div>
           <div class="grid gap-1.5">
-            {@render tipped("vm-p-pool", i18n.t.vm.settings.form.pool, i18n.t.vm.settings.form.poolTip)}
+            <Label for="vm-p-pool">{i18n.t.vm.settings.form.pool}</Label>
             <Input id="vm-p-pool" bind:value={pool} placeholder={i18n.t.vm.settings.form.poolAuto} />
           </div>
           <div class="grid gap-1.5 sm:col-span-3 sm:grid-cols-2 sm:gap-3">
             <div class="grid gap-1.5">
               {@render tipped("vm-p-sleep-tag", i18n.t.vm.settings.form.sleepTag, i18n.t.vm.settings.form.sleepTagTip)}
-              <Input id="vm-p-sleep-tag" bind:value={sleepTag} placeholder="on-demand" data-testid="vm-p-sleep-tag" />
+              <Input id="vm-p-sleep-tag" bind:value={sleepTag} placeholder={i18n.t.vm.settings.form.sleepTagAuto} data-testid="vm-p-sleep-tag" />
             </div>
             <div class="grid gap-1.5">
               {@render tipped("vm-p-backup", i18n.t.vm.settings.form.backup, i18n.t.vm.settings.form.backupTip)}
-              <Input id="vm-p-backup" bind:value={backupStorage} placeholder="backups" />
+              <Input id="vm-p-backup" bind:value={backupStorage} placeholder={i18n.t.vm.settings.form.backupAuto} />
             </div>
           </div>
           <div class="grid gap-1.5 sm:col-span-3">

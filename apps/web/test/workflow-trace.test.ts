@@ -104,12 +104,12 @@ describe("[TC-PDWEB-291] what could not be filled in comes first, and the path m
     const failing = result.unfilled.filter((item) => item.fails);
     expect(failing.map((item) => item.nodeId)).toEqual(["clean"]);
     for (const { trace, words } of [{ trace: english.workflows.trace, words: english.workflows }, { trace: korean.workflows.trace, words: korean.workflows }]) {
-      expect(unfilledNotes(failing, words)).toEqual([trace.unfilledFails]);
+      expect(unfilledNotes(failing, words)).toEqual({ fails: trace.unfilledFails, help: null });
       // With one the trace was only not given, each kind has its own sentence; with none that fails, the note is as it was.
-      expect(unfilledNotes([...failing, { fails: false }], words)).toEqual([trace.unfilledFails, trace.unfilledRest]);
-      expect(unfilledNotes([{ fails: false }, { fails: false, marked: true }], words)).toEqual([trace.unfilledNote]);
+      expect(unfilledNotes([...failing, { fails: false }], words)).toEqual({ fails: trace.unfilledFails, help: trace.unfilledRest });
+      expect(unfilledNotes([{ fails: false }, { fails: false, marked: true }], words)).toEqual({ fails: null, help: trace.unfilledNote });
       // A text for a person goes out with a dash, which its own line says.
-      expect(unfilledNotes([{ fails: false, marked: true }], words)).toEqual([]);
+      expect(unfilledNotes([{ fails: false, marked: true }], words)).toEqual({ fails: null, help: null });
     }
   });
 

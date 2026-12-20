@@ -118,7 +118,7 @@
   <AiProgramDialog inline bind:open={dialogOpen} initial={editing.spec} rowId={editing.row?.id ?? null} builtin={editing.builtin} onSaved={() => void load()} />
 {:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="ai-programs">
-  <PageHeading icon={BotIcon} title={copy.title} help={copy.description}>
+  <PageHeading icon={BotIcon} title={copy.title}>
     {#if canManage}
       <Button class="tap-target" size="sm" onclick={() => open(null)} data-testid="ai-program-add"><PlusIcon class="size-4" />{copy.add}</Button>
     {/if}

@@ -19,6 +19,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { errorCode } from "#lib/dashboard/api.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { aiProgramsApi, type AiProgramRow } from "#lib/workflows/programs.js";
@@ -168,15 +169,19 @@
   const PATTERNS = ["readyPattern", "busyPattern", "waitingPattern", "promptPattern"] as const;
 </script>
 
-{#snippet field(key: keyof Draft & string, hint: string | null, mono: boolean, disabled = false, note: string | null = null)}
+{#snippet field(key: keyof Draft & string, hint: string | null, mono: boolean, disabled = false, note: string | null = null, help: string | null = null)}
   {@const problem = problemOf(key)}
   {@const said = note ?? (hint ? (copy.dialog as Record<string, string>)[hint] : null)}
   <div class="grid content-start gap-1.5" data-testid={`ai-program-field-${key}`}>
-    <Label for={`ai-program-${key}`}>{(copy.dialog as Record<string, string>)[key] ?? key}</Label>
+    <div class="flex items-center gap-1">
+      <Label for={`ai-program-${key}`}>{(copy.dialog as Record<string, string>)[key] ?? key}</Label>
+      {#if help}<span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={(copy.dialog as Record<string, string>)[key] ?? key} text={help} descriptionId={`ai-program-${key}-help`} /></span>{/if}
+    </div>
     <Input id={`ai-program-${key}`} class={mono ? "font-mono text-sm" : ""} value={String(draft[key])} {disabled} aria-invalid={problem !== null}
+      aria-describedby={[help && `ai-program-${key}-help`, said && `ai-program-${key}-note`].filter(Boolean).join(" ") || undefined}
       oninput={(event) => { (draft as Record<string, unknown>)[key] = event.currentTarget.value; }} />
     {#if problem}<p class="text-status-danger text-xs" data-testid="ai-program-problem">{problem}</p>{/if}
-    {#if said}<p class="text-muted-foreground text-xs">{said}</p>{/if}
+    {#if said}<p id={`ai-program-${key}-note`} class="text-muted-foreground text-xs">{said}</p>{/if}
   </div>
 {/snippet}
 
@@ -188,6 +193,7 @@
         <span class="text-muted-foreground shrink-0">{copy.title}</span>
         <span class="text-muted-foreground" aria-hidden="true">/</span>
         <span class="min-w-0 truncate font-medium">{title}</span>
+        <InfoHint label={title} text={copy.dialog.description} />
       </div>
       {@render formBody()}
       <div class="border-line-soft flex shrink-0 items-center justify-end gap-2 border-t px-5 py-3 max-[899px]:[&>*]:h-11 max-[899px]:[&>*]:flex-1" data-pdmux-popup-footer>
@@ -200,9 +206,12 @@
   <!-- Focus goes to the dialog, not its first field: on a phone a focused input raises the keyboard over the form. -->
   <Dialog.Content showCloseButton={false} bind:ref={content} tabindex={-1} class="flex max-h-[calc(100dvh-2rem)] flex-col gap-0 p-0 sm:max-w-2xl" data-testid="ai-program-dialog"
     onOpenAutoFocus={(event) => { event.preventDefault(); content?.focus(); }}>
-    <Dialog.Header class="border-b p-4 pr-12">
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BotIcon} />{title}</Dialog.Title>
-      <Dialog.Description>{copy.dialog.description}</Dialog.Description>
+    <Dialog.Header class="min-w-0 border-b p-4 pr-12">
+      <div class="flex min-w-0 items-center gap-1">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={BotIcon} /><span class="min-w-0 truncate">{title}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={title} text={copy.dialog.description} /></span>
+      </div>
+      <Dialog.Description class="sr-only">{copy.dialog.description}</Dialog.Description>
     </Dialog.Header>
     {@render formBody()}
 
@@ -223,21 +232,24 @@
           <Input id="ai-program-id" class="font-mono text-sm" value={draft.id} disabled={rowId !== null || builtin} aria-invalid={problemOf("id") !== null}
             oninput={(event) => { draft.id = event.currentTarget.value; }} />
           {#if problemOf("id")}<p class="text-status-danger text-xs" data-testid="ai-program-problem">{problemOf("id")}</p>{/if}
-          <p class="text-muted-foreground text-xs">{copy.dialog.idHint}</p>
+          <p class="text-muted-foreground text-xs">{copy.dialog.idFormat} {copy.dialog.idBuiltin}</p>
         </div>
         {@render field("label", null, false)}
       </div>
       {#each TEXT_FIELDS as entry (entry.key)}{@render field(entry.key, entry.hint, entry.mono)}{/each}
-      {@render field("exitText", null, true, false, builtinExit === null ? copy.dialog.exitTextHint : fmt(copy.dialog.exitTextBuiltin, { command: builtinExit }))}
-      <fieldset class="grid gap-3 border-t pt-4">
-        <legend class="text-muted-foreground pt-4 text-xs font-medium uppercase">{copy.dialog.detection}</legend>
-        <p class="text-muted-foreground text-xs">{copy.dialog.detectionHint}{builtin ? ` ${copy.dialog.detectionBuiltin}` : ""}</p>
+      {@render field("exitText", null, true, false, builtinExit === null ? copy.dialog.exitTextEmpty : fmt(copy.dialog.exitTextBuiltin, { command: builtinExit }), copy.dialog.exitTextHint)}
+      <div role="group" aria-labelledby="ai-program-detection" aria-describedby="ai-program-detection-help" class="grid gap-3 border-t pt-4">
+        <div class="flex items-center gap-1">
+          <h3 id="ai-program-detection" class="text-muted-foreground text-xs font-medium uppercase">{copy.dialog.detection}</h3>
+          <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.dialog.detection} text={copy.dialog.detectionHint} descriptionId="ai-program-detection-help" /></span>
+        </div>
+        <p class="text-muted-foreground text-xs">{copy.dialog.detectionFormat}{builtin ? ` ${copy.dialog.detectionBuiltin}` : ""}</p>
         {#each PATTERNS as key (key)}{@render field(key, null, true)}{/each}
         <Label class="flex items-center gap-2 font-normal">
           <Switch checked={draft.paste} onCheckedChange={(checked) => { draft.paste = checked; }} data-testid="ai-program-paste" />
           {copy.dialog.paste}
         </Label>
-      </fieldset>
+      </div>
     </form>
 {/snippet}
 

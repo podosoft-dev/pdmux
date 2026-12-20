@@ -33,7 +33,7 @@
       "removed": "Removed {name}",
       "saved": "Saved {name}",
       "tested": "{name} answered",
-      "inUse": "Machines still linked to this provider: {count}",
+      "inUse": "Unlink its machines to remove it.",
       "machines": "Machines: {count}",
       "newMachines": "New machines: {summary}",
       "neverTested": "Not tested yet",
@@ -56,9 +56,10 @@
         "fingerprint": "Trusted CA fingerprint",
         "defaults": "Defaults for new machines",
         "node": "Node",
+        "nodeFor": "Node for new machines",
         "template": "Template (node and id)",
-        "storage": "Storage",
-        "pool": "Pool",
+        "storage": "Storage for full copies",
+        "pool": "Pool for new machines",
         "vmidRange": "Id range",
         "cores": "Cores",
         "memory": "Memory (GB)",
@@ -75,8 +76,10 @@
         "poolAuto": "Automatic — pdmux if the cluster has it",
         "nodeAuto": "The template's node",
         "storageAuto": "The template's storage",
+        "sleepTagAuto": "Every machine can sleep",
+        "backupAuto": "No backup",
         "advanced": "Advanced",
-        "disk": "Disk (GB)",
+        "disk": "Disk, at least (GB)",
         "change": "Change",
         "required": "pdmux uses this platform's API to create machines from a template and to start, sleep, restart and delete them. The token is stored encrypted and never shown again.",
         "fullCloneTip": "Off: a linked clone that shares the template's disk — created in seconds and small. On: an independent full copy — slower, but the template can then be changed or removed, and it is required on storage that cannot link (plain LVM, for example).",
@@ -85,15 +88,11 @@
         "caSystem": "the system's trusted CAs",
         "caStored": "stored ({fingerprint})",
         "caNew": "the one pasted",
-        "nodeTip": "The node new machines are created on. Empty: the template's node.",
-        "storageTip": "Where a full copy puts its disk. Empty: the template's storage. A linked clone always stays beside its template.",
-        "poolTip": "The Proxmox pool new machines go in — the token's rights are usually granted on a pool. Empty: pdmux, when the cluster has a pool by that name.",
-        "sleepTagTip": "Only machines carrying this tag can be put to sleep. A sleeping machine makes its scheduled backup fail, so tag the machines you took out of the backup schedule; machines pdmux creates get the tag. Empty: every machine can sleep.",
-        "backupTip": "Before putting a machine to sleep, back it up to this storage when its newest backup is older than a day. Empty: no backup.",
-        "enrollUrlTip": "The address a new machine uses to reach this pdmux server. Empty: this server's own address. Set it when machines reach pdmux by another name than browsers do. Plain http is fine on a private network.",
+        "sleepTagTip": "A sleeping machine makes its scheduled backup fail, so tag the machines you took out of the backup schedule. Machines pdmux creates get the tag.",
+        "backupTip": "The machine is backed up only when its newest backup is older than a day.",
+        "enrollUrlTip": "The address a new machine uses to reach this pdmux server. Set it when machines reach pdmux by another name than browsers do. Plain http is fine on a private network.",
         "templateTip": "The template new machines are cloned from. Empty: the one tagged pdmux-template — none, or several, is asked rather than guessed.",
         "vmidRangeTip": "Ids pdmux may give new machines. An id used by another machine, or remembered by a backup, is skipped.",
-        "diskTip": "The boot disk is grown to this before the first boot. A template disk that is already larger is left as it is.",
         "show": "Show"
       },
       "perm": {
@@ -115,7 +114,6 @@
     },
     "section": {
       "title": "Virtual machine",
-      "description": "The machine behind this host, at its VM provider.",
       "provider": "Provider",
       "location": "Node",
       "vmid": "Machine id",
@@ -154,13 +152,9 @@
       "reset": "Force restart"
     },
     "hint": {
-      "wake": "Resumes the machine where it was put to sleep",
-      "start": "Powers the machine on",
-      "hibernate": "Saves memory to disk and stops; waking resumes it",
-      "shutdown": "Asks the guest to power off",
-      "reboot": "Asks the guest to restart",
-      "stop": "Cuts power at once — unsaved work in the guest is lost",
-      "reset": "Restarts at once — unsaved work in the guest is lost"
+      "hibernate": "Saves the memory to disk and stops the machine. Waking it resumes where it was.",
+      "stop": "Cuts power at once. Unsaved work in the guest is lost.",
+      "reset": "Restarts at once. Unsaved work in the guest is lost."
     },
     "operation": {
       "start": "Starting",
@@ -262,7 +256,7 @@
     },
     "reenroll": {
       "action": "Retry registration",
-      "hint": "Hands the machine a new registration code and restarts it",
+      "hint": "Retrying gives the machine a new registration code and restarts it.",
       "accepted": "Restarting {name} with a new registration code"
     }
   },
@@ -759,7 +753,8 @@
       "workingTree": "Working tree",
       "snapshotUnknown": "never collected",
       "stale": "stale",
-      "remoteNote": "PDMux reads the remote and never writes to the checkout, so the commits themselves are not here — run git fetch on that host to bring them in.",
+      "remoteNote": "PDMux reads the remote and never writes to the checkout, so the commits themselves are not here.",
+      "remoteFetch": "Run git fetch on that host to bring the commits in.",
       "error": "Collection failed: {message}",
       "loadFailed": "Could not load this repository",
       "noRoots": "No git repository paths on this host",
@@ -805,7 +800,8 @@
       "empty": "No hosts yet. Add one to get started.",
       "label": "Label",
       "address": "Address",
-      "addressHint": "Host or IP used to build service links (no port)",
+      "addressHint": "Used to build the links to its services.",
+      "addressFormat": "A host name or an IP address, without a port.",
       "description": "Description",
       "tags": "Tags",
       "tagsHint": "Comma separated",
@@ -825,7 +821,6 @@
       "removalIn": "Removal in {days}d",
       "addShort": "Add",
       "moveTitle": "Move to another account",
-      "moveIntro": "Move this host to another workspace without reinstalling its agent.",
       "moveAction": "Move host",
       "moveEmail": "Email of the account to move it to",
       "moveWarning": "\"{label}\" will leave this account's list and appear in theirs.",
@@ -839,7 +834,8 @@
     "fleet": {
       "title": "Fleet settings",
       "subtitle": "Collection and storage settings shared by these hosts.",
-      "scopeNote": "Changes apply to the hosts in the current workspace. Connected agents receive them immediately.",
+      "scopeNote": "Changes apply to the hosts in the current workspace.",
+      "appliesNow": "Connected agents receive changes immediately.",
       "save": "Save",
       "saving": "Saving…",
       "saved": "Fleet settings saved",
@@ -918,7 +914,7 @@
         },
         "workflowQuietRunRetentionDays": {
           "label": "Workflow runs that only checked, kept (days)",
-          "why": "Removes workflow runs that only checked: they succeeded and sent, changed and asked nothing. Runs that did something are kept 30 days, and a check is never kept longer than that. The newest check of each workflow is always kept. Lists and counts leave these runs out."
+          "why": "Removes workflow runs that only checked: they succeeded and sent, changed and asked nothing. Runs that did something are kept 30 days, and a check never longer; the newest check of each workflow is always kept. Lists and counts leave these runs out."
         },
         "sessionNoteRetentionDays": {
           "label": "Session notes kept (days)",
@@ -966,7 +962,7 @@
         },
         "agentHooks": {
           "label": "Install hooks automatically",
-          "hint": "Agents add their hooks to Claude Code and opencode by themselves, in one folder of their own; your settings file is not changed. Turning this off stops that on every host of the organization, and agents take out the hooks they installed. Hooks a person installed stay. A host can also turn it off on its own."
+          "hint": "Agents add their hooks to Claude Code and opencode by themselves, in one folder of their own; your settings file is not changed. Turning this off removes the hooks agents installed on every host of the organization, and keeps the ones a person installed. A host can also turn it off on its own."
         },
         "automatedInputDefault": {
           "label": "Allow automated input in every session",
@@ -1011,7 +1007,8 @@
       "disconnectedToast": "Cloudflare disconnected",
       "apiToken": "Cloudflare API token",
       "apiTokenPlaceholder": "Token with Tunnel, DNS, and Access permissions",
-      "permissions": "Required: Cloudflare Tunnel Edit, DNS Edit, and Access Apps and Policies Write. The token is encrypted at rest and is never returned to the browser.",
+      "permissions": "Required: Cloudflare Tunnel Edit, DNS Edit, and Access Apps and Policies Write.",
+      "tokenHelp": "The token is encrypted at rest and is never returned to the browser.",
       "discover": "Check token",
       "discovering": "Checking…",
       "zone": "Zone",
@@ -1026,7 +1023,7 @@
       "disconnectTitle": "Disconnect Cloudflare",
       "disconnectWarning": "Active service exposures must be removed first. Type Cloudflare to remove the stored connection and its unused tunnels.",
       "readOnly": "A fleet administrator can connect Cloudflare for this fleet.",
-      "dedicatedTunnelNote": "PDMux creates one remotely managed tunnel for each host. It never attaches routes to a shared tunnel.",
+      "dedicatedTunnelNote": "PDMux creates one remotely managed tunnel for each host and never attaches routes to a shared one.",
       "exposure": "External access",
       "notExposed": "Not exposed",
       "protected": "Access protected",
@@ -1122,8 +1119,7 @@
     },
     "hooks": {
       "title": "Hooks",
-      "hint": "Hooks are small scripts a coding CLI runs at fixed moments. The agent installs them in a folder of its own and never edits your settings file. Hooks a person installed by hand are used as they are.",
-      "intro": "Hooks are signals a coding CLI sends to the pdmux agent when its turn ends or it waits for an answer. Without them the agent guesses from the screen, which can be late or wrong.",
+      "hint": "Hooks are small scripts a coding CLI runs when its turn ends or it waits for an answer; without them the agent guesses that from the screen, which can be late or wrong. The agent installs them in a folder of its own and never edits your settings file. Hooks a person installed by hand are used as they are.",
       "noSignal": "No signal yet. Restart Claude sessions that were already open, or type /reload-plugins in them.",
       "checked": "Checked {time}",
       "notReported": "This host's agent has not reported its hooks yet.",
@@ -1213,7 +1209,7 @@
       "status": "Status",
       "found": "OK",
       "pending": "Checking",
-      "pendingHint": "The agent has not scanned this path yet. The git pass runs on a timer, so this can take up to {sec} seconds.",
+      "pendingHint": "The agent scans on a timer. This can take up to {sec} seconds.",
       "missing": "Not found",
       "empty": "No repositories",
       "off": "Off",
@@ -1252,7 +1248,7 @@
         "system-port": "system port",
         "system-process": "system process"
       },
-      "pickIntro": "Pick a port this host is listening on, or type one below.",
+      "pickTitle": "Ports this host is listening on",
       "pick": "Use this",
       "unreported": "This host's agent is too old to report listening ports — it said nothing, which is not the same as finding none. Update the agent to see them here.",
       "search": "Filter by port or process",
@@ -1307,7 +1303,8 @@
       "expiryLabel": "Expiry",
       "expiryNever": "Never",
       "expiryDays": "{days} days",
-      "expiryHint": "A host's agent cannot renew its own credential, so a real machine takes “Never”. Pick a length only for an agent you know is temporary — it then stops on its own instead of keeping a working key forever.",
+      "expiryHint": "A host's agent cannot renew its own credential. Pick a length only for an agent you know is temporary, so that it does not keep a working key forever.",
+      "expiryEnds": "The agent stops when its token expires. Choose “Never” for a machine you keep.",
       "expired": "expired",
       "expiresOn": "until {date}"
     },
@@ -1328,7 +1325,6 @@
     },
     "mcp": {
       "title": "Coding CLI access",
-      "intro": "Connect Codex or Claude Code to this host.",
       "endpoint": "MCP endpoint",
       "osTitle": "That machine's OS",
       "osLinux": "Linux",
@@ -1569,7 +1565,7 @@
       "delete": "Delete",
       "limit": "You can keep up to {max} layouts. Delete one to save a new one.",
       "createTitle": "Save as new layout",
-      "createHint": "Saves the terminals on screen now. Later changes on this screen are saved to the new layout.",
+      "createHint": "Later changes on this screen are saved to the new layout.",
       "renameTitle": "Rename layout",
       "name": "Name",
       "nameHint": "1 to {max} characters. Two layouts cannot have the same name.",
@@ -1580,12 +1576,19 @@
       "failed": "The layout could not be saved. Try again.",
       "deleteTitle": "Delete this layout?",
       "deleteWarning": "\"{name}\" is deleted on every screen. Screens that show it move to the Default layout. The terminals keep running.",
-      "builtInNote": "The Default layout is built in. It cannot be renamed or deleted.",
+      "builtInNote": "The Default layout cannot be renamed or deleted.",
       "gone": "The layout on this screen was deleted on another screen. Showing the Default layout.",
       "phoneHint": "On a phone, a layout sets which terminals you move between and in what order."
     }
   },
   "settings": {
+    "phoneNumberNeeds": "Connect an SMS provider for real delivery.",
+    "teamsNeeds": "Needs Organizations on.",
+    "socialDialogAbout": "Paste the OAuth client ID and secret from the provider's console, then enable it.",
+    "appliesNow": "Applied immediately.",
+    "socialAbout": "Paste OAuth credentials to enable sign-in with a provider. Secrets are stored encrypted.",
+    "autoLogoutDialogReach": "The policy applies to every account and open browser tab.",
+    "smtpAbout": "Outgoing mail for sign-in links, verification, and invitations.",
     "mcpEnabled": "MCP (Model Context Protocol)",
     "mcpEnabledDesc": "Lets a coding CLI reach PDMux over /mcp with a token. Turning this off makes /mcp answer 404 for every caller. Existing tokens work again when it is re-enabled.",
     "automationEnabled": "Automated input into sessions",
@@ -1593,11 +1596,16 @@
     "workflowsEnabled": "Workflows",
     "workflowsEnabledDesc": "Lets saved workflows start runs: from a button, a schedule or a webhook. Off: workflows can still be read, edited and cancelled, but no run starts and no step runs. Their session steps also need automated input into sessions.",
     "teamSharing": "Team sharing",
-    "teamSharingDesc": "Lets people open their own hosts, terminal sessions and workflows to a team they are in, from the Sharing tab of the team. Off: nothing is shared and every share is hidden. The shares are kept and come back when it is turned on again."
+    "teamSharingDesc": "Lets people open their own hosts, terminal sessions and workflows to a team they are in, from the Sharing tab of the team. Off: nothing is shared and every share is hidden. The shares are kept and come back when it is turned on again.",
+    "accountDeletion": "Let people delete their own account",
+    "signupApprovalOff": "Off: people who sign up from then on get in without approval.",
+    "signInAbout": "Magic links, email one-time codes and passkeys sign a person in without a password. Social login works once the OAuth credentials of a provider are entered.",
+    "securityAbout": "Two-factor authentication uses codes from an authenticator app (TOTP) and backup codes. The breached-password check refuses passwords found in Have I Been Pwned. The audit log keeps security-relevant actions.",
+    "advancedAbout": "API keys are personal keys people make for scripts and other programs. An organization holds members, invited by email; teams divide the members of an organization."
   },
   "agentAuth": {
     "title": "Agent refusals",
-    "intro": "Agents the gateway is turning away. One row per reason, host and source address — an agent that has lost its credential retries forever, so these are counted rather than listed one attempt at a time.",
+    "intro": "Agents the server turned away, one row for each reason, host and source address. An agent that has lost its credential keeps trying, so its attempts are counted instead of listed one by one.",
     "reason": "Reason",
     "host": "Host",
     "source": "Source",
@@ -1673,7 +1681,7 @@
       "font": "Font",
       "systemFont": "System monospace",
       "customFont": "Custom font",
-      "fontHelp": "Read the fixed-width fonts installed on this device. On the web, allow font access when your browser asks. Fonts are neither bundled nor downloaded from the server. Custom font accepts another installed family name; unavailable fonts use the default monospace font.",
+      "fontHelp": "The list holds the fixed-width fonts installed on this device; on the web, allow font access when your browser asks. Custom font takes the name of another installed font. A font that is not installed is drawn as the default monospace font.",
       "fontsLoad": "Load installed fonts",
       "fontsRefresh": "Refresh installed fonts",
       "fontsLoading": "Reading fonts…",
@@ -1777,7 +1785,8 @@
   },
   "sessionRename": {
     "title": "Rename session",
-    "description": "Change the session name for everyone viewing this host. Running programs stay open.",
+    "description": "Change the session name for everyone viewing this host.",
+    "programsHelp": "Running programs stay open.",
     "name": "Session name",
     "hint": "Use 1–32 letters (A–Z, a–z), numbers, underscores or hyphens.",
     "saving": "Saving…",
@@ -1982,8 +1991,9 @@
       "authorHelp": {"github": "A GitHub login. Empty: issues by anybody.", "jira": "A Jira account id, not the name it shows. Empty: issues by anybody."},
       "authorHelpAlone": {"github": "Picks only issues this person wrote (a GitHub login).", "jira": "Picks only issues this person wrote (a Jira account id, not the name it shows)."},
       "needsFilter": {"github": "Write a label or an author to create it: anybody can write an issue in a public repository.", "jira": "Write a label or an author to create it: anybody who can create issues in the project could give the CLI work."},
-      "labelHelp": "Empty: every open issue. pdmux only reads this label; it never adds or removes it.",
-      "labelHelpAlone": "Picks only issues with this label. pdmux never adds or removes it.",
+      "labelHelp": "pdmux only reads this label; it never adds or removes it.",
+      "labelEmpty": "Empty: every open issue.",
+      "labelHelpAlone": "Picks only issues with this label.",
       "progress": "Record progress with labels",
       "progressHelp": "pdmux changes only the labels written here. Each one is optional.",
       "started": "When work starts",
@@ -2114,7 +2124,6 @@
     },
     "run": {
       "title": "Run this workflow",
-      "description": "The inputs this run starts with.",
       "submit": "Run",
       "started": "Started a run",
       "yes": "Yes",
@@ -2217,7 +2226,7 @@
       "optionDefault": "Option {n}",
       "defaultApprove": "Approve",
       "defaultReject": "Reject",
-      "languagesHint": "What a reader of that language sees instead. Leave a box empty to show the words above.",
+      "languagesEmpty": "Leave a box empty to show the words above.",
       "triggerType": "Trigger type",
       "anyHost": "Any host in scope",
       "unset": "Not set",
@@ -2237,10 +2246,9 @@
       "modelSuggestions": "Models",
       "modelUse": "Use “{model}”",
       "modelClear": "Program default",
-      "effortHint": "Program default sends no effort flag.",
       "effortNotSupported": "{program} has no effort setting.",
       "permissionDefault": "Ask first",
-      "permissionHint": "Ask first starts the program in its mode that asks before it edits a file or runs a command. What the account's settings already allow still runs without a question, such as the commands on Claude Code's allow list or the commands that only read files in Codex. A program with no such mode, such as opencode, or any program on a host with an older agent, starts on its own settings, which on some accounts never ask.",
+      "permissionLimits": "Ask first does not ask about what the account's settings already allow, such as the commands on Claude Code's allow list or the commands that only read files in Codex. A program with no such mode, such as opencode, or any program on a host with an older agent, starts on its own settings, which on some accounts never ask.",
       "permissionLimited": "{program} has no other permission mode.",
       "permissionPlanBypass": "In this mode the program does not ask before most commands or edits, even while it plans: Claude Code says so when the session starts. Approving the plan with its first choice stops all asking for the rest of the session.",
       "permissionAuto": "Fewer questions: the CLI judges each command itself. It may stop a risky command, but it also runs one the prompt asks for. Put what must not happen without a person behind an approval step.",
@@ -2273,16 +2281,16 @@
       "removeChoice": "Remove answer {label}",
       "skipOn": "Pass over issues already taken or tried",
       "skipHeld": "Another run holds the issue",
-      "skipAttempts": "Most tries",
+      "skipAttempts": "Most tries for one issue",
       "skipCooldown": "Wait after a try (minutes)",
-      "skipAttemptsHint": "How many times this workflow may try one issue. Empty is no limit.",
+      "skipAttemptsEmpty": "Empty is no limit.",
       "skipCount": "Endings that count as a try",
-      "skipCountHint": "A run that ends any other way is no try. Without \"Succeeded\", an issue the search still finds starts again after every wait below.",
+      "skipCountHint": "Without \"Succeeded\", an issue the search still finds starts again after every wait below.",
       "skipReset": "Count again when the issue changes",
-      "skipResetHint": "If anyone changes the issue after this workflow's last run about it ended, its tries are counted from the start again. A bot's comment is a change too.",
+      "skipResetHint": "A bot's comment is a change too.",
       "skipResetRest": "The wait after a try is under {minutes} minutes. A bot that keeps changing the issue would start it again each time, so {minutes} minutes or more is safer.",
       "skipCreated": "Only issues made after this was turned on",
-      "skipCreatedHint": "Passes over issues made before the workflow was last turned on. Turning it off and on again starts from that moment, so issues made while it was off are passed over too. Saving the workflow does not change it.",
+      "skipCreatedHint": "After it is turned off and on again, issues made while it was off are passed over too.",
       "skipCreatedAt": "Last turned on: {time}",
       "skipCreatedNever": "This workflow has never been turned on, so it finds no issue yet.",
       "findLooks": "only looks",
@@ -2290,9 +2298,10 @@
       "skipOff": "Looks at every issue the search finds.",
       "saveOn": "Save the issue to a host",
       "saveOff": "Reads the issue and keeps it in the run only.",
-      "saveGate": "Saving writes files to a host, so it needs the same authority as running a command there. A run whose owner may not stops at this step.",
+      "saveGate": "Saving needs the same authority as running a command on that host. A run whose owner does not have it stops at this step.",
       "saveFolder": "Folder in the home folder",
-      "saveFolderHint": "Relative to the account's home folder, without .. Empty is a new folder for each run. A file already there stops the step; nothing is replaced.",
+      "saveFolderHint": "A file already there stops the step; nothing is replaced.",
+      "saveFolderFormat": "Relative to the account's home folder, without “..”. Empty is a new folder for each run.",
       "saveAttachments": "Also save the attached files",
       "saveMaxFile": "Largest file (MiB)",
       "saveMaxFiles": "Most files",
@@ -2307,17 +2316,18 @@
       "addFact": "Add a fact",
       "removeFact": "Remove {label}",
       "factsMax": "An approval lists at most {max} facts.",
-      "factsHint": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”.",
       "approverAdd": "Add someone who may also answer",
       "approverRemove": "Remove {name}",
       "approverLeft": "Left the organization",
       "approversNone": "Only the run’s owner and administrators may answer.",
       "approversMax": "An approval names at most {max} people.",
-      "approversHint": "The run’s owner and administrators can always answer, and the people here can answer too. Naming someone does not notify them by itself, and only a person signed in may answer.",
+      "approversHint": "Naming someone here does not notify them.",
       "membersFailed": "Could not load the members, so who has left the organization is not known.",
-      "optionGrantsHint": "An answer can grant permissions, such as push-main, to the session below. Separate names with commas. Only a person signed in on the run’s page can choose such an answer, and the permissions end when the run lets go of the session.",
+      "optionGrantsHint": "An answer can grant permissions to the session below.",
+      "optionGrantsWho": "Separate names with commas, such as push-main. Only a person signed in on the run’s page can choose such an answer, and the permissions end when the run lets go of the session.",
       "outcomeName": "Outcome name",
-      "outcomeLabels": "Names in other languages. A reader of that language sees this instead of the name; an empty box shows the name.",
+      "outcomeLabels": "Names in other languages",
+      "outcomeLabelsEmpty": "An empty box shows the name.",
       "outcomeLabelIn": "{name} in {language}",
       "outcomePattern": "Pattern",
       "addOutcome": "Add an outcome",
@@ -2330,35 +2340,45 @@
       "questionsRules": "What to go by",
       "questionsRulesPlaceholder": "Left empty, the AI goes by what the task is for",
       "questionsMax": "Most times to ask the AI",
-      "questionsPersonMinutes": "Minutes to wait for a person",
-      "questionsPersonMinutesHelp": "How long a question the AI gives to a person waits for an answer in the session. Empty: until the step's time limit.",
+      "questionsPersonMinutes": "Minutes a question left to a person waits",
+      "questionsPersonMinutesEmpty": "Empty: until the step's time limit.",
       "defaultTaskNudge": "Write the result of your task to {{ task.resultPath }} now, as the task asked. Create its folder if it is missing.",
-      "hostCannotRunClaude": "Claude cannot be run without a screen on a Windows host. Choose a Linux or macOS host."
+      "hostCannotRunClaude": "Claude cannot be run without a screen on a Windows host. Choose a Linux or macOS host.",
+      "valueNotRunMessage": "In the message, the value of a step that has not run is written as —.",
+      "valueNotRunComment": "In the comment, the value of a step that has not run is written as —."
     },
     "fieldHints": {
-      "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. A command may never end: with a dev server left on, “Commands too” waits until the step's time limit. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
+      "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
       "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them only where somebody switched automated input on for that session in its pane menu.",
-      "readOnly": "Mark a command that only looks: a run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting), and pdmux cannot check the mark.",
-      "report": "For a script of your own that runs an AI. When it prints a line like this to its standard output, the run shows that cost and where the conversation is kept: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know. On another attempt, report only what is new.",
-      "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. The command may then run twice, so turn it on only for one that may. Off: the run waits for a person.",
-      "assignee": "Replaces whoever the issue is assigned to. GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee; on GitHub it takes off every assignee. The step fails if the tracker does not do it.",
-      "comments": "Reads this many of the latest comments, oldest first. Empty reads 10; the most is 50. A comment is cut at 8,000 characters and all of them together at 64,000.",
+      "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. Off: the run waits for a person.",
+      "assignee": "Replaces whoever the issue is assigned to. On GitHub, @none takes off every assignee. The step fails if the tracker does not do it.",
       "attachments": "Lists the names and links of the attached files. Nothing is downloaded unless you also save the issue to a host. GitHub has no list: these are the uploaded files linked in the description and the comments.",
-      "choices": "The coding CLI answers with one of these IDs; each ID is a branch you connect to a next step. An ID is lowercase letters, digits and dashes. The label is what the graph shows; left empty, it shows the ID.",
-      "withoutLabels": "Leaves out an issue that has any of these labels, such as one that marks it as on hold or done.",
-      "fromMembers": "GitHub only. Finds only issues opened by the repository's owner or a member of its organization. People from outside are left out, also those who were given access to the repository. The account of the connection must be able to see the organization's members, or GitHub does not say who is one and their issues are left out too.",
-      "peek": "Only says whether there is an issue. It does not become this run's issue, so another workflow can still take it, and a run that only looks is kept out of the run list.",
-      "recentMinutes": "Finds only what became something to do this many minutes ago or later: a new issue, one opened again (on Jira, one whose status changed), or, on GitHub, one given a label above. Empty asks about every open issue. Make it longer than the schedule, since a tracker may show a change late.",
+      "recentMinutes": "Finds a new issue, one opened again (on Jira, one whose status changed), or, on GitHub, one given a label above.",
       "skip": "An issue is passed over when another run holds it, when this workflow has tried it as many times as allowed, or when its last try ended too recently. For another try: continue that run, or start a run by hand with the issue as its subject.",
-      "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything. Leave it empty to wait up to seven days and then fail.",
-      "remindAfterMinutes": "Sends the approval's notice again to the same people, with the same buttons, while nobody has answered.",
+      "timeLimitMinutes": "When nobody answers in time, the run goes on along the “When time runs out” branch, without an answer and without granting anything.",
+      "max": "A step that asks to go again on the last pass ends the group as out of passes.",
+      "since": "The step that prompted the session. Only what the session did after that prompt counts.",
+      "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes.",
+      "facts": "Each value is filled from earlier steps when the approval opens, and shown as one line under the message. A value that names nothing shows as “Not given”."
+    },
+    "fieldRules": {
+      "report": "The script prints a line like this to its standard output: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. On another attempt, report only what is new. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know.",
+      "retryLost": "When on, the command may run twice: turn it on only for one that may.",
+      "assignee": "GitHub: a login. Jira Cloud: an account ID. Jira Data Center: a user name. @me is the account the connection signs in as. @none leaves the issue with no assignee.",
+      "comments": "Empty reads 10; the most is 50, oldest first. A comment is cut at 8,000 characters and all of them together at 64,000.",
+      "choices": "An ID is lowercase letters, digits and dashes. With the label left empty, the graph shows the ID.",
+      "recentMinutes": "Empty asks about every open issue. Make it longer than the schedule, since a tracker may show a change late.",
+      "timeLimitMinutes": "Leave it empty to wait up to seven days and then fail.",
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
       "repo": "owner/name or host/owner/name, as the home page lists it. An address that holds a password or a token is refused.",
       "paths": "From the repository root. ** as a whole segment matches any depth (src/**), * matches inside one segment (*.ts). Empty means the whole repository.",
-      "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. They show on the session's head and row for everyone, beside the run's chip, and replace the ones this run set before. None clears them. They end when the run lets go of the session.",
-      "max": "1 to 10. A step that asks to go again on the last pass ends the group as out of passes.",
-      "since": "The step that prompted the session. Only what the session did after that prompt counts.",
-      "rules": "Each rule passes or fails on its own. The run continues on one branch: does not pass if any rule failed, no record if the host could not tell, else passes."
+      "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. None clears them.",
+      "max": "1 to 10.",
+      "fromMembers": "GitHub only; the repository's owner counts as a member. The account of the connection must be able to see the organization's members, or their issues are left out too.",
+      "peek": "A run that only looks is kept out of the run list.",
+      "readOnly": "A run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting). pdmux cannot check the mark.",
+      "rules": "It catches mistakes; it is not a security boundary.",
+      "waitBackground": "“Commands too” may never end: with a dev server left on, it waits until the step's time limit."
     },
     "fields": {
       "waitBackground": "Background work",
@@ -2391,7 +2411,7 @@
       "title": "Title",
       "message": "Message",
       "options": "Options",
-      "localized": "Other languages",
+      "localized": "In other languages",
       "level": "Level",
       "left": "Value",
       "op": "Comparison",
@@ -2421,7 +2441,7 @@
       "order": "Order",
       "issue": "Issue",
       "assignee": "Assignee",
-      "comments": "Comments to read",
+      "comments": "Latest comments to read",
       "attachments": "List attached files",
       "addLabels": "Add labels",
       "removeLabels": "Remove labels",
@@ -2430,7 +2450,7 @@
       "prompt": "What to ask",
       "choices": "Answers it may choose",
       "votes": "Times to ask",
-      "undecided": "When nothing is decided",
+      "undecided": "Answer to take when none wins",
       "repo": "Repository",
       "branch": "Branch",
       "paths": "Paths",
@@ -2559,7 +2579,7 @@
         "result": "Result file",
         "field": "JSON field",
         "outcomes": "Outcomes",
-        "keepText": "Let later steps read the file's text",
+        "keepText": "Let later steps read the file's text (up to 4,000 characters)",
         "nudges": "Reminders",
         "waitBackground": "Background work",
         "questions": "When the CLI asks",
@@ -2647,7 +2667,7 @@
       },
       "session.check": {
         "label": "Check what the session did",
-        "description": "Asks the session's host whether the CLI ran the commands you name after a prompt, and how its git folder stands. Goes on when it passes, when it does not, or when the host has no record. It catches mistakes; it is not a security boundary."
+        "description": "Asks the session's host whether the CLI ran the commands you name after a prompt, and how its git folder stands. Goes on when it passes, when it does not, or when the host has no record."
       },
       "lease.release": {
         "label": "Release the session",
@@ -2691,7 +2711,7 @@
       },
       "agent.judge": {
         "label": "Ask an AI to decide",
-        "description": "Runs the Claude Code CLI on a host, headless, and takes the answer it picks as the branch. The CLI must be installed and signed in there. Each run costs model usage."
+        "description": "Asks the Claude Code CLI on a host, headless, and takes the answer it picks as the branch. Each run costs model usage."
       },
       "agent.run": {
         "label": "Run Claude",
@@ -2727,7 +2747,7 @@
       },
       "agent.task": {
         "label": "Give the CLI a task",
-        "description": "Sends one prompt, waits for the turn to end and reads the result file the CLI writes. Each outcome it can name is a branch; with no result it reminds the CLI, then follows No result."
+        "description": "Sends one prompt, waits for the turn to end and reads the result file the CLI writes. Each outcome it can name is a branch; with no result it reminds the CLI, then follows No result. It never reminds while the CLI is asking something, or after a person typed."
       }
     },
     "issues": {
@@ -2843,7 +2863,8 @@
       "enabledHelp": "Off: nothing starts this workflow, not even its schedule or webhook.",
       "draftHint": "These settings are part of the draft. Save to keep them.",
       "inputs": "Inputs",
-      "inputsHelp": "What a person fills in when starting a run. Templates use them as {{ inputs.key }}.",
+      "inputsHelp": "What a person fills in when starting a run.",
+      "inputsFormat": "Templates use them as {{ inputs.key }}.",
       "addInput": "Add input",
       "removeInput": "Remove input {key}",
       "noInputs": "No inputs.",
@@ -2862,12 +2883,15 @@
         "select": "Choice"
       },
       "scope": "Hosts",
-      "scopeHelp": "Session picks look only at these hosts. Nothing chosen: every host.",
+      "scopeHelp": "Session picks look only at these hosts.",
+      "scopeEmpty": "Nothing chosen: every host.",
       "scopeTags": "Host tags",
       "maxRuns": "Runs at once",
-      "maxRunsHelp": "How many runs of this workflow may be open together. A paused run, and one waiting on a person, count too. Empty: no limit of its own.",
+      "maxRunsHelp": "How many runs of this workflow may be open together. A paused run, and one waiting on a person, count too.",
+      "maxRunsEmpty": "Empty: no limit of its own.",
       "group": "Lock group",
-      "groupHelp": "Runs of the workflows that name the same group wait for each other. Lower-case letters, digits and hyphens. Empty: this workflow waits for no other.",
+      "groupHelp": "Runs of the workflows that name the same group wait for each other.",
+      "groupFormat": "Lower-case letters, digits and hyphens. Empty: this workflow waits for no other.",
       "groupKnown": "Groups in use:",
       "groupPeers": "Also in this group: {workflows}",
       "groupAlone": "No other workflow names this group yet.",
@@ -2877,10 +2901,10 @@
         "shared": "Runs together with others"
       },
       "groupModeHelp": "Alone: a run starts when no other run of the group is open, and no other starts until it has ended. Together: runs go side by side, and wait only for one that runs alone.",
-      "groupWait": "How long to wait (minutes)",
-      "groupWaitHelp": "A run that has not had its turn by then is cancelled. Empty: 1440 (24 hours). 0: do not wait, cancel at once.",
-      "groupNotice": "Notify after (minutes)",
-      "groupNoticeHelp": "Sends one notification when a run is still waiting after this long. Empty: 240 (4 hours).",
+      "groupWait": "Cancel after waiting (minutes)",
+      "groupWaitEmpty": "Empty: 1440 (24 hours). 0: do not wait, cancel at once.",
+      "groupNotice": "Notify after waiting (minutes)",
+      "groupNoticeEmpty": "Empty: 240 (4 hours).",
       "onCancel": "When the run is cancelled",
       "onCancelHelp": "Stopping the work interrupts the coding CLI's current turn in each session the run still holds, as Escape would. The coding CLI stays open. The cancel confirmation can change this for one cancel.",
       "onCancelValues": {
@@ -2888,9 +2912,10 @@
         "interrupt": "Stop the coding CLI's work"
       },
       "pauseOn": "Pause the workflow after a run that ends as",
-      "pauseOnHelp": "The workflow turns itself off, and neither a new run nor a waiting one starts until a person turns it on again. Its page says why. Where anybody can write an issue, choosing Failed lets a stranger stop the workflow.",
+      "pauseOnHelp": "The workflow turns itself off, and neither a new run nor a waiting one starts until a person turns it on again. Its page says why.",
+      "pauseOnRisk": "Where anybody can write an issue, choosing Failed lets a stranger stop the workflow.",
       "defaults": "Default branches",
-      "defaultsHelp": "Where a step goes on a branch it has no line for, such as every failure to one step. A step's own line comes first, then the setting for its type, then the one for every step. These lines are not drawn; a step that takes one shows a mark.",
+      "defaultsHelp": "Where a step goes on a branch it has no line for. A step's own line comes first, then the setting for its type, then the one for every step. These lines are not drawn; a step that takes one shows a mark.",
       "defaultsNone": "No default branches.",
       "defaultScope": "Steps",
       "defaultScopeAny": "Every step",
@@ -2911,7 +2936,7 @@
       "allowBypassParent": "To run real repositories hands-free, a person trusts the folder that holds the work folders once on the host; the CLI then asks nothing below it, and a start has nothing to answer. That also covers the hooks of any repository cloned there later: they run at the next start without a question.",
       "allowBypassAsking": "A start in a mode that asks still needs a person the first time it opens a new folder.",
       "requireStartApproval": "Approve webhook runs first",
-      "requireStartApprovalHelp": "A run a webhook started waits for a person before it begins. Only a pdmux administrator can turn this off.",
+      "requireStartApprovalWho": "Only a pdmux administrator can turn this off.",
       "webhook": "Webhook",
       "webhookHelp": "The URL and signing secret are shown once when made. Making them again replaces the old ones.",
       "webhookRotate": "Make a new URL",
@@ -2981,7 +3006,6 @@
       "status": "Status"
     },
     "board": {
-      "help": "Runs that have not finished, newest first: which session each one is using, the step it is on, and what it is waiting for.",
       "empty": "Nothing is running right now.",
       "loadFailed": "Could not load the runs in progress.",
       "limited": "Showing the {count} newest runs in progress.",
@@ -3364,7 +3388,7 @@
         "truncated": "The host cut the command's output, so the answer could not be read.",
         "said": "What the CLI reported",
         "unused": "Answer not used",
-        "unusedHint": "Kept so that it can be looked up. The run did not follow it.",
+        "unusedState": "The run did not follow it.",
         "votes": "{count} of {asked} answers: {choice}",
         "undecided": "{asked} answers decided nothing, so the step took {choice}.",
         "soFar": "Answers so far: {count}",
@@ -3698,7 +3722,8 @@
       "dashboard": "Open in dashboard",
       "window": "New window",
       "label": "{session} · {host}",
-      "dialogHelp": "The session this run works on. What you type here reaches it, as it does on the dashboard. Answering a question the CLI asks keeps the run going; anything else you type makes the run let go of the session. In a session that is not tmux, or on a host whose agent is older than this version, every key counts as typing, answers too.",
+      "dialogHelp": "The session this run works on. What you type here reaches it, as it does on the dashboard.",
+      "dialogTyping": "Answering a question the CLI asks keeps the run going; anything else you type makes the run let go of the session. In a session that is not tmux, or on a host whose agent is older than this version, every key counts as typing, answers too.",
       "addTitle": "Add this session to the dashboard?",
       "addWarning": "It is not in any cell of your dashboard. It will go into the first empty cell, and your other screens that show this dashboard will show it too.",
       "addConfirm": "Add and open"
@@ -3839,7 +3864,6 @@
     "canvasLoading": "Drawing the graph…",
     "trace": {
       "open": "Trace",
-      "openHint": "Follow this workflow with the outputs of a past run, and see what each step would send. Nothing is sent.",
       "title": "Trace",
       "close": "Close the trace",
       "banner": "Nothing was sent. A trace reaches no host, tracker or service and makes no run, hold or notification.",
@@ -3876,12 +3900,6 @@
         "given": "Given",
         "assumed": "Assumed"
       },
-      "sourceHint": {
-        "computed": "Worked out from the inputs and earlier outputs.",
-        "past-run": "The output this step had in the past run.",
-        "given": "The output you gave.",
-        "assumed": "No output was given. The step takes its ordinary branch and its output stays empty."
-      },
       "branch": "Branch: {branch}",
       "branchOrdinary": "Ordinary branch",
       "sends": "Would send",
@@ -3908,7 +3926,7 @@
       "cleanupRan": "The clean-up is traced after the failure.",
       "notes": "Notes",
       "limits": "A trace is at most {count} steps.",
-      "cannot": "A trace cannot tell what a host or a service would answer, or how long a step takes. An assumed step is a guess.",
+      "cannot": "A trace cannot tell what a host or a service would answer, or how long a step takes.",
       "dirtyNote": "Tracing the unsaved draft.",
       "pathLabel": "Path of the trace",
       "stepLabel": "Step {index}: {name}",
@@ -3947,7 +3965,7 @@
       "triggerHint": "What a webhook or an event starts the run with. A past run's is not taken, so give it here if a step reads it.",
       "triggerBad": "The trigger content is not a JSON object.",
       "inputsLabel": "Inputs (JSON object, optional)",
-      "inputsHint": "The inputs the run starts with. If you write any, they are all there is: one you leave out has no value unless it has a default.",
+      "inputsHint": "If you write any, they are all there is: one you leave out has no value unless it has a default.",
       "inputsBad": "The inputs are not a JSON object.",
       "inputsRefused": "A run would not start with these inputs. {reasons}",
       "inputUnknown": "This workflow has no such input.",
@@ -4027,8 +4045,8 @@
       "toolHint": "As the CLI names it: Bash for shell commands, or Edit, Write, Skill.",
       "command": "Command pattern",
       "commandHint": "A regular expression the command line must match, in RE2: no lookahead or backreferences. Empty: any call of the tool.",
-      "input": "Input conditions",
-      "inputHint": "Only calls whose input meets every condition count. A condition names a field of the tool's input, such as skill or url, and an RE2 regular expression its value must match. Needs agent 0.1.51 or newer on the host.",
+      "input": "Input conditions (all must match)",
+      "inputFormat": "A condition names a field of the tool's input, such as skill or url, and an RE2 regular expression its value must match. Needs agent 0.1.51 or newer on the host.",
       "inputField": "Field",
       "inputPattern": "Value pattern",
       "inputAdd": "Add condition",
@@ -4054,7 +4072,7 @@
         "folder": "Every file in the folder",
         "run": "Files this run changed"
       },
-      "scopeRunHint": "Compared with the folder as this run's first start or prompt in the session found it. A file passes when it is as it was then, or committed and pushed. A file another session changes meanwhile counts as this run's.",
+      "scopeRunHint": "A file passes when it is as this run's first start or prompt in the session found it, or is committed and pushed. A file another session changes meanwhile counts as this run's.",
       "since": "Choose the step"
     },
     "check": {
@@ -4107,64 +4125,70 @@
         "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first."
       },
       "agent.judge": {
-        "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it. Every answer costs what one does.",
-        "undecided": "Taken when two answers are level, or when the most frequent one needs every answer and did not get it."
+        "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it."
       },
       "agent.stop": {
         "interrupt": "On: presses the CLI's stop key once, then ends it. Off: waits for the turn to finish, up to the time limit (1 minute when none is set). When the CLI asks something, nothing is typed or pressed: the step fails, and a person answers."
       },
+      "issue.get": {
+      },
+      "notify": {
+        "key": "A notification whose key already sent inside the time below is not sent; the step still succeeds. The same key in another workflow is separate. Write {{ notify.held }} in the message to say how many were held since the last one sent."
+      },
+      "agent.run": {
+        "prompt": "The prompt is sent to Claude and kept in no log.",
+        "timeLimitMinutes": "Claude is stopped when this time is over, whatever it is doing. The same time is how long the step waits for a host that is away or busy."
+      },
+      "agent.start": {
+        "permissionMode": "Ask first starts the program in its mode that asks before it edits a file or runs a command."
+      },
+      "host.exec": {
+        "outcomes": "The first outcome that fits is the branch the run takes, whatever the exit code was. With none that fits, the step is a success on exit 0 and a failure otherwise. With both exit codes and a pattern, both must fit."
+      }
+    },
+    "typeFieldRules": {
+      "agent.judge": {
+        "votes": "Every answer costs what one does.",
+        "hostId": "The Claude Code CLI must be installed and signed in there."
+      },
       "agent.task": {
         "text": "Say what to do and where to write the result: name {{ task.resultPath }}, the file this try writes to, and the words for its first line. For example: when you are done, write DONE, BLOCKED or REVIEW on the first line of {{ task.resultPath }}.",
-        "result": "Not set: the step only waits for the turn to end, as Wait for the CLI does. Set: it reads the file the CLI wrote, and each outcome is a branch.",
         "field": "A dot path such as status or result.state. The outcomes are matched against its value.",
         "outcomes": "Read in order: the first whose pattern matches the first line (or the field) is the branch. A name is lowercase letters, digits and dashes; a pattern is a regular expression, matched against at most 200 characters.",
-        "keepText": "Off: later steps read only the outcome and what matched. On: they can also read the file's text, up to 4,000 characters.",
-        "nudges": "When the turn ends with no outcome, the step sends the reminder and waits again, this many times, then follows No result. Never while the CLI is asking something, or after a person typed. The step's time limit covers every turn and reminder; left empty, it is one hour.",
+        "nudges": "The step's time limit covers every turn and reminder; left empty, it is one hour.",
         "nudge": "Name {{ task.resultPath }}, so the CLI knows where to write.",
         "folder": "Inside the home folder of the account the agent runs as; left empty, .cache/pdmux-tasks. Every try writes a new file there, and pdmux does not delete them.",
-        "maxBytes": "A larger file is not read and counts as no result. 1,024 to 65,536; left empty, 16,384."
-      },
-      "handoff": {
-        "message": "The value of a step that has not run is written as —."
-      },
-      "approval": {
-        "message": "The value of a step that has not run is written as —."
+        "maxBytes": "A larger file is not read and counts as no result. 1,024 to 65,536; left empty, 16,384.",
+        "result": "Not set: the step only waits for the turn to end."
       },
       "issue.get": {
         "hostId": "No session is taken. Not set: the files go to the host of a session this workflow picked."
       },
-      "issue.update": {
-        "comment": "The value of a step that has not run is written as —."
-      },
       "notify": {
-        "message": "The value of a step that has not run is written as —.",
-        "key": "Name what this notification is about, such as a session name or a host. A notification whose key already sent inside the time below is not sent; the step still succeeds. The same key in another workflow is separate. Leave both empty to send every time.",
-        "minIntervalMinutes": "From 1 minute to 30 days (43200). Write {{ notify.held }} in the message to say how many were held since the last one sent."
+        "key": "Name what this notification is about, such as a session name or a host. Leave it and the time below empty to send every time.",
+        "minIntervalMinutes": "From 1 minute to 30 days (43200)."
       },
       "agent.run": {
-        "prompt": "Nobody can answer a question on the way, so say all it needs to know. It is sent to Claude and kept in no log.",
-        "permissionMode": "Nobody is there to ask: what Claude would ask permission for is denied. \"Ask before nothing (bypass)\" needs \"Allow bypass\" in the workflow's settings.",
-        "timeLimitMinutes": "Claude is stopped when this time is over, whatever it is doing. The same time is how long the step waits for a host that is away or busy.",
-        "cwd": "The folder Claude works in. Name one: left empty, it is the folder the host's agent was started in, which is often the root folder (/).",
-        "command": "Left empty, claude. Set it where the program has another name or place on the host."
+        "prompt": "Nobody can answer a question on the way, so say all it needs to know.",
+        "cwd": "Name one: left empty, it is the folder the host's agent was started in, which is often the root folder (/).",
+        "command": "Left empty, claude. Set it where the program has another name or place on the host.",
+        "permissionMode": "Nobody is there to ask: what Claude would ask permission for is denied. \"Ask before nothing (bypass)\" needs \"Allow bypass\" in the workflow's settings."
       }
     },
     "nodeRun": {
       "title": "Try it",
       "open": "Run only this node",
-      "openHint": "Asks the AI with this prompt as it is now, saved or not.",
       "hasCommand": "This node runs a command of its own, so it cannot be run by itself.",
       "notYours": "Only the workflow’s owner or an administrator can run this node.",
       "past": "Take the values from a run",
       "pastNone": "None: I fill them in",
       "filesGone": "That run’s issue files have been deleted.",
-      "host": "Host to ask on",
+      "host": "Host to ask on instead of the session's",
       "hostPick": "Pick a host",
-      "hostHint": "This node works on the host of a session. No session is held here, so pick where to ask.",
       "noValues": "This prompt reads no values.",
       "hiddenValue": "Not shown here. Left empty, the value that run received is used.",
       "emptyValue": "No value yet",
-      "real": "This asks the AI for real and costs money. No other step runs.",
+      "real": "This asks the AI for real, with the prompt as it is now, saved or not, and costs money. No other step runs.",
       "realVotes": "It asks up to {count} times, and each time costs.",
       "submit": "Run",
       "cancel": "Cancel",
@@ -4177,7 +4201,7 @@
     },
     "dryRun": {
       "word": "Dry run",
-      "wordHint": "A dry run: what it would have written to outside services was recorded, not sent.",
+      "wordHint": "What it would have written to outside services was recorded, not sent.",
       "switch": "Dry run",
       "switchHint": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host is read and not written, and no work claim is set or released and no tag is put on a session.",
       "switchHintFiles": "Steps that write to an outside service record what they would send and send nothing: issue changes, notifications, and requests other than GET. An issue saved to a host goes only to a temporary folder, and no work claim is set or released and no tag is put on a session.",
@@ -4239,7 +4263,6 @@
     },
     "execOutcome": {
       "title": "Outcomes",
-      "intro": "Choose a branch by what the command did. The first outcome that fits is the branch the run takes, whatever the exit code was. With none that fits, the step is a success on exit 0 and a failure otherwise. With both exit codes and a pattern, both must fit.",
       "row": "Outcome {n}",
       "name": "Name",
       "exit": "Exit codes",
@@ -4487,9 +4510,10 @@
     "dialog": {
       "titleNew": "Add AI program",
       "titleEdit": "Edit {program}",
-      "description": "How the agent starts this CLI and recognises it on a terminal.",
+      "description": "How the agent starts this CLI and recognises it on a terminal. Workflows name the program by its ID.",
       "id": "ID",
-      "idHint": "Lowercase letters, digits and hyphens. Workflows name the program by it; a built-in id changes that built-in.",
+      "idBuiltin": "A built-in program's ID changes that program.",
+      "idFormat": "Lowercase letters, digits and hyphens.",
       "label": "Name",
       "command": "Command",
       "commandHint": "One executable name or path, with no shell syntax.",
@@ -4510,10 +4534,12 @@
       "processNamesHint": "Separated by commas. Empty: the command's name.",
       "listModels": "Arguments that list its models",
       "exitText": "Exit command",
-      "exitTextHint": "What a person types to end the program, such as /exit. A workflow's End the CLI step types it. Empty: that step cannot end this program.",
-      "exitTextBuiltin": "What a person types to end the program. Empty: the built-in's own, {command}.",
+      "exitTextHint": "What a person types to end the program. A workflow's End the CLI step types it.",
+      "exitTextEmpty": "For example /exit. Empty: the End the CLI step cannot end this program.",
+      "exitTextBuiltin": "Empty: the built-in's own, {command}.",
       "detection": "Screen detection",
-      "detectionHint": "RE2 patterns for a line of its screen. The ready pattern is how a workflow knows the program has started.",
+      "detectionHint": "The ready pattern is how a workflow knows the program has started.",
+      "detectionFormat": "RE2 patterns for a line of its screen.",
       "detectionBuiltin": "Empty: the built-in's own screen rules are kept.",
       "readyPattern": "Ready for a prompt",
       "busyPattern": "Working",
@@ -4543,7 +4569,7 @@
   },
   "httpConnections": {
     "title": "Connections",
-    "description": "Where a workflow's steps may reach. A connection fixes the base URL, the methods and the secret headers; a workflow names the connection and supplies only a path. A GitHub or Jira connection also lets the issue steps find and update issues. Header values are never shown again after they are saved.",
+    "description": "Where a workflow's steps may reach. A connection fixes the base URL, the methods and the secret headers; a workflow names the connection and supplies only a path. Header values are never shown again after they are saved.",
     "add": "Add connection",
     "columns": {
       "name": "Name",
@@ -4587,12 +4613,12 @@
       "titleEdit": "Edit {name}",
       "description": "Workflows call this by its name; the address and the keys stay here.",
       "name": "Name",
-      "nameHint": "What a workflow names it by. It does not change later.",
+      "nameFixed": "It cannot be changed later.",
       "baseUrl": "Base URL",
       "baseUrlHint": "Every request goes under this address; a workflow cannot reach another one.",
       "methods": "Methods allowed",
-      "headers": "Headers",
-      "headersHint": "Sent with every request, such as an API key. Saved values are not shown; leave one empty to keep it.",
+      "headers": "Headers sent with every request",
+      "headersStored": "Saved values are not shown; leave one empty to keep it.",
       "headerName": "Header name",
       "headerValue": "Value of {name}",
       "headerValuePlaceholder": "Value",
@@ -4607,8 +4633,8 @@
       "kind": "Reaches",
       "kindHint": "GitHub and Jira connections also work with the issue steps, which find, label, comment on and close issues.",
       "deployment": "Jira type",
-      "siteUrl": "Site address (optional)",
-      "siteUrlHint": "The address people open, for issue links. Needed only when the base URL is Atlassian's API gateway (https://api.atlassian.com/ex/jira/…), which a scoped API token uses.",
+      "siteUrl": "Site address for issue links (optional)",
+      "siteUrlWhen": "Needed only when the base URL is Atlassian's API gateway (https://api.atlassian.com/ex/jira/…), which a scoped API token uses.",
       "authGithub": "GitHub: an Authorization header with the value Bearer and a token that may read and write issues.",
       "authJiraCloud": "Jira Cloud: an Authorization header with the value Basic and the base64 of your-email:api-token.",
       "authJiraDatacenter": "Jira Data Center: an Authorization header with the value Bearer and a personal access token."
@@ -4852,28 +4878,22 @@
   "personalNotices": {
     "tab": "Notifications",
     "device": "Notifications on this device",
-    "deviceHelp": "Applies to this device only. Your other devices keep their own choice.",
     "kindsTitle": "What to notify",
     "kinds": {
       "waiting": {
-        "label": "A program waits for you",
-        "help": "A program in a session asked a question and waits for an answer."
+        "label": "A program waits for your answer"
       },
       "finished": {
-        "label": "Work finished",
-        "help": "A session that worked for at least 10 seconds is done."
+        "label": "Work of 10 seconds or longer finished"
       },
       "note": {
-        "label": "A note waits for an idle session",
-        "help": "A session has done nothing for a minute, and a note from another session is unread there."
+        "label": "A session idle for a minute has unread notes"
       },
       "approval": {
-        "label": "Approval requested",
-        "help": "A workflow run waits for an approval."
+        "label": "A workflow waits for approval"
       },
       "program": {
-        "label": "Notifications from programs",
-        "help": "A program in a terminal asked to show a notification."
+        "label": "Notifications from programs in a terminal"
       }
     },
     "bell": "Also notify for the terminal bell",
@@ -4954,7 +4974,7 @@
     "rowMarkOne": "1 unread note",
     "title": "Notes",
     "description": "Read and leave notes for this session.",
-    "hint": "A note is text a person or another session leaves for this one. It is never typed into the terminal. The session reads its notes when its own instructions say so. Opening them here does not mark them read.",
+    "hint": "A note is text a person or another session leaves for this one; it is never typed into the terminal. The session reads its notes when its own instructions say so. Opening them here does not mark them read.",
     "accepting": "Take new notes",
     "acceptingOff": "This session takes no new notes. Turn them on to leave one.",
     "reading": "Reading notes…",
@@ -5069,7 +5089,6 @@
     "list": {"open": "Open", "filterLabel": "Show entries from", "filters": {"all": "All", "mine": "Mine", "organization": "Organization", "team": "Team"}, "teamLabel": "Team", "allTeams": "All teams", "badge": "{team} · {level}", "badgeTitle": "Shared by team {team} at {level}. Open the team's sharing tab.", "shared": "Shared", "sharedMany": "Shared with {count} teams", "sharedTitle": "You share this with {teams}. Open the team's sharing tab.", "session": "Session {id}", "sharedSession": "Shared session {id}"},
     "tab": "Sharing",
     "teamTitle": "Shared with this team",
-    "teamSubtitle": "What members opened to {team}, and at which level.",
     "managerNote": "As a team manager you can stop any share here. Only its owner changes its level.",
     "mineTitle": "My resources",
     "mineSubtitle": "Your own hosts, terminal sessions and workflows. Choose what {team} may do with each.",
@@ -5115,5 +5134,13 @@
       "invalid": "That share is not valid. Reload the page and try again.",
       "failed": "Could not save the sharing. Try again."
     }
+  },
+  "users": {
+    "socialOnlyAbout": "Creates the account without a password and marks its email verified, so signing in with {providers} using this address links to this account.",
+    "socialOnlyCheck": "Make sure the address belongs to that person."
+  },
+  "account": {
+    "backupCodesAbout": "Each code works once if you lose your authenticator.",
+    "backupCodesSave": "Save them now — they won't be shown again."
   }
 }

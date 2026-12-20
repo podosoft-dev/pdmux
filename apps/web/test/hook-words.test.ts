@@ -139,14 +139,15 @@ const OLD_AGENT = { id: "h1", ...connected, agentVersion: "0.1.50" };
 const BIN = "/opt/pdmux/bin/pdmux-agent";
 const newState = (programs: unknown[], bin: unknown = BIN) => ({ checkedAt: 1, bin, programs }) as never;
 
-describe("[TC-PDWEB-463] the card says what hooks are, and per state one sentence and at most one command", () => {
-  it("[TC-PDWEB-463] says what hooks are in both languages, in the first lines", () => {
-    expect(t.dash.hooks.intro).toBe("Hooks are signals a coding CLI sends to the pdmux agent when its turn ends or it waits for an answer. Without them the agent guesses from the screen, which can be late or wrong.");
-    expect(tKo.dash.hooks.intro).toBe(ko.dash.hooks.intro);
-    expect(ko.dash.hooks.intro).not.toBe(en.dash.hooks.intro);
+describe("[TC-PDWEB-463] the card explains what hooks are behind its title, and per state one sentence and at most one command", () => {
+  it("[TC-PDWEB-463] says what hooks are, and what is missing without them, behind the circled i of the title", () => {
+    expect(t.dash.hooks.hint).toContain("Hooks are small scripts a coding CLI runs when its turn ends or it waits for an answer; without them the agent guesses that from the screen, which can be late or wrong.");
+    expect(tKo.dash.hooks.hint).toBe(ko.dash.hooks.hint);
+    expect(ko.dash.hooks.hint).not.toBe(en.dash.hooks.hint);
     const source = readFileSync(new URL("../src/lib/dashboard/components/host-hooks-card.svelte", import.meta.url), "utf8");
-    // The intro comes before the rows, and is not behind a condition on the report.
-    expect(source.indexOf("host-hooks-intro")).toBeLessThan(source.indexOf("host-hook\""));
+    // Beside the card's title, so it is there before the rows and whatever the host reported.
+    const title = source.slice(source.indexOf("<Card.Title"), source.indexOf("</Card.Title>"));
+    expect(title).toContain("<InfoHint label={i18n.t.dash.hooks.title} text={i18n.t.dash.hooks.hint} />");
   });
 
   it("[TC-PDWEB-463] has a sentence in each language for every state the core can choose, none of them with a leftover brace", () => {

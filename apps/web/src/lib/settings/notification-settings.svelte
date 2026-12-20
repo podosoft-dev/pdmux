@@ -16,6 +16,7 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import LabelIcon from "#lib/components/label-icon.svelte";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import { NOTICE_SETTING_KINDS, type NoticeSettingKind } from "#lib/notifications/notice-settings.js";
@@ -85,11 +86,8 @@
 
 <div class="grid gap-4 p-4 sm:p-6" data-testid="notification-settings" data-pdmux-notice-platform={desktop ? "desktop" : "browser"}>
   <Card.Root><Card.Content class="grid gap-4">
-    <div class="flex items-start gap-3">
-      <div class="grid min-w-0 flex-1 gap-1">
-        <Label for="notice-device" class="text-sm font-medium"><LabelIcon icon={BellIcon} size="section" />{copy.device}</Label>
-        <p class="text-muted-foreground text-xs">{copy.deviceHelp}</p>
-      </div>
+    <div class="flex items-center gap-3">
+      <Label for="notice-device" class="min-w-0 flex-1 text-sm font-medium"><LabelIcon icon={BellIcon} size="section" />{copy.device}</Label>
       <Switch
         class="tap-area"
         id="notice-device"
@@ -116,11 +114,9 @@
     <h3 class="text-ui pb-2 font-medium">{copy.kindsTitle}</h3>
     <ul class="divide-border divide-y" data-testid="notice-kinds">
       {#each NOTICE_SETTING_KINDS as kind (kind)}
-        <li class="flex items-start gap-3 py-3" data-notice-kind={kind}>
-          <div class="grid min-w-0 flex-1 gap-0.5">
-            <Label for={`notice-kind-${kind}`} class="text-ui">{copy.kinds[kind].label}</Label>
-            <p class="text-muted-foreground text-xs">{copy.kinds[kind].help}</p>
-          </div>
+        <!-- The label says the whole condition: a line or a circled i in every row would be the list. -->
+        <li class="flex items-center gap-3 py-3" data-notice-kind={kind}>
+          <Label for={`notice-kind-${kind}`} class="text-ui min-w-0 flex-1">{copy.kinds[kind].label}</Label>
           <Switch
             class="tap-area"
             id={`notice-kind-${kind}`}
@@ -131,14 +127,15 @@
           />
         </li>
         {#if kind === "program"}
-          <li class="flex items-start gap-3 py-3 ps-4" data-notice-kind="bell">
-            <div class="grid min-w-0 flex-1 gap-0.5">
-              <Label for="notice-bell" class="text-ui">{copy.bell}</Label>
-              <p class="text-muted-foreground text-xs">{copy.bellHelp}</p>
+          <li class="flex items-center gap-3 py-3 ps-4" data-notice-kind="bell">
+            <div class="flex min-w-0 flex-1 items-center gap-1">
+              <Label for="notice-bell" class="text-ui min-w-0">{copy.bell}</Label>
+              <span class="-my-3 inline-flex"><InfoHint label={copy.bell} text={copy.bellHelp} descriptionId="notice-bell-help" /></span>
             </div>
             <Switch
               class="tap-area"
               id="notice-bell"
+              aria-describedby="notice-bell-help"
               checked={settings.bell}
               disabled={!settings.enabled || !settings.kinds.program}
               onCheckedChange={(on) => store.set({ ...settings, bell: on })}
@@ -155,5 +152,4 @@
       <LabelIcon icon={SendIcon} />{copy.test}
     </Button>
   </div>
-  <p class="text-muted-foreground text-xs" data-testid="notice-operator">{copy.operator}</p>
 </div>

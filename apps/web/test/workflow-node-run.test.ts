@@ -61,7 +61,8 @@ describe("[TC-PDWEB-430] the judge's settings have a button that runs only it", 
       const words = messages.workflows.nodeRun;
       const ready = panel(locale, messages);
       expect(ready).toContain(words.open);
-      expect(ready).toContain(words.openHint);
+      // Why it is off is said only where it is off.
+      expect(ready).not.toContain("workflow-node-run-why");
       expect(button(ready)).not.toMatch(/ disabled[ =>]/);
       const own = panel(locale, messages, { definition: flow({ command: "/opt/mine" }) });
       expect(button(own)).toMatch(/ disabled[ =>]/);

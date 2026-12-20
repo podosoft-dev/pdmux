@@ -110,7 +110,7 @@
     <Card.Title class="flex items-center gap-2">
       <CloudIcon class="size-4" aria-hidden="true" />
       {i18n.t.dash.cloudflare.title}
-      <InfoHint label={i18n.t.dash.cloudflare.title} text={i18n.t.dash.cloudflare.subtitle} />
+      <InfoHint label={i18n.t.dash.cloudflare.title} text={[i18n.t.dash.cloudflare.subtitle, i18n.t.dash.cloudflare.dedicatedTunnelNote]} />
     </Card.Title>
     {#if connection}
       <Card.Action><Badge variant="outline">{i18n.t.dash.cloudflare.connected}</Badge></Card.Action>
@@ -134,16 +134,19 @@
           <p class="font-medium">{connection.accessPolicyName}</p>
         </div>
       </div>
-      <p class="text-muted-foreground text-xs">{i18n.t.dash.cloudflare.dedicatedTunnelNote}</p>
       {#if canManage}
         <div><Button variant="destructive" size="sm" onclick={() => (disconnectOpen = true)} data-testid="cloudflare-disconnect">{i18n.t.dash.cloudflare.disconnect}</Button></div>
       {/if}
     {:else if canManage}
       <div class="grid gap-2">
-        <Label for="cloudflare-token">{i18n.t.dash.cloudflare.apiToken}</Label>
+        <div class="flex items-center gap-1">
+          <Label for="cloudflare-token">{i18n.t.dash.cloudflare.apiToken}</Label>
+          <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.cloudflare.apiToken} text={i18n.t.dash.cloudflare.tokenHelp} descriptionId="cloudflare-token-help" /></span>
+        </div>
         <div class="flex flex-col gap-2 sm:flex-row">
           <Input
             id="cloudflare-token"
+            aria-describedby="cloudflare-token-help cloudflare-token-permissions"
             type="password"
             autocomplete="off"
             bind:value={token}
@@ -154,7 +157,7 @@
             {discovering ? i18n.t.dash.cloudflare.discovering : i18n.t.dash.cloudflare.discover}
           </Button>
         </div>
-        <p class="text-muted-foreground text-xs">{i18n.t.dash.cloudflare.permissions}</p>
+        <p id="cloudflare-token-permissions" class="text-muted-foreground text-xs">{i18n.t.dash.cloudflare.permissions}</p>
       </div>
       {#if discovery}
         <div class="grid gap-4 sm:grid-cols-2" data-testid="cloudflare-discovery">
@@ -181,9 +184,11 @@
             </Select.Root>
           </div>
           <div class="grid gap-1.5 sm:col-span-2">
-            <Label for="cloudflare-domain">{i18n.t.dash.cloudflare.baseDomain}</Label>
-            <Input id="cloudflare-domain" bind:value={baseDomain} data-testid="cloudflare-domain" />
-            <p class="text-muted-foreground text-xs">{i18n.t.dash.cloudflare.baseDomainHint}</p>
+            <div class="flex items-center gap-1">
+              <Label for="cloudflare-domain">{i18n.t.dash.cloudflare.baseDomain}</Label>
+              <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.cloudflare.baseDomain} text={i18n.t.dash.cloudflare.baseDomainHint} descriptionId="cloudflare-domain-help" /></span>
+            </div>
+            <Input id="cloudflare-domain" aria-describedby="cloudflare-domain-help" bind:value={baseDomain} data-testid="cloudflare-domain" />
           </div>
           <div class="sm:col-span-2">
             <Button disabled={!zoneId || !policyId || !baseDomain.trim() || connecting} onclick={connect} data-testid="cloudflare-connect">

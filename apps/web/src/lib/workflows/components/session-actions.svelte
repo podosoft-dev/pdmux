@@ -29,6 +29,7 @@
   import { terminalWindowUrl } from "#lib/dashboard/terminal-window.js";
   import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
   import { desktopTerminalSurface } from "#lib/desktop/terminal-preferences.svelte.js";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { findSessionPane, sessionSlotTarget, type RunSession } from "../run-model";
   import { runSessionReadOnly } from "../share-access.js";
@@ -89,10 +90,13 @@
 </div>
 
 <Dialog.Root bind:open={viewOpen}>
-  <Dialog.Content showCloseButton={false} class="flex h-[min(42rem,90dvh)] w-full max-w-[min(64rem,calc(100vw-1rem))] flex-col gap-3 p-3 sm:max-w-[min(64rem,calc(100vw-2rem))] sm:p-4" data-testid="workflow-session-dialog">
+  <Dialog.Content showCloseButton={false} class="flex h-[min(42rem,90dvh)] w-full max-w-[min(64rem,calc(100vw-1rem))] flex-col gap-3 p-3 sm:max-w-[min(64rem,calc(100vw-2rem))] sm:p-4" onOpenAutoFocus={focusPastHint} data-testid="workflow-session-dialog">
     <Dialog.Header class="shrink-0 pe-8">
-      <Dialog.Title class="truncate text-sm">{label}</Dialog.Title>
-      <Dialog.Description class="text-xs">{copy.dialogHelp}</Dialog.Description>
+      <div class="flex min-w-0 items-center gap-1">
+        <Dialog.Title class="min-w-0 truncate text-sm">{label}</Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint {label} text={copy.dialogHelp} /></span>
+      </div>
+      <Dialog.Description class="text-xs"><span class="sr-only">{copy.dialogHelp} </span>{copy.dialogTyping}</Dialog.Description>
     </Dialog.Header>
     {#if viewOpen}
       <div class="pdmux pdmux-panel min-h-0 flex-1 overflow-hidden" data-testid="workflow-session-terminal">

@@ -11,6 +11,7 @@
   import { Input } from "#lib/components/ui/input/index.js";
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import { groupPeers, minutesOf, withConcurrency } from "../lock-group";
@@ -44,16 +45,16 @@
 {/snippet}
 
 <div class="grid gap-1.5">
-  <Label for="workflow-max-runs">{copy.maxRuns}</Label>
-  <Input id="workflow-max-runs" type="number" inputmode="numeric" class="tap-target w-32" value={value?.maxRuns ?? ""} disabled={!editable} oninput={(event) => change({ maxRuns: minutesOf(event.currentTarget.value) })} />
-  <p class="text-muted-foreground text-xs">{copy.maxRunsHelp}</p>
+  <div class="flex items-center gap-1"><Label for="workflow-max-runs">{copy.maxRuns}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.maxRuns} text={copy.maxRunsHelp} descriptionId="workflow-max-runs-help" /></span></div>
+  <Input id="workflow-max-runs" type="number" inputmode="numeric" class="tap-target w-32" aria-describedby="workflow-max-runs-help workflow-max-runs-empty" value={value?.maxRuns ?? ""} disabled={!editable} oninput={(event) => change({ maxRuns: minutesOf(event.currentTarget.value) })} />
+  <p id="workflow-max-runs-empty" class="text-muted-foreground text-xs">{copy.maxRunsEmpty}</p>
   {@render problems("concurrency.maxRuns")}
   {@render problems("concurrency")}
 </div>
 <div class="grid min-w-0 gap-1.5" data-testid="workflow-settings-group">
-  <Label for="workflow-lock-group">{copy.group}</Label>
-  <Input id="workflow-lock-group" class="tap-target w-full sm:w-80" autocapitalize="none" autocomplete="off" spellcheck={false} placeholder="release" value={value?.group ?? ""} disabled={!editable} oninput={(event) => change({ group: event.currentTarget.value || undefined })} />
-  <p class="text-muted-foreground text-xs">{copy.groupHelp}</p>
+  <div class="flex items-center gap-1"><Label for="workflow-lock-group">{copy.group}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.group} text={copy.groupHelp} descriptionId="workflow-lock-group-help" /></span></div>
+  <Input id="workflow-lock-group" class="tap-target w-full sm:w-80" autocapitalize="none" autocomplete="off" spellcheck={false} placeholder="release" aria-describedby="workflow-lock-group-help workflow-lock-group-format" value={value?.group ?? ""} disabled={!editable} oninput={(event) => change({ group: event.currentTarget.value || undefined })} />
+  <p id="workflow-lock-group-format" class="text-muted-foreground text-xs">{copy.groupFormat}</p>
   {@render problems("concurrency.group")}
   {#if editable && others.length > 0}
     <div class="flex min-w-0 flex-wrap items-center gap-1.5" data-testid="workflow-settings-group-names">
@@ -69,24 +70,23 @@
 </div>
 {#if value?.group}
   <div class="grid gap-1.5">
-    <Label for="workflow-lock-mode">{copy.groupMode}</Label>
+    <div class="flex items-center gap-1"><Label for="workflow-lock-mode">{copy.groupMode}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.groupMode} text={copy.groupModeHelp} descriptionId="workflow-lock-mode-help" /></span></div>
     <Select.Root type="single" value={value.mode ?? "exclusive"} disabled={!editable} onValueChange={(mode) => change({ mode: mode as WorkflowGroupMode })}>
-      <Select.Trigger id="workflow-lock-mode" class="tap-target w-full sm:w-80" data-testid="workflow-settings-group-mode">{modes[value.mode ?? "exclusive"]}</Select.Trigger>
+      <Select.Trigger id="workflow-lock-mode" class="tap-target w-full sm:w-80" aria-describedby="workflow-lock-mode-help" data-testid="workflow-settings-group-mode">{modes[value.mode ?? "exclusive"]}</Select.Trigger>
       <Select.Content>{#each WORKFLOW_GROUP_MODES as mode (mode)}<Select.Item value={mode}>{modes[mode]}</Select.Item>{/each}</Select.Content>
     </Select.Root>
-    <p class="text-muted-foreground text-xs">{copy.groupModeHelp}</p>
     {@render problems("concurrency.mode")}
   </div>
   <div class="grid gap-1.5">
     <Label for="workflow-lock-wait">{copy.groupWait}</Label>
-    <Input id="workflow-lock-wait" type="number" inputmode="numeric" class="tap-target w-32" placeholder="1440" value={value.waitMinutes ?? ""} disabled={!editable} oninput={(event) => change({ waitMinutes: minutesOf(event.currentTarget.value) })} />
-    <p class="text-muted-foreground text-xs">{copy.groupWaitHelp}</p>
+    <Input id="workflow-lock-wait" type="number" inputmode="numeric" class="tap-target w-32" placeholder="1440" aria-describedby="workflow-lock-wait-empty" value={value.waitMinutes ?? ""} disabled={!editable} oninput={(event) => change({ waitMinutes: minutesOf(event.currentTarget.value) })} />
+    <p id="workflow-lock-wait-empty" class="text-muted-foreground text-xs">{copy.groupWaitEmpty}</p>
     {@render problems("concurrency.waitMinutes")}
   </div>
   <div class="grid gap-1.5">
     <Label for="workflow-lock-notice">{copy.groupNotice}</Label>
-    <Input id="workflow-lock-notice" type="number" inputmode="numeric" class="tap-target w-32" placeholder="240" value={value.noticeMinutes ?? ""} disabled={!editable} oninput={(event) => change({ noticeMinutes: minutesOf(event.currentTarget.value) })} />
-    <p class="text-muted-foreground text-xs">{copy.groupNoticeHelp}</p>
+    <Input id="workflow-lock-notice" type="number" inputmode="numeric" class="tap-target w-32" placeholder="240" aria-describedby="workflow-lock-notice-empty" value={value.noticeMinutes ?? ""} disabled={!editable} oninput={(event) => change({ noticeMinutes: minutesOf(event.currentTarget.value) })} />
+    <p id="workflow-lock-notice-empty" class="text-muted-foreground text-xs">{copy.groupNoticeEmpty}</p>
     {@render problems("concurrency.noticeMinutes")}
   </div>
 {/if}

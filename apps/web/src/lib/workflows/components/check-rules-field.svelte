@@ -111,7 +111,7 @@
       {@render said(problems(index, `input[${at}]`))}
     {/each}
     {@render said(problems(index, "input"))}
-    <p class="text-muted-foreground text-xs">{words.inputHint}</p>
+    <p class="text-muted-foreground text-xs">{words.inputFormat}</p>
     {#if editable && conditions.length < CHECK_LIMITS.inputs}
       <Button variant="outline" size="sm" class="tap-target w-fit" onclick={() => set(index, "input", [...conditions, {}])} data-testid="workflow-check-rule-input-add">
         <PlusIcon class="size-4" aria-hidden="true" />{words.inputAdd}

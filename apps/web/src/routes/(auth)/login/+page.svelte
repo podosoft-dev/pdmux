@@ -220,7 +220,6 @@
 <Card.Root>
   <Card.Header>
     <Card.Title class="flex items-center gap-2"><LabelIcon icon={LogInIcon} size="section" />{i18n.t.auth.signInTitle}</Card.Title>
-    <Card.Description>{i18n.t.auth.signInDesc}</Card.Description>
   </Card.Header>
   <Card.Content>
     {#if data.idleLogout}

@@ -21,6 +21,7 @@
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
   import StatusChip from "#lib/components/status-chip.svelte";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { workflowsApi } from "../api";
   import { workflowError } from "../wording";
@@ -82,6 +83,7 @@
     rows = rows.map((row) => (row.key === key ? { ...row, ...change } : row));
   }
   const unfilled = $derived(result ? unfilledFirst(result) : []);
+  const unfilledSaid = $derived(unfilledNotes(unfilled, copy));
 
   onMount(() => {
     // The run list's default: runs that only checked are left out here as on the runs page.
@@ -146,9 +148,9 @@
     {/if}
 
     <div class="grid gap-1">
-      <Label for="workflow-trace-run" class="text-xs font-normal">{words.pickLabel}</Label>
+      <div class="flex items-center gap-1"><Label for="workflow-trace-run" class="text-xs font-normal">{words.pickLabel}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={words.pickLabel} text={words.pickHint} descriptionId="workflow-trace-run-help" /></span></div>
       <Select.Root type="single" value={runId} onValueChange={(next) => (runId = next)}>
-        <Select.Trigger id="workflow-trace-run" class="tap-target w-full" data-testid="workflow-trace-run">
+        <Select.Trigger id="workflow-trace-run" class="tap-target w-full" aria-describedby="workflow-trace-run-help" data-testid="workflow-trace-run">
           <span class="truncate">{chosenLabel}</span>
         </Select.Trigger>
         <Select.Content>
@@ -156,12 +158,15 @@
           {#each runs ?? [] as run (run.id)}<Select.Item value={run.id}>{runLabel(run)}</Select.Item>{/each}
         </Select.Content>
       </Select.Root>
-      <p class="text-muted-foreground text-xs">{runs && runs.length === 0 ? words.pickEmpty : words.pickHint}</p>
+      {#if runs && runs.length === 0}<p class="text-muted-foreground text-xs">{words.pickEmpty}</p>{/if}
     </div>
 
-    <div class="grid gap-2" data-testid="workflow-trace-outputs">
-      <span class="text-xs font-normal" id="workflow-trace-outputs-label">{words.outputsLabel}</span>
-      <p class={["text-xs", badWhy === "outputs" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-outputs-note">{badWhy === "outputs" ? words.outputsBad : words.outputsHint}</p>
+    <div class="grid gap-2" role="group" aria-labelledby="workflow-trace-outputs-label" aria-describedby="workflow-trace-outputs-help" data-testid="workflow-trace-outputs">
+      <div class="flex items-center gap-1">
+        <span class="text-xs font-normal" id="workflow-trace-outputs-label">{words.outputsLabel}</span>
+        <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={words.outputsLabel} text={words.outputsHint} descriptionId="workflow-trace-outputs-help" /></span>
+      </div>
+      {#if badWhy === "outputs"}<p class="text-status-danger text-xs" data-testid="workflow-trace-outputs-note">{words.outputsBad}</p>{/if}
       {#each rows as row, index (row.key)}
         {@const choices = row.nodeId === "" ? [] : branchChoices(definition, row.nodeId, copy, i18n.locale)}
         <div class="grid gap-1.5 rounded-md border p-2" role="group" aria-labelledby="workflow-trace-outputs-label" data-testid="workflow-trace-output-row" data-node-id={row.nodeId}>
@@ -216,15 +221,15 @@
     </div>
 
     <div class="grid gap-1" data-testid="workflow-trace-trigger">
-      <Label for="workflow-trace-trigger-json" class="text-xs font-normal">{words.triggerLabel}</Label>
-      <Textarea id="workflow-trace-trigger-json" class="min-h-16 font-mono text-xs" rows={2} spellcheck={false} autocapitalize="none" autocomplete="off" placeholder={'{"body": {"ref": "main"}}'} value={triggerText} oninput={(event) => (triggerText = event.currentTarget.value)} aria-invalid={badWhy === "trigger"} data-testid="workflow-trace-trigger-json" />
-      <p class={["text-xs", badWhy === "trigger" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-trigger-note">{badWhy === "trigger" ? words.triggerBad : words.triggerHint}</p>
+      <div class="flex items-center gap-1"><Label for="workflow-trace-trigger-json" class="text-xs font-normal">{words.triggerLabel}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={words.triggerLabel} text={words.triggerHint} descriptionId="workflow-trace-trigger-json-help" /></span></div>
+      <Textarea id="workflow-trace-trigger-json" class="min-h-16 font-mono text-xs" rows={2} spellcheck={false} autocapitalize="none" autocomplete="off" placeholder={'{"body": {"ref": "main"}}'} value={triggerText} oninput={(event) => (triggerText = event.currentTarget.value)} aria-invalid={badWhy === "trigger"} aria-describedby={["workflow-trace-trigger-json-help", badWhy === "trigger" && "workflow-trace-trigger-note"].filter(Boolean).join(" ")} data-testid="workflow-trace-trigger-json" />
+      {#if badWhy === "trigger"}<p id="workflow-trace-trigger-note" class="text-status-danger text-xs" data-testid="workflow-trace-trigger-note">{words.triggerBad}</p>{/if}
     </div>
 
     <div class="grid gap-1" data-testid="workflow-trace-inputs">
       <Label for="workflow-trace-inputs-json" class="text-xs font-normal">{words.inputsLabel}</Label>
-      <Textarea id="workflow-trace-inputs-json" class="min-h-16 font-mono text-xs" rows={2} spellcheck={false} autocapitalize="none" autocomplete="off" placeholder={'{"target": "web"}'} value={inputsText} oninput={(event) => (inputsText = event.currentTarget.value)} aria-invalid={badWhy === "inputs"} data-testid="workflow-trace-inputs-json" />
-      <p class={["text-xs", badWhy === "inputs" ? "text-status-danger" : "text-muted-foreground"]} data-testid="workflow-trace-inputs-note">{badWhy === "inputs" ? words.inputsBad : words.inputsHint}</p>
+      <Textarea id="workflow-trace-inputs-json" class="min-h-16 font-mono text-xs" rows={2} spellcheck={false} autocapitalize="none" autocomplete="off" placeholder={'{"target": "web"}'} value={inputsText} oninput={(event) => (inputsText = event.currentTarget.value)} aria-invalid={badWhy === "inputs"} aria-describedby="workflow-trace-inputs-note" data-testid="workflow-trace-inputs-json" />
+      <p class={["text-xs", badWhy === "inputs" ? "text-status-danger" : "text-muted-foreground"]} id="workflow-trace-inputs-note" data-testid="workflow-trace-inputs-note">{badWhy === "inputs" ? words.inputsBad : words.inputsHint}</p>
     </div>
     <div class="grid gap-1" data-testid="workflow-trace-patterns">
       <Label class="flex min-h-8 w-fit items-center gap-2 text-xs font-normal">
@@ -246,11 +251,14 @@
 
     {#if result}
       <section class="grid gap-2" aria-labelledby="workflow-trace-unfilled-title" data-testid="workflow-trace-unfilled" data-count={unfilled.length}>
-        <h3 id="workflow-trace-unfilled-title" class="text-sm font-medium">{words.unfilledTitle}</h3>
+        <div class="flex min-w-0 items-center gap-1">
+          <h3 id="workflow-trace-unfilled-title" class="text-sm font-medium">{words.unfilledTitle}</h3>
+          {#if unfilledSaid.help}<span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={words.unfilledTitle} text={unfilledSaid.help} /></span>{/if}
+        </div>
         {#if unfilled.length === 0}
           <p class="text-muted-foreground text-xs">{words.unfilledNone}</p>
         {:else}
-          {#each unfilledNotes(unfilled, copy) as note (note)}<p class="text-muted-foreground text-xs" data-testid="workflow-trace-unfilled-note">{note}</p>{/each}
+          {#if unfilledSaid.fails}<p class="text-muted-foreground text-xs" data-testid="workflow-trace-unfilled-note">{unfilledSaid.fails}</p>{/if}
           <ul class="grid gap-1.5">
             {#each unfilled as item, index (index)}
               <li class={["grid gap-0.5 rounded-md border p-2", item.fails ? "border-status-danger/40" : ""]} data-testid="workflow-trace-unfilled-item" data-node-id={item.nodeId} data-field={item.field} data-fails={item.fails}>
@@ -264,13 +272,15 @@
       </section>
 
       <section class="grid gap-2" aria-labelledby="workflow-trace-path-title" data-testid="workflow-trace-path">
-        <div class="flex items-baseline justify-between gap-2">
-          <h3 id="workflow-trace-path-title" class="text-sm font-medium">{words.visitsTitle}</h3>
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex min-w-0 items-center gap-1">
+            <h3 id="workflow-trace-path-title" class="text-sm font-medium">{words.visitsTitle}</h3>
+            <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={words.visitsTitle} text={hasPremise(result) ? [words.premise, words.cannot] : words.cannot} /></span>
+          </div>
           <span class="text-muted-foreground text-xs">{fmt(words.visitsCount, { count: result.visits.length })}</span>
         </div>
         <p class="text-xs" data-testid="workflow-trace-end" data-kind={result.end.kind}>{endSentence(result, copy, nameOf)}</p>
         {#if pauses}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-trace-pauses">{pauses}</p>{/if}
-        {#if hasPremise(result)}<p class="text-muted-foreground text-xs" data-testid="workflow-trace-premise">{words.premise}</p>{/if}
         {#if result.end.kind === "too-large"}<p class="text-muted-foreground text-xs">{words.tooLargeHint}</p>{/if}
         {#if result.end.kind === "failed" && result.cleanup === "ran"}<p class="text-muted-foreground text-xs">{words.cleanupRan}</p>{/if}
         <ol class="grid gap-2" aria-label={words.pathLabel}>
@@ -282,7 +292,7 @@
                 {#if visit.pass > 0}<span class="text-muted-foreground text-xs">{fmt(words.pass, { pass: visit.pass })}</span>{/if}
                 {#if visit.cleanup}<span class="text-muted-foreground text-xs">{words.cleanup}</span>{/if}
                 <StepStatus status={visit.status} compact />
-                <span title={words.sourceHint[visit.source]}><StatusChip kind={visit.source === "assumed" ? "warning" : "idle"}>{words.source[visit.source]}</StatusChip></span>
+                <StatusChip kind={visit.source === "assumed" ? "warning" : "idle"}>{words.source[visit.source]}</StatusChip>
               </div>
               <p class="text-muted-foreground text-xs">{visitBranchText(definition, visit, copy, i18n.locale)}</p>
               {#if visit.code}<p class="text-status-danger text-xs break-words">{fmt(words.failsHere, { why: failureSentence(visit, copy) })}</p>{/if}
@@ -312,7 +322,6 @@
           </ul>
         </section>
       {/if}
-      <p class="text-muted-foreground text-xs">{words.cannot}</p>
       <p class="text-muted-foreground text-xs">{fmt(words.limits, { count: result.limits.visits })}</p>
     {/if}
   </div>

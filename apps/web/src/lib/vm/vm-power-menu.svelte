@@ -21,6 +21,7 @@
   import type { Component } from "svelte";
   import { Button } from "#lib/components/ui/button/index.js";
   import * as DropdownMenu from "#lib/components/ui/dropdown-menu/index.js";
+  import InfoHintMenuRow from "#lib/dashboard/components/info-hint-menu-row.svelte";
   import type { HostView } from "#lib/dashboard/types.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { elapsedSeconds, powerItems, vmPhase, type PowerItem } from "./power";
@@ -115,20 +116,34 @@
       {#if index === firstDanger && index > 0}
         <DropdownMenu.Separator />
       {/if}
-      {@const Icon = ICONS[item.label]}
-      <DropdownMenu.Item
-        disabled={sending}
-        variant={item.kind === "danger" ? "destructive" : "default"}
-        data-pdmux-vm-action={item.action}
-        data-pdmux-vm-kind={item.kind}
-        onSelect={() => power?.choose(host, item)}
-      >
-        <Icon class="mr-2 size-4 shrink-0" />
-        <span class="flex min-w-0 flex-col">
-          <span class={item.kind === "primary" ? "font-medium" : ""}>{i18n.t.vm.action[item.label]}</span>
-          <span class="text-muted-foreground text-xs">{i18n.t.vm.hint[item.label]}</span>
-        </span>
-      </DropdownMenu.Item>
+      {#if item.action === "hibernate"}
+        <InfoHintMenuRow label={i18n.t.vm.action.hibernate} text={i18n.t.vm.hint.hibernate}>
+          {#snippet children(descriptionId)}{@render entry(item, descriptionId)}{/snippet}
+        </InfoHintMenuRow>
+      {:else}
+        {@render entry(item)}
+      {/if}
     {/each}
   </DropdownMenu.Content>
 </DropdownMenu.Root>
+
+<!-- The name says what it does. A line under it is only for the two that lose unsaved work: it has to be seen before the press. -->
+{#snippet entry(item: PowerItem, descriptionId?: string)}
+  {@const Icon = ICONS[item.label]}
+  {@const loses = item.action === "stop" ? i18n.t.vm.hint.stop : item.action === "reset" ? i18n.t.vm.hint.reset : null}
+  <DropdownMenu.Item
+    class="pointer-coarse:min-h-11"
+    aria-describedby={descriptionId}
+    disabled={sending}
+    variant={item.kind === "danger" ? "destructive" : "default"}
+    data-pdmux-vm-action={item.action}
+    data-pdmux-vm-kind={item.kind}
+    onSelect={() => power?.choose(host, item)}
+  >
+    <Icon class="mr-2 size-4 shrink-0" />
+    <span class="flex min-w-0 flex-col">
+      <span class={item.kind === "primary" ? "font-medium" : ""}>{i18n.t.vm.action[item.label]}</span>
+      {#if loses}<span class="text-muted-foreground text-xs">{loses}</span>{/if}
+    </span>
+  </DropdownMenu.Item>
+{/snippet}

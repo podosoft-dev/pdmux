@@ -23,12 +23,16 @@ describe("[TC-PDAUTO-290] the default mode is Ask first", () => {
     expect(copy.sheet.permissionDefault).toBe(word);
     expect(copy.values.permissionMode.default).toBe(word);
     const claude = builtin.find((program) => program.id === "claude");
-    const hint = permissionHint("", claude, copy as never);
-    expect(hint.startsWith(word)).toBe(true);
+    // What the mode is may stand behind a hint; what it does not ask about stays on the page.
+    const about = copy.typeFieldHints["agent.start"].permissionMode;
+    const limits = permissionHint("", claude, copy as never);
+    expect(limits).toBe(copy.sheet.permissionLimits);
+    expect(about.startsWith(word)).toBe(true);
+    expect(limits.startsWith(word)).toBe(true);
     // It asks before edits and commands, and what the account already allows runs without a question: never "whatever the settings say".
-    expect(hint).toMatch(_locale === "en" ? /asks before it edits a file or runs a command\. What the account's settings already allow still runs without a question/ : /묻는 모드로 시작합니다\. 다만 계정 설정에서 이미 허용한 것은 묻지 않고 실행합니다/);
-    const about = copy.templates.issueEndToEnd.about;
-    for (const text of [hint, about]) {
+    expect(about).toMatch(_locale === "en" ? /asks before it edits a file or runs a command\.$/ : /묻는 모드로 프로그램을 시작합니다\.$/);
+    expect(limits).toMatch(_locale === "en" ? /does not ask about what the account's settings already allow/ : /계정 설정에서 이미 허용한 것은 묻지 않고 실행합니다/);
+    for (const text of [limits, copy.templates.issueEndToEnd.about]) {
       expect(text).toMatch(_locale === "en" ? /Claude Code's allow list.*only read files in Codex/ : /Claude Code의 허용 목록.*Codex에서 파일을 읽기만 하는 명령/);
       expect(text).not.toMatch(/whatever the|설정이 무엇이든/);
     }

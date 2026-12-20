@@ -24,6 +24,7 @@
   import DataTable, { type DataTableColumn, type SortState, DEFAULT_PAGE_SIZE } from "#lib/components/data-table.svelte";
   import TableToolbar, { type ToolbarFilter, type ToolbarSearchField } from "#lib/components/table-toolbar.svelte";
   import { toast } from "svelte-sonner";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
 
   const i18n = getI18n();
@@ -122,9 +123,9 @@
 </script>
 
 <div class="flex flex-col gap-4">
-  <div class="flex flex-col gap-1">
-    <h1 class="text-xl font-semibold">{i18n.t.agentAuth.title}</h1>
-    <p class="text-muted-foreground text-sm">{i18n.t.agentAuth.intro}</p>
+  <div class="flex min-w-0 items-center gap-1">
+    <h1 class="min-w-0 truncate text-xl font-semibold">{i18n.t.agentAuth.title}</h1>
+    <InfoHint label={i18n.t.agentAuth.title} text={i18n.t.agentAuth.intro} />
   </div>
 
   <TableToolbar

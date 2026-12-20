@@ -94,7 +94,7 @@
   <HttpConnectionDialog inline bind:open={dialogOpen} row={editing.row} onSaved={() => void load()} />
 {:else}
 <div class="flex min-h-0 flex-col gap-4 p-4 sm:p-6" data-testid="http-connections">
-  <PageHeading icon={GlobeIcon} title={copy.title} help={copy.description}>
+  <PageHeading icon={GlobeIcon} title={copy.title}>
     {#if canManage}
       <Button class="tap-target" size="sm" onclick={() => open(null)} data-testid="http-connection-add"><PlusIcon class="size-4" />{copy.add}</Button>
     {/if}

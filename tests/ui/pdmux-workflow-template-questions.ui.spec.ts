@@ -303,7 +303,7 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await page.locator('[data-template-field="project"]').fill("octo/app");
     await expect(create).toBeDisabled();
     await expect(why).toBeVisible();
-    // The line at the top is the template's; the hints, the reason at Create, each choice's words and the info box are this template's.
+    // What the window says of itself is the template's (a person reads it behind the hint beside the title); the hints, the reason at Create, each choice's words and the info box are this template's.
     const words = (await page.locator("html").getAttribute("lang"))?.startsWith("ko") ? korean.workflows : english.workflows;
     const form = page.getByTestId("workflow-template-questions");
     await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.description);
@@ -314,7 +314,10 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
       await expect(choice(runs).getByTestId("template-runs-what")).toHaveText(words.gallery.how.issueEndToEnd[runs].what);
       await expect(choice(runs).getByTestId("template-runs-risk")).toHaveText(words.gallery.how.issueEndToEnd[runs].risk);
     }
-    const info = form.getByTestId("info-hint");
+    // What a label is, is behind the hint beside it; what one may be typed as stands under the field.
+    await expect(page.locator("#template-label-help")).toHaveText(words.gallery.labelHelpAlone);
+    await expect(page.locator("#template-label-about")).toHaveText(words.gallery.labelHelp);
+    const info = form.getByTestId("info-hint").and(page.getByRole("button", { name: words.gallery.runs }));
     await info.click();
     await expect(page.getByTestId("template-runs-info")).toContainText(words.gallery.runsInfo.alone);
     await expect(page.getByTestId("template-runs-again")).toHaveText(words.gallery.how.issueEndToEnd.alone.again);
@@ -343,7 +346,8 @@ test.describe("the new-workflow dialog's questions", { tag: "@exclusive" }, () =
     await choice("asks").click();
     await expect(choice("asks")).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("template-description")).toHaveText(words.templates.issueEndToEnd.description);
-    await expect(form).toContainText(words.gallery.labelHelp);
+    await expect(page.locator("#template-label-help")).toHaveText(words.gallery.labelEmpty);
+    await expect(page.locator("#template-label-about")).toHaveText(words.gallery.labelHelp);
     await expect(form).toContainText(words.gallery.authorHelp.github);
     await page.locator('[data-template-field="project"]').fill("octo/app");
     await expect(why).toHaveCount(0);

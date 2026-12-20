@@ -229,7 +229,7 @@
 -->
 <section class="flex flex-col gap-4" data-testid="agent-access">
   <div class="flex flex-col gap-1.5">
-    <div class="flex items-center gap-1"><span class="text-xs font-medium">{i18n.t.dash.mcp.endpoint}</span><InfoHint label={i18n.t.dash.mcp.endpoint} text={i18n.t.dash.mcp.intro} /></div>
+    <span class="text-xs font-medium">{i18n.t.dash.mcp.endpoint}</span>
     <pre
       class="bg-muted overflow-x-auto rounded-md p-3 text-xs break-all whitespace-pre-wrap"
       data-testid="agent-endpoint">{endpoint}</pre>

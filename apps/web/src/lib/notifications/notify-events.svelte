@@ -7,6 +7,7 @@
   import { Badge } from "#lib/components/ui/badge/index.js";
   import * as Card from "#lib/components/ui/card/index.js";
   import * as Table from "#lib/components/ui/table/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n } from "#lib/i18n/index.js";
 
   // The events pdmux sends to PodoKit's notifier, for whoever writes the rules on the
@@ -35,8 +36,7 @@
 
 <Card.Root data-testid="pdmux-notify-events">
   <Card.Header>
-    <Card.Title>{t.title}</Card.Title>
-    <Card.Description>{t.intro}</Card.Description>
+    <Card.Title class="flex items-center gap-1">{t.title}<InfoHint label={t.title} text={t.intro} /></Card.Title>
   </Card.Header>
   <Card.Content>
     <DataTable {columns} {rows} perPage={0} ariaLabel={t.title} empty={t.empty} getKey={(row) => row.event}>

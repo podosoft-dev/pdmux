@@ -34,6 +34,7 @@
   import ChevronLeftIcon from "@lucide/svelte/icons/chevron-left";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import { getI18n } from "#lib/i18n/index.js";
+  import InfoHint, { type HintText } from "#lib/dashboard/components/info-hint.svelte";
   import TerminalSettings from "#lib/desktop/terminal-settings.svelte";
   import { FOOTER_BUTTON, SCRIM } from "#lib/popups/popup-classes.js";
   import GeneralSettings from "./general-settings.svelte";
@@ -57,17 +58,21 @@
   let connection = $state<ConnectionPanelData | null>(null);
   let failed = $state(false);
   let saveFailed = $state(false);
-  /** `draft`: the tab's fields wait for Save. The others apply as they are made. */
-  const items = $derived([
+  interface Item { id: SettingsTab; label: string; icon: typeof SlidersIcon; draft: boolean; help?: HintText }
+  /**
+   * `draft`: the tab's fields wait for Save. The others apply as they are made.
+   * `help`: what the tab is for, behind the circled i beside its title in the window's head.
+   */
+  const items = $derived<Item[]>([
     { id: "general" as const, label: i18n.t.desktop.preferences.general, icon: SlidersIcon, draft: false },
-    { id: "notifications" as const, label: i18n.t.personalNotices.tab, icon: BellIcon, draft: false },
-    { id: "terminal" as const, label: i18n.t.desktop.preferences.terminal, icon: TerminalIcon, draft: true },
-    { id: "fleet" as const, label: i18n.t.dash.fleet.title, icon: ServerCogIcon, draft: true },
-    { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon, draft: false },
-    { id: "aiPrograms" as const, label: i18n.t.aiPrograms.title, icon: SparklesIcon, draft: false },
-    { id: "httpConnections" as const, label: i18n.t.httpConnections.title, icon: PlugIcon, draft: false },
+    { id: "notifications" as const, label: i18n.t.personalNotices.tab, icon: BellIcon, draft: false, help: i18n.t.personalNotices.operator },
+    { id: "terminal" as const, label: i18n.t.desktop.preferences.terminal, icon: TerminalIcon, draft: true, help: data.desktopStatus.local ? i18n.t.desktop.preferences.scope : i18n.t.settingsDialog.browserScope },
+    { id: "fleet" as const, label: i18n.t.dash.fleet.title, icon: ServerCogIcon, draft: true, help: [i18n.t.dash.fleet.subtitle, data.desktopStatus.local ? i18n.t.desktop.settings.separate : i18n.t.dash.fleet.scopeNote] },
+    { id: "access" as const, label: i18n.t.dash.mcpTokens.title, icon: KeyIcon, draft: false, help: i18n.t.dash.mcpTokens.blurb },
+    { id: "aiPrograms" as const, label: i18n.t.aiPrograms.title, icon: SparklesIcon, draft: false, help: i18n.t.aiPrograms.description },
+    { id: "httpConnections" as const, label: i18n.t.httpConnections.title, icon: PlugIcon, draft: false, help: i18n.t.httpConnections.description },
     ...(data.desktopStatus.local ? [
-      { id: "connection" as const, label: i18n.t.desktop.title, icon: CloudIcon, draft: false },
+      { id: "connection" as const, label: i18n.t.desktop.title, icon: CloudIcon, draft: false, help: i18n.t.desktop.localDescription },
       { id: "advanced" as const, label: i18n.t.desktop.preferences.advanced, icon: WrenchIcon, draft: false },
     ] : []),
   ]);
@@ -161,7 +166,12 @@
         <section class={["flex min-h-0 min-w-0 flex-1 flex-col", settings.picked ? "" : "max-[899px]:hidden"]} aria-labelledby="settings-tab-title" data-testid="settings-pane">
           <header class="border-line-soft flex h-12 shrink-0 items-center gap-1 border-b ps-5 pe-2 max-[899px]:ps-1">
             <Button variant="ghost" size="icon" class="hidden size-11 max-[899px]:inline-flex" onclick={() => settings.unpick()} aria-label={i18n.t.settingsDialog.back} data-testid="settings-back"><ChevronLeftIcon class="size-4" /></Button>
-            <h2 id="settings-tab-title" class="min-w-0 flex-1 truncate text-base font-semibold" data-testid="settings-tab-title">{current?.label}</h2>
+            <div class="flex min-w-0 flex-1 items-center gap-1">
+              <h2 id="settings-tab-title" class="min-w-0 truncate text-base font-semibold" data-testid="settings-tab-title">{current?.label}</h2>
+              <!-- Keyed by the tab: an explanation left open does not turn into the next tab's. An editor drawn in
+                   place of the tab's list has its own title and explanation. -->
+              {#key current?.id}{#if current?.help && !settings.subpage}<InfoHint label={current.label} text={current.help} />{/if}{/key}
+            </div>
             <Button variant="ghost" size="icon" class="pointer-coarse:size-11" onclick={() => settings.close()} disabled={settings.busy} aria-label={i18n.t.settingsDialog.close} data-testid="settings-close"><XIcon class="size-4" /></Button>
           </header>
           <div class="min-h-0 min-w-0 flex-1 overflow-hidden">

@@ -47,8 +47,10 @@
     const cut = attached > 0
       ? fmt(i18n.t.vm.confirm.attached, { attached, mine })
       : i18n.t.vm.confirm.noneAttached;
-    const hint = i18n.t.vm.hint[pending.item.label];
-    return pending.item.confirm === "warn" ? `${hint}. ${i18n.t.vm.confirm.forced} ${cut}` : `${hint}. ${cut}`;
+    const label = pending.item.label;
+    // A restart and a shut down are what their names say; only the others have more to tell.
+    const effect = label === "hibernate" || label === "stop" || label === "reset" ? i18n.t.vm.hint[label] : "";
+    return [effect, pending.item.confirm === "warn" ? i18n.t.vm.confirm.forced : "", cut].filter(Boolean).join(" ");
   });
 </script>
 

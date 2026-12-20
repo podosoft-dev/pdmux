@@ -37,6 +37,7 @@
   import VmPowerMenu from "#lib/vm/vm-power-menu.svelte";
   import { isTeamEntry, sharingOf } from "#lib/team-shares/list-origin.js";
   import { registerPaneOutput } from "../pane-output.js";
+  import InfoHintMenuRow from "./info-hint-menu-row.svelte";
 
   let {
     actions,
@@ -66,8 +67,6 @@
   } = $props();
 
   const i18n = getI18n();
-  const uid = $props.id();
-  const wakeNoteId = `${uid}-wake`;
   // A session's row asks for this pane's output by slot (`pane-output.ts`): on a phone the output
   // is a menu item here, not a button a row could find.
   $effect(() => registerPaneOutput(actions.slot.id, actions.showOutput));
@@ -363,19 +362,20 @@
             <WorkflowIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.allow}
           </DropdownMenu.CheckboxItem>
           {#if wakeShown}
-            <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
-              checked={wakes}
-              indeterminate={unread}
-              disabled={!allowed || pending !== null || wakePending !== null}
-              onCheckedChange={(next) => void setWake(next)}
-              aria-describedby={wakeNoteId}
-              data-pdmux-wake-switch
-            >
-              <BellRingIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.wake.allow}
-            </DropdownMenu.CheckboxItem>
-            <DropdownMenu.Label id={wakeNoteId} class="pt-0 pl-9 text-xs font-normal break-words whitespace-normal text-muted-foreground" data-pdmux-wake-note>
-              {allowed || unread ? i18n.t.pdmux.pane.automation.wake.what : i18n.t.pdmux.pane.automation.wake.needs}
-            </DropdownMenu.Label>
+            <InfoHintMenuRow label={i18n.t.pdmux.pane.automation.wake.allow} text={allowed || unread ? i18n.t.pdmux.pane.automation.wake.what : [i18n.t.pdmux.pane.automation.wake.what, i18n.t.pdmux.pane.automation.wake.needs]}>
+              {#snippet children(descriptionId)}
+                <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
+                  checked={wakes}
+                  indeterminate={unread}
+                  disabled={!allowed || pending !== null || wakePending !== null}
+                  onCheckedChange={(next) => void setWake(next)}
+                  aria-describedby={descriptionId}
+                  data-pdmux-wake-switch
+                >
+                  <BellRingIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.wake.allow}
+                </DropdownMenu.CheckboxItem>
+              {/snippet}
+            </InfoHintMenuRow>
           {/if}
           {#if holdingRun}
             <DropdownMenu.Item class="pointer-coarse:min-h-11" onSelect={() => void goto(`/workflows/runs/${encodeURIComponent(holdingRun.runId)}`)} data-pdmux-open-run>

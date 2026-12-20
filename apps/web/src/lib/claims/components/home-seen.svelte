@@ -11,6 +11,7 @@
    * view at 320px. `repo` and `files` are null for a reader that may not see Git
    * content: the folder name and the count alone still make a sentence.
    */
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { seenFilesRestWords, seenFilesWords, seenHostsWords } from "../claims-model";
   import type { SeenOverlapsView } from "../types";
@@ -26,8 +27,10 @@
 <!-- `minmax(0, 1fr)`: a long repository address or file list wraps or truncates instead of widening the page.
      The address wraps whole (`wrap-anywhere`): cut, a phone had no way to read the rest (no pointer, no tooltip). -->
 <div class="grid grid-cols-[minmax(0,1fr)] gap-0.5 pt-1" data-testid="home-seen">
-  <h3 class={["text-muted-foreground pt-1 text-xs font-medium", PAD]} data-testid="home-seen-title">{copy.seenTitle}</h3>
-  <p class={["text-muted-foreground text-xs", PAD]} data-testid="home-seen-note">{fmt(copy.seenNote, { minutes: Math.max(1, Math.round(seen.freshSec / 60)) })}</p>
+  <div class={["flex min-w-0 items-center gap-1", PAD]}>
+    <h3 class="text-muted-foreground min-w-0 text-xs font-medium" data-testid="home-seen-title">{copy.seenTitle}</h3>
+    <InfoHint label={copy.seenTitle} text={fmt(copy.seenNote, { minutes: Math.max(1, Math.round(seen.freshSec / 60)) })} />
+  </div>
   <ul>
     {#each seen.overlaps as overlap (`${overlap.a.hostId}/${overlap.a.name}/${overlap.b.hostId}/${overlap.b.name}`)}
       {@const files = seenFilesWords(overlap, copy)}

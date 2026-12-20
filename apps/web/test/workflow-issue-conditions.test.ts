@@ -36,8 +36,8 @@ describe("[TC-PDAUTO-442] the editor offers the labels to leave out and the memb
       const hangul = (text: string) => expect(/[\uac00-\ud7a3]/.test(text), text).toBe(locale === "ko");
       for (const name of ["withoutLabels", "fromMembers"] as const) {
         hangul(fieldLabel("issue.find", name, copy as never));
-        hangul(copy.fieldHints[name]);
       }
+      hangul(copy.fieldRules.fromMembers);
       const node = { type: "issue.find", config: base };
       expect(fieldMessages([{ code: "ISSUE_LABELS_CONTRADICT", path: "nodes[1].config.withoutLabels" }], node, "withoutLabels", copy as never)).toEqual([copy.issues.ISSUE_LABELS_CONTRADICT]);
       hangul(copy.issues.ISSUE_LABELS_CONTRADICT);

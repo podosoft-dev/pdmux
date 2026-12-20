@@ -130,6 +130,6 @@ describe("a program's exit command in settings", () => {
     expect(dialog({ ...blankSpec("mycli"), exitText: ":quit now" })).toMatch(/id="ai-program-exitText"[^>]*value=":quit now"|value=":quit now"[^>]*id="ai-program-exitText"/);
     expect(dialog("claude")).toContain("the built-in's own, /exit");
     expect(dialog("gemini")).toContain("the built-in's own, /quit");
-    expect(dialog("mycli")).toContain("that step cannot end this program");
+    expect(dialog("mycli")).toContain("step cannot end this program");
   });
 });

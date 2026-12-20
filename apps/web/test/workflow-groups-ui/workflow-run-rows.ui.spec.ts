@@ -374,7 +374,10 @@ for (const look of [{ name: "light", query: "lang=ko", words: korean }, { name: 
     await expect(estimate).toContainText(cost.judgeCost.replace("{cost}", "$0.31"));
     await expect(estimate).toContainText(cost.cost.noKey);
     await expect(reported).toContainText(cost.cost.command.replace("{cost}", "$3.41"));
-    await expect(reported).toContainText(cost.cost.commandHint);
+    await expect(reported).not.toContainText(cost.cost.commandHint);
+    await reported.getByTestId("info-hint").click();
+    await expect(page.getByTestId("info-hint-content")).toHaveText(cost.cost.commandHint);
+    await page.keyboard.press("Escape");
     expect(await top(estimate)).toBeCloseTo(await top(reported), 0);
     await line(page, "s-write").click();
     await shot(page, `rows-costs-${look.name}`);

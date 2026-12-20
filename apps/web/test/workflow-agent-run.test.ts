@@ -165,8 +165,11 @@ describe("agent.run in the editor", () => {
   it("[TC-PDAUTO-386] each hint is about a setting it has, in both languages", () => {
     for (const copy of [en, ko]) {
       const hints = Object.keys(copy.workflows.typeFieldHints["agent.run"]);
-      expect(hints.filter((name) => !Object.hasOwn(WORKFLOW_NODE_TYPES["agent.run"]!.fields, name))).toEqual([]);
-      expect(hints).toEqual(expect.arrayContaining(["permissionMode", "timeLimitMinutes"]));
+      const rules = Object.keys(copy.workflows.typeFieldRules["agent.run"]);
+      expect([...hints, ...rules].filter((name) => !Object.hasOwn(WORKFLOW_NODE_TYPES["agent.run"]!.fields, name))).toEqual([]);
+      expect(hints).toContain("timeLimitMinutes");
+      // What Claude may not do without a person to ask is read before the mode is chosen, not behind a hint.
+      expect(rules).toContain("permissionMode");
       expect(copy.auditActions["workflow_agent-run"]).toContain("Claude");
     }
   });

@@ -168,7 +168,9 @@ test("[TC-PDVM-040] a new provider asks for its platform, address and credential
   await expect(page.getByTestId("info-hint-content")).toContainText("linked clone");
   await page.keyboard.press("Escape");
   await form.getByTestId("vm-p-advanced-toggle").click();
-  for (const label of ["Node", "Storage", "Pool", "Only hibernate machines tagged", "Back up before sleep to storage", "Address new machines reach pdmux at"]) {
+  // The other three say it in their own names, and what an empty one means in the field.
+  for (const label of ["Node for new machines", "Storage for full copies", "Pool for new machines"]) await expect(form.getByLabel(label, { exact: true })).toBeVisible();
+  for (const label of ["Only hibernate machines tagged", "Back up before sleep to storage", "Address new machines reach pdmux at"]) {
     await expect(form.getByRole("button", { name: `Help: ${label}`, exact: true })).toBeVisible();
   }
 

@@ -32,6 +32,7 @@
   import { hostsApi } from "#lib/dashboard/api.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
   import { causeMessage, codeMessage } from "#lib/dashboard/wording.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import type { CreatedHostEnrollment } from "#lib/dashboard/types.js";
   import EditPanel from "#lib/popups/edit-panel.svelte";
@@ -243,9 +244,12 @@
           <Input class="tap-target" id="host-label" bind:value={form.label} required data-testid="host-label" />
         </div>
         <div class="flex flex-col gap-1.5">
-          <Label for="host-address">{i18n.t.dash.hosts.address}</Label>
-          <Input class="tap-target" id="host-address" bind:value={form.address} data-testid="host-address" />
-          <p class="text-muted-foreground text-xs">{i18n.t.dash.hosts.addressHint}</p>
+          <div class="flex items-center gap-1">
+            <Label for="host-address">{i18n.t.dash.hosts.address}</Label>
+            <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.hosts.address} text={i18n.t.dash.hosts.addressHint} descriptionId="host-address-help" /></span>
+          </div>
+          <Input class="tap-target" id="host-address" aria-describedby="host-address-help host-address-format" bind:value={form.address} data-testid="host-address" />
+          <p id="host-address-format" class="text-muted-foreground text-xs">{i18n.t.dash.hosts.addressFormat}</p>
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="host-description">{i18n.t.dash.hosts.description}</Label>

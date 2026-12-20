@@ -383,7 +383,10 @@ test("[TC-PDFLOW-048] the node panel's text stays inside its padding, and the te
     expect(await textPastPadding(page), "text reaches into the panel's padding").toEqual([]);
     // Not a sentence under every template field: one info button beside the first one's label.
     expect(await variableSentences(page), "the variables are spelled out in the panel body").toBe(0);
-    const info = page.getByTestId("workflow-node-panel-body").getByTestId("info-hint");
+    const body = page.getByTestId("workflow-node-panel-body");
+    // The values, the time limit and the facts of an approval: no more than three explanations in one form.
+    await expect(body.getByTestId("info-hint")).toHaveCount(3);
+    const info = body.getByRole("button", { name: "Help: Values you can use" });
     await expect(info).toHaveCount(1);
     await info.click();
     await expect(page.getByTestId("info-hint-content")).toContainText("inputs.name");
@@ -550,7 +553,8 @@ test.describe("on a phone", () => {
       });
       expect(await textPastPadding(page), "text reaches into the panel's padding").toEqual([]);
       expect(await variableSentences(page)).toBe(0);
-      await expect(page.getByTestId("workflow-node-panel-body").getByTestId("info-hint")).toHaveCount(1);
+      await expect(page.getByTestId("workflow-node-panel-body").getByTestId("info-hint")).toHaveCount(3);
+      await expect(page.getByTestId("workflow-node-panel-body").getByRole("button", { name: "Help: Values you can use" })).toHaveCount(1);
     });
   });
 });

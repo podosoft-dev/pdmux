@@ -258,13 +258,10 @@
               <!-- The one row somebody has to act on, and the hint says what to do
                    with it — the path is on another machine, so "check it exists"
                    is not obvious advice. -->
-              <Badge
-                variant="destructive"
-                title={i18n.t.dash.gitRoots.missingHint}
-                data-testid={`git-root-missing-${entry.root.path}`}
-              >
+              <Badge variant="destructive" data-testid={`git-root-missing-${entry.root.path}`}>
                 {statusLabel(entry)}
               </Badge>
+              <p class="text-muted-foreground mt-1 min-w-40 text-xs whitespace-normal">{i18n.t.dash.gitRoots.missingHint}</p>
             {:else if entry.status === "found"}
               <Badge variant="outline" class="text-status-success">{statusLabel(entry)}</Badge>
             {:else if entry.status === "pending"}
@@ -272,13 +269,10 @@
                    root list does not re-arm it, so a path saved a moment ago is
                    genuinely unanswered — saying "none" there is the app claiming
                    a result nobody produced. -->
-              <Badge
-                variant="secondary"
-                title={fmt(i18n.t.dash.gitRoots.pendingHint, { sec: scanIntervalSec })}
-                data-testid={`git-root-pending-${entry.root.path}`}
-              >
+              <Badge variant="secondary" data-testid={`git-root-pending-${entry.root.path}`}>
                 {statusLabel(entry)}
               </Badge>
+              <p class="text-muted-foreground mt-1 min-w-40 text-xs whitespace-normal">{fmt(i18n.t.dash.gitRoots.pendingHint, { sec: scanIntervalSec })}</p>
             {:else}
               <Badge variant="secondary">{statusLabel(entry)}</Badge>
             {/if}

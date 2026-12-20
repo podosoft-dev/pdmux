@@ -186,7 +186,7 @@
     <Button variant="outline" size="sm" class="tap-target w-fit" disabled={blocked !== null} aria-expanded={open} onclick={() => void show()} data-testid="workflow-node-run-open">
       <PlayIcon class="size-4" aria-hidden="true" />{words.open}
     </Button>
-    <p class="text-muted-foreground text-xs break-words" data-testid="workflow-node-run-why">{blocked ?? words.openHint}</p>
+    {#if blocked !== null}<p class="text-muted-foreground text-xs break-words" data-testid="workflow-node-run-why">{blocked}</p>{/if}
   </div>
   {#if open && blocked === null}
     <div class="grid min-w-0 gap-1">
@@ -209,7 +209,6 @@
             {#each allowed as host (host.id)}<Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>{/each}
           </Select.Content>
         </Select.Root>
-        <p class="text-muted-foreground text-xs break-words">{words.hostHint}</p>
       </div>
     {/if}
     <div class="grid min-w-0 gap-3" data-testid="workflow-node-run-values">

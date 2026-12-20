@@ -93,7 +93,7 @@ test("[TC-PDWEB-126] save, switch, rename and delete a saved layout; the built-i
   await expect(a.getByTestId("layout-menu-rename")).toHaveCount(0);
   await expect(a.getByTestId("layout-menu-delete")).toHaveCount(0);
   await expect(a.getByTestId("layout-menu-default")).toHaveCount(0);
-  await expect(a.getByTestId("layout-menu-built-in-note")).toHaveText("The Default layout is built in. It cannot be renamed or deleted.");
+  await expect(a.getByTestId("layout-menu-built-in-note")).toHaveText("The Default layout cannot be renamed or deleted.");
   await a.keyboard.press("Escape");
 
   // Save the screen as a new layout; it is now the one on screen, and edits save into it.

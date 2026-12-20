@@ -143,8 +143,13 @@ for (const look of [{ name: "desktop", width: 1440, height: 900, query: "lang=en
     });
     await page.goto(`/?part=trace&${look.query}`);
     await page.getByTestId("workflow-trace-run-button").click();
-    await expect(page.getByTestId("workflow-trace-unfilled-note")).toHaveCount(2);
+    // What a real run fails at stands on the page; what is said of the others is behind the hint beside the title.
+    const { unfilledFails, unfilledRest } = (look.query.includes("lang=ko") ? ko : en).workflows.trace;
+    await expect(page.getByTestId("workflow-trace-unfilled-note")).toHaveText(unfilledFails);
     await page.getByTestId("workflow-trace-unfilled").scrollIntoViewIfNeeded();
+    await page.getByTestId("workflow-trace-unfilled").getByTestId("info-hint").click();
+    await expect(page.getByTestId("info-hint-content")).toHaveText(unfilledRest);
+    await page.keyboard.press("Escape");
     expect(await clipped(page)).toEqual([]);
     await shot(page, `trace-${look.name}`);
   });

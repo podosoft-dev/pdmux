@@ -151,10 +151,13 @@ describe("what the AI of a run is said to have cost", () => {
     for (const [locale, messages] of languages) {
       speak(locale);
       const cost = messages.workflows.runView.cost;
-      const both = words(render(RunCosts, { props: { run: { judgeCostUsd: 0.31, judgeApiKey: "none", commandCostUsd: 3.41 } } }).body);
+      const html = render(RunCosts, { props: { run: { judgeCostUsd: 0.31, judgeApiKey: "none", commandCostUsd: 3.41 } } }).body;
+      const both = words(html);
       expect(both).toContain(COST_WORDS[locale]);
       expect(both).toContain(cost.command.replace("{cost}", "$3.41"));
-      expect(both).toContain(cost.commandHint);
+      // What kind of figure it is stands behind the circled i of that line, and the estimate's sign-in on the page.
+      expect(html).toContain(`aria-label="${messages.dash.helpFor.replace("{topic}", cost.command.replace("{cost}", "$3.41"))}"`);
+      expect(both).not.toContain(cost.commandHint);
       expect(both).not.toContain("$3.72");
       const one = words(render(RunCosts, { props: { run: { judgeCostUsd: null, commandCostUsd: 3.41 } } }).body);
       expect(one).toContain("$3.41");
@@ -191,14 +194,14 @@ describe("what the AI of a run is said to have cost", () => {
       edges: [{ id: "e1", from: "start", to: "work", when: "success" }],
     });
     if (!flow.ok) throw new Error(JSON.stringify(flow.issues));
-    expect(english.workflows.fieldHints.report).toContain("pdmux trusts this command's output");
+    expect(english.workflows.fieldRules.report).toContain("pdmux trusts this command's output");
     for (const [locale, messages] of languages) {
       speak(locale);
       const props = { editor: new WorkflowEditor(flow.definition), nodeId: "work", hosts: [], editable: true, canManage: true, placement: "side", onDeleteNode: () => undefined, onCancel: () => undefined, onApply: () => undefined } as never;
       const text = words(render(NodePanel, { props }).body).replaceAll("&quot;", '"');
       expect(text).toContain(messages.workflows.fields.report);
       expect(text).toContain('pdmux-report: {"costUsd": 0.42, "transcriptPath": "/home/me/talk.jsonl"}');
-      expect(text).toContain(messages.workflows.fieldHints.report);
+      expect(text).toContain(messages.workflows.fieldRules.report);
     }
   });
 });

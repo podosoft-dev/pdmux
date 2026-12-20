@@ -191,7 +191,7 @@
   data-pdmux-region="page"
 >
 
-  <PageHeading icon={KeyRoundIcon} title={i18n.t.dash.mcpTokens.title} help={i18n.t.dash.mcpTokens.blurb} />
+  <PageHeading icon={KeyRoundIcon} title={i18n.t.dash.mcpTokens.title} />
 
   <!-- The one and only render of the plaintext, IN the page: a dialog here opened over the settings
        window (contract §6 rule 4). It is dropped on Close and never written anywhere that outlives it. -->

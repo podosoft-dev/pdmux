@@ -171,7 +171,7 @@
 </script>
 
 <div class="flex flex-col gap-6">
-  <PageHeader title={i18n.t.organizations.title} description={i18n.t.organizations.subtitle}>
+  <PageHeader title={i18n.t.organizations.title}>
     {#snippet actions()}
       <Button onclick={() => (createOpen = true)}><PlusIcon />{i18n.t.organizations.create}</Button>
     {/snippet}
@@ -211,7 +211,8 @@
   <Dialog.Content class="max-w-lg">
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Building2} /> {manageOrg?.name}</Dialog.Title>
-      <Dialog.Description>{i18n.t.organizations.membersDesc}</Dialog.Description>
+      <!-- The lists below carry these names: only a screen reader needs to hear what the window holds. -->
+      <Dialog.Description class="sr-only">{i18n.t.organizations.membersDesc}</Dialog.Description>
     </Dialog.Header>
     <form class="flex items-end gap-2" onsubmit={invite}>
       <div class="flex flex-1 flex-col gap-1">

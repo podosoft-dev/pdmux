@@ -8,17 +8,23 @@
   import { waitingRows } from "./inbox.fixture";
   import ConcurrencySettings from "../../src/lib/workflows/components/concurrency-settings.svelte";
   import NodePanel from "../../src/lib/workflows/components/node-panel.svelte";
+  import NodeHints from "./NodeHints.svelte";
   import PauseSettings from "../../src/lib/workflows/components/pause-settings.svelte";
   import RunGroupWait from "../../src/lib/workflows/components/run-group-wait.svelte";
   import ListColumn from "../../src/lib/workflows/components/workflow-list-column.svelte";
   import TracePanel from "../../src/lib/workflows/components/trace-panel.svelte";
   import ListPage from "../../src/routes/(shell)/workflows/+page.svelte";
   import RunPage from "../../src/routes/(shell)/workflows/runs/[runId]/+page.svelte";
+  import ImportDialog from "../../src/lib/workflows/components/import-dialog.svelte";
+  import JsonDialog from "../../src/lib/workflows/components/json-dialog.svelte";
+  import RunDialog from "../../src/lib/workflows/components/run-dialog.svelte";
+  import SessionActions from "../../src/lib/workflows/components/session-actions.svelte";
+  import WorkflowSettings from "../../src/lib/workflows/components/workflow-settings.svelte";
   import WorkflowRuns from "../../src/lib/workflows/components/workflow-runs.svelte";
   import WorkflowPaused from "../../src/lib/workflows/components/workflow-paused.svelte";
   import { getI18n } from "../../src/lib/i18n/index.js";
   import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
-  import type { WorkflowRunView, WorkflowSummary } from "../../src/lib/workflows/types";
+  import type { WorkflowDetail, WorkflowRunView, WorkflowSummary } from "../../src/lib/workflows/types";
   const query = new URLSearchParams(location.search);
   const copy = getI18n().t.workflows;
   const now = Date.parse("2026-12-16T03:21:07Z");
@@ -62,6 +68,20 @@
     provideHostRows(() => rows);
   }
   let galleryOpen = $state(true);
+  let dialogOpen = $state(false);
+  /** Started by a webhook and saving an issue's files: every setting and both dry-run switches are there. */
+  const hooked = parseWorkflow({
+    schema: WORKFLOW_SCHEMA, name: "Answer an alert", layout: "auto", inputs: query.has("bare") ? [] : [{ key: "target", label: "Target", type: "string", default: "web" }],
+    concurrency: { maxRuns: 3, group: "release", mode: "shared" }, defaults: { any: { failure: "tell" } },
+    nodes: [
+      { id: "hook", type: "trigger.webhook", config: {}, position: at },
+      { id: "read", type: "issue.get", config: { connection: "tracker", issue: "acme/shop#12", hostId, save: {} }, position: at },
+      { id: "tell", type: "notify", config: { title: "Ended", message: "Done" }, position: at },
+    ],
+    edges: [{ id: "e1", from: "hook", to: "read", when: "success" }, { id: "e2", from: "read", to: "tell", when: "success" }],
+  });
+  const whole = hooked.ok ? new WorkflowEditor(hooked.definition) : null;
+  const detail = { id: "w1", name: "Answer an alert", enabled: true, webhook: { configured: true } } as unknown as WorkflowDetail;
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
 </script>
 {#if query.get("part") === "run-page"}
@@ -91,6 +111,19 @@
     <ConcurrencySettings {value} workflowId="me" editable problemsAt={(path) => (query.has("wrong") && path === "concurrency.group" ? [copy.issues.FIELD_INVALID] : [])} onChange={(next) => (value = next)} />
     <output class="sr-only" data-testid="value">{JSON.stringify(value ?? null)}</output>
   </main>
+{:else if query.get("part") === "all-settings"}
+  {#if whole}
+    <main class="bg-background text-foreground h-dvh min-w-0 overflow-y-auto p-4" data-testid="part"><WorkflowSettings editor={whole} {detail} hosts={[{ id: hostId, label: "build-agent-07.example.test", tags: [] }]} editable={!query.has("reader")} canManage onEnabledChange={async () => undefined} /></main>
+  {:else}<output data-testid="problems">{JSON.stringify(hooked)}</output>{/if}
+{:else if whole && ["run-dialog", "json", "import"].includes(query.get("part") ?? "")}
+  <main class="bg-background text-foreground h-dvh min-w-0 p-4" data-testid="part">
+    <button type="button" data-testid="open" onclick={() => (dialogOpen = true)}>Open</button>
+    {#if query.get("part") === "run-dialog"}<RunDialog bind:open={dialogOpen} workflowId="w1" name={whole.draft.name} inputs={whole.draft.inputs} definition={whole.draft} />
+    {:else if query.get("part") === "json"}<JsonDialog bind:open={dialogOpen} definition={whole.draft} editable onApply={nothing} />
+    {:else}<ImportDialog bind:open={dialogOpen} />{/if}
+  </main>
+{:else if query.get("part") === "session"}
+  <main class="bg-background text-foreground h-dvh min-w-0 p-4" data-testid="part"><SessionActions session={{ hostId, hostLabel: "build-agent-07.example.test", sessionName: "wf-answer-an-alert-01" }} /></main>
 {:else if query.get("part") === "paused"}
   <main class="bg-background text-foreground grid min-w-0" data-testid="part">
     <div class="grid min-w-0" data-testid="paused-page"><WorkflowPaused workflow={off({})} place="page" onEnable={async () => { started += 1; }} /></div>
@@ -111,6 +144,8 @@
   <main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", innerWidth < 600 ? "items-end" : "items-stretch"]} data-testid="part">
     <NodePanel editor={claude} nodeId="work" hosts={[{ id: hostId, label: "build-agent-07.example.test", tags: [], os: "windows" }]} editable placement={innerWidth < 600 ? "bottom" : "side"} onDeleteNode={nothing} onCancel={nothing} onApply={nothing} />
   </main>
+{:else if query.get("part") === "node-hints"}
+  {#await fetch("/api/test/node-hints").then((answer) => answer.json()) then given}<NodeHints {...given} />{/await}
 {:else if query.get("part") === "node-run" && editor}
   <!-- As in the editor: beside the graph the panel has the whole height and scrolls inside itself, on a phone it lies at the bottom. -->
   <main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", innerWidth < 600 ? "items-end" : "items-stretch"]} data-testid="part">

@@ -32,7 +32,7 @@ describe("[TC-PDWEB-444] a look is said in words, in both languages", () => {
       const hangul = (text: string) => expect(/[\uac00-\ud7a3]/.test(text), text).toBe(locale === "ko");
       for (const name of ["peek", "recentMinutes"] as const) {
         hangul(fieldLabel("issue.find", name, copy as never));
-        hangul(copy.fieldHints[name]);
+        hangul(copy.fieldRules[name]);
       }
       const card = nodeSummary({ id: "find", type: "issue.find", config: { connection: "github", peek: true }, position: { x: 0, y: 0 } } as never, copy as never);
       expect(card).toBe(`${copy.sheet.findLooks} · github`);

@@ -11,6 +11,7 @@
   import * as Dialog from "#lib/components/ui/dialog/index.js";
   import DialogClose from "#lib/popups/dialog-close.svelte";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import { downloadJson, exportFileName, problemLines } from "../wording";
   import ProblemList from "./problem-list.svelte";
@@ -57,10 +58,13 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content showCloseButton={false} class="flex max-h-[90dvh] flex-col sm:max-w-2xl" data-testid="workflow-json">
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={BracesIcon} />{copy.json.title}</Dialog.Title>
-      <Dialog.Description>{copy.json.description}</Dialog.Description>
+  <Dialog.Content showCloseButton={false} class="flex max-h-[90dvh] flex-col sm:max-w-2xl" onOpenAutoFocus={focusPastHint} data-testid="workflow-json">
+    <Dialog.Header class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1 pe-8">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={BracesIcon} /><span class="min-w-0 truncate">{copy.json.title}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={copy.json.title} text={copy.json.description} /></span>
+      </div>
+      <Dialog.Description class="sr-only">{copy.json.description}</Dialog.Description>
     </Dialog.Header>
     <Textarea
       class="min-h-64 flex-1 font-mono text-xs"

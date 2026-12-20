@@ -15,11 +15,12 @@
   import { Label } from "#lib/components/ui/label/index.js";
   import * as Select from "#lib/components/ui/select/index.js";
   import SelectName from "#lib/components/select-name.svelte";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import ConfirmDialog from "#lib/dashboard/components/confirm-dialog.svelte";
   import type { HostView } from "#lib/dashboard/types.js";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import { vmApi } from "./api";
-  import { elapsedSeconds, powerItems } from "./power";
+  import { elapsedSeconds, powerItems, type PowerItem } from "./power";
   import { useVmPower } from "./power-controller.svelte";
   import type { VmCatalog, VmProviderView } from "./types";
   import VmDeleteDialog from "./vm-delete-dialog.svelte";
@@ -131,7 +132,7 @@
   <Card.Root class="shrink-0" data-testid="host-vm">
     <Card.Header>
       <Card.Title>{i18n.t.vm.section.title}</Card.Title>
-      <Card.Description>{vm ? i18n.t.vm.section.description : i18n.t.vm.section.linkHint}</Card.Description>
+      {#if !vm}<Card.Description>{i18n.t.vm.section.linkHint}</Card.Description>{/if}
       {#if vm}
         <Card.Action>
           <Badge variant={vm.state === "running" ? "default" : "secondary"} data-testid="host-vm-state">{i18n.t.vm.state[vm.state]}</Badge>
@@ -156,17 +157,21 @@
         {/if}
         {#if items.length > 0}
           <div class="flex flex-wrap gap-2" data-testid="host-vm-actions">
-            {#each items as item (item.action)}
+            {#snippet act(item: PowerItem)}
               <Button
                 size="sm"
                 variant={item.kind === "primary" ? "default" : item.kind === "danger" ? "destructive" : "outline"}
                 disabled={sending}
-                title={i18n.t.vm.hint[item.label]}
                 data-pdmux-vm-action={item.action}
                 onclick={() => power?.choose(host, item)}
               >
                 {i18n.t.vm.action[item.label]}
               </Button>
+            {/snippet}
+            {#each items as item (item.action)}
+              {#if item.action === "hibernate"}
+                <span class="inline-flex items-center gap-1">{@render act(item)}<InfoHint label={i18n.t.vm.action.hibernate} text={i18n.t.vm.hint.hibernate} /></span>
+              {:else}{@render act(item)}{/if}
             {/each}
           </div>
         {/if}
@@ -180,7 +185,7 @@
           <!-- A machine pdmux created: it can be given a new code, or deleted with its disks. -->
           <div class="flex flex-wrap gap-2 border-t pt-3">
             {#if vm.available.enroll}
-              <Button size="sm" variant="outline" disabled={reenrolling} title={i18n.t.vm.reenroll.hint} data-testid="host-vm-reenroll" onclick={reenroll}>
+              <Button size="sm" variant="outline" disabled={reenrolling} aria-describedby="host-vm-reenroll-effect" data-testid="host-vm-reenroll" onclick={reenroll}>
                 {i18n.t.vm.reenroll.action}
               </Button>
             {/if}
@@ -189,6 +194,7 @@
                 {i18n.t.vm.remove.action}
               </Button>
             {/if}
+            {#if vm.available.enroll}<p id="host-vm-reenroll-effect" class="text-muted-foreground basis-full text-xs">{i18n.t.vm.reenroll.hint}</p>{/if}
           </div>
         {/if}
       {:else if providers}

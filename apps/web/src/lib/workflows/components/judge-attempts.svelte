@@ -49,7 +49,7 @@
     <div class="border-border grid min-w-0 gap-0.5 border-s-2 ps-2" data-testid="workflow-judge-unused">
       <p><span class="text-muted-foreground">{copy.judge.unused}</span> <span class="font-mono wrap-anywhere">{view.answer.choice}</span></p>
       {#if view.answer.reason}<p class="min-w-0 whitespace-pre-wrap wrap-anywhere select-text" dir="auto">{view.answer.reason}</p>{/if}
-      <p class="text-muted-foreground break-words">{copy.judge.unusedHint}</p>
+      <p class="text-muted-foreground break-words">{copy.judge.unusedState}</p>
     </div>
   {/if}
 {/snippet}

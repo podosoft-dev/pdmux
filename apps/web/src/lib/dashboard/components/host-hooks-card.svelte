@@ -56,7 +56,6 @@
     </Card.Description>
   </Card.Header>
   <Card.Content class="space-y-3">
-    <p class="text-ui" data-testid="host-hooks-intro">{i18n.t.dash.hooks.intro}</p>
     {#if rows && rows.length > 0}
       <ul class="divide-y">
         {#each rows as row (row.id)}

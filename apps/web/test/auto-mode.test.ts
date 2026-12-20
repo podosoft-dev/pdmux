@@ -9,7 +9,7 @@ describe("[TC-PDWEB-374] auto mode in the start step and on the run page", () =>
     for (const messages of [english, korean]) {
       const copy = messages.workflows;
       expect(permissionHint("auto", { label: "Claude Code", permissions: ["acceptEdits", "auto"] }, copy)).toBe(copy.sheet.permissionAuto);
-      expect(permissionHint("default", { label: "Claude Code", permissions: ["acceptEdits", "auto"] }, copy)).toBe(copy.sheet.permissionHint);
+      expect(permissionHint("default", { label: "Claude Code", permissions: ["acceptEdits", "auto"] }, copy)).toBe(copy.sheet.permissionLimits);
       expect(copy.values.permissionMode.auto).toContain("(auto)");
     }
   });

@@ -36,10 +36,10 @@ async function faults(page: Page, root: string): Promise<string[]> {
     const out = document.documentElement.scrollWidth > innerWidth ? ["the page scrolls sideways"] : [];
     const box = document.querySelector<HTMLElement>(selector);
     if (!box) return [`no ${selector}`];
-    const texts = [...box.querySelectorAll<HTMLElement>("button, p, [role^='menuitem'], [data-pdmux-wake-note]")].filter((element) => element.textContent?.trim() && element.getBoundingClientRect().width > 0);
+    const texts = [...box.querySelectorAll<HTMLElement>("button, p, [role^='menuitem']")].filter((element) => (element.textContent?.trim() || element.ariaLabel) && element.getBoundingClientRect().width > 0);
     for (const element of texts) {
       const { left: from, right, top, bottom } = element.getBoundingClientRect();
-      const words = element.textContent!.trim().slice(0, 40);
+      const words = (element.textContent!.trim() || element.ariaLabel!).slice(0, 40);
       if (from < 0 || right > innerWidth + 0.5 || top < 0 || bottom > innerHeight + 0.5) out.push(`outside: ${words}`);
       if (element.scrollWidth > element.clientWidth + 1 || element.scrollHeight > element.clientHeight + 1) out.push(`cut: ${words}`);
     }
@@ -55,6 +55,14 @@ async function faults(page: Page, root: string): Promise<string[]> {
   }, root);
 }
 const NUDGE = "[data-testid='session-notes-nudge']";
+/** What the circled i of "Wake it when a note arrives" says, and more while automated input is off. */
+const WAKE = {
+  en: { name: "Help: Wake it when a note arrives", what: "Other sessions can then make this one work, at most 3 times until somebody types here.", needs: "Allow automated input first." },
+  ko: ((words) => ({ name: words.dash.helpFor.replace("{topic}", words.pdmux.pane.automation.wake.allow), what: words.pdmux.pane.automation.wake.what, needs: words.pdmux.pane.automation.wake.needs }))(
+    JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { dash: { helpFor: string }; pdmux: { pane: { automation: { wake: Record<"allow" | "what" | "needs", string> } } } },
+  ),
+} as const;
+const wakeHelp = (page: Page, lang: "en" | "ko" = "en"): Locator => page.getByRole("menuitem", { name: WAKE[lang].name, exact: true });
 const KOREAN = (JSON.parse(readFileSync(new URL("../../src/lib/i18n/catalogs/app/ko.json", import.meta.url), "utf8")) as { notes: { nudge: { read: string; said: Record<string, string> } } }).notes.nudge;
 
 test("[TC-PDCOORD-183] an idle session is asked with one press, and the panel says that it reads them", async ({ page }) => {
@@ -274,20 +282,18 @@ test("[TC-PDCOORD-198] the switch that lets a note wake the session says what it
     await expect(page.getByTestId("pane-actions-menu")).toBeVisible();
   };
   const wake = page.locator("[data-pdmux-wake-switch]");
-  const note = page.locator("[data-pdmux-wake-note]");
   await page.goto(`/?part=pane${query(automation())}`);
   await open();
   await expect(wake).toHaveAttribute("aria-disabled", "true");
   await expect(wake).toHaveAttribute("aria-checked", "false");
-  await expect(note).toHaveText("Allow automated input first.");
+  await expect(wake).toHaveAccessibleDescription(`${WAKE.en.what} ${WAKE.en.needs}`);
   await page.locator("[data-pdmux-automation-switch]").click();
   await expect.poll(() => server.automation).toMatchObject({ enabled: true, wakeOnNotes: false });
   await hostSays(page, automation());
   await open();
   // The organization's default is off here, so it stays off once automated input is on.
   await expect(wake).toHaveAttribute("aria-checked", "false");
-  await expect(note).toHaveText("Other sessions can then make this one work, at most 3 times until somebody types here.");
-  await expect(wake).toHaveAttribute("aria-describedby", (await note.getAttribute("id"))!);
+  await expect(wake).toHaveAccessibleDescription(WAKE.en.what);
   await wake.click();
   await expect.poll(() => server.automation).toMatchObject({ enabled: true, wakeOnNotes: true });
   await hostSays(page, automation());
@@ -315,7 +321,7 @@ test("[TC-PDCOORD-198] the switch is not there for a team's session, nor from a 
     await page.locator("[data-pdmux-pane-more]").click();
     await expect(page.locator("[data-pdmux-automation-switch]")).toBeVisible();
     await expect(page.locator("[data-pdmux-wake-switch]")).toHaveCount(0);
-    await expect(page.locator("[data-pdmux-wake-note]")).toHaveCount(0);
+    await expect(wakeHelp(page)).toHaveCount(0);
   }
 });
 
@@ -323,26 +329,86 @@ for (const [size, viewport] of Object.entries(SIZES)) {
   test(`[TC-PDCOORD-198] the pane's menu is whole with the switch at ${viewport.width}px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await serve(page, everyKind());
-    for (const lang of ["en", "ko"]) {
+    for (const lang of ["en", "ko"] as const) {
       for (const [name, automation] of [["off", undefined], ["allowed", { enabled: true, wakeOnNotes: false, lease: null, pending: null }], ["on", { enabled: true, wakeOnNotes: true, lease: null, pending: null }]] as const) {
         await page.goto(`/?part=pane${query(says("idle", { automation }))}&lang=${lang}${name === "on" ? "&dark" : ""}`);
         await page.locator("[data-pdmux-pane-more]").click();
         await expect(page.locator("[data-pdmux-wake-switch]")).toBeVisible();
         await page.waitForTimeout(200);
         expect(await faults(page, "[data-testid='pane-actions-menu']"), `${name} ${lang}`).toEqual([]);
-        // What the switch means starts where its name does, not under its icon.
-        const [label, said] = await page.evaluate(() => ["[data-pdmux-wake-switch]", "[data-pdmux-wake-note]"].map((selector) => {
-          const text = [...document.querySelector(selector)!.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!;
-          const range = document.createRange();
-          range.selectNodeContents(text);
-          return range.getBoundingClientRect().left;
-        }));
-        expect(Math.abs(label! - said!), `${name} ${lang}`).toBeLessThan(1);
+        // The circled i is at the end of the switch's own row.
+        const [row, info] = await Promise.all([page.locator("[data-pdmux-wake-switch]").boundingBox(), wakeHelp(page, lang).boundingBox()]);
+        expect(Math.abs(row!.y + row!.height / 2 - info!.y - info!.height / 2), `${name} ${lang}`).toBeLessThan(1);
+        expect(info!.x, `${name} ${lang}`).toBeGreaterThanOrEqual(row!.x + row!.width - 0.5);
         await shot(page, `wake-${name}-${size}-${lang}`);
       }
     }
   });
 }
+
+test("[TC-PDWEB-503] what waking means is behind the circled i of its row, and the menu stays while it is read", async ({ page, browser }) => {
+  const allowed = { automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null } };
+  const menu = (on: Page): Locator => on.getByTestId("pane-actions-menu");
+  const said = (on: Page): Locator => on.getByTestId("info-hint-content");
+  const finger = await (await browser.newContext({ hasTouch: true, isMobile: true, viewport: SIZES.phone })).newPage();
+  await page.setViewportSize(SIZES.wide);
+  for (const [on, size] of [[page, "wide"], [finger, "phone"]] as const) {
+    await serve(on, everyKind());
+    for (const lang of ["en", "ko"] as const) {
+      for (const [name, state, dark] of [["off", {}, ""], ["allowed", allowed, "&dark"]] as const) {
+        await on.goto(`/?part=pane${query(says("idle", state))}&lang=${lang}${dark}`);
+        const more = on.locator("[data-pdmux-pane-more]");
+        await (size === "wide" ? more.click() : more.tap());
+        await expect(on.locator("[data-pdmux-wake-switch]")).toBeVisible();
+        // Nothing of it is drawn until it is asked for.
+        expect(await menu(on).innerText()).not.toContain(WAKE[lang].what);
+        expect(await menu(on).innerText()).not.toContain(WAKE[lang].needs);
+        const info = wakeHelp(on, lang);
+        await (size === "wide" ? info.hover() : info.tap());
+        await expect(said(on)).toContainText(WAKE[lang].what);
+        if (name === "off") await expect(said(on)).toContainText(WAKE[lang].needs);
+        else await expect(said(on)).not.toContainText(WAKE[lang].needs);
+        await expect(menu(on)).toBeVisible();
+        const box = (await said(on).boundingBox())!;
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(SIZES[size].width);
+        await shot(on, `wake-hint-${name}-${size}-${lang}`);
+        await on.keyboard.press("Escape");
+        await expect(said(on)).toHaveCount(0);
+        await expect(menu(on)).toBeVisible();
+      }
+    }
+  }
+  await finger.context().close();
+  // By the keyboard, also while the switch itself cannot be turned: the arrow keys go past it to its circled i.
+  await page.goto(`/?part=pane${query(says("idle"))}`);
+  await page.locator("[data-pdmux-pane-more]").focus();
+  await page.keyboard.press("Enter");
+  const info = wakeHelp(page);
+  for (let step = 0; step < 12 && !(await info.evaluate((element) => element === document.activeElement)); step += 1) await page.keyboard.press("ArrowDown");
+  await expect(info).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(said(page)).toContainText(WAKE.en.needs);
+  await expect(menu(page)).toBeVisible();
+});
+
+test("[TC-PDWEB-513] on a phone of 320px the switch, its circled i and the items around them are 44px and nothing is cut", async ({ browser }) => {
+  const page = await (await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 568 } })).newPage();
+  await serve(page, everyKind());
+  for (const lang of ["en", "ko"] as const) {
+    await page.goto(`/?part=pane${query(says("idle"))}&lang=${lang}`);
+    await page.locator("[data-pdmux-pane-more]").tap();
+    await expect(wakeHelp(page, lang)).toBeVisible();
+    await page.waitForTimeout(250);
+    const small = await page.locator("[data-testid='pane-actions-menu'] [role^='menuitem']").evaluateAll((all) => all.filter((one) => Math.min(one.getBoundingClientRect().width, one.getBoundingClientRect().height) < 43.9).map((one) => one.textContent!.trim() || one.ariaLabel));
+    expect(small, lang).toEqual([]);
+    const cut = await page.locator("[data-pdmux-wake-switch]").evaluate((one) => one.scrollWidth - one.clientWidth);
+    expect(cut, lang).toBeLessThanOrEqual(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), lang).toBe(320);
+    await shot(page, `wake-320-${lang}`);
+  }
+  await page.context().close();
+});
 
 test("[TC-PDWEB-501] a pane's menu names each thing it does once, on a phone and in a narrow pane", async ({ page }) => {
   await serve(page, everyKind());
@@ -419,7 +485,7 @@ test("[TC-PDCOORD-182] the notice of a waiting note has its switch, opens the se
   await device.click();
   await expect(own).toBeEnabled();
   await expect(own).toHaveAttribute("aria-checked", "true");
-  await expect(page.locator("[data-notice-kind='note']")).toContainText("A note waits for an idle session");
+  await expect(page.locator("[data-notice-kind='note']")).toContainText("A session idle for a minute has unread notes");
   await shot(page, "notice-settings");
   const tell = async (entry: Server["feed"][number]): Promise<void> => {
     server.feed.push(entry);

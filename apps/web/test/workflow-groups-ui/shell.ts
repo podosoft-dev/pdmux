@@ -11,6 +11,8 @@ const shell = {
   },
   layout: { sidebarOpen: new URLSearchParams(location.search).has("list-open"), slots: [] as unknown[] },
   view: "page",
+  /** A terminal opened here has no host to reach, so nothing is asked of the relay. */
+  relay: {}, relayStatus: "idle", hostTransports: {}, sharedSessions: [], paneCutOff: (): boolean => false,
   toggleList(): void {},
   /** What opening a session asks of the grid, for the test to read: the cell, and what was put into it. */
   apply(layout: { sidebarOpen: boolean; slots: unknown[] }): void { shell.layout = layout; },

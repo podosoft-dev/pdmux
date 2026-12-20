@@ -44,10 +44,10 @@ describe("[TC-PDAUTO-415] the editor's switch for a command that may run again",
   });
 
   it("says in both languages that the command may run twice and that the retry settings decide how often", () => {
-    const words = (catalog: typeof english): { label: string; hint: string } => ({ label: catalog.workflows.fields.retryLost, hint: catalog.workflows.fieldHints.retryLost });
+    const words = (catalog: typeof english): { label: string; hint: string } => ({ label: catalog.workflows.fields.retryLost, hint: `${catalog.workflows.fieldHints.retryLost} ${catalog.workflows.fieldRules.retryLost}` });
     const en = words(english);
     const ko = words(korean as unknown as typeof english);
-    expect(en.hint).toMatch(/may then run twice/);
+    expect(en.hint).toMatch(/the command may run twice/);
     expect(en.hint).toMatch(/retry settings say/);
     expect(en.hint).toMatch(/Off: the run waits for a person/);
     expect(ko.hint).toMatch(/\uB450 \uBC88 \uC2E4\uD589\uB420 \uC218/);

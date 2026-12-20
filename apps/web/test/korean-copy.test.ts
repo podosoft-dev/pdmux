@@ -175,6 +175,6 @@ describe("the Korean words on what a run's AI cost", () => {
   });
 
   it("[TC-PDAUTO-370] say that the command's output is trusted where the report is turned on", () => {
-    expect(copy.get("workflows.fieldHints.report")).toContain("명령의 출력 그대로 믿습니다");
+    expect(copy.get("workflows.fieldRules.report")).toContain("명령의 출력 그대로 믿습니다");
   });
 });

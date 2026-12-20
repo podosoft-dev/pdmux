@@ -36,6 +36,7 @@
   import { roleLabel as roleName } from "#lib/admin/roles.js";
   import { listAdminSessions, revokeAdminSession, type AdminSession } from "#lib/admin/sessions.js";
   import { DEFAULT_USER_SORT, adminUsersQuery, listAdminUsers } from "#lib/admin/users.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n, fmt, formatDateTime } from "#lib/i18n/index.js";
   import { cn } from "#lib/utils.js";
   import { deviceLabel } from "#lib/device-label.js";
@@ -513,8 +514,11 @@
       <div class="flex flex-col gap-1"><Label for="c-email">{i18n.t.users.email}</Label><Input id="c-email" type="email" bind:value={form.email} required /></div>
       {#if socialProviders.length > 0}
         <div class="flex flex-col gap-1">
-          <Label class="flex items-center gap-2"><Checkbox bind:checked={form.socialOnly} data-testid="create-social-only" />{fmt(i18n.t.users.socialOnly, { providers: providerList(socialProviders) })}</Label>
-          {#if form.socialOnly}<p class="text-muted-foreground text-xs">{fmt(i18n.t.users.socialOnlyHint, { providers: providerList(socialProviders) })}</p>{/if}
+          <div class="flex min-w-0 items-center gap-1">
+            <Label class="flex min-w-0 items-center gap-2"><Checkbox bind:checked={form.socialOnly} aria-describedby="create-social-only-help" data-testid="create-social-only" />{fmt(i18n.t.users.socialOnly, { providers: providerList(socialProviders) })}</Label>
+            <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={fmt(i18n.t.users.socialOnly, { providers: providerList(socialProviders) })} text={fmt(i18n.t.users.socialOnlyAbout, { providers: providerList(socialProviders) })} descriptionId="create-social-only-help" /></span>
+          </div>
+          {#if form.socialOnly}<p class="text-muted-foreground text-xs">{i18n.t.users.socialOnlyCheck}</p>{/if}
         </div>
       {/if}
       {#if !form.socialOnly || socialProviders.length === 0}

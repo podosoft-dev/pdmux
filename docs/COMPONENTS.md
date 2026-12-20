@@ -654,3 +654,109 @@ bun run --cwd packages/ui test       # components (jsdom)
 bun run --cwd packages/ui test:geometry                      # browser geometry (opt-in)
 PDMUX_BROWSER_CHANNEL=chrome bun run --cwd packages/ui test:geometry   # use an installed Chrome (no download)
 ```
+
+---
+
+## 5. Explanations: the circled i (the web app)
+
+The pages of `apps/web` keep their explanations behind a circled i (`InfoHint`), not in the open. These
+components belong to the app, not to this package. `apps/web/test/explanations.test.ts` enforces the rule and
+reads its lists from `apps/web/test/explanations.json`.
+
+### What goes where
+
+1. **Stays on the page**, where a person sees it without asking: the state of a thing; the format and the limits
+   of a field, and what an empty field means; errors; warnings about what is lost, opened or cannot be undone;
+   what to do when a list is empty; the one line people choose by (a card, a step, a row of a list in which every
+   row would need a hint); why a control is disabled.
+2. **Goes behind the circled i**: what a thing is, why it is there, and background only some people need.
+3. **Is dropped**, with its key: a text that only repeats its label.
+
+A text that does two of these is two keys, one for each half.
+
+A hint says **three sentences at most** and holds **no link and no button**: one shown by the pointer closes when
+the pointer leaves it. One card, one field group or one menu has **at most three hints**. When it needs more,
+write better labels, keep one line on the page, or join the texts in one hint at the group's title. Texts with
+one anchor are paragraphs of one hint: `text={[copy.what, copy.why]}`.
+
+### The markup
+
+`label` is the words of the title or the label the hint stands beside. The button is called "Help: {label}".
+
+**Beside a title.** In a row that may be narrow the title truncates and the hint does not.
+
+```svelte
+<div class="flex min-w-0 items-center gap-1">
+  <h2 class="min-w-0 truncate text-sm font-medium">{copy.title}</h2>
+  <InfoHint label={copy.title} text={copy.help} />
+</div>
+```
+
+**Beside a label.** The negative margin keeps the row as high as the label, so a field with a hint lines up with
+the field next to it. On touch the target is 44px and the margin goes; give a neighbour without a hint
+`pointer-coarse:min-h-11` on its label's row.
+
+```svelte
+<div class="flex items-center gap-1">
+  <Label for="folder">{copy.folder}</Label>
+  <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.folder} text={copy.folderHelp} /></span>
+</div>
+```
+
+**A field that was described by the text** keeps its description: the hint holds the text under the id for a
+screen reader. What stays on the page is named as well.
+
+```svelte
+<span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.folder} text={copy.folderHelp} descriptionId="folder-help" /></span>
+…
+<Input id="folder" aria-describedby="folder-help folder-format" />
+<p id="folder-format" class="text-muted-foreground text-xs">{copy.folderFormat}</p>
+```
+
+**A dialog or a sheet.** The hint stands beside the title, not inside it, because the title names the window. The
+description stays for a screen reader. `focusPastHint` keeps the focus off the hint when the window opens:
+without it the window opens on the hint and not on its first field. The header has `min-w-0` because a dialog is a
+grid, and a child of a grid does not shrink below its title.
+
+```svelte
+<Dialog.Content onOpenAutoFocus={focusPastHint}>
+  <Dialog.Header class="min-w-0">
+    <div class="flex min-w-0 items-center gap-1 pe-8">
+      <Dialog.Title class="min-w-0 truncate">{copy.title}</Dialog.Title>
+      <span class="-my-3 inline-flex"><InfoHint label={copy.title} text={copy.help} /></span>
+    </div>
+    <Dialog.Description class="sr-only">{copy.help}</Dialog.Description>
+  </Dialog.Header>
+```
+
+**An item of a menu.** The circled i is an item of its own at the end of the same row: the arrow keys reach it,
+choosing it keeps the menu open, and the first press elsewhere in the menu only closes the text.
+
+```svelte
+<InfoHintMenuRow label={copy.wake} text={copy.wakeHelp}>
+  {#snippet children(descriptionId)}
+    <DropdownMenu.CheckboxItem aria-describedby={descriptionId} {checked}>{copy.wake}</DropdownMenu.CheckboxItem>
+  {/snippet}
+</InfoHintMenuRow>
+```
+
+**A card in a loop.** The label is the card's own name, so that the buttons of a list differ for a screen reader,
+and an id carries the row's key.
+
+```svelte
+{#each cards as card (card.id)}
+  <div class="flex min-w-0 items-center gap-1">
+    <h3 class="min-w-0 truncate text-sm font-medium">{card.title}</h3>
+    <InfoHint label={card.title} text={card.help} descriptionId={`card-help-${card.id}`} />
+  </div>
+  <Switch aria-describedby={`card-help-${card.id}`} aria-label={card.title} />
+{/each}
+```
+
+### When the check fails
+
+- *"Put it behind an InfoHint, or write … why it stays"*: the page draws a text that looks like an explanation.
+  Move it, or add its key to `stays` with one of `state`, `format`, `danger`, `error`, `empty`, `choice`.
+- *"Take it out of todo"*: the text has moved, or its key is gone. `todo` and `long` only get shorter.
+- *"stays on the page … and … has it behind a hint only"*: a state, a format, an error or a warning went behind a
+  circled i. Put it back; only what people choose by (`choice`) may be in both places.

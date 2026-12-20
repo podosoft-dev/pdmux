@@ -52,7 +52,7 @@
   }
 </script>
 <div class="flex h-full min-h-0 flex-col gap-5 overflow-y-auto p-6 [scrollbar-width:thin]" data-pdmux-region="page" data-testid="desktop-connection">
-  <PageHeading icon={CloudIcon} title={i18n.t.desktop.title} help={i18n.t.desktop.localDescription} />
+  <PageHeading icon={CloudIcon} title={i18n.t.desktop.title} />
   <LocalHostCard />
   {#if data.status.local}
     <Card.Root class="shrink-0">

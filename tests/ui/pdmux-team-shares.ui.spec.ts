@@ -107,7 +107,10 @@ test.describe("team sharing screens", () => {
       await expect(leadPage.getByRole("tab", { name: "Members" })).toHaveAttribute("data-state", "active");
       await leadPage.getByRole("tab", { name: "Sharing" }).click();
       await expect(leadPage).toHaveURL(/\?tab=sharing$/);
-      await expect(leadPage.getByTestId("team-shares-manager-note")).toBeVisible();
+      // What a manager may do with the shares is behind the circled i of the section's title.
+      await leadPage.getByTestId("team-shares-team").getByRole("button", { name: "Help: Shared with this team", exact: true }).click();
+      await expect(leadPage.getByTestId("info-hint-content")).toContainText("As a team manager you can stop any share here.");
+      await leadPage.keyboard.press("Escape");
 
       // [TC-PDTEAM-150] My host is listed, not shared; the other member's host is not mine to share.
       await expect(levelPicker(leadPage, leadHost)).toHaveText("Not shared");

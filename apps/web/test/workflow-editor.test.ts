@@ -405,17 +405,19 @@ describe("issue.get and the assignee in the editor", () => {
       expect((words.nodeTypes as Record<string, { label: string; description: string }>)["issue.get"]?.description).toBeTruthy();
       for (const field of ["assignee", "comments", "attachments"]) {
         expect((words.fields as Record<string, string>)[field], `fields.${field}`).toBeTruthy();
-        expect((words.fieldHints as Record<string, string>)[field], `fieldHints.${field}`).toBeTruthy();
+        // How many comments it reads is the field's name; what the number may be is under it.
+        const said = field === "comments" ? words.fieldRules : words.fieldHints;
+        expect((said as Record<string, string>)[field], field).toBeTruthy();
       }
       expect(words.issues.ISSUE_UPDATE_EMPTY).toBeTruthy();
     }
     expect(korean.workflows.nodeTypes["issue.get"].label).not.toBe(english.workflows.nodeTypes["issue.get"].label);
     expect(korean.workflows.issues.ISSUE_UPDATE_EMPTY).not.toBe(english.workflows.issues.ISSUE_UPDATE_EMPTY);
-    const koreanWords = [korean.workflows.nodeTypes["issue.get"].description, korean.workflows.nodeTypes["issue.update"].description, korean.workflows.fields.assignee, korean.workflows.fieldHints.assignee, korean.workflows.fieldHints.comments, korean.workflows.fieldHints.attachments, korean.workflows.issues.ISSUE_UPDATE_EMPTY].join(" ");
+    const koreanWords = [korean.workflows.nodeTypes["issue.get"].description, korean.workflows.nodeTypes["issue.update"].description, korean.workflows.fields.assignee, korean.workflows.fieldHints.assignee, korean.workflows.fieldRules.comments, korean.workflows.fieldHints.attachments, korean.workflows.issues.ISSUE_UPDATE_EMPTY].join(" ");
     expect(koreanWords).not.toContain("\u00b7");
     // The caps the hint states are the ones the server applies.
-    expect(english.workflows.fieldHints.comments).toContain("most is 50");
-    expect(english.workflows.fieldHints.comments).toContain("8,000");
+    expect(english.workflows.fieldRules.comments).toContain("most is 50");
+    expect(english.workflows.fieldRules.comments).toContain("8,000");
   });
 
   it("[TC-PDWEB-166] a workflow with the read node and an assignee survives export and import unchanged", () => {
@@ -717,8 +719,8 @@ describe("[TC-PDFLOW-065] agent.judge in the editor", () => {
       expect((words.nodeTypes as Record<string, { label: string }>)["agent.judge"]?.label).toBeTruthy();
       for (const field of ["prompt", "choices", "timeoutSec"]) expect((words.fields as Record<string, string>)[field], field).toBeTruthy();
       for (const key of ["choiceId", "choiceLabel", "choiceDescription", "choiceDefault", "addChoice", "removeChoice", "defaultJudgeYes", "defaultJudgeNo"]) expect((words.sheet as Record<string, string>)[key], key).toBeTruthy();
-      // The hint names the id field by the word its box is labelled with.
-      expect(words.fieldHints.choices).toContain(words.sheet.choiceId);
+      // The line under the answers names the id field by the word its box is labelled with.
+      expect(words.fieldRules.choices).toContain(words.sheet.choiceId);
     }
   });
 
@@ -788,7 +790,7 @@ describe("[TC-PDFLOW-073] plan first with bypass on offer is its own mode in the
       expect(hint).toBe(copy.sheet.permissionPlanBypass);
       expect(hint).toContain(catalog === english ? "does not ask before most commands" : "명령과 편집을 실행하기 전에 묻지 않습니다");
       // The other choices keep the general line; a program without modes still says so.
-      for (const chosen of ["", "plan"]) expect(permissionHint(chosen, claude, copy)).toBe(copy.sheet.permissionHint);
+      for (const chosen of ["", "plan"]) expect(permissionHint(chosen, claude, copy)).toBe(copy.sheet.permissionLimits);
       // The mode that never asks has its own line ([TC-PDAUTO-291]).
       expect(permissionHint("bypass", claude, copy)).toBe(copy.sheet.permissionBypass);
       expect(permissionHint("planBypass", { label: "Aider", permissions: [] }, copy)).toContain("Aider");
@@ -920,7 +922,7 @@ describe("[TC-PDWEB-241] the claim steps in the editor", () => {
     // A field without a shorter value rule still names its own bound.
     expect(constraintText({ kind: "template", maxLength: 512 }, english.workflows)).toBe("Up to 512 characters");
     // The list widget says "one per line" under every list; the paths hint does not say it again.
-    for (const catalog of [english, korean]) expect(catalog.workflows.fieldHints.paths).not.toContain(catalog.workflows.sheet.onePerLine);
+    for (const catalog of [english, korean]) expect(catalog.workflows.fieldRules.paths).not.toContain(catalog.workflows.sheet.onePerLine);
   });
 });
 

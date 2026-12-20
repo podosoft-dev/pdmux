@@ -79,7 +79,6 @@
 </script>
 
 <div class="grid w-full max-w-6xl gap-3" data-testid="workflow-board">
-  <p class="text-muted-foreground text-sm">{copy.board.help}</p>
   {#if phase === "failed"}
     <Alert.Root variant="destructive" data-testid="workflow-board-failed"><Alert.Description>{copy.board.loadFailed}</Alert.Description></Alert.Root>
   {/if}

@@ -104,7 +104,6 @@
 {/snippet}
 
 <div class="grid gap-3" bind:this={root} data-testid="workflow-exec-outcomes">
-  <p class="text-muted-foreground text-xs">{words.intro}</p>
   {#each rows as row, index (index)}
     {@const name = text(row.name)}
     {@const entries = valueEntries(row)}

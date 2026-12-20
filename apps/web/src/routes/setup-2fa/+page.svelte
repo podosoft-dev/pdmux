@@ -109,7 +109,7 @@
 
         <div class="flex flex-col gap-1">
           <Label>{i18n.t.setup2fa.step2}</Label>
-          <p class="text-muted-foreground text-xs">{i18n.t.account.backupCodesHint}</p>
+          <p class="text-muted-foreground text-xs">{i18n.t.account.backupCodesAbout} {i18n.t.account.backupCodesSave}</p>
           <div class="bg-muted grid grid-cols-2 gap-1 rounded p-2 font-mono text-xs" data-testid="backup-codes">
             {#each setup.backupCodes as c (c)}<span>{c}</span>{/each}
           </div>

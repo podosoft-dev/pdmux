@@ -170,6 +170,12 @@
    * screen of an approval and ran to the panel's edge (2026-12 review).
    */
   const variablesAt = $derived(fields.find((spec) => spec.field.kind === "template" || spec.field.kind === "templates")?.name);
+  /** Types whose name and fields already say what their description would: nothing to explain beside the title. */
+  const NAMED_ENOUGH = new Set(["trigger.manual", "trigger.schedule", "agent.prompt", "session.screen", "lease.release", "host.exec", "approval", "condition", "delay"]);
+  const about = $derived(node && !NAMED_ENOUGH.has(node.type) ? ((copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? "") : "");
+  /** The steps that write a text with a value missing instead of failing: what stands in its place is told with the values. */
+  const NOT_RUN: Readonly<Record<string, "valueNotRunMessage" | "valueNotRunComment">> = { approval: "valueNotRunMessage", handoff: "valueNotRunMessage", notify: "valueNotRunMessage", "issue.update": "valueNotRunComment" };
+  const variables = $derived([copy.sheet.templateHint, ...(node && NOT_RUN[node.type] ? [copy.sheet[NOT_RUN[node.type]!]] : [])]);
   const settings = useSettings();
   /** What a body field's text area holds: the JSON as typed, which may not parse yet. */
   let jsonText = $state<{ key: string; text: string } | null>(null);
@@ -203,6 +209,27 @@
   function valueLabel(name: string, value: string): string {
     return ((copy.values as Record<string, Record<string, string> | undefined>)[name] ?? {})[value] ?? value;
   }
+
+  /**
+   * What is said about a field besides its name: `about` stands behind the circled i at its label, `rule` (what may be
+   * written, and what to know before it is) under its control. The step's own words for both, or the field's.
+   */
+  function fieldWords(name: string): { about?: string; rule?: string } {
+    const type = node?.type ?? "";
+    const ownAbout = (copy.typeFieldHints as Record<string, Record<string, string> | undefined>)[type]?.[name];
+    const ownRule = (copy.typeFieldRules as Record<string, Record<string, string> | undefined>)[type]?.[name];
+    if (ownAbout || ownRule) return { about: ownAbout, rule: ownRule };
+    return { about: (copy.fieldHints as Record<string, string | undefined>)[name], rule: (copy.fieldRules as Record<string, string | undefined>)[name] };
+  }
+
+  /** Names both for a screen reader: neither is in the field's label. */
+  function describedBy(id: string, name: string): string | undefined {
+    const { about, rule } = fieldWords(name);
+    return [about ? `${id}-about` : "", rule ? `${id}-rule` : ""].filter(Boolean).join(" ") || undefined;
+  }
+
+  /** Widgets of several controls: their label names the group, and the description is the group's. */
+  const GROUPS: ReadonlySet<string> = new Set(["hosts", "checkRules", "execOutcomes", "outcomes", "judgeChoices", "options", "facts", "approvers", "skip", "save"]);
 
   function update(next: WorkflowNode): void {
     if (!node || !editable) return;
@@ -459,36 +486,61 @@
   }
 </script>
 
-{#snippet hint(spec: FieldSpec)}
+{#snippet rules(spec: FieldSpec)}
   {@const constraint = constraintText(spec.field, copy)}
-  {@const explained = (copy.typeFieldHints as Record<string, Record<string, string> | undefined>)[node?.type ?? ""]?.[spec.name] ?? (copy.fieldHints as Record<string, string>)[spec.name]}
-  {#if explained}
-    <p class="text-muted-foreground text-xs" data-testid="workflow-field-hint">{explained}</p>
-  {/if}
+  {@const rule = fieldWords(spec.name).rule}
+  {#if rule}<p id={`node-${node?.id}-${spec.name}-rule`} class="text-muted-foreground text-xs" data-testid="workflow-field-hint">{rule}</p>{/if}
   {#if constraint && TYPED_WIDGETS.has(spec.widget)}
     <p class="text-muted-foreground text-xs">{constraint}</p>
   {/if}
 {/snippet}
 
+<!--
+  A field's name, with the circled i that holds what it is for. The first field that takes template variables has them
+  behind the same one. Pulled into the label's line, so a 24px button does not grow the row. On touch the row grows to
+  the button's 44px: pulled in, its lower 8px lay under the field below.
+-->
+{#snippet label(id: string, spec: FieldSpec)}
+  {@const words = fieldWords(spec.name)}
+  <div class="flex min-h-4 items-center gap-1">
+    {#if spec.widget === "localized"}
+      <!-- A heading, not a label: the boxes below each have their own. -->
+      <p class="text-sm leading-none font-medium">{fieldLabel(spec.name)}</p>
+    {:else}
+      <Label id={`${id}-label`} for={id}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>
+    {/if}
+    {#if spec.name === variablesAt}
+      <span class="relative -my-3 inline-flex pointer-coarse:my-0">
+        <InfoHint label={words.about ? fieldLabel(spec.name) : copy.sheet.variables} text={words.about ? [words.about, ...variables] : variables} />
+        <!-- The list of variables is for whoever opens it: read with the field each time, it would bury the field's own words. -->
+        {#if words.about}<span id={`${id}-about`} class="sr-only">{words.about}</span>{/if}
+      </span>
+    {:else if words.about}
+      <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={fieldLabel(spec.name)} text={words.about} descriptionId={`${id}-about`} /></span>
+    {/if}
+  </div>
+{/snippet}
+
 {#snippet control(current: WorkflowNode, spec: FieldSpec)}
   {@const id = `node-${current.id}-${spec.name}`}
+  {@const described = describedBy(id, spec.name)}
   {@const value = current.config[spec.name]}
   {#if spec.widget === "text"}
-    <Input class="tap-target" {id} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} aria-describedby={described} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
   {:else if spec.widget === "textarea"}
-    <Textarea {id} rows={6} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
+    <Textarea {id} aria-describedby={described} rows={6} value={text(value)} disabled={!editable} oninput={(event) => setField(spec.name, event.currentTarget.value)} data-testid="workflow-field-input" />
   {:else if spec.widget === "number"}
-    <Input class="tap-target" {id} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} aria-describedby={described} type="number" inputmode="numeric" value={typeof value === "number" ? String(value) : ""} disabled={!editable} oninput={(event) => setField(spec.name, numberOf(event.currentTarget.value))} data-testid="workflow-field-input" />
   {:else if spec.widget === "choices"}
     <Input class="tap-target" {id} inputmode="numeric" value={choicesText(value)} disabled={!editable} onchange={(event) => setField(spec.name, choicesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.choicesHint}</p>
   {:else if spec.widget === "switch"}
-    <Switch {id} class="tap-area" checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
+    <Switch {id} aria-describedby={described} class="tap-area" checked={value === true} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, checked)} data-testid="workflow-field-input" />
   {:else if spec.widget === "lines"}
-    <Textarea {id} rows={3} class="max-h-60 font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Textarea {id} aria-describedby={described} rows={3} class="max-h-60 font-mono text-xs" value={Array.isArray(value) ? value.join("\n") : ""} disabled={!editable} oninput={(event) => setField(spec.name, linesOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.onePerLine}</p>
   {:else if spec.widget === "tags"}
-    <Input class="tap-target" {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
+    <Input class="tap-target" {id} aria-describedby={described} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} onchange={(event) => setField(spec.name, tagsOf(event.currentTarget.value))} data-testid="workflow-field-input" />
     <p class="text-muted-foreground text-xs">{copy.sheet.commaSeparated}</p>
   {:else if spec.widget === "keys"}
     <Input class="tap-target" {id} value={Array.isArray(value) ? value.join(", ") : ""} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false} onchange={(event) => { const keys = answerKeysOf(event.currentTarget.value); setField(spec.name, keys); event.currentTarget.value = keys.join(", "); }} data-testid="workflow-field-input" />
@@ -496,7 +548,7 @@
   {:else if spec.widget === "select"}
     {@const chosen = text(value) || choiceDefault(spec) || ""}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : choiceWritten(spec.name, next))}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-select">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.unset}</Select.Trigger>
+      <Select.Trigger {id} aria-describedby={described} class="tap-target w-full" data-testid="workflow-field-select">{chosen ? valueLabel(spec.name, chosen) : copy.sheet.unset}</Select.Trigger>
       <Select.Content>
         {#if !spec.field.required && !choiceDefault(spec)}<Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>{/if}
         {#each spec.field.values ?? [] as option (option)}<Select.Item value={option}>{valueLabel(spec.name, option)}</Select.Item>{/each}
@@ -514,7 +566,7 @@
   {:else if spec.widget === "since"}
     {@const steps = sinceChoices(editor.draft, current)}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="min-w-0 tap-target w-full" data-testid="workflow-field-since" title={text(value) ? titleOf(text(value)) : copy.checkRule.since}><SelectName text={text(value) ? titleOf(text(value)) : copy.checkRule.since} /></Select.Trigger>
+      <Select.Trigger {id} aria-describedby={described} class="min-w-0 tap-target w-full" data-testid="workflow-field-since" title={text(value) ? titleOf(text(value)) : copy.checkRule.since}><SelectName text={text(value) ? titleOf(text(value)) : copy.checkRule.since} /></Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
         {#each steps as step (step)}<Select.Item value={step} label={titleOf(step)}><SelectName text={titleOf(step)} wrap /></Select.Item>{/each}
@@ -550,7 +602,7 @@
         </Select.Content>
       </Select.Root>
     {/if}
-    <p class="text-muted-foreground text-xs" data-testid="workflow-effort-hint">{supported || !program ? copy.sheet.effortHint : fmt(copy.sheet.effortNotSupported, { program: program.label })}</p>
+    {#if program && !supported}<p class="text-muted-foreground text-xs" data-testid="workflow-effort-hint">{fmt(copy.sheet.effortNotSupported, { program: program.label })}</p>{/if}
   {:else if spec.widget === "permission"}
     {@const program = programOf(current)}
     {@const modes = permissionChoices(program, current.type)}
@@ -558,14 +610,14 @@
     {@const chosen = text(value) === (alone ? "cli" : "default") ? "" : text(value)}
     {@const unsaid = alone ? valueLabel(spec.name, "cli") : copy.sheet.permissionDefault}
     <Select.Root type="single" value={chosen || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : unsaid}</Select.Trigger>
+      <Select.Trigger {id} aria-describedby={described} class="tap-target w-full" data-testid="workflow-field-permission">{chosen ? valueLabel(spec.name, chosen) : unsaid}</Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{unsaid}</Select.Item>
         {#each modes as mode (mode)}<Select.Item value={mode}>{valueLabel(spec.name, mode)}</Select.Item>{/each}
         {#if chosen && !(modes as readonly string[]).includes(chosen)}<Select.Item value={chosen}>{valueLabel(spec.name, chosen)}</Select.Item>{/if}
       </Select.Content>
     </Select.Root>
-    <!-- The words on what asks first are about a CLI somebody sits at: an `agent.run` has its own hint. -->
+    <!-- The words on what asks first are about a CLI somebody sits at: an `agent.run` has its own rule. -->
     {#if !alone}<p class="text-muted-foreground text-xs" data-testid="workflow-permission-hint">{permissionHint(chosen, program, copy)}</p>{/if}
   {:else if spec.widget === "schedule"}
     <ScheduleEditor {id} cron={text(value)} timezone={text(current.config.timezone) || undefined} disabled={!editable}
@@ -583,7 +635,7 @@
     {#if chosen.length === 0}<p class="text-muted-foreground text-xs">{copy.sheet.anyHost}</p>{/if}
   {:else if spec.widget === "host"}
     <Select.Root type="single" value={text(value) || UNSET} disabled={!editable} onValueChange={(next) => setField(spec.name, next === UNSET ? undefined : next)}>
-      <Select.Trigger {id} class="tap-target w-full min-w-0" title={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} data-testid="workflow-field-select"><SelectName text={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} /></Select.Trigger>
+      <Select.Trigger {id} aria-describedby={described} class="tap-target w-full min-w-0" title={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} data-testid="workflow-field-select"><SelectName text={hosts.find((host) => host.id === text(value))?.label ?? (text(value) || copy.sheet.unset)} /></Select.Trigger>
       <Select.Content>
         <Select.Item value={UNSET}>{copy.sheet.unset}</Select.Item>
         {#each hosts as host (host.id)}<Select.Item value={host.id}><SelectName text={host.label} wrap /></Select.Item>{/each}
@@ -655,7 +707,7 @@
           </div>
         </div>
       {/each}
-      <p class="text-muted-foreground text-xs" data-testid="workflow-option-grants-hint">{copy.sheet.optionGrantsHint}</p>
+      <p class="text-muted-foreground text-xs" data-testid="workflow-option-grants-hint">{copy.sheet.optionGrantsHint} {copy.sheet.optionGrantsWho}</p>
       {#if editable}
         <Button variant="outline" size="sm" class="tap-target w-fit" onclick={addOption}><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addOption}</Button>
       {/if}
@@ -750,8 +802,8 @@
         <div class="grid gap-1.5">
           <Label for={`${id}-person`}>{copy.sheet.questionsPersonMinutes}</Label>
           <Input class="tap-target" id={`${id}-person`} type="number" inputmode="numeric" min={QUESTIONS_PERSON_MINUTES.min} max={QUESTIONS_PERSON_MINUTES.max} value={asked.personMinutes === undefined ? "" : String(asked.personMinutes)} disabled={!editable}
-            aria-describedby={`${id}-person-help`} oninput={(event) => setField(spec.name, withQuestionsPersonMinutes(block, numberOf(event.currentTarget.value)))} data-testid="workflow-questions-person-minutes" />
-          <p id={`${id}-person-help`} class="text-muted-foreground text-xs">{copy.sheet.questionsPersonMinutesHelp}</p>
+            aria-describedby={`${id}-person-empty`} oninput={(event) => setField(spec.name, withQuestionsPersonMinutes(block, numberOf(event.currentTarget.value)))} data-testid="workflow-questions-person-minutes" />
+          <p id={`${id}-person-empty`} class="text-muted-foreground text-xs">{copy.sheet.questionsPersonMinutesEmpty}</p>
         </div>
       {/if}
     </div>
@@ -780,7 +832,7 @@
           <Label for={`${id}-attempts`}>{copy.sheet.skipAttempts}</Label>
           <Input class="tap-target" id={`${id}-attempts`} type="number" inputmode="numeric" min={ISSUE_SKIP_LIMITS.maxAttempts.min} max={ISSUE_SKIP_LIMITS.maxAttempts.max} value={rule.maxAttempts === undefined ? "" : String(rule.maxAttempts)} disabled={!editable}
             oninput={(event) => setField(spec.name, withSkip(rule, "maxAttempts", numberOf(event.currentTarget.value)))} data-testid="workflow-skip-attempts" />
-          <p class="text-muted-foreground text-xs">{copy.sheet.skipAttemptsHint}</p>
+          <p class="text-muted-foreground text-xs">{copy.sheet.skipAttemptsEmpty}</p>
         </div>
         {#if rule.maxAttempts !== undefined}<IssueTriesField {id} {rule} {editable} onChange={(next) => setField(spec.name, next)} />{/if}
         <div class="grid gap-1.5">
@@ -809,7 +861,7 @@
         <div class="grid gap-1.5">
           <Label for={`${id}-folder`}>{copy.sheet.saveFolder}</Label>
           <Input class="tap-target font-mono text-xs" id={`${id}-folder`} value={saving.folder ?? ""} disabled={!editable} oninput={(event) => setField(spec.name, withSave(saving, "folder", event.currentTarget.value.trim()))} data-testid="workflow-save-folder" />
-          <p class="text-muted-foreground text-xs">{copy.sheet.saveFolderHint}</p>
+          <p class="text-muted-foreground text-xs">{copy.sheet.saveFolderFormat} {copy.sheet.saveFolderHint}</p>
         </div>
         <div class="flex items-center gap-2">
           <Switch id={`${id}-attachments`} class="tap-area" checked={saving.attachments} disabled={!editable} onCheckedChange={(checked) => setField(spec.name, withSave(saving, "attachments", checked))} data-testid="workflow-save-attachments" />
@@ -862,7 +914,6 @@
             oninput={(event) => setFact(index, "value", event.currentTarget.value)} data-testid="workflow-fact-value" />
         </div>
       {/each}
-      <p class="text-muted-foreground text-xs" data-testid="workflow-facts-hint">{copy.sheet.factsHint}</p>
       {#if editable}
         <Button variant="outline" size="sm" class="tap-target w-fit" disabled={full} aria-describedby={full ? `${id}-facts-full` : undefined} onclick={addFact} data-testid="workflow-fact-add"><PlusIcon class="size-4" aria-hidden="true" />{copy.sheet.addFact}</Button>
         {#if full}<p id={`${id}-facts-full`} class="text-muted-foreground text-xs" data-testid="workflow-facts-full">{fmt(copy.sheet.factsMax, { max: APPROVAL_FACTS_MAX })}</p>{/if}
@@ -878,7 +929,7 @@
     {@const rows = optionsOf(current.config.options)}
     {@const facts = factEditRows(current.config.facts)}
     <div class="grid gap-3" data-testid="workflow-field-localized">
-      <p class="text-muted-foreground text-xs">{copy.sheet.languagesHint}</p>
+      <p class="text-muted-foreground text-xs">{copy.sheet.languagesEmpty}</p>
       {#each approvalLanguages(current.config, LOCALES) as language (language)}
         {@const group = `${id}-${language}`}
         <div class="grid gap-2 rounded-md border p-3" role="group" aria-labelledby={group} data-testid="workflow-language" data-language={language}>
@@ -950,18 +1001,18 @@
   >
     <header class="border-line-soft flex h-11 shrink-0 items-center gap-2 border-b pr-1 pl-4 pointer-coarse:h-12">
       <Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-      <h2 bind:this={heading} id="workflow-node-panel-title" tabindex="-1" class="min-w-0 flex-1 truncate text-sm font-medium outline-none" data-testid="workflow-node-panel-title">
-        {typeLabel(node.type, copy)}{#if node.name}: {node.name}{/if}
-      </h2>
+      <div class="flex min-w-0 flex-1 items-center gap-1">
+        <h2 bind:this={heading} id="workflow-node-panel-title" tabindex="-1" class="min-w-0 truncate text-sm font-medium outline-none" aria-describedby={about ? "workflow-node-panel-about" : undefined} data-testid="workflow-node-panel-title">
+          {typeLabel(node.type, copy)}{#if node.name}: {node.name}{/if}
+        </h2>
+        {#if about}<InfoHint label={typeLabel(node.type, copy)} text={about} descriptionId="workflow-node-panel-about" />{/if}
+      </div>
       <Button variant="ghost" size="icon" class="pointer-coarse:size-11" aria-label={copy.sheet.close} title={copy.sheet.close} onclick={onCancel} data-testid="workflow-node-panel-close">
         <XIcon class="size-4" aria-hidden="true" />
       </Button>
     </header>
       <div class="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4" data-testid="workflow-node-panel-body">
-        <div class="grid gap-1">
-          <p class="text-muted-foreground text-xs">{(copy.nodeTypes as Record<string, { description: string }>)[node.type]?.description ?? ""}</p>
-          <p class="text-muted-foreground font-mono text-2xs" data-testid="workflow-node-panel-id">{copy.sheet.id}: {node.id}</p>
-        </div>
+        <p class="text-muted-foreground font-mono text-2xs" data-testid="workflow-node-panel-id">{copy.sheet.id}: {node.id}</p>
         {#if notice}<p class="text-muted-foreground text-xs" data-testid="workflow-node-panel-notice">{notice}</p>{/if}
         {#if nodeProblems.length > 0}
           <ul class="border-status-danger/40 bg-status-danger/5 text-status-danger grid gap-1 rounded-md border p-2 text-xs" data-testid="workflow-node-panel-problems">
@@ -987,23 +1038,15 @@
         {#each fields as spec (spec.name)}
           {@const issues = fieldProblems(spec.name)}
           {@const section = SECTIONS[node.type]?.[spec.name]}
+          {@const id = `node-${node.id}-${spec.name}`}
+          {@const group = GROUPS.has(spec.widget)}
           {#if section}<h3 class="text-muted-foreground border-t pt-4 text-xs font-medium uppercase" data-testid="workflow-field-section" data-section={section}>{copy.sheet[section]}</h3>{/if}
-          <div class="grid gap-1.5" data-testid="workflow-field" data-field={spec.name} data-invalid={issues.length > 0}>
+          <div class="grid gap-1.5" role={group ? "group" : undefined} aria-labelledby={group ? `${id}-label` : undefined} aria-describedby={group ? describedBy(id, spec.name) : undefined} data-testid="workflow-field" data-field={spec.name} data-invalid={issues.length > 0}>
             <!-- The schedule editor labels its own controls; a second label above "Repeats" read as a stutter. -->
-            {#if spec.widget === "localized"}
-              <!-- A heading, not a label: the boxes below each have their own. -->
-              <p class="text-sm leading-none font-medium">{fieldLabel(spec.name)}</p>
-            {:else if spec.widget !== "schedule" && spec.name === variablesAt}
-              <div class="flex min-h-4 items-center gap-1">
-                <Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>
-                <!-- Pulled into the label's line, so a 24px button does not grow the row. On touch the row
-                     grows to the button's 44px: pulled in, its lower 8px lay under the field below. -->
-                <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.sheet.variables} text={copy.sheet.templateHint} /></span>
-              </div>
-            {:else if spec.widget !== "schedule"}<Label for={`node-${node.id}-${spec.name}`}>{fieldLabel(spec.name)}{spec.field.required ? " *" : ""}</Label>{/if}
+            {#if spec.widget !== "schedule"}{@render label(id, spec)}{/if}
             {@render control(node, spec)}
             {#each issues as message, index (index)}<p class="text-status-danger text-xs" data-testid="workflow-field-problem">{message}</p>{/each}
-            {@render hint(spec)}
+            {@render rules(spec)}
           </div>
         {/each}
         {#if inherited.length > 0}

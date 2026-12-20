@@ -1,6 +1,7 @@
 <script lang="ts">
   import PencilIcon from "@lucide/svelte/icons/pencil";
   import PopupIcon from "#lib/components/popup-icon.svelte";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { untrack } from "svelte";
   import type { TerminalSlot } from "@pdmux/core";
   import { SESSION_NAME_PATTERN } from "@pdmux/protocol/terminal";
@@ -44,10 +45,13 @@
 </script>
 
 <Dialog.Root bind:open>
-  <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md" data-testid="session-rename-dialog" onEscapeKeydown={(event) => { if (busy) event.preventDefault(); }} onInteractOutside={(event) => { if (busy) event.preventDefault(); }}>
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={PencilIcon} />{i18n.t.sessionRename.title}</Dialog.Title>
-      <Dialog.Description>{i18n.t.sessionRename.description}</Dialog.Description>
+  <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto sm:max-w-md" data-testid="session-rename-dialog" onOpenAutoFocus={focusPastHint} onEscapeKeydown={(event) => { if (busy) event.preventDefault(); }} onInteractOutside={(event) => { if (busy) event.preventDefault(); }}>
+    <Dialog.Header class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1 pe-8">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={PencilIcon} /><span class="min-w-0 truncate">{i18n.t.sessionRename.title}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={i18n.t.sessionRename.title} text={i18n.t.sessionRename.programsHelp} /></span>
+      </div>
+      <Dialog.Description>{i18n.t.sessionRename.description} <span class="sr-only">{i18n.t.sessionRename.programsHelp}</span></Dialog.Description>
     </Dialog.Header>
     <form onsubmit={save} class="min-w-0 space-y-4" aria-busy={busy}>
       <div class="space-y-2">

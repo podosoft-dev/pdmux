@@ -77,9 +77,10 @@
 
 <Dialog.Root bind:open>
   <Dialog.Content showCloseButton={false} class="max-h-[90dvh] overflow-y-auto" data-testid="workflow-import">
-    <Dialog.Header>
+    <Dialog.Header class="min-w-0">
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={UploadIcon} />{copy.importDialog.title}</Dialog.Title>
-      <Dialog.Description>{copy.importDialog.description}</Dialog.Description>
+      <!-- The label of the box and the button say it to who sees them. -->
+      <Dialog.Description class="sr-only">{copy.importDialog.description}</Dialog.Description>
     </Dialog.Header>
     <div class="grid gap-2">
       <Label for="workflow-import-text">{copy.importDialog.label}</Label>

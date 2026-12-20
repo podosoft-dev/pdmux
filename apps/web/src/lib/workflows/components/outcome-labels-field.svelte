@@ -31,7 +31,7 @@
 </script>
 
 <div class="grid gap-1.5" data-testid="workflow-outcome-labels">
-  <p class="text-muted-foreground text-xs">{copy.outcomeLabels}</p>
+  <p class="flex flex-wrap gap-x-2 text-xs"><span>{copy.outcomeLabels}</span><span class="text-muted-foreground">{copy.outcomeLabelsEmpty}</span></p>
   <div class="grid grid-cols-[minmax(0,6rem)_minmax(0,1fr)] items-center gap-x-2 gap-y-1.5">
     {#each languages as language (language)}
       <Label for={`${id}-${language}`} class="text-muted-foreground truncate text-xs" title={localeNames[language] ?? language}>{localeNames[language] ?? language}</Label>

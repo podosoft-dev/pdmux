@@ -188,11 +188,11 @@ tab stays quiet.
 | | Desktop app | Browser |
 |---|---|---|
 | Notifications on this device | On | Off until the person turns it on; that click asks the browser for permission |
-| A program waits for you | On | On |
-| Work finished | On | On |
-| A note waits for an idle session | On | On |
-| Approval requested | On | On |
-| Notifications from programs | On | On |
+| A program waits for your answer | On | On |
+| Work of 10 seconds or longer finished | On | On |
+| A session idle for a minute has unread notes | On | On |
+| A workflow waits for approval | On | On |
+| Notifications from programs in a terminal | On | On |
 | … also for the terminal bell | Off | Off |
 
 While the device switch is off, the kind rows keep their saved values but cannot be changed,

@@ -237,7 +237,12 @@ test("[TC-PDWEB-226] the editor's approval form sets a time limit and reminders,
     const input = (name: string): Locator => field(name).getByTestId("workflow-field-input");
     await expect(input("timeLimitMinutes")).toHaveValue("30");
     for (const name of ["remindAfterMinutes", "remindEveryMinutes", "remindTimes"]) await expect(input(name)).toHaveValue("");
-    await expect(field("timeLimitMinutes").getByTestId("workflow-field-hint")).toContainText("without an answer");
+    // What an empty box means stands under it; what happens when the time is over stands behind its circled i.
+    await expect(field("timeLimitMinutes").getByTestId("workflow-field-hint")).toContainText("up to seven days");
+    await field("timeLimitMinutes").getByTestId("info-hint").click();
+    await expect(page.getByTestId("info-hint-content")).toContainText("without an answer");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("info-hint-content")).toHaveCount(0);
 
     // A reminder that would come after the wait ends is said under its own field.
     await input("remindAfterMinutes").fill("45");

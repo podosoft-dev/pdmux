@@ -25,6 +25,7 @@
   import { moduleSettingsSections } from "#lib/admin/registry.svelte.js";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import type { Capabilities } from "@podosoft/podokit-api-client";
   import type { AuthConfigView, SocialProviderView } from "./+page.server";
@@ -46,7 +47,8 @@
   type Item = {
     key: string;
     name: string;
-    desc: string;
+    /** Only where the name does not tell the card from the others, or the switch does something a person must know first. */
+    desc?: string | undefined;
     status: { on: boolean; label: string };
     toggle?: { checked: boolean; disabled: boolean; onChange: (v: boolean) => void };
     configure?: { label: string; onClick: () => void };
@@ -178,14 +180,14 @@
   }
 
   // ── Card builders (uniform Item shape) ──
-  const flagCard = (flag: EditableFlag, name: string, desc: string, locked = false): Item => ({
+  const flagCard = (flag: EditableFlag, name: string, desc?: string, locked = false): Item => ({
     key: `flag-${flag}`,
     name,
     desc,
     status: { on: caps[flag], label: caps[flag] ? i18n.t.settings.enabled : i18n.t.settings.disabled },
     toggle: { checked: caps[flag], disabled: saving || locked, onChange: (v) => toggleFlag(flag, v) },
   });
-  const serverCard = (key: ServerKey, name: string, desc: string, on: boolean): Item => ({
+  const serverCard = (key: ServerKey, name: string, on: boolean, desc?: string): Item => ({
     key: `srv-${key}`,
     name,
     desc,
@@ -194,15 +196,15 @@
   });
 
   const signInMethods = $derived<Item[]>([
-    { key: "emailPassword", name: i18n.t.settings.emailPassword, desc: i18n.t.settings.emailPasswordDesc, status: { on: true, label: i18n.t.settings.enabled } },
+    { key: "emailPassword", name: i18n.t.settings.emailPassword, status: { on: true, label: i18n.t.settings.enabled } },
     // A single Social login card; providers (Google, GitHub, Apple, …) are added,
     // edited and removed dynamically inside its dialog.
-    { key: "social", name: i18n.t.settings.socialTitle, desc: i18n.t.settings.socialCardDesc, status: socialCardStatus, configure: { label: i18n.t.settings.configure, onClick: openSocialManager } },
+    { key: "social", name: i18n.t.settings.socialTitle, status: socialCardStatus, configure: { label: i18n.t.settings.configure, onClick: openSocialManager } },
     flagCard("magicLink", i18n.t.settings.magicLink, i18n.t.settings.magicLinkDesc),
-    flagCard("emailOtp", i18n.t.settings.emailOtp, i18n.t.settings.emailOtpDesc),
-    flagCard("username", i18n.t.settings.username, i18n.t.settings.usernameDesc),
-    flagCard("passkey", i18n.t.settings.passkey, i18n.t.settings.passkeyDesc),
-    flagCard("phoneNumber", i18n.t.settings.phoneNumber, i18n.t.settings.phoneNumberDesc),
+    flagCard("emailOtp", i18n.t.settings.emailOtp),
+    flagCard("username", i18n.t.settings.username),
+    flagCard("passkey", i18n.t.settings.passkey),
+    flagCard("phoneNumber", i18n.t.settings.phoneNumber, i18n.t.settings.phoneNumberNeeds),
     flagCard("multiSession", i18n.t.settings.multiSession, i18n.t.settings.multiSessionDesc),
   ]);
   // SMTP delivery is configured inside the email-verification card (its "SMTP
@@ -221,10 +223,10 @@
     serverCard(
       "requireSignupApproval",
       i18n.t.settings.signupApproval,
-      i18n.t.settings.signupApprovalDesc,
       caps.signupApprovalRequired,
+      i18n.t.settings.signupApprovalOff,
     ),
-    flagCard("twoFactor", i18n.t.settings.twoFactor, i18n.t.settings.twoFactorDesc),
+    flagCard("twoFactor", i18n.t.settings.twoFactor),
     {
       key: "flag-require2fa",
       name: i18n.t.settings.require2fa,
@@ -236,7 +238,6 @@
     {
       key: "session-idle-timeout",
       name: i18n.t.settings.autoLogout,
-      desc: i18n.t.settings.autoLogoutDesc,
       status: ac?.server.sessionIdleTimeoutMinutes
         ? {
             on: true,
@@ -255,22 +256,22 @@
         onClick: () => (openDialog = "sessionIdle"),
       },
     },
-    serverCard("hibp", i18n.t.settings.breachCheck, i18n.t.settings.breachCheckDesc, caps.passwordBreachCheck),
-    serverCard("allowDelete", i18n.t.settings.accountDeletion, i18n.t.settings.accountDeletionDesc, caps.deleteAccount),
-    serverCard("auditLog", i18n.t.settings.auditLog, i18n.t.settings.auditLogDesc, caps.auditLog),
+    serverCard("hibp", i18n.t.settings.breachCheck, caps.passwordBreachCheck),
+    serverCard("allowDelete", i18n.t.settings.accountDeletion, caps.deleteAccount),
+    serverCard("auditLog", i18n.t.settings.auditLog, caps.auditLog),
   ]);
   const advanced = $derived<Item[]>([
-    flagCard("apiKey", i18n.t.settings.apiKey, i18n.t.settings.apiKeyDesc),
-    flagCard("organization", i18n.t.settings.organization, i18n.t.settings.organizationDesc),
+    flagCard("apiKey", i18n.t.settings.apiKey),
+    flagCard("organization", i18n.t.settings.organization),
     // Teams live inside organizations, so the switch waits for Organizations.
-    flagCard("teams", i18n.t.settings.teams, i18n.t.settings.teamsDesc, !caps.organization),
+    flagCard("teams", i18n.t.settings.teams, i18n.t.settings.teamsNeeds, !caps.organization),
     flagCard("oidcProvider", i18n.t.settings.oidcProvider, i18n.t.settings.oidcProviderDesc),
   ]);
   const sections = $derived([
-    { icon: LogInIcon, title: i18n.t.settings.signInTitle, subtitle: i18n.t.settings.signInSubtitle, items: signInMethods },
-    { icon: MailIcon, title: i18n.t.settings.emailTitle, subtitle: i18n.t.settings.emailSubtitle, items: emailSettings },
-    { icon: ShieldIcon, title: i18n.t.settings.securityTitle, subtitle: i18n.t.settings.securitySubtitle, items: security },
-    { icon: PuzzleIcon, title: i18n.t.settings.advancedTitle, subtitle: i18n.t.settings.advancedSubtitle, items: advanced },
+    { icon: LogInIcon, title: i18n.t.settings.signInTitle, about: i18n.t.settings.signInAbout, items: signInMethods },
+    { icon: MailIcon, title: i18n.t.settings.emailTitle, about: null, items: emailSettings },
+    { icon: ShieldIcon, title: i18n.t.settings.securityTitle, about: i18n.t.settings.securityAbout, items: security },
+    { icon: PuzzleIcon, title: i18n.t.settings.advancedTitle, about: i18n.t.settings.advancedAbout, items: advanced },
   ]);
 </script>
 
@@ -281,7 +282,7 @@
 {/snippet}
 
 {#snippet card(item: Item)}
-  <Card.Root class="flex min-h-[8.5rem] flex-col gap-2 p-4">
+  <Card.Root class="flex min-h-24 flex-col gap-2 p-4">
     <div class="flex items-start justify-between gap-3">
       <span class="font-medium">{item.name}</span>
       {#if item.toggle}
@@ -289,7 +290,7 @@
         <Switch aria-label={item.name} checked={t.checked} disabled={t.disabled} onCheckedChange={(v) => t.onChange(v === true)} class="shrink-0" />
       {/if}
     </div>
-    <p class="text-muted-foreground flex-1 text-sm">{item.desc}</p>
+    {#if item.desc}<p class="text-muted-foreground flex-1 text-sm">{item.desc}</p>{/if}
     <div class="mt-auto flex items-center justify-between gap-2 pt-1">
       {@render statusBadge(item.status.on, item.status.label)}
       {#if item.configure}
@@ -302,7 +303,7 @@
 
 <div class="flex flex-col gap-6">
   <Tabs.Root value="general">
-    <PageHeader title={i18n.t.settings.title} description={i18n.t.settings.subtitle}>
+    <PageHeader title={i18n.t.settings.title}>
       {#snippet tabs()}
     <Tabs.List class="h-auto max-w-full flex-wrap justify-start">
       <Tabs.Trigger value="general"><LabelIcon icon={SlidersHorizontalIcon} />{i18n.t.general.tab}</Tabs.Trigger>
@@ -326,9 +327,9 @@
     <Tabs.Content value="auth" class="mt-6 flex flex-col gap-6">
       {#each sections as section (section.title)}
         <section class="flex flex-col gap-3">
-          <div>
-            <h2 class="flex items-center gap-2 text-base font-semibold"><LabelIcon icon={section.icon} size="section" />{section.title}</h2>
-            <p class="text-muted-foreground text-sm">{section.subtitle}</p>
+          <div class="flex min-w-0 items-center gap-1">
+            <h2 class="flex min-w-0 items-center gap-2 text-base font-semibold"><LabelIcon icon={section.icon} size="section" /><span class="min-w-0 truncate">{section.title}</span></h2>
+            {#if section.about}<span class="-my-3 inline-flex"><InfoHint label={section.title} text={section.about} /></span>{/if}
           </div>
           <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {#each section.items as item (item.key)}
@@ -349,10 +350,14 @@
 
 <!-- Social login: manage every provider (list ⇄ add/edit form) in one dialog -->
 <Dialog.Root open={openDialog === "social"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
-  <Dialog.Content>
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Link2} /> {i18n.t.settings.socialTitle}</Dialog.Title>
-      <Dialog.Description>{socialView === "list" ? i18n.t.settings.socialSubtitle : i18n.t.settings.socialDialogDesc}</Dialog.Description>
+  <Dialog.Content onOpenAutoFocus={focusPastHint}>
+    <!-- The window is a grid: without `min-w-0` a title that cannot wrap makes it wider than a phone. -->
+    <Dialog.Header class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1 pe-8">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={Link2} /> <span class="min-w-0 truncate">{i18n.t.settings.socialTitle}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={i18n.t.settings.socialTitle} text={socialView === "list" ? i18n.t.settings.socialAbout : i18n.t.settings.socialDialogAbout} /></span>
+      </div>
+      <Dialog.Description><span class="sr-only">{socialView === "list" ? i18n.t.settings.socialAbout : i18n.t.settings.socialDialogAbout} </span>{i18n.t.settings.appliesNow}</Dialog.Description>
     </Dialog.Header>
 
     {#if socialView === "list"}
@@ -414,7 +419,7 @@
   <Dialog.Content>
     <Dialog.Header>
       <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Timer} /> {i18n.t.settings.autoLogout}</Dialog.Title>
-      <Dialog.Description>{i18n.t.settings.autoLogoutDialogDesc}</Dialog.Description>
+      <Dialog.Description>{i18n.t.settings.autoLogoutDialogReach}</Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-2">
       <Label for="session-idle-timeout">{i18n.t.settings.autoLogoutField}</Label>
@@ -437,10 +442,14 @@
 
 <!-- SMTP (email delivery) dialog — reached from the email-verification card -->
 <Dialog.Root open={openDialog === "smtp"} onOpenChange={(v) => { if (!v) openDialog = null; }}>
-  <Dialog.Content>
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={Mail} /> {i18n.t.settings.smtpTitle}</Dialog.Title>
-      <Dialog.Description>{i18n.t.settings.smtpSubtitle}</Dialog.Description>
+  <Dialog.Content onOpenAutoFocus={focusPastHint}>
+    <!-- The window is a grid: without `min-w-0` a title that cannot wrap makes it wider than a phone. -->
+    <Dialog.Header class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1 pe-8">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={Mail} /> <span class="min-w-0 truncate">{i18n.t.settings.smtpTitle}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={i18n.t.settings.smtpTitle} text={i18n.t.settings.smtpAbout} /></span>
+      </div>
+      <Dialog.Description><span class="sr-only">{i18n.t.settings.smtpAbout} </span>{i18n.t.settings.appliesNow}</Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-3">
       <label class="flex items-center justify-between gap-3 text-sm font-medium">{i18n.t.settings.smtpEnabled}<Switch aria-label={i18n.t.settings.smtpEnabled} bind:checked={smtp.enabled} /></label>

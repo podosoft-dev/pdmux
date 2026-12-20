@@ -232,7 +232,7 @@ for (const scenario of [
         ["failed", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 12), end: { kind: "failed", nodeId: "n11", code: "TEMPLATE_MISSING", message: "x" } }), "workflow-trace-end", "Close"],
         ["cannot-tell", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 3), unfilled: [], end: { kind: "cannot-tell", nodeId: "n3", code: "PATTERN_NOT_RUN", message: "x" } }), "workflow-trace-end", "Build"],
         ["answer-needed", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 3), unfilled: [], end: { kind: "cannot-tell", nodeId: "n3", code: "ANSWER_NEEDED", message: "x" } }), "workflow-trace-end", "Build"],
-        ["premise", (trace) => ({ ...trace, unfilled: [], end: { kind: "succeeded", nodeId: "n12", code: null, message: "x" }, visits: (trace.visits as Array<Record<string, unknown>>).map((visit, index) => (index === 2 ? { ...visit, source: "assumed" } : visit)) }), "workflow-trace-premise", ""],
+        ["premise", (trace) => ({ ...trace, unfilled: [], end: { kind: "succeeded", nodeId: "n12", code: null, message: "x" }, visits: (trace.visits as Array<Record<string, unknown>>).map((visit, index) => (index === 2 ? { ...visit, source: "assumed" } : visit)) }), "workflow-trace-end", ""],
         ["too-large", (trace) => ({ ...trace, visits: (trace.visits as unknown[]).slice(0, 4), unfilled: [], end: { kind: "too-large", nodeId: "n5", code: "TRACE_TOO_LARGE", message: "x" } }), "workflow-trace-end", "Stage"],
       ];
       for (const [state, patch, anchor, name] of states) {
@@ -244,6 +244,13 @@ for (const scenario of [
         if (name) {
           await expect(page.getByTestId("workflow-trace-end")).toContainText(name);
           await expect(page.getByTestId("workflow-trace-end")).not.toContainText(/\bn\d+\b/);
+        }
+        if (state === "premise") {
+          // What an assumption is stands behind the hint beside the path's title.
+          const words = (scenario.locale === "en" ? english : korean).workflows.trace;
+          await page.getByTestId("workflow-trace-path").getByTestId("info-hint").first().click();
+          await expect(page.getByTestId("info-hint-content")).toContainText(words.premise);
+          await page.keyboard.press("Escape");
         }
         await page.getByTestId(anchor).scrollIntoViewIfNeeded();
         await page.screenshot({ path: test.info().outputPath(`trace-${state}-${scenario.width}-${scenario.scheme}-${scenario.locale}.png`) });

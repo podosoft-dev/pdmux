@@ -21,6 +21,7 @@
   import SelectName from "#lib/components/select-name.svelte";
   import { Switch } from "#lib/components/ui/switch/index.js";
   import { Textarea } from "#lib/components/ui/textarea/index.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { fmt, getI18n } from "#lib/i18n/index.js";
   import BypassSetting from "./bypass-setting.svelte";
   import ConcurrencySettings from "./concurrency-settings.svelte";
@@ -191,11 +192,11 @@
   <section class="grid gap-4">
     <h2 class="text-sm font-medium">{copy.settings.general}</h2>
     <div class="flex items-center justify-between gap-4 rounded-md border p-3">
-      <div class="grid gap-0.5">
+      <div class="flex min-w-0 items-center gap-1">
         <Label for="workflow-enabled">{copy.settings.enabled}</Label>
-        <p class="text-muted-foreground text-xs">{copy.settings.enabledHelp}</p>
+        <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.settings.enabled} text={copy.settings.enabledHelp} descriptionId="workflow-enabled-help" /></span>
       </div>
-      <Switch id="workflow-enabled" class="tap-area" checked={detail.enabled} disabled={!editable || toggling} onCheckedChange={toggleEnabled} data-testid="workflow-settings-enabled" />
+      <Switch id="workflow-enabled" class="tap-area" aria-describedby="workflow-enabled-help" checked={detail.enabled} disabled={!editable || toggling} onCheckedChange={toggleEnabled} data-testid="workflow-settings-enabled" />
     </div>
     <div class="grid gap-1.5">
       <Label for="workflow-name">{copy.settings.name} *</Label>
@@ -211,8 +212,11 @@
 
   <section class="grid gap-3 border-t pt-6" data-testid="workflow-settings-inputs">
     <div>
-      <h2 class="text-sm font-medium">{copy.settings.inputs}</h2>
-      <p class="text-muted-foreground text-xs">{copy.settings.inputsHelp}</p>
+      <div class="flex min-w-0 items-center gap-1">
+        <h2 class="min-w-0 truncate text-sm font-medium">{copy.settings.inputs}</h2>
+        <InfoHint label={copy.settings.inputs} text={copy.settings.inputsHelp} />
+      </div>
+      <p class="text-muted-foreground text-xs">{copy.settings.inputsFormat}</p>
     </div>
     {#if draft.inputs.length === 0}<p class="text-muted-foreground text-sm">{copy.settings.noInputs}</p>{/if}
     {#each draft.inputs as input, index (index)}
@@ -272,8 +276,11 @@
 
   <section class="grid gap-3 border-t pt-6">
     <div>
-      <h2 class="text-sm font-medium">{copy.settings.scope}</h2>
-      <p class="text-muted-foreground text-xs">{copy.settings.scopeHelp}</p>
+      <div class="flex min-w-0 items-center gap-1">
+        <h2 class="min-w-0 truncate text-sm font-medium">{copy.settings.scope}</h2>
+        <InfoHint label={copy.settings.scope} text={copy.settings.scopeHelp} />
+      </div>
+      <p class="text-muted-foreground text-xs">{copy.settings.scopeEmpty}</p>
     </div>
     {#if !withheld?.includes("hostIds")}
       <div class="grid max-h-48 gap-1 overflow-y-auto rounded-md border p-2" data-testid="workflow-settings-hosts">
@@ -294,9 +301,9 @@
   </section>
 
   <section class="grid gap-3 border-t pt-6" data-testid="workflow-settings-defaults">
-    <div>
-      <h2 class="text-sm font-medium">{copy.settings.defaults}</h2>
-      <p class="text-muted-foreground text-xs">{copy.settings.defaultsHelp}</p>
+    <div class="flex min-w-0 items-center gap-1">
+      <h2 class="min-w-0 truncate text-sm font-medium">{copy.settings.defaults}</h2>
+      <InfoHint label={copy.settings.defaults} text={copy.settings.defaultsHelp} />
     </div>
     {#if rows.length === 0}<p class="text-muted-foreground text-sm">{copy.settings.defaultsNone}</p>{/if}
     {#each rows as row, index (`${row.scope}:${row.branch}:${index}`)}
@@ -359,38 +366,40 @@
       problemsAt={(path) => editor.issues.filter((issue) => issue.path === path).map((issue) => issueText(issue, copy))}
       onChange={(concurrency) => (concurrency ? set({ concurrency }) : set({}, ["concurrency"]))}
     />
+  </section>
+
+  <section class="grid gap-4 border-t pt-6">
     <div class="grid gap-1.5">
-      <Label for="workflow-on-cancel">{copy.settings.onCancel}</Label>
+      <div class="flex items-center gap-1"><Label for="workflow-on-cancel">{copy.settings.onCancel}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.settings.onCancel} text={copy.settings.onCancelHelp} descriptionId="workflow-on-cancel-help" /></span></div>
       <Select.Root
         type="single"
         value={draft.onCancel ?? "leave"}
         disabled={!editable}
         onValueChange={(value) => (value === "interrupt" ? set({ onCancel: "interrupt" }) : set({}, ["onCancel"]))}
       >
-        <Select.Trigger id="workflow-on-cancel" class="tap-target w-full sm:w-80" data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
+        <Select.Trigger id="workflow-on-cancel" class="tap-target w-full sm:w-80" aria-describedby="workflow-on-cancel-help" data-testid="workflow-settings-on-cancel">{copy.settings.onCancelValues[draft.onCancel ?? "leave"]}</Select.Trigger>
         <Select.Content>
           {#each WORKFLOW_ON_CANCEL as value (value)}<Select.Item {value}>{copy.settings.onCancelValues[value]}</Select.Item>{/each}
         </Select.Content>
       </Select.Root>
-      <p class="text-muted-foreground text-xs">{copy.settings.onCancelHelp}</p>
       {@render problemList(problemsAt("onCancel"))}
     </div>
     <PauseSettings value={draft.pauseOn} {editable} problems={problemsAt("pauseOn")} onChange={(pauseOn) => (pauseOn ? set({ pauseOn }) : set({}, ["pauseOn"]))} />
     <div class="flex items-center justify-between gap-4 rounded-md border p-3">
-      <div class="grid gap-0.5">
+      <div class="flex min-w-0 items-center gap-1">
         <Label for="workflow-layout-auto">{copy.settings.layoutAuto}</Label>
-        <p class="text-muted-foreground text-xs">{copy.settings.layoutAutoHelp}</p>
+        <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={copy.settings.layoutAuto} text={copy.settings.layoutAutoHelp} descriptionId="workflow-layout-auto-help" /></span>
       </div>
-      <Switch id="workflow-layout-auto" class="tap-area" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
+      <Switch id="workflow-layout-auto" class="tap-area" aria-describedby="workflow-layout-auto-help" checked={draft.layout === "auto"} disabled={!editable} onCheckedChange={(checked) => editor.apply(setAutoLayout(draft, checked))} data-testid="workflow-settings-layout-auto" />
     </div>
     <BypassSetting checked={draft.allowBypass === true} disabled={!editable} {canManage} onCheckedChange={(checked) => (checked ? set({ allowBypass: true }) : set({}, ["allowBypass"]))} />
     {#if webhookDraft}
       <div class="flex items-center justify-between gap-4 rounded-md border p-3">
         <div class="grid gap-0.5">
           <Label for="workflow-start-approval">{copy.settings.requireStartApproval}</Label>
-          <p class="text-muted-foreground text-xs">{copy.settings.requireStartApprovalHelp}</p>
+          <p id="workflow-start-approval-who" class="text-muted-foreground text-xs">{copy.settings.requireStartApprovalWho}</p>
         </div>
-        <Switch id="workflow-start-approval" class="tap-area" checked={draft.requireStartApproval !== false} disabled={!editable || (!canManage && draft.requireStartApproval !== false)} onCheckedChange={(checked) => (checked ? set({}, ["requireStartApproval"]) : set({ requireStartApproval: false }))} />
+        <Switch id="workflow-start-approval" class="tap-area" aria-describedby="workflow-start-approval-who" checked={draft.requireStartApproval !== false} disabled={!editable || (!canManage && draft.requireStartApproval !== false)} onCheckedChange={(checked) => (checked ? set({}, ["requireStartApproval"]) : set({ requireStartApproval: false }))} />
       </div>
     {/if}
   </section>

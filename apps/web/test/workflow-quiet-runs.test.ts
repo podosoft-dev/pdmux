@@ -105,7 +105,7 @@ describe("[TC-PDWEB-317] the workflow list says its numbers leave out runs that 
 
 describe("[TC-PDWEB-317] the read-only mark on a command says what it does to the run's record", () => {
   it("names the lists, the day and that the product cannot check the mark, in both languages", () => {
-    const hint = (catalog: typeof english): string => (catalog.workflows as unknown as { fieldHints: Record<string, string> }).fieldHints.readOnly;
+    const hint = (catalog: typeof english): string => catalog.workflows.fieldRules.readOnly;
     expect(hint(english)).toMatch(/left out of the lists and counts/);
     expect(hint(english)).toMatch(/deleted after a day/);
     expect(hint(english)).toMatch(/cannot check the mark/);

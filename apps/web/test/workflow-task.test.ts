@@ -169,7 +169,7 @@ describe("[TC-PDWEB-202] every check and every word of a task is in both languag
         if (field.name !== "session") expect(copy.typeFields["agent.task"][field.name as keyof (typeof copy.typeFields)["agent.task"]], field.name).toBeTruthy();
       }
       expect(copy.values.result.line && copy.values.result.json).toBeTruthy();
-      expect(copy.typeFieldHints["agent.task"].text).toContain("{{ task.resultPath }}");
+      expect(copy.typeFieldRules["agent.task"].text).toContain("{{ task.resultPath }}");
     }
     const refused = parseWorkflow(flow({ text: "Do it", result: "line", outcomes: [{ name: "idle", pattern: "(a+)+" }], folder: ".cache/pdmux" }));
     expect(refused.ok).toBe(false);

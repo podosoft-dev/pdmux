@@ -20,7 +20,8 @@
 
 
 <div class="flex h-full min-h-0 flex-col gap-4 overflow-y-auto p-6" data-testid="fleet-settings-panel" data-pdmux-region="page">
-  <PageHeading icon={SlidersHorizontalIcon} title={i18n.t.dash.fleet.title} testId="fleet-settings-title" help={`${i18n.t.dash.fleet.subtitle}\n${data.desktopStatus.local ? i18n.t.desktop.settings.separate : i18n.t.dash.fleet.scopeNote}`} />
+  <PageHeading icon={SlidersHorizontalIcon} title={i18n.t.dash.fleet.title} testId="fleet-settings-title" />
+  {#if !data.desktopStatus.local}<p class="text-muted-foreground text-ui" data-testid="fleet-applies-now">{i18n.t.dash.fleet.appliesNow}</p>{/if}
   {#if data.desktopStatus.local}
     <Tabs.Root class="contents" value={data.settingsTarget} onValueChange={value => onTarget(value === "server" ? "server" : "local")}>
       <Tabs.List aria-label={i18n.t.desktop.settings.target}>

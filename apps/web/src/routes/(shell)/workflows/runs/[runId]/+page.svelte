@@ -582,7 +582,7 @@
     <!-- On a phone the state takes the second row, and the actions stay on the title's. -->
     <div class="order-last flex min-w-0 basis-full items-center gap-2 pb-1 pl-2 text-xs min-[900px]:order-none min-[900px]:basis-auto min-[900px]:pb-0 min-[900px]:pl-0">
       <RunStatus status={run.status} />
-      <RunKindWord {run} at="workflow-run" />
+      <RunKindWord {run} at="workflow-run" explained />
       {#if run.subject}
         {@const href = subjectHref(run.subject.url)}
         {#if href}

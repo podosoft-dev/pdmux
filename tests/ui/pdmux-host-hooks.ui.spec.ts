@@ -32,7 +32,10 @@ test.describe("[TC-PDWEB-169] the host screen's Hooks block", () => {
     await expect(rows.nth(2)).toContainText("Installed");
     // One command per program that has one: the edited Claude files, and Codex with its provider.
     await expect(card.getByTestId("host-hooks-command").first()).toHaveText("/opt/pdmux/bin/pdmux-agent hooks install");
-    await expect(card.getByTestId("host-hooks-intro")).toBeVisible();
+    // What hooks are is behind the circled i of the card's title.
+    await card.getByRole("button", { name: "Help: Hooks", exact: true }).click();
+    await expect(page.getByTestId("info-hint-content")).toContainText("Hooks are small scripts a coding CLI runs");
+    await page.keyboard.press("Escape");
 
     // The copy control is a mouse-sized button here and carries the command to the clipboard.
     await card.getByTestId("host-hooks-copy").first().click();

@@ -1,7 +1,7 @@
 <script lang="ts">
   import LabelIcon from "#lib/components/label-icon.svelte";
   import BrushIcon from "@lucide/svelte/icons/brush";
-  import InfoIcon from "@lucide/svelte/icons/info";
+  import GlobeIcon from "@lucide/svelte/icons/globe";
   import WrenchIcon from "@lucide/svelte/icons/wrench";
   import UploadIcon from "@lucide/svelte/icons/upload";
   import PopupIcon from "#lib/components/popup-icon.svelte";
@@ -14,6 +14,7 @@
   import * as Card from "#lib/components/ui/card/index.js";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
+  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
   import { getI18n } from "#lib/i18n/index.js";
   import { defaultLocale, LOCALES, localeNames, resolveLocale } from "#lib/i18n/messages.js";
   import { site, type SiteSettings } from "#lib/site.svelte.js";
@@ -112,13 +113,11 @@
     <Card.Root>
     <Card.Header>
       <Card.Title class="flex items-center gap-2"><LabelIcon icon={BrushIcon} size="section" />{t.brandingTitle}</Card.Title>
-      <Card.Description>{t.brandingDesc}</Card.Description>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       <div class="flex flex-col gap-1.5">
-        <Label for="site-name">{t.siteName}</Label>
-        <Input id="site-name" bind:value={form.name} placeholder={t.siteNamePlaceholder} />
-        <p class="text-muted-foreground text-xs">{t.siteNameHint}</p>
+        <div class="flex items-center gap-1"><Label for="site-name">{t.siteName}</Label><span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={t.siteName} text={t.siteNameHint} descriptionId="site-name-help" /></span></div>
+        <Input id="site-name" aria-describedby="site-name-help" bind:value={form.name} placeholder={t.siteNamePlaceholder} />
       </div>
 
       <div class="flex flex-col gap-1.5">
@@ -155,8 +154,10 @@
 
   <Card.Root class="lg:row-span-2">
     <Card.Header>
-      <Card.Title class="flex items-center gap-2"><LabelIcon icon={InfoIcon} size="section" />{t.infoTitle}</Card.Title>
-      <Card.Description>{t.infoDesc}</Card.Description>
+      <div class="flex min-w-0 items-center gap-1">
+        <Card.Title class="flex min-w-0 items-center gap-2"><!-- Not a circled i: the one beside the title is the hint. --><LabelIcon icon={GlobeIcon} size="section" /><span class="min-w-0 truncate">{t.infoTitle}</span></Card.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={t.infoTitle} text={t.infoDesc} /></span>
+      </div>
     </Card.Header>
     <Card.Content class="flex flex-col gap-4">
       <div class="flex flex-col gap-1.5">

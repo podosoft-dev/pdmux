@@ -82,7 +82,7 @@ describe("[TC-PDWEB-450] the words for a setting only an administrator saves", (
     expect(issue).toMatchObject({ path: "nodes[2].config.permissionMode", nodeId: "launch" });
     for (const [copy, who] of [[english.workflows, "pdmux administrator"], [korean.workflows, "pdmux \uAD00\uB9AC\uC790"]] as const) {
       expect(issueText(issue ?? { code: "BYPASS_NOT_ALLOWED" }, copy)).toBe(copy.issues.BYPASS_NOT_ALLOWED);
-      for (const text of [copy.issues.BYPASS_NOT_ALLOWED, copy.errors.FLEET_ADMIN_REQUIRED_BYPASS, copy.errors.FLEET_ADMIN_REQUIRED_START_APPROVAL, copy.settings.allowBypassAdmin, copy.settings.requireStartApprovalHelp]) expect(text).toContain(who);
+      for (const text of [copy.issues.BYPASS_NOT_ALLOWED, copy.errors.FLEET_ADMIN_REQUIRED_BYPASS, copy.errors.FLEET_ADMIN_REQUIRED_START_APPROVAL, copy.settings.allowBypassAdmin, copy.settings.requireStartApprovalWho]) expect(text).toContain(who);
     }
   });
 

@@ -20,7 +20,7 @@
 {#if estimate !== null || reported !== null || claude !== null}
   <div class="grid min-w-0 shrink-0 gap-x-8 gap-y-2 min-[600px]:grid-cols-[max-content_minmax(0,1fr)]" data-testid="workflow-run-costs">
     {#if estimate !== null}<CostLine usd={estimate} template={claude === null ? copy.judgeCost : copy.cost.decisions} hint={signInText(signInOf(run.judgeApiKey), copy)} quiet testid="workflow-run-judge-cost" />{/if}
-    {#if claude !== null}<CostLine usd={claude} template={copy.cost.agentRun} hint={copy.cost.agentRunHint} quiet testid="workflow-run-agent-run-cost" />{/if}
-    {#if reported !== null}<CostLine usd={reported} template={copy.cost.command} hint={copy.cost.commandHint} quiet testid="workflow-run-command-cost" />{/if}
+    {#if claude !== null}<CostLine usd={claude} template={copy.cost.agentRun} help={copy.cost.agentRunHint} quiet testid="workflow-run-agent-run-cost" />{/if}
+    {#if reported !== null}<CostLine usd={reported} template={copy.cost.command} help={copy.cost.commandHint} quiet testid="workflow-run-command-cost" />{/if}
   </div>
 {/if}

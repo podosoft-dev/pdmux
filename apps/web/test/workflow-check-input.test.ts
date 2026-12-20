@@ -61,7 +61,7 @@ describe("a check rule's input conditions in the editor", () => {
   });
 
   it("[TC-PDWEB-446] the words are there in both languages, and the run page says what it could not tell", () => {
-    for (const key of ["input", "inputHint", "inputField", "inputPattern", "inputAdd", "inputRemove"] as const) {
+    for (const key of ["input", "inputFormat", "inputField", "inputPattern", "inputAdd", "inputRemove"] as const) {
       expect(en.checkRule[key]).toBeTruthy();
       expect(ko.checkRule[key]).toMatch(/\p{Script=Hangul}/u);
     }

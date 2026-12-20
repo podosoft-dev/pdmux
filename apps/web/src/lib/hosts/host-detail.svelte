@@ -23,7 +23,7 @@
   import PageHeader from "#lib/components/page-header.svelte";
   import StatusChip from "#lib/components/status-chip.svelte";
   import { useHostEditor } from "./host-editor.svelte.js";
-  import InfoHint from "#lib/dashboard/components/info-hint.svelte";
+  import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
   /**
    * One host: the ports it exposes and the tokens its agent uses.
    *
@@ -307,6 +307,7 @@
   let savingExposure = $state(false);
   let exposureDeleteOpen = $state(false);
   const editingExposure = $derived(exposureService ? exposureFor(exposureService) : null);
+  const exposureTitle = $derived(editingExposure ? i18n.t.dash.cloudflare.editExposure : i18n.t.dash.cloudflare.expose);
 
   function openExposure(service: HostServiceView): void {
     const current = exposureFor(service);
@@ -475,6 +476,7 @@
   );
 
   let showFolded = $state(false);
+  const foldedLabel = $derived(showFolded ? i18n.t.dash.ports.hideFolded : fmt(i18n.t.dash.ports.showFolded, { count: ports.folded.length }));
   let portQuery = $state("");
   let portSort = $state<SortState | null>(null);
   let portPage = $state(1);
@@ -1197,10 +1199,6 @@
           {i18n.t.dash.hosts.deleteTitle}
         </Button>
       </div>
-
-      <!-- Correcting the owner. Registration happens under whichever account was
-           signed in, so a machine routinely lands in the wrong one. -->
-      <p class="text-muted-foreground text-xs" data-testid="host-move-intro">{i18n.t.dash.hosts.moveIntro}</p>
       </Card.Content>
     </Card.Root>
   {/if}
@@ -1210,10 +1208,14 @@
   <Dialog.Content showCloseButton={false}
     class="max-h-[100dvh] overflow-y-auto max-sm:h-[100dvh] max-sm:max-w-none max-sm:rounded-none sm:max-w-lg"
     data-testid="service-exposure-form"
+    onOpenAutoFocus={focusPastHint}
   >
-    <Dialog.Header>
-      <Dialog.Title class="flex items-center gap-2"><PopupIcon icon={CloudIcon} />{editingExposure ? i18n.t.dash.cloudflare.editExposure : i18n.t.dash.cloudflare.expose}</Dialog.Title>
-      <Dialog.Description>{i18n.t.dash.cloudflare.exposureIntro}</Dialog.Description>
+    <Dialog.Header class="min-w-0">
+      <div class="flex min-w-0 items-center gap-1 pe-8">
+        <Dialog.Title class="flex min-w-0 items-center gap-2"><PopupIcon icon={CloudIcon} /><span class="min-w-0 truncate">{exposureTitle}</span></Dialog.Title>
+        <span class="-my-3 inline-flex"><InfoHint label={exposureTitle} text={i18n.t.dash.cloudflare.exposureIntro} /></span>
+      </div>
+      <Dialog.Description class="sr-only">{i18n.t.dash.cloudflare.exposureIntro}</Dialog.Description>
     </Dialog.Header>
     {#if !cloudflare}
       <Alert.Root>
@@ -1356,8 +1358,8 @@
         person had to go BEFORE they could use the button they had already
         pressed. Registering a port is the only thing that list was ever for.
       -->
-      <div class="flex flex-col gap-2" data-testid="service-port-picker">
-        <p class="text-muted-foreground text-sm">{i18n.t.dash.ports.pickIntro}</p>
+      <div class="flex min-w-0 flex-col gap-2" data-testid="service-port-picker">
+        <h3 class="text-sm font-medium">{i18n.t.dash.ports.pickTitle}</h3>
         {#if host.listeners === null}
           <!-- ⚠ NOT "nothing is listening". This agent predates the field, so it
                said nothing at all — and stating the stronger claim on its behalf
@@ -1429,7 +1431,7 @@
                somebody came here for does not read as "we filtered that" — it
                reads as a broken tool, and they go back to ssh, which is the
                workflow this dialog replaces. -->
-          <div>
+          <div class="flex items-center">
             <Button class="tap-target"
               variant="ghost"
               size="sm"
@@ -1439,14 +1441,10 @@
               }}
               data-testid="ports-folded-toggle"
             >
-              {showFolded
-                ? i18n.t.dash.ports.hideFolded
-                : fmt(i18n.t.dash.ports.showFolded, { count: ports.folded.length })}
+              {foldedLabel}
             </Button>
+            <InfoHint label={foldedLabel} text={i18n.t.dash.ports.foldedNote} />
           </div>
-          {#if showFolded}
-            <p class="text-muted-foreground text-xs">{i18n.t.dash.ports.foldedNote}</p>
-          {/if}
         {/if}
       </div>
     {/if}
@@ -1502,16 +1500,19 @@
            renew its own credential, so an expiry here is an outage with a calendar
            unless somebody chose it deliberately. -->
       <div class="flex flex-col gap-1.5">
-        <Label for="token-expiry">{i18n.t.dash.tokens.expiryLabel}</Label>
+        <div class="flex items-center gap-1">
+          <Label for="token-expiry">{i18n.t.dash.tokens.expiryLabel}</Label>
+          <span class="-my-3 inline-flex pointer-coarse:my-0"><InfoHint label={i18n.t.dash.tokens.expiryLabel} text={i18n.t.dash.tokens.expiryHint} descriptionId="token-expiry-help" /></span>
+        </div>
         <Select.Root type="single" bind:value={mintExpiry}>
-          <Select.Trigger class="tap-target" id="token-expiry" data-testid="token-expiry">{expiryLabel(mintExpiry)}</Select.Trigger>
+          <Select.Trigger class="tap-target" id="token-expiry" aria-describedby="token-expiry-help token-expiry-ends" data-testid="token-expiry">{expiryLabel(mintExpiry)}</Select.Trigger>
           <Select.Content>
             {#each EXPIRY_CHOICES as choice (choice)}
               <Select.Item value={choice}>{expiryLabel(choice)}</Select.Item>
             {/each}
           </Select.Content>
         </Select.Root>
-        <p class="text-muted-foreground text-xs">{i18n.t.dash.tokens.expiryHint}</p>
+        <p id="token-expiry-ends" class="text-muted-foreground text-xs">{i18n.t.dash.tokens.expiryEnds}</p>
       </div>
       <Dialog.Footer>
         <Button class="tap-target" type="button" variant="outline" onclick={() => (mintOpen = false)}>{i18n.t.dash.form.cancel}</Button>

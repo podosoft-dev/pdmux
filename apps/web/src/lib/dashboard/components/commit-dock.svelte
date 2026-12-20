@@ -25,6 +25,7 @@
   import FolderTreeIcon from "@lucide/svelte/icons/folder-tree";
   import { fmt, formatDateTime, getI18n } from "#lib/i18n/index.js";
   import { siteDateFormat } from "#lib/site-time.js";
+  import InfoHint from "./info-hint.svelte";
   import { codeMessage } from "../wording";
   import type { GitDock } from "../git-dock.svelte";
   import { dockEmptyReason } from "../git-roots";
@@ -469,7 +470,10 @@
              ref and therefore as old as the last fetch somebody ran by hand. This is
              what the remote itself answered. -->
         <div class="shrink-0 border-t px-2 py-1.5 text-xs" data-testid="dock-remote-panel">
-        <p class="text-muted-foreground font-medium">{i18n.t.dash.git.remoteTitle}</p>
+        <div class="flex min-w-0 items-center gap-1">
+          <p class="text-muted-foreground font-medium">{i18n.t.dash.git.remoteTitle}</p>
+          <InfoHint label={i18n.t.dash.git.remoteTitle} text={i18n.t.dash.git.remoteNote} />
+        </div>
         {#if repo?.remoteError}
           <p class="text-status-danger" data-testid="dock-remote-error">
             {i18n.t.dash.git.remoteFailed} — {repo.remoteError}
@@ -489,9 +493,9 @@
               </span>
             </div>
           {/each}
-          <!-- Said where the answer is, not in a tooltip: "we cannot show you the
-               commits" is the first question this panel raises. -->
-            <p class="text-muted-foreground mt-1">{i18n.t.dash.git.remoteNote}</p>
+          <!-- What to do about it is said where the answer is. Why the commits are not shown
+               here is behind the circled i of the title. -->
+          <p class="text-muted-foreground mt-1" data-testid="dock-remote-fetch">{i18n.t.dash.git.remoteFetch}</p>
           {/if}
         </div>
       </div>
