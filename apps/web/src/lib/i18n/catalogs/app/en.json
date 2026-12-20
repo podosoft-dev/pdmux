@@ -197,7 +197,6 @@
       "title": "{action} {name}?",
       "attached": "{attached} terminal connections to this machine's sessions will be cut, {mine} of them on this screen.",
       "noneAttached": "No terminal is attached to this machine's sessions right now.",
-      "forced": "This does not wait for the guest. Unsaved work on the machine is lost.",
       "cancel": "Cancel"
     },
     "error": {
@@ -2311,7 +2310,7 @@
       "approversMax": "An approval names at most {max} people.",
       "approversHint": "Naming someone here does not notify them.",
       "membersFailed": "Could not load the members, so who has left the organization is not known.",
-      "optionGrantsHint": "An answer can grant permissions to the session below.",
+      "optionGrantsHint": "An answer can grant permissions to the session in “Session that gets the permissions”.",
       "optionGrantsWho": "Separate names with commas, such as push-main. Only a person signed in on the run’s page can choose such an answer, and the permissions end when the run lets go of the session.",
       "outcomeName": "Outcome name",
       "outcomeLabels": "Names in other languages",
@@ -2360,7 +2359,6 @@
       "remindTimes": "From 1 to 10. More than one needs the minutes between them.",
       "repo": "owner/name or host/owner/name, as the home page lists it. An address that holds a password or a token is refused.",
       "paths": "From the repository root. ** as a whole segment matches any depth (src/**), * matches inside one segment (*.ts). Empty means the whole repository.",
-      "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. None clears them.",
       "max": "1 to 10.",
       "fromMembers": "GitHub only; the repository's owner counts as a member. The account of the connection must be able to see the organization's members, or their issues are left out too.",
       "peek": "A run that only looks is kept out of the run list.",
@@ -4173,6 +4171,12 @@
       }
     },
     "typeFieldRules": {
+      "session.pick": {
+        "tags": "A host with any one of these tags will do. A tag has no spaces. Leave it empty to go by no tag."
+      },
+      "session.tag": {
+        "tags": "Up to 4 tags, each cut to 32 characters; empty ones are dropped. None clears them."
+      },
       "agent.judge": {
         "votes": "Every answer costs what one does.",
         "hostId": "The Claude Code CLI must be installed and signed in there."

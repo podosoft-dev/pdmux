@@ -84,6 +84,10 @@
   const whole = hooked.ok ? new WorkflowEditor(hooked.definition) : null;
   const detail = { id: "w1", name: "Answer an alert", enabled: true, webhook: { configured: true } } as unknown as WorkflowDetail;
   let value = $state<WorkflowConcurrency | undefined>({ maxRuns: 3, group: "release", mode: "shared" });
+
+  /** How often the test asked for another node: the panel is drawn anew from what the test hands over then, without loading the page again. */
+  let asked = $state(0);
+  addEventListener("another-node", () => (asked += 1));
 </script>
 {#if query.get("part") === "run-page"}
   <!-- The whole page as the route draws it; the test answers its requests, and gives what its load would. -->
@@ -153,7 +157,7 @@
     <NodePanel editor={claude} nodeId="work" hosts={[{ id: hostId, label: "build-agent-07.example.test", tags: [], os: "windows" }]} editable placement={innerWidth < 600 ? "bottom" : "side"} onDeleteNode={nothing} onCancel={nothing} onApply={nothing} />
   </main>
 {:else if query.get("part") === "node-hints"}
-  {#await fetch("/api/test/node-hints").then((answer) => answer.json()) then given}<NodeHints {...given} />{/await}
+  {#key asked}{#await fetch("/api/test/node-hints").then((answer) => answer.json()) then given}<NodeHints {...given} turn={asked} />{/await}{/key}
 {:else if query.get("part") === "node-run" && editor}
   <!-- As in the editor: beside the graph the panel has the whole height and scrolls inside itself, on a phone it lies at the bottom. -->
   <main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", innerWidth < 600 ? "items-end" : "items-stretch"]} data-testid="part">

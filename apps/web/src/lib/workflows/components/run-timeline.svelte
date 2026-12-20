@@ -115,6 +115,8 @@
     return shown.words ? `${act}: ${shown.words}` : act;
   }
   const view = $derived(timelineEvents(steps, changes, limit));
+  /** A change's line has one shape whether it leads to a step or not, so the times stand in one column. */
+  const CHANGE_ROW = "min-h-7 min-w-0 items-start gap-2 px-2 py-1 pointer-coarse:min-h-11 pointer-coarse:items-center";
   const nodes = $derived(new Map((definition?.nodes ?? []).map((node) => [node.id, node] as const)));
 
   function titleOf(nodeId: string): string {
@@ -137,6 +139,15 @@
   }
 </script>
 
+{#snippet changeLine(change: WorkflowRunChange)}
+  <span class="text-muted-foreground w-14 shrink-0 font-mono text-2xs tabular-nums" title={formatFlowDateTime(change.at, i18n.locale)}>{clock(change.at)}</span>
+  <!-- Wraps rather than truncates: who changed which step is the whole line. -->
+  <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy)}</span>
+  <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={copy.runView.changedMark}>
+    <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{copy.runView.changed}</span><span class="sr-only">{copy.runView.changedMark}</span>
+  </span>
+{/snippet}
+
 <div class="grid min-w-0 gap-1" data-testid="workflow-timeline">
   {#if view.dropped > 0}
     <p class="text-muted-foreground text-xs" data-testid="workflow-timeline-dropped">{fmt(copy.runView.timelineDropped, { count: view.dropped })}</p>
@@ -149,24 +160,22 @@
       {#each view.entries as event (event.kind === "step" ? event.step.id : `change:${event.change.revision}:${event.change.at}`)}
         {#if event.kind === "change"}
           {@const change = event.change}
+          {@const about = change.newNodeId ?? change.nodeId ?? ""}
           <li class="min-w-0">
-            <Button
-              variant="ghost"
-              size="sm"
-              class={["h-auto min-h-7 w-full min-w-0 items-start justify-start gap-2 rounded-md px-2 py-1 text-left font-normal whitespace-normal pointer-coarse:min-h-11 pointer-coarse:items-center", selected !== null && selected === (change.newNodeId ?? change.nodeId) && "bg-accent"]}
-              disabled={!(change.newNodeId ?? change.nodeId) || !nodes.has(change.newNodeId ?? change.nodeId ?? "")}
-              onclick={() => onSelect(change.newNodeId ?? change.nodeId ?? "")}
-              data-testid="workflow-timeline-change"
-              data-action={change.action}
-              data-node-id={change.newNodeId ?? change.nodeId ?? ""}
-            >
-              <span class="text-muted-foreground w-14 shrink-0 font-mono text-2xs tabular-nums" title={formatFlowDateTime(change.at, i18n.locale)}>{clock(change.at)}</span>
-              <!-- Wraps rather than truncates: who changed which step is the whole line. -->
-              <span class="min-w-0 flex-1 text-xs break-words" data-testid="workflow-timeline-change-text">{changeText(change, titleOf, copy)}</span>
-              <span class="text-muted-foreground inline-flex shrink-0 items-center gap-0.5 text-2xs" title={copy.runView.changedMark}>
-                <UserPenIcon class="size-3.5" aria-hidden="true" /><span aria-hidden="true">{copy.runView.changed}</span><span class="sr-only">{copy.runView.changedMark}</span>
-              </span>
-            </Button>
+            {#if about && nodes.has(about)}
+              <Button
+                variant="ghost"
+                size="sm"
+                class={["h-auto w-full justify-start rounded-md text-left font-normal whitespace-normal", CHANGE_ROW, selected === about && "bg-accent"]}
+                onclick={() => onSelect(about)}
+                data-testid="workflow-timeline-change"
+                data-action={change.action}
+                data-node-id={about}
+              >{@render changeLine(change)}</Button>
+            {:else}
+              <!-- It leads to no step: a line to read, not a button that is off, which is drawn at half its strength. -->
+              <div class={["flex border border-transparent", CHANGE_ROW]} data-testid="workflow-timeline-change" data-action={change.action} data-node-id={about}>{@render changeLine(change)}</div>
+            {/if}
           </li>
         {:else}
         {@const step = event.step}

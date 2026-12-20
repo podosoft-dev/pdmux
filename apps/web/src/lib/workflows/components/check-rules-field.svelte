@@ -144,16 +144,17 @@
   {#each rules as rule, index (index)}
     {@const kind = text(rule.kind)}
     <div class="grid gap-2 rounded-md border p-2" data-testid="workflow-check-rule" data-kind={kind} data-rule-id={text(rule.id)}>
-      <div class="flex items-end gap-2">
-        <div class="grid min-w-0 flex-1 basis-0 gap-1">
+      <!-- The kind's basis is the room its longest name takes in either language: where the two do not fit beside each other, it goes under the ID. -->
+      <div class="flex flex-wrap items-end gap-2">
+        <div class="grid min-w-0 flex-1 basis-24 gap-1">
           <Label for={`${id}-${index}-id`} class="text-xs font-normal">{words.id}</Label>
           <Input class="tap-target font-mono text-xs" id={`${id}-${index}-id`} value={text(rule.id)} disabled={!editable} autocapitalize="none" autocomplete="off" spellcheck={false}
             oninput={(event) => set(index, "id", event.currentTarget.value)} data-testid="workflow-check-rule-id" />
         </div>
-        <div class="grid min-w-0 flex-1 basis-0 gap-1">
+        <div class="grid min-w-0 flex-[1.4] basis-44 gap-1">
           <Label for={`${id}-${index}-kind`} class="text-xs font-normal">{words.kind}</Label>
           <Select.Root type="single" value={kind} disabled={!editable} onValueChange={(next) => set(index, "kind", next)}>
-            <Select.Trigger id={`${id}-${index}-kind`} class="tap-target w-full" data-testid="workflow-check-rule-kind">{(words.kinds as Record<string, string>)[kind] ?? kind}</Select.Trigger>
+            <Select.Trigger id={`${id}-${index}-kind`} class="tap-target w-full min-w-0" data-testid="workflow-check-rule-kind">{(words.kinds as Record<string, string>)[kind] ?? kind}</Select.Trigger>
             <Select.Content>
               {#each CHECK_RULE_KINDS as option (option)}<Select.Item value={option}>{words.kinds[option]}</Select.Item>{/each}
             </Select.Content>
@@ -207,12 +208,12 @@
           {@render textBox(index, rule, "pattern", words.pattern, true, null)}
         {:else if test === "ahead"}
           {@render textBox(index, rule, "base", words.base, true, null)}
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-2 items-start gap-2">
             {@render numberBox(index, rule, "min", words.min)}
             {@render numberBox(index, rule, "max", words.max)}
           </div>
         {:else if test === "remoteBranch"}
-          <div class="grid grid-cols-2 gap-2">
+          <div class="grid grid-cols-2 items-start gap-2">
             {@render textBox(index, rule, "remote", words.remote, true, null)}
             {@render textBox(index, rule, "branch", words.branch, true, null)}
           </div>

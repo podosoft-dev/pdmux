@@ -36,6 +36,7 @@
   import SearchIcon from "@lucide/svelte/icons/search";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import PencilIcon from "@lucide/svelte/icons/pencil";
+  import PencilLineIcon from "@lucide/svelte/icons/pencil-line";
   import SparklesIcon from "@lucide/svelte/icons/sparkles";
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import StickyNoteIcon from "@lucide/svelte/icons/sticky-note";
@@ -257,8 +258,11 @@
   {@const activity = session.activity}
   {#if activity && activity.tone !== "free"}
     <span class="text-muted-foreground flex shrink-0 items-center gap-1 text-2xs tabular-nums" data-tone={activity.tone}>
-      {#if activity.tone === "working" || activity.tone === "typing"}
+      {#if activity.tone === "working"}
         <LoaderCircleIcon class="text-status-info size-3 motion-safe:animate-spin" aria-hidden="true" />
+      {:else if activity.tone === "typing"}
+        <!-- The pane's own mark for it: nothing runs, and a text somebody typed waits there. -->
+        <PencilLineIcon class="size-3" aria-hidden="true" />
       {:else if activity.tone === "ready"}
         <CircleCheckIcon class="text-status-success size-3" aria-hidden="true" />
       {/if}
@@ -330,7 +334,8 @@
             </span>
           {/if}
         </span>
-        {#if !waiting}{@render statusMark(session)}{:else if session.pane}{@render statusMark({ ...session, activity: null })}{/if}
+        <!-- A row that waits for a person says so under its name; its notes and its pane are said here. -->
+        {@render statusMark(waiting ? { ...session, activity: null } : session)}
       </button>
       {#if session.online}
         <!-- Over the row's end, on the row's own background, so the marks it covers while shown

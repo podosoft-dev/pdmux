@@ -83,12 +83,13 @@
       <img src="/favicon.svg" alt="" width="24" height="24" class="dark:ring-line-soft size-6 rounded-md dark:ring-1" />
     </a>
   </div>
-  <ul class="flex flex-col items-center gap-1 pt-1.5" data-testid="shell-nav">
+  <!-- A cell is as wide as the rail: the longest names take 53px of its 55. -->
+  <ul class="flex w-full flex-col gap-1 pt-1.5" data-testid="shell-nav">
     {#each entries as entry (entry.id)}
       <li>
         <a
           href={entry.href}
-          class="text-muted-foreground hover:bg-state-hover hover:text-foreground aria-[current=page]:bg-state-selected aria-[current=page]:text-foreground focus-visible:ring-ring/50 flex size-12 flex-col items-center justify-center gap-1 rounded-lg outline-none focus-visible:ring-3"
+          class="text-muted-foreground hover:bg-state-hover hover:text-foreground aria-[current=page]:bg-state-selected aria-[current=page]:text-foreground focus-visible:ring-ring/50 flex h-12 w-full flex-col items-center justify-center gap-1 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-inset"
           aria-current={entry.current ? "page" : undefined}
           aria-label={entry.count ? `${entry.label} · ${countWords(entry.count)}` : undefined}
           data-testid={`shell-nav-${entry.id}`}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countActivity, describeActivity, isFreeSession, slotActivity, type GridHost, type TerminalSlot } from '../src/index.js';
+import { countActivity, describeActivity, isFreeSession, sessionPhase, slotActivity, type GridHost, type TerminalSlot } from '../src/index.js';
 
 const NOW = 1_784_000_000_000;
 const since = NOW / 1000 - 185;
@@ -14,6 +14,14 @@ describe('session activity', () => {
 		expect(describeActivity({ state: 'draft', profile: 'claude' }, NOW)?.tone).toBe('typing');
 		// A profile this dashboard does not know still names itself.
 		expect(describeActivity({ state: 'idle', profile: 'aider' }, NOW)?.program).toBe('aider');
+	});
+
+	it('[TC-PDCOORD-211] a half-typed prompt is not work, however long it stays, and only a running turn is', () => {
+		const phase = (state: string, profile = 'claude') => sessionPhase(describeActivity({ state, profile, since }, NOW));
+		expect(phase('draft')).toBe('done');
+		expect(phase('draft', 'codex')).toBe(phase('idle', 'codex'));
+		expect(phase('busy')).toBe('working');
+		expect(countActivity([{ name: 'a', activity: { state: 'draft', profile: 'claude' } }], NOW)).toEqual({ working: 0, attention: 0, free: 0 });
 	});
 
 	it('[TC-PDAUTO-011] a state nobody knows is never a free terminal, and no activity claims nothing', () => {

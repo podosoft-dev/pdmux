@@ -514,10 +514,11 @@
    */
   const PORTS_PER_PAGE = 5;
 
+  /** On a phone the window has room for a port and the button that picks it: the rest stands under the port's number. */
   const portColumns = $derived<DataTableColumn<DiscoveredPort>[]>([
     { key: "port", icon: PlugIcon, label: i18n.t.dash.services.port, sortable: true },
-    { key: "process", icon: CpuIcon, label: i18n.t.dash.ports.process, sortable: true },
-    { key: "reach", icon: NetworkIcon, label: i18n.t.dash.ports.reach },
+    { key: "process", icon: CpuIcon, label: i18n.t.dash.ports.process, sortable: true, hideBelow: "sm" },
+    { key: "reach", icon: NetworkIcon, label: i18n.t.dash.ports.reach, hideBelow: "sm" },
     { key: "actions", label: "" },
   ]);
 
@@ -767,6 +768,19 @@
     }
   }
 </script>
+
+{#snippet portReach(entry: DiscoveredPort)}
+  {#if entry.folded}
+    <Badge variant="secondary">{foldLabel(entry.folded)}</Badge>
+  {:else if entry.loopbackOnly}
+    <!-- Not decoration: a port bound only to loopback is very often
+         unauthenticated precisely because its author reasoned nothing
+         off the machine could reach it. -->
+    <Badge variant="secondary">{i18n.t.dash.ports.loopback}</Badge>
+  {:else}
+    <Badge variant="outline">{i18n.t.dash.ports.exposed}</Badge>
+  {/if}
+{/snippet}
 
 
 <!-- The shell owns the viewport, so this page owns its own scrolling (ARCHITECTURE §7). -->
@@ -1120,12 +1134,13 @@
           <Card.Header>
             <Card.Title class="flex items-center gap-2">
               <ChevronRightIcon
-                class={`size-4 transition-transform ${connectionOpen ? "rotate-90" : ""}`}
+                class={`size-4 shrink-0 transition-transform ${connectionOpen ? "rotate-90" : ""}`}
                 aria-hidden="true"
               />
               {i18n.t.dash.mcp.title}
             </Card.Title>
-            <Card.Action>
+            <!-- Beside the title only where both fit; on a phone under it, where the title starts. -->
+            <Card.Action class="@max-md/card-header:col-span-full @max-md/card-header:col-start-1 @max-md/card-header:row-span-1 @max-md/card-header:row-start-2 @max-md/card-header:justify-self-start @max-md/card-header:ps-6">
               <span class="text-muted-foreground text-sm" data-testid="host-connection-summary">
                 {connectionSummary}
               </span>
@@ -1395,23 +1410,15 @@
             label={i18n.t.dash.ports.title}
           >
             {#snippet row(entry)}
-            <Table.Cell class="tabular-nums font-medium">{entry.port}</Table.Cell>
+            <Table.Cell class="tabular-nums font-medium">
+              {entry.port}
+              <span class="text-muted-foreground flex flex-wrap items-center gap-x-1.5 gap-y-0.5 pb-0.5 text-xs font-normal sm:hidden">{entry.process || i18n.t.dash.ports.unnamed}{@render portReach(entry)}</span>
+            </Table.Cell>
             <Table.Cell class="text-muted-foreground">
               {entry.process || i18n.t.dash.ports.unnamed}
             </Table.Cell>
-            <Table.Cell>
-              {#if entry.folded}
-                <Badge variant="secondary">{foldLabel(entry.folded)}</Badge>
-              {:else if entry.loopbackOnly}
-                <!-- Not decoration: a port bound only to loopback is very often
-                     unauthenticated precisely because its author reasoned nothing
-                     off the machine could reach it. -->
-                <Badge variant="secondary">{i18n.t.dash.ports.loopback}</Badge>
-              {:else}
-                <Badge variant="outline">{i18n.t.dash.ports.exposed}</Badge>
-              {/if}
-            </Table.Cell>
-            <Table.Cell>
+            <Table.Cell>{@render portReach(entry)}</Table.Cell>
+            <Table.Cell class="text-end">
               <Button class="tap-target"
                 variant={serviceForm.port === String(entry.port) ? "secondary" : "ghost"}
                 size="sm"

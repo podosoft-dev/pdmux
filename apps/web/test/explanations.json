@@ -266,7 +266,6 @@
     "users.deleteConfirm": "danger",
     "users.socialOnlyCheck": "danger",
     "vm.confirm.attached": "danger",
-    "vm.confirm.forced": "danger",
     "vm.confirm.noneAttached": "danger",
     "vm.create.hint": "choice",
     "vm.hint.hibernate": "choice",
@@ -347,7 +346,6 @@
     "workflows.fieldRules.report": "danger",
     "workflows.fieldRules.retryLost": "danger",
     "workflows.fieldRules.rules": "danger",
-    "workflows.fieldRules.tags": "format",
     "workflows.fieldRules.timeLimitMinutes": "format",
     "workflows.fieldRules.waitBackground": "danger",
     "workflows.gallery.authorHelp.github": "format",
@@ -719,6 +717,8 @@
     "workflows.typeFieldRules.issue.get.hostId": "format",
     "workflows.typeFieldRules.notify.key": "format",
     "workflows.typeFieldRules.notify.minIntervalMinutes": "format",
+    "workflows.typeFieldRules.session.pick.tags": "format",
+    "workflows.typeFieldRules.session.tag.tags": "format",
     "workflows.unavailable": "state"
   },
   "repeated": [

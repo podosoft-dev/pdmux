@@ -1,0 +1,75 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { contrast } from "../contrast";
+import { API, CART, everyKind, left, serve } from "./server";
+import type { HostState } from "./shell.svelte";
+
+/** What a session's row says beside its name: the notes that wait in it, whatever it does, and what it does. */
+const now = Date.parse("2026-12-18T02:10:00Z") / 1000;
+const does = (state: string, minutes = 26): HostState => ({ session: { activity: { state, profile: "claude", since: now - minutes * 60 } } }) as HostState;
+const phases = (lang: string) => (JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { pdmux: { pane: { phase: Record<"needs" | "done", string> } } }).pdmux.pane.phase;
+const WORDS = { en: phases("en"), ko: phases("ko") } as const;
+type Lang = keyof typeof WORDS;
+
+async function open(page: Page, part: "list" | "head", state: HostState, lang: Lang, dark = false, more = ""): Promise<Locator> {
+  await page.goto(`/?part=${part}&lang=${lang}${dark ? "&dark" : ""}&host=${encodeURIComponent(JSON.stringify(state))}${more}`);
+  if (part === "head") await page.getByTestId("phone-session-button").click();
+  const row = part === "list" ? page.locator("[data-pdmux-session='checkout-api']") : page.locator("[data-pdmux-phone-session='checkout-api']");
+  await expect(row).toBeVisible();
+  return row;
+}
+async function shot(page: Page, name: string): Promise<void> {
+  if (process.env.SHOTS) await page.screenshot({ path: join(process.env.SHOTS, `${name}.png`) });
+}
+/** Two unread notes wait for the session, as in `everyKind`, and one more. */
+const notes = () => [...everyKind(), left("02:05", CART, API, "Which branch?")];
+
+for (const lang of ["en", "ko"] as const) {
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    test(`[TC-PDWEB-517] a session that needs a person shows its unread notes as any other does (${lang}, ${theme})`, async ({ page }) => {
+      await serve(page, notes());
+      await page.setViewportSize({ width: 1440, height: 900 });
+      for (const [pane, more] of [["no pane", ""], ["a pane", "&pane"]] as const) {
+        const row = await open(page, "list", does("waiting"), lang, dark, more);
+        const mark = row.locator("[data-pdmux-notes]");
+        await expect(page.getByTestId("session-list-attention").locator("[data-pdmux-session='checkout-api']"), pane).toBeVisible();
+        await expect(mark, pane).toHaveAttribute("data-pdmux-notes", "3");
+        expect(await contrast(mark), pane).toBeGreaterThanOrEqual(4.5);
+        // Its name keeps room, and what it needs is still said under it.
+        await expect(row.locator("[data-pdmux-session-meta]")).toContainText(WORDS[lang].needs);
+        const [name, count] = [(await row.locator("[data-pdmux-session-name]").boundingBox())!, (await mark.boundingBox())!];
+        expect(name.x + name.width).toBeLessThanOrEqual(count.x + 0.5);
+        expect(count.x + count.width).toBeLessThanOrEqual((await row.boundingBox())!.x + (await row.boundingBox())!.width);
+        await shot(page, `needs-notes-1440-${lang}-${theme}${more ? "-pane" : ""}`);
+      }
+    });
+
+    test(`[TC-PDCOORD-211] a session with a text nobody sent does not read as working (${lang}, ${theme})`, async ({ page, browser }) => {
+      await serve(page, []);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const row = await open(page, "list", does("draft"), lang, dark);
+      await expect(row.locator("[data-pdmux-phase-word]")).toHaveText(WORDS[lang].done);
+      await expect(row).toContainText("26");
+      // Nothing turns there.
+      await expect(row.locator(".lucide-loader-circle")).toHaveCount(0);
+      await expect(row.locator(".lucide-pencil-line")).toBeVisible();
+      await shot(page, `draft-1440-${lang}-${theme}`);
+      await expect((await open(page, "list", does("busy"), lang, dark)).locator(".lucide-loader-circle")).toBeVisible();
+
+      for (const [width, height] of [[390, 844], [320, 568]] as const) {
+        const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+        const phone = await context.newPage();
+        await serve(phone, notes());
+        const line = await open(phone, "head", does("draft"), lang, dark);
+        await expect(line.locator("[data-pdmux-phase]")).toHaveAttribute("data-pdmux-phase", "done");
+        await shot(phone, `draft-${width}-${lang}-${theme}`);
+        const asking = await open(phone, "head", does("waiting"), lang, dark);
+        await expect(asking.locator("[data-pdmux-notes]")).toHaveAttribute("data-pdmux-notes", "3");
+        await shot(phone, `needs-notes-${width}-${lang}-${theme}`);
+        await context.close();
+      }
+    });
+  }
+}

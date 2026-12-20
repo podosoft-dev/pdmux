@@ -868,7 +868,8 @@
           <Label for={`${id}-attachments`}>{copy.sheet.saveAttachments}</Label>
         </div>
         {#if saving.attachments}
-          <div class="grid grid-cols-2 gap-3">
+          <!-- Both boxes on one line, also where one name takes two. -->
+          <div class="grid grid-cols-2 items-end gap-3">
             <div class="grid gap-1.5">
               <Label for={`${id}-file`}>{copy.sheet.saveMaxFile}</Label>
               <Input class="tap-target" id={`${id}-file`} type="number" inputmode="numeric" min={ISSUE_SAVE_LIMITS.maxFileMiB.min} max={ISSUE_SAVE_LIMITS.maxFileMiB.max} placeholder={String(ISSUE_SAVE_LIMITS.maxFileMiB.default)} value={saving.maxFileMiB === undefined ? "" : String(saving.maxFileMiB)} disabled={!editable}
@@ -1078,7 +1079,7 @@
               <Input class="tap-target" id="node-timeout" type="number" inputmode="numeric" value={node.timeoutMs === undefined ? "" : String(node.timeoutMs)} disabled={!editable} oninput={(event) => setOwn("timeoutMs", numberOf(event.currentTarget.value))} />
               {#each fieldProblems("timeoutMs") as message, index (index)}<p class="text-status-danger text-xs">{message}</p>{/each}
             </div>
-            <div class="grid grid-cols-2 gap-2">
+            <div class="grid grid-cols-2 items-end gap-2">
               <div class="grid gap-1.5">
                 <Label for="node-retry-attempts">{copy.fields.retryAttempts}</Label>
                 <Input class="tap-target" id="node-retry-attempts" type="number" inputmode="numeric" value={node.retry ? String(node.retry.attempts) : ""} disabled={!editable} oninput={(event) => setRetry("attempts", event.currentTarget.value)} />

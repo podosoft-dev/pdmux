@@ -258,6 +258,8 @@ const PATTERN_ALLOW = [
 	// its word list and the fixtures that prove it can fail are Korean data. Its comments
 	// stay English.
 	{ file: 'apps/web/test/korean-copy.test.ts', ids: ['korean'] },
+	// Looks through the Korean catalogue for texts that say where a field stands: the words it looks for.
+	{ file: 'apps/web/test/workflow-groups-ui/node-fields.ui.spec.ts', ids: ['korean'] },
 	// A conversation an AI CLI really had, in Korean, and the spec that reads it back: multi-byte
 	// text is what its cuts and its order are measured on.
 	{ file: 'packages/core/test/fixtures/conversation-transcript.jsonl', ids: ['korean'] },

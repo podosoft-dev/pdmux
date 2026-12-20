@@ -5,15 +5,15 @@
   import type { HttpConnectionRow } from "../../src/lib/workflows/connections";
   import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
   import type { ScopedHost } from "../../src/lib/workflows/node-form";
-  interface Given { definition: WorkflowDefinition; nodeId: string; programs: ProgramCaps[]; connections: HttpConnectionRow[]; hosts: ScopedHost[]; enabledAt: string }
-  let { definition, nodeId, programs, connections, hosts, enabledAt }: Given = $props();
+  interface Given { definition: WorkflowDefinition; nodeId: string; programs: ProgramCaps[]; connections: HttpConnectionRow[]; hosts: ScopedHost[]; enabledAt: string; turn: number }
+  let { definition, nodeId, programs, connections, hosts, enabledAt, turn }: Given = $props();
   // svelte-ignore state_referenced_locally
   const editor = new WorkflowEditor(definition, programs, connections);
   let cancelled = $state(0);
   const nothing = (): void => undefined;
   const phone = innerWidth < 900;
 </script>
-<main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", phone ? "items-end" : "items-stretch"]} data-testid="part">
+<main class={["bg-background text-foreground flex h-dvh min-w-0 justify-end", phone ? "items-end" : "items-stretch"]} data-testid="part" data-turn={turn}>
   <NodePanel {editor} {nodeId} {hosts} {enabledAt} editable placement={phone ? "bottom" : "side"} workflow={{ id: "w1", onChanged: () => nothing }} onDeleteNode={nothing} onCancel={() => (cancelled += 1)} onApply={nothing} />
   <output class="sr-only start-0 top-0" data-testid="cancelled">{cancelled}</output>
 </main>

@@ -165,8 +165,8 @@ export function isFreeSession(session: GridSession, now: number): boolean {
 
 /**
  * Where a session stands for the person looking at it, in four words (2026-12 redesign): it needs
- * them, it is working, it finished (an AI waiting for the next prompt), or it is idle (a shell, a
- * program, or nothing reported). Every surface that names a session's state — the pane head, the
+ * them, it is working, it finished (an AI waiting for the next prompt, with or without an unsent
+ * text in its input box), or it is idle (a shell, a program, or nothing reported). Every surface that names a session's state — the pane head, the
  * list column, the phone's sheet and home, the dashboard — words it from this, so one session
  * cannot read "done" in a list and "ready" in its pane.
  */
@@ -179,8 +179,9 @@ export function sessionPhase(activity: { tone: ActivityTone } | null | undefined
 		case 'attention':
 			return 'needs';
 		case 'working':
-		case 'typing':
 			return 'working';
+		// An agent says `draft` only when no turn runs: text in the box is nobody's work, however long it stays.
+		case 'typing':
 		case 'ready':
 			return 'done';
 		default:

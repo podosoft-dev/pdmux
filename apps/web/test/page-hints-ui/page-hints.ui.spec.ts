@@ -230,7 +230,7 @@ test.describe("hosts, machines, terminals and home", () => {
   for (const lang of ["en", "ko"] as const) for (const place of HOSTS) test(`[TC-PDWEB-510] ${place.name} (${lang}): the explanation is behind the circled i, what a person needs is drawn`, async ({ page }) => moved(page, place, lang));
 
   test("[TC-PDWEB-510] before a machine sleeps, restarts or loses its power, the dialog still says what happens", async ({ page }) => {
-    const said: Record<string, string[]> = { hibernate: ["vm.hint.hibernate"], reboot: [], stop: ["vm.hint.stop", "vm.confirm.forced"] };
+    const said: Record<string, string[]> = { hibernate: ["vm.hint.hibernate"], reboot: [], stop: ["vm.hint.stop"] };
     for (const [action, keys] of Object.entries(said)) {
       await show(page, HOSTS[0]!, "en");
       await page.locator(`[data-pdmux-vm-action='${action}']`).click();

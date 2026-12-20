@@ -48,9 +48,10 @@
       ? fmt(i18n.t.vm.confirm.attached, { attached, mine })
       : i18n.t.vm.confirm.noneAttached;
     const label = pending.item.label;
-    // A restart and a shut down are what their names say; only the others have more to tell.
+    // A restart and a shut down are what their names say; only the others have more to tell. What is
+    // lost without the guest is part of it: said here once, not again as a warning of its own.
     const effect = label === "hibernate" || label === "stop" || label === "reset" ? i18n.t.vm.hint[label] : "";
-    return [effect, pending.item.confirm === "warn" ? i18n.t.vm.confirm.forced : "", cut].filter(Boolean).join(" ");
+    return [effect, cut].filter(Boolean).join(" ");
   });
 </script>
 

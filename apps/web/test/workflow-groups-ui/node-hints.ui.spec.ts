@@ -1,58 +1,9 @@
-import { readFileSync } from "node:fs";
-import { WORKFLOW_NODE_TYPES, WORKFLOW_SCHEMA } from "@pdmux/core";
+import { WORKFLOW_NODE_TYPES } from "@pdmux/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { clipped, shot } from "./looks";
+import { CATALOGUE, FULL, openNode, word, type Lang } from "./node-panel.fixture";
 
 /** What a node's settings say behind a circled i, what they keep on the page, and that a screen reader gets both: every node type, with every field it can show. */
-
-type Words = { [key: string]: Words | string };
-const catalogue = (lang: string) => JSON.parse(readFileSync(new URL(`../../src/lib/i18n/catalogs/app/${lang}.json`, import.meta.url), "utf8")) as { dash: { helpFor: string }; workflows: Words };
-const CATALOGUE = { en: catalogue("en"), ko: catalogue("ko") } as const;
-const WORDS = { en: CATALOGUE.en.workflows, ko: CATALOGUE.ko.workflows } as const;
-type Lang = keyof typeof WORDS;
-/** The text at a path written with `/`: a node type has a dot in its name. */
-function word(lang: Lang, path: string): string {
-  const found = path.split("/").reduce<Words | string | undefined>((at, key) => (typeof at === "object" ? at[key] : undefined), WORDS[lang]);
-  if (typeof found !== "string") throw new Error(`no text at workflows/${path}`);
-  return found;
-}
-
-const HOST = "11111111-1111-4111-8111-111111111111";
-const choices = [{ id: "ready", label: "Good to go", description: "Every step has a test" }, { id: "hold", description: "Something is missing" }];
-const questions = { by: "ai", rules: "Pick the smaller change", personMinutes: 30 };
-/**
- * Every field a type has, also the ones only another setting brings up. A type that is not here has no more than it starts
- * with. Where one setting shuts another out, the second shape stands under the type's name and a `+`.
- */
-const FULL: Record<string, Record<string, unknown>> = {
-  "trigger.schedule": { cron: "0 9 * * 1-5", timezone: "UTC" },
-  "trigger.event": { event: "host.offline" },
-  "cleanup.start": { when: "always", timeoutSec: 600 },
-  "session.pick": { want: "idle", program: "claude", order: "leastRecent", keepFree: 1 },
-  "agent.start": { program: "claude", cwd: "~/app" },
-  "agent.prompt": { text: "Read the plan" },
-  "agent.answer": { choice: 1 },
-  "agent.wait": { waitBackground: "all", questions },
-  "agent.task": { text: "Fix it, then write DONE to {{ task.resultPath }}", result: "json", field: "status", outcomes: [{ name: "done", pattern: "^DONE" }, { name: "blocked", pattern: "^BLOCKED" }], nudges: 2, questions },
-  "session.check": { since: "ask", rules: [{ id: "reviewed", kind: "ran", tool: "Skill", input: [{ field: "skill", pattern: "review" }] }, { id: "clean", kind: "git", test: "clean", scope: "run" }, { id: "clean-2", kind: "git", test: "clean", scope: "run" }] },
-  "host.exec": { hostId: HOST, command: "tools/check.sh", args: ["{{ inputs.target }}"], readOnly: true, report: true, retryLost: true, outcomes: [{ name: "nothing-to-do", when: { exit: [3] } }, { name: "later", when: { match: "^WAIT" } }] },
-  "agent.judge": { hostId: HOST, prompt: "Ready?", choices, votes: 3, undecided: "hold" },
-  "agent.run": { hostId: HOST, prompt: "Fix the failing test", timeLimitMinutes: 60 },
-  approval: { title: "Ship it?", message: "The build is {{ nodes.ask.output.text }}", options: [{ id: "yes", label: "Deploy", grants: ["push-main"] }, { id: "no", label: "Hold" }], timeLimitMinutes: 60, remindAfterMinutes: 20, facts: [{ label: "Branch", value: "main" }], approvers: ["u1"] },
-  repeat: { max: 3 },
-  handoff: { message: "Three passes did not settle it." },
-  notify: { title: "Host is down", message: "Again", key: "host", minIntervalMinutes: 60 },
-  condition: { left: "{{ inputs.target }}", op: "equals", right: "web" },
-  delay: { ms: 1_000 },
-  "http.request": { connection: "deploy", method: "POST", path: "/deploys" },
-  "issue.find": { connection: "github", project: "acme/app", withoutLabels: ["hold"], fromMembers: true, skip: { held: "any", maxAttempts: 3, cooldownMinutes: 60, resetOnChange: true, createdBefore: "enabled" } },
-  "issue.find+look": { connection: "github", project: "acme/app", fromMembers: true, peek: true, recentMinutes: 30 },
-  "issue.get": { connection: "github", issue: "acme/app#7", comments: 5, attachments: true, save: { attachments: true } },
-  "issue.update": { connection: "github", issue: "acme/app#7", assignee: "@me", comment: "Done" },
-  "claim.set": { repo: "acme/app", stage: "implement" },
-  "claim.check": { repo: "acme/app" },
-  "session.tag": { tags: ["deploying"] },
-};
 
 const VARIABLES = ["sheet/variables", "sheet/templateHint"] as const;
 const about = (type: string): readonly [string, string] => [`nodeTypes/${type}/label`, `nodeTypes/${type}/description`];
@@ -102,31 +53,6 @@ const ON_THE_PAGE: Record<string, readonly string[]> = {
 };
 const TYPES = [...Object.keys(WORKFLOW_NODE_TYPES), "issue.find+look"];
 
-const program = { id: "claude", label: "Claude Code", source: "builtin", startable: true, detects: true, model: true, effort: true, efforts: ["low", "high"], permissions: ["acceptEdits", "plan", "bypass"], models: ["sonnet"] };
-const connection = (name: string, kind: string) => ({ id: name, name, baseUrl: `https://${name}.example.test`, origin: `https://${name}.example.test`, methods: ["GET", "POST"], headerNames: [], internal: false, kind, deployment: null, siteUrl: null, createdAt: "2026-12-16T03:00:00Z", updatedAt: "2026-12-16T03:00:00Z" });
-const position = { x: 0, y: 0 };
-
-async function open(page: Page, shape: string, { look = "lang=en", config = FULL[shape] ?? {}, name }: { look?: string; config?: Record<string, unknown>; name?: string } = {}): Promise<Locator> {
-  const type = shape.split("+")[0]!;
-  const trigger = type.startsWith("trigger.");
-  const node = { id: "node", type, config, position, ...(name ? { name } : {}) };
-  const definition = {
-    schema: WORKFLOW_SCHEMA, name: "Nightly fix", inputs: [{ key: "target", label: "Target", type: "string", default: "web" }],
-    nodes: trigger ? [node] : [{ id: "start", type: "trigger.manual", config: {}, position }, { id: "pick", type: "session.pick", config: { want: "idle" }, position }, { id: "ask", type: "agent.prompt", config: { text: "Read it" }, position }, node],
-    edges: trigger ? [] : [{ id: "e1", from: "start", to: "pick", when: "success" }, { id: "e2", from: "pick", to: "ask", when: "success" }, { id: "e3", from: "ask", to: "node", when: "success" }],
-  };
-  await page.unrouteAll();
-  await page.route("**/api/**", (route) => {
-    if (new URL(route.request().url()).pathname === "/api/test/node-hints")
-      return route.fulfill({ json: { definition, nodeId: "node", programs: [program], connections: [connection("github", "github"), connection("deploy", "http")], hosts: [{ id: HOST, label: "build-agent-07.example.test", tags: [], os: "linux" }], enabledAt: "2026-12-15T03:00:00Z" } });
-    return route.fulfill({ json: { members: [{ userId: "u1", user: { name: "Robin Example" } }, { userId: "u2", user: { name: "Sam Example" } }] } });
-  });
-  await page.goto(`/?part=node-hints&${look}`);
-  const panel = page.getByTestId("workflow-node-panel");
-  await expect(panel).toBeVisible();
-  return panel;
-}
-
 const hint = (page: Page): Locator => page.getByTestId("info-hint-content");
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 const helpFor = (lang: Lang, label: string): string => CATALOGUE[lang].dash.helpFor.replace("{topic}", label);
@@ -146,7 +72,7 @@ for (const type of TYPES) {
   for (const lang of ["en", "ko"] as const) {
     test(`[TC-PDWEB-507] [TC-PDWEB-515] ${type} explains itself behind the circled i, and only there (${lang})`, async ({ page }) => {
       await page.setViewportSize({ width: 1440, height: 1000 });
-      const panel = await open(page, type, { look: `lang=${lang}` });
+      const panel = await openNode(page, type, { look: `lang=${lang}` });
       const hints = HINTS[type] ?? [];
       const names = hints.map(([label]) => helpFor(lang, word(lang, label)));
       expect((await panel.getByTestId("info-hint").evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))).sort()).toEqual([...names].sort());
@@ -169,7 +95,7 @@ for (const type of TYPES) {
 
 test("[TC-PDWEB-507] a press elsewhere in the panel puts the explanation away and keeps the panel", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const panel = await open(page, "host.exec");
+  const panel = await openNode(page, "host.exec");
   await panel.getByRole("button", { name: "Help: Run again if its answer is lost" }).click();
   await expect(hint(page)).toBeVisible();
   await panel.getByTestId("workflow-node-panel-id").click();
@@ -180,7 +106,7 @@ test("[TC-PDWEB-507] a press elsewhere in the panel puts the explanation away an
 
 test("[TC-PDWEB-507] a problem stays under its field, beside what the field explains", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  const panel = await open(page, "approval", { config: { ...FULL.approval, timeLimitMinutes: 10, remindAfterMinutes: 30 } });
+  const panel = await openNode(page, "approval", { config: { ...FULL.approval, timeLimitMinutes: 10, remindAfterMinutes: 30 } });
   const field = panel.locator('[data-field="remindAfterMinutes"]');
   await expect(field.getByTestId("workflow-field-problem")).toHaveText("The first reminder would go out after the approval stops waiting.");
   await field.scrollIntoViewIfNeeded();
@@ -193,7 +119,7 @@ for (const lang of ["en", "ko"] as const) {
     test.setTimeout(120_000);
     for (const [shape, hints] of Object.entries(HINTS)) {
       const type = shape.split("+")[0]!;
-      const panel = await open(page, shape, { look: `lang=${lang}` });
+      const panel = await openNode(page, shape, { look: `lang=${lang}` });
       const title = panel.getByTestId("workflow-node-panel-title");
       const own = hints.find(([, text]) => text?.startsWith("nodeTypes/"));
       // The panel opens with the focus on its title, so what the node does is read first.
@@ -249,7 +175,7 @@ test.describe("at 320px, with a finger", () => {
     test(`[TC-PDWEB-513] no title, name or control is cut or covered, and every circled i is 44px (${lang})`, async ({ page }) => {
       test.setTimeout(180_000);
       for (const type of TYPES) {
-        const panel = await open(page, type, { look: `lang=${lang}`, name: LONG_NAME });
+        const panel = await openNode(page, type, { look: `lang=${lang}`, name: LONG_NAME });
         for (const one of await panel.getByTestId("info-hint").all()) {
           const box = (await one.boundingBox())!;
           expect([box.width, box.height], type).toEqual([44, 44]);
@@ -261,7 +187,7 @@ test.describe("at 320px, with a finger", () => {
   }
 
   test("[TC-PDWEB-513] a tap shows the text whole, and a tap on the same button puts it away", async ({ page }) => {
-    const panel = await open(page, "agent.task", { look: "lang=ko" });
+    const panel = await openNode(page, "agent.task", { look: "lang=ko" });
     const button = panel.getByRole("button", { name: helpFor("ko", word("ko", "fields/waitBackground")) });
     await button.tap();
     await expect(hint(page)).toBeVisible();
@@ -279,8 +205,8 @@ test.describe("at 320px, with a finger", () => {
 
 test("[TC-PDWEB-513] with a mouse the circled i keeps the line of its name as high as a name without one", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  for (const type of TYPES) expect(await crowded(await open(page, type, { name: LONG_NAME })), type).toEqual([]);
-  const panel = await open(page, "agent.run");
+  for (const type of TYPES) expect(await crowded(await openNode(page, type, { name: LONG_NAME })), type).toEqual([]);
+  const panel = await openNode(page, "agent.run");
   const gap = (name: string): Promise<number> => panel.locator(`[data-field="${name}"]`).evaluate((field) => {
     const [label, control] = [field.querySelector("label")!, field.querySelector("input, textarea, button[role='combobox'], button[aria-haspopup]")!].map((one) => one.getBoundingClientRect());
     return Math.round(control!.top - label!.bottom);
@@ -297,7 +223,7 @@ if (process.env.SHOTS) {
       for (const type of LOOKED) for (const look of ["lang=ko", "lang=en", ...(["issue.find", "approval", "session.pick"].includes(type) ? ["lang=ko&dark", "lang=en&dark"] : [])]) test(`picture ${type} ${look}`, async ({ page }) => {
         if (width === 320 && look !== "lang=ko" && look !== "lang=en") return;
         await page.setViewportSize({ width, height: 900 });
-        const panel = await open(page, type, { look });
+        const panel = await openNode(page, type, { look });
         // As tall as its form: a picture of the first screen shows only the first fields.
         const height = await panel.getByTestId("workflow-node-panel-body").evaluate((body) => body.scrollHeight + 130);
         await page.setViewportSize({ width, height: Math.ceil(finger ? Math.max(height / 0.62, height + 130) : height) });

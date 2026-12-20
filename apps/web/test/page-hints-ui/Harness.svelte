@@ -24,11 +24,13 @@
   import { FileTransferController } from "../../src/lib/dashboard/file-transfers/controller.svelte";
   import CommitDock from "../../src/lib/dashboard/components/commit-dock.svelte";
   import { GitDock } from "../../src/lib/dashboard/git-dock.svelte";
+  import ShellRail from "../../src/lib/dashboard/components/shell-rail.svelte";
   import PhoneTerminalHead from "../../src/lib/dashboard/components/phone-terminal-head.svelte";
   import { Toaster } from "../../src/lib/components/ui/sonner/index.js";
   import * as Tooltip from "../../src/lib/components/ui/tooltip/index.js";
   import { getI18n } from "../../src/lib/i18n/index.js";
   import type { HostSettingsData } from "../../src/lib/settings/types";
+  import { page } from "./page";
   import { host, HOST, NOW } from "./shell";
 
   const query = new URLSearchParams(location.search);
@@ -70,6 +72,8 @@
   const dock = new GitDock();
   if (part === "commits") void dock.openHost(HOST);
   let open = $state(true);
+  // The page the rail marks as the one a person is on: the longest name is drawn on its ground.
+  if (part === "rail") page.url = new URL("/workflows", location.href);
   const presets = [{ name: "Default" }, { name: "Review" }] as never;
 </script>
 
@@ -106,6 +110,8 @@
       <div class="p-4"><FileTransferPanel {transfers} hostLabel={() => "build-01"} legacyUpload={{ name: "site.zip", sent: 40, total: 100, error: null } as never} /></div>
     {:else if part === "commits"}
       <div class="flex h-dvh max-w-xl flex-col"><CommitDock {dock} hosts={[host]} refsOpen /></div>
+    {:else if part === "rail"}
+      <div class="flex h-dvh"><ShellRail user={{ id: "u1", name: "Robin Example", email: "robin@example.test" } as never} canManage desktopStatus={shellData.desktopStatus} workflows waiting={12} /></div>
     {:else if part === "layouts"}
       <PhoneTerminalHead current={null} sessions={[]} view="terminal" onView={none} onPick={none} onAdd={none} layouts={{ presets, active: "Default", onSwitch: none }} />
     {/if}
