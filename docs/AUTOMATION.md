@@ -39,9 +39,12 @@ what the agent checks before it writes into a session (§2) does not apply to it
 The server decides **whether** a request may run. The agent decides whether the session is
 still in a state where writing is safe, and writes nothing otherwise:
 
-- **`send` goes only to an AI CLI that is idle.** A shell, another program (an editor, a dev
-  server) or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is
-  never typed into a shell prompt.
+- **`send` goes only to an AI CLI that is idle.** A shell, another program (an editor, a dev server)
+  or a CLI that is busy, asking a question or holding a draft gets `NOT_READY`. Text is never typed
+  into a shell prompt. A long text whose first rows Claude Code has out of sight, under a rule such
+  as `─── ↑ 6 more ───`, is a draft too; an older agent read it as unknown, or as idle where an
+  older prompt showed above it, and the check of the input box below was what kept a dispatch out of
+  it.
 - **The CLI's own input box has to be on the screen.** A menu a person opened in the CLI (`/config`,
   `/permissions`, `/help`, `/hooks`, `/resume`) takes the box's place, and the session still reads
   `idle`, because the prompts echoed above the menu look like the box's row. A text pasted then

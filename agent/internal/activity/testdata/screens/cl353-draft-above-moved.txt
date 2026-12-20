@@ -1,0 +1,15 @@
+# cursor 24 11 Claude Code 2.1.353, 58 columns and 15 rows, a person's text of 790 characters, the cursor 3 rows up, 2026-12-19
+ ▝▝   ▝▝   ~/w/box-plain-1797725183628345179
+
+
+❯ The first prompt
+
+● ok
+
+✻ Crunched for 0s · done 12:06 AM
+                                      ◐ medium · /effort
+─── ↑ 12 more ────────────────────────────────────────────
+  word072 word073 word074 word075 word076 word077
+  word078 word079 word080 word081 word082 word083
+  word084 word085 word086 word087 word088 word089
+─── ↓ 2 more ─────────────────────────────────────────────
