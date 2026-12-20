@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -34,6 +35,11 @@ func engineProcess(t *testing.T, script string) (engine *exec.Cmd, client *sessi
 	}
 	engine = exec.Command(self, "session", "serve", "--root", root)
 	engine.Env = append(os.Environ(), asAgent+"=1", "HOME="+root, "SHELL=/bin/sh", "TMUX=", "PDMUX_STATE_DIR="+filepath.Join(root, "state"))
+	// Started under nohup, this process ignores SIGHUP and gives that to what it starts. A signal
+	// with a handler is back at its default in a child.
+	hups := make(chan os.Signal, 1)
+	signal.Notify(hups, syscall.SIGHUP)
+	t.Cleanup(func() { signal.Stop(hups) })
 	if err := engine.Start(); err != nil {
 		t.Fatal(err)
 	}
