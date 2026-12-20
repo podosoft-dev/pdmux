@@ -256,6 +256,7 @@
 
 {#snippet statusMark(session: ListedSession)}
   {@const activity = session.activity}
+  {@const notes = shell.notes.unread(session.slot)}
   {#if activity && activity.tone !== "free"}
     <span class="text-muted-foreground flex shrink-0 items-center gap-1 text-2xs tabular-nums" data-tone={activity.tone}>
       {#if activity.tone === "working"}
@@ -267,10 +268,10 @@
         <CircleCheckIcon class="text-status-success size-3" aria-hidden="true" />
       {/if}
       <span class="sr-only" data-pdmux-phase-word>{i18n.t.pdmux.pane.phase[sessionPhase(activity)]}</span>
-      {age(activity.age)}
+      <!-- Under a finger the actions keep their place at the row's end: beside unread notes the time gives way to the name. -->
+      <span class={{ "pointer-coarse:hidden": session.online && notes > 0 }}>{age(activity.age)}</span>
     </span>
   {/if}
-  {@const notes = shell.notes.unread(session.slot)}
   {#if notes > 0}
     <!-- Muted: a note is information, not a person being asked for something (not in the needs-you count).
          In the name's colour while nothing goes on there, since it then waits until somebody types. -->
@@ -302,7 +303,7 @@
       <!-- A button: an `<a>` without an address is not reachable by keyboard. F2 renames, as a file list does. -->
       <button
         type="button"
-        class={["focus-visible:ring-ring/50 flex h-full min-h-[inherit] w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2", waiting ? "py-1" : ""]}
+        class={["focus-visible:ring-ring/50 flex h-full min-h-[inherit] w-full items-center gap-2 rounded-md ps-5 pe-2 text-start outline-none focus-visible:ring-2", waiting ? "py-1" : "", session.online ? "pointer-coarse:pe-12" : ""]}
         aria-current={chosen(session) ? "true" : undefined}
         onclick={() => void revealSession(shell, session.slot, false)}
         onkeydown={(event) => {
@@ -339,7 +340,7 @@
       </button>
       {#if session.online}
         <!-- Over the row's end, on the row's own background, so the marks it covers while shown
-             cost no width when it is not. -->
+             cost no width when it is not. Under a finger it is always shown: the row ends before it there. -->
         <SessionRowMenu
           {session}
           actions={rowActions}

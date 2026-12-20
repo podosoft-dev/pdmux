@@ -73,3 +73,23 @@ for (const lang of ["en", "ko"] as const) {
     });
   }
 }
+
+for (const [width, height] of [[1024, 768], [820, 1180]] as const) {
+  for (const state of ["busy", "waiting", "idle"]) {
+    test(`[TC-PDWEB-532] on a tablet the actions of a session leave its marks in sight (${width}, ${state})`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+      const page = await context.newPage();
+      await serve(page, notes());
+      const row = await open(page, "list", does(state), "ko", false, "&pane");
+      const actions = (await row.locator("xpath=..").getByRole("button").last().boundingBox())!;
+      expect(actions.width).toBeGreaterThanOrEqual(44);
+      for (const mark of ["[data-pdmux-notes]", "[data-pdmux-pane-number]"]) {
+        const box = (await row.locator(mark).boundingBox())!;
+        expect(box.x + box.width, mark).toBeLessThanOrEqual(actions.x + 0.5);
+      }
+      expect((await row.locator("[data-pdmux-session-name]").boundingBox())!.width).toBeGreaterThanOrEqual(40);
+      await shot(page, `tablet-${width}-${state}`);
+      await context.close();
+    });
+  }
+}

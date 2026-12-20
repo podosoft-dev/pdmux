@@ -3474,7 +3474,7 @@
       },
       "waitingFor": {
         "session": "Waiting for the CLI",
-        "pick": "Waiting for a free session",
+        "pick": "Waiting for a free session somebody switched automated input on for",
         "slot": "Waiting for its turn",
         "dispatch": "Waiting for the agent",
         "exec": "Waiting for the command",
