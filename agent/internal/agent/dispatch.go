@@ -1669,6 +1669,10 @@ type nativeDispatch struct {
 	client   *nativeSession.Client
 	observer *activity.Observer
 	id       string
+	// made is the session the server meant, by when the engine started it; nil when the
+	// server did not say. Every look compares it, and nothing is written without a look:
+	// the id gets another shell only once the machine restarted, and with it this agent.
+	made *sessionMade
 }
 
 func (n nativeDispatch) look(ctx context.Context) (dispatchLook, error) {
@@ -1693,6 +1697,9 @@ func (n nativeDispatch) read(ctx context.Context, ordered bool) (dispatchLook, e
 	info := reply.Info
 	if info == nil || info.Activity == nil || info.PID == nil {
 		return dispatchLook{}, refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session engine did not report the facts a dispatch needs")
+	}
+	if err := n.made.check("The session engine", n.id, info.CreatedAt); err != nil {
+		return dispatchLook{}, err
 	}
 	facts := info.Activity
 	screen := activity.Screen{Lines: reply.Lines, CursorX: facts.CursorX, CursorY: facts.CursorY}
@@ -1738,6 +1745,7 @@ func (n nativeDispatch) press(ctx context.Context, seen dispatchLook, key string
 		output := seen.outputSeq
 		guard.OutputSeq = &output
 	}
+	n.made.wrote()
 	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: bytes, Send: guard})
 	if err != nil && err.Error() == "SEND_INVALID_KEY" && bytes != "\r" {
 		return refuse("SESSION_ENGINE_UPDATE_REQUIRED", "The session runs in an older session engine, which presses no key but Enter")
@@ -1751,6 +1759,7 @@ func (n nativeDispatch) write(ctx context.Context, seen dispatchLook, text strin
 		output := seen.outputSeq
 		guard.OutputSeq = &output
 	}
+	n.made.wrote()
 	_, err := n.client.Request(ctx, nativeSession.Request{Action: "send", ID: n.id, Data: text, Send: guard})
 	return err
 }
@@ -1888,18 +1897,18 @@ func dispatchWith(ctx context.Context, observer *activity.Observer, native *nati
 	if observer == nil {
 		return dispatchLook{}, refuse("DISPATCH_UNSUPPORTED", "This agent does not judge sessions")
 	}
+	var made *sessionMade
+	if command.SessionCreatedAt != nil {
+		made = &sessionMade{at: *command.SessionCreatedAt}
+	}
 	var target dispatchTarget
 	switch {
 	case command.Backend == "native" && command.SessionID != nil:
 		if native == nil {
 			return dispatchLook{}, refuse("SESSION_NOT_FOUND", "This agent runs no native sessions")
 		}
-		target = nativeDispatch{client: native, observer: observer, id: *command.SessionID}
+		target = nativeDispatch{client: native, observer: observer, id: *command.SessionID, made: made}
 	case command.Backend == "tmux" && command.TmuxID != nil:
-		var made *sessionMade
-		if command.SessionCreatedAt != nil {
-			made = &sessionMade{at: *command.SessionCreatedAt}
-		}
 		target = tmuxDispatch{
 			made:     made,
 			tmux:     sys.ResolveBinary("tmux", ""),

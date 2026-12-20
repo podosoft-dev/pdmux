@@ -36,8 +36,9 @@ type tmuxDispatch struct {
 	made *sessionMade
 }
 
-// sessionMade tells the session a dispatch was sent for from one that a restarted tmux
-// server gave the same id.
+// sessionMade tells the session a dispatch was sent for from one that has the same id now:
+// a restarted tmux server numbers from $0 again, and a native session a restarted machine
+// ended comes back under its id with a new shell.
 //
 // ⚠ IN WHOLE SECONDS, AS TMUX SAYS IT. A session created in the same second as the one
 // before it cannot be told from it.
@@ -48,24 +49,21 @@ type sessionMade struct {
 	typed bool
 }
 
-// check compares at with what tmux says now.
+// check compares at with created, what says (tmux, or the session engine) tells of the
+// session id now; 0 when it tells nothing.
 //
 // ⚠ SESSION_MAY_BE_ANOTHER SAYS THAT NOTHING WAS TYPED, and a caller may send the same
 // again on it. Once this dispatch wrote something, the session that has it is gone.
-func (m *sessionMade) check(id, created string) error {
-	if m == nil {
-		return nil
-	}
-	at, err := strconv.ParseInt(created, 10, 64)
+func (m *sessionMade) check(says, id string, created int64) error {
 	switch {
-	case err == nil && at == m.at:
+	case m == nil || created > 0 && created == m.at:
 		return nil
 	case m.typed:
-		return refuse("SESSION_NOT_FOUND", "The session this was typed into has ended; another tmux session has its id %s now", id)
-	case err != nil:
-		return refuse("SESSION_MAY_BE_ANOTHER", "tmux does not say when the session %s was created; nothing was typed", id)
+		return refuse("SESSION_NOT_FOUND", "The session this was typed into has ended; another session has its id %s now", id)
+	case created <= 0:
+		return refuse("SESSION_MAY_BE_ANOTHER", "%s does not say when the session %s was created; nothing was typed", says, id)
 	}
-	return refuse("SESSION_MAY_BE_ANOTHER", "The tmux session %s was created at another time than the one this was sent for; nothing was typed", id)
+	return refuse("SESSION_MAY_BE_ANOTHER", "The session %s was created at another time than the one this was sent for; nothing was typed", id)
 }
 
 // wrote notes that something goes into the session now.
@@ -90,7 +88,8 @@ func (t tmuxDispatch) activePane(ctx context.Context) (activity.Pane, error) {
 	if result.Code != 0 || id == "" {
 		return activity.Pane{}, refuse("SESSION_NOT_FOUND", "There is no tmux session %s", t.id)
 	}
-	if err := t.made.check(t.id, created); err != nil {
+	at, _ := strconv.ParseInt(created, 10, 64)
+	if err := t.made.check("tmux", t.id, at); err != nil {
 		return activity.Pane{}, err
 	}
 	panes, ok := activity.ListPanes(ctx, t.tmux)

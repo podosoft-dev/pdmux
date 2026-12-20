@@ -136,6 +136,54 @@ func TestNativeRebootRestore(t *testing.T) {
 		}
 	})
 
+	t.Run("[TC-PDAUTO-596] a session says when its shell was started, and the one a reboot reopens says another time", func(t *testing.T) {
+		root, clock := t.TempDir(), time.Unix(1_790_000_000, 999_000_000)
+		at := func(boot string) *Engine {
+			engine, _ := restoreEngine(t, root, boot)
+			engine.now = func() time.Time { return clock }
+			return engine
+		}
+		engine := at("boot-aaaa")
+		view, before, err := engine.Open(Request{Action: "create", Name: "w2"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if before.CreatedAt != 1_790_000_000 {
+			t.Fatalf("created at %d, want the whole second its shell was started in", before.CreatedAt)
+		}
+		// Hours later, renamed, looked at and attached again, it says the same.
+		clock = clock.Add(5 * time.Hour)
+		renamed, err := engine.Rename(before.ID, "w3")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tail, _, _, err := engine.Tail(before.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		again, attached, err := engine.Open(Request{Action: "attach", ID: before.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, info := range map[string]Info{"renamed": renamed, "its screen": tail, "attached": attached, "listed": engine.List()[0]} {
+			if info.CreatedAt != before.CreatedAt {
+				t.Errorf("%s: created at %d, was %d", what, info.CreatedAt, before.CreatedAt)
+			}
+		}
+		view.Close()
+		again.Close()
+		engine.MarkClosing()
+		engine.Close()
+		reopened, info, err := at("boot-bbbb").Open(Request{Action: "attach", ID: before.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		if info.ID != before.ID || info.CreatedAt != clock.Unix() {
+			t.Fatalf("the reopened session is %s created at %d, want %s at %d", info.ID, info.CreatedAt, before.ID, clock.Unix())
+		}
+	})
+
 	t.Run("[TC-PDTERM-154] concurrent attaches to one restorable UUID start one shell", func(t *testing.T) {
 		root := t.TempDir()
 		before := liveSession(t, root, "boot-aaaa", "shared", "")

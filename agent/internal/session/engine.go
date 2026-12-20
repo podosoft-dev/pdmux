@@ -317,7 +317,7 @@ func (e *Engine) Open(request Request) (*View, Info, error) {
 		}
 		e.restore.record(RestoreEntry{UUID: id, Name: name, Cwd: directory, Cols: cols, Rows: rows})
 		restored, created = restoring != nil, true
-		s = &running{info: Info{ID: id, Name: name, PID: p.Pid()}, process: p, vt: vt.NewEmulator(cols, rows), cols: cols, rows: rows, views: make(map[*View]struct{}), modes: make(map[ansi.Mode]bool), dirty: true, queryDone: make(chan struct{}), input: make(chan queuedInput, 64), inputDone: make(chan struct{})}
+		s = &running{info: Info{ID: id, Name: name, PID: p.Pid(), CreatedAt: e.now().Unix()}, process: p, vt: vt.NewEmulator(cols, rows), cols: cols, rows: rows, views: make(map[*View]struct{}), modes: make(map[ansi.Mode]bool), dirty: true, queryDone: make(chan struct{}), input: make(chan queuedInput, 64), inputDone: make(chan struct{})}
 		s.vt.SetScrollbackSize(HistoryLines)
 		s.vt.SetCallbacks(vt.Callbacks{
 			// Runs inside the pump's write, under e.mu. A BEL that ends an OSC
