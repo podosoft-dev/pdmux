@@ -167,6 +167,16 @@ export function conversationTotal({ conversationId, totalCostUsd }: { conversati
   return typeof conversationId === "string" && UUID.test(conversationId) && isReportedCost(totalCostUsd) ? { conversationId: conversationId.toLowerCase(), totalCostUsd } : null;
 }
 
+/**
+ * What a job's end says of itself (`agent.run`), with what that job cost of `totalCostUsd`, all that its conversation did. As the CLI said it
+ * where nothing of the conversation was counted before. A CLI that counts from zero in each run of a conversation says less than was
+ * counted: that adds nothing, and is said as it is of a command.
+ */
+export function withJobGrowth(said: Record<string, unknown>, growth: Growth | null, totalCostUsd: number | undefined): Record<string, unknown> {
+  if (!growth || growth.before === 0) return said;
+  return { ...said, costUsd: growth.costUsd, totalCostUsd, ...(growth.below ? { reportProblem: problemOf("REPORT_TOTAL_BELOW") } : {}) };
+}
+
 /** A report with what its attempt cost: as the command said, else what the conversation's total grew by (`countingTotal`). */
 export function withGrowth(report: ExecReport, growth: Growth | null): ExecReport {
   if (!growth || report.costUsd !== undefined) return report;

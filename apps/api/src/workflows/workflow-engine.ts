@@ -191,7 +191,7 @@ import { sentBody } from "./notify-body";
 import { checkFailure, checkFloor, checkOutcome, checkRequest, checkRules } from "./session-check-step";
 import type { SessionCheckRequest } from "../agents/agent-check.service";
 import { keptExecAttempts, launchedOutput, withExecKept } from "./exec-attempts";
-import { conversationTotal, execReportOutput, withGrowth, type ExecReport } from "./exec-report";
+import { conversationTotal, execReportOutput, withGrowth, withJobGrowth, type ExecReport } from "./exec-report";
 import { countingTotal, sweepCostMarks } from "./cost-marks";
 import { keptLost, lostOutput, type LostReason } from "./exec-lost";
 import { auditedCall, endedPendingCall, keptPending, lastAlikeCall, lostUnsettled, nextPendingCall, nextUnsentCall, settledAttempts, withPendingKept } from "./exec-pending";
@@ -1255,8 +1255,7 @@ export class WorkflowEngine {
         const total = conversationTotal(totalOfJob(said));
         const run = total ? await within.getRepository(this.repos.runs.target).findOne({ where: { id: step.runId }, select: { id: true, workflowId: true } }) : null;
         await countingTotal(within, total && run ? { ...total, workflowId: run.workflowId } : null, this.date(), (growth, manager) =>
-          // What the conversation cost in all is said where it is more than this job did.
-          write(growth && growth.costUsd !== total?.totalCostUsd ? { ...said, costUsd: growth.costUsd, totalCostUsd: total?.totalCostUsd } : said, manager.getRepository(this.repos.steps.target)));
+          write(withJobGrowth(said, growth, total?.totalCostUsd), manager.getRepository(this.repos.steps.target)));
       },
       runOf: (runId) => this.repos.runs.findOne({ where: { id: runId } }),
     });

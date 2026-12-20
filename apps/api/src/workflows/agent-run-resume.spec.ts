@@ -377,6 +377,33 @@ describe("what a resumed step cost", () => {
     expect((await stepOf(h, runId, "finish"))?.output).toMatchObject({ costUsd: 1.25, totalCostUsd: 2 });
   });
 
+  it("[TC-PDAUTO-590] a CLI that counts each run from zero adds nothing, and the step and its attempt say why", async () => {
+    const h = await made();
+    const { runId } = await h.start(both([plan(), work({}, { retry: { attempts: 1, delayMs: 5_000 } })]));
+    await h.hear();
+    await ends(h, 0.5);
+    await ends(h, 0.2, { exitCode: 1, stdout: printed(0.2).replace('"is_error":false', '"is_error":true') });
+    await h.later(5 * 60_000);
+    await ends(h, 0.3);
+    const below = { code: "REPORT_TOTAL_BELOW", message: expect.any(String) };
+    const { output } = (await stepOf(h, runId))!;
+    expect(output).toMatchObject({ costUsd: 0, totalCostUsd: 0.3, reportProblem: below, previousAttempts: [{ costUsd: 0, reportProblem: below }] });
+    expect((await stepOf(h, runId, "plan"))?.output).not.toHaveProperty("reportProblem");
+    expect(await h.service.getRun(ORG, runId)).toMatchObject({ status: "succeeded", agentRunCostUsd: 0.5 });
+  });
+
+  it("[TC-PDAUTO-590] the first run of a conversation says what it cost as the CLI did, however many digits that has", async () => {
+    for (const total of [0.10296600000000002, 0.102966, 0]) {
+      const h = await made();
+      const { runId } = await h.start(both([plan()]));
+      await h.hear();
+      await ends(h, total);
+      const { output } = (await stepOf(h, runId, "plan"))!;
+      expect(output).toMatchObject({ costUsd: total });
+      expect(output, String(total)).not.toHaveProperty("totalCostUsd");
+    }
+  });
+
   it("[TC-PDAUTO-531] an end that comes twice, and one that comes after its step gave the job up, count once", async () => {
     const h = await made();
     const { runId } = await h.start(both());

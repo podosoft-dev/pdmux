@@ -2681,7 +2681,8 @@ waits for the host, with that wait's limit. Other workflows on the host are not 
   say. With `retry` it asks again. Without hooks an open session is not seen.
 - **Tried again, it goes on in the same conversation**, with its prompt once more, and not in a fork: the attempt before may have worked for hours, and its turns say what it did in the folder.
 - **What it cost** is what the conversation's total grew by. `costUsd` is this step's part, and `totalCostUsd` what the conversation has cost in all, where that is more. The total is remembered per workflow, with
-  the ones that commands report, and the same limits hold (§3.16.2).
+  the ones that commands report, and the same limits hold (§3.16.2). A CLI that starts at zero on every resume (Claude Code before 2.1.277) says less than the conversation had cost: then `costUsd` is 0, and
+  `output.reportProblem` says `REPORT_TOTAL_BELOW`.
 
 **The output** is read from the first and the last line of what the CLI printed: `answer` (at most 16,384 characters; `answerCut`),
 `conversationId`, `cwd` (the folder the step was given), `turns`, `costUsd` (the CLI's estimate), `durationMs`, `apiKeySource`, `exitCode`, `jobId`, `startedAt`, `endedAt`, `timedOut`,

@@ -15,9 +15,10 @@ export interface ConversationTotal {
 /** The same with the workflow that hears of it. */
 export type ReportedTotal = ConversationTotal & { workflowId: string };
 
-/** What a total adds to what was counted before. `below`: it is less than that, so it adds nothing. */
+/** What a total adds to what was counted `before`. `below`: it is less than that, so it adds nothing. */
 export interface Growth {
   costUsd: number;
+  before: number;
   below: boolean;
 }
 
@@ -52,7 +53,7 @@ export async function countingTotal(
     // ⚠ A ROW TO LOCK, THERE FOR THE FIRST TOTAL TOO: of two first ones, the second waits here until the first is written.
     await marks.createQueryBuilder().insert().values({ workflowId, conversationId, totalCostUsd: 0, reportedAt: at }).orIgnore().execute();
     const mark = await marks.findOneOrFail({ where: { workflowId, conversationId }, ...(postgres ? { lock: { mode: "pessimistic_write" as const } } : {}) });
-    const written = await write({ costUsd: cents(Math.max(0, totalCostUsd - mark.totalCostUsd)), below: totalCostUsd < mark.totalCostUsd }, within);
+    const written = await write({ costUsd: cents(Math.max(0, totalCostUsd - mark.totalCostUsd)), before: mark.totalCostUsd, below: totalCostUsd < mark.totalCostUsd }, within);
     if (written) await marks.update({ workflowId, conversationId }, { totalCostUsd: Math.max(mark.totalCostUsd, totalCostUsd), reportedAt: at });
     return written;
   };

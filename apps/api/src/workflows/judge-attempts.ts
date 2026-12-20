@@ -146,11 +146,11 @@ export function nextOutput(nodeType: string, output: Output | null | undefined, 
   return cost !== null && cost > 0 ? { desk: { costUsd: cost, ...(judgeApiKey ? { judgeApiKey } : {}) } } : null;
 }
 
-/** What an `agent.run` begins its next attempt with: as a judge's, and of each attempt the conversation, which a person may go on from. */
+/** What an `agent.run` begins its next attempt with: as a judge's, and of each attempt the conversation, which a person may go on from, and why it counts as 0. */
 function nextRunOutput(output: Output | null | undefined, end: AttemptEnd): Output {
   const next = nextAttemptOutput(output, end);
   const last = next.previousAttempts.at(-1);
-  const of = Object.fromEntries(["conversationId", "transcriptPath", "turns", "startedAt"].flatMap((key) => (output?.[key] === undefined ? [] : [[key, output[key]]])));
+  const of = Object.fromEntries(["conversationId", "transcriptPath", "turns", "startedAt", "reportProblem"].flatMap((key) => (output?.[key] === undefined ? [] : [[key, output[key]]])));
   return { ...next, previousAttempts: [...next.previousAttempts.slice(0, -1), isOutput(last) ? { ...last, ...of } : last] };
 }
 
