@@ -180,3 +180,47 @@ describe("the audit of a wait that ends without an answer", () => {
     }
   });
 });
+
+describe("an answer that comes as its command is given up", () => {
+  const ask = { execTimeoutMs: MINUTE };
+  const after = command("after", { args: ["{{ nodes.tidy.output.exitCode }}", "{{ nodes.tidy.output.stdout }}"] });
+  /** Where the command runs whose answer is late: nobody could say what became of it, and what that comes to is another thing in each. */
+  const places: Array<[string, Json]> = [
+    ["a clean-up, which would fail", engineFlow([command("suite"), { id: "clean", type: "cleanup.start", config: { timeoutSec: 1_800 } }, command("tidy", ask), after], [["start", "suite"], ["clean", "tidy"], ["tidy", "after"]])],
+    ["a run, which would wait for a person", engineFlow([command("tidy", ask), after], [["start", "tidy"], ["tidy", "after"]])],
+    ["a step that would send it again", engineFlow([command("tidy", { ...ask, retryLost: true }), after], [["start", "tidy"], ["tidy", "after"]])],
+  ];
+
+  const moments = ["while the step looks", "before what it came to is written"] as const;
+  it.each(places.flatMap(([name, raw]) => moments.map((moment) => [name, moment, raw] as const)))("[TC-PDAUTO-600] is what the step ends with, in %s, %s", async (_name, moment, raw) => {
+    const h = await made();
+    const { runId } = await h.start(raw);
+    await h.hear();
+    if (h.execs[0]?.command === "suite") await late(h, 0, { exitCode: 1 });
+    const { id, dispatchId, status } = await stepOf(h, runId, "tidy");
+    expect([status, h.execs.at(-1)?.command]).toEqual(["waiting", "tidy"]);
+    const sent = h.execs.length;
+    const { steps } = h.engine["deps"].repos;
+    const update = steps.update.bind(steps);
+    let came = false;
+    const comes = async (): Promise<void> => {
+      came = true;
+      expect(await h.engine.takeExecResult(HOST, { commandId: dispatchId!, exitCode: 0, stdout: "just in time\n", stderr: "", truncated: false, timedOut: false, code: null, message: "" })).toBe(true);
+    };
+    const spied = spyOn(steps, "update").mockImplementation(async (where, patch) => {
+      const to = (where as Json).id === id && !came ? String((patch as Json).status) : "";
+      if (moment !== "while the step looks" && ["failed", "needs-attention", "queued"].includes(to)) await comes();
+      const moved = await update(where, patch);
+      if (moment === "while the step looks" && to === "running") await comes();
+      return moved;
+    });
+    await h.later(10 * MINUTE);
+    spied.mockRestore();
+    expect(came).toBe(true);
+    const step = await stepOf(h, runId, "tidy");
+    expect(step).toMatchObject({ status: "succeeded", code: null, attempt: 0, output: { exitCode: 0, stdout: "just in time\n" } });
+    expect(step.output).not.toHaveProperty("result");
+    // What comes after it goes on from that, and the command ran once.
+    expect(h.execs.slice(sent).map(({ command: next, args }) => [next, args])).toEqual([["after", ["0", "just in time\n"]]]);
+  });
+});

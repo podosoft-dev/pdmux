@@ -602,10 +602,11 @@ type Retry = "auto" | "policy" | "never";
 
 /**
  * What a step's run came to. `audit`, on a finished or stopped step, is written once the
- * step records the result, so a result a racing loop discards is never audited.
+ * step records the result, so a result a racing loop discards is never audited. `asRead`: it is
+ * written only while the row is as it was read then; otherwise the step looks again.
  */
 export type StepResult =
-  | { kind: "done"; status: "succeeded" | "failed" | "skipped"; branch?: string; output?: Record<string, unknown>; code?: string; message?: string; retry?: Retry; audits?: AuditEntry[] }
+  | { kind: "done"; status: "succeeded" | "failed" | "skipped"; branch?: string; output?: Record<string, unknown>; code?: string; message?: string; retry?: Retry; audits?: AuditEntry[]; asRead?: Date }
   | {
     kind: "wait";
     wakeKind: WorkflowWakeKind;
@@ -634,6 +635,12 @@ interface Attention {
   lost?: LostReason;
   again?: boolean;
 }
+
+/** The time a result is held to, for the one that takes its place. */
+const asItWas = ({ asRead }: { asRead?: Date }): { asRead?: Date } => (asRead ? { asRead } : {});
+
+/** The row of a step as a result was made from it, for the write of that result. */
+const rowAsRead = ({ asRead }: { asRead?: Date }): { updatedAt?: Date } => (asRead ? { updatedAt: asRead } : {});
 
 /** A judge that asks several times has one more answer: its step starts again for the next one, and is the same attempt. */
 interface NextVote {
@@ -6104,12 +6111,14 @@ export class WorkflowEngine {
   // ---------------------------------------------------------------- applying a result
 
   /** `begun`: this look took the step out of the queue and no page has heard of it yet. */
-  private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, came: LookResult, begun: boolean): Promise<void> {
+  private async apply(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep, look: LookResult, begun: boolean): Promise<void> {
+    const came = look.kind === "attention" ? await this.unanswered(step, look) : look;
+    if (!came) return;
     // ⚠ BEFORE A CLEAN-UP'S DOUBT BECOMES A FAILURE BELOW: a command that may run again does so there too.
     const outcome = await this.lostAgain(run, node, step, came);
     if (!outcome) return;
     // Nobody is asked during a clean-up: what would stop a run for a person fails the step.
-    const result: LookResult = step.cleanup && outcome.kind === "attention" ? fail(outcome.code, outcome.message) : outcome;
+    const result: LookResult = step.cleanup && outcome.kind === "attention" ? { kind: "done", status: "failed", code: outcome.code, message: outcome.message, ...asItWas(outcome) } : outcome;
     const watchedBefore = step.wakeKind === "session" || step.wakeKind === "pick";
     switch (result.kind) {
       case "done": {
@@ -6119,7 +6128,7 @@ export class WorkflowEngine {
           break;
         }
         const moved = await this.repos.steps.update(
-          { id: step.id, status: "running" },
+          { id: step.id, status: "running", ...rowAsRead(result) },
           stepPatch({
             status: result.status,
             branch: result.branch ?? null,
@@ -6132,7 +6141,7 @@ export class WorkflowEngine {
             updatedAt: this.date(),
           }),
         );
-        if (!moved.affected) return;
+        if (!moved.affected) return this.lookAgain(step, result);
         for (const entry of result.audits ?? []) this.deps.audit(entry);
         // ⚠ A FAILURE THE WORKFLOW GOES ON FROM IS NO NEWS: its author drew where it leads, and what comes after it speaks for itself.
         // One nobody takes is told here, and ends the run, which is told too; in a clean-up, whose end is not told, this is all there is.
@@ -6220,7 +6229,7 @@ export class WorkflowEngine {
       }
       case "attention": {
         const moved = await this.repos.steps.update(
-          { id: step.id, status: "running", ...(result.asRead ? { updatedAt: result.asRead } : {}) },
+          { id: step.id, status: "running", ...rowAsRead(result) },
           stepPatch({
             status: "needs-attention",
             code: result.code,
@@ -6231,11 +6240,7 @@ export class WorkflowEngine {
             updatedAt: this.date(),
           }),
         );
-        if (!moved.affected) {
-          // Its job's end was written since: the step looks again, and reads it.
-          if (result.asRead && (await this.repos.steps.update({ id: step.id, status: "running" }, { status: "waiting", updatedAt: this.date() })).affected) await this.wake(step.id);
-          return;
-        }
+        if (!moved.affected) return this.lookAgain(step, result);
         for (const entry of result.audits ?? []) this.deps.audit(entry);
         await this.auditLastCall(step);
         await this.letGo(step.id);
@@ -6264,6 +6269,28 @@ export class WorkflowEngine {
   }
 
   /**
+   * What a person would be asked about, which is nearly always that no answer came. ⚠ IT IS WRITTEN ONLY WHILE THAT IS SO, whatever becomes
+   * of it: a question to a person, the failure of a step of a clean-up, another attempt. The answer can be put on the step until that very
+   * moment, and would be written over, or stay there with nobody to read it. Null when it is there already: the step looks again.
+   */
+  private async unanswered(step: WorkflowStep, came: Attention): Promise<Attention | null> {
+    if (came.asRead) return came;
+    const now = await this.repos.steps.findOne({ where: { id: step.id } });
+    if (!now) return came;
+    const held = { ...came, asRead: now.updatedAt };
+    if (!isRecord(now.output?.result) || isRecord(step.output?.result)) return held;
+    await this.lookAgain(step, held);
+    return null;
+  }
+
+  /** What this look came to was not written. When the row had moved since it was read (`asRead`), the step looks again, at what is on it now. */
+  private async lookAgain(step: WorkflowStep, { asRead }: { asRead?: Date }): Promise<void> {
+    if (!asRead) return;
+    const moved = await this.repos.steps.update({ id: step.id, status: "running" }, { status: "waiting", updatedAt: this.date() });
+    if (moved.affected) await this.wake(step.id);
+  }
+
+  /**
    * A command that may run again when its answer is lost (`retryLost`): tried again as one that never reached the host is, and
    * null when it was put back in line. With no attempt left, what a person is asked about.
    *
@@ -6272,7 +6299,7 @@ export class WorkflowEngine {
    */
   private async lostAgain(run: WorkflowRun, node: WorkflowNode, step: WorkflowStep, came: LookResult): Promise<LookResult | null> {
     if (came.kind === "attention" && came.again) {
-      return (await this.retry(run, node, step, { kind: "done", status: "failed", code: came.code, message: came.message, retry: "auto", ...(came.output ? { output: came.output } : {}) })) ? null : came;
+      return (await this.retry(run, node, step, { kind: "done", status: "failed", code: came.code, message: came.message, retry: "auto", ...(came.output ? { output: came.output } : {}), ...asItWas(came) })) ? null : came;
     }
     if (node.type !== "host.exec" || node.config.retryLost !== true || came.kind !== "done" || came.retry !== "auto") return came;
     const output = came.output ?? step.output ?? {};
@@ -6305,7 +6332,7 @@ export class WorkflowEngine {
     const next = (policy === "auto" ? askOnOutput(output, end) : null) ?? nextOutput(node.type, output, end);
     const kept = next && { ...next, ...keptPending(output) };
     const moved = await this.repos.steps.update(
-      { id: step.id, status: "running" },
+      { id: step.id, status: "running", ...rowAsRead(result) },
       stepPatch({
         status: "queued",
         attempt: step.attempt + 1,
@@ -6321,7 +6348,10 @@ export class WorkflowEngine {
         updatedAt: this.date(),
       }),
     );
-    if (!moved.affected) return true;
+    if (!moved.affected) {
+      await this.lookAgain(step, result);
+      return true;
+    }
     // Nothing answered this attempt, and the next one does not count on with the calls answered alike before it: the last of them is written now.
     if (!lastAlikeCall(kept)) await this.auditLastCall(step);
     await this.letGo(step.id);
