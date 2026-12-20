@@ -27,4 +27,11 @@ export class FleetSetting {
 
   @UpdateDateColumn({ type: "timestamptz" })
   updatedAt!: Date;
+
+  /**
+   * When `value` last became another one; null where it has not since this is kept. ⚠ NOT `updatedAt`, which a save that
+   * changes nothing moves too: this says since when the setting holds (`notes/wake-default.ts`).
+   */
+  @Column({ type: "timestamptz", nullable: true })
+  changedAt!: Date | null;
 }

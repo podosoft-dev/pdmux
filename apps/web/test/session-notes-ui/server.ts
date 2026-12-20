@@ -1,4 +1,5 @@
 import type { Page, Route } from "@playwright/test";
+import { FLEET_SETTING_FALLBACK } from "../../src/lib/dashboard/fleet-settings";
 import type { HostState } from "./shell.svelte";
 
 /**
@@ -108,8 +109,8 @@ const REFUSALS = {
   offline: [409, "HOST_OFFLINE", "This host's agent is not connected"],
   oldAgent: [409, "HOST_DISPATCH_UNSUPPORTED", "This host's agent is too old to take automated input. Update it from the dashboard."],
   hostOff: [409, "DISPATCH_DISABLED", "Automated input is turned off on this host"],
-  automationOff: [409, "SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it first; then notes can wake it."],
-  both: [400, "VALIDATION_FAILED", "Notes can wake a session only while automated input is allowed in it"],
+  automationOff: [409, "SESSION_AUTOMATION_OFF", "Automated input is off for this session. Turn it on first; then notes can wake it."],
+  both: [400, "VALIDATION_FAILED", "Notes can wake a session only while automated input is on for it"],
 } as const;
 const refuse = (route: Route, why: keyof typeof REFUSALS): Promise<void> => {
   const [status, code, message] = REFUSALS[why];
@@ -123,12 +124,20 @@ const dispatched = (agent: Found["agent"]): { id: string; status: string; code: 
   sentAt: "2026-12-18T02:10:00.000Z",
 });
 
+type Source = "session" | "organization";
+export interface Switches { enabled: boolean; enabledFrom: Source; wakeOnNotes: boolean; wakeOnNotesFrom: Source }
+/** The switches as the server says them, in its answer and in the host view. */
+export const shownAutomation = ({ automation }: Pick<Server, "automation">): Switches => ({ ...automation, wakeOnNotes: automation.enabled && automation.wakeOnNotes });
+
 export interface Server {
   notes: FixtureNote[];
   session: Found;
   /** Holds the answer to the request until the spec lets it go. */
   hold: Promise<void> | null;
-  automation: { enabled: boolean; wakeOnNotes: boolean };
+  /** The session's two switches as stored or by default; a wake shows as off while automated input is (`shownAutomation`). */
+  automation: Switches;
+  /** Each change of the organization's settings. */
+  fleet: Record<string, unknown>;
   /** The personal feed: each read gives the pages after the cursor's. */
   feed: { items: unknown[]; withdrawn?: string[] }[];
   retentionDays: number;
@@ -143,7 +152,7 @@ export interface Server {
 }
 
 export async function serve(page: Page, notes: FixtureNote[], given: Partial<Server> = {}): Promise<Server> {
-  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], session: idle(), hold: null, automation: { enabled: false, wakeOnNotes: false }, feed: [], ...given };
+  const server: Server = { notes, retentionDays: 30, now: moment("02:10"), muted: false, broken: false, writes: [], reads: [], session: idle(), hold: null, automation: { enabled: false, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "organization" }, fleet: { ...FLEET_SETTING_FALLBACK }, feed: [], ...given };
   const unreadNow = (): number => server.notes.filter((note) => key(note.to) === key(API) && note.deliverable && !note.readAt).length;
   const newest = (): FixtureNote[] => [...server.notes].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const cut = <T>(rows: T[], id: (row: T) => string, cursor: string | null, size: number) => {
@@ -173,10 +182,14 @@ export async function serve(page: Page, notes: FixtureNote[], given: Partial<Ser
         const input = body as { enabled?: boolean; wakeOnNotes?: boolean };
         if (server.hold) await server.hold;
         if (input.enabled === false && input.wakeOnNotes) return refuse(route, "both");
-        if (input.enabled !== undefined) server.automation = { enabled: input.enabled, wakeOnNotes: input.enabled && server.automation.wakeOnNotes };
+        if (input.enabled !== undefined) server.automation = { ...server.automation, enabled: input.enabled, enabledFrom: "session" };
         if (input.wakeOnNotes && !server.automation.enabled) return refuse(route, "automationOff");
-        if (input.wakeOnNotes !== undefined) server.automation = { ...server.automation, wakeOnNotes: input.wakeOnNotes };
-        return route.fulfill({ json: server.automation });
+        if (input.wakeOnNotes !== undefined) server.automation = { ...server.automation, wakeOnNotes: input.wakeOnNotes, wakeOnNotesFrom: "session" };
+        return route.fulfill({ json: shownAutomation(server) });
+      }
+      if (path === "/fleet/settings") {
+        server.fleet = { ...server.fleet, ...(body as Record<string, unknown>) };
+        return route.fulfill({ json: server.fleet });
       }
       if (path === "/notes/accepting") server.muted = !body.accepting;
       if (path === "/notes/ack") server.notes = server.notes.map((note) => (key(note.to) === key(API) && note.deliverable && !note.readAt ? { ...note, ...read("02:09", "person") } : note));

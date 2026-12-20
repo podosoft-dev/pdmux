@@ -1,0 +1,62 @@
+import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryColumn } from "typeorm";
+
+import { Host } from "../hosts/host.entity";
+
+/**
+ * What somebody chose for one session: whether automated input may go into it, and whether a note that waits there may
+ * wake it. A switch nobody chose is null and follows the organization's default; a session with no row follows it for
+ * both (`session-switches.ts`, the one place that resolves the two).
+ *
+ * ⚠ AN OFF IS STORED AS MUCH AS AN ON. Automated input is on by default (2026-12-19), so a lost row opens a session
+ * somebody closed.
+ *
+ * A tmux session is keyed by its id (`$3`) and a native one by its UUID, so a rename keeps the choice and a new session
+ * with an old name does not inherit it. A tmux id is reused by the next tmux server, so a tmux row ends with the first
+ * heartbeat that does not report its session (`SessionDispatchService.noteHeartbeat`).
+ */
+@Entity("session_automation_choices")
+export class SessionAutomationChoice {
+  @PrimaryColumn({ type: "uuid" })
+  hostId!: string;
+
+  @ManyToOne(() => Host, { onDelete: "CASCADE" })
+  @JoinColumn({ name: "hostId" })
+  host?: Host;
+
+  @PrimaryColumn({ type: "varchar", length: 8 })
+  backend!: "native" | "tmux";
+
+  /** The native session's UUID, or the tmux session's id. */
+  @PrimaryColumn({ type: "varchar", length: 64 })
+  sessionKey!: string;
+
+  @Column({ type: "varchar", length: 128 })
+  organizationId!: string;
+
+  @Column({ type: "boolean", nullable: true })
+  enabled!: boolean | null;
+
+  /** Whether a key (over the API or MCP) chose `enabled`, not a person. Null where nobody did, and where it is not known. */
+  @Column({ type: "boolean", nullable: true })
+  enabledByKey!: boolean | null;
+
+  @Column({ type: "boolean", nullable: true })
+  wakeOnNotes!: boolean | null;
+
+  /** As `enabledByKey`, for `wakeOnNotes`. */
+  @Column({ type: "boolean", nullable: true })
+  wakeOnNotesByKey!: boolean | null;
+
+  /** Who changed either switch last, and when. The audit trail has every change. */
+  @Column({ type: "varchar", length: 128 })
+  decidedById!: string;
+
+  @Column({ type: "varchar", length: 255 })
+  decidedByName!: string;
+
+  @Column({ type: "timestamptz" })
+  decidedAt!: Date;
+
+  @CreateDateColumn({ type: "timestamptz" })
+  createdAt!: Date;
+}

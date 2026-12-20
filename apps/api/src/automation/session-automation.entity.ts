@@ -3,15 +3,13 @@ import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, Primary
 import { Host } from "../hosts/host.entity";
 
 /**
- * A session a person allowed automated input into.
+ * The sessions 0.27.0 and older let automated input into: a row was the permission.
  *
- * ⚠ PER SESSION, AND OFF UNTIL SOMEBODY TURNS IT ON. pdmux's rule is that it never
- * types into a terminal; `dispatch` is the one exception, and this row is what makes
- * it an exception a person chose rather than a default. A tmux session is keyed by its
- * id (`$3`) and a native one by its UUID, so a rename keeps the choice and a new
- * session with an old name does not inherit it. A tmux id is reused by the next tmux
- * server, so a tmux row ends with the first heartbeat that does not report its session
- * (`SessionDispatchService.noteHeartbeat`).
+ * ⚠ NOTHING READS IT ANY MORE, AND NOTHING ADDS A ROW. What a session may take is `session_automation_choices` and the
+ * organization's default (`session-switches.ts`). The table stays for a server that goes back to 0.27.0 without
+ * reverting the migration, which reads a row as "allowed". So rows are still taken away (a session switched off, a
+ * wake switched off, a tmux session that ended), and after going back a session has at most what that version had
+ * allowed. A later version can drop the table once nobody goes back that far.
  */
 @Entity("session_automations")
 @Index(["hostId", "backend", "sessionKey"], { unique: true })
@@ -42,10 +40,7 @@ export class SessionAutomation {
   @Column({ type: "varchar", length: 255 })
   enabledByName!: string;
 
-  /**
-   * Whether a note that waits in this session may wake it (`notes/note-wake.ts`). ⚠ OFF UNTIL A PERSON TURNS IT ON:
-   * other sessions can then make this one work.
-   */
+  /** Whether 0.27.0 wakes the session for a note. */
   @Column({ type: "boolean", default: false })
   wakeOnNotes!: boolean;
 

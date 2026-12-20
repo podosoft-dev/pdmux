@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import type { AgentDownstream, TerminalClientFrame, TerminalServerFrame } from "@pdmux/protocol";
+import type { AgentDownstream, MuxSession, TerminalClientFrame, TerminalServerFrame } from "@pdmux/protocol";
 import { AgentRegistryService, type AgentSocket } from "../agents/agent-registry.service";
 import { setAuditRecorder, type AuditEntry } from "../audit/audit-events";
 import { TerminalRelayService, type BrowserSocket } from "./terminal-relay.service";
@@ -76,6 +76,46 @@ describe("TerminalRelayService", () => {
   afterEach(() => {
     relay.detach();
     restoreAudit();
+  });
+
+  describe("[TC-PDAUTO-485] a pane opened since the host's last report counts as somebody at the session", () => {
+    const NATIVE_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const tmux = (tmuxId: string, name: string, attached = 0): MuxSession => ({ name, backend: "tmux", tmuxId, attached, windows: 1 });
+    const native = (sessionId: string, name: string): MuxSession => ({ name, backend: "native", sessionId, attached: 0, windows: 1 });
+    const counted = (hostId: string, sessions: MuxSession[]): number[] => relay.countOpenPanes([{ id: hostId, sessions }])[0]!.sessions.map((session) => session.attached);
+    const connect = (): string => relay.openConnection({ socket: new FakeBrowser(), hostId: HOST, hostLabel: "h", principal: principal("u1"), bufferBytes: 1 << 20 });
+    const opens = (connection: string, termId: string, target: object): void => relay.handleClientFrame(connection, { type: "open", termId, target: { cols: 80, rows: 24, ...target } });
+
+    it("[TC-PDAUTO-485] by its name until the agent answered, by its id from then on, and until it is closed", () => {
+      const connection = connect();
+      const sessions = [tmux("$1", "main"), tmux("$2", "other")];
+      expect(counted(HOST, sessions)).toEqual([0, 0]);
+      opens(connection, "t1", { kind: "session", session: "main" });
+      expect(counted(HOST, sessions)).toEqual([1, 0]);
+      relay.handleAgentFrame(HOST, { type: "ready", termId: `${connection}:t1`, pid: 1, backend: "tmux", tmuxId: "$2" });
+      expect(counted(HOST, sessions)).toEqual([0, 1]);
+      relay.handleClientFrame(connection, { type: "close", termId: "t1" });
+      expect(counted(HOST, sessions)).toEqual([0, 0]);
+    });
+
+    it("[TC-PDAUTO-485] a native session by its id, never another host's, a bare shell or the other kind under the same name", () => {
+      registry.setTerminalAbility(HOST, { nativeSessions: true, screenProtocol: 1 });
+      const connection = connect();
+      opens(connection, "t1", { kind: "session", backend: "native", sessionId: NATIVE_ID, session: "main", intent: "attach" });
+      opens(connection, "t2", { kind: "shell" });
+      const sessions = [native(NATIVE_ID, "renamed"), native("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "main"), tmux("$1", "main")];
+      expect(counted(HOST, sessions)).toEqual([1, 0, 0]);
+      expect(counted(OTHER_HOST, sessions)).toEqual([0, 0, 0]);
+      // A tmux pane its agent has not answered yet goes by its name, and a native session may have the same one.
+      opens(connection, "t3", { kind: "session", session: "main" });
+      expect(counted(HOST, sessions)).toEqual([1, 0, 1]);
+    });
+
+    it("[TC-PDAUTO-485] never fewer than the host counted, which sees viewers that do not come through here", () => {
+      const connection = connect();
+      opens(connection, "t1", { kind: "session", session: "main" });
+      expect(counted(HOST, [tmux("$1", "main", 3), tmux("$2", "other", 2)])).toEqual([3, 2]);
+    });
   });
 
   function connect(browser: FakeBrowser, userId = "user-1", hostId = HOST, bufferBytes = 65_536, clientAddress?: string | null): string {

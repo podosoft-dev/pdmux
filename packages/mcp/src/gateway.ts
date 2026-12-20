@@ -113,10 +113,29 @@ export interface HostSessionsReport {
     tmuxId?: string;
     /** What runs in it, when the agent judged it: `shell`, `idle`, `busy`, `waiting` … */
     activity?: SessionActivityBrief;
-    /** Whether automated input is allowed, and whether a lease holds it. */
-    automation?: { enabled: boolean; leased: boolean };
+    /** The session's two switches, and whether a lease holds it. */
+    automation?: SessionSwitches & { leased: boolean };
   }>;
   note?: string;
+}
+
+/** Where a switch's value comes from: somebody chose it for that session, or the organization's default. */
+export type SwitchSource = "session" | "organization";
+
+/** A session's two switches as they hold now. */
+export interface SessionSwitches {
+  /** Whether automated input may go into the session. */
+  enabled: boolean;
+  enabledFrom: SwitchSource;
+  /** Whether a note that waits may wake it; false wherever `enabled` is. */
+  wakeOnNotes: boolean;
+  wakeOnNotesFrom: SwitchSource;
+}
+
+/** What the sessions nobody decided for follow. */
+export interface AutomationDefaults {
+  automatedInput: boolean;
+  wakeOnNotes: boolean;
 }
 
 /** A session's state as the agent judged it. Absent fields are unknown, not empty. */
@@ -158,6 +177,7 @@ export interface FreeSession extends SessionRef {
   hostLabel: string;
   name: string;
   activity: SessionActivityBrief;
+  automation: SessionSwitches;
 }
 
 /**
@@ -785,7 +805,9 @@ export interface PdmuxFleetGateway {
   /*
    * Sessions as the pane menu and a terminal reach them.
    */
-  sessionAutomationSet(ref: SessionRef, enabled: boolean): Promise<{ enabled: boolean }>;
+  sessionAutomationSet(ref: SessionRef, change: { enabled?: boolean; wakeOnNotes?: boolean }): Promise<SessionSwitches>;
+  automationDefaults(): Promise<AutomationDefaults>;
+  automationDefaultsSet(change: Partial<AutomationDefaults>): Promise<AutomationDefaults>;
   sessionCreate(hostId: string, name: string): Promise<SessionCreated>;
   /** Types as a person would, through a terminal: a lease on the session sees it as a person stepping in. */
   sessionSendKeys(hostId: string, sessionId: string, keys: SessionKey[]): Promise<SessionKeysSent>;

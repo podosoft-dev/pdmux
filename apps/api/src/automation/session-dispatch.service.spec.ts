@@ -20,15 +20,17 @@ import { AddDispatchFolderTrustDeclares1792910000000 } from "../migrations/17929
 import { AddDispatchFolderTrustFolder1792930000000 } from "../migrations/1792930000000-AddDispatchFolderTrustFolder";
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
+import { SessionAutomationChoice } from "./session-automation-choice.entity";
 import { SessionAutomation } from "./session-automation.entity";
 import { SessionDispatch } from "./session-dispatch.entity";
 import { automationKey, DISPATCH_JOB, knownWhy, outcomeOf, SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
+import type { SwitchCaller } from "./session-switches";
 
 const ORG = "personal:owner";
 const HOST = "11111111-1111-4111-8111-111111111111";
 const A: DispatchTarget = { backend: "native", sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 const B: DispatchTarget = { backend: "tmux", sessionKey: "$7" };
-const caller: DispatchCaller = { id: "user-1", name: "Owner", via: "web" };
+const caller: DispatchCaller & SwitchCaller = { id: "user-1", name: "Owner", via: "web", by: "person" };
 
 interface Harness {
   db: DataSource;
@@ -37,7 +39,7 @@ interface Harness {
   frames: AgentDownstream[];
   queued: Array<{ id: string; delayMs: number }>;
   clock: { now: number };
-  state: { enabled: boolean; paused: boolean; connected: boolean; ability: AgentTerminalAbility; hostEnabled: boolean; agentVersion: string | null };
+  state: { enabled: boolean; paused: boolean; connected: boolean; ability: AgentTerminalAbility; hostEnabled: boolean; agentVersion: string | null; openByDefault: boolean };
   outcomes: SessionDispatch[];
   /** Runs every job that is due now, as the worker would; delayed ones stay queued. */
   drain(): Promise<void>;
@@ -67,13 +69,13 @@ async function harness(): Promise<Harness> {
   await db.initialize();
   await db.getRepository(Host).insert({ id: HOST, organizationId: ORG, label: "lab" });
   const clock = { now: Date.parse("2026-12-09T00:00:00Z") };
-  const state = { enabled: true, paused: false, connected: true, ability: { nativeSessions: true, screenProtocol: 1, dispatch: true } as AgentTerminalAbility, hostEnabled: true, agentVersion: "0.1.47" as string | null };
+  const state = { enabled: true, paused: false, connected: true, ability: { nativeSessions: true, screenProtocol: 1, dispatch: true } as AgentTerminalAbility, hostEnabled: true, agentVersion: "0.1.47" as string | null, openByDefault: true };
   const frames: AgentDownstream[] = [];
   const queued: Array<{ id: string; delayMs: number }> = [];
   const outcomes: SessionDispatch[] = [];
   let runs = 0;
   const service = new SessionDispatchService(
-    { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+    { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
     new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
     {
       async get(organizationId, id) {
@@ -81,7 +83,7 @@ async function harness(): Promise<Harness> {
         return { id, organizationId, enabled: state.hostEnabled, agentVersion: state.agentVersion } as Host;
       },
     },
-    { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused }) },
+    { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused, automatedInputDefault: state.openByDefault, wakeOnNotesDefault: state.openByDefault }) },
     {
       isConnected: () => state.connected,
       terminalAbility: () => state.ability,
@@ -194,6 +196,7 @@ describe("session dispatch gates", () => {
 
   it("[TC-PDAUTO-017] refuses unless the server, the fleet, the session and the host all allow it", async () => {
     const h = await harness();
+    await h.service.setEnabled(ORG, HOST, A, false, caller);
     expect(await refusal(h.service.submit(send(A)))).toBe("SESSION_AUTOMATION_OFF");
     await allowed(h, A);
     h.state.enabled = false;
@@ -226,6 +229,7 @@ describe("session dispatch gates", () => {
 
   it("[TC-PDMCP-079] keys typed as a person pass every gate but the lease, which then sees a person", async () => {
     const h = await harness();
+    await h.service.setEnabled(ORG, HOST, A, false, caller);
     expect(await refusal(h.service.assertTypable(ORG, HOST, A))).toBe("SESSION_AUTOMATION_OFF");
     await allowed(h, A);
     h.state.enabled = false;
@@ -956,22 +960,23 @@ describe("[TC-PDAUTO-037] a tmux session's permission ends with the session", ()
 
   it("a new tmux server's $0 does not inherit the old $0's permission or lease", async () => {
     const h = await harness();
+    h.state.openByDefault = false;
     await allowed(h, B, A);
     const lease = await h.service.lease(ORG, HOST, B, caller);
     await h.service.noteHeartbeat(HOST, [tmux("alpha", B.sessionKey), native]);
-    expect(await h.service.isEnabled(HOST, B)).toBe(true);
+    expect(await h.service.isEnabled(ORG, HOST, B)).toBe(true);
 
     // The server ended: the agent sends a beat without it before the new server's sessions.
     await h.service.noteHeartbeat(HOST, [native]);
     await h.service.noteHeartbeat(HOST, [tmux("bravo", B.sessionKey), native]);
 
-    expect(await h.service.isEnabled(HOST, B)).toBe(false);
+    expect(await h.service.isEnabled(ORG, HOST, B)).toBe(false);
     expect(await refusal(h.service.submit(send(B, "hello", lease.leaseId)))).toBe("SESSION_AUTOMATION_OFF");
     expect(await h.db.getRepository(AutomationSlot).count({ where: { holderId: lease.leaseId } })).toBe(0);
     // A native session's UUID is never reused, so a beat that misses it changes nothing.
-    expect(await h.service.isEnabled(HOST, A)).toBe(true);
-    const card = (await h.service.describe([HOST])).get(automationKey(HOST, "tmux", B.sessionKey));
-    expect(card?.enabled ?? false).toBe(false);
+    expect(await h.service.isEnabled(ORG, HOST, A)).toBe(true);
+    const card = (await h.service.describe(ORG, [{ id: HOST, sessions: [tmux("bravo", B.sessionKey)] }])).get(automationKey(HOST, "tmux", B.sessionKey));
+    expect(card?.enabled).toBe(false);
     expect(card?.lease ?? null).toBeNull();
   });
 
@@ -980,7 +985,7 @@ describe("[TC-PDAUTO-037] a tmux session's permission ends with the session", ()
     await allowed(h, B);
     const lease = await h.service.lease(ORG, HOST, B, caller);
     for (let beat = 0; beat < 3; beat++) await h.service.noteHeartbeat(HOST, [tmux(beat === 2 ? "renamed" : "alpha", B.sessionKey)]);
-    expect(await h.service.isEnabled(HOST, B)).toBe(true);
+    expect(await h.service.isEnabled(ORG, HOST, B)).toBe(true);
     expect(await refusal(h.service.submit(send(B, "hello", lease.leaseId)))).toBe("accepted");
   });
 
@@ -988,7 +993,7 @@ describe("[TC-PDAUTO-037] a tmux session's permission ends with the session", ()
     const h = await harness();
     await allowed(h, B);
     await h.service.noteHeartbeat("22222222-2222-4222-8222-222222222222", []);
-    expect(await h.service.isEnabled(HOST, B)).toBe(true);
+    expect(await h.service.isEnabled(ORG, HOST, B)).toBe(true);
   });
 });
 
@@ -1028,7 +1033,7 @@ describe("session leases", () => {
     expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("accepted");
     await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "idle", source: "screen", humanInputAt: typedAt } }]);
     expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("LEASE_INTERVENED");
-    const described = await h.service.describe([HOST]);
+    const described = await h.service.describe(ORG, [{ id: HOST, sessions: [] }]);
     expect([...described.values()][0]?.lease?.intervenedAt).not.toBeNull();
 
     h.clock.now += 61_000;
@@ -1045,7 +1050,7 @@ describe("session leases", () => {
     const sameSecond = Math.floor(h.clock.now / 1000);
     await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "draft", source: "screen", humanInputAt: sameSecond } }]);
     expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("LEASE_INTERVENED");
-    const intervenedAt = [...(await h.service.describe([HOST])).values()][0]?.lease?.intervenedAt;
+    const intervenedAt = [...(await h.service.describe(ORG, [{ id: HOST, sessions: [] }])).values()][0]?.lease?.intervenedAt;
     // Never earlier than the lease itself.
     expect(intervenedAt && Date.parse(intervenedAt)).toBeGreaterThanOrEqual(h.clock.now);
   });
@@ -1057,7 +1062,7 @@ describe("session leases", () => {
     const answeredAt = Math.floor(h.clock.now / 1000) + 2;
     await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "busy", source: "hook", humanAnswerAt: answeredAt } }]);
     expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("accepted");
-    expect([...(await h.service.describe([HOST])).values()][0]?.lease?.intervenedAt).toBeNull();
+    expect([...(await h.service.describe(ORG, [{ id: HOST, sessions: [] }])).values()][0]?.lease?.intervenedAt).toBeNull();
     // Typing after it still does.
     await h.service.noteHeartbeat(HOST, [{ name: "a", backend: "native", sessionId: A.sessionKey, attached: 1, windows: 0, activity: { state: "idle", source: "hook", humanAnswerAt: answeredAt, humanInputAt: answeredAt + 1 } }]);
     expect(await refusal(h.service.submit(send(A, "y", lease.leaseId)))).toBe("LEASE_INTERVENED");
@@ -1087,7 +1092,7 @@ describe("session leases", () => {
     expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("LEASE_INTERVENED");
     expect(await h.service.acknowledgeIntervention(ORG, lease.leaseId, new Date(second * 1000))).toEqual({ acknowledged: true });
     expect(await refusal(h.service.submit(send(A, "x", lease.leaseId)))).toBe("accepted");
-    expect([...(await h.service.describe([HOST])).values()][0]?.lease?.intervenedAt).toBeNull();
+    expect([...(await h.service.describe(ORG, [{ id: HOST, sessions: [] }])).values()][0]?.lease?.intervenedAt).toBeNull();
     expect(await h.service.acknowledgeIntervention(ORG, lease.leaseId, new Date(second * 1000))).toEqual({ acknowledged: false, reason: "none" });
     // The heartbeats keep reporting the typing that was acknowledged: it does not block again.
     await typed(second);
@@ -1106,7 +1111,7 @@ describe("[TC-PDFLOW-333] the session's card says which run holds it, and what t
   const RUN = "22222222-2222-4222-8222-222222222222";
   const OTHER_RUN = "33333333-3333-4333-8333-333333333333";
   const chips = new Map([[RUN, { label: "acme/app#7", subject: true }], [OTHER_RUN, { label: "Nightly build", subject: false }]]);
-  const card = async (h: Harness, target: DispatchTarget) => (await h.service.describe([HOST])).get(automationKey(HOST, target.backend, target.sessionKey))?.lease;
+  const card = async (h: Harness, target: DispatchTarget) => (await h.service.describe(ORG, [{ id: HOST, sessions: [] }])).get(automationKey(HOST, target.backend, target.sessionKey))?.lease;
 
   it("[TC-PDFLOW-333] a run's lease carries its chip text and its tags; a lease nobody's run holds carries none", async () => {
     const h = await harness();
@@ -1232,7 +1237,7 @@ describe("[TC-PDFLOW-484] the screens are told of a tag, and a chip that cannot 
     h.service.setRunChips(async () => { throw new Error("database down"); });
     await allowed(h, A);
     await h.service.lease(ORG, HOST, A, caller, 60_000, RUN);
-    const lease = (await h.service.describe([HOST])).get(automationKey(HOST, A.backend, A.sessionKey))?.lease;
+    const lease = (await h.service.describe(ORG, [{ id: HOST, sessions: [] }])).get(automationKey(HOST, A.backend, A.sessionKey))?.lease;
     expect(lease).toBeTruthy();
     expect(lease?.run).toBeUndefined();
   });

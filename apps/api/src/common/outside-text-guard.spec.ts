@@ -70,7 +70,7 @@ const EXCEPTIONS: Record<string, string> = {
 const VARCHAR_SAFE: Record<string, string[]> = {
   "an id the session or the server made": [
     "Host.organizationId", "AgentEnrollment.createdByUserId", "SessionAutomation.organizationId",
-    "SessionAutomation.enabledById", "AutomationSlot.organizationId", "AutomationSlot.ownerId",
+    "SessionAutomation.enabledById", "SessionAutomationChoice.organizationId", "SessionAutomationChoice.decidedById", "AutomationSlot.organizationId", "AutomationSlot.ownerId",
     "SessionDispatch.organizationId", "SessionDispatch.requestedById", "FleetSetting.organizationId",
     "HostMcpKey.createdByUserId", "UserMcpKey.organizationId", "UserMcpKey.userId",
     "DesktopRecord.scopeId", "DesktopRecord.userId", "DesktopLink.scopeId",
@@ -100,7 +100,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     // The share schemas' closed lists (`@pdmux/protocol/shares`), and the migration's check.
     "ResourceShare.resourceType", "ResourceShare.level",
     "HostService.probe", "AgentAuthFailure.sourceIp", "AgentEnrollment.consumedIp",
-    "SessionAutomation.backend", "AutomationSlot.kind", "SessionDispatch.backend",
+    "SessionAutomation.backend", "SessionAutomationChoice.backend", "AutomationSlot.kind", "SessionDispatch.backend",
     "SessionDispatch.action", "SessionDispatch.status", "SessionDispatch.via",
     // knownWhy: a word of FOLDER_TRUST_WHY, else `other`.
     "SessionDispatch.folderTrustWhy",
@@ -129,7 +129,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "Host.agentVersion", "Host.os", "Host.arch",
   ],
   "a name the account service keeps (the signed-in account)": [
-    "SessionAutomation.enabledByName", "SessionDispatch.requestedByName", "Workflow.ownerName",
+    "SessionAutomation.enabledByName", "SessionAutomationChoice.decidedByName", "SessionDispatch.requestedByName", "Workflow.ownerName",
     "WorkflowVersion.createdByName", "WorkflowRun.ownerName", "HostVm.operationRequestedByName",
   ],
   "cut by the shared cut, which drops a NUL (cutText)": [
@@ -148,7 +148,7 @@ const VARCHAR_SAFE: Record<string, string[]> = {
     "SessionDispatch.code", "SessionDispatch.message",
   ],
   "a session key checked against the sessions the host reported (cleaned at ingest)": [
-    "SessionAutomation.sessionKey", "SessionDispatch.sessionKey",
+    "SessionAutomation.sessionKey", "SessionAutomationChoice.sessionKey", "SessionDispatch.sessionKey",
   ],
   "cleaned: GitIngestService.ingest": [
     "Repo.path", "Repo.name", "Repo.headBranch",

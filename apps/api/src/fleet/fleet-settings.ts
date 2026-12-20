@@ -108,7 +108,7 @@ export interface FleetSettings {
   /**
    * Stops every automated input into this fleet's sessions: queued dispatches are
    * refused when their turn comes, and new ones are refused at once. The stop button
-   * for automation, next to the per-session opt-in and each host's own `"dispatch":
+   * for automation, next to each session's own switch and each host's own `"dispatch":
    * false`.
    *
    * ⚠ NOT PUSHED TO AGENTS. The server stops sending; the agents are not told.
@@ -122,6 +122,21 @@ export interface FleetSettings {
    * and sends nothing when it is on, so the server can never turn on what a host or a person turned off.
    */
   agentHooks: boolean;
+  /**
+   * Whether automated input may go into a session nobody decided for (`automation/session-switches.ts`). On by default
+   * (2026-12-19 decision): every API key at `operate`, workflow and MCP client of the organization can then type into
+   * its idle AI CLIs. What somebody chose for one session stands above it.
+   *
+   * ⚠ NOT PUSHED TO AGENTS, like the pause above.
+   */
+  automatedInputDefault: boolean;
+  /**
+   * Whether a note that waits may wake a session nobody decided for (`notes/note-wake.ts`). On by default, and only
+   * where automated input may go in.
+   *
+   * ⚠ NOT PUSHED TO AGENTS, like the line above.
+   */
+  wakeOnNotesDefault: boolean;
 }
 
 export const FLEET_SETTING_DEFAULTS: FleetSettings = {
@@ -151,6 +166,8 @@ export const FLEET_SETTING_DEFAULTS: FleetSettings = {
   agentAutoUpdate: true,
   automationPaused: false,
   agentHooks: true,
+  automatedInputDefault: true,
+  wakeOnNotesDefault: true,
 };
 
 export const FLEET_SETTING_KEYS = Object.keys(FLEET_SETTING_DEFAULTS) as (keyof FleetSettings)[];
@@ -250,6 +267,11 @@ export function resolveFleetSettings(rows: { key: string; value: string }[]): Fl
       case "agentHooks":
         // Like the update switch: only the exact string turns it off.
         out.agentHooks = row.value !== "false";
+        break;
+      case "automatedInputDefault":
+      case "wakeOnNotesDefault":
+        // ⚠ ON WITHOUT A ROW, OFF WITH A DAMAGED ONE: nothing is typed on a value nobody can read.
+        out[row.key] = row.value === "true";
         break;
       default:
         break;

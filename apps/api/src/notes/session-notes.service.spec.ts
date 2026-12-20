@@ -8,6 +8,7 @@ import { HOST_A, HOST_B, HOST_X, NATIVE_1, native, ORG, OTHER_ORG, tmux } from "
 import { AddSessionNotes1792860000000 } from "../migrations/1792860000000-AddSessionNotes";
 import { KeepSessionNotes1797400600000 } from "../migrations/1797400600000-KeepSessionNotes";
 import { WakeOnSessionNotes1797400900000 } from "../migrations/1797400900000-WakeOnSessionNotes";
+import { AutomatedInputByDefault1797401000000 } from "../migrations/1797401000000-AutomatedInputByDefault";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
 import type { NoteSender } from "./session-notes.service";
 import { notesHarness, ref, type NotesHarness } from "./testing/notes-harness";
@@ -58,12 +59,13 @@ async function settled(): Promise<void> {
 describe("[TC-PDCOORD-064] the migration builds the tables the entities declare", () => {
   it("[TC-PDCOORD-064] creates every declared index and check, keeps no column for more than the note, and drops both tables on the way down", async () => {
     const queries: string[] = [];
-    const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])) } as unknown as QueryRunner;
+    const runner = { query: (sql: string): Promise<unknown[]> => (queries.push(sql), Promise.resolve([])), hasTable: async () => false } as unknown as QueryRunner;
     await new AddSessionNotes1792860000000().up(runner);
     const first = queries.join("\n");
     // What a later migration adds to the table is the entity's too.
     await new KeepSessionNotes1797400600000().up(runner);
     await new WakeOnSessionNotes1797400900000().up(runner);
+    await new AutomatedInputByDefault1797401000000().up(runner);
     const sql = queries.join("\n");
     const added = [...queries.filter((query) => query.includes(`ALTER TABLE "session_notes"`)).join("\n").matchAll(/ADD COLUMN "(\w+)"/g)].map((match) => match[1] ?? "");
     const created = [...sql.matchAll(/CREATE (?:UNIQUE )?INDEX "([^"]+)"/g)].map((match) => match[1] ?? "").sort();

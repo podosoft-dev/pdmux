@@ -156,6 +156,16 @@ describe("[TC-PDWEB-020] a save carries what changed, and nothing else", () => {
     expect(reviewDraft(older, { ...draftFrom(older), agentAutoUpdate: "false" }).patch).toEqual({ agentAutoUpdate: false });
   });
 
+  it("[TC-PDAUTO-481] sends each of the two defaults of a session alone, and neither from a server that has none", () => {
+    for (const key of ["automatedInputDefault", "wakeOnNotesDefault"] as const) {
+      expect(draftFrom(settings())[key]).toBe("true");
+      expect(reviewDraft(settings(), { ...draftFrom(settings()), [key]: "false" }).patch).toEqual({ [key]: false });
+      const older: FleetSettingsView = { ...settings() };
+      delete older[key];
+      expect(reviewDraft(older, draftFrom(older)).patch).toEqual({});
+    }
+  });
+
   it("[TC-PDWEB-467] reads a missing agentHooks as the shipped ON, and sends turning it off", () => {
     const older: FleetSettingsView = { ...settings() };
     delete older.agentHooks;

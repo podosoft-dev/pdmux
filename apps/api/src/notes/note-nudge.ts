@@ -12,7 +12,9 @@ import type { SessionNotesService } from "./session-notes.service";
 /** What the two that put the sentence into a session read of a host. */
 export interface NoteLineHosts {
   /** The scoped lookup (404 out of scope). */
-  get(organizationId: string, id: string, native?: boolean): Promise<Pick<Host, "id" | "lastHeartbeat" | "hookState">>;
+  get(organizationId: string, id: string, native?: boolean): Promise<Pick<Host, "id" | "lastHeartbeat" | "lastSeenAt" | "hookState">>;
+  /** When this process got the host's stored report, in ms; null until one came after a restart. */
+  heartbeatReceivedAt(hostId: string): number | null;
 }
 
 /** The notes were read, or ran out, before the sentence went in. */

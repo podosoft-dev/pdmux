@@ -10,6 +10,7 @@ import { AgentToken } from "../agents/agent-token.entity";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { WorkClaim } from "../claims/work-claim.entity";
 import { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
+import { SessionAutomationChoice } from "../automation/session-automation-choice.entity";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { FileTransfer, FileTransferEntry } from "../file-transfers/file-transfer.entity";
@@ -66,6 +67,7 @@ export const APP_ENTITIES = [
   RepoRef,
   ServiceExposure,
   SessionAutomation,
+  SessionAutomationChoice,
   SessionDispatch,
   UserHostPref,
   UserLayout,

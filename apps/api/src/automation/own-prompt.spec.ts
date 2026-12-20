@@ -17,9 +17,11 @@ import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { interventionAudit } from "./intervention";
 import { submittedAt, type SubmittedRow } from "./own-prompt";
+import { SessionAutomationChoice } from "./session-automation-choice.entity";
 import { SessionAutomation } from "./session-automation.entity";
 import { SessionDispatch } from "./session-dispatch.entity";
 import { SessionDispatchService, type DispatchCaller, type DispatchTarget } from "./session-dispatch.service";
+import type { SwitchCaller } from "./session-switches";
 
 const ORG = "personal:owner";
 const HOST = "11111111-1111-4111-8111-111111111111";
@@ -29,7 +31,7 @@ const OTHER_HOST = "22222222-2222-4222-8222-222222222222";
 const B: DispatchTarget = { backend: "native", sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 /** A session beside `A` on the same server. */
 const C: DispatchTarget = { backend: "tmux", sessionKey: "$8" };
-const caller: DispatchCaller = { id: "user-1", name: "Owner", via: "web" };
+const caller: DispatchCaller & SwitchCaller = { id: "user-1", name: "Owner", via: "web", by: "person" };
 const MINUTE = 60_000;
 /** What an agent says of a prompt it takes for a person's. */
 const PROMPT: MuxHumanInput = { source: "prompt", origin: "typed" };
@@ -69,7 +71,7 @@ async function harness(): Promise<Harness> {
   await db.getRepository(Host).insert([{ id: HOST, organizationId: ORG, label: "lab" }, { id: OTHER_HOST, organizationId: ORG, label: "lab-2" }]);
   const clock = { now: Date.parse("2026-12-16T00:00:00.400Z") };
   const service = new SessionDispatchService(
-    { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+    { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
     new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now, () => undefined),
     { async get(_organizationId, id) { return { id, organizationId: ORG, enabled: true, agentVersion: "0.1.50" } as Host; } },
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS }) },
@@ -109,7 +111,7 @@ async function harness(): Promise<Harness> {
       })));
     },
     async stopped(leaseId) {
-      const held = [...(await service.describe([HOST, OTHER_HOST])).values()].find((session) => session.lease?.leaseId === leaseId);
+      const held = [...(await service.describe(ORG, [HOST, OTHER_HOST].map((id) => ({ id, sessions: [] })))).values()].find((session) => session.lease?.leaseId === leaseId);
       if (!held?.lease) throw new Error("The lease is gone");
       return held.lease.intervenedAt !== null;
     },

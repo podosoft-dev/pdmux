@@ -4,12 +4,15 @@ import type { IngestNoteCalls } from "../../agents/agent-ingest.service";
 import type { AuditEntry } from "../../audit/audit-events";
 import { AutomationSlot } from "../../automation/automation-slot.entity";
 import { AutomationSlots } from "../../automation/automation-slots";
+import { SessionAutomationChoice } from "../../automation/session-automation-choice.entity";
 import { SessionAutomation } from "../../automation/session-automation.entity";
 import { SessionDispatch } from "../../automation/session-dispatch.entity";
 import { SessionDispatchService, sessionKeyOf, type DispatchCaller, type DispatchTarget } from "../../automation/session-dispatch.service";
+import type { SwitchCaller } from "../../automation/session-switches";
 import { HOST_A, HOST_B, ORG } from "../../claims/testing/claims-harness";
 import { AppException } from "../../common/app-exception";
-import { FLEET_SETTING_DEFAULTS } from "../../fleet/fleet-settings";
+import { FleetSetting } from "../../fleet/fleet-setting.entity";
+import { FleetSettingsService } from "../../fleet/fleet-settings.service";
 import { Host } from "../../hosts/host.entity";
 import { PdmuxNotices } from "../../notifications/pdmux-notices";
 import { PersonalFeed } from "../../notifications/personal-feed";
@@ -21,9 +24,10 @@ import type { NoteWaiting } from "../note-waiting";
 import type { NoteWake } from "../note-wake";
 import { SessionNote, SessionNoteMute } from "../session-note.entity";
 import type { NoteSender } from "../session-notes.service";
+import { wakeDefaultSince } from "../wake-default";
 import { notesHarness, type NotesHarness } from "./notes-harness";
 
-export const person: DispatchCaller = { id: "u-member", name: "Pat", via: "web" };
+export const person: DispatchCaller & SwitchCaller = { id: "u-member", name: "Pat", via: "web", by: "person" };
 
 /** Another session of the organization, as `SessionNotesService.sessionSender` names it. */
 export const writer = (name: string, hostId = HOST_B, key = "$9"): NoteSender => ({ kind: "session", key: sessionSenderKey({ hostId, backend: "tmux", sessionKey: key }), name: `${name} (build-02)`, sessionName: name });
@@ -48,7 +52,13 @@ export interface CallsHarness extends NotesHarness, CallsProcess {
   typed: { to: string; text: string }[];
   frames: AgentDownstream[];
   audited: AuditEntry[];
-  state: { serverOn: boolean; paused: boolean; connected: boolean };
+  /**
+   * `takesInput`: the host's own `"dispatch"` setting. `serverSince`: when the server's own switch was turned on.
+   * `hostBehindMs`: how far the hosts' clocks are behind the server's; what a beat says is then theirs.
+   */
+  state: { serverOn: boolean; serverSince: number; paused: boolean; connected: boolean; takesInput: boolean; hostBehindMs: number };
+  /** The organizations' settings as stored, the two defaults of a session's switches among them. */
+  settings: FleetSettingsService;
   /** What the agent sees when it looks, if that is not what it last reported: the report is seconds old. */
   live: Map<string, string>;
   /** Another API process over the same database, or this one after a restart. */
@@ -84,7 +94,9 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   const typed: { to: string; text: string }[] = [];
   const frames: AgentDownstream[] = [];
   const audited: AuditEntry[] = [];
-  const state = { serverOn: true, paused: false, connected: true };
+  const state = { serverOn: true, serverSince: 0, paused: false, connected: true, takesInput: true, hostBehindMs: 0 };
+  const settings = new FleetSettingsService(db.getRepository(FleetSetting), () => clock.now);
+  const received = new Map<string, number>();
   const live = new Map<string, string>();
   const hosts = {
     async get(organizationId: string, id: string): Promise<Host> {
@@ -92,18 +104,24 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
       if (!host) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
       return host;
     },
+    heartbeatReceivedAt: (id: string): number | null => received.get(id) ?? null,
   };
   const answers: (() => Promise<void>)[] = [];
   const process = (): CallsProcess => {
     const queued: string[] = [];
     const dispatch: SessionDispatchService = new SessionDispatchService(
-      { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+      { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
       new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
       hosts,
-      { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: state.paused }) },
+      {
+        resolve: async (organizationId) => {
+          const stored = await settings.resolve(organizationId);
+          return { ...stored, automationPaused: stored.automationPaused || state.paused };
+        },
+      },
       {
         isConnected: () => state.connected,
-        terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }) as AgentTerminalAbility,
+        terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: state.takesInput }) as AgentTerminalAbility,
         sendToHost: (hostId, frame) => {
           frames.push(frame);
           if (frame.type === "dispatch") answers.push(() => answer(dispatch, hostId, frame.dispatch));
@@ -123,7 +141,8 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
       notes: h.notes, hosts, dispatches: dispatch, notices, now: () => clock.now, waitMs: 50,
       ingest: { setNoteCalls: (given) => { calls.splice(0, calls.length, ...given); } },
       audit: async (entry) => { audited.push(entry); },
-      repos: { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+      defaultSince: wakeDefaultSince(settings, async () => (state.serverOn ? state.serverSince : null)),
+      repos: { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch) },
     });
     return { dispatch, waiting, wake, nudge, calls, feed, notified, queued };
   };
@@ -142,16 +161,20 @@ export async function callsHarness(retentionDays = 30): Promise<CallsHarness> {
   };
   const first = process();
   const base = Object.assign(h, first, {
-    typed, frames, audited, state, live, process,
+    typed, frames, audited, state, settings, live, process,
     async beat(hostId: string, sessions: MuxSession[], on: CallsProcess = first): Promise<void> {
       await h.report(hostId, sessions);
-      const host = await db.getRepository(Host).findOneByOrFail({ id: hostId });
+      const reportedAt = Math.floor((clock.now - state.hostBehindMs) / 1000);
+      await db.getRepository(Host).update({ id: hostId }, { lastHeartbeat: { ts: reportedAt, sessions } as never, lastSeenAt: new Date(clock.now) });
+      received.set(hostId, clock.now);
+      const { id, label, organizationId } = await db.getRepository(Host).findOneByOrFail({ id: hostId });
       for (const session of sessions) {
         const backend = session.backend ?? "tmux";
         live.delete(sessionSenderKey({ hostId, backend, sessionKey: sessionKeyOf(session, backend) ?? "" }));
       }
+      await on.dispatch.noteHeartbeat(hostId, sessions);
       await h.notes.noteHeartbeat(hostId, sessions);
-      for (const calls of on.calls) await calls.noteHeartbeat(host, sessions);
+      for (const calls of on.calls) await calls.noteHeartbeat({ id, label, organizationId, reportedAt, receivedAt: clock.now }, sessions);
     },
     async drain(on: CallsProcess = first): Promise<void> {
       while (on.queued.length > 0 || answers.length > 0) {
@@ -175,3 +198,8 @@ export async function closeCalls(open: CallsHarness[]): Promise<void> {
 }
 
 export { HOST_A, HOST_B, ORG };
+
+/** An organization where sessions nobody decided for take nothing, as every one did until these defaults were there. */
+export async function closedByDefault(h: CallsHarness, organizationId = ORG): Promise<void> {
+  await h.settings.update(organizationId, { automatedInputDefault: false, wakeOnNotesDefault: false });
+}

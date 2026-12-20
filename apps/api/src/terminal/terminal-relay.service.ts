@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import {
   safeParse,
   terminalClientFrameSchema,
+  type MuxSession,
   type TerminalClientFrame,
   type TerminalServerFrame,
 } from "@pdmux/protocol";
@@ -192,6 +193,27 @@ export class TerminalRelayService {
     if (pane.waiting) return;
     if (pane.grant && !allowedThroughShare(pane.grant, frame)) return;
     this.forward(connection, { ...frame, termId: pane.agentTermId });
+  }
+
+  /**
+   * The views with the panes open through this relay counted in `attached`. A host counts its viewers once per report,
+   * so a session somebody opened a moment ago still reads 0 there, and would look like one nobody is at. Never fewer
+   * than the host said: it also counts what does not come through here, such as a person's own tmux client.
+   */
+  countOpenPanes<View extends { id: string; sessions: MuxSession[] }>(views: View[]): View[] {
+    const open = new Map<string, Pane["open"]["target"][]>();
+    for (const { hostId, panes } of this.connections.values()) {
+      if (panes.size > 0) open.set(hostId, [...(open.get(hostId) ?? []), ...[...panes.values()].map((pane) => pane.open.target)]);
+    }
+    return views.map((view) => {
+      const targets = open.get(view.id);
+      if (!targets) return view;
+      const sessions = view.sessions.map((session) => {
+        const panes = targets.filter((target) => showsSession(target, session)).length;
+        return panes > session.attached ? { ...session, attached: panes } : session;
+      });
+      return { ...view, sessions };
+    });
   }
 
   /** The panes of a connection opened through a team share, with the session each names now, its target and whether it reads only. */
@@ -549,6 +571,14 @@ export class TerminalRelayService {
   connectionCount(): number {
     return this.connections.size;
   }
+}
+
+/** Whether a pane's target is this session: by its id once the agent named it, by its name until then. */
+function showsSession(target: Pane["open"]["target"], session: MuxSession): boolean {
+  const native = target.backend === "native";
+  if (target.kind !== "session" || native !== (session.backend === "native")) return false;
+  const id = native ? target.sessionId : target.tmuxId;
+  return id ? id === (native ? session.sessionId : session.tmuxId) : target.session === session.name;
 }
 
 /**

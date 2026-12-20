@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { announce, API, CART, everyKind, hostSays, idle, left, notify, read, serve, type Found, type Server } from "./server";
+import { announce, API, CART, everyKind, hostSays, idle, left, notify, read, serve, shownAutomation, type Found, type Server } from "./server";
 import type { HostState } from "./shell.svelte";
 
 /**
@@ -268,7 +268,7 @@ test("[TC-PDCOORD-190] what comes under the notes shows, also when it comes befo
 
 test("[TC-PDCOORD-198] the switch that lets a note wake the session says what it allows, and waits for automated input", async ({ page }) => {
   const server = await serve(page, everyKind());
-  const automation = (): HostState => says("idle", { automation: server.automation.enabled ? { ...server.automation, lease: null, pending: null } : undefined });
+  const automation = (): HostState => says("idle", { automation: { ...shownAutomation(server), lease: null, pending: null } });
   const open = async (): Promise<void> => {
     await page.locator("[data-pdmux-pane-more]").click();
     await expect(page.getByTestId("pane-actions-menu")).toBeVisible();
@@ -281,15 +281,15 @@ test("[TC-PDCOORD-198] the switch that lets a note wake the session says what it
   await expect(wake).toHaveAttribute("aria-checked", "false");
   await expect(note).toHaveText("Allow automated input first.");
   await page.locator("[data-pdmux-automation-switch]").click();
-  await expect.poll(() => server.automation).toEqual({ enabled: true, wakeOnNotes: false });
+  await expect.poll(() => server.automation).toMatchObject({ enabled: true, wakeOnNotes: false });
   await hostSays(page, automation());
   await open();
-  // Off until a person turns it on, also once automated input is allowed.
+  // The organization's default is off here, so it stays off once automated input is on.
   await expect(wake).toHaveAttribute("aria-checked", "false");
   await expect(note).toHaveText("Other sessions can then make this one work, at most 3 times until somebody types here.");
   await expect(wake).toHaveAttribute("aria-describedby", (await note.getAttribute("id"))!);
   await wake.click();
-  await expect.poll(() => server.automation).toEqual({ enabled: true, wakeOnNotes: true });
+  await expect.poll(() => server.automation).toMatchObject({ enabled: true, wakeOnNotes: true });
   await hostSays(page, automation());
   await open();
   await expect(wake).toHaveAttribute("aria-checked", "true");
@@ -298,7 +298,7 @@ test("[TC-PDCOORD-198] the switch that lets a note wake the session says what it
     { backend: "tmux", tmuxId: "$3", wakeOnNotes: true },
   ]);
   // Turned off elsewhere since: the page says that it did not work, and the switch is as it was.
-  server.automation = { enabled: false, wakeOnNotes: false };
+  server.automation = { ...server.automation, enabled: false };
   await hostSays(page, says("idle", { automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null } }));
   await wake.click();
   await expect(page.getByText("Could not change whether notes wake this session")).toBeVisible();

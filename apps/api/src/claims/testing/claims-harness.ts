@@ -85,7 +85,7 @@ export async function claimsHarness(options: { notices?: boolean; compare?: Clai
   return {
     db, service, clock, published, notices,
     async report(hostId, sessions) {
-      await hosts.update({ id: hostId }, { lastHeartbeat: { sessions } as never });
+      await hosts.update({ id: hostId }, { lastHeartbeat: { ts: Math.floor(clock.now / 1000), sessions } as never });
     },
     rows: () => db.getRepository(WorkClaim).find({ order: { repoKey: "ASC", ownerName: "ASC" } }),
     async close() {

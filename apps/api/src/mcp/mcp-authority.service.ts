@@ -1,6 +1,7 @@
 import { DataSource } from "typeorm";
 
-import { isAdmin, mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
+import { AppException } from "../common/app-exception";
+import { assertCanManageFleet, isAdmin, mcpCeilingFor, type ScopedSession } from "../fleet/session-scope";
 import type { McpTier } from "./mcp-tier";
 
 /**
@@ -108,24 +109,37 @@ export class McpAuthorityService {
     return user !== null && isAdmin({ user: { id: userId, role: user.role } });
   }
 
+  /**
+   * Refuses whoever `PUT /fleet/settings` refuses, with its answer: the same guard, over this person's standing now and
+   * the key's own tier. ⚠ NOT CACHED: a tool that changes what every session of the organization takes asks it, and a
+   * demotion must take effect on the next call.
+   */
+  async assertMayManageFleet(key: { userId: string; scopeId: string; keyId: string; tier: McpTier }): Promise<void> {
+    const session = await this.standing(key.userId, key.scopeId);
+    if (!session) throw new AppException("FLEET_ADMIN_REQUIRED", "Fleet administrator access is required", 403);
+    assertCanManageFleet({ ...session, apiKey: { keyId: key.keyId, tier: key.tier === "operate" ? "write" : key.tier } });
+  }
+
   private async compute(userId: string, scopeId: string): Promise<McpTier | null> {
+    const session = await this.standing(userId, scopeId);
+    return session ? mcpCeilingFor(session) : null;
+  }
+
+  /** The person in that scope, as a signed-in session of theirs there would be; null when they have no standing in it. */
+  private async standing(userId: string, scopeId: string): Promise<ScopedSession | null> {
     const user = await this.user(userId);
     if (!user) return null;
 
     // A personal scope IS its owner. A token whose scope names somebody else's
     // personal fleet is not a thing that can legitimately exist.
     if (scopeId.startsWith("personal:")) {
-      return scopeId === `personal:${userId}` ? "admin" : null;
+      return scopeId === `personal:${userId}` ? { user: { id: userId, role: user.role }, session: {} } : null;
     }
 
     if (!(await this.isMember(userId, scopeId))) return null;
 
     // Rebuilt rather than reimplemented: one rule, in `session-scope.ts`.
-    const session: ScopedSession = {
-      user: { id: userId, role: user.role },
-      session: { activeOrganizationId: scopeId },
-    };
-    return mcpCeilingFor(session);
+    return { user: { id: userId, role: user.role }, session: { activeOrganizationId: scopeId } };
   }
 
   private async user(userId: string): Promise<{ role: string | null } | null> {

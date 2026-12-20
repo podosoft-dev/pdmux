@@ -237,6 +237,7 @@ export class SessionNotesService {
         senderSessionName: nameLine(from.sessionName ?? "") || null,
         senderUnreported: from.unreported ? true : null,
         kind: options.kind ?? "text",
+        wakesByDefault: true,
         ...fresh,
       });
       const stored = await notes.save(row);

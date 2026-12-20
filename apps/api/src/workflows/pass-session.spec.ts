@@ -27,7 +27,7 @@ async function fleet(): Promise<Fleet> {
   const free = new Set([FIRST]);
   const view = (id: string): HostView => ({
     id, label: id.slice(0, 2), online: true, enabled: true, tags: [], agentVersion: "0.1.50", capabilities: ["files"], resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
-    sessions: free.has(id) ? [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, lease: null, pending: null } }] : [],
+    sessions: free.has(id) ? [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } }] : [],
   }) as unknown as HostView;
   const f = await engineRun({
     hosts: { list: async () => [FIRST, SECOND].map(view), getView: async (_organizationId: string, id: string) => view(id), getById: async () => ({ organizationId: ORG }), heartbeatReceivedAt: () => f.clock.now } as never,

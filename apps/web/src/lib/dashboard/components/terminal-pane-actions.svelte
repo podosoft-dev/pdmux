@@ -82,6 +82,8 @@
   /** The switch's own value while the request runs; the next host read replaces it. */
   let pending = $state<boolean | null>(null);
   const allowed = $derived(pending ?? automation?.enabled ?? false);
+  /** ⚠ NOT "OFF": a session just opened is not in its host's report yet, so what it takes is not known here for some seconds. */
+  const unread = $derived(automation === undefined);
   /**
    * "Wake it when a note arrives". Not where this person cannot turn it on: a session of a team's share (the server asks
    * for the organization's own people), or a server too old to know it, which answers an allowed session without the field.
@@ -95,14 +97,9 @@
   /** The status line when a run holds the session: the run's own sentence (dry-run form too), its label isolated for direction. */
   const runHeldLine = $derived(holdingRun ? fmt(holdingRun.dryRun ? i18n.t.pdmux.pane.runHeldDry : i18n.t.pdmux.pane.runHeld, { label: joinIsolated([holdingRun.label], "") }) : null);
   const automationLabel = $derived(automationText(automation, i18n.t.pdmux.pane.automation.state, i18n.t.pdmux.pane.automation.stopped, i18n.t.humanInput, i18n.t.pdmux.pane.automation.run));
-  /**
-   * ⚠ NOT "ALLOWED" ON A PHONE: at 320px the badge took 30px from the session name, and
-   * a standing permission is the one state nobody needs to see at a glance — the menu
-   * still shows it as a checked row. Waiting, held and stepped-in stay.
-   */
   // ⚠ A run's chip in the head says who holds the session, so the lock beside it is not drawn: it took 52px of a
   // four-pane tablet head and with it the "+N" (2026-12-14). The menu and the head's name still say it is held.
-  const showBadge = $derived(automationNow !== null && !(compact && automationNow === "allowed") && !(holdingRun !== null && automationNow === "leased"));
+  const showBadge = $derived(automationNow !== null && !(holdingRun !== null && automationNow === "leased"));
   /**
    * "Fit to this screen", on a phone. The desktop head draws it inside the pane's line (`@pdmux/ui`
    * fits it there); a phone has no pane head, so the header's slot for the pane's buttons holds it.
@@ -173,7 +170,7 @@
               {...props}
               role="img"
               variant={automationNow === "intervened" ? "destructive" : "outline"}
-              class="mx-0.5 px-1.5 {automationNow === 'allowed' ? 'text-muted-foreground' : ''}"
+              class="mx-0.5 px-1.5"
               aria-label={automationLabel}
               data-pdmux-automation={automationNow}
             >
@@ -351,14 +348,15 @@
           </DropdownMenu.Item>
         {/if}
         {#if nameable && host}
-          {#if automationNow && automationNow !== "allowed"}
+          {#if automationNow || unread}
             <DropdownMenu.Label class="text-xs font-normal break-words whitespace-normal text-muted-foreground" data-pdmux-automation-note>
-              {automationNow === "leased" && runHeldLine ? runHeldLine : automationLabel}
+              {unread ? i18n.t.pdmux.pane.automation.unread : automationNow === "leased" && runHeldLine ? runHeldLine : automationLabel}
             </DropdownMenu.Label>
           {/if}
           <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
             checked={allowed}
-            disabled={pending !== null}
+            indeterminate={unread}
+            disabled={unread || pending !== null}
             onCheckedChange={(next) => void setAllowed(next)}
             data-pdmux-automation-switch
           >
@@ -367,6 +365,7 @@
           {#if wakeShown}
             <DropdownMenu.CheckboxItem class="pointer-coarse:min-h-11"
               checked={wakes}
+              indeterminate={unread}
               disabled={!allowed || pending !== null || wakePending !== null}
               onCheckedChange={(next) => void setWake(next)}
               aria-describedby={wakeNoteId}
@@ -375,7 +374,7 @@
               <BellRingIcon class="mr-2 size-4" />{i18n.t.pdmux.pane.automation.wake.allow}
             </DropdownMenu.CheckboxItem>
             <DropdownMenu.Label id={wakeNoteId} class="pt-0 pl-9 text-xs font-normal break-words whitespace-normal text-muted-foreground" data-pdmux-wake-note>
-              {allowed ? i18n.t.pdmux.pane.automation.wake.what : i18n.t.pdmux.pane.automation.wake.needs}
+              {allowed || unread ? i18n.t.pdmux.pane.automation.wake.what : i18n.t.pdmux.pane.automation.wake.needs}
             </DropdownMenu.Label>
           {/if}
           {#if holdingRun}

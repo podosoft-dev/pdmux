@@ -90,7 +90,7 @@ function failure(error: unknown): ToolResult {
  * the descriptions say so, so a model does not "fill in" the gap from memory.
  */
 const SESSIONS_DESCRIPTION = (subject: string) =>
-  `Terminal multiplexer sessions on ${subject} right now, with attached-client and window counts. An idle CLI's activity.background counts what it left running (agents: subagents, others: commands and the rest; absent when the CLI did not say): with agents above 0 it goes on by itself. Read-only. When the host is not online (online: false) the list is empty and the sessions are unknown — not "none running".`;
+  `Terminal multiplexer sessions on ${subject} right now, with attached-client and window counts. An idle CLI's activity.background counts what it left running (agents: subagents, others: commands and the rest; absent when the CLI did not say): with agents above 0 it goes on by itself. automation says whether automated input may go into the session (enabled) and whether a note that waits wakes it (wakeOnNotes), each chosen for that session (session) or by the organization's default (organization), and whether a lease holds it. Read-only. When the host is not online (online: false) the list is empty and the sessions are unknown — not "none running".`;
 const USAGE_DESCRIPTION = (subject: string) =>
   `Which coding CLIs run on ${subject} and how much of each budget is left (remainingPct, with each window's resetsAt). Read-only. Empty with online: false when the host is not online; a window that already reset is left out.`;
 const METRICS_DESCRIPTION = (subject: string) =>
@@ -443,7 +443,7 @@ function registerFleetTools(
     "session_find_free",
     {
       description:
-        "Sessions you could hand work to right now: automated input allowed by a person, no lease, nothing queued. `want: idle` finds an AI CLI waiting for a prompt (for session_send), not one whose subagents still work; `want: shell` finds an empty shell (for session_start_agent). Read-only. Each row carries the backend and sessionId or tmuxId the session_* tools take.",
+        "Sessions that are there for you to take: free right now (no lease, nothing queued), and offered. Offered means somebody switched automated input on for that very session. One that is on only by the organization's default is never listed: a conversation is somebody's own, and a shell may have half a command typed in it, which would run with what you start there. So an empty list does not mean input is off: a session the person names takes session_send all the same. To offer one, switch automated input off and on again in its pane menu, or session_automation_set with enabled: true. `want: idle` finds an AI CLI waiting for a prompt (for session_send), not one whose subagents still work; `want: shell` finds a shell with nothing running in it (for session_start_agent). Read-only. Each row carries the backend and sessionId or tmuxId the session_* tools take.",
       inputSchema: {
         want: z.enum(["idle", "shell"]),
         hostId: HOST_ID.optional(),
@@ -461,6 +461,16 @@ function registerFleetTools(
       inputSchema: { dispatchId: z.string().uuid() },
     },
     ({ dispatchId }) => call(() => gateway.dispatchStatus(dispatchId)),
+  );
+
+  server.registerTool(
+    "automation_defaults_get",
+    {
+      description:
+        "What every session nobody decided for follows in this organization: automatedInput (whether API keys, workflows and MCP may type into it) and wakeOnNotes (whether a note that waits may wake it). Both are on unless an administrator turned them off. host_sessions says what holds for each session and where it comes from. Read-only, any tier.",
+      inputSchema: {},
+    },
+    () => call(() => gateway.automationDefaults()),
   );
 
   registerWorkflowTools(server, gateway, tier, options.origin, options.canApprove);
@@ -781,7 +791,13 @@ export function createPdmuxMcpServer(options: PdmuxMcpServerOptions): McpServer 
         "when something must run ON a machine these tools hand you the exact command and YOU run it from " +
         "your own shell, asking the user for access if you do not already have it. A host's `address` is " +
         "operator context only, never somewhere pdmux connects. Destructive tools answer a call without " +
-        "`confirm: true` by describing what they would destroy.",
+        "`confirm: true` by describing what they would destroy. Automated input is on for every session by " +
+        "default, a person's own included, so the session_* tools can type into an idle AI CLI, start a program in " +
+        "a shell and press keys in a native session in any state: do it only where the person asked you to. What " +
+        "picks a session by itself (session_find_free, a workflow's session.pick) takes only a session somebody " +
+        "switched it on for. To keep one session out, session_automation_set with enabled: false; to keep out every " +
+        "session nobody decided for, an administrator's automation_defaults_set. " +
+        "A note left for an idle session wakes it too, unless wakeOnNotes is false there.",
     },
   );
   registerFleetTools(server, options.gateway, { ...options, canApprove: options.canApprove === true });
@@ -804,16 +820,19 @@ const SESSION_REF = {
 };
 
 /**
- * ⚠ THESE TYPE INTO A PERSON'S TERMINAL. They reach only a session a person allowed
- * (the pane menu's automated-input switch) and the agent writes only while the
- * session is still what it judged; every refusal comes back with a code.
+ * ⚠ THESE TYPE INTO A PERSON'S TERMINAL. They reach every session whose automated input is on,
+ * which is the default (`AUTOMATION_NOTE`), and the agent writes only while the session is
+ * still what it judged; every refusal comes back with a code.
  */
+const AUTOMATION_NOTE =
+  "Works where automated input is on, which is the default for every session, a person's own included; a session or an organization where it is off answers SESSION_AUTOMATION_OFF. That is somebody's choice: ask before you turn it on with session_automation_set. Where a person switched a session off, only a person or an admin key can switch it on again (AUTOMATION_OFF_BY_PERSON).";
+
 function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tier: PdmuxTier): void {
   server.registerTool(
     "session_send",
     {
       description:
-        "Paste a prompt into an AI CLI that is idle in a session, and press Enter unless submit is false. Refused, with nothing typed, when the session is busy, a person is typing, or the program changed. Only sessions a person allowed for automated input; find them with session_find_free. Returns the outcome, or status sent with a dispatchId when it takes longer than about 20 s.",
+        "Paste a prompt into an AI CLI that is idle in a session, and press Enter unless submit is false. Refused, with nothing typed, when the session is busy, a person is typing, or the program changed. " + AUTOMATION_NOTE + " Find a session with session_find_free. A tmuxId names another session once its tmux server restarted, so read host_sessions again before you reuse one. Returns the outcome, or status sent with a dispatchId when it takes longer than about 20 s.",
       inputSchema: {
         ...SESSION_REF,
         text: z.string().min(1).max(4084).describe("The prompt. Plain text and newlines; no control characters"),
@@ -828,7 +847,7 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     "session_start_agent",
     {
       description:
-        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. permissionMode plan has it write a plan and ask before changing anything; a program without plan arguments, or a host whose agent is older than 0.1.47, refuses it. permissionMode planBypass starts it in plan mode with bypass on offer: approving the plan with the dialog's first choice switches the session to bypass, so it needs an admin token too, and an agent of 0.1.48 or newer. permissionMode auto starts the CLI's own auto mode (Claude Code): fewer questions, because the CLI judges each command itself; it may stop a risky command but also runs one the prompt asks for, so put what must not happen without a person behind an approval step. It needs an agent of 0.1.49 or newer and operate; where the CLI cannot use it (some models, plans and administrators do not allow it) the CLI starts in the mode that asks, without an error, and the result's activity then has permissionMode "default". permissionMode default starts the CLI in its mode that asks before acting, by that mode's flag, whatever the CLI's own default is; a program with no such flag (opencode), or a host whose agent is older, starts it in its own default mode, which is auto on some Claude Code accounts. permissionMode cli starts the CLI with no permission flag, so its own settings and the account's decide whether it asks (never, on some accounts); a host whose agent is older than 0.1.52 is sent default in its place, which such an agent starts with no flag too. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
+        `Start an AI CLI (claude, codex, opencode …) in an empty shell session, with the model, effort and permission mode given, and wait until it is ready for a prompt. Then send work with session_send. ${AUTOMATION_NOTE} permissionMode bypass runs it without asking before any action, so it needs an admin token${allows(tier, "admin") ? "" : " (this one is not)"}. permissionMode plan has it write a plan and ask before changing anything; a program without plan arguments, or a host whose agent is older than 0.1.47, refuses it. permissionMode planBypass starts it in plan mode with bypass on offer: approving the plan with the dialog's first choice switches the session to bypass, so it needs an admin token too, and an agent of 0.1.48 or newer. permissionMode auto starts the CLI's own auto mode (Claude Code): fewer questions, because the CLI judges each command itself; it may stop a risky command but also runs one the prompt asks for, so put what must not happen without a person behind an approval step. It needs an agent of 0.1.49 or newer and operate; where the CLI cannot use it (some models, plans and administrators do not allow it) the CLI starts in the mode that asks, without an error, and the result's activity then has permissionMode "default". permissionMode default starts the CLI in its mode that asks before acting, by that mode's flag, whatever the CLI's own default is; a program with no such flag (opencode), or a host whose agent is older, starts it in its own default mode, which is auto on some Claude Code accounts. permissionMode cli starts the CLI with no permission flag, so its own settings and the account's decide whether it asks (never, on some accounts); a host whose agent is older than 0.1.52 is sent default in its place, which such an agent starts with no flag too. needs-attention with START_WAITING means the CLI is asking something first (such as trusting the folder): read the screen.`,
       inputSchema: {
         ...SESSION_REF,
         program: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/).describe("The AI CLI, such as claude, codex or opencode"),
@@ -845,7 +864,7 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
   server.registerTool(
     "session_screen",
     {
-      description: "Read what a session's screen shows now, as plain text rows. Only sessions a person allowed for automated input. A lease on the session does not stop a read: it holds input, not the screen.",
+      description: "Read what a session's screen shows now, as plain text rows. " + AUTOMATION_NOTE + " A lease on the session does not stop a read: it holds input, not the screen.",
       inputSchema: SESSION_REF,
     },
     ({ hostId, backend, sessionId, tmuxId, leaseId }) =>
@@ -881,24 +900,29 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     "session_automation_set",
     {
       description:
-        "Allow or stop automated input into one session, as the pane menu's switch does. Off also ends any lease on it. Allowing it lets session_send, session_start_agent, session_screen and session_send_keys reach that session, so do it only when the person asked for it.",
+        "Switch one session's automated input (enabled), its wake on a note (wakeOnNotes), or both, as the pane menu does, and answer how both stand and where each comes from: session (somebody chose it for this one) or organization (the default). Both are on by default. enabled: false keeps API keys, workflows and MCP out of this session, yours included, and ends any lease on it; wakeOnNotes: false leaves it asleep when a note waits. What is chosen here stays whatever the default becomes; a tmux session's choice ends with the session. A wake needs automated input on (SESSION_AUTOMATION_OFF). What a person switched off stays off for an operate key: enabled: true or wakeOnNotes: true then answers AUTOMATION_OFF_BY_PERSON, and the person switches it on in the pane menu, or an admin key does when the person asked for it. What a key switched off, any operate key can switch on again. Operate tier. For every session at once: automation_defaults_set.",
       inputSchema: {
         hostId: HOST_ID,
         backend: SESSION_REF.backend,
         sessionId: SESSION_REF.sessionId,
         tmuxId: SESSION_REF.tmuxId,
-        enabled: z.boolean(),
+        enabled: z.boolean().optional().describe("Whether automated input may go into the session; omit to leave it"),
+        wakeOnNotes: z.boolean().optional().describe("Whether a note that waits may wake the session; omit to leave it"),
       },
     },
-    ({ hostId, backend, sessionId, tmuxId, enabled }) =>
-      call(() => gateway.sessionAutomationSet({ hostId, backend, sessionId, tmuxId }, enabled)),
+    ({ hostId, backend, sessionId, tmuxId, enabled, wakeOnNotes }) =>
+      call(() =>
+        gateway.sessionAutomationSet({ hostId, backend, sessionId, tmuxId }, {
+          ...(enabled === undefined ? {} : { enabled }),
+          ...(wakeOnNotes === undefined ? {} : { wakeOnNotes }),
+        })),
   );
 
   server.registerTool(
     "session_create",
     {
       description:
-        "Create a named session on a host, as opening a new terminal in the dashboard does, and return its sessionId. Nothing runs in it but the host's shell, and nobody is attached when this returns; the session stays until it is closed. Automated input is off in a new session: a person allows it (or session_automation_set). Refused with SESSION_EXISTS when the host already has a session of that name.",
+        "Create a named session on a host, as opening a new terminal in the dashboard does, and return its sessionId. Nothing runs in it but the host's shell, and nobody is attached when this returns; the session stays until it is closed. Automated input into it and the wake on a note follow the organization's defaults, which are on unless an administrator turned them off (automation_defaults_get). Refused with SESSION_EXISTS when the host already has a session of that name.",
       inputSchema: {
         hostId: HOST_ID,
         name: z.string().regex(SESSION_NAME).describe("1-32 letters, digits, - or _"),
@@ -911,7 +935,7 @@ function registerSessionTools(server: McpServer, gateway: PdmuxFleetGateway, tie
     "session_send_keys",
     {
       description:
-        `Press up to ${SESSION_KEYS_MAX} keys in a native session, in order: answer a prompt (y, n, a digit, enter), move through a menu (arrows, tab) or back out (escape). Only these keys exist here; text goes through session_send. Only sessions a person allowed for automated input. ⚠ THIS TYPES AS A PERSON WOULD, through a terminal: it is recorded as a person's input, so a lease on the session (yours included) stops taking dispatches (LEASE_INTERVENED), and a workflow step waiting on that session reads it as a person carrying on. The screen keeps its size.`,
+        `Press up to ${SESSION_KEYS_MAX} keys in a native session, in order: answer a prompt (y, n, a digit, enter), move through a menu (arrows, tab) or back out (escape). Only these keys exist here; text goes through session_send. ${AUTOMATION_NOTE} ⚠ THIS TYPES AS A PERSON WOULD, through a terminal: it is recorded as a person's input, so a lease on the session (yours included) stops taking dispatches (LEASE_INTERVENED), and a workflow step waiting on that session reads it as a person carrying on. The screen keeps its size.`,
       inputSchema: {
         hostId: HOST_ID,
         sessionId: z.string().uuid().describe("A native session's id, from host_sessions"),
@@ -1097,6 +1121,23 @@ const NOTIFY_SETTINGS = z
  * locked itself and every other client out with no way to say so.
  */
 function registerAdminTools(server: McpServer, gateway: PdmuxFleetGateway): void {
+  server.registerTool(
+    "automation_defaults_set",
+    {
+      description:
+        "Turn automated input (automatedInput) or the wake on a note (wakeOnNotes) on or off for every session nobody decided for, as the Automation section of the fleet settings does. automatedInput: false keeps API keys, workflows and MCP out of all of them at once, yours included; a session somebody switched on stays on, and one somebody switched off stays off. Turning it on lets every operate key, workflow and MCP client of the organization type into its idle AI CLIs. Turning either on wakes no session for a note that came before. Admin tier, and only a person who may change the fleet settings (FLEET_ADMIN_REQUIRED). Do it only when the person asked for it.",
+      inputSchema: {
+        automatedInput: z.boolean().optional().describe("Omit to leave it"),
+        wakeOnNotes: z.boolean().optional().describe("Omit to leave it"),
+      },
+    },
+    ({ automatedInput, wakeOnNotes }) =>
+      call(() =>
+        gateway.automationDefaultsSet({
+          ...(automatedInput === undefined ? {} : { automatedInput }),
+          ...(wakeOnNotes === undefined ? {} : { wakeOnNotes }),
+        })),
+  );
   server.registerTool(
     "app_flags_get",
     {
@@ -1321,6 +1362,7 @@ const DEFINITION = z
       "Its steps read {{ end.status }}, {{ end.code }}, {{ end.message }} and {{ end.nodeId }} (the step that ended the run) beside inputs and nodes; no edge joins them to the main steps. " +
       "A notify message over 4,000 characters is cut and says so; the full text is in the step's output (not shown to a read-tier key), and the notification links to the run. " +
       "A notify step says it only needs saying once in a while with a key (a template, up to 200 characters) and minIntervalMinutes (1 to 43200), both or neither: a notification whose key sent less than that long ago is held back, the step still succeeds, and the message may name {{ notify.held }}, how many were held since the last one sent. The same key in another workflow is independent. " +
+      "session.pick takes what session_find_free lists, and waits while there is none: only a session somebody switched automated input on for (its pane menu: off and on again, or session_automation_set with enabled: true). keepFree counts the same sessions. " +
       "To end the AI CLI in a session, use an agent.stop step, not a prompt that says /exit: config session (the pick's id) and interrupt (true presses the CLI's stop key once when it is working; without it the step waits for the turn to end), with the node's timeoutMs (60 s when left out). It types the program's own exit command and takes success only once the host reports the session back at its shell; a session already there succeeds with nothing typed and alreadyStopped true. It never answers a question, so one that is open (STOP_ASKING) or comes after the exit command (STOP_ASKED) takes failure, like text a person left in the input box (STOP_DRAFT); after its stop key it says what the key caused: a question the key refused as it opened (STOP_QUESTION_REFUSED, no exit command sent, refusedTool in the output when known) and the run's own prompt the CLI put back in its input box (STOP_PROMPT_RETURNED), neither tried again; a program with no known exit command fails STOP_NO_COMMAND until its definition in AI program settings names one. The run still holds the session afterwards, and it is not a clean-up step. " +
       "To hand a run over to a person instead of failing it, end a path with a handoff step (config message, and localized: { ko: { message } } for more languages); nothing follows it, it is not a clean-up step, and reaching it ends the run as handed-over with its sessions left as they are and no clean-up. " +
       "To send every step's open branch to one place instead of drawing an edge from each, set defaults: { any: { failure: \"blocked\" }, kinds: { \"agent.wait\": { waiting: \"ask\" } } } (branch name to node id; kinds wins over any, and a step's own edge for that branch wins over both). A default is never for success, never leads to the clean-up or the trigger, and never applies to its target or to a step its target leads to; a run takes it like a drawn edge. Defaults do not count toward the 200-edge limit. " +
@@ -1547,7 +1589,7 @@ function registerWorkflowTools(server: McpServer, gateway: PdmuxFleetGateway, ti
         "templates that read it, and a session it picked is taken again now. nodeId and every step after it run again. " +
         "Refused, making nothing: a step before nodeId did not finish (CONTINUE_NOT_READY), another branch the old run did not finish would run " +
         "(CONTINUE_BRANCH_OPEN), nodeId reads something nothing carried supplies (CONTINUE_REFERENCE_UNRESOLVED), or a carried session is gone or " +
-        "held by someone else (SESSION_TAKEN) or a person typed into it, while the run held it or since (LEASE_INTERVENED: only a person can go on, on the run's page; tell them). " +
+        "held by someone else (SESSION_TAKEN), may be another tmux session with the same number by now (SESSION_MAY_BE_ANOTHER: the message says what a person can do) or a person typed into it, while the run held it or since (LEASE_INTERVENED: only a person can go on, on the run's page; tell them). " +
         "A nodeId that types into a session or starts a program there needs confirm — without it you get the session it would type into and the " +
         "arguments to confirm with. A run whose clean-up is still running is refused (CLEANUP_RUNNING), and one whose Claude (agent.run) is still being stopped (AGENT_RUN_STOPPING); one whose clean-up ran is continued without it. Accepted is not finished: poll workflow_run_get.",
       inputSchema: {
@@ -1683,6 +1725,7 @@ const CLAIM_READ_TOOLS = ["claims_list", "claim_check"] as const;
 const CLAIM_OPERATE_TOOLS = ["claim_set", "claim_release"] as const;
 const NOTE_OPERATE_TOOLS = ["session_notes_list", "session_note_send", "session_notes_ack"] as const;
 const ADMIN_TOOLS = [
+  "automation_defaults_set",
   "app_flags_get",
   "app_flags_set",
   "http_connection_create",
@@ -1722,6 +1765,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "run_command",
     "session_find_free",
     "session_dispatch_status",
+    "automation_defaults_get",
     ...WORKFLOW_READ_TOOLS,
     ...CLAIM_READ_TOOLS,
   ],
@@ -1745,6 +1789,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "run_command",
     "session_find_free",
     "session_dispatch_status",
+    "automation_defaults_get",
     "session_send",
     "session_start_agent",
     "session_screen",
@@ -1781,6 +1826,7 @@ export const PDMUX_FLEET_TOOL_NAMES: Record<PdmuxTier, readonly string[]> = {
     "vm_delete",
     "session_find_free",
     "session_dispatch_status",
+    "automation_defaults_get",
     "session_send",
     "session_start_agent",
     "session_screen",

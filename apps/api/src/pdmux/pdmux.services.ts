@@ -8,6 +8,7 @@ import { registerClaimOperations } from "../claims/claims-local";
 import { registerNoteOperations } from "../notes/notes-local";
 import { SessionNote, SessionNoteMute } from "../notes/session-note.entity";
 import { connectNoteCalls } from "../notes/note-calls";
+import { wakeDefaultSince } from "../notes/wake-default";
 import type { NoteNudge } from "../notes/note-nudge";
 import { NOTES_SWEEP_JOB, SessionNotesService } from "../notes/session-notes.service";
 import { registerGrantOperations } from "../automation/lease-grants-local";
@@ -43,10 +44,11 @@ import type { AuthService } from "../auth/auth.service";
 import { AUTH, SETTINGS } from "../auth/auth.module";
 import { EVENTS, JOBS, OBJECT_STORAGE } from "@podosoft/podokit-runtime";
 import { guardedAudit, recordAudit } from "../common/audit-text";
-import { automationEnabled } from "../automation/automation-enabled";
+import { automationEnabled, automationEnabledSince } from "../automation/automation-enabled";
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
 import { interventionAudit } from "../automation/intervention";
+import { SessionAutomationChoice } from "../automation/session-automation-choice.entity";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { runChipResolver } from "../workflows/run-chips";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
@@ -122,6 +124,7 @@ import { TerminalRelayService } from "../terminal/terminal-relay.service";
 import { hostListChanged } from "./host-change";
 import { HostEvents } from "./host-events";
 import { TerminalMuxController } from "../terminal/terminal-mux.controller";
+import { addSessionFacts } from "../terminal/session-facts";
 import { SessionRenames, isSessionRenamedEvent } from "../terminal/session-renames";
 
 export interface PdmuxServices {
@@ -310,7 +313,11 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   const queue = services.resolve(JOBS);
   const automationSlots = new AutomationSlots(dataSource, dataSource.getRepository(AutomationSlot));
   const sessionDispatch = new SessionDispatchService(
-    { dispatches: dataSource.getRepository(SessionDispatch), automations: dataSource.getRepository(SessionAutomation) },
+    {
+      dispatches: dataSource.getRepository(SessionDispatch),
+      choices: dataSource.getRepository(SessionAutomationChoice),
+      automations: dataSource.getRepository(SessionAutomation),
+    },
     automationSlots,
     hosts,
     fleetSettings,
@@ -338,7 +345,7 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
     // The run's page says it stopped, so an open one reads the run again.
     if (slot.runId) events.publishWorkflowsChanged(slot.organizationId);
   });
-  hosts.addViewExtension(async (_organizationId, views) => sessionDispatch.decorate(views));
+  addSessionFacts(hosts, sessionDispatch, terminalRelay);
   agentIngest.setDispatches(sessionDispatch);
   agentIngest.setChecks(agentChecks);
 
@@ -377,6 +384,8 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   mcp.setAdminTools({
     connections: httpConnections,
     isServerAdmin: (userId) => authority.isServerAdmin(userId),
+    assertMayManageFleet: (key) => authority.assertMayManageFleet(key),
+    fleetSettings,
     flags: services.tryResolve(SETTINGS) ?? null,
     notify: notifyAdminTools(services),
   });
@@ -444,14 +453,14 @@ export function createPdmuxServices(services: ServiceRegistry, env: AppEnv): Pdm
   notesOf = notes;
   claims.setNotes(notes);
   agentIngest.setNotes(notes);
-  // A note that waits calls a person, lets one ask the session to read it, or wakes the session where one allowed that.
+  // A note that waits calls a person, lets one ask the session to read it, or wakes the session where that is on.
   const { nudge: noteNudge } = connectNoteCalls({
     notes, hosts, dispatches: sessionDispatch, notices, ingest: agentIngest, audit: recordAudit,
+    defaultSince: wakeDefaultSince(fleetSettings, automationEnabledSince),
     repos: {
       notes: dataSource.getRepository(SessionNote),
       mutes: dataSource.getRepository(SessionNoteMute),
       dispatches: dataSource.getRepository(SessionDispatch),
-      automations: dataSource.getRepository(SessionAutomation),
     },
   });
   mcp.setClaimTools(claims);

@@ -393,6 +393,36 @@
       <Card.Title class="flex items-center gap-1">{i18n.t.dash.fleet.group.automation.title}<InfoHint label={i18n.t.dash.fleet.group.automation.title} text={i18n.t.dash.fleet.group.automation.blurb} /></Card.Title>
     </Card.Header>
     <Card.Content class="grid gap-3">
+      {#if saved.automatedInputDefault !== undefined}
+        <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
+          <input
+            type="checkbox"
+            class="border-input mt-0.5 size-4 rounded"
+            checked={draft.automatedInputDefault === "true"}
+            disabled={blocked}
+            data-testid="fleet-automated-input-default"
+            onchange={(event) => (draft.automatedInputDefault = String(event.currentTarget.checked))}
+          />
+          <span>
+            <span class="font-medium">{i18n.t.dash.fleet.field.automatedInputDefault.label}</span>
+          </span>
+        </label><InfoHint label={i18n.t.dash.fleet.field.automatedInputDefault.label} text={i18n.t.dash.fleet.field.automatedInputDefault.hint} /></div>
+      {/if}
+      {#if saved.wakeOnNotesDefault !== undefined}
+        <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
+          <input
+            type="checkbox"
+            class="border-input mt-0.5 size-4 rounded"
+            checked={draft.wakeOnNotesDefault === "true"}
+            disabled={blocked}
+            data-testid="fleet-wake-on-notes-default"
+            onchange={(event) => (draft.wakeOnNotesDefault = String(event.currentTarget.checked))}
+          />
+          <span>
+            <span class="font-medium">{i18n.t.dash.fleet.field.wakeOnNotesDefault.label}</span>
+          </span>
+        </label><InfoHint label={i18n.t.dash.fleet.field.wakeOnNotesDefault.label} text={i18n.t.dash.fleet.field.wakeOnNotesDefault.hint} /></div>
+      {/if}
       <div class="flex items-start gap-1"><label class="flex items-start gap-3 text-sm pointer-coarse:min-h-11">
         <input
           type="checkbox"

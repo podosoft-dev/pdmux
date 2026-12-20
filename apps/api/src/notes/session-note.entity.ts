@@ -127,6 +127,14 @@ export class SessionNote {
   @Column({ type: "timestamptz", nullable: true })
   personToldAt!: Date | null;
 
+  /**
+   * Whether this note may wake a session by the organization's default (`note-wake.ts`). ⚠ FALSE IN THE DATABASE, TRUE
+   * ON EVERY NOTE THIS PROGRAM WRITES: the notes that waited before sessions were woken by default, and those an older
+   * program still writes while the server is replaced, wake nobody then. A session somebody switched on is woken for them.
+   */
+  @Column({ type: "boolean", default: false })
+  wakesByDefault!: boolean;
+
   /** Until when the session can receive this note (`note-lifetime.ts`). */
   @Column({ type: "timestamptz" })
   expiresAt!: Date;

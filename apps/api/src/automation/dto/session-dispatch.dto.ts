@@ -23,7 +23,7 @@ export class SessionAutomationDto extends MuxSessionDto {
   @IsBoolean()
   enabled?: boolean;
 
-  /** Whether a note that waits in the session may wake it. Only while automated input is allowed there. */
+  /** Whether a note that waits in the session may wake it. Only while automated input may go in there. */
   @IsOptional()
   @IsBoolean()
   wakeOnNotes?: boolean;

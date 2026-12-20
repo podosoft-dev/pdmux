@@ -4,6 +4,7 @@ import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
+import type { NoteBeatHost } from "../notes/note-waiting";
 import type { HostEvents } from "../pdmux/host-events";
 import { AgentAckService } from "./agent-ack.service";
 import type { AgentCheckService } from "./agent-check.service";
@@ -37,7 +38,7 @@ export interface IngestClaims {
 
 /** What a waiting note does beside waiting: it calls a person (`notes/note-waiting.ts`), or wakes the session (`notes/note-wake.ts`). */
 export interface IngestNoteCalls {
-  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[]): Promise<void>;
+  noteHeartbeat(host: NoteBeatHost, sessions: MuxSession[]): Promise<void>;
 }
 
 /** The local requests (`agent-local.service.ts`): every one is answered. */
@@ -216,8 +217,9 @@ export class AgentIngestService {
           this.logger.warn(`Check notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
         });
         // After the line above: a session that ended has no note waiting any more.
+        const beat: NoteBeatHost = { id: host.id, label: host.label, organizationId: host.organizationId, reportedAt: frame.heartbeat.ts, receivedAt };
         for (const calls of this.noteCalls) {
-          await calls.noteHeartbeat(host, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+          await calls.noteHeartbeat(beat, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
             this.logger.warn(`Check waiting notes failed host=${hostId}: ${error instanceof Error ? error.name : "unknown"}`);
           });
         }

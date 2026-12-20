@@ -2,6 +2,7 @@ import { describe, expect, it, mock } from "bun:test";
 import type { ShareLevel } from "@pdmux/protocol/shares";
 import { AppException } from "@podosoft/podokit-contracts";
 import { Elysia } from "elysia";
+import { apiKeyRefusal, type ApiKeyIdentity } from "../auth/api-key-policy";
 import type { AuthSession } from "../auth/auth.service";
 import { ServiceRegistry, type AppContext } from "../core/services";
 import { AccessService, type ShareTarget } from "../fleet/access";
@@ -9,6 +10,7 @@ import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { automationHttpPlugin } from "./automation.http";
 import type { SessionDispatch } from "./session-dispatch.entity";
 import type { DispatchTarget } from "./session-dispatch.service";
+import type { SwitchCaller } from "./session-switches";
 
 /** The automation routes (`/terminal/:hostId/sessions/*`, dispatches, leases) through team shares, over fake rows. */
 
@@ -41,6 +43,8 @@ function world(shares: Share[]) {
   const rows = new Map<string, SessionDispatch>();
   const leases = new Map<string, Lease>();
   const submitted: string[] = [];
+  const switched: string[] = [];
+  const changedBy: SwitchCaller[] = [];
   const sessionDispatch = {
     submit: async (input: { organizationId: string; hostId: string; target: DispatchTarget; action: string; caller: { id: string; name: string } }) => {
       submitted.push(input.organizationId);
@@ -79,7 +83,16 @@ function world(shares: Share[]) {
       leases.delete(leaseId);
       return { released: true };
     },
-    setEnabled: async () => ({ enabled: true }),
+    setEnabled: async (_organizationId: string, _hostId: string, _target: DispatchTarget, _on: boolean, caller: SwitchCaller) => {
+      switched.push("enabled");
+      changedBy.push(caller);
+      return { enabled: true };
+    },
+    setWakeOnNotes: async (_organizationId: string, _hostId: string, _target: DispatchTarget, _on: boolean, caller: SwitchCaller) => {
+      switched.push("wakeOnNotes");
+      changedBy.push(caller);
+    },
+    switches: async () => ({}),
   };
   let as = person("viewer");
   const pdmux = {
@@ -101,8 +114,8 @@ function world(shares: Share[]) {
       return undefined;
     })
     .use(automationHttpPlugin({ services } as AppContext));
-  const call = async (who: string, method: string, path: string, body?: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> => {
-    as = person(who);
+  const call = async (who: string, method: string, path: string, body?: Record<string, unknown>, apiKey?: ApiKeyIdentity): Promise<{ status: number; body: Record<string, unknown> }> => {
+    as = { ...person(who), ...(apiKey ? { apiKey } : {}) };
     const response = await app.handle(new Request(`http://localhost${path}`, {
       method,
       headers: { "content-type": "application/json" },
@@ -110,7 +123,7 @@ function world(shares: Share[]) {
     }));
     return { status: response.status, body: await response.json() as Record<string, unknown> };
   };
-  return { state, call, submitted, leases };
+  return { app, state, call, submitted, switched, changedBy, leases };
 }
 
 const native = (sessionId: string, more: Record<string, unknown> = {}): Record<string, unknown> => ({ backend: "native", sessionId, waitMs: 0, ...more });
@@ -184,6 +197,58 @@ describe("the automation routes through a team share", () => {
       expect([path, reply.status, errorCode(reply)]).toEqual([path, 404, "HOST_NOT_FOUND"]);
     }
     expect(submitted).toEqual([]);
+  });
+});
+
+/** Automated input is on by default, so what stands between these callers and a session is the access level alone. */
+describe("[TC-PDAUTO-483] a session that takes automated input by default is still closed to who may not operate it", () => {
+  const changes = [{ enabled: false }, { enabled: true }, { wakeOnNotes: false }, { wakeOnNotes: true }];
+
+  it("[TC-PDAUTO-483] a view share puts nothing in, and neither it nor an operate share changes a switch", async () => {
+    const view = world([sessionShare(S1, "view")]);
+    for (const [path, body] of [["send", { text: "x" }], ["keys", { keys: ["enter"] }]] as const) {
+      const reply = await view.call("viewer", "POST", `/terminal/${HOST}/sessions/${path}`, native(S1, body));
+      expect([path, reply.status, errorCode(reply)]).toEqual([path, 403, "SHARE_LEVEL_TOO_LOW"]);
+    }
+    expect(view.submitted).toEqual([]);
+    for (const level of ["view", "operate"] as const) {
+      for (const share of [sessionShare(S1, level), hostShare(level)]) {
+        const { call, switched } = world([share]);
+        for (const change of changes) {
+          const reply = await call("viewer", "POST", `/terminal/${HOST}/sessions/automation`, { ...leaseOn(S1), ...change });
+          expect([level, change, reply.status, errorCode(reply)]).toEqual([level, change, 403, "SHARE_LEVEL_TOO_LOW"]);
+        }
+        expect(switched).toEqual([]);
+      }
+    }
+  });
+
+  it("[TC-PDAUTO-483] somebody of no team of the host's finds no session there", async () => {
+    const { call, submitted, switched } = world([sessionShare(S1, "operate")]);
+    expect((await call("stranger", "POST", `/terminal/${HOST}/sessions/send`, native(S1, { text: "x" }))).status).toBe(404);
+    expect((await call("stranger", "POST", `/terminal/${HOST}/sessions/automation`, { ...leaseOn(S1), enabled: false })).status).toBe(404);
+    expect([submitted, switched]).toEqual([[], []]);
+  });
+
+  it("[TC-PDAUTO-542] each switch is changed by the person signed in, or by the key the request came with and its grade", async () => {
+    const { call, changedBy } = world([]);
+    const key = (tier: ApiKeyIdentity["tier"]): ApiKeyIdentity => ({ userId: "owner", keyId: "k", tier }) as unknown as ApiKeyIdentity;
+    for (const apiKey of [undefined, key("write"), key("admin")]) {
+      const reply = await call("owner", "POST", `/terminal/${HOST}/sessions/automation`, { ...leaseOn(S1), enabled: true, wakeOnNotes: true }, apiKey);
+      expect(reply.status).toBe(200);
+    }
+    expect(changedBy.map(({ id, by }) => [id, by])).toEqual(["person", "person", "key", "key", "admin-key", "admin-key"].map((by) => ["owner", by]));
+  });
+
+  it("[TC-PDAUTO-483] a read key is refused both by its method, before any route runs", () => {
+    const identity = { userId: "owner", keyId: "k", tier: "read" } as unknown as ApiKeyIdentity;
+    const { routes } = world([]).app;
+    for (const path of ["send", "keys", "start", "automation"]) {
+      const methods = routes.filter((route) => route.path === `/terminal/:hostId/sessions/${path}`).map((route) => route.method);
+      expect([path, methods]).toEqual([path, ["POST"]]);
+      expect([path, apiKeyRefusal(identity, { method: "POST" })]).toEqual([path, "read-only"]);
+      expect([path, apiKeyRefusal({ ...identity, tier: "write" }, { method: "POST" })]).toEqual([path, null]);
+    }
   });
 });
 

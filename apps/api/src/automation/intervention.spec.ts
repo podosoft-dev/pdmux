@@ -16,15 +16,17 @@ import { AddLeaseIntervenedBy1792795000000 } from "../migrations/1792795000000-A
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { interventionAudit, interventionBasis, interventionMessage } from "./intervention";
+import { SessionAutomationChoice } from "./session-automation-choice.entity";
 import { SessionAutomation } from "./session-automation.entity";
 import { SessionDispatch } from "./session-dispatch.entity";
 import { SessionDispatchService, type DispatchCaller, type DispatchTarget, type LeaseIntervention } from "./session-dispatch.service";
+import type { SwitchCaller } from "./session-switches";
 
 const ORG = "personal:owner";
 const HOST = "11111111-1111-4111-8111-111111111111";
 const NATIVE: DispatchTarget = { backend: "native", sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 const TMUX: DispatchTarget = { backend: "tmux", sessionKey: "$7" };
-const caller: DispatchCaller = { id: "user-1", name: "Owner", via: "web" };
+const caller: DispatchCaller & SwitchCaller = { id: "user-1", name: "Owner", via: "web", by: "person" };
 
 interface Harness {
   db: DataSource;
@@ -50,7 +52,7 @@ async function harness(): Promise<Harness> {
   await db.getRepository(Host).insert({ id: HOST, organizationId: ORG, label: "lab" });
   const clock = { now: Date.parse("2026-12-14T00:00:00Z") };
   const service = new SessionDispatchService(
-    { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+    { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
     new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
     { async get(_organizationId, id) { return { id, organizationId: ORG, enabled: true, agentVersion: "0.1.49" } as Host; } },
     { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS }) },
@@ -83,7 +85,7 @@ async function refused(promise: Promise<unknown>): Promise<AppException | null> 
 }
 
 async function leaseOf(h: Harness) {
-  return [...(await h.service.describe([HOST])).values()][0]?.lease ?? null;
+  return [...(await h.service.describe(ORG, [{ id: HOST, sessions: [] }])).values()][0]?.lease ?? null;
 }
 
 describe("[TC-PDAUTO-080] a lease a person stopped keeps what the person's input was", () => {
@@ -98,7 +100,7 @@ describe("[TC-PDAUTO-080] a lease a person stopped keeps what the person's input
     await h.service.noteHeartbeat(HOST, [session(NATIVE, { state: "busy", source: "screen", humanInputAt: now + 5, humanInputBy: { source: "keys" } })]);
     expect((await leaseOf(h))?.intervenedBy).toEqual({ source: "keys" });
     // The same in the host view a pane reads.
-    const views = await h.service.decorate([{ id: HOST, sessions: [session(NATIVE, { state: "idle", source: "screen" })] } as never]);
+    const views = await h.service.decorate(ORG, [{ id: HOST, sessions: [session(NATIVE, { state: "idle", source: "screen" })] } as never]);
     expect(views[0]?.sessions[0]?.automation?.lease?.intervenedBy).toEqual({ source: "keys" });
   });
 

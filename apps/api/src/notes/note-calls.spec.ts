@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it } from "bun:test";
 import type { MuxSession } from "@pdmux/protocol";
 
 import { AgentIngestService } from "../agents/agent-ingest.service";
-import { SessionAutomation } from "../automation/session-automation.entity";
+import { SessionAutomationChoice } from "../automation/session-automation-choice.entity";
 import { tmux } from "../claims/testing/claims-harness";
 import { Host } from "../hosts/host.entity";
 import { NoteWaiting } from "./note-waiting";
 import { SessionNote, SessionNoteMute } from "./session-note.entity";
-import { HOST_A, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness } from "./testing/note-calls-harness";
+import { HOST_A, closedByDefault, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness } from "./testing/note-calls-harness";
 import { ref } from "./testing/notes-harness";
 
 /** From a host's report to the notice and the wake, over the code that reads every agent's. */
@@ -24,7 +24,7 @@ async function harness(): Promise<CallsHarness> {
   open.push(h);
   await h.report(HOST_A, [tmux("$3", "w3")]);
   await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-  await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true);
+  await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
   await h.notes.send(ORG, A3, writer("w9"), "for the session");
   return h;
 }
@@ -39,7 +39,7 @@ function ingestOf(h: CallsHarness, organizationId = ORG): (sessions: MuxSession[
   ingest.setNoteCalls(h.calls);
   return async (sessions) => {
     const heartbeat = { ts: Math.floor(h.clock.now / 1000), resource: {}, sessions };
-    expect(await ingest.handle(HOST_A, { type: "heartbeat", heartbeat })).toMatchObject({ ok: true, type: "heartbeat" });
+    expect(await ingest.handle(HOST_A, { type: "heartbeat", heartbeat }, h.clock.now)).toMatchObject({ ok: true, type: "heartbeat" });
   };
 }
 
@@ -59,16 +59,17 @@ describe("[TC-PDCOORD-204] a host's report reaches the notice and the wake, in i
 
   it("[TC-PDCOORD-204] what an organization the host left behind holds for it sets off nothing", async () => {
     const h = await harness();
-    // The host is another organization's now; the note and the switch were given by the old one.
+    // The host is another organization's now, one that is closed by default; the note and the switch were given by the old one.
+    await closedByDefault(h, "org-2");
     await h.db.getRepository(Host).update({ id: HOST_A }, { organizationId: "org-2" });
     await idle(h, ingestOf(h, "org-2"));
     expect([h.notified, await h.wakes()]).toEqual([[], []]);
     // Its own switch, with the old organization's note: still nothing of its own waits.
-    await h.db.getRepository(SessionAutomation).update({ hostId: HOST_A }, { organizationId: "org-2" });
+    await h.db.getRepository(SessionAutomationChoice).update({ hostId: HOST_A }, { organizationId: "org-2" });
     await idle(h, ingestOf(h, "org-2"));
     expect([h.notified, await h.wakes()]).toEqual([[], []]);
     // And its own note under the old organization's switch wakes nobody, but a person hears of it.
-    await h.db.getRepository(SessionAutomation).update({ hostId: HOST_A }, { organizationId: ORG });
+    await h.db.getRepository(SessionAutomationChoice).update({ hostId: HOST_A }, { organizationId: ORG });
     await h.db.getRepository(SessionNote).update({ hostId: HOST_A }, { organizationId: "org-2" });
     await idle(h, ingestOf(h, "org-2"));
     expect([h.notified.length, await h.wakes()]).toEqual([1, []]);
@@ -76,7 +77,7 @@ describe("[TC-PDCOORD-204] a host's report reaches the notice and the wake, in i
 
   it("[TC-PDCOORD-204] the switch is not turned on for a host of another organization", async () => {
     const h = await harness();
-    await expect(h.dispatch.setWakeOnNotes("org-2", HOST_A, targetOf(A3), true)).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+    await expect(h.dispatch.setWakeOnNotes("org-2", HOST_A, targetOf(A3), true, person)).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
   });
 
   it("[TC-PDCOORD-204] a note read in the moment it would be told of is not told of", async () => {
@@ -87,7 +88,7 @@ describe("[TC-PDCOORD-204] a host's report reaches the notice and the wake, in i
     });
     const told: unknown[] = [];
     const waiting = new NoteWaiting(racing, h.db.getRepository(SessionNoteMute), { emit: async (notice) => { told.push(notice); }, withdraw: () => undefined }, () => h.clock.now);
-    await idle(h, (sessions) => waiting.noteHeartbeat({ id: HOST_A, label: "build-01", organizationId: ORG }, sessions));
+    await idle(h, (sessions) => waiting.noteHeartbeat({ id: HOST_A, label: "build-01", organizationId: ORG, reportedAt: h.clock.now / 1000, receivedAt: h.clock.now }, sessions));
     expect(told).toEqual([]);
   });
 });

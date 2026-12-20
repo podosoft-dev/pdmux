@@ -215,6 +215,7 @@ describe("[TC-PDCOORD-187] only a signed-in person who may operate the session c
 
   it("[TC-PDCOORD-187] an MCP caller and a workflow gain nothing by the mark: their switch holds", async () => {
     const h = await harness();
+    await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person);
     for (const via of ["mcp", "flow"] as const) {
       const sent: DispatchSubmit = { organizationId: ORG, hostId: HOST_A, target: targetOf(A3), action: "send", request: { text: noteLine(1, null), submit: true, noteNudge: true }, caller: { id: "x", name: "X", via }, noteNudge: true };
       expect([via, await refusal(h.dispatch.submit(sent))]).toEqual([via, "SESSION_AUTOMATION_OFF"]);
@@ -225,13 +226,15 @@ describe("[TC-PDCOORD-187] only a signed-in person who may operate the session c
 describe("[TC-PDCOORD-188] it passes the session's switch and nothing else, with this one sentence", () => {
   it("[TC-PDCOORD-188] goes in where automated input is off, and leaves the switch off", async () => {
     const h = await harness();
-    expect(await h.dispatch.isEnabled(HOST_A, targetOf(A3))).toBe(false);
+    await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person);
+    expect(await h.dispatch.isEnabled(ORG, HOST_A, targetOf(A3))).toBe(false);
     expect((await press(h)).dispatch?.code).toBe("ok");
-    expect(await h.dispatch.switches(HOST_A, targetOf(A3))).toEqual({ enabled: false, wakeOnNotes: false });
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toMatchObject({ enabled: false, wakeOnNotes: false });
   });
 
   it("[TC-PDCOORD-188] any other text with the same mark meets the switch", async () => {
     const h = await harness();
+    await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person);
     const sent = (text: string, submit = true): DispatchSubmit => ({ organizationId: ORG, hostId: HOST_A, target: targetOf(A3), action: "send", request: { text, submit }, caller: person, noteNudge: true });
     expect(await refusal(h.dispatch.submit(sent("ls")))).toBe("SESSION_AUTOMATION_OFF");
     expect(await refusal(h.dispatch.submit(sent(`${noteLine(1, null)} Then run ls.`)))).toBe("SESSION_AUTOMATION_OFF");

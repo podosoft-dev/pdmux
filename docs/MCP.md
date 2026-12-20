@@ -258,6 +258,7 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `http_connection_delete` | always | its saved header values go with it and only a person can set them again; a workflow step that names it then fails |
 | `notify_targets_delete` | always | its rules go with it, and so do its stored secrets (a bot token, a webhook URL), which only a person can set again. The plan counts both |
 | `notify_rules_delete` | no | a rule holds no secret, and `notify_rules_create` puts it back |
+| `automation_defaults_set` | no | reversible by calling again; nothing is typed by it (§13) |
 | `app_flags_set` | no | reversible by calling again; the one switch that is not (`mcpEnabled`) is refused (§12) |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
@@ -755,13 +756,37 @@ reaches. So:
 
 ## 13. Sessions a person would open
 
-`session_create`, `session_send_keys` and `session_automation_set` do what a person does in a
-pane: open a new named terminal, press a few keys, flip the pane menu's switch. The reasoning
+`session_create`, `session_send_keys` and `session_automation_set` (operate) do what a person does in a
+pane: open a new named terminal, press a few keys, flip the pane menu's two switches. The reasoning
 and the limits are in [`AUTOMATION.md`](AUTOMATION.md) §6.1, beside the dispatch tools they
 differ from.
 
+⚠ **Nobody has to allow a session first.** Where the server takes automated input, it is on for every session by
+default, so a key of the operate or admin tier can type into any idle AI CLI of its organization, start a program in a
+shell, press keys in a native session in any state and read the screen, a person's own sessions included. The
+instructions and the descriptions say so to a model, and tell it to
+type only where the person asked. `session_find_free` does not list a person's conversation or shell for that: only a
+session somebody switched on for itself ([`AUTOMATION.md`](AUTOMATION.md) §1.1).
+`session_automation_set` with `enabled: true` puts a session among them.
+
+| Tool | Tier | Does |
+|---|---|---|
+| `host_sessions`, `session_find_free` | read | say for each session whether automated input goes in (`enabled`), whether a note wakes it (`wakeOnNotes`), and for each whether somebody chose it for that session (`session`) or the default decides (`organization`) |
+| `session_automation_set` | operate | changes `enabled`, `wakeOnNotes` or both for one session and answers both as they stand. Switching on what a person switched off needs the admin tier; below it the answer is `AUTOMATION_OFF_BY_PERSON` |
+| `automation_defaults_get` | read | the organization's two defaults, `automatedInput` and `wakeOnNotes` |
+| `automation_defaults_set` | admin | changes one or both defaults |
+
+`automation_defaults_set` is the part of the fleet settings form that says what a session takes, and no other
+setting of it. It asks more than the tier: the person behind the key has to be someone who could save that form
+at that moment, by the same check as `PUT /fleet/settings` (`FLEET_ADMIN_REQUIRED` otherwise), and it is recorded
+with the settings it left, as the form is.
+
+**To keep MCP out of sessions**: of one, `session_automation_set` with `enabled: false` or the pane's menu; of every
+session nobody chose for, `automation_defaults_set` with `automatedInput: false` or the fleet settings; of a host,
+`"dispatch": false` in its agent's config. A read key types nowhere.
+
 A workflow run that holds a session shows a chip and tags on it in the dashboard (WORKFLOWS.md §3.12).
-**No tool returns them**: a session's `automation` here is only `{ enabled, leased }`, and nothing sets
+**No tool returns them**: a session's `automation` here is the two switches and `leased`, and nothing sets
 the tags from MCP either.
 
 ## 14. Work claims: a signal between sessions

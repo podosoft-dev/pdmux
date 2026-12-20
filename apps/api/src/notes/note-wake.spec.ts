@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { Elysia } from "elysia";
 import "reflect-metadata";
 import { DataSource, type QueryRunner } from "typeorm";
@@ -12,12 +12,13 @@ import { tmux } from "../claims/testing/claims-harness";
 import { AppException } from "../common/app-exception";
 import { ServiceRegistry, type AppContext } from "../core/services";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
+import { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import { WakeOnSessionNotes1797400900000 } from "../migrations/1797400900000-WakeOnSessionNotes";
 import { PDMUX, type PdmuxServices } from "../pdmux/pdmux.services";
 import { WAKE_LIMITS, wakeId } from "./note-wake";
 import { SessionNote } from "./session-note.entity";
-import { HOST_A, HOST_B, ORG, callsHarness, closeCalls, doing, person, targetOf, writer, type CallsHarness, type CallsProcess } from "./testing/note-calls-harness";
+import { HOST_A, HOST_B, ORG, callsHarness, closeCalls, closedByDefault, doing, person, targetOf, writer, type CallsHarness, type CallsProcess } from "./testing/note-calls-harness";
 import { ref } from "./testing/notes-harness";
 
 /** The switch that lets a note wake its session, and everything that bounds it. */
@@ -36,7 +37,7 @@ async function harness(on = true): Promise<CallsHarness> {
   open.push(h);
   if (on) {
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
   }
   await idleBeats(h);
   return h;
@@ -61,30 +62,165 @@ async function reads(h: CallsHarness): Promise<void> {
 const send = (h: CallsHarness, text = SECRET) => h.notes.send(ORG, A3, writer("w9"), text);
 const codes = async (h: CallsHarness) => (await h.wakes()).map((row) => [row.status, row.code]);
 
-describe("[TC-PDCOORD-191] a session nobody switched on is never woken", () => {
+describe("[TC-PDCOORD-191] with the organization's default off, a session nobody switched on is never woken", () => {
   it("[TC-PDCOORD-191] neither a new session nor one where only automated input is allowed", async () => {
     const h = await harness(false);
-    expect(await h.dispatch.switches(HOST_A, targetOf(A3))).toEqual({ enabled: false, wakeOnNotes: false });
+    await closedByDefault(h);
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toEqual({ enabled: false, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "organization" });
     await send(h);
     await idleBeats(h);
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-    expect(await h.dispatch.switches(HOST_A, targetOf(A3))).toEqual({ enabled: true, wakeOnNotes: false });
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toEqual({ enabled: true, enabledFrom: "session", wakeOnNotes: false, wakeOnNotesFrom: "organization" });
     await idleBeats(h);
     expect([await h.wakes(), h.typed, h.frames]).toEqual([[], [], []]);
   });
 
-  it("[TC-PDCOORD-191] the switch needs automated input, goes with it, and is off when that is allowed again", async () => {
+  it("[TC-PDCOORD-191] the switch needs automated input and goes with it, and what was chosen holds when that is on again", async () => {
     const h = await harness(false);
-    const on = () => h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true);
+    await closedByDefault(h);
+    const on = () => h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
     await expect(on()).rejects.toMatchObject({ code: "SESSION_AUTOMATION_OFF" });
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
     await on();
-    expect(await h.dispatch.switches(HOST_A, targetOf(A3))).toEqual({ enabled: true, wakeOnNotes: true });
-    const [shown] = await h.dispatch.decorate([{ id: HOST_A, sessions: [tmux("$3", "w3")] } as unknown as HostView]);
-    expect(shown?.sessions?.map((session) => session.automation)).toEqual([{ enabled: true, wakeOnNotes: true, lease: null, pending: null }]);
+    const chosen = { enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "session" } as const;
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toEqual(chosen);
+    const [shown] = await h.dispatch.decorate(ORG, [{ id: HOST_A, sessions: [tmux("$3", "w3")] } as unknown as HostView]);
+    expect(shown?.sessions?.map((session) => session.automation)).toEqual([{ ...chosen, lease: null, pending: null }]);
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person);
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toMatchObject({ enabled: false, wakeOnNotes: false });
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-    expect(await h.dispatch.switches(HOST_A, targetOf(A3))).toEqual({ enabled: true, wakeOnNotes: false });
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toEqual(chosen);
+  });
+});
+
+describe("[TC-PDCOORD-207] a session nobody decided for is woken by the organization's default", () => {
+  it("[TC-PDCOORD-207] it is, with the same limits, and one a person switched off or took out of automated input is not", async () => {
+    const h = await harness(false);
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toEqual({ enabled: true, enabledFrom: "organization", wakeOnNotes: true, wakeOnNotesFrom: "organization" });
+    await send(h);
+    await idleBeats(h);
+    expect([h.typed.map((entry) => entry.text), await codes(h)]).toEqual([[noteLine(1, null)], [["done", "ok"]]]);
+    await reads(h);
+    await send(h, "soon after");
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(1);
+    const offs: [string, (h: CallsHarness) => Promise<unknown>][] = [
+      ["wake off", (off) => off.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), false, person)],
+      ["input off", (off) => off.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person)],
+    ];
+    for (const [name, switchOff] of offs) {
+      const off = await harness(false);
+      await switchOff(off);
+      await send(off);
+      await idleBeats(off);
+      await idleBeats(off, {}, off.process());
+      expect([name, await off.wakes(), off.typed]).toEqual([name, [], []]);
+    }
+  });
+
+  it("[TC-PDCOORD-207] a wake that is queued is not sent once a person switched the session's wake off", async () => {
+    const h = await harness(false);
+    await send(h);
+    const since = h.clock.now - MINUTE;
+    for (let beat = 0; beat < 2; beat += 1) {
+      h.clock.now += 5_000;
+      await h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", since)]);
+    }
+    expect(await codes(h)).toEqual([["queued", null]]);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), false, person);
+    await h.drain();
+    expect([h.typed, (await h.wakes()).map((row) => row.code)]).toEqual([[], ["WAKE_OFF"]]);
+  });
+
+  it("[TC-PDCOORD-207] a report asks the database nothing while no session was idle long enough, once while no note waits, and once more nothing for a note a wake covered", async () => {
+    const h = await harness(false);
+    const host = await h.db.getRepository(Host).findOneByOrFail({ id: HOST_A });
+    const idle = { since: h.clock.now - MINUTE };
+    const asked = async (state = "idle"): Promise<number> => {
+      const seen = spyOn(h.db.logger, "logQuery");
+      try {
+        h.clock.now += 5_000;
+        const beat = { id: host.id, label: host.label, organizationId: host.organizationId, reportedAt: h.clock.now / 1000, receivedAt: h.clock.now };
+        await h.wake.noteHeartbeat(beat, [doing(tmux("$3", "w3"), state, idle.since), doing(tmux("$5", "w5"), state, idle.since), doing(tmux("$6", "w6"), state, idle.since)]);
+        return seen.mock.calls.length;
+      } finally {
+        seen.mockRestore();
+      }
+    };
+    expect(await asked("busy")).toBe(0);
+    expect(await asked()).toBe(0);
+    expect(await asked()).toBe(1);
+    await h.report(HOST_A, [doing(tmux("$3", "w3"), "idle", idle.since), doing(tmux("$5", "w5"), "idle", idle.since)]);
+    await send(h);
+    await asked();
+    await h.drain();
+    expect(h.typed).toHaveLength(1);
+    // One beat reads the wake that covers the note; the ones after it know.
+    await asked();
+    for (let beat = 0; beat < 3; beat += 1) expect([beat, await asked()]).toEqual([beat, 1]);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), false, person);
+    await send(h, "one more");
+    // The waiting notes, the organization's settings and the choices: what is off costs no read of its own.
+    for (let beat = 0; beat < 3; beat += 1) expect([beat, await asked()]).toEqual([beat, 3]);
+    h.state.serverOn = false;
+    expect(await asked()).toBe(1);
+  });
+});
+
+describe("[TC-PDCOORD-208] with the organization's wake default off, only a session a person switched on is woken", () => {
+  it("[TC-PDCOORD-208] an undecided one takes automated input and is left asleep; switching it on wakes it", async () => {
+    const h = await harness(false);
+    await h.settings.update(ORG, { wakeOnNotesDefault: false });
+    await send(h);
+    await idleBeats(h);
+    expect(await h.dispatch.switches(ORG, HOST_A, targetOf(A3))).toMatchObject({ enabled: true, wakeOnNotes: false, wakeOnNotesFrom: "organization" });
+    expect([await h.wakes(), h.typed]).toEqual([[], []]);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(1);
+  });
+
+  it("[TC-PDCOORD-208] turning the default off stops a wake that was queued by it", async () => {
+    const h = await harness(false);
+    await send(h);
+    const since = h.clock.now - MINUTE;
+    for (let beat = 0; beat < 2; beat += 1) {
+      h.clock.now += 5_000;
+      await h.beat(HOST_A, [doing(tmux("$3", "w3"), "idle", since)]);
+    }
+    await h.settings.update(ORG, { wakeOnNotesDefault: false });
+    await h.drain();
+    expect([h.typed, (await h.wakes()).map((row) => row.code)]).toEqual([[], ["WAKE_OFF"]]);
+  });
+});
+
+describe("[TC-PDCOORD-209] a note from before the upgrade wakes nobody by the default", () => {
+  /** A note as the migration leaves the ones that were there. */
+  const earlier = async (h: CallsHarness): Promise<void> => {
+    const note = await send(h, "from before");
+    await h.db.getRepository(SessionNote).update({ id: note.id }, { wakesByDefault: false });
+  };
+
+  it("[TC-PDCOORD-209] not on the first reports after it nor later, until a new note comes", async () => {
+    const h = await harness(false);
+    await earlier(h);
+    for (let round = 0; round < 3; round += 1) {
+      await idleBeats(h, {}, h.process());
+      h.clock.now += WAKE_LIMITS.apartMs;
+    }
+    expect([await h.wakes(), h.typed]).toEqual([[], []]);
+    await send(h, "a new one");
+    await idleBeats(h);
+    // The sentence counts the older one too: the session reads both.
+    expect(h.typed.map((entry) => entry.text)).toEqual([noteLine(2, null)]);
+  });
+
+  it("[TC-PDCOORD-209] a session a person switched on is woken for it, as it was before", async () => {
+    const h = await harness(false);
+    await earlier(h);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
+    await idleBeats(h);
+    expect(h.typed).toHaveLength(1);
   });
 });
 
@@ -138,7 +274,7 @@ describe("[TC-PDCOORD-193] two sessions that write to each other wake each other
   it("[TC-PDCOORD-193] then no more until a person types there", async () => {
     const h = await harness();
     await h.dispatch.setEnabled(ORG, HOST_B, targetOf(B9), true, person);
-    await h.dispatch.setWakeOnNotes(ORG, HOST_B, targetOf(B9), true);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_B, targetOf(B9), true, person);
     const start = h.clock.now;
     let typedAt: number | undefined;
     const woken: number[] = [];
@@ -208,7 +344,7 @@ describe("[TC-PDCOORD-194] one note wakes a session once, and one read in time w
   it("[TC-PDCOORD-194] what was queued is taken back when the notes were read, or the session changed, before it went out", async () => {
     const changes: [string, (h: CallsHarness) => Promise<unknown>][] = [
       ["NOTES_READ", (h) => h.notes.ackAll(ORG, A3)],
-      ["WAKE_OFF", (h) => h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), false)],
+      ["WAKE_OFF", (h) => h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), false, person)],
       ["WAKE_NOT_IDLE", (h) => h.report(HOST_A, [doing(tmux("$3", "w3"), "busy", h.clock.now)])],
       ["WAKE_NOT_IDLE", (h) => h.report(HOST_A, [doing(tmux("$3", "w3"), "idle", h.clock.now - MINUTE, { background: { agents: 1, others: 0 } })])],
       ["WAKE_TYPED", (h) => h.report(HOST_A, [doing(tmux("$3", "w3"), "idle", h.clock.now - MINUTE, { humanInputAt: Math.floor(h.clock.now / 1000) - 5 })])],
@@ -268,7 +404,7 @@ describe("[TC-PDCOORD-195] a session somebody uses, or that works, is not woken"
     expect([await h.wakes(), h.typed]).toEqual([[], []]);
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person);
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
     await idleBeats(h);
     expect(h.typed).toHaveLength(1);
   });
@@ -291,7 +427,7 @@ describe("[TC-PDCOORD-196] a restart forgets no wake", () => {
     }
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), false, person);
     await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true);
+    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true, person);
     await send(h, "a fourth");
     await idleBeats(h, {}, h.process());
     expect(h.typed).toHaveLength(3);
@@ -343,7 +479,7 @@ describe("[TC-PDCOORD-196] a restart forgets no wake", () => {
     const since = h.clock.now - MINUTE;
     h.clock.now += 5_000;
     const sessions = [doing(tmux("$3", "w3"), "idle", since)];
-    const host = { id: HOST_A, label: "build-01", organizationId: ORG };
+    const host = { id: HOST_A, label: "build-01", organizationId: ORG, reportedAt: h.clock.now / 1000 + 5, receivedAt: h.clock.now + 5_000 };
     await h.beat(HOST_A, sessions);
     await h.beat(HOST_A, sessions, other);
     h.clock.now += 5_000;
@@ -401,7 +537,7 @@ describe("[TC-PDCOORD-197] the fleet's pause and the session's switch stop it", 
 
 interface Switched {
   status: number;
-  body: { enabled?: boolean; wakeOnNotes?: boolean; error?: { code: string } };
+  body: { enabled?: boolean; enabledFrom?: string; wakeOnNotes?: boolean; wakeOnNotesFrom?: string; error?: { code: string } };
   audited: { action: string; metadata?: unknown }[];
   needs: unknown[];
 }
@@ -432,29 +568,28 @@ async function set(h: CallsHarness, input: Record<string, unknown>, session: Rec
 describe("[TC-PDCOORD-198] a person turns it on, and that and each wake are recorded", () => {
   it("[TC-PDCOORD-198] the session's automation route reads and writes both switches, and audits each change", async () => {
     const h = await harness(false);
+    await closedByDefault(h);
     expect(await set(h, { wakeOnNotes: true })).toMatchObject({ status: 409, body: { error: { code: "SESSION_AUTOMATION_OFF" } }, audited: [] });
     const on = await set(h, { enabled: true, wakeOnNotes: true });
-    expect([on.status < 300, on.body, on.needs]).toEqual([true, { enabled: true, wakeOnNotes: true }, ["home"]]);
+    expect([on.status < 300, on.body, on.needs]).toEqual([true, { enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "session" }, ["home"]]);
     expect(on.audited.map((entry) => entry.action)).toEqual(["session.automation.enable", "note.wake.enable"]);
     expect(on.audited[1]?.metadata).toEqual({ backend: "tmux", sessionKey: "$3" });
     const off = await set(h, { wakeOnNotes: false });
-    expect([off.body, off.audited.map((entry) => entry.action)]).toEqual([{ enabled: true, wakeOnNotes: false }, ["note.wake.disable"]]);
+    expect([off.body, off.audited.map((entry) => entry.action)]).toEqual([{ enabled: true, enabledFrom: "session", wakeOnNotes: false, wakeOnNotesFrom: "session" }, ["note.wake.disable"]]);
     // What a client sends today goes on as it was.
-    expect((await set(h, { enabled: false })).body).toEqual({ enabled: false, wakeOnNotes: false });
+    expect((await set(h, { enabled: false })).body).toMatchObject({ enabled: false, wakeOnNotes: false });
     expect((await set(h, { enabled: false, wakeOnNotes: true })).status).toBe(400);
     expect((await set(h, {})).status).toBe(400);
   });
 
-  it("[TC-PDCOORD-198] an API key of any tier cannot turn it on, and can turn it off", async () => {
+  it("[TC-PDCOORD-198] an API key that may switch automated input switches the wake too, and each change is audited", async () => {
     const h = await harness(false);
-    await h.dispatch.setEnabled(ORG, HOST_A, targetOf(A3), true, person);
-    for (const tier of ["operate", "admin"]) {
-      const answer = await set(h, { wakeOnNotes: true }, { apiKey: { id: "k", tier } });
-      expect([answer.status, answer.body.error?.code, answer.audited]).toEqual([403, "FORBIDDEN", []]);
+    for (const tier of ["write", "admin"]) {
+      const off = await set(h, { wakeOnNotes: false }, { apiKey: { id: "k", tier } });
+      expect([off.body.wakeOnNotes, off.audited.map((entry) => entry.action)]).toEqual([false, ["note.wake.disable"]]);
+      const on = await set(h, { wakeOnNotes: true }, { apiKey: { id: "k", tier } });
+      expect([on.body.wakeOnNotes, on.audited.map((entry) => entry.action)]).toEqual([true, ["note.wake.enable"]]);
     }
-    expect((await h.dispatch.switches(HOST_A, targetOf(A3))).wakeOnNotes).toBe(false);
-    await h.dispatch.setWakeOnNotes(ORG, HOST_A, targetOf(A3), true);
-    expect((await set(h, { wakeOnNotes: false }, { apiKey: { id: "k", tier: "operate" } })).body).toEqual({ enabled: true, wakeOnNotes: false });
   });
 
   it("[TC-PDCOORD-198] each wake is audited as pdmux's, with the session and the dispatch and without the note", async () => {

@@ -6,6 +6,7 @@ import { auth } from "./auth/auth";
 import { closeAuthDatabase, sqliteDatabase } from "./auth/db";
 import { migrateSqliteLegacyAccountIssuers } from "./auth/account-issuer-migration";
 import { validateEnv } from "./config/env.validation";
+import { carryChoicesOnDesktop } from "./automation/carried-choices";
 import { createAppDataSource } from "./database/app-data-source";
 import { Database } from "./database/database";
 import { initializeDesktopSchema } from "./database/desktop-schema";
@@ -32,7 +33,11 @@ async function migrateDesktop(): Promise<void> {
 
   const source = createAppDataSource();
   await source.initialize();
-  await source.destroy();
+  try {
+    await carryChoicesOnDesktop(source);
+  } finally {
+    await source.destroy();
+  }
 }
 
 migrateDesktop()

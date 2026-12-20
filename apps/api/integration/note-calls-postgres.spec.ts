@@ -6,6 +6,7 @@ import { DataSource, type DataSourceOptions } from "typeorm";
 
 import { AutomationSlot } from "../src/automation/automation-slot.entity";
 import { AutomationSlots } from "../src/automation/automation-slots";
+import { SessionAutomationChoice } from "../src/automation/session-automation-choice.entity";
 import { SessionAutomation } from "../src/automation/session-automation.entity";
 import { SessionDispatch } from "../src/automation/session-dispatch.entity";
 import { SessionDispatchService } from "../src/automation/session-dispatch.service";
@@ -30,6 +31,7 @@ setDefaultTimeout(120_000);
 const ORG = "org-a";
 const HOST = { id: randomUUID(), organizationId: ORG, label: "build-1" };
 const NOW = Date.now();
+const BEAT = { ...HOST, reportedAt: Math.floor(NOW / 1000), receivedAt: NOW };
 /** One data source a process. */
 const processes: DataSource[] = [];
 
@@ -69,7 +71,7 @@ describe("[TC-PDCOORD-178] two processes tell one note once, on PostgreSQL", () 
       const told: string[] = [];
       const waiting = processes.map((db) => new NoteWaiting(db.getRepository(SessionNote), db.getRepository(SessionNoteMute),
         { emit: async (notice) => { told.push(notice.dedupeKey ?? ""); }, withdraw: () => undefined }, () => NOW));
-      await Promise.all(waiting.map((service) => service.noteHeartbeat(HOST, sessions)));
+      await Promise.all(waiting.map((service) => service.noteHeartbeat(BEAT, sessions)));
       expect([round, told]).toEqual([round, [`note.waiting:${id}`]]);
       await first().getRepository(SessionNote).delete({ id });
     }
@@ -78,26 +80,26 @@ describe("[TC-PDCOORD-178] two processes tell one note once, on PostgreSQL", () 
 
 describe("[TC-PDCOORD-194] two processes wake a session once for one note, on PostgreSQL", () => {
   it("[TC-PDCOORD-194] they write one request between them, and neither reports a failure", async () => {
-    await first().getRepository(SessionAutomation).insert({ organizationId: ORG, hostId: HOST.id, backend: "tmux", sessionKey: "$3", enabledById: "u1", enabledByName: "Pat", wakeOnNotes: true });
+    await first().getRepository(SessionAutomationChoice).insert({ organizationId: ORG, hostId: HOST.id, backend: "tmux", sessionKey: "$3", enabled: true, wakeOnNotes: true, decidedById: "u1", decidedByName: "Pat", decidedAt: new Date(NOW) });
     for (let round = 0; round < 20; round += 1) {
       const id = await leave();
       const audited: string[] = [];
       const wakes = processes.map((db) => {
-        const hosts = { get: (organizationId: string, hostId: string) => db.getRepository(Host).findOneByOrFail({ id: hostId, organizationId }) };
+        const hosts = { get: (organizationId: string, hostId: string) => db.getRepository(Host).findOneByOrFail({ id: hostId, organizationId }), heartbeatReceivedAt: () => NOW };
         const dispatches = new SessionDispatchService(
-          { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+          { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
           new AutomationSlots(db, db.getRepository(AutomationSlot), () => NOW), hosts,
           { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
           { isConnected: () => true, terminalAbility: () => ({ nativeSessions: true, screenProtocol: 1, dispatch: true }), sendToHost: () => true },
           { enqueue: async () => undefined }, async () => true, () => NOW,
         );
         return new NoteWake(
-          { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
-          hosts, dispatches, async (entry) => { audited.push(entry.action); }, () => NOW,
+          { notes: db.getRepository(SessionNote), mutes: db.getRepository(SessionNoteMute), dispatches: db.getRepository(SessionDispatch) },
+          hosts, dispatches, async (entry) => { audited.push(entry.action); }, async () => ({ wake: 0, input: 0 }), () => NOW,
         );
       });
-      await Promise.all(wakes.map((wake) => wake.noteHeartbeat(HOST, sessions)));
-      await Promise.all(wakes.map((wake) => wake.noteHeartbeat(HOST, sessions)));
+      await Promise.all(wakes.map((wake) => wake.noteHeartbeat(BEAT, sessions)));
+      await Promise.all(wakes.map((wake) => wake.noteHeartbeat(BEAT, sessions)));
       const rows = await first().getRepository(SessionDispatch).find();
       expect([round, rows.map((row) => [row.id, row.via, row.status]), audited]).toEqual([round, [[wakeId(id), "note", "queued"]], ["note.wake"]]);
       await first().getRepository(SessionDispatch).delete({ id: wakeId(id) });
@@ -109,6 +111,7 @@ describe("[TC-PDCOORD-194] two processes wake a session once for one note, on Po
 describe("[TC-PDCOORD-198] the switch's migration on PostgreSQL", () => {
   it("[TC-PDCOORD-198] goes down and up again: off for the sessions there are, and no note marked as told", async () => {
     const id = await leave();
+    await first().getRepository(SessionAutomation).insert({ organizationId: ORG, hostId: HOST.id, backend: "tmux", sessionKey: "$4", enabledById: "u1", enabledByName: "Pat", wakeOnNotes: true });
     const columns = async () => ((await first().query(
       `SELECT column_name FROM information_schema.columns WHERE (table_name, column_name) IN (('session_notes', 'personToldAt'), ('session_automations', 'wakeOnNotes')) ORDER BY column_name`,
     )) as { column_name: string }[]).map((row) => row.column_name);

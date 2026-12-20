@@ -134,8 +134,8 @@ Carries resources, sessions, agent usage and service probes in one frame.
 - With no multiplexer, the session list is an **empty array**, not an error, and with no tmux
   server running it has no tmux sessions. ⚠ **A tmux list that fails otherwise is not empty** (it
   timed out, the socket refused): the agent carries the last tmux list it read until tmux answers,
-  because a tmux session missing from a heartbeat ends its automation permission and lease. A
-  replaced tmux server shows as one heartbeat without tmux sessions before the new server's. A
+  because a tmux session missing from a heartbeat ends what was chosen for its automated input, its
+  lease and what is queued for it. A replaced tmux server shows as one heartbeat without tmux sessions before the new server's. A
   heartbeat received after a dispatch result carries sessions read after that result; a list
   carried from before it has no `activity`.
 - `aiPrograms` (optional, in `hello` and `heartbeat`) lists the AI CLIs installed on the host

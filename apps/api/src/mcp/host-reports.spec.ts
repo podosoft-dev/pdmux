@@ -44,7 +44,7 @@ const sessions = [
       activity: { state: "idle", source: "hook", profile: "claude", model: "opus", since: nowSec - 60, humanInputAt: nowSec - 90 },
     }),
     previousNames: ["0"],
-    automation: { enabled: true, wakeOnNotes: false, lease: null, pending: null },
+    automation: { enabled: true, enabledFrom: "organization" as const, wakeOnNotes: false, wakeOnNotesFrom: "session" as const, lease: null, pending: null },
   },
 ];
 
@@ -67,7 +67,7 @@ describe("[TC-PDMCP-073] sessions and usage", () => {
     expect(sessionsReport(undefined)).toMatchObject({ online: false, sessions: [] });
   });
 
-  it("[TC-PDAUTO-024] report a live host's sessions as they are", () => {
+  it("[TC-PDAUTO-024][TC-PDMCP-182] report a live host's sessions as they are", () => {
     const report = sessionsReport({ online: true, lastSeenAt: DAY_AGO, sessions, usage });
     expect(report.note).toBeUndefined();
     expect(report.sessions).toEqual([
@@ -82,7 +82,7 @@ describe("[TC-PDMCP-073] sessions and usage", () => {
         previousNames: ["0"],
         tmuxId: "$3",
         activity: { state: "idle", profile: "claude", model: "opus" },
-        automation: { enabled: true, leased: false },
+        automation: { enabled: true, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "session", leased: false },
       },
     ]);
   });

@@ -167,7 +167,7 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
     resource: { cpuPct: made.load.cpuPct, memPct: 20, load1: 0.1 },
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: heard.activity,
-      automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
+      automation: { enabled: true, enabledFrom: "session", lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
     }],
   }) as unknown as HostView;
 

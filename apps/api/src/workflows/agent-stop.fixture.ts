@@ -214,7 +214,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: muxActivitySchema.parse(heard.activity),
-      automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
+      automation: { enabled: true, enabledFrom: "session", lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
     }],
   }) as unknown as HostView;
 

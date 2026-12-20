@@ -21,7 +21,12 @@ arrived — exists because of that.
 | `workflowsEnabled` application flag | server administrator | **off** | off: no run starts (403 `WORKFLOWS_DISABLED`) and no step runs; reading, editing and cancelling still work |
 | `automationEnabled` application flag | server administrator | off | session steps fail with `AUTOMATION_DISABLED` |
 | Pause automation (fleet settings) | fleet administrator | not paused | no new step starts; steps already waiting keep waiting |
-| Allow automated input, per session | a member | not allowed | `session.pick` never chooses the session |
+| Allow automated input, per session | a member (pane menu); where nobody chose, the organization's default (fleet settings) | **on** | off: `session.pick` never chooses the session, and a step into it is refused (`SESSION_AUTOMATION_OFF`). On by the default alone, it is not chosen either (§4) |
+
+⚠ **On is not the same as offered.** Input is on for every session by default, but a workflow does not choose a person's
+conversation with an AI CLI, or a shell of theirs, by itself: `session.pick` takes a session only where somebody switched
+automated input on for that very session (§4). Give a workflow a `hostScope`,
+or `hostIds`/`tags` on its `session.pick`, where it should stay on hosts of its own.
 
 An unreadable `workflowsEnabled` reads as **off**. Turning either switch back on resumes runs
 within a minute (the sweeper looks again); nothing is lost while they are off.
@@ -1468,7 +1473,7 @@ settings file did not apply them). What is still left:
 **This is the vendor's check, not a guarantee of pdmux**: what passes is the classifier's
 judgement. The recipe below, with `planBypass`, is for what auto mode does not cover.
 
-1. **`session.pick`** with `want: "shell"` takes an empty shell and a lease on it.
+1. **`session.pick`** with `want: "shell"` takes a shell somebody switched automated input on for (§4), and a lease on it.
 2. **A new folder for the task**, when the work needs one: a `host.exec` step such as `mkdir` with
    `-p` and the folder, or `git worktree add`, with the folder written from the run's inputs
    (`/srv/work/issue-{{ inputs.issue }}`). `host.exec` has no shell, so the folder is an absolute path.
@@ -2587,15 +2592,37 @@ job of its own.
 ## 4. Choosing a session
 
 `session.pick` looks at the hosts in the workflow's `hostScope` and the node's own `hostIds`/`tags`,
-online and enabled, and takes a session that is **free on all four counts**, as MCP's
-`session_find_free` does: a person allowed automated input, nobody holds it, nothing waits for it,
-and the agent judged it to be in the state asked for (`want: "shell"`, an empty prompt, or
-`want: "idle"`, an idle CLI of `program`). An idle CLI whose subagents still work is not free (§3.6.2).
+online and enabled, and takes a session that is **free on all five counts**, by the same rule as MCP's
+`session_find_free`: automated input is on for it, nobody holds it, nothing waits for it, the agent judged it
+to be in the state asked for (`want: "shell"`, a shell with nothing running in it, or `want: "idle"`, an idle CLI of `program`),
+and it is **offered**. An idle CLI whose subagents still work is not free (§3.6.2).
 
-- **`keepFree: N`** counts only sessions that allow automated input and are free right now. A
-  host is skipped unless it has **more than** N of them, so a host with one such session is never
-  picked with `keepFree: 1`. Sessions that do not allow automated input are never picked and never
-  counted.
+| The session | Offered |
+|---|---|
+| somebody switched automated input on for it (`enabledFrom: "session"`) | yes, and it is taken before the others |
+| an AI conversation that is on only by the organization's default | never: it is somebody's own |
+| a shell that is on only by the default | not yet: half a command may stand at its prompt, and would run with the one a run types behind it |
+
+- **To offer a session**, switch *Allow automated input* off and on again in its pane's menu, or call
+  `session_automation_set` with `enabled: true` over MCP. A tmux session's choice ends with the session. That is the
+  only way into the pool today, for a conversation and for a shell.
+- **A shell that is on only by the default** is offered once its host's agent clears the line before it starts
+  something there, which none does yet. Then it is offered when nobody has it open and it was left alone for more
+  than 10 minutes, as the next two say.
+- **Nobody has it open** means that no viewer is attached: no pdmux pane in any browser or app, no
+  `pdmux-agent session attach`, and for tmux no client of any kind. Panes opened through this server count at
+  once, the others with the host's next report. Two things do not count: a pane that has been off screen for 10
+  minutes, because it lets go of its session until it is shown again ([COMPONENTS.md](COMPONENTS.md)), and a tmux
+  client in a *grouped* session, which is attached to the other session.
+- **Left alone** means that for more than 10 minutes the session has been an empty shell, printed nothing and got no
+  typing, all by the host's own clock. The time starts over when the host's agent restarts. An agent that does not say
+  since when offers none. For tmux the agent knows neither the output nor what was typed in another terminal, so there
+  only the first of the three and the typing in pdmux count.
+- The step looks again once it holds the session, and lets go of one that is no longer free or offered.
+- A request that **names** its session needs none of this: a dispatch, MCP's `session_send`, a wake, and the later
+  steps of a run in the session it picked follow the session's switches alone.
+- **`keepFree: N`** counts the sessions the step could take, by the same rule. A host is skipped unless it has **more
+  than** N of them, so a host with one such session is never picked with `keepFree: 1`.
 - **Installed programs.** For `want: "shell"` with a `program`, a host that reports its CLIs and
   does not list the program is skipped. A host that reports nothing is **not** skipped: unknown is
   not "not installed".
@@ -2894,7 +2921,12 @@ instead of changing a run that is no longer the one the person saw.
   nothing changes. A lock group (§5.8) is the same: while another run holds it or waits for it, the
   answer is 409 `GROUP_BUSY`. The leases it held are then taken again (`SESSION_TAKEN` when the session went to
   someone else), and it is refused with `RUN_NOT_RESUMABLE` when the failure cancelled other
-  branches. **A session a person typed into is not taken silently**, whether they typed while the run held it
+  branches. **A tmux session that may be another one by now is not taken**: after tmux restarts, a new session gets
+  the number of one that ended, and pdmux cannot tell the two apart yet. So a tmux session that takes automated input
+  only by the organization's default is refused with 409 `SESSION_MAY_BE_ANOTHER`. If it is the same one, switch
+  automated input off and on again in its pane's menu and try again; otherwise start a new run. One that somebody
+  switched on is taken as before, because that choice ends with the session, and so is a session of pdmux's own
+  engine. **A session a person typed into is not taken silently**, whether they typed while the run held it
   or after the run ended, and whatever the run ended of: the run's detail
   lists those sessions in `typedSinceEnd` (what the typing was and when, never its text), and the answer is
   409 `LEASE_INTERVENED` with the same list in `details.typed`, and nothing is sent. Only a person signed in
@@ -2998,7 +3030,8 @@ Continuing makes a **new run**; the ended run is never reopened or changed. (Try
   - the step reads something neither the inputs, the trigger data nor a carried output has, or
     works on a session no carried pick chose (`CONTINUE_REFERENCE_UNRESOLVED`, `details.path`);
   - a session a carried `session.pick` held is gone, held by someone else, or its account is busy
-    (`SESSION_TAKEN`, `details.nodeId`, `details.reason`), or a person typed into it
+    (`SESSION_TAKEN`, `details.nodeId`, `details.reason`), may be another session by now
+    (`SESSION_MAY_BE_ANOTHER`, `details.nodeId`, §5.1), or a person typed into it
     (`LEASE_INTERVENED`, `details.typed`): the question of a retry (§5.1), so a person signed in goes on by
     naming what they read in `typed`, which the new run's record keeps, and a key is always refused. The old
     run's leases went back when it ended; the new run takes

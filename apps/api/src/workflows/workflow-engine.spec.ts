@@ -342,6 +342,7 @@ function viewOf(host: FakeHost, dispatch: FakeDispatch): HostView {
       ...(!session.activity && session.state ? { activity: { state: session.state, source: "process", ...(session.profile ? { profile: session.profile } : {}), ...(session.since !== undefined ? { since: session.since } : {}) } } : {}),
       automation: {
         enabled: session.enabled ?? true,
+        enabledFrom: "session",
         lease: dispatch.held(host.id, session.tmuxId) ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null,
         pending: null,
       },

@@ -2,6 +2,7 @@ import {
   PROTOCOL_VERSION,
   agentVersionState,
   type AgentDiagnostic,
+  type AgentTerminalAbility,
   type AgentUsage,
   type AgentVersionState,
   type AiPrograms,
@@ -51,7 +52,8 @@ export interface HostServiceView {
 }
 
 export interface HostView {
-	terminal: { nativeSessions: boolean; screenProtocol: number };
+	/** What the host's agent says of its terminals (`hello.terminal`). */
+	terminal: AgentTerminalAbility;
   id: string;
   label: string;
   address: string | null;
@@ -83,6 +85,11 @@ export interface HostView {
   online: boolean;
   connected: boolean;
   resource: Heartbeat["resource"] | null;
+  /**
+   * When the host made the report `sessions` is from, in epoch seconds by ITS clock, as every time in a session's
+   * `activity` is; null before the first one. For how long ago something was there, whatever the two clocks say.
+   */
+  reportedAt: number | null;
   /** Live sessions; a tmux session renamed through pdmux lists the names it had (`SessionRenames`). */
   sessions: HostSession[];
   /**
@@ -203,7 +210,7 @@ export function toHostView(
     heartbeatSec: number;
     now: number;
     connected: boolean;
-	terminal?: { nativeSessions: boolean; screenProtocol: number };
+	terminal?: AgentTerminalAbility;
     /**
      * Resolved by the caller, which is the only side that can ask the release
      * lookup. Passing the answer rather than the service keeps this file a pure
@@ -244,6 +251,7 @@ export function toHostView(
     connected: options.connected,
 	terminal: options.terminal ?? { nativeSessions: false, screenProtocol: 0 },
     resource: heartbeat?.resource ?? null,
+    reportedAt: heartbeat?.ts ?? null,
     sessions: options.annotateSessions ? options.annotateSessions(heartbeat?.sessions ?? []) : heartbeat?.sessions ?? [],
     usage: withAccounts(heartbeat?.usage ?? [], host.accountLabels),
     accountLabels: normalizeAccountLabels(host.accountLabels),

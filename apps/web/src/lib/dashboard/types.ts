@@ -449,6 +449,12 @@ export interface FleetSettingsView {
   agentAutoUpdate?: boolean;
   /** Whether agents may install AI CLI hooks themselves. Optional like the switch above; absent reads as the shipped ON. */
   agentHooks?: boolean;
+  /**
+   * Whether a session nobody decided for takes automated input, and whether a note wakes it. An API older than these has
+   * no default to change: there a session is closed until somebody allows it, so the form leaves both out.
+   */
+  automatedInputDefault?: boolean;
+  wakeOnNotesDefault?: boolean;
   automationPaused?: boolean;
 }
 
@@ -545,11 +551,14 @@ export interface FsFileView {
 }
 
 /**
- * Whether a person allowed automated input into a session, who holds it, and what is
- * waiting to go in. Absent on a session nobody ever allowed.
+ * Whether automated input may go into a session, who holds it, and what is waiting to go
+ * in. An older server leaves it out of a session nobody allowed.
  */
 export interface SessionAutomation {
   enabled: boolean;
+  /** `session`: somebody chose it for this session. `organization`: the organization's default. Absent from an older server. */
+  enabledFrom?: "session" | "organization";
+  wakeOnNotesFrom?: "session" | "organization";
   /** Whether a note from another session or a run wakes this one. Never true while `enabled` is false; absent from a server older than it. */
   wakeOnNotes?: boolean;
   /** `intervenedBy`: what the typing that stopped the lease was (`human-input.ts`); null when not known. `run`: the workflow run holding the session, with its chip's text and the tags it set (`sessionRun`). */

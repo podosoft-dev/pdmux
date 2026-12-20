@@ -254,7 +254,10 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     notifyRuleCreate: (input) => note(`notifyRuleCreate:${input.event ?? ""}`, { id: "r1", event: input.event ?? "", targetId: input.targetId ?? "", minSeverity: "info", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "" }),
     notifyRuleUpdate: (ruleId) => note(`notifyRuleUpdate:${ruleId}`, { id: ruleId, event: "", targetId: "", minSeverity: "info", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "" }),
     notifyRuleDelete: (ruleId) => note(`notifyRuleDelete:${ruleId}`, { id: ruleId }),
-    sessionAutomationSet: (ref, enabled) => note(`sessionAutomationSet:${ref.hostId}:${ref.sessionId ?? ref.tmuxId ?? ""}:${enabled}`, { enabled }),
+    sessionAutomationSet: (ref, change) =>
+      note(`sessionAutomationSet:${ref.hostId}:${ref.sessionId ?? ref.tmuxId ?? ""}:${JSON.stringify(change)}`, { enabled: change.enabled ?? true, enabledFrom: "session" as const, wakeOnNotes: change.wakeOnNotes ?? true, wakeOnNotesFrom: "organization" as const }),
+    automationDefaults: () => note("automationDefaults", { automatedInput: true, wakeOnNotes: true }),
+    automationDefaultsSet: (change) => note(`automationDefaultsSet:${JSON.stringify(change)}`, { automatedInput: true, wakeOnNotes: true, ...change }),
     sessionCreate: (hostId, name) => note(`sessionCreate:${hostId}:${name}`, { hostId, backend: "native", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", name }),
     sessionSendKeys: (hostId, sessionId, keys) => note(`sessionSendKeys:${hostId}:${sessionId}:${keys.join(",")}`, { hostId, sessionId, sent: keys.length, cols: 120, rows: 40 }),
     claimsList: () => note("claimsList", { claims: [] }),
@@ -489,6 +492,7 @@ const FLEET_READ_TOOLS = [
   "run_command",
   "session_find_free",
   "session_dispatch_status",
+  "automation_defaults_get",
   "workflow_list",
   "workflow_get",
   "workflow_export",
@@ -535,6 +539,7 @@ const FLEET_OPERATE_ADDS = [
   "session_notes_ack",
 ];
 const FLEET_ADMIN_ADDS = [
+  "automation_defaults_set",
   "fleet_agent_update",
   "host_delete",
   "vm_create",
@@ -1487,7 +1492,81 @@ describe("[TC-PDMCP-078] sessions are created and switched as a person does", ()
     const refused = await client.callTool({ name: "session_create", arguments: { hostId: HOST_A, name: "has space" } });
     expect(refused.isError).toBe(true);
     await client.callTool({ name: "session_automation_set", arguments: { hostId: HOST_A, backend: "native", sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", enabled: true } });
-    expect(gateway.calls).toEqual([`sessionCreate:${HOST_A}:build-1`, `sessionAutomationSet:${HOST_A}:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:true`]);
+    expect(gateway.calls).toEqual([`sessionCreate:${HOST_A}:build-1`, `sessionAutomationSet:${HOST_A}:aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:{"enabled":true}`]);
+  });
+});
+
+describe("[TC-PDMCP-181] a session's two switches are set apart, and both come back", () => {
+  const ref = { hostId: HOST_A, backend: "tmux", tmuxId: "$3" };
+  const set = async (change: Record<string, unknown>) => {
+    const { client, gateway } = await connectFleet("operate");
+    const answer = await client.callTool({ name: "session_automation_set", arguments: { ...ref, ...change } });
+    return { calls: gateway.calls, answer: answer.isError ? null : (JSON.parse(textOf(answer)) as Record<string, unknown>) };
+  };
+
+  it("[TC-PDMCP-181] one given leaves the other out, and neither is guessed", async () => {
+    for (const change of [{ enabled: false }, { wakeOnNotes: false }, { enabled: true, wakeOnNotes: true }]) {
+      const { calls, answer } = await set(change);
+      expect(calls).toEqual([`sessionAutomationSet:${HOST_A}:$3:${JSON.stringify(change)}`]);
+      expect(Object.keys(answer ?? {}).sort()).toEqual(["enabled", "enabledFrom", "wakeOnNotes", "wakeOnNotesFrom"]);
+    }
+  });
+});
+
+describe("[TC-PDMCP-183] the two defaults are read by every tier and changed by admin alone", () => {
+  it("[TC-PDMCP-183] a read token reads them, and only an admin token is offered the change", async () => {
+    const { client, gateway } = await connectFleet("read");
+    expect(JSON.parse(textOf(await client.callTool({ name: "automation_defaults_get", arguments: {} })))).toEqual({ automatedInput: true, wakeOnNotes: true });
+    expect(gateway.calls).toEqual(["automationDefaults"]);
+    for (const tier of ["read", "operate"] as const) {
+      expect((await (await connectFleet(tier)).client.listTools()).tools.map((tool) => tool.name)).not.toContain("automation_defaults_set");
+    }
+    const admin = await connectFleet("admin");
+    await admin.client.callTool({ name: "automation_defaults_set", arguments: { wakeOnNotes: false } });
+    expect(admin.gateway.calls).toEqual([`automationDefaultsSet:{"wakeOnNotes":false}`]);
+  });
+});
+
+describe("[TC-PDMCP-184] the descriptions say that automated input is on, and how to turn it off", () => {
+  const descriptions = async (): Promise<Map<string, string>> =>
+    new Map((await (await connectFleet("admin")).client.listTools()).tools.map((tool) => [tool.name, tool.description ?? ""]));
+
+  it("[TC-PDMCP-184] the server's instructions name the default, the session's way out and the organization's", async () => {
+    const instructions = (await connectFleet("admin")).client.getInstructions() ?? "";
+    expect(instructions).toMatch(/Automated input is on for every session by default/);
+    expect(instructions).toMatch(/session_automation_set with enabled: false/);
+    expect(instructions).toMatch(/automation_defaults_set/);
+    expect(instructions).toMatch(/wakeOnNotes is false/);
+  });
+
+  it("[TC-PDMCP-184][TC-PDAUTO-542] every tool that types says the same, and none asks for a person to allow the session first", async () => {
+    const all = await descriptions();
+    for (const name of ["session_send", "session_start_agent", "session_screen", "session_send_keys"]) {
+      expect([name, /is the default for every session/.test(all.get(name) ?? ""), /SESSION_AUTOMATION_OFF/.test(all.get(name) ?? "")]).toEqual([name, true, true]);
+    }
+    expect(all.get("session_automation_set")).toMatch(/Both are on by default/);
+    expect(all.get("session_automation_set")).toMatch(/automation_defaults_set/);
+    expect(all.get("session_create")).toMatch(/on unless an administrator turned them off/);
+    expect(all.get("automation_defaults_set")).toMatch(/Admin tier/);
+    // [TC-PDAUTO-542] Who can switch on again what a person switched off.
+    expect(all.get("session_automation_set")).toMatch(/AUTOMATION_OFF_BY_PERSON, and the person switches it on in the pane menu, or an admin key does/);
+    expect(all.get("session_send")).toMatch(/only a person or an admin key can switch it on again \(AUTOMATION_OFF_BY_PERSON\)/);
+    const stale = [...all].filter(([, text]) => /person allow(s|ed)|allowed by a person|is off in a new session|allow it first/i.test(text));
+    expect(stale.map(([name]) => name)).toEqual([]);
+  });
+});
+
+describe("[TC-PDAUTO-484][TC-PDAUTO-485] a model is told which sessions are there to take", () => {
+  it("[TC-PDAUTO-484][TC-PDAUTO-485] one only where a person switched it on, why a list can be empty, and how to offer one", async () => {
+    const { client } = await connectFleet("admin");
+    const { tools } = await client.listTools();
+    const of = (name: string): string => JSON.stringify(tools.find((tool) => tool.name === name));
+    expect(of("session_find_free")).toMatch(/on only by the organization's default is never listed/);
+    expect(of("session_find_free")).toMatch(/an empty list does not mean input is off/);
+    expect(of("session_find_free")).toMatch(/session_automation_set with enabled: true/);
+    expect(of("workflow_create")).toMatch(/session\.pick takes what session_find_free lists/);
+    expect(of("workflow_create")).toMatch(/only a session somebody switched automated input on for/);
+    expect(client.getInstructions()).toMatch(/takes only a session somebody switched it on for/);
   });
 });
 

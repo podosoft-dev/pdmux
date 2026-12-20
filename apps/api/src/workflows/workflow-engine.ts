@@ -88,7 +88,6 @@ import {
   WORKFLOW_TRIGGER_EVENTS,
   asksBeforeNothing,
   findOnlyLooks,
-  backgroundLeft,
   waitBackground,
   ISSUE_GET_LIMITS,
   ISSUE_SKIP_LIMITS,
@@ -126,6 +125,8 @@ import type { AuditEntry } from "../audit/audit-events";
 import type { AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
 import { FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
+import { sameSession, tmuxCreatedAt } from "../automation/same-session";
+import { chosenFirst, freeSessions, type FreeHostSession, type PoolAsk } from "../automation/session-pool";
 import { interventionBasis } from "../automation/intervention";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { shownPath } from "../common/text-cut";
@@ -661,6 +662,8 @@ export interface PickCandidate {
   backend: DispatchBackend;
   sessionKey: string;
   name: string;
+  /** When tmux made it (`same-session.ts`). Kept with the pick, for a retry or a continue to compare. */
+  createdAt: number | null;
 }
 
 /** A step's columns to write. Its `output` is free-form JSON, which TypeORM's update type cannot follow. */
@@ -1044,50 +1047,58 @@ function responseOutput(response: EgressResponse): Record<string, unknown> {
   return { ...base, text: cutText(text, HTTP_TEXT_KEPT), truncated: response.truncated || textLength(text) > HTTP_TEXT_KEPT };
 }
 
-/**
- * The sessions a `session.pick` may take, best first.
- *
- * ⚠ FREE MEANS ALL FOUR, as for MCP's `session_find_free`: a person allowed automated
- * input, nobody holds it, nothing waits for it, and the agent judged it to be in the
- * state asked for. A session the agent could not judge is never free.
- */
+/** ⚠ NOT "AUTOMATED INPUT IS OFF": it is on by default, and a session can be on and still not be one to choose. */
+const NO_SESSION_MESSAGE =
+  "No session was free to choose before the step's timeout. A step chooses only a session a person switched automated input on for; the organization's default is not enough. " +
+  "To offer a session, switch automated input off and on again in its pane menu.";
+
+const MAY_BE_ANOTHER = "SESSION_MAY_BE_ANOTHER";
+
+/** A run does not take back a tmux session that may have ended since, with its number on another one now (`same-session.ts`). */
+function mayBeAnother(name: string, details: Record<string, unknown>): AppException {
+  return new AppException(
+    MAY_BE_ANOTHER,
+    `Nothing shows that ${name} is still the tmux session this run held: tmux gives the number of a session that ended to a new one. ` +
+      "If it is the same one, switch automated input off and on again in its pane menu and try again. Otherwise start a new run.",
+    409, details,
+  );
+}
+
+/** What a `session.pick` asks of a session; the program is the one that runs in it, so an empty shell has none. */
+function poolAsk(config: Record<string, unknown>): PoolAsk {
+  const want = config.want === "idle" ? "idle" : "shell";
+  return { want, profile: want === "idle" && typeof config.program === "string" ? config.program : null };
+}
+
+/** The sessions a `session.pick` may take, best first: the free ones (`session-pool.ts`) on the hosts it looks at. */
 export function pickCandidates(
   views: readonly HostView[],
   scope: WorkflowDefinition["hostScope"],
   config: Record<string, unknown>,
   programsOf: (hostId: string) => string[] | null,
 ): PickCandidate[] {
-  const want = config.want === "idle" ? "idle" : "shell";
+  const ask = poolAsk(config);
   const program = typeof config.program === "string" ? config.program : null;
   const keepFree = typeof config.keepFree === "number" ? config.keepFree : 0;
-  const out: PickCandidate[] = [];
+  const found: { view: HostView; session: FreeHostSession }[] = [];
   for (const view of views) {
     if (!view.online || !view.enabled) continue;
     if (!hostInWorkflowScope(view, scope, config)) continue;
     // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
     // its hosts in play; only a list that leaves the program out excludes one.
-    if (want === "shell" && program) {
+    if (ask.want === "shell" && program) {
       const programs = programsOf(view.id);
       if (programs !== null && !programs.includes(program)) continue;
     }
-    const free = view.sessions.filter((session) => {
-      const automation = session.automation;
-      const activity = session.activity;
-      if (!automation?.enabled || automation.lease || automation.pending || !activity) return false;
-      if (activity.state !== want) return false;
-      // Its subagents still work: the CLI goes on by itself with what they bring back.
-      if (backgroundLeft(activity, "agents") > 0) return false;
-      return want !== "idle" || !program || activity.profile === program;
-    });
+    const free = freeSessions(view, ask);
     // Leave the person `keepFree` sessions of the kind asked for.
-    if (free.length <= keepFree) continue;
-    for (const session of free) {
-      const backend: DispatchBackend = session.backend ?? "tmux";
-      const sessionKey = sessionKeyOf(session, backend);
-      if (sessionKey) out.push({ hostId: view.id, hostLabel: view.label, backend, sessionKey, name: session.name });
-    }
+    if (free.length > keepFree) found.push(...free.map((session) => ({ view, session })));
   }
-  return out;
+  return found.sort(chosenFirst).flatMap(({ view, session }) => {
+    const backend: DispatchBackend = session.backend ?? "tmux";
+    const sessionKey = sessionKeyOf(session, backend);
+    return sessionKey ? [{ hostId: view.id, hostLabel: view.label, backend, sessionKey, name: session.name, createdAt: tmuxCreatedAt(session) }] : [];
+  });
 }
 
 /** An answer that came after the approval's time limit: the run went on, or will, without one. */
@@ -1663,8 +1674,8 @@ export class WorkflowEngine {
 
   /**
    * Takes again the sessions the carried steps held when the old run ended, refusing as a
-   * whole: a session gone or held by somebody else. Typing in one was asked about before
-   * (`expectRead`). An account slot the pick held goes with its session again.
+   * whole: a session gone, held by somebody else, or not known to be the one it was
+   * (`sameAsHeld`). Typing in one was asked about before (`expectRead`). An account slot the pick held goes with its session again.
    */
   private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[], runId: string): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
     const released = releasedLeases(steps);
@@ -1688,6 +1699,7 @@ export class WorkflowEngine {
           throw new AppException("SESSION_TAKEN", `The session ${name} is no longer free for a run`, 409, { nodeId: pick.nodeId, reason: error.code });
         }
         taken.push({ stepId: pick.id, leaseId, output: { ...output, leaseId } });
+        if (!(await this.sameAsHeld(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, output))) throw mayBeAnother(name, { nodeId: pick.nodeId });
         if (typeof output.account === "string") {
           const claimed = await this.deps.slots.claim([{ resource: `account:${output.account}`, organizationId: from.organizationId, hostId: output.hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
           if (!claimed) throw new AppException("SESSION_TAKEN", `The account the session ${name} works with is busy`, 409, { nodeId: pick.nodeId, reason: "ACCOUNT_BUSY" });
@@ -2798,22 +2810,37 @@ export class WorkflowEngine {
 
   /**
    * Takes again the sessions a failed run held when it ended, so its next steps type into
-   * the same one. A session somebody else took since refuses the retry; none is half-taken.
+   * the same one. A session somebody else took since, or one not known to be the one it was
+   * (`sameAsHeld`), refuses the retry; none is half-taken.
    */
   private async relock(run: WorkflowRun, steps: WorkflowStep[]): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
     for (const pick of heldPicks(steps)) {
       const output = pick.output;
+      const target: DispatchTarget = { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey };
       try {
-        const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, { backend: output.backend === "native" ? "native" : "tmux", sessionKey: output.sessionKey }, this.caller(run), LEASE_TTL_MS, run.id);
+        const { leaseId } = await this.deps.dispatch.lease(run.organizationId, output.hostId, target, this.caller(run), LEASE_TTL_MS, run.id);
         taken.push({ stepId: pick.id, leaseId, output: { ...output, leaseId } });
+        if (!(await this.sameAsHeld(run.organizationId, output.hostId, target, output))) throw mayBeAnother(String(output.sessionName ?? output.sessionKey), { revision: run.revision, nodeId: pick.nodeId });
       } catch (error: unknown) {
         for (const lease of taken) await this.deps.dispatch.releaseLease(run.organizationId, lease.leaseId).catch(() => undefined);
-        if (!(error instanceof AppException)) throw error;
+        if (!(error instanceof AppException) || error.code === MAY_BE_ANOTHER) throw error;
         throw new AppException("SESSION_TAKEN", `The session ${String(output.sessionName ?? output.sessionKey)} is no longer free for this run`, 409, { revision: run.revision, nodeId: pick.nodeId });
       }
     }
     return taken;
+  }
+
+  /**
+   * Whether the session a run has just taken back is the one its pick held (`same-session.ts`). ⚠ ASKED ONCE IT IS HELD:
+   * a report that shows the old session gone ends the new lease too. A session that cannot be looked at is not.
+   */
+  private async sameAsHeld(organizationId: string, hostId: string, { backend, sessionKey }: DispatchTarget, output: Record<string, unknown>): Promise<boolean> {
+    if (backend === "native") return true;
+    const view = await this.deps.hosts.getView(organizationId, hostId).catch(() => null);
+    const now = view?.sessions.find((candidate) => sessionKeyOf(candidate, backend) === sessionKey);
+    const createdAt = typeof output.sessionCreatedAt === "number" ? output.sessionCreatedAt : null;
+    return now !== undefined && sameSession({ backend, createdAt }, { createdAt: tmuxCreatedAt(now), enabledFrom: now.automation?.enabledFrom });
   }
 
   /**
@@ -3223,7 +3250,7 @@ export class WorkflowEngine {
 
   private async pick(run: WorkflowRun, definition: WorkflowDefinition, node: WorkflowNode, step: WorkflowStep): Promise<StepResult> {
     const deadline = this.deadline(step, node, PICK_TIMEOUT_MS);
-    if (deadline.getTime() <= this.now()) return fail("NO_SESSION", "No free session matched before the step's timeout");
+    if (deadline.getTime() <= this.now()) return fail("NO_SESSION", NO_SESSION_MESSAGE);
     const views = await this.deps.hosts.list(run.organizationId);
     const program = typeof node.config.program === "string" ? node.config.program : null;
     const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
@@ -3237,6 +3264,12 @@ export class WorkflowEngine {
         // Taken a moment ago, or the host went away: the next candidate.
         if (error instanceof AppException) continue;
         throw error;
+      }
+      // ⚠ LOOKED AT AGAIN, NOW THAT IT IS HELD: the lease asks only whether input is on and nobody holds it, and a person
+      // may have opened the session, or typed there, since the list was read.
+      if (!(await this.stillFree(run, node, candidate))) {
+        await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
+        continue;
       }
       const account = program ? this.ports.accountOf(candidate.hostId, program) : null;
       if (account) {
@@ -3261,12 +3294,23 @@ export class WorkflowEngine {
           backend: candidate.backend,
           sessionKey: candidate.sessionKey,
           sessionName: candidate.name,
+          ...(candidate.createdAt !== null ? { sessionCreatedAt: candidate.createdAt } : {}),
           leaseId,
           ...(account ? { account } : {}),
         },
       });
     }
     return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline };
+  }
+
+  /** Whether the session this step has just leased is still one it may choose. One that cannot be looked at (its host is gone, the read failed) is not. */
+  private async stillFree(run: WorkflowRun, node: WorkflowNode, { hostId, backend, sessionKey }: PickCandidate): Promise<boolean> {
+    try {
+      const view = await this.deps.hosts.getView(run.organizationId, hostId);
+      return freeSessions(view, { ...poolAsk(node.config), held: true }).some((session) => sessionKeyOf(session, backend) === sessionKey);
+    } catch {
+      return false;
+    }
   }
 
   private async startAgent(run: WorkflowRun, definition: WorkflowDefinition, version: WorkflowVersion, node: WorkflowNode, step: WorkflowStep, tier: McpTier): Promise<StepResult> {

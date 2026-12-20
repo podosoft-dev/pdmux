@@ -169,7 +169,7 @@ export async function saveFlow(extra: Partial<EngineDependencies> = {}): Promise
   const view = (at: FakeHost): HostView => ({
     id: at.id, label: at.label, online: at.online, enabled: at.enabled, tags: at.tags, agentVersion: "0.1.50", capabilities: at.capabilities,
     resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
-    sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, lease: null, pending: null } }],
+    sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } }],
   }) as unknown as HostView;
 
   const jira = { id: randomUUID(), name: "jira", kind: "jira", deployment: "cloud", siteUrl: null, methods: ["GET", "POST", "PUT"], headers: {}, internal: false, target: { origin: "https://acme.atlassian.net", basePath: "" } };

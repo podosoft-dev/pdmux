@@ -138,7 +138,7 @@ export async function engineHarness(options: { agentVersion?: string; tags?: str
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1,
       activity: muxActivitySchema.parse({ state: "idle", source: "hook", profile: "claude", since: Math.floor(clock.now / 1000) - 60 }),
-      automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
+      automation: { enabled: true, enabledFrom: "session", lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
     }],
     ...options.view?.(),
   }) as unknown as HostView;

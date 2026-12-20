@@ -67,9 +67,11 @@ import { AgentRegistryService } from "../src/agents/agent-registry.service";
 import { AuditService } from "../src/audit/audit.service";
 import { guardedAudit } from "../src/common/audit-text";
 import { PdmuxNotices, type PdmuxNotice } from "../src/notifications/pdmux-notices";
+import { SessionAutomationChoice } from "../src/automation/session-automation-choice.entity";
 import { SessionAutomation } from "../src/automation/session-automation.entity";
 import { SessionDispatch } from "../src/automation/session-dispatch.entity";
 import { SessionDispatchService, type DispatchCaller } from "../src/automation/session-dispatch.service";
+import type { SwitchCaller } from "../src/automation/session-switches";
 import { FleetSetting } from "../src/fleet/fleet-setting.entity";
 import { FleetSettingsService } from "../src/fleet/fleet-settings.service";
 import { GitBlobBufferService } from "../src/git/git-blob-buffer.service";
@@ -93,6 +95,7 @@ import { FakeHost } from "../src/workflows/agent-run.fixture";
 import { AllowJobSlots1797400700000 } from "../src/migrations/1797400700000-AllowJobSlots";
 import { KeepSessionNotes1797400600000 } from "../src/migrations/1797400600000-KeepSessionNotes";
 import { WakeOnSessionNotes1797400900000 } from "../src/migrations/1797400900000-WakeOnSessionNotes";
+import { AutomatedInputByDefault1797401000000 } from "../src/migrations/1797401000000-AutomatedInputByDefault";
 import { AddRunStartNotice1797401300000 } from "../src/migrations/1797401300000-AddRunStartNotice";
 import { SessionNote, SessionNoteMute } from "../src/notes/session-note.entity";
 import { noteLockKey, SessionNotesService, type NoteSender, type NoteSessionRef } from "../src/notes/session-notes.service";
@@ -667,7 +670,7 @@ describe("[TC-PDFLOW-449] a session's dispatch answer with a NUL or a lone surro
     const ORG_D = host.organizationId;
     const clock = { now: Date.now() };
     const service = new SessionDispatchService(
-      { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+      { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
       new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
       { async get() { return { id: host.id, organizationId: ORG_D, enabled: true, agentVersion: "0.1.47" } as Host; } },
       { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
@@ -676,7 +679,7 @@ describe("[TC-PDFLOW-449] a session's dispatch answer with a NUL or a lone surro
       async () => true,
       () => clock.now,
     );
-    const caller: DispatchCaller = { id: "u", name: "Owner", via: "web" };
+    const caller: DispatchCaller & SwitchCaller = { id: "u", name: "Owner", via: "web", by: "person" };
     const target = { backend: "native" as const, sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
     await service.setEnabled(ORG_D, host.id, target, true, caller);
     for (const word of [BAD, SURROGATE]) {
@@ -986,7 +989,7 @@ describe("[TC-PDHOST-064] text typed into a session's send box is refused, and w
     const { db, host } = await frames();
     const clock = { now: Date.now() };
     const service = new SessionDispatchService(
-      { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+      { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
       new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
       { async get() { return { id: host.id, organizationId: host.organizationId, enabled: true, agentVersion: "0.1.47" } as Host; } },
       { resolve: async () => ({ ...FLEET_SETTING_DEFAULTS, automationPaused: false }) },
@@ -995,7 +998,7 @@ describe("[TC-PDHOST-064] text typed into a session's send box is refused, and w
       async () => true,
       () => clock.now,
     );
-    const caller: DispatchCaller = { id: "u", name: "Owner", via: "web" };
+    const caller: DispatchCaller & SwitchCaller = { id: "u", name: "Owner", via: "web", by: "person" };
     const target = { backend: "native" as const, sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
     await service.setEnabled(host.organizationId, host.id, target, true, caller);
     for (const via of ["web", "mcp"] as const) {
@@ -1332,6 +1335,7 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
       await c.claims.setForRun(c.org, c.ref("$3"), { repo: "acme/app", stage: "implement" }, slotId);
       await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "before the round trip");
 
+      await new AutomatedInputByDefault1797401000000().down(runner);
       await new WakeOnSessionNotes1797400900000().down(runner);
       await new AddSessionNotes1792860000000().down(runner);
       expect([await exists("session_notes"), await exists("session_note_mutes")]).toEqual([false, false]);
@@ -1348,6 +1352,7 @@ describe("[TC-PDCOORD-093] the claim-lease and session-note migrations go down a
       await new AddSessionNotes1792860000000().up(runner);
       await new KeepSessionNotes1797400600000().up(runner);
       await new WakeOnSessionNotes1797400900000().up(runner);
+      await new AutomatedInputByDefault1797401000000().up(runner);
       expect(await indexes("session_notes")).toEqual(expect.arrayContaining(["IDX_session_notes_dedupe", "IDX_session_notes_expires", "IDX_session_notes_sender", "IDX_session_notes_target"]));
       // What the entities declare works on the tables the migration made again.
       const sent = await c.notes().send(c.org, c.ref("$3"), { kind: "person", key: "person:u1", name: "Pat" }, "after the round trip \u{1f600}");

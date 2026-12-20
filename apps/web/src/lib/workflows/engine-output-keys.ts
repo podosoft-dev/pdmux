@@ -51,6 +51,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   leaseId: "engine",
   leaseIds: "engine",
   sentAt: "engine",
+  // When tmux made the session: a retry compares it, so as not to take another session with its number.
+  sessionCreatedAt: "engine",
   sessionKey: { engineOn: SESSION_STEPS },
   check: { engineOn: ["session.check"] },
   from: { engineOn: ["handoff"] },

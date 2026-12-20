@@ -28,7 +28,7 @@ async function fleet(): Promise<Fleet> {
     return {
       id, label: id.slice(0, 2), online: true, enabled: true, tags: host.tags, agentVersion: "0.1.50", capabilities: ["files"],
       resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
-      sessions: host.free ? [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, lease: null, pending: null } }] : [],
+      sessions: host.free ? [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } }] : [],
     } as unknown as HostView;
   };
   const f = await engineRun({

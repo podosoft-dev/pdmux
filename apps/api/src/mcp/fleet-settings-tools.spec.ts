@@ -1,11 +1,15 @@
 import { describe, expect, it, mock } from "bun:test";
 import "reflect-metadata";
+import type { DataSource } from "typeorm";
 
 import { AppException } from "../common/app-exception";
+import { FleetSetting } from "../fleet/fleet-setting.entity";
+import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { HttpConnection } from "../http-connections/http-connection.entity";
 import { HttpConnectionsService } from "../http-connections/http-connections.service";
 import { FakeRepository } from "../testing/fake-repository";
 import { ApiFleetGateway, type FleetAdminTools } from "./fleet-gateway";
+import { McpAuthorityService } from "./mcp-authority.service";
 import { notifyChannelBriefs } from "./notify-admin";
 import type { McpUserIdentity } from "./user-mcp-keys.service";
 
@@ -53,7 +57,19 @@ function ruleView(patch: Record<string, unknown> = {}) {
   return { id: RULE, event: "pdmux.host.offline", targetId: TARGET, minSeverity: "warning", throttleSeconds: 0, enabled: true, createdAt: "", updatedAt: "", ...patch };
 }
 
-function setup(options: { tier?: McpUserIdentity["effectiveTier"]; serverAdmin?: boolean } = {}) {
+/** The two tables the standing of a person is read from: the token's one is a member of `SCOPE` with this role, or gone (null). */
+function authRows(role: string | null): DataSource {
+  return {
+    query: async (sql: string, [userId, organizationId]: unknown[]) => {
+      if (userId !== IDENTITY.userId || role === null) return [];
+      if (sql.includes('FROM "user"')) return [{ role, banned: false, banExpires: null }];
+      if (sql.includes('FROM "member"')) return organizationId === SCOPE ? [{ one: 1 }] : [];
+      throw new Error(`unexpected query: ${sql}`);
+    },
+  } as unknown as DataSource;
+}
+
+function setup(options: { tier?: McpUserIdentity["effectiveTier"]; serverAdmin?: boolean; role?: string | null } = {}) {
   const store = { values: { mcpEnabled: true, automationEnabled: false, workflowsEnabled: false, require2fa: false } as Record<string, boolean> };
   const flags = {
     flags: mock(async () => ({ ...store.values })),
@@ -74,8 +90,11 @@ function setup(options: { tier?: McpUserIdentity["effectiveTier"]; serverAdmin?:
   };
   const connections = new HttpConnectionsService(new FakeRepository<HttpConnection>().asRepository());
   const isServerAdmin = mock(async (userId: string) => userId === IDENTITY.userId && (options.serverAdmin ?? true));
+  const fleetSettings = new FleetSettingsService(new FakeRepository<FleetSetting>().asRepository());
+  const managers = new McpAuthorityService(authRows(options.role === undefined ? "admin" : options.role));
+  const assertMayManageFleet: FleetAdminTools["assertMayManageFleet"] = (key) => managers.assertMayManageFleet(key);
   // The real channels: which setting is a secret is the notifier's answer, not this spec's.
-  const admin: FleetAdminTools = { connections, isServerAdmin, flags: flags as never, notify: { service: notify as never, channels: notifyChannelBriefs() } };
+  const admin: FleetAdminTools = { connections, isServerAdmin, assertMayManageFleet, fleetSettings, flags: flags as never, notify: { service: notify as never, channels: notifyChannelBriefs() } };
   const audit = mock();
   const tier = options.tier ?? "admin";
   const gateway = new ApiFleetGateway({ ...IDENTITY, tier, effectiveTier: tier }, {
@@ -91,7 +110,7 @@ function setup(options: { tier?: McpUserIdentity["effectiveTier"]; serverAdmin?:
     audit,
     admin,
   });
-  return { gateway, flags, notify, connections, isServerAdmin, audit, store };
+  return { gateway, fleetSettings, flags, notify, connections, isServerAdmin, audit, store };
 }
 
 async function refusal(promise: Promise<unknown>): Promise<{ code: string; details?: unknown }> {
@@ -104,6 +123,43 @@ async function refusal(promise: Promise<unknown>): Promise<{ code: string; detai
   }
   throw new Error("expected a refusal");
 }
+
+describe("[TC-PDMCP-183] what the sessions nobody decided for follow", () => {
+  it("[TC-PDMCP-183] every tier reads the two defaults, as any member reads the form", async () => {
+    for (const tier of ["read", "operate", "admin"] as const) {
+      const { gateway, fleetSettings } = setup({ tier });
+      expect(await gateway.automationDefaults()).toEqual({ automatedInput: true, wakeOnNotes: true });
+      await fleetSettings.update(SCOPE, { wakeOnNotesDefault: false });
+      expect(await gateway.automationDefaults()).toEqual({ automatedInput: true, wakeOnNotes: false });
+    }
+  });
+
+  it("[TC-PDMCP-183] an admin changes one and leaves the other and every other setting, and the record is the form's", async () => {
+    const { gateway, fleetSettings, audit } = setup();
+    const before = await fleetSettings.resolve(SCOPE);
+    expect(await gateway.automationDefaultsSet({ automatedInput: false })).toEqual({ automatedInput: false, wakeOnNotes: true });
+    expect(await gateway.automationDefaultsSet({ wakeOnNotes: false })).toEqual({ automatedInput: false, wakeOnNotes: false });
+    const after = { ...before, automatedInputDefault: false, wakeOnNotesDefault: false };
+    expect(await fleetSettings.resolve(SCOPE)).toEqual(after);
+    expect(audit.mock.calls.at(-1)).toEqual([{ tool: "automation_defaults_set", target: { type: "fleet-settings" }, metadata: { settings: after } }]);
+    await expect(gateway.automationDefaultsSet({})).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+  });
+
+  it("[TC-PDMCP-183] refuses a lower tier, and whoever could not save the form even with an admin key", async () => {
+    const answers: [Parameters<typeof setup>[0], string][] = [
+      [{ tier: "read" }, "MCP_TIER_INSUFFICIENT"],
+      [{ tier: "operate" }, "MCP_TIER_INSUFFICIENT"],
+      // An admin key whose person was made an ordinary member, or is gone, since the key was last looked at.
+      [{ tier: "admin", role: "user" }, "FLEET_ADMIN_REQUIRED"],
+      [{ tier: "admin", role: null }, "FLEET_ADMIN_REQUIRED"],
+    ];
+    for (const [options, code] of answers) {
+      const { gateway, fleetSettings, audit } = setup(options);
+      expect([options, (await refusal(gateway.automationDefaultsSet({ automatedInput: false }))).code]).toEqual([options, code]);
+      expect([(await fleetSettings.resolve(SCOPE)).automatedInputDefault, audit.mock.calls]).toEqual([true, []]);
+    }
+  });
+});
 
 describe("[TC-PDMCP-074] the application's switches", () => {
   it("[TC-PDMCP-074] reads only the application's switches, and says which one it cannot throw", async () => {

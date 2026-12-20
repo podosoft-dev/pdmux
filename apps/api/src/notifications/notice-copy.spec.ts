@@ -97,7 +97,7 @@ async function everyNotice(send: (request: NotifyRequest) => Promise<unknown>): 
   const notes = { find: async () => [note("n1", "$1"), note("n2", "$2"), note("n3", "$2")], update: async () => ({ affected: 1 }) } as unknown as Repository<SessionNote>;
   const idle = (tmuxId: string) => ({ name: `s${tmuxId}`, tmuxId, attached: 0, windows: 1, activity: { state: "idle", source: "hook", since: NOW / 1000 - 300 } });
   await new NoteWaiting(notes, { find: async () => [] } as unknown as Repository<SessionNoteMute>, notices, () => NOW)
-    .noteHeartbeat({ ...HOST, organizationId: "org-1" }, [idle("$1"), idle("$2")]);
+    .noteHeartbeat({ ...HOST, organizationId: "org-1", reportedAt: NOW / 1000, receivedAt: NOW }, [idle("$1"), idle("$2")]);
   await Bun.sleep(10);
 }
 

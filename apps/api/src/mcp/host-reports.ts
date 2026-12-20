@@ -6,12 +6,14 @@ import type {
   HostUsageReport,
   MetricStats,
   SessionActivityBrief,
+  SessionSwitches,
 } from "@pdmux/mcp";
 import type { MuxActivity } from "@pdmux/protocol";
 import { agentRow, liveUsage } from "@pdmux/core";
 
 import type { AgentEnrollmentView } from "../agents/agent-enrollments.service";
 import type { HostView } from "../hosts/host-view";
+import type { HostSessionAutomation } from "../terminal/session-renames";
 import type { MetricSeries } from "../metrics/metric-series";
 
 /**
@@ -50,9 +52,14 @@ export function sessionsReport(row: HostRow | undefined): HostSessionsReport {
       ...(session.sessionId ? { sessionId: session.sessionId } : {}),
       ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}),
       ...(session.activity ? { activity: activityBrief(session.activity) } : {}),
-      ...(session.automation ? { automation: { enabled: session.automation.enabled, leased: session.automation.lease !== null } } : {}),
+      ...(session.automation ? { automation: { ...sessionSwitches(session.automation), leased: session.automation.lease !== null } } : {}),
     })),
   };
+}
+
+/** How the two switches stand and where each comes from, as `session_automation_set` answers too. */
+export function sessionSwitches({ enabled, enabledFrom, wakeOnNotes, wakeOnNotesFrom }: HostSessionAutomation): SessionSwitches {
+  return { enabled, enabledFrom, wakeOnNotes, wakeOnNotesFrom };
 }
 
 /** The part of a session's activity a model acts on; the timestamps stay on the dashboard. */

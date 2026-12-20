@@ -2,6 +2,7 @@ import type { AgentDownstream, AgentTerminalAbility, MuxActivity, MuxSession } f
 
 import { AutomationSlot } from "../automation/automation-slot.entity";
 import { AutomationSlots } from "../automation/automation-slots";
+import { SessionAutomationChoice } from "../automation/session-automation-choice.entity";
 import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { SessionDispatchService, type DispatchTarget, type LeaseIntervention } from "../automation/session-dispatch.service";
@@ -113,7 +114,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, optio
   const agent: { version: string | null } = { version: "0.1.50" };
   const view = async (): Promise<HostView> => {
     if (broken.view) throw new Error("The host could not be read");
-    const [decorated] = await real().decorate([{
+    const [decorated] = await real().decorate(ORG, [{
       id: HOST, label: "build-1", online: host.online, enabled: true, tags: ["build"], agentVersion: agent.version, capabilities: ["files", "files-transfer-v1"],
       resource: { cpuPct: host.cpuPct, memPct: 20, load1: 0.1 }, sessions: sessions(),
     } as unknown as HostView]);
@@ -137,7 +138,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, optio
   const now = (): number => base.clock.now;
   await base.db.getRepository(Host).insert({ id: HOST, organizationId: ORG, label: "build-1" });
   dispatches = new SessionDispatchService(
-    { dispatches: base.db.getRepository(SessionDispatch), automations: base.db.getRepository(SessionAutomation) },
+    { dispatches: base.db.getRepository(SessionDispatch), choices: base.db.getRepository(SessionAutomationChoice), automations: base.db.getRepository(SessionAutomation) },
     new AutomationSlots(base.db, base.db.getRepository(AutomationSlot), now),
     {
       get: async (_organizationId, id) => {
@@ -163,7 +164,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, optio
   dispatches.onIntervened((event) => stops.push(event));
   dispatches.onOutcome((row) => void happens("told").then(() => base.engine.noteDispatch(row)));
   dispatches.setRunLook((row) => base.engine.pauseHold(row));
-  for (const { tmuxId } of sessions()) await dispatches.setEnabled(ORG, HOST, { backend: "tmux", sessionKey: String(tmuxId) }, true, { id: "owner", name: "Owner", via: "web" });
+  for (const { tmuxId } of sessions()) await dispatches.setEnabled(ORG, HOST, { backend: "tmux", sessionKey: String(tmuxId) }, true, { id: "owner", name: "Owner", by: "person" });
 
   let answered = 0;
   const refuses: string[] = [];

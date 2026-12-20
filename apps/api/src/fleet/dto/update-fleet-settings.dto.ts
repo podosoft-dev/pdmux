@@ -121,4 +121,14 @@ export class UpdateFleetSettingsDto {
   @IsOptional()
   @IsBoolean()
   agentHooks?: boolean;
+
+  // Whether automated input may go into a session nobody decided for. On by default.
+  @IsOptional()
+  @IsBoolean()
+  automatedInputDefault?: boolean;
+
+  // Whether a note that waits may wake a session nobody decided for. On by default.
+  @IsOptional()
+  @IsBoolean()
+  wakeOnNotesDefault?: boolean;
 }

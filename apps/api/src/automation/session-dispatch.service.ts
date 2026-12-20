@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { MoreThanOrEqual, In, LessThan, type Repository } from "typeorm";
+import { MoreThanOrEqual, In, LessThan, Not, type Repository } from "typeorm";
 
 import { asksBeforeNothing } from "@pdmux/core";
 import { FOLDER_TRUST_DECLARES, FOLDER_TRUST_WHY, type AgentDownstream, type AgentTerminalAbility, type DispatchResult, type FolderTrustDeclare, type FolderTrustWhy, type MuxActivity, type MuxSession } from "@pdmux/protocol";
@@ -17,8 +17,10 @@ import { aiStartResource, leaseResource, sessionResource, type AutomationSlots }
 import { interventionBasis, interventionMessage, type InterventionBasis } from "./intervention";
 import { isNoteLine, isNoteNudge } from "./note-line";
 import { submittedByPdmux } from "./own-prompt";
+import type { SessionAutomationChoice } from "./session-automation-choice.entity";
 import type { SessionAutomation } from "./session-automation.entity";
 import type { DispatchRequest, DispatchStatus, SessionDispatch } from "./session-dispatch.entity";
+import { SessionSwitches, type SwitchCaller, type SwitchRef, type SwitchSource, type SwitchState } from "./session-switches";
 import { assertStorable, cutText, wellFormed } from "../common/text-cut";
 
 /** The queue every dispatch goes through, so order and load are decided in one place. */
@@ -162,9 +164,12 @@ export type AcknowledgeAnswer =
 
 /** What a session's card says about automation. */
 export interface SessionAutomationView {
+  /** As it holds now: what somebody chose for the session, or the organization's default (`enabledFrom`). */
   enabled: boolean;
+  enabledFrom: SwitchSource;
   /** Whether a note from another session or a run wakes this one (`notes/note-wake.ts`). Never true while `enabled` is false. */
   wakeOnNotes: boolean;
+  wakeOnNotesFrom: SwitchSource;
   lease: LeaseView | null;
   /** The dispatch in flight or waiting, if any. */
   pending: { id: string; action: DispatchAction; status: DispatchStatus } | null;
@@ -188,6 +193,9 @@ export interface DispatchHosts {
 
 export interface DispatchRepositories {
   dispatches: Repository<SessionDispatch>;
+  /** What somebody chose for a session (`session-switches.ts`). */
+  choices: Repository<SessionAutomationChoice>;
+  /** The permissions of 0.27.0 and older: never read, only taken away. */
   automations: Repository<SessionAutomation>;
 }
 
@@ -312,7 +320,7 @@ export function isFinal(status: DispatchStatus): boolean {
 }
 
 /**
- * Automated input into sessions: the opt-ins, the queue, the slots, the leases.
+ * Automated input into sessions: the switches, the queue, the slots, the leases.
  *
  * ⚠ EVERY REQUEST IS A ROW FIRST AND A JOB SECOND. The row is written `queued` before
  * anything is sent and the job carries only its id, so a lost job is recovered by the
@@ -343,6 +351,9 @@ export class SessionDispatchService {
   private runChips: RunChipResolver | null = null;
   private noteLook: NoteLook | null = null;
   private runLook: RunLook | null = null;
+  private readonly switchStore: SessionSwitches;
+  /** The tmux sessions each host's last report listed. Missing until the first one after a start. */
+  private readonly tmuxListed = new Map<string, ReadonlySet<string>>();
 
   constructor(
     private readonly repos: DispatchRepositories,
@@ -353,7 +364,9 @@ export class SessionDispatchService {
     private readonly queue: DispatchQueue,
     private readonly enabled: AutomationEnabled,
     private readonly now: () => number = Date.now,
-  ) {}
+  ) {
+    this.switchStore = new SessionSwitches(repos.choices, repos.automations, settings, now);
+  }
 
   /** How a run's chip is worded (`RunChipResolver`); without it a session shows no run chip. */
   setRunChips(resolver: RunChipResolver): void {
@@ -385,27 +398,17 @@ export class SessionDispatchService {
     this.interventions.push(listener);
   }
 
-  // ---------------------------------------------------------------- opt-in
+  // ---------------------------------------------------------------- the two switches
 
-  async isEnabled(hostId: string, target: DispatchTarget): Promise<boolean> {
-    return (await this.repos.automations.count({ where: { hostId, backend: target.backend, sessionKey: target.sessionKey } })) > 0;
+  async isEnabled(organizationId: string, hostId: string, target: DispatchTarget): Promise<boolean> {
+    return (await this.switches(organizationId, hostId, target)).enabled;
   }
 
   /** Turn automated input into one session on or off. Off also ends its lease. */
-  async setEnabled(organizationId: string, hostId: string, target: DispatchTarget, enabled: boolean, caller: DispatchCaller): Promise<{ enabled: boolean }> {
+  async setEnabled(organizationId: string, hostId: string, target: DispatchTarget, enabled: boolean, caller: SwitchCaller): Promise<{ enabled: boolean }> {
     await this.hosts.get(organizationId, hostId, target.backend === "native");
-    const where = { hostId, backend: target.backend, sessionKey: target.sessionKey };
-    if (enabled) {
-      if ((await this.repos.automations.count({ where })) === 0) {
-        try {
-          await this.repos.automations.insert({ ...where, organizationId, enabledById: caller.id, enabledByName: caller.name });
-        } catch (error: unknown) {
-          // Two people pressing the switch at once both meant "on".
-          if (!(await this.isEnabled(hostId, target))) throw error;
-        }
-      }
-    } else {
-      await this.repos.automations.delete(where);
+    await this.switchStore.choose(organizationId, { ...target, hostId }, { enabled }, caller);
+    if (!enabled) {
       const lease = await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey));
       if (lease) await this.slots.release(lease.holderId);
     }
@@ -413,41 +416,56 @@ export class SessionDispatchService {
     return { enabled };
   }
 
-  /**
-   * Whether a note that waits in the session may wake it. Only where automated input is allowed: the switch is part
-   * of that permission's row, so it goes with it, and is off again when a person allows automated input anew.
-   */
-  async setWakeOnNotes(organizationId: string, hostId: string, target: DispatchTarget, wakeOnNotes: boolean): Promise<void> {
+  /** Whether a note that waits in the session may wake it. It can be turned on only where automated input may go in. */
+  async setWakeOnNotes(organizationId: string, hostId: string, target: DispatchTarget, wakeOnNotes: boolean, caller: SwitchCaller): Promise<void> {
     await this.hosts.get(organizationId, hostId, target.backend === "native");
-    const changed = await this.repos.automations.update({ hostId, backend: target.backend, sessionKey: target.sessionKey }, { wakeOnNotes });
-    if (!changed.affected && wakeOnNotes) {
-      throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it first; then notes can wake it.", 409);
+    if (wakeOnNotes && !(await this.isEnabled(organizationId, hostId, target))) {
+      throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is off for this session. Turn it on first; then notes can wake it.", 409);
     }
+    await this.switchStore.choose(organizationId, { ...target, hostId }, { wakeOnNotes }, caller);
     this.changed(hostId);
   }
 
-  /** The two switches of one session as they stand. */
-  async switches(hostId: string, target: DispatchTarget): Promise<{ enabled: boolean; wakeOnNotes: boolean }> {
-    const row = await this.repos.automations.findOne({ where: { hostId, backend: target.backend, sessionKey: target.sessionKey } });
-    return { enabled: row !== null, wakeOnNotes: row?.wakeOnNotes === true };
+  /** The two switches of one session as they stand, and where each comes from. */
+  switches(organizationId: string, hostId: string, target: DispatchTarget): Promise<SwitchState> {
+    return this.switchStore.of(organizationId, { ...target, hostId });
   }
 
-  /** The automation state of every session a host reports, for its card. */
-  async describe(hostIds: string[]): Promise<Map<string, SessionAutomationView>> {
+  /**
+   * The switches of a host's sessions, or null while nothing at all could be typed there: automated input is off on
+   * the server, paused for the organization, refused by the host, or its agent is away. What runs on every report asks
+   * this first, so a server that takes no automated input does no more work for it.
+   */
+  async switchesWhereInputGoes(organizationId: string, hostId: string): Promise<((ref: SwitchRef) => SwitchState) | null> {
+    if (!this.transport.isConnected(hostId) || this.transport.terminalAbility(hostId).dispatch !== true) return null;
+    if (!(await this.enabled())) return null;
+    const settings = await this.settings.resolve(organizationId);
+    return settings.automationPaused ? null : this.switchStore.ofHosts(organizationId, [hostId], settings);
+  }
+
+  /** The automation state of every session a host reports, for its card; `organizationId` is the one the hosts are in. */
+  async describe(organizationId: string, hosts: readonly Pick<HostView, "id" | "sessions">[]): Promise<Map<string, SessionAutomationView>> {
     const out = new Map<string, SessionAutomationView>();
+    const hostIds = hosts.map((host) => host.id);
     if (hostIds.length === 0) return out;
-    const [automations, leases, pending] = await Promise.all([
-      this.repos.automations.find({ where: { hostId: In(hostIds) } }),
+    const [switchOf, leases, pending] = await Promise.all([
+      this.switchStore.ofHosts(organizationId, hostIds),
       this.slots.forHosts(hostIds, "lease"),
       this.repos.dispatches.find({ where: { hostId: In(hostIds), status: In(["queued", "sent"]) }, order: { createdAt: "ASC" } }),
     ]);
     const view = (hostId: string, backend: DispatchBackend, sessionKey: string): SessionAutomationView => {
       const key = automationKey(hostId, backend, sessionKey);
-      const current = out.get(key) ?? { enabled: false, wakeOnNotes: false, lease: null, pending: null };
+      const current = out.get(key) ?? { ...switchOf({ hostId, backend, sessionKey }), lease: null, pending: null };
       out.set(key, current);
       return current;
     };
-    for (const row of automations) Object.assign(view(row.hostId, row.backend, row.sessionKey), { enabled: true, wakeOnNotes: row.wakeOnNotes });
+    for (const host of hosts) {
+      for (const session of host.sessions) {
+        const backend: DispatchBackend = session.backend ?? "tmux";
+        const key = sessionKeyOf(session, backend);
+        if (key) view(host.id, backend, key);
+      }
+    }
     const runIds = [...new Set(leases.flatMap((slot) => (slot.runId ? [slot.runId] : [])))];
     const chips = runIds.length > 0 && this.runChips ? await this.runChips(runIds).catch(() => new Map<string, { label: string; subject: boolean; dryRun?: boolean }>()) : new Map<string, { label: string; subject: boolean; dryRun?: boolean }>();
     for (const slot of leases) {
@@ -466,8 +484,8 @@ export class SessionDispatchService {
   }
 
   /** The host view extension: each live session's automation block. */
-  async decorate(views: HostView[]): Promise<HostView[]> {
-    const described = await this.describe(views.map((view) => view.id));
+  async decorate(organizationId: string, views: HostView[]): Promise<HostView[]> {
+    const described = await this.describe(organizationId, views);
     if (described.size === 0) return views;
     return views.map((view) => ({
       ...view,
@@ -479,7 +497,7 @@ export class SessionDispatchService {
         const lease = found.lease
           ? { leaseId: found.lease.leaseId, expiresAt: found.lease.expiresAt, intervenedAt: found.lease.intervenedAt, intervenedBy: found.lease.intervenedBy, ...(found.lease.run ? { run: found.lease.run } : {}) }
           : null;
-        return { ...session, automation: { enabled: found.enabled, wakeOnNotes: found.wakeOnNotes, lease, pending: found.pending } };
+        return { ...session, automation: { ...found, lease } };
       }),
     }));
   }
@@ -488,7 +506,7 @@ export class SessionDispatchService {
 
   /**
    * Record a dispatch and queue it. Refuses at once what could never run: automation
-   * off, paused, a session nobody allowed, a lease held by somebody else, an agent
+   * off, paused, a session it is off for, a lease held by somebody else, an agent
    * that is offline or cannot take automated input.
    */
   async submit(input: DispatchSubmit): Promise<SessionDispatch> {
@@ -699,8 +717,8 @@ export class SessionDispatchService {
   }
 
   /**
-   * A tmux session the host no longer reports loses what a person allowed for it, and its
-   * lease ends.
+   * A tmux session the host no longer reports loses what somebody chose for it, its lease
+   * ends, and what is still queued for it is refused (`SESSION_GONE`).
    *
    * ⚠ tmux NUMBERS SESSIONS FROM `$0` ON EVERY SERVER, so a tmux id names a session only
    * while the host keeps reporting it. Kept past that, the permission passes to whatever
@@ -713,21 +731,29 @@ export class SessionDispatchService {
    * Only tmux: a native session's UUID is never reused. A tmux list that failed or timed
    * out is not an empty one: the agent keeps sending the last list it read until tmux
    * answers (agent `tmux_server.go`), so a stalled host keeps its permissions. A
-   * disconnect ends nothing; only a heartbeat does. Queued dispatches into an ended
-   * session are refused when they run (`SESSION_AUTOMATION_OFF`).
+   * disconnect ends nothing; only a heartbeat does.
+   *
+   * ⚠ THE QUEUE IS EMPTIED HERE, NOT WHEN A REQUEST RUNS. With automated input on by default
+   * the next `$0` takes input as well, and a prompt written for the session that ended
+   * would be typed into it.
    */
   private async forgetEndedTmux(hostId: string, sessions: MuxSession[]): Promise<void> {
     const live = new Set(sessions.map((session) => sessionKeyOf(session, "tmux")).filter((key): key is string => key !== null));
-    const rows = await this.repos.automations.find({ where: { hostId, backend: "tmux" } });
-    const ended = rows.filter((row) => !live.has(row.sessionKey));
+    const listed = this.tmuxListed.get(hostId);
+    const forgotten = await this.switchStore.forgetEndedTmux(hostId, live);
     const leases = (await this.slots.forHosts([hostId], "lease")).filter((slot) => {
       const parsed = parseSessionResource(slot.resource, "lease");
       return parsed?.backend === "tmux" && !live.has(parsed.sessionKey);
     });
-    if (ended.length === 0 && leases.length === 0) return;
-    if (ended.length > 0) await this.repos.automations.delete({ id: In(ended.map((row) => row.id)) });
+    // Asked only when one ended, or may have: nothing is known of the reports before a restart.
+    const ended = listed === undefined || [...listed].some((key) => !live.has(key));
+    const queued = ended ? await this.repos.dispatches.find({ where: { hostId, backend: "tmux", status: "queued", sessionKey: Not(In([...live])) } }) : [];
+    for (const row of queued) await this.close(row, "refused", "SESSION_GONE", "The session ended before this was sent");
     for (const slot of leases) await this.slots.release(slot.holderId);
-    this.logger.log(`Ended tmux sessions lost their automation host=${hostId} allowed=${ended.length} leases=${leases.length}`);
+    // ⚠ LAST: a report whose work failed is not remembered, so the next one asks for what ended again.
+    this.tmuxListed.set(hostId, live);
+    if (forgotten === 0 && leases.length === 0 && queued.length === 0) return;
+    this.logger.log(`Ended tmux sessions lost their automation host=${hostId} chosen=${forgotten} leases=${leases.length} queued=${queued.length}`);
     this.changed(hostId);
   }
 
@@ -1042,7 +1068,8 @@ export class SessionDispatchService {
     if (!(await this.enabled())) {
       return new AppException("AUTOMATION_DISABLED", "Automated input is turned off on this server", 403);
     }
-    if ((await this.settings.resolve(organizationId)).automationPaused) {
+    const settings = await this.settings.resolve(organizationId);
+    if (settings.automationPaused) {
       return new AppException("AUTOMATION_PAUSED", "Automated input is paused for this fleet", 409);
     }
     let host: Host;
@@ -1054,8 +1081,8 @@ export class SessionDispatchService {
     }
     if (!host.enabled) return new AppException("HOST_DISABLED", "This host is disabled", 409);
     // ⚠ THE ONE GATE A PERSON'S REQUEST TO READ THE NOTES PASSES (`isNoteNudge`); every other line here holds for it.
-    if (options.nudge !== true && !(await this.isEnabled(hostId, target))) {
-      return new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session. Allow it from the pane menu first.", 409);
+    if (options.nudge !== true && !(await this.switchStore.of(organizationId, { ...target, hostId }, settings)).enabled) {
+      return new AppException("SESSION_AUTOMATION_OFF", "Automated input is off for this session. Turn it on in the pane menu, or for every session in the fleet settings.", 409);
     }
     const lease = options.lease ? await this.slots.holder(leaseResource(hostId, target.backend, target.sessionKey)) : null;
     // ⚠ A PERSON'S ANSWER TO THE QUESTION THE CLI ASKS NOW passes a lease somebody else holds, and is no

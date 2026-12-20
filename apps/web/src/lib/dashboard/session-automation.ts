@@ -2,7 +2,7 @@ import { humanInputOf, humanInputSentence, type HumanInputWords } from "../human
 import type { HostView, SessionAutomation } from "./types.js";
 
 /** What the pane shows about automated input, most pressing first. */
-export type AutomationState = "intervened" | "leased" | "pending" | "allowed";
+export type AutomationState = "intervened" | "leased" | "pending";
 
 /** What the pane says when a person stopped the workflow run that holds the session. */
 export interface StoppedRunWords {
@@ -24,13 +24,14 @@ export function sessionAutomation(
 /**
  * ⚠ A PERSON TYPING INTO A HELD SESSION OUTRANKS EVERYTHING: the workflow has stopped
  * sending and is waiting for somebody to release it, and that is what the pane must say.
+ *
+ * Automated input being on is no state of its own: it is the default, so a badge for it would stand on every pane.
  */
 export function automationState(automation: SessionAutomation | undefined): AutomationState | null {
   if (!automation) return null;
   if (automation.lease?.intervenedAt) return "intervened";
   if (automation.lease) return "leased";
-  if (automation.pending) return "pending";
-  return automation.enabled ? "allowed" : null;
+  return automation.pending ? "pending" : null;
 }
 
 /**

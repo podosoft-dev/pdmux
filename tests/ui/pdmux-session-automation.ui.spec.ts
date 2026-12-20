@@ -11,7 +11,7 @@ import { readLayout, writeLayout } from "../helpers/pdmux-layout";
 import { parseAgentVersion } from "../../apps/desktop/src/staging";
 
 /**
- * Automated input is something a person allows per session, from the pane, and the
+ * Automated input is on by default and switched per session, from the pane, and the
  * pane says who holds the session — down to "somebody typed here, so the holder
  * stopped". Runs its own agent against a disposable host, exactly like the
  * presentation spec, so no shared terminal is typed into.
@@ -108,34 +108,40 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     const target = { backend: "native", sessionId: sessions()[0]!.id };
     const badge = pane.locator("[data-pdmux-automation]");
 
-    // Not allowed: nothing on the pane, and the server refuses to hold it.
+    // Nobody decided for it: on by the organization's default, with nothing on the pane to say so.
     await expect(pane.locator(".pdmux-pane-head")).toBeVisible();
     await expect(badge).toHaveCount(0);
+    let menu = await menuOf(pane);
+    await menuFits(menu);
+    const toggle = menu.locator("[data-pdmux-automation-switch]");
+    await expect(toggle).toHaveAttribute("aria-checked", "true");
+
+    // A person turns it off from the pane menu: the server refuses to hold it.
+    await toggle.click();
+    await expect.poll(async () => (await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: target })).status()).toBe(409);
     const refused = await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: target });
     expect(refused.status()).toBe(409);
     expect((await refused.json() as { error: { code: string } }).error.code).toBe("SESSION_AUTOMATION_OFF");
 
-    // A person allows it from the pane menu.
-    let menu = await menuOf(pane);
-    await menuFits(menu);
-    const toggle = menu.locator("[data-pdmux-automation-switch]");
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
-    await toggle.click();
-    await expect(badge).toHaveAttribute("data-pdmux-automation", "allowed");
-    await expect(badge).toHaveAttribute("aria-label", /.+/);
-    await badgeGeometry(pane);
+    // And on again from the same place.
     await page.keyboard.press("Escape");
-    await page.screenshot({ path: test.info().outputPath("allowed.png") });
+    menu = await menuOf(pane);
+    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await page.screenshot({ path: test.info().outputPath("off-menu.png") });
+    await toggle.click();
+    await page.keyboard.press("Escape");
+    await expect(badge).toHaveCount(0);
 
     // A workflow or tool holds it.
     const leased = await request.post(`/api/terminal/${hostId}/sessions/lease`, { data: { ...target, ttlSec: 600 } });
     expect(leased.status(), await leased.text()).toBe(201);
     const leaseId = (await leased.json() as { leaseId: string }).leaseId;
     await expect(badge).toHaveAttribute("data-pdmux-automation", "leased");
+    await expect(badge).toHaveAttribute("aria-label", /.+/);
+    await badgeGeometry(pane);
     await page.screenshot({ path: test.info().outputPath("leased.png") });
 
-    // ⚠ ON A 320px PHONE A STANDING PERMISSION IS NOT WORTH THE NAME'S WIDTH: measured,
-    // the badge took the caption from 57px to 26px. A hold still shows.
+    // On a 320px phone too: a hold shows, and without one the name has its whole width.
     const mobile = await browser.newContext({ ...devices["Pixel 7"], viewport: { width: 320, height: 640 }, storageState: await context.storageState() });
     try {
       const phone = await mobile.newPage();
@@ -149,11 +155,11 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
       await phone.screenshot({ path: test.info().outputPath("phone-leased.png") });
       expect((await request.delete(`/api/terminal/leases/${leaseId}`)).ok()).toBe(true);
       await expect(phoneBadge).toHaveCount(0);
-      const allowedCaption = await phonePane.getByTestId("phone-session-label").evaluate(element => element.getBoundingClientRect().width);
-      expect(allowedCaption).toBeGreaterThan(45);
+      const freeCaption = await phonePane.getByTestId("phone-session-label").evaluate(element => element.getBoundingClientRect().width);
+      expect(freeCaption).toBeGreaterThan(45);
       const phoneMenu = await (async () => { await phonePane.locator("[data-pdmux-pane-more]").click(); return phone.locator('[data-testid="pane-actions-menu"]'); })();
       await expect(phoneMenu.locator("[data-pdmux-automation-switch]")).toHaveAttribute("aria-checked", "true");
-      await phone.screenshot({ path: test.info().outputPath("phone-allowed-menu.png") });
+      await phone.screenshot({ path: test.info().outputPath("phone-free-menu.png") });
     } finally {
       await mobile.close();
     }
@@ -170,10 +176,10 @@ test("[TC-PDAUTO-026] a pane allows automated input, shows who holds it, and a p
     await expect(menu.locator("[data-pdmux-automation-note]")).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("intervened-menu.png") });
     await menu.locator("[data-pdmux-automation-release]").click();
-    await expect(badge).toHaveAttribute("data-pdmux-automation", "allowed");
+    await expect(badge).toHaveCount(0);
     await page.keyboard.press("Backspace");
 
-    // Turned off from the same menu: the badge goes, and so does any hold.
+    // Turned off from the same menu: nothing can hold it.
     menu = await menuOf(pane);
     await expect(menu.locator("[data-pdmux-automation-switch]")).toHaveAttribute("aria-checked", "true");
     await menu.locator("[data-pdmux-automation-switch]").click();

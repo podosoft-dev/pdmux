@@ -182,7 +182,7 @@ async function harness(opts: { checks?: EngineDependencies["checks"] } = {}): Pr
     sessions: [{
       name: session.name, backend: "tmux", tmuxId: session.tmuxId, attached: 0, windows: 1,
       activity: muxActivitySchema.parse(session.activity),
-      automation: { enabled: true, lease: dispatch.held(HOST, session.tmuxId) ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
+      automation: { enabled: true, enabledFrom: "session", lease: dispatch.held(HOST, session.tmuxId) ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
     }],
   }) as unknown as HostView;
   const repos = {

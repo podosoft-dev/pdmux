@@ -8,19 +8,24 @@ import { fill, noticeText } from "../notifications/notice-copy";
 import { sessionTarget } from "../notifications/notice-subject";
 import type { PdmuxNotices } from "../notifications/pdmux-notices";
 import { plainText } from "../notifications/program-notices";
+import { hostClock, type HostClock } from "./host-clock";
 import { deliverableAt } from "./note-lifetime";
 import { sessionSenderKey, type NoteSessionRef } from "./note-session";
 import type { SessionNote, SessionNoteMute } from "./session-note.entity";
 
-/** A host as a beat names it. */
+/** A host as a beat names it, with the beat's two times (`hostClock`). */
 export interface NoteBeatHost {
   id: string;
   label: string;
   organizationId: string;
+  /** When the host made the report, by its own clock, in epoch seconds. */
+  reportedAt: number;
+  /** When the server got it, in ms. */
+  receivedAt: number;
 }
 
 /** A note that waits, without its text: nothing that calls or wakes has a use for it. */
-export type WaitingNote = Pick<SessionNote, "id" | "backend" | "sessionKey" | "senderName" | "createdAt" | "personToldAt">;
+export type WaitingNote = Pick<SessionNote, "id" | "backend" | "sessionKey" | "senderName" | "createdAt" | "personToldAt" | "wakesByDefault">;
 
 /** The session of a beat, as notes name it; null when the beat gives it no id. */
 export function noteSessionOf(hostId: string, session: MuxSession): NoteSessionRef | null {
@@ -37,9 +42,19 @@ export function noteSessionOf(hostId: string, session: MuxSession): NoteSessionR
 export function waitingNotes(notes: Repository<SessionNote>, organizationId: string, hostId: string, now: number, ref?: NoteSessionRef): Promise<WaitingNote[]> {
   return notes.find({
     where: { organizationId, hostId, ...(ref ?? {}), senderKind: In(["session", "run"]), readAt: IsNull(), sessionEndedAt: IsNull(), ...deliverableAt(now) },
-    select: { id: true, backend: true, sessionKey: true, senderName: true, createdAt: true, personToldAt: true },
+    select: { id: true, backend: true, sessionKey: true, senderName: true, createdAt: true, personToldAt: true, wakesByDefault: true },
     order: { createdAt: "ASC", id: "ASC" },
   });
+}
+
+/** A host's waiting notes by their session (`sessionSenderKey`), each in the order given. */
+export function waitingBySession(hostId: string, notes: readonly WaitingNote[]): Map<string, WaitingNote[]> {
+  const out = new Map<string, WaitingNote[]>();
+  for (const note of notes) {
+    const key = sessionSenderKey({ hostId, backend: note.backend, sessionKey: note.sessionKey });
+    out.set(key, [...(out.get(key) ?? []), note]);
+  }
+  return out;
 }
 
 /** How long a note waits in a session that does nothing before a person is told. */
@@ -98,12 +113,8 @@ export class NoteWaiting {
 
   async noteHeartbeat(host: NoteBeatHost, sessions: readonly MuxSession[]): Promise<void> {
     const now = this.now();
-    const resting = this.rest(host.id, sessions, now);
-    const waiting = new Map<string, WaitingNote[]>();
-    for (const note of await waitingNotes(this.notes, host.organizationId, host.id, now)) {
-      const key = sessionSenderKey({ hostId: host.id, backend: note.backend, sessionKey: note.sessionKey });
-      waiting.set(key, [...(waiting.get(key) ?? []), note]);
-    }
+    const resting = this.rest(host.id, sessions, now, hostClock(host.reportedAt, host.receivedAt));
+    const waiting = waitingBySession(host.id, await waitingNotes(this.notes, host.organizationId, host.id, now));
     this.takeBack(host.id, sessions, waiting);
     if (waiting.size === 0) return;
     const off = new Set((await this.mutes.find({ where: { hostId: host.id } })).map(sessionSenderKey));
@@ -119,8 +130,8 @@ export class NoteWaiting {
     }
   }
 
-  /** Since when each session at rest has been, by its agent's word, or else by the first beat that showed it. */
-  private rest(hostId: string, sessions: readonly MuxSession[], now: number): Map<string, number> {
+  /** Since when each session at rest has been, by the server's clock: by its agent's word, or else by the first beat that showed it. */
+  private rest(hostId: string, sessions: readonly MuxSession[], now: number, clock: HostClock): Map<string, number> {
     const before = this.resting.get(hostId);
     const resting = new Map<string, number>();
     for (const session of sessions) {
@@ -128,7 +139,7 @@ export class NoteWaiting {
       if (ref === null || !atRest(session.activity)) continue;
       const key = sessionSenderKey(ref);
       const said = session.activity.since;
-      resting.set(key, said !== undefined ? said * 1000 : before?.get(key) ?? now);
+      resting.set(key, said !== undefined ? clock.toServer(said * 1000) : before?.get(key) ?? now);
     }
     this.resting.set(hostId, resting);
     return resting;

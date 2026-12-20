@@ -17,14 +17,16 @@ import { personAnswerOutput } from "../workflows/person-answer";
 import { AutomationSlot } from "./automation-slot.entity";
 import { AutomationSlots } from "./automation-slots";
 import { askIdOf } from "./person-answer-pass";
+import { SessionAutomationChoice } from "./session-automation-choice.entity";
 import { SessionAutomation } from "./session-automation.entity";
 import { SessionDispatch } from "./session-dispatch.entity";
 import { SessionDispatchService, type DispatchCaller, type DispatchSubmit, type DispatchTarget } from "./session-dispatch.service";
+import type { SwitchCaller } from "./session-switches";
 
 const ORG = "personal:owner";
 const HOST = "11111111-1111-4111-8111-111111111111";
 const A: DispatchTarget = { backend: "native", sessionKey: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
-const person: DispatchCaller = { id: "user-1", name: "Owner", via: "web" };
+const person: DispatchCaller & SwitchCaller = { id: "user-1", name: "Owner", via: "web", by: "person" };
 const run: DispatchCaller = { id: "run-1", name: "A workflow", via: "flow" };
 // `id` is the same-question stream's contract field (absent from this branch's schema), hence the assertion.
 const PERMISSION: MuxAsk = { kind: "permission", tool: "Bash", text: "Run `ls` in the work folder? 📁", questions: [], id: "ask-1" } as MuxAsk;
@@ -62,7 +64,7 @@ async function harness(): Promise<Harness> {
   const frames: AgentDownstream[] = [];
   const queued: string[] = [];
   const service = new SessionDispatchService(
-    { dispatches: db.getRepository(SessionDispatch), automations: db.getRepository(SessionAutomation) },
+    { dispatches: db.getRepository(SessionDispatch), choices: db.getRepository(SessionAutomationChoice), automations: db.getRepository(SessionAutomation) },
     new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now),
     {
       async get(_organizationId, id) {

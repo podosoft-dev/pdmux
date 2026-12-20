@@ -26,6 +26,7 @@ export class FleetSettingsService {
 
   constructor(
     private readonly repo: Repository<FleetSetting>,
+    private readonly now: () => number = Date.now,
   ) {}
 
   /** Called once by the agent config pusher at startup (avoids a circular provider). */
@@ -48,14 +49,22 @@ export class FleetSettingsService {
     return resolveFleetSettings(rows);
   }
 
+  /** When each setting last became another value, in ms; one that never did since that is kept has no entry. */
+  async changedAt(organizationId: string): Promise<ReadonlyMap<string, number>> {
+    const rows = await this.repo.find({ where: { organizationId } });
+    return new Map(rows.flatMap((row) => (row.changedAt ? [[row.key, row.changedAt.getTime()] as const] : [])));
+  }
+
   /** Upsert only the keys present in `update`; unknown keys are dropped. */
   async update(organizationId: string, update: Partial<FleetSettings>): Promise<FleetSettings> {
-    const switched = update.automationPaused !== undefined && (await this.resolve(organizationId)).automationPaused !== update.automationPaused;
+    const before = await this.resolve(organizationId);
+    const switched = update.automationPaused !== undefined && before.automationPaused !== update.automationPaused;
     for (const key of FLEET_SETTING_KEYS) {
       const next = update[key];
       if (next === undefined) continue;
+      const value = encodeSetting(key, next);
       await this.repo.upsert(
-        { organizationId, key, value: encodeSetting(key, next) },
+        { organizationId, key, value, ...(value === encodeSetting(key, before[key]) ? {} : { changedAt: new Date(this.now()) }) },
         ["organizationId", "key"],
       );
     }

@@ -161,7 +161,7 @@ export async function engineRun(extra: Partial<EngineDependencies> = {}): Promis
   const view = (): HostView => ({
     id: HOST, label: "build-1", online: true, enabled: true, tags: ["build"], agentVersion: "0.1.50", capabilities: ["files", "files-transfer-v1"],
     resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
-    sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null } }],
+    sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "shell", source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null } }],
   }) as unknown as HostView;
   const said = (kind: Outbound["kind"]): unknown => new Proxy({}, {
     get: (_target, name) => async (...args: unknown[]) => {

@@ -307,10 +307,10 @@ export const terminalApi = {
   rename: (hostId: string, sessionId: string | undefined, name: string, tmuxId?: string): Promise<{ name: string }> =>
     api.post<{ name: string }>(`/terminal/${hostId}/sessions/rename`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), name }),
   terminate: (hostId: string, session: string, sessionId?: string, tmuxId?: string): Promise<{ ok: true }> => api.post<{ ok: true }>(`/terminal/${hostId}/sessions/terminate`, { session, ...(tmuxId ? { tmuxId } : { sessionId }), backend: tmuxId ? "tmux" : "native" }),
-  /** Allow or stop automated input into one session. Stopping also ends its lease. */
+  /** Switch automated input into one session on or off. Off also ends its lease. */
   setAutomation: (hostId: string, enabled: boolean, sessionId?: string, tmuxId?: string): Promise<{ enabled: boolean }> =>
     api.post<{ enabled: boolean }>(`/terminal/${hostId}/sessions/automation`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), enabled }),
-  /** Whether a note that waits in the session may wake it; only where automated input is allowed (409 `SESSION_AUTOMATION_OFF`). */
+  /** Whether a note that waits in the session may wake it; only where automated input is on (409 `SESSION_AUTOMATION_OFF`). */
   setWakeOnNotes: (hostId: string, wakeOnNotes: boolean, sessionId?: string, tmuxId?: string): Promise<{ wakeOnNotes: boolean }> =>
     api.post<{ wakeOnNotes: boolean }>(`/terminal/${hostId}/sessions/automation`, { backend: tmuxId ? "tmux" : "native", ...(tmuxId ? { tmuxId } : { sessionId }), wakeOnNotes }),
   releaseLease: (leaseId: string): Promise<{ released: boolean }> => api.del<{ released: boolean }>(`/terminal/leases/${leaseId}`),

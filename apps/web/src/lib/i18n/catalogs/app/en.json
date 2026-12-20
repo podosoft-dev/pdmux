@@ -418,8 +418,8 @@
         "allow": "Allow automated input",
         "release": "Release the hold",
         "failed": "Could not change automated input",
+        "unread": "You can change these once the host has reported this session.",
         "state": {
-          "allowed": "Automated input allowed",
           "pending": "Automated input waiting to go in",
           "leased": "Held by a workflow or tool",
           "intervened": "A person typed here, so the workflow stopped sending. Release the hold to let it continue."
@@ -888,7 +888,7 @@
         },
         "automation": {
           "title": "Automated input",
-          "blurb": "Workflows and coding CLIs can type into sessions a person allowed. This stops all of it for the fleet at once."
+          "blurb": "API keys, workflows and MCP can type into AI CLIs that sit idle. What is set here holds for the whole organization; one session is switched on or off in its pane menu."
         }
       },
       "field": {
@@ -967,6 +967,14 @@
         "agentHooks": {
           "label": "Install hooks automatically",
           "hint": "Agents add their hooks to Claude Code and opencode by themselves, in one folder of their own; your settings file is not changed. Turning this off stops that on every host of the organization, and agents take out the hooks they installed. Hooks a person installed stay. A host can also turn it off on its own."
+        },
+        "automatedInputDefault": {
+          "label": "Allow automated input in every session",
+          "hint": "For every session nobody switched on or off by itself. API keys that may operate the fleet, workflows and MCP can then write to its idle AI CLI and start programs in its shell, and MCP can press keys such as Enter in a PDMux session at any time. To keep one session out, turn it off in its pane menu; in tmux that lasts until the session ends."
+        },
+        "wakeOnNotesDefault": {
+          "label": "Wake every session when a note arrives",
+          "hint": "In every session nobody switched on or off by itself, a note from another session or a workflow then makes an idle AI CLI work, at most 3 times until somebody types there. Notes that came before you turn this on wake nobody. It needs automated input, and one session is turned off in its pane menu."
         },
         "automationPaused": {
           "label": "Pause automated input",
@@ -1581,7 +1589,7 @@
     "mcpEnabled": "MCP (Model Context Protocol)",
     "mcpEnabledDesc": "Lets a coding CLI reach PDMux over /mcp with a token. Turning this off makes /mcp answer 404 for every caller. Existing tokens work again when it is re-enabled.",
     "automationEnabled": "Automated input into sessions",
-    "automationEnabledDesc": "Lets workflows and coding CLIs type into terminal sessions that a person allowed, one session at a time. Off: nothing is ever typed for them, whatever a session allows.",
+    "automationEnabledDesc": "Lets API keys, workflows and MCP type into terminal sessions. It is then on for every session, unless an organization turns it off in its fleet settings or somebody turns it off for a session in its pane menu. Off: nothing is ever typed for them.",
     "workflowsEnabled": "Workflows",
     "workflowsEnabledDesc": "Lets saved workflows start runs: from a button, a schedule or a webhook. Off: workflows can still be read, edited and cancelled, but no run starts and no step runs. Their session steps also need automated input into sessions.",
     "teamSharing": "Team sharing",
@@ -1904,6 +1912,7 @@
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
+      "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After one ends, tmux gives its number to a new one. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
       "RUN_LIMIT_REACHED": "This workflow already has as many open runs as it may have. Try again once one of them has ended.",
       "GROUP_BUSY": "Another run holds this run's lock group, or is waiting for it. Try again once that run has ended.",
       "GROUP_NOT_WAITING": "This run is not waiting for its lock group any more.",
@@ -2328,7 +2337,7 @@
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. A command may never end: with a dev server left on, “Commands too” waits until the step's time limit. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
-      "keepFree": "Counts only sessions that allow automated input and are free right now. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. Sessions that do not allow automated input are never picked and never counted.",
+      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them only where somebody switched automated input on for that session in its pane menu.",
       "readOnly": "Mark a command that only looks: a run whose steps all only look sends no started or succeeded notice, is left out of the lists and counts, and is deleted after a day (an organization setting), and pdmux cannot check the mark.",
       "report": "For a script of your own that runs an AI. When it prints a line like this to its standard output, the run shows that cost and where the conversation is kept: pdmux-report: {\"costUsd\": 0.42, \"transcriptPath\": \"/home/me/talk.jsonl\"}. pdmux trusts this command's output for these values: whatever can print such a line sets them, also a log or an issue's text. Turn it on only for a command whose output you know. On another attempt, report only what is new.",
       "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. The command may then run twice, so turn it on only for one that may. Off: the run waits for a person.",
@@ -2605,7 +2614,7 @@
       },
       "session.pick": {
         "label": "Pick a session",
-        "description": "Takes a free session that a person allowed automated input into, and holds it."
+        "description": "Takes a free session and holds it. Only a session somebody switched automated input on for in its pane menu is taken."
       },
       "agent.start": {
         "label": "Start a coding CLI",
@@ -3227,7 +3236,7 @@
         "NOT_READY": "The AI program was not waiting for a prompt, so nothing was sent. Look at the session, then try the step again.",
         "NOT_SHELL": "The session is not an empty shell, so the program was not started. Use a free session.",
         "NOT_WAITING": "The AI program this step answers is not asking anything now, so the keys were not sent. Look at the session.",
-        "NO_SESSION": "No free session matched before the step's time ran out. Free a session or raise the step's time limit, then try the step again.",
+        "NO_SESSION": "No session was free to pick before the step's time ran out. A step picks only a session somebody switched automated input on for; that it is on for the whole organization is not enough. To offer a session, switch automated input off and on again in its pane menu, then try the step again.",
         "PASTE_UNCONFIRMED": "The text was pasted, but it did not show in the AI program's input box, so Enter was not pressed. Look at the session before you try again.",
         "PROGRAM_NOT_STARTABLE": "The agent has no command line to start this AI program. Pick another program.",
         "QUEUE_EXPIRED": "The server did not get to send this to the session in time, so nothing was sent. Try the step again.",
@@ -3243,7 +3252,7 @@
         "SEND_PASTE_IN_PROGRESS": "Another paste is going into the session, so nothing was sent. Try the step again.",
         "SEND_TIMEOUT": "The program in the session did not take the text in time, and it may still go in later. Look at the session before you try again.",
         "SEND_TOO_LONG": "The text is too long to send to the session. Shorten it.",
-        "SESSION_AUTOMATION_OFF": "Automated input is not allowed in this session. Allow it from the pane menu first.",
+        "SESSION_AUTOMATION_OFF": "Automated input is off for this session. Turn it on in the pane menu, or for every session in the fleet settings.",
         "SESSION_BUSY": "Another automated input was going into this session, so nothing was sent. Try the step again.",
         "SESSION_ENGINE_UPDATE_REQUIRED": "This session runs in an older session engine that takes no automated input. Use another session, or open its terminal and do it there.",
         "SESSION_GONE": "The session is no longer on the host. Start the run again.",
@@ -4730,6 +4739,7 @@
     "mcp_tool_notify_targets_delete": "MCP deleted a notification target",
     "mcp_tool_run_command": "MCP ran a command",
     "mcp_tool_session_automation_set": "MCP changed session automation",
+    "mcp_tool_automation_defaults_set": "MCP changed what sessions take by default",
     "mcp_tool_session_create": "MCP created a session",
     "mcp_tool_session_lease": "MCP reserved a session",
     "mcp_tool_session_release": "MCP released a session",

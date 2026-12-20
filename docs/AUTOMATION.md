@@ -7,8 +7,21 @@ screen. [Workflows](WORKFLOWS.md) and MCP clients use this; a person never needs
 ⚠ **This is the one place pdmux types into a terminal itself.** Everything else forwards a
 person's keys, and the rest of the product is built on never sending a key to the program in a
 pane (renaming, scrollback and copy mode all avoid it). Automated input is a deliberate
-exception, so it is off by default, allowed per session, and written only while the session is
-still what the agent judged it to be.
+exception: the server's own switch for it is off until an administrator turns it on, a person can
+take any session out, and a prompt or a command is written only while the session is still what the agent
+judged it to be.
+
+⚠ **Once `automationEnabled` is on, every session takes it.** Every API key of the write or admin
+tier and every MCP client of the organization with the operate or admin tier can then, in any session on the
+organization's hosts that it names, a person's own included:
+
+- write a prompt into an AI CLI that is idle, start a program in a shell that runs nothing, and read the screen. So
+  can a person of another team to whom a host or a session is shared at operate;
+- over MCP, press keys (Enter, `y`, a digit, the arrows) in a native session **whatever runs in it**, at the AI CLI's
+  own question as well (`session_send_keys`, §6.1).
+
+What an AI CLI then does without asking is its own permission mode. How to keep them out is in §1.1. What *picks* a
+session by itself is held to more: it leaves a person's conversations and shells alone.
 
 ## 1. Four switches, all of which must be on
 
@@ -16,20 +29,67 @@ still what the agent judged it to be.
 |---|---|---|---|
 | `automationEnabled` application flag | server administrator (Settings → Application) | **off** | 403 `AUTOMATION_DISABLED` |
 | Pause automation (fleet settings) | fleet administrator | not paused | 409 `AUTOMATION_PAUSED` |
-| Allow automated input, per session | any member who can reach the host (pane menu) | not allowed | 409 `SESSION_AUTOMATION_OFF` |
+| Allow automated input, per session | any member who can reach the host (pane menu); where nobody chose, the organization's default (fleet settings, a fleet administrator) | **on** | 409 `SESSION_AUTOMATION_OFF` |
 | `"dispatch": false` in the agent's config | whoever administers the host | absent (on) | `DISPATCH_DISABLED` |
 
 The pause is the emergency stop: one click stops every dispatch in the organization without
-touching each session's permission. A damaged pause setting reads as **paused**, and an
-unreadable application flag reads as **off**; both fail closed.
+touching each session's switch. A damaged pause setting reads as **paused**, an unreadable
+application flag reads as **off**, and a default that cannot be read or is damaged reads as **off**;
+all three fail closed.
 
 One request passes the third switch, and only that one: a person who asks an idle session to read its notes
 (`POST /notes/nudge`). What it types is one fixed sentence of pdmux ([SESSION-NOTES.md](SESSION-NOTES.md) §9).
 Beside the third switch stands a fifth, `wakeOnNotes`, which lets pdmux type that sentence by itself when a
-note waits. It is off by default, needs the third one, and goes off with it.
+note waits. It works the same way: on until the session or the organization turns it off. It needs the third
+one, and does nothing while that is off.
 
 The host-local switch exists because the host's administrator may not be the person who runs
 the dashboard. It is enforced by the agent, so no server setting can override it.
+
+### 1.1 Who decides for a session, and how to keep input out
+
+What somebody chose for the session decides. Where nobody chose, the organization's default does: the fleet
+settings `automatedInputDefault` and `wakeOnNotesDefault`, both on at first. The host list says for each session
+how the two stand and where each comes from (§5).
+
+| To keep automated input out of | Do this |
+|---|---|
+| one session | turn off *Allow automated input* in its pane's menu, or `session_automation_set` over MCP. It ends a hold on the session, and stays off whatever the default becomes and over a restart of pdmux. A tmux session's off ends with the session: after its tmux server restarts, the new one follows the default |
+| every session nobody chose for | turn off *Allow automated input in every session* in the fleet settings (Automation), or `automation_defaults_set` over MCP with an admin key. Sessions somebody turned on by themselves stay on |
+| the organization, for now | *Pause automated input* in the fleet settings. It also stops the sessions that were turned on by themselves |
+| one host | `"dispatch": false` in its agent's config file |
+| the whole server | turn off *Automated input into sessions* in the application settings |
+
+*Wake it when a note arrives* and *Wake every session when a note arrives* are the same two places for the wake.
+
+**The default is enough for input that names its session, not for being chosen.** A workflow's `session.pick` and MCP's
+`session_find_free` take only a session somebody switched automated input on for. An AI conversation that is on only by
+the default is somebody's own. A shell that is on only by the default may have half a command typed in it, and that
+would run with the command a workflow starts there ([WORKFLOWS.md](WORKFLOWS.md) §4). To offer a session, switch *Allow automated input* off and on again in its pane's
+menu, or call `session_automation_set` with `enabled: true`: from then on the choice is the session's own.
+
+**What a person switched off, a key does not switch on again.** A key of the write tier over the API, or of the operate
+tier over MCP, that switches on what a person switched off in the pane menu gets 403 `AUTOMATION_OFF_BY_PERSON`, for
+each of the two switches. A person can switch it on again, and so can a key of the admin tier. Every other change stays
+open to keys: on where nobody chose, off, and on again after an off that a key made. pdmux keeps for each switch whether
+a person or a key chose it (`enabledByKey`, `wakeOnNotesByKey`); a key that repeats a person's off does not take it over.
+
+A pane whose session its host has not reported yet, for some seconds after it was opened, shows the two switches as
+not known, and neither can be changed until then.
+
+- A tmux session's choice ends with the session (§4). One that is off has to be turned off again after its tmux
+  server restarted; to keep a host out for good, use its agent's config.
+- A host that moves to another organization keeps only what was turned **off** for its sessions. What the first
+  organization turned on does not hold in the second, whose default decides.
+- Up to 0.27.0 a session took input only after somebody allowed it. Those sessions stay on after the update. One that
+  was allowed and then switched off stays off: 0.27.0 kept no row for it, so the update reads the last change of each
+  session from the audit trail. Where the trail does not have it (audit was off, or the entry is older than
+  `AUDIT_LOG_RETENTION_DAYS`), nobody has decided and the organization's default holds. An old entry names a tmux session
+  by its number, so a session that has the number by now is off as well, until somebody switches it on.
+- A server that goes back to 0.27.0 reads only the sessions that were allowed then and not turned off since
+  (`session_automations`). What somebody switches there is not seen by a later update to the new version, because the
+  update runs once: a session switched off in between is on again if it was on before, and one allowed in between follows
+  the default. Look at the switches after such an update. A database restored from before the first update starts over.
 
 A workflow's `agent.run` ([WORKFLOWS.md](WORKFLOWS.md) §3.21) writes into no session: it runs Claude as a job of the host's agent and waits for its end, so
 what the agent checks before it writes into a session (§2) does not apply to it, and there is no terminal of it to look at. The run page shows what it does.
@@ -668,10 +728,11 @@ types nothing and the pane already shows the same screen to a person. That is wh
 approval that asks someone to answer the AI be decided over MCP with the question in view (over MCP
 or the REST API, only a key a server administrator gave the `workflow:approve` scope decides one,
 [MCP.md](MCP.md) §11). A lease expires
-(30 minutes by default, at most 4 hours) unless renewed. A tmux session's lease, and the permission
-that allowed automated input into it (§1), end at the first heartbeat that no longer lists the
+(30 minutes by default, at most 4 hours) unless renewed. A tmux session's lease, and what was chosen
+for its two switches (§1.1), end at the first heartbeat that no longer lists the
 session: the next tmux server numbers its sessions from `$0` again, so an id names a session only
-while the host keeps reporting it. A tmux that does not answer ends nothing, because the agent
+while the host keeps reporting it. What was still queued for it is refused as `SESSION_GONE`, so it is
+not typed into the next session with that number. A tmux that does not answer ends nothing, because the agent
 keeps reporting the last list it read. A native session's id is never reused.
 
 If a person types into a held session, the lease is marked **intervened** and stops accepting
@@ -767,7 +828,7 @@ All under the authenticated API. Targets are named by id: `{ backend: "native", 
 
 | Route | Does |
 |---|---|
-| `POST /terminal/:hostId/sessions/automation` | `enabled`: allow or stop automated input in a session (stopping also ends its lease). `wakeOnNotes`: whether a note that waits may wake it; not for an API key to turn on (403 `FORBIDDEN`), 409 `SESSION_AUTOMATION_OFF` where automated input is not allowed. At least one of them; answers `{ enabled, wakeOnNotes }` |
+| `POST /terminal/:hostId/sessions/automation` | `enabled`: turn automated input into a session on or off (off also ends its lease). `wakeOnNotes`: whether a note that waits may wake it; 409 `SESSION_AUTOMATION_OFF` when turned on where automated input is off. 403 `AUTOMATION_OFF_BY_PERSON` when a key of the write tier switches on what a person switched off (§1.1). At least one of them, from a person or a key of the write or admin tier; answers `{ enabled, enabledFrom, wakeOnNotes, wakeOnNotesFrom }` as they stand |
 | `POST /terminal/:hostId/sessions/send` | paste `text` into an idle AI CLI, `submit` presses Enter |
 | `POST /terminal/:hostId/sessions/keys` | a person signed in through the browser answers the CLI's own question: `keys` (1 to 32 dispatch key names), optional `text`, `submit` (default false) and `askId` (the id the agent gave the question shown, absent when it has none). An API key is refused. Under a lease a run holds it passes only when `askId` names the question the server last saw the CLI ask (`muxActivity.ask`); the lease is not marked intervened and the run's step records `humanAnswerAt`. The question is checked again when the keys go out |
 | `POST /terminal/:hostId/sessions/start` | start `program` with `model`, `effort`, `permissionMode`, `cwd` |
@@ -1033,19 +1094,23 @@ run's start there says the same, and that it stops for a person. An agent built 
 before these checks were complete also reports 0.1.49 and would be sent the consents; such builds
 were only ever made for testing, and none may be shipped.
 
-The host list (`GET /hosts`) carries `automation: { enabled, wakeOnNotes, lease, pending }` on each session a
-person has allowed.
+The host list (`GET /hosts`) carries `automation: { enabled, enabledFrom, wakeOnNotes, wakeOnNotesFrom, lease, pending }`
+on each session. `enabled` and `wakeOnNotes` are what holds now; the two `…From` say `session` where somebody chose it for
+that session and `organization` where the default decides. A server of 0.27.0 or older leaves the block out of a
+session nobody allowed, and the two `…From` out of every one.
 
 ## 6. MCP tools
 
 | Tool | Tier | Does |
 |---|---|---|
-| `session_find_free` | read | sessions that are allowed, not held, with nothing waiting, in the state asked (`idle` AI CLI whose subagents have ended, or empty `shell`) |
+| `session_find_free` | read | the sessions `session.pick` could take: on, not held, with nothing waiting, in the state asked (`idle` AI CLI whose subagents have ended, or `shell` with nothing running in it), and offered: somebody switched automated input on for that session (§1.1) |
 | `session_dispatch_status` | read | a dispatch's state |
 | `session_send` · `session_screen` · `session_lease` · `session_release` | operate | as the routes above |
 | `session_start_agent` | operate; `bypass` and `planBypass` need admin | as the route above |
 
-| `session_automation_set` | operate | allows or stops automated input into one session, as the pane menu's switch does |
+| `session_automation_set` | operate | turns automated input into one session (`enabled`), its wake on a note (`wakeOnNotes`) or both on or off, as the pane's menu does, and answers how both stand and where each comes from. What a person switched off, only a person or an admin key switches on again (`AUTOMATION_OFF_BY_PERSON`, §1.1) |
+| `automation_defaults_get` | read | the two defaults of the organization |
+| `automation_defaults_set` | admin, and only for a person who may change the fleet settings | changes one or both defaults, as the fleet settings do |
 | `session_create` | operate | opens a named native session, as a new terminal does, and returns its id |
 | `session_send_keys` | operate | presses up to 16 keys from a fixed list in a native session |
 
@@ -1054,8 +1119,11 @@ which other sessions and people see on the home page. A claim is a signal betwee
 puts nothing into a terminal: see [`CLAIMS.md`](CLAIMS.md).
 
 A host outside the token's scope is not found, never forbidden. `host_sessions` reports each
-session's id, what runs in it and whether automated input is allowed, so a model can pick a
-target without guessing.
+session's id, what runs in it, how its two switches stand and where each comes from, so a model can
+pick a target without guessing.
+
+⚠ **An empty answer of `session_find_free` does not mean that input is off.** It lists no session that is on only
+by the default. A session the person names takes `session_send` all the same.
 
 ### 6.1 Doing what a person does in a pane
 
@@ -1065,11 +1133,11 @@ relay the browser uses, with the same authorization (a parked host is refused, a
 the scope is not found) and the same `terminal.open`/`terminal.close` audit. There is no agent
 change behind them.
 
-- **`session_automation_set`** is the pane menu's switch. Turning it on is what lets the
-  dispatch tools reach a session at all (§1), so its description tells a model to do it only
-  when the person asked. Off also ends any lease.
+- **`session_automation_set`** is the pane menu's two switches. Both are on by default (§1.1), so one
+  that is off is somebody's choice, and the description tells a model to turn it on only when the
+  person asked. Off also ends any lease.
 - **`session_create`** opens a named native session at 80 × 24 and lets go of it at once. A
-  shell runs in it and nothing else; automated input is off, as in any new session. The name
+  shell runs in it and nothing else; its switches follow the organization's defaults, as in any new session. The name
   follows the pane's rule (1–32 letters, digits, `-`, `_`), and the engine's refusal comes back
   as its code (`SESSION_EXISTS`, `NATIVE_SESSIONS_UNSUPPORTED`).
 - **`session_send_keys`** answers what a CLI asks with a key, not text: `enter`, `escape`,

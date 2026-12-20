@@ -320,12 +320,13 @@ describe("[TC-PDMCP-073] the reads say whether they are current", () => {
 describe("[TC-PDAUTO-024] the session tools", () => {
   const ref = { hostId: MINE, backend: "native" as const, sessionId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
 
-  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = [], programs: ProgramCaps[] | null = []) {
+  function withSessions(tier: McpUserIdentity["effectiveTier"], sessions: Record<string, unknown>[] = [], programs: ProgramCaps[] | null = [], reportedAt: number | null = null, host: Record<string, unknown> = {}) {
     const hosts = fakeHosts();
     hosts.list.mockImplementation(async (scope: string) => (scope === SCOPE
-      ? [{ id: MINE, label: "build-01", online: true, agentVersionState: "current", sessions, usage: [] }]
+      ? [{ id: MINE, label: "build-01", online: true, enabled: true, agentVersionState: "current", reportedAt, sessions, usage: [], ...host }]
       : []) as never);
     const audit = mock();
+    const switches = { enabled: true, enabledFrom: "organization" as "organization" | "session", wakeOnNotes: true, wakeOnNotesFrom: "organization" as "organization" | "session" };
     const dispatcher = {
       submit: mock(async (input: { organizationId: string; hostId: string; request: { text?: string } }) => {
         if (input.organizationId !== SCOPE || input.hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
@@ -337,8 +338,15 @@ describe("[TC-PDAUTO-024] the session tools", () => {
       releaseLease: mock(async () => ({ released: true })),
       setEnabled: mock(async (scope: string, hostId: string, _target: unknown, enabled: boolean, _caller: unknown) => {
         if (scope !== SCOPE || hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        Object.assign(switches, { enabled, enabledFrom: "session" });
         return { enabled };
       }),
+      setWakeOnNotes: mock(async (scope: string, hostId: string, _target: unknown, wakeOnNotes: boolean, _caller: unknown) => {
+        if (scope !== SCOPE || hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
+        if (wakeOnNotes && !switches.enabled) throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is off for this session", 409);
+        Object.assign(switches, { wakeOnNotes, wakeOnNotesFrom: "session" });
+      }),
+      switches: mock(async () => ({ ...switches, wakeOnNotes: switches.enabled && switches.wakeOnNotes })),
       assertTypable: mock(async (scope: string, hostId: string, target: { backend: string; sessionKey: string }) => {
         if (scope !== SCOPE || hostId !== MINE) throw new AppException("HOST_NOT_FOUND", "Host not found", 404);
         if (target.sessionKey !== ref.sessionId) throw new AppException("SESSION_AUTOMATION_OFF", "Automated input is not allowed in this session", 409);
@@ -417,8 +425,8 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect(audit.mock.calls[0]?.[0]).toMatchObject({ tool: "session_send", metadata: { textBytes: 15 } });
   });
 
-  it("finds only sessions a person allowed, nobody holds, nothing waits for, in the state asked", async () => {
-    const open = { enabled: true, lease: null, pending: null };
+  it("finds only sessions that take automated input, nobody holds, nothing waits for, in the state asked", async () => {
+    const open = { enabled: true, enabledFrom: "session", lease: null, pending: null };
     const session = (name: string, tmuxId: string, state: string | null, automation: Record<string, unknown> | undefined) => ({
       name, backend: "tmux", tmuxId, attached: 0, windows: 1,
       ...(state ? { activity: { state, source: "screen", profile: "claude" } } : {}),
@@ -438,9 +446,18 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     await expect(gateway.findFreeSessions({ want: "idle", hostId: THEIRS })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
   });
 
+  it("[TC-PDAUTO-024] lists nothing on a host that is switched off or offline, as a workflow's pick takes nothing there", async () => {
+    const session = { name: "free", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: "idle", source: "hook", profile: "claude" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } };
+    for (const [host, found] of [[{}, 1], [{ enabled: false }, 0], [{ online: false }, 0]] as const) {
+      const { gateway } = withSessions("read", [session], [], null, host);
+      expect(await gateway.findFreeSessions({ want: "idle" }), JSON.stringify(host)).toHaveLength(found);
+      expect(await gateway.findFreeSessions({ want: "idle", hostId: MINE }), JSON.stringify(host)).toHaveLength(found);
+    }
+  });
+
   it("[TC-PDAUTO-196] an idle CLI whose subagents still work is not free; a command it left running does not matter", async () => {
     const session = (name: string, tmuxId: string, background?: { agents: number; others: number }) => ({
-      name, backend: "tmux", tmuxId, attached: 0, windows: 1, automation: { enabled: true, lease: null, pending: null },
+      name, backend: "tmux", tmuxId, attached: 0, windows: 1, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null },
       activity: { state: "idle", source: "hook", profile: "claude", ...(background ? { background } : {}) },
     });
     const { gateway } = withSessions("read", [
@@ -483,14 +500,72 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect((await gateway.dispatchStatus("d1")).lines).toEqual(["prompt"]);
   });
 
-  it("[TC-PDMCP-078] throws the pane menu's switch through the same service, in scope, for operate and up", async () => {
-    await expect(withSessions("read").gateway.sessionAutomationSet(ref, true)).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+  it("[TC-PDMCP-181] changes each switch apart, leaves the other, and answers both with where they come from", async () => {
     const { gateway, dispatcher, audit } = withSessions("operate");
-    expect(await gateway.sessionAutomationSet(ref, true)).toEqual({ enabled: true });
+    expect(await gateway.sessionAutomationSet(ref, { wakeOnNotes: false })).toEqual({ enabled: true, enabledFrom: "organization", wakeOnNotes: false, wakeOnNotesFrom: "session" });
+    expect(dispatcher.setEnabled).not.toHaveBeenCalled();
+    expect(dispatcher.setWakeOnNotes.mock.calls[0]?.slice(0, 4)).toEqual([SCOPE, MINE, { backend: "native", sessionKey: ref.sessionId }, false]);
+    expect(dispatcher.setWakeOnNotes.mock.calls[0]?.[4]).toEqual({ id: IDENTITY.userId, name: "MCP", by: "key" });
+    expect(await gateway.sessionAutomationSet(ref, { enabled: false })).toMatchObject({ enabled: false, enabledFrom: "session", wakeOnNotes: false });
+    expect(dispatcher.setWakeOnNotes).toHaveBeenCalledTimes(1);
+    expect(await gateway.sessionAutomationSet(ref, { enabled: true, wakeOnNotes: true })).toEqual({ enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "session" });
+    // One record for each change, as the pane menu's route leaves them.
+    expect(audit.mock.calls.map(([entry]) => [entry.tool, entry.metadata.enabled, entry.metadata.wakeOnNotes])).toEqual([
+      ["session_automation_set", undefined, false], ["session_automation_set", false, undefined], ["session_automation_set", true, undefined], ["session_automation_set", undefined, true],
+    ]);
+  });
+
+  it("[TC-PDAUTO-542] a change over MCP is a key's, and only one of the admin tier is said to be that", async () => {
+    for (const [tier, by] of [["operate", "key"], ["admin", "admin-key"]] as const) {
+      const { gateway, dispatcher } = withSessions(tier);
+      await gateway.sessionAutomationSet(ref, { enabled: true, wakeOnNotes: true });
+      expect([tier, dispatcher.setEnabled.mock.calls[0]?.[4], dispatcher.setWakeOnNotes.mock.calls[0]?.[4]]).toMatchObject([tier, { by }, { by }]);
+    }
+  });
+
+  it("[TC-PDMCP-181] refuses a change that asks for nothing, one that contradicts itself, and a read key", async () => {
+    const { gateway, dispatcher } = withSessions("operate");
+    for (const change of [{}, { enabled: false, wakeOnNotes: true }]) await expect(gateway.sessionAutomationSet(ref, change)).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+    await expect(withSessions("read").gateway.sessionAutomationSet(ref, { wakeOnNotes: false })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    expect([dispatcher.setEnabled.mock.calls, dispatcher.setWakeOnNotes.mock.calls]).toEqual([[], []]);
+  });
+
+  it("[TC-PDMCP-182] a free session says how both switches stand and where each comes from", async () => {
+    const automation = { enabled: true, enabledFrom: "session", wakeOnNotes: false, wakeOnNotesFrom: "organization", lease: null, pending: null };
+    const { gateway } = withSessions("read", [{ name: "w3", backend: "tmux", tmuxId: "$3", attached: 0, windows: 1, activity: { state: "idle", source: "hook", profile: "claude" }, automation }]);
+    const said = { enabled: true, enabledFrom: "session", wakeOnNotes: false, wakeOnNotesFrom: "organization" } as const;
+    expect((await gateway.findFreeSessions({ want: "idle" })).map((row) => row.automation)).toEqual([said]);
+    expect((await gateway.sessions(MINE)).sessions.map((row) => row.automation)).toEqual([{ ...said, leased: false }]);
+  });
+
+  it("[TC-PDAUTO-484] [TC-PDAUTO-485] lists a session only where somebody switched it on, a conversation and a shell alike", async () => {
+    const at = 1_797_600_000;
+    const session = (name: string, tmuxId: string, state: string, from: "session" | "organization", more: { attached?: number; since?: number } = {}) => ({
+      name, backend: "tmux", tmuxId, attached: more.attached ?? 0, windows: 1, automation: { enabled: true, enabledFrom: from, lease: null, pending: null },
+      activity: { state, source: "process", since: more.since ?? at - 3_600, ...(state === "idle" ? { profile: "claude" } : {}) },
+    });
+    const { gateway, dispatcher } = withSessions("operate", [
+      session("somebodys", "$1", "idle", "organization"),
+      session("offered", "$2", "idle", "session", { attached: 1 }),
+      session("left", "$3", "shell", "organization"),
+      session("offered-shell", "$6", "shell", "session", { attached: 1, since: at }),
+    ], undefined, at);
+    expect((await gateway.findFreeSessions({ want: "idle" })).map((row) => row.name)).toEqual(["offered"]);
+    // The other one was left alone for an hour, and half a command may stand at its prompt.
+    expect((await gateway.findFreeSessions({ want: "shell" })).map((row) => row.name)).toEqual(["offered-shell"]);
+    // [TC-PDAUTO-486] Named, the conversation that is not listed takes a text all the same.
+    await gateway.sessionSend({ hostId: MINE, backend: "tmux", tmuxId: "$1" }, { text: "go on", submit: true });
+    expect(dispatcher.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("[TC-PDMCP-078] throws the pane menu's switch through the same service, in scope, for operate and up", async () => {
+    await expect(withSessions("read").gateway.sessionAutomationSet(ref, { enabled: true })).rejects.toMatchObject({ code: "MCP_TIER_INSUFFICIENT" });
+    const { gateway, dispatcher, audit } = withSessions("operate");
+    expect(await gateway.sessionAutomationSet(ref, { enabled: true })).toMatchObject({ enabled: true, enabledFrom: "session" });
     expect(dispatcher.setEnabled.mock.calls[0]?.slice(0, 4)).toEqual([SCOPE, MINE, { backend: "native", sessionKey: ref.sessionId }, true]);
-    expect(dispatcher.setEnabled.mock.calls[0]?.[4]).toMatchObject({ id: IDENTITY.userId, via: "mcp" });
+    expect(dispatcher.setEnabled.mock.calls[0]?.[4]).toEqual({ id: IDENTITY.userId, name: "MCP", by: "key" });
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_automation_set", metadata: expect.objectContaining({ enabled: true }) }));
-    await expect(gateway.sessionAutomationSet({ ...ref, hostId: THEIRS }, false)).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
+    await expect(gateway.sessionAutomationSet({ ...ref, hostId: THEIRS }, { enabled: false })).rejects.toMatchObject({ code: "HOST_NOT_FOUND" });
   });
 
   it("[TC-PDMCP-078] creates a session as the token's person, in the token's scope", async () => {
@@ -501,7 +576,7 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_create", metadata: expect.objectContaining({ name: "build" }) }));
   });
 
-  it("[TC-PDMCP-079] presses only listed keys, only where a person allowed automated input, and audits how many, not which", async () => {
+  it("[TC-PDMCP-079] presses only listed keys, only where automated input is on, and audits how many, not which", async () => {
     const watching = { name: "main", backend: "native", sessionId: ref.sessionId, attached: 1, windows: 1 };
     const { gateway, dispatcher, terminal, audit } = withSessions("operate", [watching]);
     const sent = await gateway.sessionSendKeys(MINE, ref.sessionId, ["1", "enter", "down", "escape"]);
@@ -512,7 +587,7 @@ describe("[TC-PDAUTO-024] the session tools", () => {
     expect(audit).toHaveBeenCalledWith(expect.objectContaining({ tool: "session_send_keys", metadata: expect.objectContaining({ keyCount: 4 }) }));
     expect(JSON.stringify(audit.mock.calls)).not.toContain('"1"');
 
-    // A session nobody allowed is refused before a terminal opens.
+    // A session it is off for is refused before a terminal opens.
     await expect(gateway.sessionSendKeys(MINE, "cccccccc-cccc-4ccc-8ccc-cccccccccccc", ["y"])).rejects.toMatchObject({ code: "SESSION_AUTOMATION_OFF" });
     // A key that is not on the list, or one too many, never reaches the session.
     await expect(gateway.sessionSendKeys(MINE, ref.sessionId, ["ctrl-c" as never])).rejects.toMatchObject({ code: "VALIDATION_FAILED" });

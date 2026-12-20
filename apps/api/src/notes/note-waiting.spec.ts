@@ -133,7 +133,7 @@ describe("[TC-PDCOORD-178] one note calls a person once, whatever restarts", () 
     await h.notes.send(ORG, A3, writer("w9"), SECRET);
     h.clock.now += 2 * NOTE_CALL_AFTER_MS;
     const sessions = [doing(tmux("$3", "w3"), "idle", h.idle)];
-    const host = { id: HOST_A, label: "build-01", organizationId: ORG };
+    const host = { id: HOST_A, label: "build-01", organizationId: ORG, reportedAt: h.clock.now / 1000, receivedAt: h.clock.now };
     await Promise.all([h.waiting.noteHeartbeat(host, sessions), other.waiting.noteHeartbeat(host, sessions)]);
     expect([...h.notified, ...other.notified]).toHaveLength(1);
   });

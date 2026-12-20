@@ -7,16 +7,18 @@ import type { AuditEntry } from "../audit/audit-events";
 import { isUniqueViolation } from "../automation/automation-slots";
 import { noteLine } from "../automation/note-line";
 import { submittedByPdmux, whileSent } from "../automation/own-prompt";
-import type { SessionAutomation } from "../automation/session-automation.entity";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
+import type { SwitchState } from "../automation/session-switches";
 import { sessionKeyOf, type DispatchCaller, type NoteHold, type SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
 import { ProductLogger } from "../logging/product-logger";
+import { hostClock, type HostClock } from "./host-clock";
 import { deliverableAt } from "./note-lifetime";
 import { NOTES_READ, type NoteLineHosts } from "./note-nudge";
 import { sessionSenderKey, type NoteSessionRef } from "./note-session";
-import { noteSessionOf, waitingNotes, type NoteBeatHost, type WaitingNote } from "./note-waiting";
+import { noteSessionOf, waitingBySession, waitingNotes, type NoteBeatHost, type WaitingNote } from "./note-waiting";
 import type { SessionNote, SessionNoteMute } from "./session-note.entity";
+import type { WakeDefaultSince } from "./wake-default";
 
 /** The bounds of a wake (`docs/SESSION-NOTES.md` §9). */
 export const WAKE_LIMITS = {
@@ -30,7 +32,7 @@ export const WAKE_LIMITS = {
   untilTyped: 3,
 } as const;
 
-/** Who a wake is recorded as: pdmux, under the switch a person turned on (the audit has who). */
+/** Who a wake is recorded as: pdmux, under the session's switch or the organization's default (the audit has who changed either). */
 const PDMUX: DispatchCaller = { id: "pdmux", name: "pdmux", via: "note" };
 
 const SWITCHED_OFF: NoteHold = { code: "WAKE_OFF", message: "Notes no longer wake this session, so nothing was sent" };
@@ -38,6 +40,13 @@ const NOT_IDLE: NoteHold = { code: "WAKE_NOT_IDLE", message: "The session was no
 const TYPED: NoteHold = { code: "WAKE_TYPED", message: "Somebody typed in the session a moment ago, so nothing was sent" };
 const TOO_SOON: NoteHold = { code: "WAKE_TOO_SOON", message: "Another wake of this session went out a moment ago, so nothing was sent" };
 const SPENT: NoteHold = { code: "WAKE_LIMIT", message: "This session was woken as often as it may be until somebody types there, so nothing was sent" };
+
+interface IdleSession {
+  /** Since when, in ms by the host's clock. */
+  since: number;
+  /** The session's newest note, once a stored wake was seen to cover it: until a newer one comes, nothing has to be read. */
+  covered: string | undefined;
+}
 
 /**
  * One id per newest note, so two processes that wake a session for the same note write one row: the second insert is
@@ -49,8 +58,8 @@ export function wakeId(noteId: string): string {
 }
 
 /**
- * Wakes a session for its notes, where a person turned that on (`session_automations.wakeOnNotes`): types pdmux's one
- * sentence into an idle CLI, as the person's button does.
+ * Wakes a session for its notes, where its switch or the organization's default says so (`session-switches.ts`): types
+ * pdmux's one sentence into an idle CLI, as the person's button does.
  *
  * ⚠ TWO SESSIONS CAN WRITE TO EACH OTHER WITH NOBODY THERE, so every bound is here and none is the sender's:
  * `WAKE_LIMITS`, one wake for all the notes that wait, and never two for one note.
@@ -64,46 +73,69 @@ export function wakeId(noteId: string): string {
  */
 export class NoteWake {
   private readonly logger = new ProductLogger(NoteWake.name);
-  /** Per host and session with the switch on: since when it was idle at the last beat. */
-  private readonly idle = new Map<string, Map<string, number>>();
+  /** Per host and idle session, as the last beat left it. */
+  private readonly idle = new Map<string, Map<string, IdleSession>>();
 
   constructor(
-    private readonly repos: { notes: Repository<SessionNote>; mutes: Repository<SessionNoteMute>; dispatches: Repository<SessionDispatch>; automations: Repository<SessionAutomation> },
+    private readonly repos: { notes: Repository<SessionNote>; mutes: Repository<SessionNoteMute>; dispatches: Repository<SessionDispatch> },
     private readonly hosts: NoteLineHosts,
-    private readonly dispatches: Pick<SessionDispatchService, "submit">,
+    private readonly dispatches: Pick<SessionDispatchService, "submit" | "switches" | "switchesWhereInputGoes">,
     private readonly audit: (entry: AuditEntry) => Promise<void>,
+    private readonly defaultSince: (organizationId: string) => Promise<WakeDefaultSince>,
     private readonly now: () => number = Date.now,
   ) {}
 
+  /**
+   * ⚠ THIS RUNS ON EVERY REPORT OF EVERY HOST, and every session takes a wake by default. So: no query while no session
+   * was idle long enough, one while no note waits there, two more for the switches of all of them and two for since when
+   * the default holds, and then only for a session with a note no wake has covered.
+   */
   async noteHeartbeat(host: NoteBeatHost, sessions: readonly MuxSession[]): Promise<void> {
-    const on = await this.repos.automations.find({ where: { hostId: host.id, organizationId: host.organizationId, wakeOnNotes: true } });
     const before = this.idle.get(host.id);
-    const idle = new Map<string, number>();
-    if (on.length > 0) this.idle.set(host.id, idle);
-    else this.idle.delete(host.id);
-    const switched = new Set(on.map(sessionSenderKey));
+    const idle = new Map<string, IdleSession>();
+    const ready: { ref: NoteSessionRef; key: string; activity: MuxActivity }[] = [];
     const now = this.now();
+    const clock = hostClock(host.reportedAt, host.receivedAt);
     for (const session of sessions) {
       const ref = noteSessionOf(host.id, session);
-      const key = ref === null ? "" : sessionSenderKey(ref);
-      if (ref === null || !switched.has(key) || !isIdle(session.activity)) continue;
+      if (ref === null || !isIdle(session.activity)) continue;
+      const key = sessionSenderKey(ref);
       const earlier = before?.get(key);
-      const since = session.activity.since !== undefined ? session.activity.since * 1000 : earlier ?? now;
-      idle.set(key, since);
+      const since = session.activity.since !== undefined ? session.activity.since * 1000 : earlier?.since ?? clock.now;
+      idle.set(key, { since, covered: earlier?.covered });
       // Two beats that show one and the same idle time, and long enough.
-      if (earlier !== since || now - since < WAKE_LIMITS.idleMs) continue;
-      await this.wake(host, ref, session.activity, now);
+      if (earlier?.since !== since || clock.now - since < WAKE_LIMITS.idleMs) continue;
+      ready.push({ ref, key, activity: session.activity });
+    }
+    if (idle.size > 0) this.idle.set(host.id, idle);
+    else this.idle.delete(host.id);
+    if (ready.length === 0) return;
+    const waiting = waitingBySession(host.id, await waitingNotes(this.repos.notes, host.organizationId, host.id, now));
+    const called = ready.flatMap((session) => {
+      const newest = waiting.get(session.key)?.at(-1);
+      return newest && newest.id !== idle.get(session.key)?.covered ? [{ ...session, newest }] : [];
+    });
+    const switchOf = called.length > 0 ? await this.dispatches.switchesWhereInputGoes(host.organizationId, host.id) : null;
+    if (!switchOf) return;
+    let began: Promise<WakeDefaultSince> | undefined;
+    const since = (): Promise<WakeDefaultSince> => (began ??= this.defaultSince(host.organizationId));
+    for (const { ref, key, activity, newest } of called) {
+      const notes = await wakingNotes(switchOf(ref), waiting.get(key) ?? [], since);
+      const covered = await this.wake(host, ref, activity, clock, notes, now);
+      const seen = idle.get(key);
+      if (covered && seen && notes.at(-1) === newest) seen.covered = newest.id;
     }
   }
 
-  private async wake(host: NoteBeatHost, ref: NoteSessionRef, activity: MuxActivity, now: number): Promise<void> {
-    const waiting = await waitingNotes(this.repos.notes, host.organizationId, host.id, now, ref);
+  /** Wakes the session for `waiting` if nothing holds it; true when a stored wake covers them all, which no later beat changes. */
+  private async wake(host: NoteBeatHost, ref: NoteSessionRef, activity: MuxActivity, clock: HostClock, waiting: readonly WaitingNote[], now: number): Promise<boolean> {
     const newest = waiting.at(-1);
-    if (!newest) return;
+    if (!newest) return false;
     const rows = await this.wakes(ref);
+    if (newest.createdAt.getTime() <= coveredUntil(rows)) return true;
     // One on its way covers what waits. After it, only a note that came later is news.
-    if (rows.some((row) => row.status === "queued" || row.status === "sent")) return;
-    if ((await this.held(ref, activity, waiting, rows, rows, now)) !== null) return;
+    if (rows.some((row) => row.status === "queued" || row.status === "sent")) return false;
+    if ((await this.held(ref, activity, clock, waiting, rows, rows, now)) !== null) return false;
     const { hookState } = await this.hosts.get(host.organizationId, host.id, ref.backend === "native");
     // The sentence counts every unread note, as `pdmux-agent note list` will: a person's and pdmux's too.
     const unread = await this.repos.notes.count({ where: { organizationId: host.organizationId, ...ref, readAt: IsNull(), sessionEndedAt: IsNull(), ...deliverableAt(now) } });
@@ -126,36 +158,42 @@ export class NoteWake {
       });
     } catch (error: unknown) {
       // Paused, held by a run, not connected: nothing was recorded, and a later beat asks again. Or another process wakes it.
-      if (error instanceof AppException || isUniqueViolation(error)) return;
+      if (error instanceof AppException || isUniqueViolation(error)) return false;
       this.logger.warn(`Wake for notes failed host=${ref.hostId}: ${error instanceof Error ? error.name : "unknown"}`);
     }
+    return false;
   }
 
   /** The last look before a wake goes to the agent (`SessionDispatchService.setNoteLook`): every condition again, on what is stored now. */
   async look(row: SessionDispatch): Promise<NoteHold | null> {
     const ref: NoteSessionRef = { hostId: row.hostId, backend: row.backend, sessionKey: row.sessionKey };
     const now = this.now();
-    if ((await this.repos.automations.count({ where: { ...ref, wakeOnNotes: true } })) === 0) return SWITCHED_OFF;
-    const waiting = await waitingNotes(this.repos.notes, row.organizationId, row.hostId, now, ref);
+    const switches = await this.dispatches.switches(row.organizationId, row.hostId, { backend: row.backend, sessionKey: row.sessionKey });
+    if (!switches.wakeOnNotes) return SWITCHED_OFF;
+    const waiting = await wakingNotes(switches, await waitingNotes(this.repos.notes, row.organizationId, row.hostId, now, ref), () => this.defaultSince(row.organizationId));
+    // Read before the report: one that comes in between can only make a person's typing look older, which wakes less.
+    const receivedAt = this.hosts.heartbeatReceivedAt(row.hostId);
     const host = await this.hosts.get(row.organizationId, row.hostId, row.backend === "native");
     const session = (host.lastHeartbeat?.sessions ?? []).find((candidate) => sessionKeyOf(candidate, ref.backend) === ref.sessionKey);
     if (!session || !isIdle(session.activity)) return waiting.length === 0 ? NOTES_READ : NOT_IDLE;
     const others = await this.wakes(ref, row.id);
-    return this.held(ref, session.activity, waiting, others, others.filter((other) => other.sentAt !== null), now);
+    const clock = hostClock(host.lastHeartbeat?.ts ?? 0, receivedAt ?? host.lastSeenAt?.getTime() ?? now);
+    return this.held(ref, session.activity, clock, waiting, others, others.filter((other) => other.sentAt !== null), now);
   }
 
   /** Why a session that is idle is not woken now, or null. `covering`: the wakes whose notes are dealt with. */
-  private async held(ref: NoteSessionRef, activity: MuxActivity, waiting: readonly WaitingNote[], rows: readonly SessionDispatch[], covering: readonly SessionDispatch[], now: number): Promise<NoteHold | null> {
-    const covered = Math.max(0, ...covering.map((row) => row.createdAt.getTime()));
+  private async held(ref: NoteSessionRef, activity: MuxActivity, clock: HostClock, waiting: readonly WaitingNote[], rows: readonly SessionDispatch[], covering: readonly SessionDispatch[], now: number): Promise<NoteHold | null> {
+    const covered = coveredUntil(covering);
     if (waiting.length === 0) return NOTES_READ;
     if (!waiting.some((note) => note.createdAt.getTime() > covered)) return TOO_SOON;
     if ((await this.repos.mutes.count({ where: { ...ref } })) > 0) return SWITCHED_OFF;
     const touched = Math.max(activity.humanInputAt ?? 0, activity.humanAnswerAt ?? 0);
-    // The agent reports whole seconds: a key pressed at any moment of that one.
-    if (now - (touched + 1) * 1000 < WAKE_LIMITS.quietMs) return TYPED;
+    // The agent reports whole seconds: a key pressed at any moment of that one. ⚠ AS OF ITS REPORT, BY ITS OWN CLOCK: by
+    // the server's, somebody typing on a host whose clock is behind would look long gone, and the wake would type over them.
+    if (clock.now - (touched + 1) * 1000 < WAKE_LIMITS.quietMs) return TYPED;
     const sent = rows.filter((row) => row.sentAt !== null);
     if (sent.some((row) => now - row.createdAt.getTime() < WAKE_LIMITS.apartMs)) return TOO_SOON;
-    const typed = await this.typedAt(ref, activity, sent);
+    const typed = await this.typedAt(ref, activity, clock, sent);
     if (sent.filter((row) => row.createdAt.getTime() > typed).length >= WAKE_LIMITS.untilTyped) return SPENT;
     return null;
   }
@@ -170,16 +208,41 @@ export class NoteWake {
   }
 
   /**
-   * When a person last typed there, in ms; 0 when nobody is known to have. ⚠ AN OLDER AGENT CAN REPORT PDMUX'S OWN
+   * When a person last typed there, in ms by the server's clock; 0 when nobody is known to have. ⚠ AN OLDER AGENT CAN REPORT PDMUX'S OWN
    * PROMPT AS A PERSON'S (`own-prompt.ts`): taken for one, each wake would start the count over. Nor does a wake whose
    * answer was lost (`sent`, whatever became of it): its sentence may be what the host reports. A person who typed in
    * that very time counts with their next key.
    */
-  private async typedAt(ref: NoteSessionRef, activity: MuxActivity, sent: readonly SessionDispatch[]): Promise<number> {
-    const typed = activity.humanInputAt;
-    if (typed === undefined || sent.some((row) => whileSent(row, typed))) return 0;
-    return (await submittedByPdmux(this.repos.dispatches, ref.hostId, ref, typed)) ? 0 : typed * 1000;
+  private async typedAt(ref: NoteSessionRef, activity: MuxActivity, clock: HostClock, sent: readonly SessionDispatch[]): Promise<number> {
+    if (activity.humanInputAt === undefined) return 0;
+    const typed = clock.toServer(activity.humanInputAt * 1000);
+    // pdmux's own times are the server's. The second as the host wrote it is asked too: a report that took a moment to
+    // arrive moves the other one out of the request it belongs to.
+    for (const second of new Set([activity.humanInputAt, Math.floor(typed / 1000)])) {
+      if (sent.some((row) => whileSent(row, second)) || (await submittedByPdmux(this.repos.dispatches, ref.hostId, ref, second))) return 0;
+    }
+    return typed;
   }
+}
+
+/**
+ * The waiting notes that may wake a session with these switches. ⚠ BY THE DEFAULT, NONE THAT WAITED BEFORE IT BEGAN TO
+ * HOLD: not from before the upgrade (`wakesByDefault`), and not from before somebody switched it on (`wake-default.ts`).
+ * Every idle session with an old note would start to work at once. Where a person chose for the session, all of them may.
+ */
+async function wakingNotes(switches: SwitchState, waiting: readonly WaitingNote[], defaultSince: () => Promise<WakeDefaultSince>): Promise<readonly WaitingNote[]> {
+  if (!switches.wakeOnNotes) return [];
+  if (switches.wakeOnNotesFrom === "session") return waiting;
+  const byDefault = waiting.filter((note) => note.wakesByDefault);
+  if (byDefault.length === 0) return [];
+  const { wake, input } = await defaultSince();
+  const since = switches.enabledFrom === "organization" ? Math.max(wake, input) : wake;
+  return byDefault.filter((note) => note.createdAt.getTime() > since);
+}
+
+/** Until when the notes are dealt with by these wakes: the newest one's own time, 0 without any. */
+function coveredUntil(rows: readonly SessionDispatch[]): number {
+  return Math.max(0, ...rows.map((row) => row.createdAt.getTime()));
 }
 
 /** An AI CLI at its prompt with no subagent at work. */

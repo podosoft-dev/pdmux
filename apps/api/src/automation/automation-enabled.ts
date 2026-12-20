@@ -1,4 +1,4 @@
-import { readAppSettings } from "../auth/db";
+import { authQueryDatabase, readAppSettings } from "../auth/db";
 
 /**
  * May pdmux type into sessions at all? The `automationEnabled` app flag.
@@ -28,6 +28,25 @@ export async function automationEnabled(): Promise<boolean> {
   }
   fetchedAt = Date.now();
   return cached;
+}
+
+/**
+ * Since when it is on, in ms by the database's clock; null while it is off, or cannot be read. ⚠ THE SETTINGS FORM CAN
+ * SAVE A FLAG IT DID NOT CHANGE, and that moves this too: it is never earlier than the moment somebody switched it on.
+ */
+export async function automationEnabledSince(): Promise<number | null> {
+  try {
+    const sql = authQueryDatabase();
+    const [row] = await sql<{ value: string; updatedAt: Date | string }[]>`
+      SELECT "value", "updatedAt" FROM "app_setting" WHERE "key" = ${"automationEnabled"}
+    `;
+    if (row?.value !== "true") return null;
+    // SQLite's CURRENT_TIMESTAMP is UTC, and does not say so.
+    const at = new Date(typeof row.updatedAt === "string" && !/(Z|[+-]\d\d:?\d\d)$/.test(row.updatedAt) ? `${row.updatedAt.replace(" ", "T")}Z` : row.updatedAt);
+    return Number.isNaN(at.getTime()) ? null : at.getTime();
+  } catch {
+    return null;
+  }
 }
 
 /** For specs: the cache is module state, and a test must not inherit another's. */

@@ -1,11 +1,14 @@
 import type { MuxHumanInput, MuxSession } from "@pdmux/protocol";
 
 /** A tmux session as the host view reports it, with the names pdmux renamed it from. */
-/** Whether automated input is allowed into a session, who holds it, and what is waiting. */
+/** Whether automated input may go into a session, who holds it, and what is waiting. */
 export interface HostSessionAutomation {
   enabled: boolean;
+  /** `session`: somebody chose it for this session. `organization`: the organization's default. */
+  enabledFrom: "session" | "organization";
   /** Whether a note from another session or a run may wake this one; false while `enabled` is. */
   wakeOnNotes: boolean;
+  wakeOnNotesFrom: "session" | "organization";
   /** `intervenedBy`: what the typing that stopped the lease was; null when unknown or none. */
   lease: { leaseId: string; expiresAt: string; intervenedAt: string | null; intervenedBy: MuxHumanInput | null } | null;
   pending: { id: string; action: "send" | "start" | "screen" | "keys" | "interrupt"; status: string } | null;

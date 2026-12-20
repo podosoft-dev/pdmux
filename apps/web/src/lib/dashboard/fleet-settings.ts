@@ -48,7 +48,7 @@ export type FleetListKey = (typeof FLEET_LIST_KEYS)[number];
  * out-of-range state to refuse. It still has to be in `FLEET_FIELD_GROUPS`, because
  * a setting nobody put on the screen is a setting with no way to change it.
  */
-export const FLEET_TOGGLE_KEYS = ["mcpUserTokens", "agentAutoUpdate", "agentHooks", "automationPaused"] as const;
+export const FLEET_TOGGLE_KEYS = ["mcpUserTokens", "agentAutoUpdate", "agentHooks", "automatedInputDefault", "wakeOnNotesDefault", "automationPaused"] as const;
 export type FleetToggleKey = (typeof FLEET_TOGGLE_KEYS)[number];
 
 export type FleetSettingKey = FleetNumberKey | FleetListKey | FleetToggleKey;
@@ -118,6 +118,9 @@ export const FLEET_SETTING_FALLBACK: FleetSettingsView & { staleHostRetentionDay
   agentAutoUpdate: true,
   // On: the agent installs the hooks a workflow relies on; an administrator turns it off for the organization.
   agentHooks: true,
+  // On: a session takes automated input, and wakes for a note, until somebody switches it off.
+  automatedInputDefault: true,
+  wakeOnNotesDefault: true,
   automationPaused: false,
 };
 
@@ -150,7 +153,7 @@ export const FLEET_FIELD_GROUPS: readonly FleetGroup[] = [
   { id: "access", keys: ["mcpUserTokens"] },
   { id: "updates", keys: ["agentAutoUpdate"] },
   { id: "hooks", keys: ["agentHooks"] },
-  { id: "automation", keys: ["automationPaused"] },
+  { id: "automation", keys: ["automatedInputDefault", "wakeOnNotesDefault", "automationPaused"] },
 ];
 
 /** Why a field cannot be sent. The screen turns each into a sentence beside the input. */
@@ -220,6 +223,8 @@ export function draftFrom(settings: FleetSettingsView): FleetDraft {
     mcpUserTokens: String(settings.mcpUserTokens),
     agentAutoUpdate: String(settings.agentAutoUpdate ?? FLEET_SETTING_FALLBACK.agentAutoUpdate),
     agentHooks: String(settings.agentHooks ?? FLEET_SETTING_FALLBACK.agentHooks),
+    automatedInputDefault: String(settings.automatedInputDefault ?? FLEET_SETTING_FALLBACK.automatedInputDefault),
+    wakeOnNotesDefault: String(settings.wakeOnNotesDefault ?? FLEET_SETTING_FALLBACK.wakeOnNotesDefault),
     automationPaused: String(settings.automationPaused ?? FLEET_SETTING_FALLBACK.automationPaused),
     gitRoots: listText(settings.gitRoots),
     usageProviders: listText(settings.usageProviders),

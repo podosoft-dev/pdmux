@@ -1,4 +1,5 @@
 import type {
+  AutomationDefaults,
   AgentPermissionMode,
   AppFlagsReport,
   ClaimSetInput,
@@ -8,6 +9,7 @@ import type {
   FreeSession,
   SessionLeaseInfo,
   SessionRef,
+  SessionSwitches,
   EnrollmentStatusReport,
   ExecOutcome,
   FleetEnrollmentOffer,
@@ -40,7 +42,7 @@ import type {
 } from "@pdmux/mcp";
 import { assertStorable } from "../common/text-cut";
 import { hooksForTier, hostHooksReport } from "./host-hooks-report";
-import { backgroundLeft, cutText, isTimeZone, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
+import { cutText, isTimeZone, startAsksNothing, storeSchedule, textLength, withoutPositions } from "@pdmux/core";
 
 import { AgentEnrollmentsService } from "../agents/agent-enrollments.service";
 import { AgentExecService } from "../agents/agent-exec.service";
@@ -51,6 +53,8 @@ import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
 import type { SessionDispatch } from "../automation/session-dispatch.entity";
 import type { SessionDispatchService } from "../automation/session-dispatch.service";
+import { chosenFirst, freeSessions } from "../automation/session-pool";
+import { assertSwitchChange, type SwitchCaller } from "../automation/session-switches";
 import { AppException } from "../common/app-exception";
 import { assertContinueKeepsGate, assertRunEditKeepsGate, assertSaveKeepsGate, skipRefusal } from "./approval-doors";
 import { approvalKeyNotAllowed, ENABLE_NOTE, enableKeyNotAllowed } from "./approval-right";
@@ -58,6 +62,8 @@ import type { AiProgramsService } from "../ai-programs/ai-programs.service";
 import type { ClaimsService } from "../claims/claims.service";
 import type { SessionNotesService } from "../notes/session-notes.service";
 import { dto } from "../common/dto";
+import type { FleetSettings } from "../fleet/fleet-settings";
+import type { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { HttpConnectionDto } from "../http-connections/dto/http-connection.dto";
 import type { HttpConnectionsService, HttpConnectionView } from "../http-connections/http-connections.service";
 import type { NotifyService, TargetView } from "../notify/notify-service";
@@ -69,14 +75,15 @@ import { approvalForReadKey, definitionForReadKey, runForReadKey, runsForReader,
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
-import { activityBrief, enrollmentReport, metricsReport, sessionsReport, usageReport } from "./host-reports";
+import type { McpAuthorityService } from "./mcp-authority.service";
+import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
 
 /** How long a session tool waits for its outcome before answering with the dispatch id. */
 const SESSION_TOOL_WAIT_MS = 20_000;
 
 export type FleetSessionTools = Pick<
   SessionDispatchService,
-  "submit" | "waitFor" | "get" | "lease" | "releaseLease" | "setEnabled" | "assertTypable"
+  "submit" | "waitFor" | "get" | "lease" | "releaseLease" | "setEnabled" | "setWakeOnNotes" | "switches" | "assertTypable"
 >;
 
 /**
@@ -97,6 +104,9 @@ export interface FleetAdminTools {
   connections: Pick<HttpConnectionsService, "list" | "create" | "update" | "remove">;
   /** Whether a person is a server administrator now: the role the server-wide routes ask for. */
   isServerAdmin: (userId: string) => Promise<boolean>;
+  /** Refuses whoever may not save the fleet settings form (`PUT /fleet/settings`), by that route's own guard. */
+  assertMayManageFleet: McpAuthorityService["assertMayManageFleet"];
+  fleetSettings: Pick<FleetSettingsService, "resolve" | "update">;
   /** `null` where the settings store is not configured. */
   flags: Pick<SettingsService, "flags" | "setMany"> | null;
   /** `null` where the notifier is not configured (and always on the desktop: `notify-admin.ts`). */
@@ -633,32 +643,19 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   async findFreeSessions(filter: { want: "idle" | "shell"; hostId?: string; profile?: string }): Promise<FreeSession[]> {
     if (filter.hostId) await this.assertReachable(filter.hostId);
     const rows = await this.deps.hosts.list(this.scope);
-    const out: FreeSession[] = [];
-    for (const row of rows) {
-      if (!row.online || (filter.hostId && row.id !== filter.hostId)) continue;
-      for (const session of row.sessions) {
-        const automation = session.automation;
-        const activity = session.activity;
-        // ⚠ FREE MEANS ALL FOUR: a person allowed it, nobody holds it, nothing waits for
-        // it, and the agent judged it ready. A session it could not judge is not free.
-        if (!automation?.enabled || automation.lease || automation.pending || !activity) continue;
-        if (activity.state !== filter.want) continue;
-        // Its subagents still work: the CLI goes on by itself with what they bring back.
-        if (backgroundLeft(activity, "agents") > 0) continue;
-        if (filter.profile && activity.profile !== filter.profile) continue;
-        const backend = session.backend ?? "tmux";
-        out.push({
-          hostId: row.id,
-          hostLabel: row.label,
-          backend,
-          ...(session.sessionId ? { sessionId: session.sessionId } : {}),
-          ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}),
-          name: session.name,
-          activity: activityBrief(activity),
-        });
-      }
-    }
-    return out;
+    const free = rows
+      .filter((row) => row.online && row.enabled && (!filter.hostId || row.id === filter.hostId))
+      .flatMap((row) => freeSessions(row, { want: filter.want, profile: filter.profile ?? null }).map((session) => ({ row, session })));
+    return free.sort(chosenFirst).map(({ row, session }) => ({
+      hostId: row.id,
+      hostLabel: row.label,
+      backend: session.backend ?? "tmux",
+      ...(session.sessionId ? { sessionId: session.sessionId } : {}),
+      ...(session.tmuxId ? { tmuxId: session.tmuxId } : {}),
+      name: session.name,
+      activity: activityBrief(session.activity),
+      automation: sessionSwitches(session.automation),
+    }));
   }
 
   async sessionSend(ref: SessionRef, input: { text: string; submit: boolean; leaseId?: string }): Promise<DispatchOutcome> {
@@ -705,13 +702,48 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     return { ...status, message: null, activity: null };
   }
 
-  /** The pane menu's switch. Off also ends a lease on the session, as there. */
-  async sessionAutomationSet(ref: SessionRef, enabled: boolean): Promise<{ enabled: boolean }> {
-    this.assertTier("operate", "allow or stop automated input");
+  /** The pane menu's two switches. Automated input off also ends a lease on the session, as there. */
+  async sessionAutomationSet(ref: SessionRef, change: { enabled?: boolean; wakeOnNotes?: boolean }): Promise<SessionSwitches> {
+    this.assertTier("operate", "switch automated input or the wake on a note");
+    assertSwitchChange(change);
     const target = sessionTarget(ref);
-    const result = await this.dispatcher.setEnabled(this.scope, ref.hostId, target, enabled, this.sessionCaller);
-    this.deps.audit({ tool: "session_automation_set", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, enabled } });
-    return result;
+    const { enabled, wakeOnNotes } = change;
+    // One entry for each, as the menu leaves them: the first change stands when the second is refused.
+    const audit = (changed: Record<string, boolean>): void =>
+      this.deps.audit({ tool: "session_automation_set", target: { type: "host", id: ref.hostId }, metadata: { backend: target.backend, sessionKey: target.sessionKey, ...changed } });
+    if (enabled !== undefined) {
+      await this.dispatcher.setEnabled(this.scope, ref.hostId, target, enabled, this.switchCaller);
+      audit({ enabled });
+    }
+    if (wakeOnNotes !== undefined) {
+      await this.dispatcher.setWakeOnNotes(this.scope, ref.hostId, target, wakeOnNotes, this.switchCaller);
+      audit({ wakeOnNotes });
+    }
+    return this.dispatcher.switches(this.scope, ref.hostId, target);
+  }
+
+  /** As `GET /fleet/settings` answers any member: what the sessions nobody decided for follow. */
+  async automationDefaults(): Promise<AutomationDefaults> {
+    return automationDefaultsOf(await this.admin.fleetSettings.resolve(this.scope));
+  }
+
+  /**
+   * The two switches of the fleet settings form, and nothing else of it. ⚠ THE FORM'S OWN GUARD AS WELL AS THE TIER, and
+   * audited as the form is: one call changes what every session of the organization takes.
+   */
+  async automationDefaultsSet(change: Partial<AutomationDefaults>): Promise<AutomationDefaults> {
+    this.assertTier("admin", "change what sessions take by default");
+    await this.admin.assertMayManageFleet({ userId: this.identity.userId, scopeId: this.scope, keyId: this.identity.keyId, tier: this.tier });
+    const { automatedInput, wakeOnNotes } = change;
+    if (automatedInput === undefined && wakeOnNotes === undefined) {
+      throw new AppException("VALIDATION_FAILED", "Give automatedInput, wakeOnNotes or both", 400);
+    }
+    const settings = await this.admin.fleetSettings.update(this.scope, {
+      ...(automatedInput === undefined ? {} : { automatedInputDefault: automatedInput }),
+      ...(wakeOnNotes === undefined ? {} : { wakeOnNotesDefault: wakeOnNotes }),
+    });
+    this.deps.audit({ tool: "automation_defaults_set", target: { type: "fleet-settings" }, metadata: { settings } });
+    return automationDefaultsOf(settings);
   }
 
   /** As opening a new terminal in the dashboard does: the same authorisation, the same audit. */
@@ -725,7 +757,7 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
   /**
    * Keys, through a terminal, as a person presses them.
    *
-   * ⚠ ONLY WHERE A PERSON ALLOWED AUTOMATED INPUT, and on every condition session_screen
+   * ⚠ ONLY WHERE AUTOMATED INPUT IS ON, and on every condition session_screen
    * has (`assertTypable`) except a lease: these keys are a viewer's input, so a lease sees a
    * person step in, which is what the description tells the model before it calls.
    *
@@ -864,6 +896,11 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
 
   private get sessionCaller(): { id: string; name: string; via: "mcp" } {
     return { id: this.identity.userId, name: "MCP", via: "mcp" };
+  }
+
+  /** What comes over MCP is a key's change, whoever the key belongs to. */
+  private get switchCaller(): SwitchCaller {
+    return { id: this.identity.userId, name: "MCP", by: this.tier === "admin" ? "admin-key" : "key" };
   }
 
   private async dispatch(
@@ -1500,6 +1537,10 @@ function outcomeOf(row: SessionDispatch): DispatchOutcome {
 
 function settableFlags(): string[] {
   return MCP_FLAGS.filter((name) => !Object.hasOwn(LOCKED_FLAGS, name));
+}
+
+function automationDefaultsOf(settings: FleetSettings): AutomationDefaults {
+  return { automatedInput: settings.automatedInputDefault, wakeOnNotes: settings.wakeOnNotesDefault };
 }
 
 /** The application's switches only; PodoKit's authentication settings are not reported or set here. */

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
-import { hostViewForBrowser } from "./host-view";
+import type { Host } from "./host.entity";
+import { hostViewForBrowser, toHostView } from "./host-view";
 
 describe("[TC-PDAUTO-096] a host view for a browser leaves the transcript path out unless the caller says the viewer reads host paths", () => {
   const transcript = "/home/dev/.claude/projects/-work/3f1c 🦀.jsonl";
@@ -21,5 +22,14 @@ describe("[TC-PDAUTO-096] a host view for a browser leaves the transcript path o
     expect(hostViewForBrowser(original, { hostPaths: true }).sessions[0]?.activity.conversation).toEqual({ id: "3f1c", transcript });
     hostViewForBrowser(original);
     expect(original.sessions[0]?.activity.conversation).toEqual({ id: "3f1c", transcript });
+  });
+});
+
+describe("[TC-PDAUTO-485] a host view says when its report was made, by the host's own clock", () => {
+  it("[TC-PDAUTO-485] the report's time, whatever the server's says, and null before the first one", () => {
+    const options = { gitRootCount: 0, heartbeatSec: 5, now: 2_000_000_000_000, connected: true, latestAgentVersion: null };
+    const host = (lastHeartbeat: unknown): Host => ({ id: "h1", label: "build-1", lastSeenAt: new Date(options.now), lastHeartbeat }) as unknown as Host;
+    expect(toHostView(host({ ts: 1_797_600_000, sessions: [] }), [], options).reportedAt).toBe(1_797_600_000);
+    expect(toHostView(host(null), [], options).reportedAt).toBeNull();
   });
 });
