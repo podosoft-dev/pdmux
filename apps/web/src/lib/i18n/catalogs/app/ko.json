@@ -2605,7 +2605,9 @@
         "minIntervalMinutes": "같은 이름의 알림을 막는 시간(분)"
       },
       "host.exec": {
-        "outcomes": "결과"
+        "outcomes": "결과",
+        "detached": "단계와 따로 실행",
+        "timeLimitMinutes": "따로 실행할 때의 시간 한도(분)"
       },
       "agent.run": {
         "prompt": "Claude에게 시킬 일",
@@ -4280,6 +4282,10 @@
       "notify": {
         "key": "이 알림이 무엇에 대한 것인지 이름을 적습니다. 세션 이름이나 호스트 이름이 좋습니다. 아래 시간과 함께 비우면 매번 보냅니다.",
         "minIntervalMinutes": "1분부터 30일(43200)까지입니다."
+      },
+      "host.exec": {
+        "detached": "10분 넘게 걸릴 수 있는 명령에 씁니다. pdmux나 에이전트가 다시 시작돼도 계속 실행되고, 워크플로 실행을 취소하면 멈춥니다. 정리 단계에서는 쓸 수 없습니다.",
+        "timeLimitMinutes": "단계와 따로 실행할 때는 꼭 적습니다. 이 시간이 지나면 명령을 멈춥니다."
       },
       "agent.run": {
         "prompt": "도중에 질문에 답할 사람이 없으니 필요한 내용을 모두 적으세요.",

@@ -2605,7 +2605,9 @@
         "minIntervalMinutes": "Hold the same key for (minutes)"
       },
       "host.exec": {
-        "outcomes": "Outcomes"
+        "outcomes": "Outcomes",
+        "detached": "Run it apart from the step",
+        "timeLimitMinutes": "Time limit when apart (minutes)"
       },
       "agent.run": {
         "prompt": "What Claude should do",
@@ -4280,6 +4282,10 @@
       "notify": {
         "key": "Name what this notification is about, such as a session name or a host. Leave it and the time below empty to send every time.",
         "minIntervalMinutes": "From 1 minute to 30 days (43200)."
+      },
+      "host.exec": {
+        "detached": "For a command that may take longer than 10 minutes. It goes on when pdmux or the agent restarts. Cancelling the run stops it. A clean-up step cannot use it.",
+        "timeLimitMinutes": "Needed when the command runs apart from the step. The command is stopped when this time is over."
       },
       "agent.run": {
         "prompt": "Nobody can answer a question on the way, so say all it needs to know.",

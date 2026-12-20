@@ -740,6 +740,8 @@
     "workflows.typeFieldRules.agent.task.outcomes": "format",
     "workflows.typeFieldRules.agent.task.result": "format",
     "workflows.typeFieldRules.agent.task.text": "format",
+    "workflows.typeFieldRules.host.exec.detached": "danger",
+    "workflows.typeFieldRules.host.exec.timeLimitMinutes": "format",
     "workflows.typeFieldRules.issue.get.hostId": "format",
     "workflows.typeFieldRules.notify.key": "format",
     "workflows.typeFieldRules.notify.minIntervalMinutes": "format",
