@@ -18,6 +18,8 @@ interface Told {
   messages: string[];
   /** Puts the notices on the engine that is there now, as a server does when it starts. `as` changes what hears the events. */
   listen(as?: (events: WorkflowEvents) => WorkflowEvents): void;
+  /** Every notice that is on its way is out: no job waits for one, and how long one takes is the database's. */
+  heard(): Promise<void>;
 }
 
 async function told(extra: Parameters<typeof engineRun>[0] = {}): Promise<Told> {
@@ -31,9 +33,15 @@ async function told(extra: Parameters<typeof engineRun>[0] = {}): Promise<Told> 
     userName: async () => null,
     now: () => f.clock.now,
   });
+  const going = new Set<Promise<void>>();
+  const out = (notice: Promise<void>): Promise<void> => {
+    const gone: Promise<void> = notice.finally(() => going.delete(gone));
+    going.add(gone);
+    return gone;
+  };
   const events: WorkflowEvents = {
-    run: (run, status, code, paused) => notices.run(run, status, code, paused),
-    stepFailed: (run, step, code) => notices.stepFailed(run, step, code),
+    run: (run, status, code, paused) => out(notices.run(run, status, code, paused)),
+    stepFailed: (run, step, code) => out(notices.stepFailed(run, step, code)),
     approval: () => undefined, reminded: () => undefined, decided: () => undefined,
   };
   const listen: Told["listen"] = (as = (one) => one) => f.engine.setPorts({ notifier: notices, events: as(events) });
@@ -41,15 +49,28 @@ async function told(extra: Parameters<typeof engineRun>[0] = {}): Promise<Told> 
   f.answers.set("bad", { exitCode: 2 });
   return {
     f, listen,
+    heard: async () => { while (going.size > 0) await Promise.all(going); },
     get events() { return sent.map((notice) => notice.event); },
     get messages() { return sent.map((notice) => notice.message); },
   };
 }
-/** Runs `raw` to its end, with time for the notices, which nothing waits for. */
+/**
+ * The server goes on until it is about to tell of a failed step, and stops there: it has noted which one, and nobody hears of it. The
+ * next server takes over.
+ */
+async function stopsBeforeTelling(t: Told): Promise<void> {
+  const about = Promise.withResolvers<void>();
+  t.listen((events) => ({ ...events, stepFailed: () => { about.resolve(); return new Promise<void>(() => undefined); } }));
+  void t.f.settle();
+  await about.promise;
+  t.f.restart();
+  t.listen();
+}
+/** Runs `raw` to its end. */
 async function ran(raw: Json): Promise<{ status: string; cleanup: string; code: string | null; events: string[]; messages: string[] }> {
   const t = await told();
   const run = await t.f.start(raw);
-  await Bun.sleep(20);
+  await t.heard();
   const { status, cleanupStatus, code } = await t.f.run(run.id);
   return { status, cleanup: cleanupStatus, code, events: t.events, messages: t.messages };
 }
@@ -79,7 +100,7 @@ describe("a failed step the workflow goes on from is not announced", () => {
     const t = await told();
     t.f.answers.set("mend", { exitCode: 3 });
     const run = await t.f.start(flow([command("bad"), command("mend")], [["start", "bad"], ["bad", "mend", "failure"]]));
-    await Bun.sleep(20);
+    await t.heard();
     expect((await t.f.run(run.id)).status).toBe("failed");
     expect(t.events).toEqual([START, STEP, "workflow.run.failed"]);
     expect(t.messages[1]).toContain("mend");
@@ -109,7 +130,7 @@ describe("a failed step the workflow goes on from is not announced", () => {
       const t = await told();
       t.f.answers.set("stop", { exitCode: 9 });
       const { id } = await t.f.start(raw);
-      await Bun.sleep(20);
+      await t.heard();
       return { events: t.events, cleanup: (await t.f.run(id)).cleanupStatus };
     };
     expect(await run(cleanup([["bad", "mend"]]))).toEqual({ cleanup: "failed", events: [START, STEP, "workflow.run.failed", STEP] });
@@ -125,11 +146,11 @@ describe("a failure in a repeat group whose edge led to no step that ran", () =>
     { id: "loop", type: "repeat", config: { max } }, command("first", inside), command("bad", { ...inside, retry: { attempts: 1, delayMs: HALF_MINUTE } }), beside, command("mend", inside), ...(ends.some(([, to]) => to === "after") ? [command("after")] : []),
   ], [["start", "loop"], ["first", "bad"], ["first", "beside"], ["bad", "mend", "failure"], ...ends]);
   const leaving = command("beside", { ...inside, config: { hostId: HOST, command: "beside", outcomes: [{ name: "enough", when: { exit: 0 } }] } });
-  const pass = async (t: { f: EngineRun }, times = 1): Promise<void> => {
+  const pass = async (t: Told, times = 1): Promise<void> => {
     for (let one = 0; one < times; one++) {
       t.f.clock.now += HALF_MINUTE;
       await t.f.settle();
-      await Bun.sleep(20);
+      await t.heard();
     }
   };
   const mended = async (t: { f: EngineRun }, runId: string): Promise<boolean> => (await t.f.steps(runId)).has("mend");
@@ -182,17 +203,13 @@ describe("a failure in a repeat group whose edge led to no step that ran", () =>
     for (const raw of [passes([["beside", "loop"]]), passes([["loop", "after", "enough"]], 2, leaving)]) {
       const t = await told();
       const { id } = await t.f.start(raw);
-      t.listen((events) => ({ ...events, stepFailed: () => new Promise<void>(() => undefined) }));
       t.f.clock.now += HALF_MINUTE;
-      void t.f.settle();
-      await Bun.sleep(50);
-      t.f.restart();
-      t.listen();
+      await stopsBeforeTelling(t);
       for (let minute = 0; minute < 3; minute++) {
         t.f.clock.now += 61_000;
         await t.f.sweep();
         await t.f.settle();
-        await Bun.sleep(20);
+        await t.heard();
       }
       expect((await t.f.run(id)).status).toBe("succeeded");
       const bad = await t.f.db.getRepository(WorkflowStep).count({ where: { runId: id, nodeId: "bad" } });
@@ -225,7 +242,7 @@ describe("failures of one pass that its steps leave to the repeat group", () => 
     for (const [fails, heard] of cases) {
       const t = await failing(fails);
       const { id } = await t.f.start(passWith(fails, true));
-      await Bun.sleep(20);
+      await t.heard();
       expect(await t.f.run(id)).toMatchObject({ status: "succeeded" });
       expect((await t.f.steps(id)).get("loop")).toMatchObject({ status: "failed", output: { nodeId: "bad" } });
       expect(t.events).toEqual([START, ...heard.map(() => STEP), "workflow.run.succeeded"]);
@@ -234,23 +251,19 @@ describe("failures of one pass that its steps leave to the repeat group", () => 
     // Where nothing takes the group's failure each was told as it failed, and is not told again.
     const t = await failing(["bad", "worse"]);
     await t.f.start(passWith(["bad", "worse"], false));
-    await Bun.sleep(20);
+    await t.heard();
     expect(t.events).toEqual([START, STEP, STEP, "workflow.run.failed"]);
   });
 
   it("[TC-PDAUTO-581] are told by the next server when the one that ended the pass stopped before it had", async () => {
     const t = await failing(["bad", "worse"]);
-    t.listen((events) => ({ ...events, stepFailed: () => new Promise<void>(() => undefined) }));
     await t.f.service.runManual(ORG, (await t.f.service.create(ORG, OWNER, passWith(["bad", "worse"], true))).id, OWNER, {});
-    void t.f.settle();
-    await Bun.sleep(50);
-    t.f.restart();
-    t.listen();
+    await stopsBeforeTelling(t);
     for (let minute = 0; minute < 3; minute++) {
       t.f.clock.now += 61_000;
       await t.f.sweep();
       await t.f.settle();
-      await Bun.sleep(20);
+      await t.heard();
     }
     expect(t.events).toEqual([START, STEP, "workflow.run.succeeded"]);
     expect(t.messages[1]).toContain("worse");
@@ -289,18 +302,16 @@ describe("a failure the run ends before anybody went on from", () => {
       if (stops) await expect(ended).rejects.toThrow("went away");
       else await ended;
       deps.audit = audit;
-      const heard = (): number => t.events.filter((event) => event === STEP).length;
-      // Nothing waits for a notice, and a database on a network takes longer for it.
-      for (let tries = 0; !stops && heard() === 0 && tries < 200; tries++) await Bun.sleep(10);
+      await t.heard();
       expect((await t.f.run(id)).status).toBe("cancelled");
-      expect(heard()).toBe(stops ? 0 : 1);
+      expect(t.events.filter((event) => event === STEP)).toHaveLength(stops ? 0 : 1);
       t.f.restart();
       t.listen();
       for (let minute = 0; minute < 3; minute++) {
         t.f.clock.now += 61_000;
         await t.f.sweep();
         await t.f.settle();
-        await Bun.sleep(20);
+        await t.heard();
       }
       expect(t.messages.filter((message) => message.includes("bad")), String(stops)).toHaveLength(1);
       expect((await t.f.steps(id)).has("mend")).toBe(false);
@@ -317,7 +328,7 @@ describe("a failure the run ends before anybody went on from", () => {
     const now = await t.f.run(id);
     await t.f.engine.resume(now, now.revision, by);
     await t.f.settle();
-    await Bun.sleep(20);
+    await t.heard();
     expect(await t.f.run(id)).toMatchObject({ status: "succeeded" });
     expect(t.events).not.toContain(STEP);
   });
@@ -342,7 +353,7 @@ describe("a step of a run whose node is not there any more", () => {
     await t.f.db.getRepository(WorkflowRun).update({ id: runId }, { definition: JSON.stringify({ ...rest, nodes: nodes.filter((node) => node.id !== id), edges: edges.filter((edge) => edge.from !== id && edge.to !== id) }) });
     t.f.clock.now += MINUTE;
     await t.f.settle();
-    await Bun.sleep(20);
+    await t.heard();
   }
 
   it("[TC-PDAUTO-557] fails, and the run fails with it instead of staying open, whatever else is under way", async () => {
@@ -372,12 +383,12 @@ describe("a step of a clean-up that could not begin", () => {
     let tier: "admin" | null = "admin";
     const t = await told({ authority: { ceilingFor: async () => tier } });
     const run = await t.f.start(cleaning());
-    await Bun.sleep(20);
+    await t.heard();
     expect(t.events).toEqual([START, STEP, "workflow.run.failed"]);
     tier = null;
     t.f.clock.now += MINUTE;
     await t.f.settle();
-    await Bun.sleep(20);
+    await t.heard();
     expect(await t.f.run(run.id)).toMatchObject({ status: "failed", cleanupStatus: "failed" });
     expect((await t.f.steps(run.id)).get("wait")).toMatchObject({ status: "failed", code: "OWNER_AUTHORITY_REDUCED" });
     expect(t.events).toEqual([START, STEP, "workflow.run.failed", STEP]);
@@ -389,7 +400,7 @@ describe("a step of a clean-up that could not begin", () => {
     tier = null;
     on.f.clock.now += MINUTE;
     await on.f.settle();
-    await Bun.sleep(20);
+    await on.heard();
     expect((await on.f.steps(other.id)).get("say")).toMatchObject({ status: "failed", code: "OWNER_AUTHORITY_REDUCED" });
     expect(on.messages.filter((message) => message.includes("OWNER_AUTHORITY_REDUCED"))).toEqual([expect.stringContaining("say")]);
   });
@@ -403,7 +414,7 @@ describe("a step of a clean-up that could not begin", () => {
     t.f.clock.now += MINUTE;
     await t.f.settle();
     await t.f.engine.step({ stepId: (await t.f.steps(run.id)).get("wait")!.id });
-    await Bun.sleep(20);
+    await t.heard();
     expect((await t.f.steps(run.id)).get("wait")).toMatchObject({ status: "failed", code: "NODE_MISSING" });
     expect(t.messages.filter((message) => message.includes("NODE_MISSING"))).toHaveLength(1);
   });
