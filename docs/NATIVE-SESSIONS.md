@@ -69,6 +69,10 @@ is available, restore is off. On Linux the working directory is refreshed from
   id now names a different session, the agent does not start tmux: it opens a native
   session of that name instead (attaching one that already exists). A live id with its
   own name attaches tmux as before; a pane opened by name only still uses `new -A`.
+- Each session says when its shell was started (`createdAt` in the heartbeat, whole seconds). The
+  reopened one has another time than the one before it, and that is how a prompt sent for the old
+  session stays out of the new shell ([`CONTRACTS.md`](CONTRACTS.md), `sessionCreatedAt`). An engine
+  from before this field says nothing, and nothing is compared.
 - Either way the ready frame carries `restored: { reason: "reboot" }`, the pane shows a
   one-line notice that the session was reopened and that earlier programs were not
   restored, and the layout saves the pane as the native session from then on.
