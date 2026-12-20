@@ -2,7 +2,10 @@ package activity
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
+
+	"github.com/charmbracelet/x/ansi"
 )
 
 // sentKept bounds how many terminals the observer remembers a sent text for; the
@@ -58,7 +61,15 @@ func (o *Observer) SentText(key string) string {
 // (Claude Code 2.1.351 does so when the key comes before its first output) is
 // told from a person's text by this alone where the session has no record of
 // a person's typing: one character more or less is somebody's text.
+//
+// Where the box has the beginning out of sight (hiddenTop), every character that shows
+// has to be the text's, and the rule has to count as many rows as the rest of text fills.
+// A change up there that leaves the count as it is cannot be seen.
 func BoxHolds(profile Profile, screen Screen, text string) bool {
+	if rule, hidden := hiddenTop(screen); rule >= 0 {
+		width := ansi.StringWidth(strings.TrimRight(screen.Lines[rule], " ")) - boxMargin
+		return EndShown(screen, text) && wrappedRows(text, width) == hidden+screen.CursorY-rule
+	}
 	top := inputRow(profile, screen)
 	if top < 0 || text == "" {
 		return false
@@ -98,8 +109,80 @@ func BoxHolds(profile Profile, screen Screen, text string) bool {
 // rows than the box shows: it says how many are out of sight above, the one with the
 // prompt's mark among them. The box shows half the window's rows less five, and three at
 // least; a paste stays open in it up to 800 characters and is folded above that (2.1.353,
-// 2026-12-19).
-var moreAbove = regexp.MustCompile(`^─+ ↑ [1-9][0-9]* more ─+$`)
+// 2026-12-19). The name of a session that has one ends it, as it ends the plain rule.
+var moreAbove = regexp.MustCompile(`^─+ ↑ ([1-9][0-9]*) more ─+(?: \S.* ─+)?$`)
+
+// hiddenTop is the row of that rule, with the cursor in the rows of text below it, and how
+// many rows it says are out of sight. -1 when the cursor is in no such box. The box's
+// rows are indented or blank; anything else at the left edge is not its text.
+func hiddenTop(screen Screen) (row, hidden int) {
+	if screen.CursorY >= len(screen.Lines) {
+		return -1, 0
+	}
+	for y := screen.CursorY; y >= 0; y-- {
+		line := strings.TrimRight(screen.Lines[y], " ")
+		if match := moreAbove.FindStringSubmatch(line); match != nil && y < screen.CursorY {
+			hidden, _ = strconv.Atoi(match[1])
+			return y, hidden
+		}
+		if line != "" && !strings.HasPrefix(line, " ") {
+			return -1, 0
+		}
+	}
+	return -1, 0
+}
+
+// HiddenAbove says that the CLI's input box has the beginning of the text in it out of sight.
+func HiddenAbove(screen Screen) bool {
+	row, _ := hiddenTop(screen)
+	return row >= 0
+}
+
+// boxMargin is how many columns of the box its text leaves free: the prompt's mark and the
+// space after it, and as many on the right (Claude Code 2.1.353, 2026-12-19).
+const boxMargin = 4
+
+var wordsAndSpaces = regexp.MustCompile(`\s+|\S+`)
+
+// wrappedRows is how many rows of width columns the box fills with text: a row breaks at
+// spaces, and inside a word that is wider than a row. 0 when there is no width.
+func wrappedRows(text string, width int) int {
+	if width <= 0 {
+		return 0
+	}
+	rows := 0
+	for _, line := range strings.Split(asDrawn(text), "\n") {
+		rows++
+		used := 0
+		for _, part := range wordsAndSpaces.FindAllString(line, -1) {
+			wide := ansi.StringWidth(part)
+			if used+wide <= width {
+				used += wide
+				continue
+			}
+			if strings.TrimSpace(part) == "" {
+				used = width // the spaces a row ends in are not carried to the next
+				continue
+			}
+			if used > 0 && wide <= width {
+				rows, used = rows+1, wide
+				continue
+			}
+			for part != "" {
+				fits := ansi.Truncate(part, width-used, "")
+				if part = part[len(fits):]; part == "" {
+					used += ansi.StringWidth(fits)
+					break
+				}
+				if fits == "" && used == 0 {
+					return 0 // a character wider than the row
+				}
+				rows, used = rows+1, 0
+			}
+		}
+	}
+	return rows
+}
 
 // wideByStyle is a character that a variation selector makes an emoji, and the spaces
 // after it: the CLI takes it for two cells and a terminal may for one, which leaves one
@@ -112,8 +195,7 @@ var wideByStyle = regexp.MustCompile("\uFE0F +")
 func asDrawn(text string) string { return strings.ReplaceAll(text, "\t", "    ") }
 
 // EndShown says whether the CLI's input box shows the end of text and has its beginning
-// out of sight above. The profile reads no draft there: the prompt's mark, which a draft
-// is told by, is above as well. The rows from the cursor up to the box's top are joined as
+// out of sight above. The rows from the cursor up to the box's top are joined as
 // BoxHolds joins them, and the first may start anywhere in text; the box has to end right
 // below the cursor, or the window does (2.1.353 at 10 rows).
 //

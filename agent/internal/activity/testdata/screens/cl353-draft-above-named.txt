@@ -1,0 +1,15 @@
+# cursor 24 12 Claude Code 2.1.353, 58 columns and 15 rows, a session with a name, a person's text of 790 characters, 2026-12-19
+ ▝▝   ▝▝   ~/w/box-named-1797725194737620896
+
+
+❯ The first prompt
+
+● ok
+
+✻ Cogitated for 0s · done 12:06 AM
+                                      ◐ medium · /effort
+─── ↑ 14 more ────────────────────────── build the thing ─
+  word084 word085 word086 word087 word088 word089
+  word090 word091 word092 word093 word094 word095
+  word096 word097 word0.
+──────────────────────────────────────────────────────────
