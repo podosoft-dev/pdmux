@@ -7,6 +7,7 @@ import { SessionAutomation } from "../automation/session-automation.entity";
 import { SessionDispatch } from "../automation/session-dispatch.entity";
 import { SessionDispatchService, type DispatchTarget, type LeaseIntervention } from "../automation/session-dispatch.service";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { clockBehind, viewClock } from "../hosts/host-clock";
 import { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import { engineRun, flow, HOST, ORG, type EngineRun, type Json } from "./engine-run.fixture";
@@ -64,7 +65,7 @@ export interface HeldSession extends EngineRun {
   beat(activity: Partial<MuxActivity>): Promise<void>;
   /** The CLI is working since a second from now, then idle again a second later, with `activity` on top. */
   turnEnds(activity?: Partial<MuxActivity>): Promise<void>;
-  /** The server's clock in whole seconds, as an agent writes times. */
+  /** The host's clock in whole seconds, as an agent writes times. */
   seconds(): number;
   /**
    * Whether the host's agent is connected, and how busy the host says it is. While `silent`, it answers no request by
@@ -89,11 +90,17 @@ export function stopHeldSessions(): void {
   for (const one of made.splice(0)) one.dispatches.stop();
 }
 
-/** `shells`: the host has this many plain shells (`$1`, `$2`) in place of its one idle CLI. */
-export async function heldSession(extra: Partial<EngineDependencies> = {}, options: { shells?: number } = {}): Promise<HeldSession> {
+/**
+ * `shells`: the host has this many plain shells (`$1`, `$2`) in place of its one idle CLI. `hostBehindMs`: how far the host's
+ * clock is behind the server's; every time the host reports is by it.
+ */
+export async function heldSession(extra: Partial<EngineDependencies> = {}, { hostBehindMs = 0, ...options }: { shells?: number; hostBehindMs?: number } = {}): Promise<HeldSession> {
   const at = Date.parse("2026-12-16T00:00:00Z") / 1000;
-  let activity = (options.shells ? { state: "shell", source: "process" } : { state: "idle", source: "hook", profile: "claude", since: at - 60 }) as MuxActivity;
+  const hostSec = (serverMs: number): number => Math.floor((serverMs - hostBehindMs) / 1000);
+  let activity = (options.shells ? { state: "shell", source: "process" } : { state: "idle", source: "hook", profile: "claude", since: hostSec(at * 1000) - 60 }) as MuxActivity;
   let beatAt = at * 1000;
+  /** As the server makes it of each report (`HostView.clockBehindMs`). */
+  const behind = (): { clockBehindMs: number } => ({ clockBehindMs: clockBehind(hostSec(beatAt), beatAt) });
   let dispatches: SessionDispatchService | null = null;
   const real = (): SessionDispatchService => {
     if (!dispatches) throw new Error("The dispatch service is made after the database");
@@ -116,7 +123,7 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, optio
     if (broken.view) throw new Error("The host could not be read");
     const [decorated] = await real().decorate(ORG, [{
       id: HOST, label: "build-1", online: host.online, enabled: true, tags: ["build"], agentVersion: agent.version, capabilities: ["files", "files-transfer-v1"],
-      resource: { cpuPct: host.cpuPct, memPct: 20, load1: 0.1 }, sessions: sessions(),
+      resource: { cpuPct: host.cpuPct, memPct: 20, load1: 0.1 }, sessions: sessions(), ...behind(),
     } as unknown as HostView]);
     return decorated!;
   };
@@ -208,12 +215,12 @@ export async function heldSession(extra: Partial<EngineDependencies> = {}, optio
     },
     sent: () => frames,
     prompts: () => frames.flatMap((frame) => (frame.action === "send" ? [frame.text] : [])),
-    seconds: () => Math.floor(now() / 1000),
+    seconds: () => hostSec(now()),
     settleAll,
     async beat(next) {
       activity = { ...activity, ...next } as MuxActivity;
       beatAt = now();
-      await real().noteHeartbeat(HOST, sessions());
+      await real().noteHeartbeat(HOST, sessions(), viewClock(behind()));
       await base.engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
       await settleAll();
     },

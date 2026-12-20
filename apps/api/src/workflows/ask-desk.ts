@@ -3,6 +3,7 @@ import { QUESTIONS_REPEAT_LIMIT, readQuestions, type QuestionsConfig } from "@pd
 import { muxAskSchema, type ExecResult, type MuxActivity, type MuxAsk } from "@pdmux/protocol";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 import { personAnswerOutput } from "./person-answer";
+import { viewClock, type HostClock } from "../hosts/host-clock";
 import { allowedSubject, answeredByPerson, askKey, askKind, askLine, askPress, askUnjudgeable, decideStdin, OUTSIDE_REASON, outsideWords, OWN_FILE_REASON, OWN_REFUSALS, ownRefusal, ownResultFile, partialRefusal, fenced, judgeExec, readDecision, withDecision, type ApproveKind, type AskAct, type AskDecision, type AskHeld, type AskPress, type AskVerdict, type OwnRefusal } from "./ask-decide";
 import { maskedAsk, maskValues } from "./ask-mask";
 import { JUDGE_DEFAULT_TIMEOUT_SEC } from "./judge";
@@ -94,7 +95,7 @@ export interface AskGate {
   /** The desk's last request to the session, which the turn now answers to. */
   since: DeskSince | null;
   /** Each reading of the session the turn makes, before it decides: how the desk sees a held question go. */
-  seen?(activity: MuxActivity): void;
+  seen?(activity: MuxActivity, clock: HostClock): void;
 }
 
 /**
@@ -201,12 +202,19 @@ export function deskPublic(desk: DeskState): Record<string, unknown> {
   return { decisions: desk.decisions, costUsd: desk.costUsd, ...(desk.judgeApiKey ? { judgeApiKey: desk.judgeApiKey } : {}), ...(why ? { held: why } : {}) };
 }
 
-function gateOf(desk: DeskState, reading: { last: MuxActivity | null }): AskGate {
+/** The session as the turn last saw it, and its host's clock. */
+interface DeskReading {
+  last: MuxActivity | null;
+  clock: HostClock;
+}
+
+function gateOf(desk: DeskState, reading: DeskReading): AskGate {
   return {
     settle: (activity) => (desk.held?.id === occurrence(activity.ask ?? null) ? "branch" : "desk"),
     since: desk.since,
-    seen: (activity) => {
+    seen: (activity, clock) => {
       reading.last = activity;
+      reading.clock = clock;
     },
   };
 }
@@ -301,7 +309,7 @@ class Desk<Run, Step extends DeskStep, Session> {
 
   /** The turn, through the task or the wait; a question it stops at comes back here. */
   private async turn(): Promise<DeskResult> {
-    const reading: { last: MuxActivity | null } = { last: null };
+    const reading: DeskReading = { last: null, clock: viewClock({}) };
     const result = await this.inner(gateOf(this.desk, reading), this.step);
     // ⚠ THE 10 S CLOCK IS ONE QUESTION'S. A reading that is not `waiting` (a person answered in the terminal
     // before the hook's report) ends it, or the next question would be handed over at once as `unreported`.
@@ -312,13 +320,13 @@ class Desk<Run, Step extends DeskStep, Session> {
     // Answered in the terminal or through pdmux: the question is no longer a person's, and the run goes on.
     // Its record becomes the person's, at the time the agent saw their keys, else now.
     if (this.desk.held && reading.last && !stillHeld(this.desk.held, reading.last)) {
-      const at = personAnswerOutput(reading.last, this.desk.held.since ?? null).humanAnswerAt ?? new Date(this.port.now()).toISOString();
+      const at = personAnswerOutput(reading.last, this.desk.held.since ?? null, reading.clock).humanAnswerAt ?? new Date(this.port.now()).toISOString();
       if (!(await this.save({ held: null, heldWhy: this.desk.held.why, decisions: answeredByPerson(this.desk.decisions, at) }))) return this.conflict();
     }
     // ⚠ AN ANSWER KEPT IN A PAUSE IS FOR ITS OWN QUESTION: once that is gone, a person's answer or the CLI's way on stands.
     if (this.desk.kept && reading.last && !stillHeld({ id: occurrence(this.desk.kept.ask) }, reading.last)) {
       const { ask, verdict, since } = this.desk.kept;
-      const at = personAnswerOutput(reading.last, since).humanAnswerAt ?? new Date(this.port.now()).toISOString();
+      const at = personAnswerOutput(reading.last, since, reading.clock).humanAnswerAt ?? new Date(this.port.now()).toISOString();
       const entry = { ...this.decision(askKind(ask), askLine(ask), "held", "", HELD_REASON.moved, { costUsd: verdict.costUsd, durationMs: verdict.durationMs }), why: "moved" as const };
       if (!(await this.save({ kept: null, decisions: answeredByPerson(withDecision(this.desk.decisions, entry), at) }))) return this.conflict();
     }

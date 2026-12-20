@@ -18,6 +18,8 @@
 import { backgroundLeft, WAIT_BACKGROUND, WAIT_BACKGROUND_DEFAULT, type WaitBackground } from "@pdmux/core";
 import type { MuxActivity } from "@pdmux/protocol";
 
+import type { HostClock } from "../hosts/host-clock";
+
 /**
  * How long after the refusal a heartbeat must have arrived to be believed. The agent looks at a session
  * every few seconds and reports what it saw last (5 s by default), so one that arrives sooner may still
@@ -61,9 +63,10 @@ export function refusedBusy(row: { status: string; code: string | null; activity
 /** What to do with the prompt now: send it, look at the next heartbeat, or stop for the reason given. */
 export type ResendLook = "send" | "wait" | "not-ready" | "exited";
 
-export function resendLook(resend: Resend, activity: MuxActivity | undefined, receivedAt: number | null, deadline: number, now: number): ResendLook {
+/** `clock`: the host's, which a person's typing is reported by; every other time here is the server's. */
+export function resendLook(resend: Resend, activity: MuxActivity | undefined, receivedAt: number | null, deadline: number, now: number, clock: HostClock): ResendLook {
   // The agent reports whole seconds: a key typed in the second the wait ended counts as after it.
-  if (activity?.humanInputAt !== undefined && (activity.humanInputAt + 1) * 1000 > resend.waitedAt) return "not-ready";
+  if (activity?.humanInputAt !== undefined && (activity.humanInputAt + 1) * 1000 > clock.toHost(resend.waitedAt)) return "not-ready";
   if (now >= deadline) return "not-ready";
   if (!activity || receivedAt === null || receivedAt < resend.refusedAt + RESEND_SETTLE_MS) return "wait";
   if (activity.state === "shell") return "exited";

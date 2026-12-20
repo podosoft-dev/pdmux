@@ -8,7 +8,7 @@ import { fill, noticeText } from "../notifications/notice-copy";
 import { sessionTarget } from "../notifications/notice-subject";
 import type { PdmuxNotices } from "../notifications/pdmux-notices";
 import { plainText } from "../notifications/program-notices";
-import { hostClock, type HostClock } from "./host-clock";
+import { hostClock, type HostClock } from "../hosts/host-clock";
 import { deliverableAt } from "./note-lifetime";
 import { sessionSenderKey, type NoteSessionRef } from "./note-session";
 import type { SessionNote, SessionNoteMute } from "./session-note.entity";

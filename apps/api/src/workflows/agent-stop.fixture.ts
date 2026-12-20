@@ -16,6 +16,7 @@ import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { clockBehind } from "../hosts/host-clock";
 import type { HostView } from "../hosts/host-view";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
@@ -67,6 +68,8 @@ export interface FakeCli {
 export interface StopHarness {
   cli: FakeCli;
   clock: { now: number };
+  /** The host's clock, in whole seconds, as it writes times. */
+  hostSec(): number;
   service: WorkflowsService;
   /** Text typed into the CLI, the stop keys it got, and the requests the server made. */
   typed: string[];
@@ -117,6 +120,8 @@ export interface HarnessOptions {
   intervened?: boolean;
   /** An ended run's lease is not given back yet: its steps are closed first, and then each lease is let go. */
   leaseStays?: boolean;
+  /** How far the host's clock is behind the server's; every time the host reports is by it. */
+  hostBehindMs?: number;
 }
 
 let shared: { db: DataSource; root: string } | null = null;
@@ -143,6 +148,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
   const db = await emptyDatabase();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
   const cli: FakeCli = { state: "idle", profile: "claude", onExit: "ends", onInterrupt: "stops" };
+  const hostSec = (): number => Math.floor((clock.now - (options.hostBehindMs ?? 0)) / 1000);
   const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
   const keys = new Set<string>();
   const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
@@ -152,7 +158,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
   let entered = { state: "", profile: "", at: 0 };
   const activity = (): Json => {
     const running = cli.state !== "shell" && cli.state !== "program";
-    if (entered.state !== cli.state || entered.profile !== (cli.profile ?? "")) entered = { state: cli.state, profile: cli.profile ?? "", at: Math.floor(clock.now / 1000) };
+    if (entered.state !== cli.state || entered.profile !== (cli.profile ?? "")) entered = { state: cli.state, profile: cli.profile ?? "", at: hostSec() };
     return {
       state: cli.state,
       source: "process",
@@ -163,7 +169,8 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
       ...(cli.lastOutputAt !== undefined ? { lastOutputAt: cli.lastOutputAt } : {}),
     };
   };
-  let heard = { activity: activity(), at: clock.now };
+  const hear = () => ({ activity: activity(), at: clock.now, behind: clockBehind(hostSec(), clock.now) });
+  let heard = hear();
 
   const dispatch = {
     async submit(input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
@@ -211,7 +218,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
 
   const view = (): HostView => ({
     id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: options.agentVersion ?? "0.1.50", capabilities: ["files", "exec"],
-    resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
+    resource: { cpuPct: 5, memPct: 20, load1: 0.1 }, clockBehindMs: heard.behind,
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: muxActivitySchema.parse(heard.activity),
       automation: { enabled: true, enabledFrom: "session", lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
@@ -264,7 +271,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
   let engine = new WorkflowEngine(deps);
 
   const made: StopHarness = {
-    cli, clock, options,
+    cli, clock, hostSec, options,
     service: new WorkflowsService(repos, engine, () => clock.now),
     typed: [],
     presses: 0,
@@ -287,7 +294,7 @@ export async function stopHarness(options: HarnessOptions = {}): Promise<StopHar
     },
     async report(ms = 2_000) {
       clock.now += ms;
-      heard = { activity: activity(), at: clock.now };
+      heard = hear();
       await made.wakeOnOldReport();
     },
     async wakeOnOldReport() {

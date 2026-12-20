@@ -101,6 +101,10 @@ describe("[TC-PDUI-101] host reachability mapping", () => {
     expect(arrived?.agentUpdate).toBeNull();
   });
 
+  it("[TC-PDAUTO-556] hands on when the host reported, for the time its sessions have been so", () => {
+    expect(gridHosts([host({ reportedAt: 1_797_600_000 }), host()]).map((row) => row.reportedAt)).toEqual([1_797_600_000, null]);
+  });
+
   it("never reports a disabled host as reachable to the terminal grid", () => {
     const [row] = gridHosts([host({ enabled: false, online: true, sessions: [{ name: "main", attached: 0, windows: 1 }] })]);
     expect(row?.online).toBe(false);

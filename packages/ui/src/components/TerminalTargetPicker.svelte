@@ -10,7 +10,7 @@
 	 * (picking another host) detaches the clicked node, and an outside-click handler
 	 * would then read that as a click outside and close the popover mid-interaction.
 	 */
-	import { describeActivity, isFreeSession, nextSessionName } from '@pdmux/core';
+	import { describeActivity, hostNow, isFreeSession, nextSessionName } from '@pdmux/core';
 	import { activityLabel } from '../activity.js';
 	import { type Translate, translator } from '../i18n.js';
 	import ActivityIcon from './ActivityIcon.svelte';
@@ -154,7 +154,7 @@
 		{/if}
 	</div>
 	{#each sessions as session (`${session.backend ?? 'tmux'}:${session.sessionId ?? session.name}`)}
-		{@const view = describeActivity(session.activity, openedAt)}
+		{@const view = describeActivity(session.activity, hostNow(host?.reportedAt, openedAt))}
 		<button
 			class="pdmux-pick-row"
 			type="button"

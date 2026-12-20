@@ -991,6 +991,7 @@
     bind:roots={gitRoots}
     {repos}
     diagnostics={host.diagnostics}
+    clockBehindMs={host.clockBehindMs}
     fleetGitRoots={data.fleetGitRoots}
     scanIntervalSec={data.gitIntervalSec}
     canManage={canManage}

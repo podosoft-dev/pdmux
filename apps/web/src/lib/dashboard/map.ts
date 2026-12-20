@@ -115,6 +115,7 @@ export function gridHosts(hosts: readonly HostView[]): GridHost[] {
     // its way there: its own state says so before three heartbeats are missed.
     online: host.enabled && host.online && vmReachable(host.vm),
     sessions: host.sessions ?? [],
+    reportedAt: host.reportedAt ?? null,
     nativeSessions: host.terminal?.nativeSessions === true && host.terminal.screenProtocol === 1,
     // Not once the host already runs the target: the new agent's hello can land before
     // its `done`, and the panes are back by then.

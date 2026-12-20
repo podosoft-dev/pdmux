@@ -82,7 +82,16 @@ function text(value: unknown): string | null {
 	return typeof value === 'string' && value.trim() !== '' ? value.trim() : null;
 }
 
-/** What a screen says about one session's activity; null when there is nothing it may claim. */
+/**
+ * The "now" a host's own times are told from, in epoch milliseconds: the time of its last report (`reportedAt`, epoch
+ * seconds). ⚠ NOT THE READER'S: a session's `since` is by the host's clock, so on a host three minutes behind, a question
+ * that opened a moment ago would read as three minutes old. `now`, the reader's, where the server does not say (an older one).
+ */
+export function hostNow(reportedAt: number | null | undefined, now: number): number {
+	return typeof reportedAt === 'number' ? reportedAt * 1000 : now;
+}
+
+/** What a screen says about one session's activity; null when there is nothing it may claim. `now`: the host's (`hostNow`). */
 export function describeActivity(activity: SessionActivity | null | undefined, now: number): ActivityView | null {
 	if (!activity || typeof activity.state !== 'string') return null;
 	const profile = text(activity.profile);

@@ -33,7 +33,7 @@ export function whileSent(row: Pick<SubmittedRow, "sentAt" | "finishedAt">, type
 
 /**
  * Whether the prompt a host reports as a person's, in the second `typed`, is one pdmux submitted
- * into that session itself.
+ * into that session itself. `typed` is by the server's clock, as the requests' own times are (`hosts/host-clock.ts`).
  *
  * ⚠ AN OLDER AGENT FORGETS WHAT IT SUBMITTED. Ten minutes after a request ended, the next one to
  * the same session made it report the earlier prompt as a person's, and the lease stopped with

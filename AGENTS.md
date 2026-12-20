@@ -300,6 +300,9 @@ steps, `session.check`, `handoff`, `cleanup.start`, `issue.get`'s save); where t
 - **Audit**: a kind that changes something outside the run writes one row through the engine's `audit`, with names and
   counts and never the content: copy `claimAuditMetadata` (`apps/api/src/claims/claim-audit.ts`, `[TC-PDCOORD-046]`);
   `issue.get` keeps the issue's words out (`[TC-PDFLOW-116]`). A dry run's held write is `workflow.not-sent`, no body.
+- **A host's time**: `since`, `humanInputAt` and `humanAnswerAt` are by the host's clock, which may be wrong. Beside a time of
+  the server's, move one of them first: `viewClock(view)` (`apps/api/src/hosts/host-clock.ts`, `[TC-PDAUTO-556]`). Two times
+  of one host compare as they are.
 - **Real database**: a kind that stores, holds or claims something runs on PostgreSQL in
   `apps/api/integration/workflow-postgres.spec.ts` (run by `bun run test:migrations`); SQLite accepts what PostgreSQL
   refuses (a NUL, a lone surrogate). Text from outside is cut with `cutText` of `@pdmux/core`, never `slice`.

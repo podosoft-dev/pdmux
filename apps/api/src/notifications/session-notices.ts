@@ -12,6 +12,8 @@ export interface NoticeHost {
   label: string;
   /** The host's fleet; a notice without it is not offered to workflows. */
   organizationId?: string;
+  /** When the host made this report, in epoch seconds by its own clock (`heartbeat.ts`); without it, the server's "now". */
+  reportedAt?: number;
 }
 
 export interface SessionNoticeOptions {
@@ -104,6 +106,9 @@ export class SessionNotices {
 
   private async noteSessions(host: NoticeHost, sessions: readonly MuxSession[]): Promise<void> {
     const now = this.now();
+    // ⚠ A SESSION'S TIMES ARE THE HOST'S, AND SO IS THE "NOW" THEY ARE TOLD FROM: by the server's clock, a question that opened
+    // a moment ago on a host whose clock is behind would look old, and nobody would hear of it after a restart.
+    const hostNow = host.reportedAt !== undefined ? host.reportedAt * 1000 : now;
     let marks = this.sessions.get(host.id);
     if (!marks) {
       marks = new Map();
@@ -127,10 +132,10 @@ export class SessionNotices {
       if (waiting) {
         const reported = session.activity?.since !== undefined ? session.activity.since * 1000 : null;
         // An agent that does not say when the wait began: the first beat that showed it.
-        waitingSince = reported ?? (previous?.waitingSince ?? now);
+        waitingSince = reported ?? (previous?.waitingSince ?? hostNow);
         const newPeriod = previous?.waitingSince !== waitingSince || previous?.key !== key;
         const known = previous !== undefined && previous.key === key;
-        if (newPeriod && (known || now - waitingSince <= FIRST_SIGHT_MS)) {
+        if (newPeriod && (known || hostNow - waitingSince <= FIRST_SIGHT_MS)) {
           const program = session.activity?.program ?? session.activity?.profile;
           const names = { session: session.name, host: host.label, ...(program ? { program } : {}) };
           await this.notices.emit({
@@ -146,7 +151,7 @@ export class SessionNotices {
           });
         }
       }
-      const finish = stepFinished(previous?.finish, key ?? session.name, session.activity, now);
+      const finish = stepFinished(previous?.finish, key ?? session.name, session.activity, hostNow);
       if (finish.finished) {
         const program = session.activity?.program ?? session.activity?.profile;
         const names = { session: session.name, host: host.label, ...(program ? { program } : {}) };

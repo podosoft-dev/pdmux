@@ -11,6 +11,7 @@ import { createAppDataSource } from "../database/app-data-source";
 import { APP_ENTITIES } from "../database/entities";
 import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
+import { viewClock } from "../hosts/host-clock";
 import type { HostView } from "../hosts/host-view";
 import { Host } from "../hosts/host.entity";
 import { personAnswerOutput } from "../workflows/person-answer";
@@ -140,7 +141,7 @@ describe("[TC-PDAUTO-102] a person's answer to the question shown passes a run's
     expect(await refusal(h.service.submit({ organizationId: ORG, hostId: HOST, target: A, action: "keys", caller: run, leaseId: lease.leaseId, request: { keys: ["enter"], text: "", submit: false } }))).toBe("accepted");
     const served = await h.service.personAnsweredSince(ORG, HOST, A, since);
     expect(served).not.toBeNull();
-    expect(personAnswerOutput(undefined, since, served)).toEqual({ humanAnswerAt: new Date(served ?? 0).toISOString() });
+    expect(personAnswerOutput(undefined, since, viewClock({}), served)).toEqual({ humanAnswerAt: new Date(served ?? 0).toISOString() });
     // An answer from before the step began is not this step's.
     expect(await h.service.personAnsweredSince(ORG, HOST, A, h.clock.now + 60_000)).toBeNull();
   });

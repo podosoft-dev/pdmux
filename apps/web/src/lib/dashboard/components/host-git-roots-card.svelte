@@ -51,6 +51,7 @@
     diagnostics = [],
     fleetGitRoots = [],
     scanIntervalSec = 120,
+    clockBehindMs = 0,
     canManage = false,
     onChanged,
   }: {
@@ -66,6 +67,8 @@
      * "nobody has looked yet" before an empty result becomes a real answer.
      */
     scanIntervalSec?: number;
+    /** `HostView.clockBehindMs`. */
+    clockBehindMs?: number | null;
     canManage?: boolean;
     /** A write landed; the caller re-reads the repositories the agent then finds. */
     onChanged?: () => void;
@@ -83,7 +86,7 @@
     const timer = setInterval(() => (now = Date.now()), 5_000);
     return () => clearInterval(timer);
   });
-  const rows = $derived(gitRootRows(roots, repos, diagnostics, now, scanIntervalSec));
+  const rows = $derived(gitRootRows(roots, repos, diagnostics, now, scanIntervalSec, clockBehindMs));
   const noGit = $derived(gitMissing(diagnostics));
 
   let sort = $state<SortState>({ key: "path", dir: "asc" });

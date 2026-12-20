@@ -12,7 +12,7 @@ import type { SwitchState } from "../automation/session-switches";
 import { sessionKeyOf, type DispatchCaller, type NoteHold, type SessionDispatchService } from "../automation/session-dispatch.service";
 import { AppException } from "../common/app-exception";
 import { ProductLogger } from "../logging/product-logger";
-import { hostClock, type HostClock } from "./host-clock";
+import { hostClock, type ReportClock } from "../hosts/host-clock";
 import { deliverableAt } from "./note-lifetime";
 import { NOTES_READ, type NoteLineHosts } from "./note-nudge";
 import { sessionSenderKey, type NoteSessionRef } from "./note-session";
@@ -128,7 +128,7 @@ export class NoteWake {
   }
 
   /** Wakes the session for `waiting` if nothing holds it; true when a stored wake covers them all, which no later beat changes. */
-  private async wake(host: NoteBeatHost, ref: NoteSessionRef, activity: MuxActivity, clock: HostClock, waiting: readonly WaitingNote[], now: number): Promise<boolean> {
+  private async wake(host: NoteBeatHost, ref: NoteSessionRef, activity: MuxActivity, clock: ReportClock, waiting: readonly WaitingNote[], now: number): Promise<boolean> {
     const newest = waiting.at(-1);
     if (!newest) return false;
     const rows = await this.wakes(ref);
@@ -182,7 +182,7 @@ export class NoteWake {
   }
 
   /** Why a session that is idle is not woken now, or null. `covering`: the wakes whose notes are dealt with. */
-  private async held(ref: NoteSessionRef, activity: MuxActivity, clock: HostClock, waiting: readonly WaitingNote[], rows: readonly SessionDispatch[], covering: readonly SessionDispatch[], now: number): Promise<NoteHold | null> {
+  private async held(ref: NoteSessionRef, activity: MuxActivity, clock: ReportClock, waiting: readonly WaitingNote[], rows: readonly SessionDispatch[], covering: readonly SessionDispatch[], now: number): Promise<NoteHold | null> {
     const covered = coveredUntil(covering);
     if (waiting.length === 0) return NOTES_READ;
     if (!waiting.some((note) => note.createdAt.getTime() > covered)) return TOO_SOON;
@@ -213,7 +213,7 @@ export class NoteWake {
    * answer was lost (`sent`, whatever became of it): its sentence may be what the host reports. A person who typed in
    * that very time counts with their next key.
    */
-  private async typedAt(ref: NoteSessionRef, activity: MuxActivity, clock: HostClock, sent: readonly SessionDispatch[]): Promise<number> {
+  private async typedAt(ref: NoteSessionRef, activity: MuxActivity, clock: ReportClock, sent: readonly SessionDispatch[]): Promise<number> {
     if (activity.humanInputAt === undefined) return 0;
     const typed = clock.toServer(activity.humanInputAt * 1000);
     // pdmux's own times are the server's. The second as the host wrote it is asked too: a report that took a moment to

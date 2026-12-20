@@ -1,5 +1,6 @@
+import { feedAge, type RelativeAge } from "@pdmux/core";
 import type { AgentDiagnostic } from "@pdmux/protocol";
-import type { HostGitRootView, RepoRow } from "./types";
+import type { HostGitRootView, HostView, RepoRow } from "./types";
 
 const GIT_MISSING = "git.missing";
 const GIT_ROOT_MISSING = "git.root_missing";
@@ -23,7 +24,7 @@ export interface GitRootRow {
 }
 
 /**
- * When the agent last finished a git pass on this host, or null if it never has.
+ * When the agent last finished a git pass on this host, by the host's own clock, or null if it never has.
  *
  * The agent does not report "I scanned" — it reports what it found. So the only
  * evidence a pass happened is a repository's snapshot time, and a host with no
@@ -38,6 +39,14 @@ export function lastGitPassAt(repos: RepoRow[]): number | null {
     if (!Number.isNaN(at) && (latest === null || at > latest)) latest = at;
   }
   return latest;
+}
+
+/**
+ * How old a repository's last snapshot is. Its time is the host's and `now` is the browser's. ⚠ NOT FROM THE HOST'S LAST
+ * REPORT (`hostNow`), as a session's time is: a host that has been away for a day has a snapshot a day old.
+ */
+export function snapshotAge(repo: Pick<RepoRow, "lastSnapshotAt"> | null | undefined, host: Pick<HostView, "clockBehindMs"> | null | undefined, now: number): RelativeAge {
+  return feedAge(repo?.lastSnapshotAt ? (Date.parse(repo.lastSnapshotAt) + (host?.clockBehindMs ?? 0)) / 1000 : null, now);
 }
 
 /**
@@ -117,9 +126,12 @@ export function gitRootRows(
   now: number,
   /** The fleet's `gitIntervalSec` — how long "nobody has looked yet" can last. */
   scanIntervalSec: number,
+  /** `HostView.clockBehindMs`: a pass is told by the host's clock, and a root's creation by the server's. */
+  clockBehindMs: number | null = 0,
 ): GitRootRow[] {
   const missing = missingGitRoots(diagnostics);
-  const lastPassAt = lastGitPassAt(repos);
+  const passAt = lastGitPassAt(repos);
+  const lastPassAt = passAt === null ? null : passAt + (clockBehindMs ?? 0);
   return roots.map((root) => {
     const repoCount = reposUnder(root.path, repos);
     // ⚠ "off" WINS, same as a disabled service. The agent is not looking at a

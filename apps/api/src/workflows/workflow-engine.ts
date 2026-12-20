@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { approvalOpening } from "./approval-named";
 import { In, IsNull, LessThan, LessThanOrEqual, MoreThan, Not, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
+import { viewClock } from "../hosts/host-clock";
 import { cliWords } from "./cli-words";
 import { promptAdded, withAdded } from "./prompt-added";
 
@@ -3605,7 +3606,7 @@ export class WorkflowEngine {
     const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
     const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
     if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
-    const look = resendLook(resend, found?.activity, receivedAt, deadline.getTime(), this.now());
+    const look = resendLook(resend, found?.activity, receivedAt, deadline.getTime(), this.now(), viewClock(view));
     if (look === "send") return null;
     if (look === "exited") return fail("AGENT_EXITED", "The CLI exited back to the shell");
     if (look === "not-ready") return fail("NOT_READY", resend.message, "policy");
@@ -3728,7 +3729,9 @@ export class WorkflowEngine {
     const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
     if (!found && view.online) return fail("SESSION_GONE", "The session is no longer on the host");
     const activity = found?.activity;
-    if (activity) turn.gate?.seen?.(activity);
+    // The times in `activity` are the host's; a request's and a step's are the server's, moved over where they meet.
+    const clock = viewClock(view);
+    if (activity) turn.gate?.seen?.(activity, clock);
     // ⚠ AN IDLE FROM BEFORE THE PROMPT IS NOT AN ANSWER. The last heartbeat may still
     // show the CLI idle from before the text went in; only a state entered after the
     // latest request this run sent to the session counts.
@@ -3745,7 +3748,7 @@ export class WorkflowEngine {
     // the host's clock says. `since` is the agent's clock, which may run behind the server's.
     // A view from before the CLI started may still say `shell`; only `busy` is work.
     const sawWork = turn.sawWork || (afterSend && activity?.state === "busy");
-    const sinceSent = (): boolean => activity?.since !== undefined && sentAt !== null && activity.since >= Math.floor(sentAt / 1000);
+    const sinceSent = (): boolean => activity?.since !== undefined && sentAt !== null && activity.since >= Math.floor(clock.toHost(sentAt) / 1000);
     // ⚠ A NEW QUESTION DOES NOT MOVE `since`. The agent's `since` is when the state began, and a CLI
     // that opens its next dialog right after an answer stays `waiting` (measured: the next one open
     // 0.22 s after the press, no busy seen between): by `since` it is older than the press. It is new
@@ -3769,14 +3772,14 @@ export class WorkflowEngine {
       // `since` is in whole seconds. Seen working in this step, the idle is new whatever the
       // agent's clock says. An old ending is dropped, and the wait reads as it always did.
       const reference = sentAt ?? (step.startedAt ?? this.date()).getTime();
-      const current = sawWork || (activity.since !== undefined && (last?.failed ? activity.since > Math.floor(last.doneAt / 1000) : activity.since >= Math.floor(reference / 1000)));
+      const current = sawWork || (activity.since !== undefined && (last?.failed ? activity.since > Math.floor(clock.toHost(last.doneAt) / 1000) : activity.since >= Math.floor(clock.toHost(reference) / 1000)));
       const seen = current ? activity : { ...activity, ended: undefined };
       // A person's answer through pdmux's own request (`personAnsweredSince`) counts as one typed in a terminal.
       const served = (await this.deps.dispatch.personAnsweredSince?.(run.organizationId, session.hostId, { backend: session.backend, sessionKey: session.sessionKey }, reference)) ?? null;
-      const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, served) };
+      const output = { ...waitOutput(seen), ...personAnswerOutput(activity, reference, clock, served) };
       // With `questions`, a question the step answers itself settles the turn too (`ask-desk.ts`).
       const settled = activity.state === "idle" || (activity.state === "waiting" && (turn.gate?.settle(activity) === "desk" || branchLeaves(definition, node, "waiting")));
-      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt, await this.mayGoOnAfter(run, definition, node, step, seen.humanInputAt)) : null;
+      const result = settled ? this.waitSettled(definition, node, seen, output, sentAt === null ? null : clock.toHost(sentAt), await this.mayGoOnAfter(run, definition, node, step, seen.humanInputAt)) : null;
       // An idle CLI that left work running goes on by itself: the turn is not over yet (`background-hold.ts`).
       if (result) left = backgroundHold(node, activity, result);
       if (result && left === 0) {
@@ -3816,6 +3819,8 @@ export class WorkflowEngine {
    *
    * ⚠ AN INTERRUPT THIS RUN SENT WHILE CANCELLING NEVER REACHES HERE: the run is cancelled
    * first, and a step of a cancelled run is not looked at again.
+   *
+   * `sentAt`: the latest request, by the host's clock, as `activity` is.
    */
   private waitSettled(definition: WorkflowDefinition, node: WorkflowNode, activity: MuxActivity, output: Record<string, unknown>, sentAt: number | null, goOn: boolean): StepResult {
     if (activity.state === "idle" && (activity.ended === "interrupt" || activity.ended === "failure")) {
@@ -3855,10 +3860,10 @@ export class WorkflowEngine {
       const activity = view?.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey)?.activity;
       const at = activity?.humanInputAt;
       // Whole seconds, as the agent reports them: a key pressed in the second the session was taken counts as after it.
-      if (at === undefined || (at + 1) * 1000 <= takenAt(run, pick)) continue;
+      if (!view || at === undefined || (at + 1) * 1000 <= viewClock(view).toHost(takenAt(run, pick))) continue;
       if (at * 1000 <= (acknowledgedUpTo(run.changes, pick) ?? 0) || at * 1000 <= (await this.branchedUpTo(run, steps, pick))) continue;
       const by = interventionBasis(activity?.humanInputBy);
-      if (await this.deps.dispatch.isOwnPrompt?.(session.hostId, session, at, by)) continue;
+      if (await this.deps.dispatch.isOwnPrompt?.(session.hostId, session, viewClock(view).toServer(at * 1000) / 1000, by)) continue;
       typed.push({ ...session, typedAt: new Date(at * 1000).toISOString(), typedBy: by });
     }
     return typed;
@@ -4036,7 +4041,7 @@ export class WorkflowEngine {
     // ⚠ NO REMINDER AFTER A PERSON TYPED. They are answering the CLI themselves, and the wait
     // saw it after this task's last send; the agent reports whole seconds, as `waitSettled` reads.
     const typedAt = typeof turnOutput.humanInputAt === "string" ? Date.parse(turnOutput.humanInputAt) : Number.NaN;
-    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > own.sentAt && !(await this.mayGoOnAfter(run, definition, node, step, typedAt / 1000));
+    const typed = Number.isFinite(typedAt) && own !== null && typedAt + 1_000 > viewClock(await this.deps.hosts.getView(run.organizationId, session.hostId)).toHost(own.sentAt) && !(await this.mayGoOnAfter(run, definition, node, step, typedAt / 1000));
     if (state.nudges < taskNudges(node.config) && !typed && deadline.getTime() > this.now()) {
       // ⚠ THE REMINDER IS RECORDED BEFORE IT IS SENT, and the prompt's request is let go of in
       // the same write: a loop that dies between the two sends the reminder on its next look,
@@ -4651,7 +4656,7 @@ export class WorkflowEngine {
         const receivedAt = this.deps.hosts.heartbeatReceivedAt(session.hostId);
         const view = await this.deps.hosts.getView(run.organizationId, session.hostId);
         const found = view.sessions.find((candidate) => sessionKeyOf(candidate, session.backend) === session.sessionKey);
-        return { online: view.online, agentVersion: view.agentVersion, receivedAt, listed: found !== undefined, activity: found?.activity };
+        return { online: view.online, agentVersion: view.agentVersion, receivedAt, listed: found !== undefined, activity: found?.activity, clock: viewClock(view) };
       },
       lastSendDoneAt: async () => (await this.lastSend(run, definition, session))?.doneAt ?? null,
       lastPromptDoneAt: async () => (await this.lastSend(run, definition, session, PROMPT_SENDS))?.doneAt ?? null,

@@ -1,5 +1,6 @@
 import { TASK_TYPE, type WorkflowNode } from "@pdmux/core";
 import type { MuxActivity } from "@pdmux/protocol";
+import type { HostClock } from "../hosts/host-clock";
 import { agentAtLeast, AGENT_TOO_OLD, agentTooOldMessage } from "./agent-floor";
 import { stands } from "./pause-stand";
 
@@ -87,6 +88,8 @@ export interface StopReading {
   /** Whether the host still lists the session. */
   listed: boolean;
   activity: MuxActivity | undefined;
+  /** The host's clock, which the times in `activity` are by; every other time here is the server's. */
+  clock: HostClock;
 }
 
 /**
@@ -104,8 +107,8 @@ const REFUSED_TOOL = /\(([A-Za-z0-9_.:-]{1,64})\)$/;
  * tmux session's typing only through a pdmux viewer and only since it started (`TmuxTypedAt`), and an older agent sends
  * none. Calling such text the run's own prompt could have a person clear their own words, so it stays somebody's.
  */
-function typedSince(activity: MuxActivity, sentDoneAt: number): boolean {
-  return activity.humanInputAt === undefined || (activity.humanInputAt + 1) * 1000 > sentDoneAt;
+function typedSince(activity: MuxActivity, sentDoneAt: number, clock: HostClock): boolean {
+  return activity.humanInputAt === undefined || (activity.humanInputAt + 1) * 1000 > clock.toHost(sentDoneAt);
 }
 
 /**
@@ -115,12 +118,12 @@ function typedSince(activity: MuxActivity, sentDoneAt: number): boolean {
  * milliseconds as in `typedSince`). With an older agent, none said, or a report that shows another
  * box than the one compared (`sameBox`), the time rule alone.
  */
-function promptReturned(state: StopState, activity: MuxActivity, lastPromptDoneAt: number, agentVersion: string | null | undefined): boolean {
+function promptReturned(state: StopState, activity: MuxActivity, lastPromptDoneAt: number, { agentVersion, clock }: Pick<StopReading, "agentVersion" | "clock">): boolean {
   if (state.boxSent !== null && agentAtLeast(agentVersion, "draftIsLastSent") && sameBox(state, activity)) {
-    const typedAfterKey = activity.humanInputAt !== undefined && (activity.humanInputAt + 1) * 1000 > (state.after ?? 0);
+    const typedAfterKey = activity.humanInputAt !== undefined && (activity.humanInputAt + 1) * 1000 > clock.toHost(state.after ?? 0);
     return state.boxSent && !typedAfterKey;
   }
-  return !typedSince(activity, lastPromptDoneAt);
+  return !typedSince(activity, lastPromptDoneAt, clock);
 }
 
 /**
@@ -326,7 +329,7 @@ export async function stopAgent<Step extends StopStep>(port: StopPort<Step>, con
   if (text === null) return fail("STOP_NO_COMMAND", `Nobody wrote how to end ${program ?? "this program"}; add its exit command to the program's definition`);
   if (activity.state === "draft") {
     const lastPrompt = state.interrupted ? await port.lastPromptDoneAt() : null;
-    if (lastPrompt !== null && promptReturned(state, activity, lastPrompt, reading.agentVersion)) {
+    if (lastPrompt !== null && promptReturned(state, activity, lastPrompt, reading)) {
       return fail("STOP_PROMPT_RETURNED", "The stop key reached the program before it answered, and it put this run's prompt back in the input box; nothing was typed");
     }
     return fail("STOP_DRAFT", "Somebody's text is in the input box; it was left as it is");

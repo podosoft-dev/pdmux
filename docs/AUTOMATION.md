@@ -752,9 +752,18 @@ to that session, under this lease or any other, that the agent answered `ok`. Ke
 source the agent does not name, a prompt at any other time, and text a request left in the input
 box without Enter (`submit: false`) stop the lease as before.
 
-Known limit: the comparison allows two seconds between the host's clock and the server's, so a host
-whose clock is further off, 30 seconds ahead for example, can still have its lease stopped by pdmux's
-own prompt while its agent is older than 0.1.51.
+**A host's clock may be wrong.** What an agent reports of a session (`since`, `humanInputAt`,
+`humanAnswerAt`) is by the host's clock, and a lease, a request and a step are by the server's. The
+server knows how far apart the two are from the host's reports: each says when the host made it
+(`ts`), and the server knows when it arrived. Every comparison of one with the other moves the time
+first (`apps/api/src/hosts/host-clock.ts`), so a host three minutes ahead or behind gets the answers
+of one whose clock is right, to within a second or two. The smallest difference of the last three reports counts, since
+a report can be late but not early, and up to two seconds count as none: times are whole seconds and
+a report takes a moment to arrive. After a server start the clocks are taken to agree until the host
+reports. What is stored stays as the host wrote it.
+
+Known limit: a clock that is set **back** after somebody's typing was acknowledged makes the next
+typing look older than that one, so it does not stop the lease until the clock has passed it.
 
 The lease keeps what the input was (`intervenedBy`, §2.2: `source`, `tag`, `origin`) until it is
 acknowledged. The pane's mark and menu say it, as do the `LEASE_INTERVENED` refusal's message and

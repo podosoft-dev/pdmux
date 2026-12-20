@@ -1,3 +1,4 @@
+import { viewClock } from "../hosts/host-clock";
 import type { WorkflowDefinition, WorkflowNode } from "@pdmux/core";
 import type { MuxActivity, MuxAsk } from "@pdmux/protocol";
 import type { AskDecision } from "./ask-decide";
@@ -15,7 +16,7 @@ type Desk = { decisions: AskDecision[]; held: { id: string; why: string; since?:
  * and the clock moves when told (`later`). `sent` is every answer with the desk as it was saved when it
  * left, `stdins` what each judge read; `restart` reads the step back from its JSON, as a new server does.
  */
-export function harness(options: { personMinutes?: number; resultFile?: string } = {}) {
+export function harness(options: { personMinutes?: number; resultFile?: string; clockBehindMs?: number } = {}) {
   const calls: string[] = [];
   const sent: Array<{ request: Request; desk: Desk }> = [];
   const stdins: string[] = [];
@@ -45,7 +46,7 @@ export function harness(options: { personMinutes?: number; resultFile?: string }
   const definition = { nodes: [node], edges: [] } as unknown as WorkflowDefinition;
   const go = () => withQuestions(port, { run: { id: "r", dryRun: false }, definition, node, step, session: { hostId: "h" }, deadline: new Date(now + 3_600_000) }, async (gate) => {
     const look = looks.shift();
-    if (look) gate?.seen?.(look);
+    if (look) gate?.seen?.(look, viewClock(options));
     return turns.shift() ?? { kind: "wait", wakeKind: "session" };
   });
   const verdict = (act: Record<string, unknown> = { kind: "allow" }) => {

@@ -17,6 +17,7 @@ import { BunSqliteDatabaseAdapter } from "../database/sqlite-driver";
 import { FLEET_SETTING_DEFAULTS } from "../fleet/fleet-settings";
 import type { HostView } from "../hosts/host-view";
 import realJudgeResult from "./fixtures/judge-result.json";
+import { clockBehind } from "../hosts/host-clock";
 import { FLOW_ADVANCE_JOB, FLOW_START_JOB, FLOW_STEP_JOB, WorkflowEngine, type EngineDependencies } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
 import { WorkflowsService, type WorkflowActor } from "./workflows.service";
@@ -50,6 +51,8 @@ export interface WaitHarness {
   reads: string[];
   /** How often the run's page was told to look again. */
   told: { count: number };
+  /** The host's clock, in whole seconds, as it writes times: `agoMs` ago. */
+  hostSec(agoMs?: number): number;
   /** The host reports the session, `ms` after the last thing that happened; `since` is now unless given. */
   beat(activity: Partial<MuxActivity> & { state: string }, ms?: number): Promise<void>;
   /** The session changes now, before any heartbeat has said so. */
@@ -108,22 +111,26 @@ export async function closeDatabase(): Promise<void> {
   shared = null;
 }
 
-/** `programs`: what the organization defined, as it is stored. `judge`: the host runs the judge of a step's `questions`. */
-export async function waitHarness(options: { programs?: readonly AiProgramSpec[]; judge?: boolean } = {}): Promise<WaitHarness> {
+/**
+ * `programs`: what the organization defined, as it is stored. `judge`: the host runs the judge of a step's `questions`.
+ * `hostBehindMs`: how far the host's clock is behind the server's; every time the host reports is by it.
+ */
+export async function waitHarness(options: { programs?: readonly AiProgramSpec[]; judge?: boolean; hostBehindMs?: number } = {}): Promise<WaitHarness> {
   const db = await emptyDatabase();
   const clock = { now: Date.parse("2026-12-16T00:00:00Z") };
+  const hostSec = (agoMs = 0): number => Math.floor((clock.now - agoMs - (options.hostBehindMs ?? 0)) / 1000);
   const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
   const keys = new Set<string>();
   const slots = new AutomationSlots(db, db.getRepository(AutomationSlot), () => clock.now);
   const rows = new Map<string, SessionDispatch>();
   const leases = new Set<string>();
   const parsed = (activity: Json): MuxActivity => {
-    const beat = heartbeatSchema.parse({ ts: Math.floor(clock.now / 1000), sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", activity }] });
+    const beat = heartbeatSchema.parse({ ts: hostSec(), sessions: [{ name: "w1", backend: "tmux", tmuxId: "$1", activity }] });
     return beat.sessions[0]?.activity as MuxActivity;
   };
-  const before = { source: "hook", profile: "claude", since: Math.floor(clock.now / 1000) - 60 };
+  const before = { source: "hook", profile: "claude", since: hostSec(60_000) };
   let now = parsed({ ...before, state: "idle" });
-  let heard = { activity: now, at: clock.now };
+  let heard = { activity: now, at: clock.now, behind: clockBehind(hostSec(), clock.now) };
 
   const dispatch = {
     async submit(input: { id?: string; hostId: string; target: { backend?: string; sessionKey: string }; action: string; request: Json; caller: { via: string }; leaseId?: string | null }): Promise<SessionDispatch> {
@@ -164,7 +171,7 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
 
   const view = (): HostView => ({
     id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: "0.1.51", capabilities: ["files", "exec"],
-    resource: { cpuPct: made.load.cpuPct, memPct: 20, load1: 0.1 },
+    resource: { cpuPct: made.load.cpuPct, memPct: 20, load1: 0.1 }, clockBehindMs: heard.behind,
     sessions: [{
       name: "w1", backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: heard.activity,
       automation: { enabled: true, enabledFrom: "session", lease: leases.size > 0 ? { leaseId: "x", expiresAt: "", intervenedAt: null } : null, pending: null },
@@ -251,6 +258,7 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
   let answerJudge: ((result: ExecResult) => void) | null = null;
   const made: WaitHarness = {
     clock,
+    hostSec,
     slots,
     leases,
     async refuse(code, message) {
@@ -284,8 +292,8 @@ export async function waitHarness(options: { programs?: readonly AiProgramSpec[]
     requests: () => [...rows.values()].map((row) => [row.status, row.code].filter(Boolean).join(" ")),
     async beat(activity, ms = 2_000) {
       clock.now += ms;
-      now = parsed({ source: "hook", profile: "claude", since: Math.floor(clock.now / 1000), ...activity });
-      heard = { activity: now, at: clock.now };
+      now = parsed({ source: "hook", profile: "claude", since: hostSec(), ...activity });
+      heard = { activity: now, at: clock.now, behind: clockBehind(hostSec(), clock.now) };
       await engine.noteHostEvent({ type: "host.heartbeat", hostId: HOST });
       await drain();
     },

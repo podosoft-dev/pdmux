@@ -5,6 +5,7 @@ import {
   gitRootRows,
   missingGitRoots,
   reposUnder,
+  snapshotAge,
 } from "../src/lib/dashboard/git-roots";
 import type { HostGitRootView, RepoRow } from "../src/lib/dashboard/types";
 
@@ -157,6 +158,13 @@ describe("[TC-PDHOST-023] a path nobody has scanned yet is not a path with nothi
     expect(rows[0]!.status).toBe("empty");
   });
 
+  it.each([["3 minutes behind", 180_000], ["3 minutes ahead", -180_000]])("[TC-PDAUTO-556] puts a pass of a host whose clock is %s beside the server's", (_name, behind) => {
+    const created = Date.parse(justNow);
+    const status = (passAt: number) => gitRootRows([root("/srv/new", true, justNow)], [scannedRepo("/srv/work/a", new Date(passAt - behind).toISOString())], [], NOW, INTERVAL, behind)[0]?.status;
+    expect(status(created + 5_000)).toBe("empty");
+    expect(status(created - 5_000)).toBe("pending");
+  });
+
   it("does not un-answer a root that already produced repositories", () => {
     // ⚠ ADDING A SECOND ROOT MUST NOT TURN THE FIRST ONE BACK INTO A GUESS.
     // `found` outranks `pending`: repositories under a path are proof it was
@@ -176,5 +184,17 @@ describe("[TC-PDHOST-023] a path nobody has scanned yet is not a path with nothi
     // would hide the typo this whole screen exists to surface.
     const rows = gitRootRows([root("/gone", true, justNow)], [], [rootMissing("/gone")], NOW, INTERVAL);
     expect(rows[0]!.status).toBe("missing");
+  });
+});
+
+describe("[TC-PDAUTO-556] how old a snapshot is", () => {
+  it.each([["3 minutes behind", 180_000], ["3 minutes ahead", -180_000]])("[TC-PDAUTO-556] is told by its host, whose clock is %s", (_name, behind) => {
+    const repo = { lastSnapshotAt: new Date(NOW - behind - 240_000).toISOString() };
+    expect(snapshotAge(repo, { clockBehindMs: behind }, NOW)).toMatchObject({ known: true, unit: "minute", value: 4 });
+    // A host that is away: its snapshot goes on ageing.
+    expect(snapshotAge(repo, { clockBehindMs: behind }, NOW + 3_600_000)).toMatchObject({ unit: "hour", value: 1, stale: true });
+    // An older server, or one that has not heard from the host: the browser's clock, as before.
+    expect(snapshotAge(repo, undefined, NOW - behind)).toMatchObject({ unit: "minute", value: 4 });
+    expect(snapshotAge(null, undefined, NOW)).toMatchObject({ known: false, stale: true });
   });
 });

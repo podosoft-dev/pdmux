@@ -11,6 +11,7 @@ import { Host } from "./host.entity";
 import { HostGitRoot } from "./host-git-root.entity";
 import { HostService } from "./host-service.entity";
 import { resolveGitRoots } from "./git-roots";
+import { HostClocks } from "./host-clock";
 import { orderAssignments, toHostView, type HostView } from "./host-view";
 import { ServiceExposure } from "../integrations/service-exposure.entity";
 import { hostAiFacts, type HostAiFacts } from "./host-ai-facts";
@@ -138,6 +139,7 @@ export class HostsService {
   private readonly viewExtensions: HostViewExtension[] = [];
   /** Server time each host's stored heartbeat arrived (`heartbeatReceivedAt`). */
   private readonly beatsReceived = new Map<string, number>();
+  private readonly clocks = new HostClocks();
 
   constructor(
     private readonly hosts: Repository<Host>,
@@ -301,6 +303,7 @@ export class HostsService {
         heartbeatSec,
         now,
         connected: this.connectedProbe(host.id),
+        clockBehindMs: this.clockBehind(host.id),
 		terminal: this.terminalProbe(host.id),
         latestAgentVersion: this.releases.latestFor(host.os, host.arch),
         exposures: exposuresByHost.get(host.id) ?? [],
@@ -322,6 +325,7 @@ export class HostsService {
       heartbeatSec: settings.heartbeatSec,
       now: Date.now(),
       connected: this.connectedProbe(host.id),
+      clockBehindMs: this.clockBehind(host.id),
 		terminal: this.terminalProbe(host.id),
       latestAgentVersion: this.releases.latestFor(host.os, host.arch),
       exposures,
@@ -605,6 +609,7 @@ export class HostsService {
     );
     // After the write, so a reader that sees this time reads this beat or a newer one.
     if (receivedAt > (this.beatsReceived.get(hostId) ?? 0)) this.beatsReceived.set(hostId, receivedAt);
+    this.clocks.note(hostId, beat.ts, receivedAt);
     if (aiPrograms) this.aiFacts.notePrograms(hostId, aiPrograms);
     this.aiFacts.noteUsage(hostId, beat.usage);
   }
@@ -621,6 +626,15 @@ export class HostsService {
    */
   heartbeatReceivedAt(hostId: string): number | null {
     return this.beatsReceived.get(hostId) ?? null;
+  }
+
+  /**
+   * How far the host's clock is behind the server's (`HostView.clockBehindMs`); null until its first report after a restart, as
+   * `heartbeatReceivedAt` is. The stored report cannot say it: `lastSeenAt` moves with a `hello` too, so a host back from an hour
+   * away would look an hour behind.
+   */
+  clockBehind(hostId: string): number | null {
+    return this.clocks.behind(hostId);
   }
 
   async touch(hostId: string): Promise<void> {

@@ -6,6 +6,7 @@ import { FOLDER_TRUST_DECLARES, FOLDER_TRUST_WHY, type AgentDownstream, type Age
 
 import { AppException } from "../common/app-exception";
 import type { FleetSettingsService } from "../fleet/fleet-settings.service";
+import { viewClock, type HostClock } from "../hosts/host-clock";
 import type { Host } from "../hosts/host.entity";
 import type { HostView } from "../hosts/host-view";
 import { answerAskIdOf, answersAsk } from "./person-answer-pass";
@@ -680,8 +681,11 @@ export class SessionDispatchService {
    * holder lets go, or acknowledges that typing (`acknowledgeIntervention`), so a workflow
    * never types over somebody who stepped in. `intervenedAt` follows the latest typing, so
    * an acknowledgement of older typing does not clear newer.
+   *
+   * ⚠ THE TYPING IS BY THE HOST'S CLOCK (`clock`) AND THE LEASE'S START BY THE SERVER'S. On a host whose clock is behind, a key
+   * pressed after the lease was taken would read as from before it. `intervenedAt` and `acknowledgedAt` stay the host's.
    */
-  async noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void> {
+  async noteHeartbeat(hostId: string, sessions: MuxSession[], clock: HostClock = viewClock({})): Promise<void> {
     await this.forgetEndedTmux(hostId, sessions);
     const leases = await this.slots.forHosts([hostId], "lease");
     for (const slot of leases) {
@@ -693,14 +697,15 @@ export class SessionDispatchService {
       // in the second the lease was taken reads as earlier than it, so the person gets
       // the whole second: a false intervention pauses a workflow until somebody releases
       // it, a missed one lets it type over them.
-      if (typed === undefined || (typed + 1) * 1000 <= slot.createdAt.getTime()) continue;
+      const taken = clock.toHost(slot.createdAt.getTime());
+      if (typed === undefined || (typed + 1) * 1000 <= taken) continue;
       // The typing the holder acknowledged: the heartbeats keep reporting it.
       if (slot.acknowledgedAt && typed * 1000 <= slot.acknowledgedAt.getTime()) continue;
-      const at = new Date(Math.max(typed * 1000, slot.createdAt.getTime()));
+      const at = new Date(Math.max(typed * 1000, taken));
       if (slot.intervenedAt && slot.intervenedAt.getTime() >= at.getTime()) continue;
       const by = interventionBasis(session?.activity?.humanInputBy);
       // Typed keys are always a person's, and an agent that names no source may mean keys.
-      if (await this.isOwnPrompt(hostId, parsed, typed, by)) continue;
+      if (await this.isOwnPrompt(hostId, parsed, clock.toServer(typed * 1000) / 1000, by)) continue;
       const marked = await this.slots.markIntervened(slot.id, at, by);
       if (!marked) continue;
       this.changed(hostId);
@@ -711,7 +716,7 @@ export class SessionDispatchService {
     }
   }
 
-  /** Whether what a host reports as a person's input is a prompt pdmux submitted there itself (`own-prompt.ts`). */
+  /** Whether what a host reports as a person's input is a prompt pdmux submitted there itself (`own-prompt.ts`). `typed`: in seconds, by the server's clock. */
   async isOwnPrompt(hostId: string, target: DispatchTarget, typed: number, by: InterventionBasis | null): Promise<boolean> {
     return by?.source === "prompt" && (await submittedByPdmux(this.repos.dispatches, hostId, target, typed));
   }

@@ -1,4 +1,4 @@
-import { type ActivityTone, type ActivityView, type BackgroundCount, type SessionActivity, type SessionRun, type TerminalSlot, backgroundLeft, describeActivity, sessionRun } from "@pdmux/core";
+import { type ActivityTone, type ActivityView, type BackgroundCount, type SessionActivity, type SessionRun, type TerminalSlot, backgroundLeft, describeActivity, hostNow, sessionRun } from "@pdmux/core";
 import type { HostView } from "./types";
 import { ownerOffline } from "./map";
 
@@ -47,7 +47,7 @@ export function managedSessions(hosts: readonly HostView[], search = "", status:
     const key = `${host.id}:${backend}:${session.sessionId ?? session.tmuxId ?? session.name}`;
     const online = host.enabled && host.online && host.connected && !ownerOffline(host);
     // An offline host's sessions are its last report; what they were doing then is not news.
-    const activity = online ? describeActivity(session.activity, now) : null;
+    const activity = online ? describeActivity(session.activity, hostNow(host.reportedAt, now)) : null;
     return {
       key, hostId: host.id, hostName: host.label, name: session.name, backend,
       attached: session.attached ?? 0,

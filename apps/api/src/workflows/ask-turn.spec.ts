@@ -140,6 +140,7 @@ interface Harness {
   service: WorkflowsService;
   dispatch: FakeDispatch;
   clock: { now: number };
+  hostBehindMs: number;
   session: FakeSession;
   execs: PendingExec[];
   audits: AuditEntry[];
@@ -164,12 +165,14 @@ afterEach(async () => {
 });
 
 /** An agent new enough to name each ask (`askMatch`), with one idle Claude session. */
-async function harness(opts: { checks?: EngineDependencies["checks"] } = {}): Promise<Harness> {
+/** `hostBehindMs`: how far the host's clock is behind the server's; every time the host reports is by it. */
+async function harness(opts: { checks?: EngineDependencies["checks"]; hostBehindMs?: number } = {}): Promise<Harness> {
+  const hostBehindMs = opts.hostBehindMs ?? 0;
   const root = await mkdtemp(join(tmpdir(), "pdmux-ask-turn-"));
   const db = createAppDataSource({ type: "better-sqlite3", driver: BunSqliteDatabaseAdapter, database: join(root, "test.sqlite"), entities: APP_ENTITIES, synchronize: true });
   await db.initialize();
   const clock = { now: Date.parse("2026-12-15T00:00:00Z") };
-  const session: FakeSession = { name: "w1", tmuxId: "$1", activity: { state: "idle", source: "hook", profile: "claude", since: Math.floor(clock.now / 1000) - 60 } };
+  const session: FakeSession = { name: "w1", tmuxId: "$1", activity: { state: "idle", source: "hook", profile: "claude", since: Math.floor((clock.now - hostBehindMs) / 1000) - 60 } };
   const jobs: Array<{ name: string; payload: unknown; dueAt: number }> = [];
   const keys = new Set<string>();
   const execs: PendingExec[] = [];
@@ -178,7 +181,7 @@ async function harness(opts: { checks?: EngineDependencies["checks"] } = {}): Pr
   const dispatch = new FakeDispatch(clock, slots);
   const view = (): HostView => ({
     id: HOST, label: "build-1", online: true, enabled: true, tags: [], agentVersion: "0.1.49", capabilities: ["files", "files-transfer-v1", "exec"],
-    resource: { cpuPct: 5, memPct: 20, load1: 0.1 },
+    resource: { cpuPct: 5, memPct: 20, load1: 0.1 }, clockBehindMs: hostBehindMs,
     sessions: [{
       name: session.name, backend: "tmux", tmuxId: session.tmuxId, attached: 0, windows: 1,
       activity: muxActivitySchema.parse(session.activity),
@@ -246,6 +249,7 @@ async function harness(opts: { checks?: EngineDependencies["checks"] } = {}): Pr
   const service = new WorkflowsService(repos, engine, () => clock.now);
   let ran = 0;
   const made: Harness = {
+    hostBehindMs,
     db, root, service, dispatch, clock, session, execs, audits, notices,
     async drain() {
       for (;;) {
@@ -316,10 +320,10 @@ async function untilAsked(h: Harness, flow: Json = askingTask()): Promise<string
   expect(prompt?.action).toBe("send");
   await h.finish(prompt?.id ?? "", "done");
   h.clock.now += 2_000;
-  h.session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+  h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
   await h.heartbeat();
   h.clock.now += 2_000;
-  h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000), ask: ASK };
+  h.session.activity = { state: "waiting", source: "hook", profile: "claude", since: second(h), ask: ASK };
   await h.heartbeat();
   // The judge thinks for a few seconds.
   h.clock.now += 3_000;
@@ -363,10 +367,10 @@ describe("[TC-PDFLOW-650] through the engine, a permission asked in the turn is 
 
     // Pressed: the CLI goes on with the turn and ends it.
     h.clock.now += 2_000;
-    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
     await h.heartbeat();
     h.clock.now += 2_000;
-    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h) };
     await h.heartbeat();
 
     const task = (await h.steps(runId)).get("task");
@@ -403,7 +407,8 @@ describe("[TC-PDFLOW-652] a run cancelled while the judge thinks presses nothing
 const EDIT_CALC: MuxAsk = { kind: "permission", tool: "Edit", text: "/work/practice/calc.sh", questions: [], id: "occ-calc" };
 const EDIT_TEST: MuxAsk = { kind: "permission", tool: "Edit", text: "/work/practice/test.sh", questions: [], id: "occ-test" };
 const CURL: MuxAsk = { kind: "permission", tool: "Bash", text: "curl -sS -m 10 -i http://127.0.0.1:9/x", questions: [], id: "occ-curl" };
-const second = (h: Harness): number => Math.floor(h.clock.now / 1000);
+/** The host's clock, in whole seconds, as it writes times. */
+const second = (h: Harness): number => Math.floor((h.clock.now - h.hostBehindMs) / 1000);
 
 /** A run of the task, with or without `questions`, up to its prompt sent and the CLI working on it. */
 async function working(h: Harness, questions: boolean): Promise<string> {
@@ -537,6 +542,31 @@ describe("[TC-PDFLOW-675] a wait the step cannot take up goes to a person after 
     expect(task?.output).toMatchObject({ held: "unseen" });
     expect(task?.output).not.toHaveProperty("askUnseen");
     expect((await h.run(runId)).status).toBe("succeeded");
+  });
+
+  it.each([["3 minutes behind", 180_000], ["3 minutes ahead", -180_000]])("[TC-PDAUTO-556] on a host whose clock is %s, the answer is recorded when the person gave it", async (_name, hostBehindMs) => {
+    const h = await harness({ hostBehindMs });
+    const { runId, press } = await untilTestPressed(h);
+    h.clock.now += 358;
+    await h.finish(press.id, "done");
+    for (let beat = 0; beat < 4; beat++) {
+      h.clock.now += 5_000;
+      await h.heartbeat();
+    }
+    h.clock.now += 10_000;
+    const answered = h.clock.now;
+    const humanAnswerAt = second(h);
+    h.clock.now += 3_000;
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: humanAnswerAt, humanAnswerAt };
+    await h.heartbeat();
+    const last = ((await h.steps(runId)).get("task")?.output?.desk as { decisions?: Json[] } | undefined)?.decisions?.at(-1);
+    expect(last?.by).toBe("person");
+    h.clock.now += 2_000;
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h), humanAnswerAt };
+    await h.heartbeat();
+    const task = (await h.steps(runId)).get("task");
+    expect(task).toMatchObject({ status: "succeeded", branch: "idle" });
+    for (const at of [last?.at, task?.output?.humanAnswerAt]) expect(Math.abs(Date.parse(String(at)) - answered)).toBeLessThan(1_000);
   });
 });
 
@@ -846,10 +876,10 @@ describe("[TC-PDAUTO-106] a check counts from the prompt of a task whose questio
     const keys = h.dispatch.submits.find((sent) => sent.action === "keys");
     await agentPresses(h, keys ?? { id: "", request: {} });
     h.clock.now += 2_000;
-    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    h.session.activity = { state: "busy", source: "hook", profile: "claude", since: second(h) };
     await h.heartbeat();
     h.clock.now += 2_000;
-    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: Math.floor(h.clock.now / 1000) };
+    h.session.activity = { state: "idle", source: "hook", profile: "claude", since: second(h) };
     await h.heartbeat();
 
     const steps = await h.steps(runId);

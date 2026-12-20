@@ -126,6 +126,13 @@ export interface HostView {
   online: boolean;
   connected: boolean;
   resource: Resource | null;
+  /**
+   * When the host made the report `sessions` is from, in epoch seconds by ITS clock, as every time in a session's `activity`
+   * is: how long ago is told from this (`hostNow`). Absent from an older server.
+   */
+  reportedAt?: number | null;
+  /** How far the host's clock is behind the server's, in ms (negative: ahead): for one of its times beside one of the server's. Absent from an older server. */
+  clockBehindMs?: number | null;
   /** Live sessions; a tmux session renamed through pdmux lists the names it had (oldest first). */
   sessions: (MuxSession & { previousNames?: string[]; automation?: SessionAutomation })[];
   usage: AgentUsage[];

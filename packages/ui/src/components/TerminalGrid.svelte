@@ -313,6 +313,7 @@
 			reachable={isSlotReachable(slot, hosts)}
 			agentUpdate={slotAgentUpdate(slot, hosts)}
 			activity={slotActivity(slot, hosts)}
+			reportedAt={hosts.find((host) => host.id === slot.hostId)?.reportedAt ?? null}
 			run={slotRun(slot, hosts)}
 			zoomed={layout.zoomId === slot.id}
 			focused={layout.focusId === slot.id}

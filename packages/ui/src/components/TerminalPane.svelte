@@ -31,6 +31,7 @@
 		type SessionActivity,
 		type SessionRun,
 		describeActivity,
+		hostNow,
 		joinIsolated,
 		sessionRun,
 	} from '@pdmux/core';
@@ -253,6 +254,8 @@
 		 * did not say is not an agent that said "idle".
 		 */
 		activity?: SessionActivity | null;
+		/** When the host reported `activity`, in epoch seconds by its own clock: what the elapsed time is told from (`hostNow`). */
+		reportedAt?: number | null;
 		/**
 		 * The workflow run that holds this pane's session (`slotRun`), or none. Its chip (the run's
 		 * subject, else its workflow's name) and the tags it set are drawn before the person's own tags,
@@ -309,6 +312,7 @@
 		readOnly = false,
 		agentUpdate = null,
 		activity = null,
+		reportedAt = null,
 		run: runProp = null,
 	}: Props = $props();
 
@@ -832,7 +836,7 @@
 	$effect(() => { if (!cutOff) refusals = 0; });
 	const updating = $derived(agentUpdate !== null && !cutOff);
 
-	// The clock the activity's elapsed time is read against. It ticks only while there is an
+	// The clock the activity's elapsed time is read against where the host's own is not known. It ticks only while there is an
 	// activity to time, and slowly: the title says minutes, never seconds.
 	let activityNow = $state(Date.now());
 	$effect(() => {
@@ -841,7 +845,7 @@
 		const timer = setInterval(() => (activityNow = Date.now()), 15_000);
 		return () => clearInterval(timer);
 	});
-	const activityView = $derived(describeActivity(activity, activityNow));
+	const activityView = $derived(describeActivity(activity, hostNow(reportedAt, activityNow)));
 	const activityWord = $derived(activityView ? wordOf(activityView, t) : '');
 	// Model and effort only while an AI CLI is there; the elapsed time for every state worth timing.
 	const activityMeta = $derived(activityView ? metaOf(activityView, t) : '');

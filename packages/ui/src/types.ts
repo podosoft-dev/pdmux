@@ -122,6 +122,8 @@ export interface HostDetail {
 /** A host as the terminal target picker needs it. */
 export interface PickerHost {
 	nativeSessions?: boolean;
+	/** When the host made its last report, in epoch seconds by its own clock (`hostNow`). */
+	reportedAt?: number | null;
 	/**
 	 * One short word the app puts on the host's chip, with the sentence for its tooltip: the team a shared
 	 * host comes through and its level. The picker draws it; the words are the app's.

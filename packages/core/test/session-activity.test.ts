@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
-import { countActivity, describeActivity, isFreeSession, sessionPhase, slotActivity, type GridHost, type TerminalSlot } from '../src/index.js';
+import { countActivity, describeActivity, hostNow, isFreeSession, sessionPhase, slotActivity, type GridHost, type TerminalSlot } from '../src/index.js';
 
 const NOW = 1_784_000_000_000;
 const since = NOW / 1000 - 185;
 
 describe('session activity', () => {
+	it.each([['3 minutes behind', 180], ['3 minutes ahead', -180]])('[TC-PDAUTO-556] how long a session has been in a state is told by its host, whose clock is %s', (_name, behind) => {
+		const reportedAt = NOW / 1000 - behind;
+		const view = (agoSec: number) => describeActivity({ state: 'waiting', profile: 'claude', since: reportedAt - agoSec }, hostNow(reportedAt, NOW));
+		expect(view(10)?.age).toMatchObject({ known: true, unit: 'now' });
+		expect(view(240)?.age).toMatchObject({ unit: 'minute', value: 4 });
+		// A server that does not say when the host reported: the reader's own clock, as before.
+		for (const unknown of [null, undefined]) expect(hostNow(unknown, NOW)).toBe(NOW);
+	});
+
 	it('[TC-PDAUTO-011] an AI CLI reads by its tone, name, model and time in the state', () => {
 		const view = describeActivity({ state: 'busy', source: 'hook', profile: 'claude', program: 'claude', since, model: 'Opus 5.5', effort: 'xhigh' }, NOW);
 		expect(view).toMatchObject({ tone: 'working', program: 'Claude', ai: true, model: 'Opus 5.5', effort: 'xhigh' });

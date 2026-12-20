@@ -90,6 +90,11 @@ export interface HostView {
    * `activity` is; null before the first one. For how long ago something was there, whatever the two clocks say.
    */
   reportedAt: number | null;
+  /**
+   * How far the host's clock is behind the server's, in ms (negative: ahead); 0 when they agree, null before the first
+   * report. To compare a time of the host's with one of the server's (`host-clock.ts`, `viewClock`).
+   */
+  clockBehindMs: number | null;
   /** Live sessions; a tmux session renamed through pdmux lists the names it had (`SessionRenames`). */
   sessions: HostSession[];
   /**
@@ -210,6 +215,8 @@ export function toHostView(
     heartbeatSec: number;
     now: number;
     connected: boolean;
+    /** `HostView.clockBehindMs`, from the only side that knows when the reports arrived. */
+    clockBehindMs?: number | null;
 	terminal?: AgentTerminalAbility;
     /**
      * Resolved by the caller, which is the only side that can ask the release
@@ -252,6 +259,7 @@ export function toHostView(
 	terminal: options.terminal ?? { nativeSessions: false, screenProtocol: 0 },
     resource: heartbeat?.resource ?? null,
     reportedAt: heartbeat?.ts ?? null,
+    clockBehindMs: options.clockBehindMs ?? null,
     sessions: options.annotateSessions ? options.annotateSessions(heartbeat?.sessions ?? []) : heartbeat?.sessions ?? [],
     usage: withAccounts(heartbeat?.usage ?? [], host.accountLabels),
     accountLabels: normalizeAccountLabels(host.accountLabels),

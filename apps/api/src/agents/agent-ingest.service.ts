@@ -2,6 +2,7 @@ import { ProductLogger } from "../logging/product-logger";
 import { agentUpstreamSchema, safeParse, type AgentLocalRequest, type AgentUpstream, type DispatchResult, type MuxSession, type AgentUsage, type SessionNotice } from "@pdmux/protocol";
 import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { GitIngestService } from "../git/git-ingest.service";
+import { viewClock, type HostClock } from "../hosts/host-clock";
 import { HostsService } from "../hosts/hosts.service";
 import { MetricsService } from "../metrics/metrics.service";
 import type { NoteBeatHost } from "../notes/note-waiting";
@@ -27,7 +28,8 @@ export type IngestOutcome =
 /** The part of the session dispatch service the ingest path feeds. */
 export interface IngestDispatches {
   settle(hostId: string, result: DispatchResult): Promise<void>;
-  noteHeartbeat(hostId: string, sessions: MuxSession[]): Promise<void>;
+  /** `clock`: the host's beside the server's, for the times in `sessions`. */
+  noteHeartbeat(hostId: string, sessions: MuxSession[], clock: HostClock): Promise<void>;
 }
 
 /** The work claims (`claims/claims.service.ts`): a claim ends with its session. */
@@ -48,8 +50,8 @@ export interface IngestLocal {
 
 /** The session and usage detectors (`notifications/session-notices.ts`). */
 export interface IngestNotices {
-  /** `programNotices` is the beat's `notices` (`SessionNotice`), absent from agents older than the field. */
-  noteHeartbeat(host: { id: string; label: string; organizationId: string }, sessions: MuxSession[], usage: AgentUsage[], programNotices?: readonly SessionNotice[]): Promise<void>;
+  /** `programNotices` is the beat's `notices` (`SessionNotice`), absent from agents older than the field. `reportedAt` is the beat's own time. */
+  noteHeartbeat(host: { id: string; label: string; organizationId: string; reportedAt: number }, sessions: MuxSession[], usage: AgentUsage[], programNotices?: readonly SessionNotice[]): Promise<void>;
 }
 
 export class AgentIngestService {
@@ -205,7 +207,7 @@ export class AgentIngestService {
         this.events.publish({ type: "host.heartbeat", hostId });
         // A person typing into a leased session ends that lease's dispatches.
         // Best effort: a failed lease check must not cost the host its heartbeat.
-        await this.dispatches?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? []).catch((error: unknown) => {
+        await this.dispatches?.noteHeartbeat(hostId, frame.heartbeat.sessions ?? [], viewClock({ clockBehindMs: this.hosts.clockBehind(hostId) })).catch((error: unknown) => {
           this.logger.warn(`Check leases failed host=${hostId}: ${String(error)}`);
         });
         // A claim ends with its session; the same rules as the automation above, and best effort too.
@@ -224,7 +226,7 @@ export class AgentIngestService {
           });
         }
         // Best effort too: a notification is never worth a heartbeat.
-        await this.notices?.noteHeartbeat(host, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], frame.heartbeat.notices).catch((error: unknown) => {
+        await this.notices?.noteHeartbeat(beat, frame.heartbeat.sessions ?? [], frame.heartbeat.usage ?? [], frame.heartbeat.notices).catch((error: unknown) => {
           this.logger.warn(`Check session notices failed host=${hostId}: ${String(error)}`);
         });
         return { ok: true, type: "heartbeat", sampled: sample !== null };

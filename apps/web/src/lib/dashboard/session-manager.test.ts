@@ -39,6 +39,12 @@ describe("[TC-PDAUTO-012] session status in the session manager", () => {
     expect(rows[0]?.activity).toMatchObject({ program: "Claude", model: "Opus 5.5" });
   });
 
+  it.each([["3 minutes behind", 180], ["3 minutes ahead", -180]])("[TC-PDAUTO-556] tells how long a session has waited by its host's clock, %s", (_name, behind) => {
+    const reportedAt = NOW / 1000 - behind;
+    const waiting = { ...hosts[0], reportedAt, sessions: [{ name: "work", attached: 0, activity: { state: "waiting", profile: "claude", since: reportedAt - 240 } }] } as unknown as HostView;
+    expect(managedSessions([waiting], "", "", NOW)[0]?.activity?.age).toMatchObject({ known: true, unit: "minute", value: 4 });
+  });
+
   it("finds the empty shells, and only on hosts that can take work", () => {
     expect(managedSessions(hosts, "", "free", NOW).map(row => row.name)).toEqual(["spare"]);
     expect(managedSessions(hosts, "", "attention", NOW).map(row => row.name)).toEqual(["work"]);

@@ -9,7 +9,7 @@
    */
   import { onDestroy, onMount, untrack } from "svelte";
   import { CommitDetail, GitGraph, GitRefPanel, SplitHandle, type Translate } from "@pdmux/ui";
-  import { UNCOMMITTED, feedAge, remoteComparison, normalizeDiffFilePaths } from "@pdmux/core";
+  import { UNCOMMITTED, remoteComparison, normalizeDiffFilePaths } from "@pdmux/core";
   import * as Select from "#lib/components/ui/select/index.js";
   import SelectName from "#lib/components/select-name.svelte";
   import * as Tabs from "#lib/components/ui/tabs/index.js";
@@ -28,7 +28,7 @@
   import InfoHint from "./info-hint.svelte";
   import { codeMessage } from "../wording";
   import type { GitDock } from "../git-dock.svelte";
-  import { dockEmptyReason } from "../git-roots";
+  import { dockEmptyReason, snapshotAge } from "../git-roots";
   import { graphCommits, refInputs, repoHead, uncommittedFor, workingDiffFiles } from "../map";
   import type { HostView } from "../types";
 
@@ -182,12 +182,12 @@
     else next.add(path);
     closedDirs = next;
   }
+  const selectedHost = $derived(hosts.find((host) => host.id === dock.hostId));
+
   // `feedAge` rather than a local subtraction: it already buckets on raw milliseconds
   // (rounding first made a 30-second-old snapshot claim to be a minute behind) and it
   // already decides that an unknown timestamp is a warning rather than a zero.
-  const age = $derived(
-    feedAge(repo?.lastSnapshotAt ? Date.parse(repo.lastSnapshotAt) / 1000 : null, dock.now),
-  );
+  const age = $derived(snapshotAge(repo, selectedHost, dock.now));
   const freshText = $derived.by(() => {
     if (busy) return i18n.t.dash.git.collecting;
     if (!age.known) return i18n.t.dash.git.neverCollected;
@@ -220,7 +220,6 @@
     return i18n.t.dash.git.remoteSame;
   }
 
-  const selectedHost = $derived(hosts.find((host) => host.id === dock.hostId));
   const hostName = $derived(selectedHost?.label ?? i18n.t.dash.git.noHost);
   /**
    * ⚠ ONE SENTENCE USED TO COVER THREE SITUATIONS and it was only true for one of

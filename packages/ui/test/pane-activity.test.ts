@@ -99,6 +99,20 @@ describe('[TC-PDAUTO-011] a pane title says what its session is doing', () => {
 		expect(chip(view.container)).toBeNull();
 	});
 
+	it.each([['3 minutes behind', 180], ['3 minutes ahead', -180]])('[TC-PDAUTO-556] tells how long by the clock of the host, %s', async (_name, behind) => {
+		const reportedAt = nowSeconds() - behind;
+		const sessions = [{ backend: 'tmux' as const, tmuxId: '$1', name: 'work', activity: { state: 'waiting', profile: 'claude', since: reportedAt - 480 } }];
+		const hosts = [{ id: 'h1', name: 'alpha', online: true, reportedAt, sessions }];
+		const eight = words.minutes.replace('{n}', '8');
+		const layout = { mode: 'tab', page: 0, slots: [{ id: 'a', hostId: 'h1', kind: 'attach', session: 'work', tmuxId: '$1' }] } as TerminalLayout;
+		const grid = render(TerminalGrid, { props: { layout, hosts, adapter, createSurface: () => surface, t } });
+		await tick();
+		expect(chip(grid.container)?.getAttribute('aria-label')).toContain(eight);
+		const picker = render(TerminalTargetPicker, { props: { hosts, t } });
+		await tick();
+		expect(picker.container.querySelector('.pdmux-pick-activity')?.getAttribute('title')).toContain(eight);
+	});
+
 	it('takes the activity of the session each grid pane shows', async () => {
 		const layout: TerminalLayout = { mode: 'split2', page: 0, slots: [
 			{ id: 'a', hostId: 'h1', kind: 'attach', session: 'work', tmuxId: '$1' },

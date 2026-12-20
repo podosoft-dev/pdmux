@@ -236,6 +236,8 @@ export interface GridHost {
 	online: boolean;
 	nativeSessions?: boolean;
 	sessions?: readonly GridSession[];
+	/** When the host made the report `sessions` is from, in epoch seconds by its own clock (`hostNow`). */
+	reportedAt?: number | null;
 	/**
 	 * The host's agent is replacing itself right now: its terminals drop and come back on
 	 * the new build, and every pane on the host says so. `phase` is the agent's own report
