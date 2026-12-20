@@ -9,6 +9,7 @@ const REASONS = [
   { code: "OWNER_LIMIT", limit: 5, open: 5 },
   { code: "WORKFLOW_LIMIT", limit: 2, open: 2 },
   { code: "WORKFLOWS_OFF" },
+  { code: "DRAINING" },
 ] as const;
 const run = (id: string, extra: Record<string, unknown> = {}) => ({
   id, workflowId: "w1", workflowName: LONG, version: 3, revision: 4, status: "queued", trigger: "manual", code: null, message: null, ownerId: "owner", ownerName: "Owner", startedByName: "Owner",
@@ -32,6 +33,7 @@ async function runPage(page: Page, query: string, view: Record<string, unknown>)
 const sentence = (name: string, reason: (typeof REASONS)[number]): string => {
   const copy = lang(name).workflows.queueReason;
   if (reason.code === "WORKFLOWS_OFF") return copy.workflowsOff;
+  if (reason.code === "DRAINING") return copy.draining;
   return (reason.code === "OWNER_LIMIT" ? copy.ownerLimit : copy.workflowLimit).replace("{limit}", String(reason.limit)).replace("{open}", String(reason.open));
 };
 
@@ -76,9 +78,9 @@ for (const size of [{ name: "desktop", width: 1440, height: 900 }, { name: "phon
     await page.route("**/api/**", (route) => route.fulfill({ json: { runs, quietHidden: 0 } }));
     await page.goto("/?part=runs&lang=en");
     const said = page.getByTestId("workflow-run-queue-reason");
-    await expect(said).toHaveCount(3);
+    await expect(said).toHaveCount(REASONS.length);
     for (const [n, reason] of REASONS.entries()) await expect(said.nth(n)).toHaveText(sentence("en", reason));
-    for (let n = 0; n < 3; n++) {
+    for (let n = 0; n < REASONS.length; n++) {
       const box = (await said.nth(n).boundingBox())!;
       expect(box.x + box.width).toBeLessThanOrEqual(size.width + 0.5);
       expect(box.height).toBeGreaterThan(12);

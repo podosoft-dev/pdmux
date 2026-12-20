@@ -8,7 +8,7 @@ import type { WorkflowMember } from "./approval-facts";
 import type { StepConversationView } from "./conversation";
 import type { LiveStepView } from "./live-output";
 import type { NodeRunRequest } from "./node-run-view";
-import type { LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary, WorkflowTypedSinceEnd } from "./types";
+import type { DrainView, LockGroupView, TraceView, WebhookCredentials, WorkflowApprovalView, WorkflowDetail, WorkflowRunDetail, WorkflowRunEdit, WorkflowRunStatus, WorkflowRunView, WorkflowSummary, WorkflowTypedSinceEnd } from "./types";
 
 type RunPage = { runs: WorkflowRunView[]; quietHidden?: number };
 const runPage = (page: RunPage): { runs: WorkflowRunView[]; quietHidden: number } => ({ runs: page.runs, quietHidden: page.quietHidden ?? 0 });
@@ -19,6 +19,9 @@ const seenTyping = (typed: readonly WorkflowTypedSinceEnd[]): { typed?: Array<{ 
   typed.length > 0 ? { typed: typed.map((one) => ({ nodeId: one.nodeId, seen: one.typedAt })) } : {};
 
 export const workflowsApi = {
+  /** Holding new runs back on the whole server: a server administrator's. */
+  drain: async (): Promise<DrainView> => (await api.get<{ drain: DrainView }>("/workflows/drain")).drain,
+  setDrain: async (draining: boolean): Promise<DrainView> => (await api.put<{ drain: DrainView }>("/workflows/drain", { draining })).drain,
   list: async (period?: number): Promise<WorkflowSummary[]> => (await api.get<{ workflows: WorkflowSummary[] }>(period ? `/workflows?period=${period}` : "/workflows")).workflows,
   get: async (id: string): Promise<WorkflowDetail> => (await api.get<{ workflow: WorkflowDetail }>(`/workflows/${id}`)).workflow,
   create: (definition: WorkflowDefinition): Promise<WorkflowDetail> => api.post<WorkflowDetail>("/workflows", { definition }),

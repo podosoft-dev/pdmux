@@ -21,6 +21,7 @@
   import SessionActions from "../../src/lib/workflows/components/session-actions.svelte";
   import WorkflowSettings from "../../src/lib/workflows/components/workflow-settings.svelte";
   import WorkflowRuns from "../../src/lib/workflows/components/workflow-runs.svelte";
+  import WorkflowDrain from "../../src/lib/workflows/components/workflow-drain.svelte";
   import WorkflowPaused from "../../src/lib/workflows/components/workflow-paused.svelte";
   import { getI18n } from "../../src/lib/i18n/index.js";
   import { WorkflowEditor } from "../../src/lib/workflows/editor-state.svelte";
@@ -135,6 +136,13 @@
     </div>
     <output class="sr-only" data-testid="started">{started}</output>
   </main>
+{:else if query.get("part") === "drain"}
+  <main class="bg-background text-foreground min-h-dvh min-w-0 px-4 pb-4" data-testid="part"><WorkflowDrain /></main>
+{:else if query.get("part") === "admin-settings"}
+  <!-- The route's own page, loaded only here: its registry brings every module's settings with it. -->
+  {#await import("../../src/routes/(admin)/admin/settings/+page.svelte") then { default: AdminSettings }}
+    <main class="bg-background text-foreground min-h-dvh min-w-0 p-4" data-testid="part"><AdminSettings data={{ capabilities: { appFlags: {} } as never, authConfig: null, require2fa: false }} /></main>
+  {/await}
 {:else if query.get("part") === "pause-settings"}
   <main class="bg-background text-foreground grid max-w-2xl min-w-0 gap-4 p-4" data-testid="part">
     <PauseSettings value={pauseOn} editable problems={[]} onChange={(next) => (pauseOn = next)} />

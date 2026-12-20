@@ -82,6 +82,22 @@ the table above.
 
 Pin `PDMUX_VERSION` to an exact release. Back up PostgreSQL and the deployment `.env` before changing
 it; `BETTER_AUTH_SECRET` in that file is required to decrypt stored OAuth and SMTP credentials.
+
+**If workflows run on this server, let them end first** ([WORKFLOWS.md](WORKFLOWS.md) §5.11). An upgrade ends the commands and
+AI questions whose answers the API is waiting for, and afterwards the agents update themselves, which ends the commands they run
+(§2-3).
+
+1. On the admin settings page, under *Application*, turn on *Hold new runs back before an upgrade*. New runs wait in the queue.
+2. Wait until it says *Ready*. Runs that wait for a person do not hold it up and go on after the upgrade. If it says that
+   automation is paused or workflows are switched off, undo that first: what is under way cannot end until then.
+3. Upgrade as below. The switch stays on over the restart.
+4. When the new release answers and the agents are back and updated, turn the switch off. The waiting runs start, oldest first.
+
+⚠ **Nothing turns it off for you.** Forgotten, it keeps every workflow of every organization waiting. A run that cannot end in the
+time you have can be cancelled on its page; its clean-up then still has to end.
+
+While the API is down no webhook is received: a sender that does not try again loses that delivery, with or without this switch.
+
 For the supplied single-host Compose deployment, upgrade in this order:
 
 ```bash
@@ -785,12 +801,13 @@ back and the worker completed a job 0.5 s after readiness.
 
 ## 6. Upgrading
 
-- **The server**: migrate, then replace the containers. The protocol is additive, so **older agents
-  keep connecting**. Pushing a release tag makes CI build both images, and a person approves the plan
+- **The server**: hold new workflow runs back until the ones under way have ended (§1-2), migrate, then replace the
+  containers. The protocol is additive, so **older agents keep connecting**. Pushing a release tag makes CI build both images, and a person approves the plan
   before it rolls out. There is a separate path for pushing local build output into a running container
   to check something during development, and that is **not a release** — the image tag is unchanged, so
   the deployment runs code that differs from its tag, and the status query reports that fact.
-- **The agent**: the card's Agent column says which hosts are behind, and replacing them is done **from
+- **The agent**: a restart ends the workflow command the agent runs, so hold new runs back first (§1-2) when you update or
+  restart agents by hand. The card's Agent column says which hosts are behind, and replacing them is done **from
   the dashboard** — no logging into the host. Roll one at a time (row menu → Update agent) or in a
   batch, and a batch **will not even start** without a canary already running that build, stopping at
   three concurrent or two failures. Each agent verifies the candidate before swapping and **rolls itself

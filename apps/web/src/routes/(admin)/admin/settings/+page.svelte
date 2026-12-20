@@ -23,6 +23,7 @@
   import GeneralSettings from "./general-settings.svelte";
   import AppearanceCard from "#lib/components/settings/appearance-card.svelte";
   import { moduleSettingsSections } from "#lib/admin/registry.svelte.js";
+  import WorkflowDrain from "#lib/workflows/components/workflow-drain.svelte";
   import { toast } from "svelte-sonner";
   import { api } from "#lib/api.js";
   import InfoHint, { focusPastHint } from "#lib/dashboard/components/info-hint.svelte";
@@ -343,6 +344,7 @@
     {#each moduleSettingsSections as s (s.value)}
       <Tabs.Content value={s.value} class="mt-6">
         <s.component />
+        {#if s.value === "application"}<WorkflowDrain />{/if}
       </Tabs.Content>
     {/each}
   </Tabs.Root>

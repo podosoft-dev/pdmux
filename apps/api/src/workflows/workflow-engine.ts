@@ -180,6 +180,8 @@ import { skipBranch } from "./skip-branch";
 import { phaseOf } from "./step-phase";
 import { acknowledgedUpTo, heldPicks, lastPick, leasesToRelease, pickedSession, pickOfLease, pickRowOf, releasedLeases, stoppedLease, stoppedLeases, takenAt, unseenTyping, type SeenTyping, type StoppedLease, type TypedSinceEnd } from "./run-leases";
 import { noPlace, noPlaceRefusal, placeHolders, takePlace, type StartLimits } from "./run-places";
+import { drainEndOf, drainRefusal, NEVER_DRAINED, NOT_DRAINING, type DrainState, type DrainSwitch } from "./drain-switch";
+import { leaveLines } from "./workflow-drain";
 import { leaveHeldLines, pauseReason, pausesAfter, switchOff, wakeable } from "./workflow-pause";
 import { hasActed, nodeActs, noticeHoldOf, runOnlyChecked } from "./run-acts";
 import type { PatternEvaluator, PatternVerdict } from "./pattern-evaluator";
@@ -219,6 +221,8 @@ export const OWNER_RUN_CAP = 5;
 /** Why a queued run waits and does not start (`queueReasons`). The numbers are what a person may be told. */
 export type QueueReason =
   | { code: "WORKFLOWS_OFF" }
+  /** The server drains (`workflow-drain.ts`): it starts when an administrator ends that. */
+  | { code: "DRAINING" }
   | { code: "OWNER_LIMIT"; limit: number; open: number }
   | { code: "WORKFLOW_LIMIT"; limit: number; open: number };
 /** A host's command slots for workflow steps; at most the agent's own `execSlots`. */
@@ -543,6 +547,8 @@ export interface EngineDependencies {
   /** Matches the patterns an author or an outside input supplies, off the main thread and under a deadline. */
   patterns: PatternEvaluator;
   flags: { workflows(): Promise<boolean>; automation(): Promise<boolean> };
+  /** The server's drain (`workflow-drain.ts`); absent, nothing holds new runs back. */
+  drain?: Pick<DrainSwitch, "read">;
   audit(entry: AuditEntry): void;
   /** The scope's named HTTP connections; absent, an `http.request` step fails saying so. */
   connections?: { resolve(organizationId: string, name: string): Promise<ResolvedConnection | null> };
@@ -1732,10 +1738,13 @@ export class WorkflowEngine {
     // Off, or the owner is at their limit: the run stays queued. A finishing run or the
     // sweeper wakes it; start jobs run one at a time, so the owner's count below holds.
     if (!(await this.deps.flags.workflows())) return;
+    const drain = await this.drain();
+    // Kept in the queue, where `drainTurned` finds it.
+    if (drain.on) return;
     const { definition } = await this.runDefinition(run);
     // ⚠ A RUN IN CLEAN-UP STILL COUNTS. Its clean-up resets what the run touched; a run that
     // started beside it (with `maxRuns: 1`, the one run allowed) would work on a half-reset host.
-    const limits = { maxRuns: maxRunsFor(run, definition) };
+    const limits = { maxRuns: maxRunsFor(run, definition), ...this.serverLimit() };
     if ((await this.ownerFull(run)) || (await noPlace(this.repos.runs, run, limits))) {
       // Held back by something other than its lock group: it does not stand in the group's line meanwhile.
       await this.leaveLine(run);
@@ -1748,7 +1757,7 @@ export class WorkflowEngine {
     }
     // ⚠ THE PLACE IS TAKEN HERE, with the count in the same statement; the read above only spares the work.
     const patch = { status: "running", revision: run.revision + 1, ownerTier: tier, startedAt: this.date(), updatedAt: this.date(), ...(await this.startDue(run, definition)) } as const;
-    const group = groupOfRun(run, definition);
+    const group = groupOfRun(run, definition, drainEndOf(drain));
     if (group) {
       const tried = await startInGroup(this.repos.runs, run, limits, group, patch, this.date());
       if (tried === "busy") await this.finishRun(run, "cancelled", "GROUP_BUSY", `The lock group ${group.name} was taken, and this workflow does not wait for it`, run.revision);
@@ -1813,7 +1822,7 @@ export class WorkflowEngine {
   }
 
   /**
-   * Why each queued run among `runs` is not running: the same three checks the start makes, in its order. A run in its lock group's line
+   * Why each queued run among `runs` is not running: the same checks the start makes, in its order. A run in its lock group's line
    * is left out (its own wait is shown); so is a queued run nothing holds back, which starts on the next job.
    */
   async queueReasons(runs: ReadonlyArray<WorkflowRun>): Promise<Map<string, QueueReason>> {
@@ -1822,6 +1831,10 @@ export class WorkflowEngine {
     if (waiting.length === 0) return reasons;
     if (!(await this.deps.flags.workflows())) {
       for (const run of waiting) reasons.set(run.id, { code: "WORKFLOWS_OFF" });
+      return reasons;
+    }
+    if ((await this.drain()).on) {
+      for (const run of waiting) reasons.set(run.id, { code: "DRAINING" });
       return reasons;
     }
     const owners = new Map<string, number>();
@@ -1844,6 +1857,33 @@ export class WorkflowEngine {
     return reasons;
   }
 
+  // ---------------------------------------------------------------- the server's drain (`workflow-drain.ts`)
+
+  private async drain(): Promise<DrainState> {
+    return (await this.deps.drain?.read()) ?? NEVER_DRAINED;
+  }
+
+  /** The drain's condition for the statement that starts a run. */
+  private serverLimit(): Pick<StartLimits, "server"> {
+    return this.deps.drain ? { server: NOT_DRAINING } : {};
+  }
+
+  /** When the server's last drain ended: a run recorded by then was held back by it. */
+  async drainEnd(): Promise<Date | null> {
+    return drainEndOf(await this.drain());
+  }
+
+  /**
+   * A person turned the drain. On: nobody stands in a lock group's line meanwhile, where a wait runs out. Off: every queued run
+   * looks again, oldest first. One this server does not get to is found by the minute's sweep.
+   */
+  async drainTurned(on: boolean): Promise<void> {
+    if (on) await leaveLines(this.repos.runs);
+    else for (const run of await wakeable(this.repos.runs).addOrderBy("run.id", "ASC").select(["run.id", "run.revision", "run.createdAt"]).getMany()) await this.wakeRun(run);
+    const waiting = await this.repos.runs.createQueryBuilder("run").select("run.organizationId", "id").distinct(true).where(`"run"."status" = 'queued'`).getRawMany<{ id: string }>();
+    for (const { id } of waiting) this.changed(id);
+  }
+
   /** Takes a queued run out of its lock group's line; whoever stood behind it looks again. */
   private async leaveLine(run: WorkflowRun): Promise<void> {
     if (!run.lockWaiting || !run.lockGroup) return;
@@ -1864,10 +1904,12 @@ export class WorkflowEngine {
   async startNow(run: WorkflowRun, expected: number, by: RunActor): Promise<{ run: WorkflowRun; ahead: string[] }> {
     this.expectRevision(run, expected);
     const use = groupUseOf(run);
+    // Before the line: the drain took it out of there.
+    if (run.status === "queued" && (await this.drain()).on) throw drainRefusal(run.revision);
     if (run.status !== "queued" || !run.lockWaiting || !use) throw new AppException("GROUP_NOT_WAITING", "This run is not waiting for its lock group", 409, { revision: run.revision });
     const { definition } = await this.runDefinition(run);
     if (await this.ownerFull(run)) throw new AppException("OWNER_RUN_LIMIT", `The workflow's owner already has ${OWNER_RUN_CAP} runs going; try again once one of them has ended`, 409, { revision: run.revision });
-    const limits = { maxRuns: definition.concurrency?.maxRuns ?? null };
+    const limits = { maxRuns: definition.concurrency?.maxRuns ?? null, ...this.serverLimit() };
     const full = await noPlaceRefusal(this.repos.runs, run, limits);
     if (full) throw full;
     const tier = await this.deps.authority.ceilingFor(run.ownerId, run.organizationId);
@@ -1891,11 +1933,14 @@ export class WorkflowEngine {
   private async sweepGroups(): Promise<void> {
     // With workflows turned off nothing can start, so nobody is at fault for waiting.
     if (!(await this.deps.flags.workflows())) return;
+    const drain = await this.drain();
+    // One that got in line while the drain was being turned on.
+    if (drain.on) return leaveLines(this.repos.runs);
     await leaveHeldLines(this.repos.runs);
     for (const { organizationId, name } of await groupsInLine(this.repos.runs)) {
       for (const run of await this.repos.runs.find({ where: { organizationId, lockGroup: name, status: "queued", lockWaiting: true }, order: { lockWaitSince: "ASC" }, take: 200 })) {
         const definition = await this.runDefinition(run).then((read) => read.definition, () => null);
-        const group = groupOfRun(run, definition);
+        const group = groupOfRun(run, definition, drainEndOf(drain));
         const waited = this.now() - waitingSince(run).getTime();
         if (!group) continue;
         if (waited >= group.waitMinutes * 60_000) {
@@ -2718,7 +2763,7 @@ export class WorkflowEngine {
     const patch = runPatch({ ...fields, changes, revision: expected + 1, updatedAt: this.date() });
     if (limits) {
       if (!(await takePlace(this.repos.runs, run, { status: run.status, revision: expected }, limits, patch))) {
-        throw (await noRoomRefusal(this.repos.runs, run, limits)) ?? (await this.conflict(run.id));
+        throw (await this.drain()).on ? drainRefusal(run.revision) : ((await noRoomRefusal(this.repos.runs, run, limits)) ?? (await this.conflict(run.id)));
       }
       this.changed(run.organizationId);
       return;
@@ -2793,8 +2838,10 @@ export class WorkflowEngine {
    */
   private async reopen(run: WorkflowRun, steps: WorkflowStep[], expected: number, by: RunActor, change: Omit<WorkflowRunChange, "at" | "byId" | "byName" | "revision">, seen: readonly SeenTyping[]): Promise<void> {
     const limits = run.status === "failed"
-      ? { maxRuns: maxRunsFor(run, (await this.runDefinition(run)).definition), group: groupFree(run.organizationId, groupUseOf(run), "last") }
+      ? { maxRuns: maxRunsFor(run, (await this.runDefinition(run)).definition), group: groupFree(run.organizationId, groupUseOf(run), "last"), ...this.serverLimit() }
       : undefined;
+    // ⚠ A FAILED RUN THAT OPENS AGAIN IS A START. One that needs attention is still under way, and goes on.
+    if (limits && (await this.drain()).on) throw drainRefusal(run.revision);
     const refused = limits ? await noRoomRefusal(this.repos.runs, run, limits) : null;
     if (refused) throw refused;
     const typed = await this.expectRead(run, steps, seen);
@@ -6398,7 +6445,7 @@ export class WorkflowEngine {
     if (run.lockGroup) await this.wakeGroup(run.organizationId, run.lockGroup);
   }
 
-  private async wakeRun(run: WorkflowRun): Promise<void> {
+  private async wakeRun(run: Pick<WorkflowRun, "id" | "revision">): Promise<void> {
     const moved = await this.repos.runs.update({ id: run.id, status: "queued", revision: run.revision }, { revision: run.revision + 1, updatedAt: this.date() });
     if (moved.affected) await this.enqueue(FLOW_START_JOB, { runId: run.id }, { deduplicationKey: `run:${run.id}:rev:${run.revision + 1}` });
   }
@@ -6623,9 +6670,8 @@ export class WorkflowEngine {
     }
     await this.agentRuns.sweep();
     await this.sweepGroups();
-    for (const run of await wakeable(this.repos.runs).andWhere("run.updatedAt < :stale", { stale }).take(100).getMany()) {
-      await this.wakeRun(run);
-    }
+    const startable = (await this.drain()).on ? [] : await wakeable(this.repos.runs).andWhere("run.updatedAt < :stale", { stale }).take(100).getMany();
+    for (const run of startable) await this.wakeRun(run);
     // A running run with nothing in flight lost its advance: move it on.
     for (const run of await this.repos.runs.find({ where: { status: "running", updatedAt: LessThan(stale) }, take: 100 })) {
       // A repeat group waits for its steps; it is not in flight itself.

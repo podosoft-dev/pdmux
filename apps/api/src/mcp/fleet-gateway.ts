@@ -28,6 +28,7 @@ import type {
   NotifyTargetInput,
   PdmuxFleetGateway,
   PdmuxTier,
+  ServerDrain,
   VmCreateRequest,
   SessionCreated,
   SessionKey,
@@ -74,6 +75,7 @@ import type { WorkflowRunStatus } from "../workflows/workflow.entity";
 import { approvalForReadKey, definitionForReadKey, runForReadKey, runsForReader, workflowForReadKey } from "../workflows/run-redaction";
 import { runForReader, type WorkflowActor, type WorkflowsService } from "../workflows/workflows.service";
 import { readsHostPaths } from "../hosts/host-view";
+import { drainAudit, type WorkflowDrain } from "../workflows/workflow-drain";
 import { assertTraceCaller, MCP_TRACE_METER, subjectGiven, traceGivenOf } from "../workflows/trace-input";
 import type { McpAuthorityService } from "./mcp-authority.service";
 import { activityBrief, enrollmentReport, metricsReport, sessionsReport, sessionSwitches, usageReport } from "./host-reports";
@@ -206,6 +208,8 @@ export interface FleetWorkflowTools {
     | "runManual" | "continueRun" | "continuePreview" | "listRuns" | "listRunsPage" | "getRun" | "cancelRun" | "editRun" | "pauseRun" | "resumeRun" | "retryStep" | "skipStep" | "pendingApprovals" | "trace"
     | "decide"
   >;
+  /** Holding new runs back on the whole server (`workflow-drain.ts`); absent where nothing drains it. */
+  drain?: Pick<WorkflowDrain, "view" | "turn">;
   /** `workflowsEnabled`: starting anything needs it, as on the routes; reading and changing do not. */
   enabled: () => Promise<boolean>;
   programs: Pick<AiProgramsService, "catalog">;
@@ -1328,6 +1332,25 @@ export class ApiFleetGateway implements PdmuxFleetGateway {
     const saved = await this.flagStore.setMany(flagUpdate(update));
     this.deps.audit({ tool: "app_flags_set", target: { type: "app-settings", id: "flags" }, metadata: { flags: update } });
     return flagsReport(saved);
+  }
+
+  private get serverDrain(): Pick<WorkflowDrain, "view" | "turn"> {
+    const drain = this.workflows.drain;
+    if (!drain) throw Object.assign(new Error("This server has no drain"), { code: "ADMIN_TOOLS_UNAVAILABLE" });
+    return drain;
+  }
+
+  /** ⚠ ALSO THE READ IS A SERVER ADMINISTRATOR'S: its counts are of every fleet's runs, as on `GET /workflows/drain`. */
+  async workflowDrain(): Promise<ServerDrain> {
+    await this.assertServerAdmin("read the server's drain");
+    return this.serverDrain.view();
+  }
+
+  async workflowDrainSet(draining: boolean): Promise<ServerDrain & { changed: boolean }> {
+    await this.assertServerAdmin("drain the server");
+    const { changed, drain } = await this.serverDrain.turn(draining, (await this.workflowActor()).name);
+    if (changed) this.deps.audit({ tool: "workflow_drain_set", target: { type: "app-settings", id: "workflow-drain" }, metadata: { draining, ...drainAudit(drain) } });
+    return { ...drain, changed };
   }
 
   async httpConnectionCreate(input: HttpConnectionCreateInput): Promise<HttpConnectionBrief> {

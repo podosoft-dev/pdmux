@@ -241,6 +241,8 @@ function fakeFleetGateway(): PdmuxFleetGateway & { calls: string[] } {
     httpConnections: () => note("httpConnections", [{ name: "ci", origin: "https://ci.example.test" }]),
     appFlags: () => note("appFlags", { flags: { mcpEnabled: true, automationEnabled: false }, settable: ["automationEnabled"], locked: [{ name: "mcpEnabled", why: "x" }] }),
     appFlagsSet: (update) => note(`appFlagsSet:${JSON.stringify(update)}`, { flags: {}, settable: [], locked: [] }),
+    workflowDrain: () => note("workflowDrain", DRAIN),
+    workflowDrainSet: (draining) => note(`workflowDrainSet:${draining}`, { ...DRAIN, state: draining ? "draining" as const : "off" as const, changed: true }),
     httpConnectionCreate: (input) => note(`httpConnectionCreate:${input.name}`, { id: "c1", name: input.name, baseUrl: input.baseUrl, origin: input.baseUrl, methods: input.methods, headerNames: [], internal: false }),
     httpConnectionUpdate: (name, input) => note(`httpConnectionUpdate:${name}:${JSON.stringify(input)}`, { id: "c1", name, baseUrl: "", origin: "", methods: [], headerNames: input.headerNames ?? [], internal: false }),
     httpConnectionDeletePlan: (name) => note(`httpConnectionDeletePlan:${name}`, { willDestroy: [{ type: "http-connection", label: name }], reversible: false, retryWith: { name, confirm: true } }),
@@ -538,6 +540,8 @@ const FLEET_OPERATE_ADDS = [
   "session_note_send",
   "session_notes_ack",
 ];
+/** A drain with two runs under way, as the server answers it. */
+const DRAIN = { state: "draining" as const, since: "2026-12-19T00:00:00.000Z", by: "Dana", running: 2, cleanups: 0, waitingForPerson: 1, queued: 3, standing: 0, workflowsOff: false };
 const FLEET_ADMIN_ADDS = [
   "automation_defaults_set",
   "fleet_agent_update",
@@ -546,6 +550,8 @@ const FLEET_ADMIN_ADDS = [
   "vm_delete",
   "app_flags_get",
   "app_flags_set",
+  "workflow_drain_get",
+  "workflow_drain_set",
   "http_connection_create",
   "http_connection_update",
   "http_connection_delete",
@@ -1457,6 +1463,21 @@ describe("[TC-PDMCP-074] the application's switches through an admin token", () 
     expect(gateway.calls).toEqual(["appFlags", 'appFlagsSet:{"automationEnabled":true}']);
     const description = (await client.listTools()).tools.find((tool) => tool.name === "app_flags_set")?.description ?? "";
     expect(description).toMatch(/mcpEnabled is refused \(MCP_FLAG_LOCKED\)/);
+  });
+});
+
+describe("[TC-PDAUTO-527] the server's drain through an admin token", () => {
+  it("[TC-PDAUTO-527] reads and turns the drain, and says whose it is and that it stays on", async () => {
+    const { client, gateway } = await connectFleet("admin");
+    expect(body(await client.callTool({ name: "workflow_drain_get", arguments: {} }))).toMatchObject({ state: "draining", running: 2, waitingForPerson: 1 });
+    await client.callTool({ name: "workflow_drain_set", arguments: { draining: false } });
+    // Left out it is refused: no default turns a whole server's runs on or off.
+    expect((await client.callTool({ name: "workflow_drain_set", arguments: {} })).isError).toBe(true);
+    expect(gateway.calls).toEqual(["workflowDrain", "workflowDrainSet:false"]);
+    const set = (await client.listTools()).tools.find((tool) => tool.name === "workflow_drain_set")?.description ?? "";
+    expect(set).toMatch(/until somebody turns it off/);
+    expect(set).toMatch(/must be a server administrator/);
+    expect(set).toMatch(/not workflow runs and are not held back/);
   });
 });
 

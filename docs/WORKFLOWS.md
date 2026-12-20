@@ -21,6 +21,7 @@ arrived — exists because of that.
 | `workflowsEnabled` application flag | server administrator | **off** | off: no run starts (403 `WORKFLOWS_DISABLED`) and no step runs; reading, editing and cancelling still work |
 | `automationEnabled` application flag | server administrator | off | session steps fail with `AUTOMATION_DISABLED` |
 | Pause automation (fleet settings) | fleet administrator | not paused | no new step starts; steps already waiting keep waiting |
+| Hold new runs back (§5.11) | server administrator | off | a new run waits in the queue; runs under way go on to their end |
 | Allow automated input, per session | a member (pane menu); where nobody chose, the organization's default (fleet settings) | **on** | off: `session.pick` never chooses the session, and a step into it is refused (`SESSION_AUTOMATION_OFF`). On by the default alone, it is not chosen either (§4) |
 
 ⚠ **On is not the same as offered.** Input is on for every session by default, but a workflow does not choose a person's
@@ -3659,6 +3660,50 @@ in the editor, saved or not, and shows the choice, the reason, the time and the 
 - **One at a time for a workflow** (`NODE_RUN_BUSY`, 409, with the open run in `details.runId`) and ten a minute for a person.
 - Afterwards the node can be tried again, and no other step; the run cannot be continued (`CONTINUE_NOT_ALLOWED`, 409), changed or skipped past.
 
+### 5.11 Holding new runs back before an upgrade: the drain
+
+An upgrade of the server ends the commands and the AI questions that are waiting for their answer, and a restart of an agent
+ends the command that agent runs. The drain lets what is under way end first. It is one switch for the whole server, on the
+admin settings page under *Application*, for server administrators only: `PUT /workflows/drain` `{ "draining": true }`, or the
+MCP tool `workflow_drain_set`. [OPERATIONS.md](OPERATIONS.md) §1-2 has the steps of an upgrade.
+
+**While it is on**
+
+- **No run starts, whatever started it**: a person, a webhook, a schedule, an event, MCP, *Run from here* (§5.2), one judge by
+  itself (§5.10), another run. The run is accepted and recorded as always and waits as `queued`, with `queueReason`
+  `{ "code": "DRAINING" }` and a sentence in the runs list and on its page. A webhook's sender gets the answer it always gets.
+- **Runs under way go on to their end**, with every further step and their clean-up. A person may still change, pause, resume
+  and cancel them, and try or skip the step of a run that needs attention.
+- **A failed run is not opened again.** Trying or skipping its step would start it (§5.1), so it is refused with
+  `SERVER_DRAINING` (409), and so is starting a run without waiting for its lock group.
+- **The line of a lock group stands still.** A run that waited in one leaves the line, so that its wait does not run out, and
+  gets its place back afterwards.
+
+**`state`** is `draining` while a run or a clean-up is under way and `ready` when none is. Runs that wait for a person are
+counted apart, in `waitingForPerson`, and do not keep it from being ready: one that waits for its start approval or for an
+approval inside it, one that is paused, one that needs attention. None of them has anything running, so an upgrade does not touch
+them. One that had started and gets its answer meanwhile goes on at once, and the state is `draining` again: read it just before
+you upgrade. One whose start is approved waits in the queue like any other.
+A run that waits for a session, a time, an answer from a service or an AI's usage limit is under way. A paused run whose
+command still runs is under way too, and so is an ended run while the AI it started is being stopped.
+
+⚠ **It cannot become ready while what is under way stands still**: workflows switched off on this server (`workflowsOff`), or
+automation paused in an organization (`standing` counts its runs). Nothing moves on there until somebody undoes that.
+
+**When it is turned off**, every waiting run looks for its place again, the oldest first, under the limits it always has: five at
+once for an owner, `maxRuns`, its lock group. A run the drain held back waits for a busy lock group at least a day, also where
+`waitMinutes` is shorter or 0: deliveries that came hours apart start together now, and all but the first would be cancelled.
+No workflow's own switch, schedule or `enabledAt` has moved, and a run of a workflow that is turned off stays held (§5.9).
+
+**Nothing is lost, and nothing caps the queue.** The waiting runs are rows in the database, so they and the switch itself last
+over a restart, and waiting does not age a run. What bounds how many gather is what bounds their making: 60 deliveries a minute
+from one address (§7), one run a minute for a schedule and none while it has `maxRuns` open or one waiting for its lock
+group, 30 runs an hour from events for a workflow, 30 a minute by hand for a person. While the server itself is down nothing is
+received: a sender has to try again, and no schedule makes a run in that time.
+
+**What it does not hold**: prompts and commands that API keys, MCP and notes between sessions send, and session wakes. They
+are not workflow runs ([AUTOMATION.md](AUTOMATION.md)).
+
 ## 6. Safety
 
 - A task or a wait with `questions` (§3.6.1) lets an AI answer the CLI's permissions. It can allow
@@ -3757,6 +3802,7 @@ audit row with `refused`. A person signed in is not asked.
 |---|---|
 | `GET /workflows` · `POST /workflows` `{ definition }` | list; create |
 | `POST /workflows/import` | create from an exported document, saved turned off; the body may carry `enabled: true` beside the document to save it turned on |
+| `GET /workflows/drain` · `PUT /workflows/drain` `{ draining }` | hold new runs back on the whole server, and how far it is (§5.11): `state`, `since`, `by`, `running`, `cleanups`, `waitingForPerson`, `queued`, `standing`, `workflowsOff`. A server administrator's, or an `admin` key of one; also while workflows are switched off |
 | `GET` · `PUT { definition }` · `PATCH { enabled }` · `DELETE /workflows/:workflowId` | read; save a new version; turn on or off; delete (no open runs) |
 | `GET /workflows/:workflowId/versions` · `GET …/versions/:version` · `GET …/export` | versions; one version's definition; the current one as a file. `positions=omit` on the last two, and on `GET /workflows/:workflowId`, leaves out where the cards stand (§2.1) |
 | `POST /workflows/:workflowId/webhook` | a new webhook URL and secret |
@@ -3793,7 +3839,9 @@ run the person saw.
 
 Audited: creating, importing, saving, enabling, deleting a workflow; a run that paused its workflow
 (`workflow.pause`: the run, how it ended and its code, never the reason); rotating its webhook (not the
-token or secret); a run requested, started, paused for attention and ended
+token or secret); turning the drain on and off (`workflow.drain.start`, `workflow.drain.end`: how many runs and clean-ups were
+under way, waited for a person and were queued; over MCP `mcp.tool.workflow_drain_set`); a run requested, started, paused for
+attention and ended
 (`workflow.run.<status>`); each decision; each webhook delivery (its length); each command
 (`workflow.exec`: the command name, the number of arguments, the exit code and output lengths);
 each HTTP request (`workflow.http`: the run, step, method and status — never the path, body or

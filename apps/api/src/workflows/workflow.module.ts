@@ -17,7 +17,9 @@ import { createEgressSender } from "../http-connections/http-egress";
 import { WORKFLOW_DECIDE_ACTION, WorkflowNotices } from "../notifications/workflow-notices";
 import { setNotifyActionHandler } from "../notify/notify-service";
 import { PDMUX } from "../pdmux/pdmux.services";
+import { DrainSwitch } from "./drain-switch";
 import { createPatternEvaluator } from "./pattern-evaluator";
+import { WorkflowDrain } from "./workflow-drain";
 import { FLOW_ADVANCE_JOB, FLOW_SAVED_JOB, FLOW_START_JOB, FLOW_STEP_JOB, FLOW_SWEEP_JOB, WorkflowEngine } from "./workflow-engine";
 import { WORKFLOW_CONTINUE_BUDGET, WORKFLOW_CONVERSATION_BUDGET, WORKFLOW_HOOK_BUDGET, WORKFLOW_HOOK_ROUTE, WORKFLOW_LIVE_OUTPUT_BUDGET, WORKFLOW_NODE_RUN_BUDGET, WORKFLOW_RUN_BUDGET, WORKFLOW_TRACE_BUDGET } from "./workflow.contract";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion } from "./workflow.entity";
@@ -55,6 +57,7 @@ export const workflowModule: PodokitModule = {
     const queue = services.resolve(JOBS);
     const authority = new McpAuthorityService(dataSource);
     const patterns = createPatternEvaluator();
+    const drainSwitch = new DrainSwitch(dataSource.manager);
     const engine = new WorkflowEngine({
       patterns,
       repos,
@@ -69,6 +72,7 @@ export const workflowModule: PodokitModule = {
       authority,
       queue,
       flags: { workflows: workflowsEnabled, automation: automationEnabled },
+      drain: drainSwitch,
       audit: (entry) => void recordAudit(entry).catch(() => undefined),
       connections: pdmux.httpConnections,
       http: createEgressSender(),
@@ -125,6 +129,8 @@ export const workflowModule: PodokitModule = {
     const members = new TeamWorkflowMembers(sqlMembers, () => services.tryResolve(MEMBERSHIPS), teamSharingEnabled, (ids) => sqlMembers.userNames(ids));
     const service = new WorkflowsService(repos, engine, Date.now, (organizationId) => pdmux.aiPrograms.catalog(organizationId), members);
 
+    const drain = new WorkflowDrain({ switch: drainSwitch, runs: repos.runs, engine, workflows: workflowsEnabled, settings: pdmux.fleetSettings });
+
     services.resolve(ACCESS_POLICY).register("POST", WORKFLOW_HOOK_ROUTE, "public");
     const budgets = services.tryResolve(RATE_LIMIT_ROUTES);
     budgets?.register(WORKFLOW_HOOK_BUDGET);
@@ -152,6 +158,7 @@ export const workflowModule: PodokitModule = {
     pdmux.mcp.setWorkflowTools({
       service,
       enabled: workflowsEnabled,
+      drain,
       programs: pdmux.aiPrograms,
       connections: pdmux.httpConnections,
       // As `actorOf` names a signed-in person: the name, else the email. Read only.
@@ -163,7 +170,7 @@ export const workflowModule: PodokitModule = {
     });
 
     let unsubscribe: Unsubscribe | null = null;
-    services.register(WORKFLOWS, { engine, service, enabled: workflowsEnabled, isServerAdmin: (userId) => authority.isServerAdmin(userId) }, () => {
+    services.register(WORKFLOWS, { engine, service, drain, enabled: workflowsEnabled, isServerAdmin: (userId) => authority.isServerAdmin(userId) }, () => {
       stopObserving();
       stopAsking();
       void patterns.close();

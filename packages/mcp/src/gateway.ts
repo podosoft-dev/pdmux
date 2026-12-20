@@ -539,6 +539,22 @@ export interface AppFlagsReport {
 }
 
 /**
+ * The server's drain before an upgrade (`workflow_drain_get`): whether new workflow runs are held back, and what is
+ * still under way in every fleet.
+ */
+export interface ServerDrain {
+  state: "off" | "draining" | "ready";
+  since: string | null;
+  by: string | null;
+  running: number;
+  cleanups: number;
+  waitingForPerson: number;
+  queued: number;
+  standing: number;
+  workflowsOff: boolean;
+}
+
+/**
  * A named HTTP connection as the admin tools answer it.
  *
  * ⚠ HEADER NAMES, NEVER VALUES. The values are secrets a person sets in the dashboard (or a
@@ -786,6 +802,9 @@ export interface PdmuxFleetGateway {
    */
   appFlags(): Promise<AppFlagsReport>;
   appFlagsSet(update: Record<string, boolean>): Promise<AppFlagsReport>;
+  workflowDrain(): Promise<ServerDrain>;
+  /** `changed` is false when it was so already. */
+  workflowDrainSet(draining: boolean): Promise<ServerDrain & { changed: boolean }>;
   httpConnectionCreate(input: HttpConnectionCreateInput): Promise<HttpConnectionBrief>;
   httpConnectionUpdate(name: string, input: HttpConnectionUpdateInput): Promise<HttpConnectionBrief>;
   /** Read-only, like every plan here. */

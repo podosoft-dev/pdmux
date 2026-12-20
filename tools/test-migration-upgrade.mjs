@@ -57,7 +57,7 @@ try {
   if (!ready) throw new Error("Isolated PostgreSQL did not become ready");
   // The upgrade path, then (from source only, not against a built image) the workflow engine on the same
   // server: the paths SQLite cannot see. That spec makes a database of its own from the migrations.
-  const specs = ["integration/migration-upgrade.spec.ts", ...(image ? [] : ["integration/migration-first-start.spec.ts", "integration/layout-revision-migration.spec.ts", "integration/workflow-postgres.spec.ts", "integration/session-notes-postgres.spec.ts", "integration/note-calls-postgres.spec.ts", "integration/automation-default-postgres.spec.ts", "integration/claim-lifetime-postgres.spec.ts", "integration/workflow-starters.spec.ts"])];
+  const specs = ["integration/migration-upgrade.spec.ts", ...(image ? [] : ["integration/migration-first-start.spec.ts", "integration/layout-revision-migration.spec.ts", "integration/workflow-postgres.spec.ts", "integration/session-notes-postgres.spec.ts", "integration/note-calls-postgres.spec.ts", "integration/automation-default-postgres.spec.ts", "integration/claim-lifetime-postgres.spec.ts", "integration/workflow-starters.spec.ts", "integration/workflow-drain-postgres.spec.ts"])];
   let failed = 0;
   for (const spec of specs) {
     const result = spawnSync(process.execPath, ["test", spec, "--timeout", "60000"], {

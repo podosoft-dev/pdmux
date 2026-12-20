@@ -43,8 +43,23 @@ export interface WorkflowSummary {
  */
 export type QueueReasonView =
   | { code: "WORKFLOWS_OFF" }
+  | { code: "DRAINING" }
   | { code: "OWNER_LIMIT"; limit?: number; open?: number }
   | { code: "WORKFLOW_LIMIT"; limit?: number; open?: number };
+
+/** Holding new runs back before an upgrade, as `GET /workflows/drain` answers it: the counts are the whole server's. */
+export interface DrainView {
+  state: "off" | "draining" | "ready";
+  since: string | null;
+  by: string | null;
+  running: number;
+  cleanups: number;
+  waitingForPerson: number;
+  queued: number;
+  /** Of `running` and `cleanups`, those in an organization whose automation is paused. */
+  standing: number;
+  workflowsOff: boolean;
+}
 
 /** A run in another's way in a lock group. */
 export interface GroupBlocker {

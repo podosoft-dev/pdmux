@@ -480,14 +480,14 @@ export class WorkflowsService {
 
   constructor(
     private readonly repos: WorkflowRepositories,
-    private readonly engine: Pick<WorkflowEngine, "createRun" | "createNodeRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles" | "queueReasons">,
+    private readonly engine: Pick<WorkflowEngine, "createRun" | "createNodeRun" | "continueRun" | "continuePreview" | "cancel" | "stopCleanup" | "decide" | "applySchedule" | "editRun" | "pause" | "resume" | "retryStep" | "skipStep" | "tracePattern" | "startNow" | "acknowledgeLease" | "stoppedLeases" | "typedSinceEnd" | "switched" | "leaveDryRunFiles" | "queueReasons" | "drainEnd">,
     private readonly now: () => number = Date.now,
     /** The programs a scope can start (`AiProgramsService.catalog`); absent, starts are not checked. */
     private readonly programs?: (organizationId: string) => Promise<readonly ProgramCaps[]>,
     /** The organization's members now, for an approval's named approvers; absent, nobody named may answer or be saved. */
     private readonly members?: WorkflowMembers,
   ) {
-    this.groups = new RunGroupViews(repos);
+    this.groups = new RunGroupViews(repos, () => engine.drainEnd());
   }
 
   // ---------------------------------------------------------------- workflows

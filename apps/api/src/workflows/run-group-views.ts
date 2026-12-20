@@ -74,7 +74,8 @@ const REMEMBERED = 2_000;
 export class RunGroupViews {
   private readonly ofVersion = new Map<string, WorkflowGroup | null>();
 
-  constructor(private readonly repos: GroupRepositories) {}
+  /** `heldUntil`: when the server's last drain ended, as the engine reads it for a run's wait (`groupOfRun`). */
+  constructor(private readonly repos: GroupRepositories, private readonly heldUntil: () => Promise<Date | null> = async () => null) {}
 
   /** Each run's group; for a waiting one with the runs ahead and when it stops waiting. */
   async ofRuns(runs: readonly WorkflowRun[]): Promise<Map<string, RunGroupView>> {
@@ -90,12 +91,13 @@ export class RunGroupViews {
     if (waits.size === 0) return views;
     const names = await this.names([...waits.values()].flat());
     const groups = await this.ofVersions(runs.filter((run) => waits.has(run.id)).map((run) => run.versionId));
+    const heldUntil = await this.heldUntil();
     for (const run of runs) {
       const view = views.get(run.id);
       const ahead = waits.get(run.id);
       if (!view || !ahead) continue;
       const saved = groups.get(run.versionId);
-      const group = groupOfRun(run, saved ? { concurrency: { group: saved.name, mode: saved.mode, waitMinutes: saved.waitMinutes, noticeMinutes: saved.noticeMinutes } } : null);
+      const group = groupOfRun(run, saved ? { concurrency: { group: saved.name, mode: saved.mode, waitMinutes: saved.waitMinutes, noticeMinutes: saved.noticeMinutes } } : null, heldUntil);
       views.set(run.id, { ...view, expiresAt: group ? new Date(waitingSince(run).getTime() + group.waitMinutes * 60_000).toISOString() : null, blockedBy: ahead.map((blocker) => blockerView(blocker, names)) });
     }
     return views;

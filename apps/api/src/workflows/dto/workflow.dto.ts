@@ -105,6 +105,12 @@ export class WorkflowDecisionDto {
   option!: string;
 }
 
+/** The server's drain (`workflow-drain.ts`): on holds new runs back, off starts the ones that waited. */
+export class WorkflowDrainDto {
+  @IsBoolean()
+  draining!: boolean;
+}
+
 /** The run's revision a person saw: their change applies only if the run is still there. */
 export class WorkflowRunRevisionDto {
   @IsInt()

@@ -5,6 +5,8 @@ export const WORKFLOW_HTTP_ROUTES = [
   "POST /workflows/import",
   "GET /workflows/runs",
   "GET /workflows/groups",
+  "GET /workflows/drain",
+  "PUT /workflows/drain",
   "GET /workflows/runs/:runId",
   "GET /workflows/runs/:runId/steps/:stepId/output",
   "GET /workflows/runs/:runId/steps/:stepId/conversation",

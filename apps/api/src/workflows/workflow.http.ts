@@ -21,9 +21,10 @@ import { audit, fileSessionFor, hostAccess, sessionFor } from "../pdmux/pdmux.ht
 import { PDMUX } from "../pdmux/pdmux.services";
 import { liveStepView } from "./live-step";
 import { conversationQuery, StepConversations } from "./step-conversation";
-import { WorkflowDecisionDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
+import { WorkflowDecisionDto, WorkflowDrainDto, WorkflowLeaseAcknowledgeDto, WorkflowNodeRunDto, WorkflowPatchDto, WorkflowRunCancelDto, WorkflowRunContinueDto, WorkflowRunDto, WorkflowRunEditDto, WorkflowRunReopenDto, WorkflowRunRevisionDto, WorkflowRunSkipDto, WorkflowSaveDto, WorkflowTraceDto } from "./dto/workflow.dto";
 import type { RunStatusFilter } from "./open-runs";
 import { assertTraceSize, subjectGiven, traceGivenOf } from "./trace-input";
+import { drainAudit } from "./workflow-drain";
 import type { WorkflowRunStatus } from "./workflow.entity";
 import { WORKFLOWS } from "./workflow.module-key";
 import { LEASE_NEEDS_PERSON, runForReader, WEBHOOK_BODY_MAX, type RunDetail, type WorkflowActor } from "./workflows.service";
@@ -146,7 +147,7 @@ async function boundedText(request: Request): Promise<string> {
  */
 export const workflowHttpPlugin: AppPlugin = (context) => {
   const pdmux = context.services.resolve(PDMUX);
-  const { service, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
+  const { service, drain, enabled, isServerAdmin } = context.services.resolve(WORKFLOWS);
   const conversations = new StepConversations(pdmux.agentFiles);
   /** Runs `check` for a key without the approval right; a refusal it gives leaves an audit row under `action`. */
   const heldToGate = async (request: Request, session: AuthSession, action: string, target: { type: string; id?: string; metadata?: Record<string, unknown> }, check: () => Promise<void>): Promise<void> => {
@@ -222,6 +223,18 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .get("/workflows/groups", async ({ request }) => {
       const session = await sessionFor(pdmux, request);
       return { groups: await service.lockGroups(resolveScopeId(session)) };
+    })
+    // ⚠ THE WHOLE SERVER'S, not this organization's: it holds everybody's runs back and counts them, so only a server administrator reads it.
+    .get("/workflows/drain", async ({ request }) => {
+      await pdmux.auth.requireAdmin(request);
+      return { drain: await drain.view() };
+    })
+    .put("/workflows/drain", async ({ request, body }) => {
+      const session = await pdmux.auth.requireAdmin(request);
+      const { draining } = dto(WorkflowDrainDto, body);
+      const result = await drain.turn(draining, actorOf(session).name);
+      if (result.changed) await pdmux.audit.recordRequest(draining ? "workflow.drain.start" : "workflow.drain.end", request, session, { type: "app-settings", id: "workflow-drain", metadata: drainAudit(result.drain) });
+      return { drain: result.drain };
     })
     .get("/workflows/runs/:runId", async ({ request, params }) => {
       const session = await sessionFor(pdmux, request);

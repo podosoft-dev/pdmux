@@ -4,6 +4,7 @@ import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialE
 import { GROUP_NOTICE_MINUTES, GROUP_WAIT_MINUTES, workflowGroup, type WorkflowDefinition, type WorkflowGroup, type WorkflowGroupMode } from "@pdmux/core";
 
 import { AppException } from "../common/app-exception";
+import { readDrain } from "./drain-switch";
 import { changeOne, hasPlace, noPlace, noPlaceRefusal, oneStartAtATime, type StartLimits } from "./run-places";
 import { heldBack, OUT_OF_LINE } from "./workflow-pause";
 import type { WorkflowRun } from "./workflow.entity";
@@ -75,7 +76,7 @@ type Queued = Pick<WorkflowRun, "id" | "organizationId" | "workflowId" | "lockWa
 /**
  * How a queued run's try to start ended. `limit`: its workflow has no place free, and it is not in line. `in-line`:
  * it waits for its group. `busy`: the group is taken and it may not wait. `off`: its workflow is switched off and holds
- * it, out of the line. `moved-on`: the run is not where it was.
+ * it, or the server drains; it is out of the line. `moved-on`: the run is not where it was.
  */
 export type StartAttempt = "started" | "limit" | "in-line" | "busy" | "off" | "moved-on";
 
@@ -95,7 +96,8 @@ export async function startInGroup(
     const entered = await own.update({ ...here, lockWaiting: false }, { lockWaiting: true, lockWaitSince: run.lockWaitSince ?? now, lockLineSince: now });
     if (!entered.affected && !(await own.existsBy({ ...here, lockWaiting: true }))) return "moved-on";
     if (await changeOne(manager, runs, run, here, { ...limits, group: groupFree(run.organizationId, group, "in-line") }, { ...patch, lockWaiting: false, lockTakenAt: now })) return "started";
-    if (await heldBack(own, run.id)) return (await own.update(here, OUT_OF_LINE)).affected ? "off" : "moved-on";
+    // ⚠ ASKED BEFORE THE GROUP: a run that may not wait for its group would otherwise end as `busy` because of the drain.
+    if ((await heldBack(own, run.id)) || (limits.server && (await readDrain(manager)).on)) return (await own.update(here, OUT_OF_LINE)).affected ? "off" : "moved-on";
     const full = await noPlace(own, run, limits);
     if (!full && group.waitMinutes > 0) return "in-line";
     const left = await own.update(here, { lockWaiting: false });
@@ -191,10 +193,16 @@ export function lockOf(definition: Pick<WorkflowDefinition, "concurrency">): { l
 /**
  * The group a recorded run is in, with how long it waits. The name and the mode are the row's; a definition that no
  * longer reads leaves the waits at their defaults, so that its run still leaves the line one day.
+ *
+ * ⚠ A RUN THE DRAIN HELD BACK (recorded by `heldUntil`) WAITS AT LEAST THE DEFAULT, whatever its workflow says. Webhooks that
+ * came hours apart start together once the drain ends: a workflow that does not wait for its group would run the first of them
+ * and cancel the rest, which without the drain would each have run.
  */
-export function groupOfRun(run: Pick<WorkflowRun, "lockGroup" | "lockMode">, definition: Pick<WorkflowDefinition, "concurrency"> | null): WorkflowGroup | null {
+export function groupOfRun(run: Pick<WorkflowRun, "lockGroup" | "lockMode" | "createdAt">, definition: Pick<WorkflowDefinition, "concurrency"> | null, heldUntil: Date | null = null): WorkflowGroup | null {
   const use = groupUseOf(run);
   if (!use) return null;
   const said = definition ? workflowGroup(definition) : null;
-  return { ...use, waitMinutes: said?.waitMinutes ?? GROUP_WAIT_MINUTES, noticeMinutes: said?.noticeMinutes ?? GROUP_NOTICE_MINUTES };
+  const waitMinutes = said?.waitMinutes ?? GROUP_WAIT_MINUTES;
+  const held = heldUntil !== null && run.createdAt.getTime() <= heldUntil.getTime();
+  return { ...use, waitMinutes: held ? Math.max(waitMinutes, GROUP_WAIT_MINUTES) : waitMinutes, noticeMinutes: said?.noticeMinutes ?? GROUP_NOTICE_MINUTES };
 }

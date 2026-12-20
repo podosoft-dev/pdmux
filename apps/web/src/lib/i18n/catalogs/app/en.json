@@ -1924,6 +1924,7 @@
       "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After one ends, tmux gives its number to a new one. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
       "RUN_LIMIT_REACHED": "This workflow already has as many open runs as it may have. Try again once one of them has ended.",
       "GROUP_BUSY": "Another run holds this run's lock group, or is waiting for it. Try again once that run has ended.",
+      "SERVER_DRAINING": "New runs are being held back on this server, for example before an upgrade. Try again once an administrator lets runs go again.",
       "GROUP_NOT_WAITING": "This run is not waiting for its lock group any more.",
       "OWNER_RUN_LIMIT": "The workflow's owner already has as many runs going as a person may have. Try again once one of them has ended.",
       "OWNER_UNAUTHORIZED": "The workflow's owner no longer has access to these hosts. Ask an administrator to give the access back or to change the owner.",
@@ -3023,7 +3024,38 @@
       "workflowLimit": "Waiting: this workflow already has {open} runs open, and it allows {limit} at once. It starts when one of them ends.",
       "ownerLimitShared": "Waiting: its owner already has as many runs going as one person may have at once. It starts when one of them ends.",
       "workflowLimitShared": "Waiting: this workflow already has as many runs open as it allows at once. It starts when one of them ends.",
-      "workflowsOff": "Waiting: workflows are switched off on this server. It starts when they are switched on."
+      "workflowsOff": "Waiting: workflows are switched off on this server. It starts when they are switched on.",
+      "draining": "Waiting: an administrator is holding new runs back, for example before an upgrade. It starts when they let runs go again."
+    },
+    "drain": {
+      "title": "Hold new runs back before an upgrade",
+      "help": "Lets the runs under way end before you upgrade the server or restart an agent. New runs wait in the queue and start in their order once you turn this off. None is lost, also when the server restarts.",
+      "loading": "Loading…",
+      "retry": "Try again",
+      "state": {
+        "off": "Off",
+        "draining": "Finishing",
+        "ready": "Ready"
+      },
+      "says": {
+        "off": "New runs start as usual.",
+        "workflowsOff": "Workflows are switched off on this server, so no run starts.",
+        "draining": "New runs wait. The ones under way go on to their end.",
+        "ready": "No workflow run is under way any more. You can upgrade the server or restart an agent now."
+      },
+      "counts": {
+        "running": "Runs under way",
+        "cleanups": "Clean-ups under way",
+        "waitingForPerson": "Runs waiting for a person",
+        "queued": "Runs waiting to start"
+      },
+      "person": "Runs that wait for a person are safe during an upgrade and go on after it. One that had started and gets its answer now goes on at once, and then this is no longer ready.",
+      "notHeld": "Input that API keys, MCP and notes send into sessions is not a workflow run and is not held back.",
+      "standing": "Runs that cannot end now: {count}. Automation is paused in their organization, so turn it on again there.",
+      "workflowsOff": "Workflows are switched off on this server: nothing under way can end, and waiting runs will not start. Switch them on again.",
+      "since": "On since {time}.",
+      "sinceBy": "On since {time}, by {name}.",
+      "stays": "It stays on, also after a restart, until you turn it off."
     },
     "groupWait": {
       "title": "Waiting for the lock group {group}",
@@ -4729,6 +4761,8 @@
     "workflow_enable": "Turned a workflow on",
     "workflow_disable": "Turned a workflow off",
     "workflow_pause": "A workflow paused itself",
+    "workflow_drain_start": "Started holding new workflow runs back",
+    "workflow_drain_end": "Let held workflow runs go",
     "workflow_webhook_rotate": "Replaced a workflow's webhook address",
     "workflow_webhook_receive": "Received a webhook",
     "workflow_approval_decide": "Answered an approval",
@@ -4789,6 +4823,7 @@
     "mcp_tool_workflow_update": "MCP changed a workflow",
     "mcp_tool_workflow_delete": "MCP deleted a workflow",
     "mcp_tool_workflow_set_enabled": "MCP turned a workflow on or off",
+    "mcp_tool_workflow_drain_set": "MCP held new workflow runs back or let them go",
     "mcp_tool_workflow_run_start": "MCP started a workflow run",
     "mcp_tool_workflow_run_edit": "MCP changed a running workflow",
     "mcp_tool_workflow_run_pause": "MCP paused a workflow run",

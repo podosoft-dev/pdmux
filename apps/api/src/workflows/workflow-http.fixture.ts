@@ -19,6 +19,7 @@ import { approvalDecided, type WorkflowEngine } from "./workflow-engine";
 import { Workflow, WorkflowNotifyMemory, WorkflowRun, WorkflowStep, WorkflowVersion, type WorkflowDecisionVia } from "./workflow.entity";
 import { workflowHttpPlugin } from "./workflow.http";
 import { WORKFLOWS, type WorkflowServices } from "./workflow.module-key";
+import type { WorkflowDrain } from "./workflow-drain";
 import { WorkflowsService } from "./workflows.service";
 
 /**
@@ -62,6 +63,7 @@ export async function cleanFixtures(): Promise<void> {
 /** What the routes are mounted on: the service behind them, who is signed in, and where the audit goes. */
 export interface WorkflowDoor {
   service: WorkflowsService;
+  drain?: WorkflowDrain;
   engine: WorkflowEngine;
   state: Pick<Fixture["state"], "enabled" | "session" | "admins">;
   audited: Fixture["audited"];
@@ -77,11 +79,20 @@ export function ownScopeAccess(service: Pick<WorkflowsService, "placeOfWorkflow"
 }
 
 /** The REST routes over `door`, answering a refusal with its status and its code. */
-export function workflowRoutes({ service, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
+export function workflowRoutes({ service, drain, engine, state, audited, auditedBy }: WorkflowDoor): (request: Request) => Promise<Response> {
   const services = new ServiceRegistry();
   services.register(PDMUX, { access: ownScopeAccess(service), database: { assertReady: () => undefined }, audit: { record: async () => undefined, recordRequest: async (action: string, _request: unknown, session: unknown, target: unknown) => { audited.push({ action, target }); auditedBy.push(session); } },
-    auth: { requireSession: async () => state.session } } as unknown as PdmuxServices);
-  services.register(WORKFLOWS, { service, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
+    auth: {
+      requireSession: async () => state.session,
+      // As `AuthService.requireAdmin` decides: an administrator, and over a key an `admin` one.
+      requireAdmin: async () => {
+        const { user, apiKey } = state.session as { user: { role?: string }; apiKey?: { tier: string } };
+        if (apiKey && apiKey.tier !== "admin") throw new AppException("API_KEY_FORBIDDEN", "This API key cannot do that", 403);
+        if (user.role !== "admin") throw new AppException("ADMIN_REQUIRED", "Administrator access is required", 403);
+        return state.session;
+      },
+    } } as unknown as PdmuxServices);
+  services.register(WORKFLOWS, { service, drain, engine, enabled: async () => state.enabled, isServerAdmin: async (userId: string) => state.admins.has(userId) } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
       if (error instanceof AppException) {
@@ -171,6 +182,7 @@ export async function fixture(): Promise<Fixture> {
       return { run: await repos.runs.findOneOrFail({ where: { id: run.id } }), ahead: ["run-ahead"] };
     },
     // No run here waits behind a limit, so none has a reason to show; `queue-reasons` specs read the real one.
+    drainEnd: async () => null,
     queueReasons: async () => new Map(),
     // No run here holds a session; `held-session.fixture.ts` has the real leases.
     stoppedLeases: async () => [],

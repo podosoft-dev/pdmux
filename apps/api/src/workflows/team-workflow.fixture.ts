@@ -105,6 +105,7 @@ export async function teamFixture(over: Partial<PdmuxServices> = {}): Promise<Te
     applySchedule: async () => undefined,
     switched: async () => undefined,
     // No run here waits behind a limit unless a spec says why (`queued`); `run-queued-reason` specs read the real engine.
+    drainEnd: async () => null,
     queueReasons: async (rows: ReadonlyArray<{ id: string }>) => new Map(rows.flatMap((row) => (queued.has(row.id) ? [[row.id, queued.get(row.id) as QueueReason] as const] : []))),
     // As the real `createRun` files it: the workflow's scope and owner, and who started it.
     createRun: async (input: Parameters<WorkflowEngine["createRun"]>[0]) => {
@@ -160,7 +161,7 @@ export async function teamFixture(over: Partial<PdmuxServices> = {}): Promise<Te
     agentRegistry: { isConnected: () => agent.commands !== null, commandAbility: () => agent.commands },
     ...over,
   } as unknown as PdmuxServices);
-  services.register(WORKFLOWS, { service, engine, enabled: async () => true, isServerAdmin: async () => false } as WorkflowServices);
+  services.register(WORKFLOWS, { service, drain: {} as never, engine, enabled: async () => true, isServerAdmin: async () => false } as WorkflowServices);
   const app = new Elysia()
     .onError(({ error, set }) => {
       if (error instanceof AppException) {

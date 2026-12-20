@@ -260,6 +260,7 @@ null, because a host key belongs to a machine's connection and not to a person).
 | `notify_rules_delete` | no | a rule holds no secret, and `notify_rules_create` puts it back |
 | `automation_defaults_set` | no | reversible by calling again; nothing is typed by it (§13) |
 | `app_flags_set` | no | reversible by calling again; the one switch that is not (`mcpEnabled`) is refused (§12) |
+| `workflow_drain_set` | no | reversible by calling again: new runs wait meanwhile and none is lost (§12) |
 | `host_update` | no | reversible by calling again, including `enabled: false` |
 | `run_command` | no | arbitrary, so it cannot be pre-classified — and a confirmation on every call is a rubber stamp the model learns to pass |
 
@@ -717,15 +718,16 @@ Webhook rotation (it shows a token and a signing secret once) is not on this sur
 ## 12. Settings: what an admin key changes, and what it never sees
 
 An admin token changes what the settings screens change, through the service each route
-calls: the application's switches (`app_flags_get`, `app_flags_set`), the HTTP connections
-workflows call (`http_connection_create`, `_update`, `_delete`), and where notifications go
-(`notify_targets_*`, `notify_rules_*`).
+calls: the application's switches (`app_flags_get`, `app_flags_set`), holding new workflow runs
+back before an upgrade (`workflow_drain_get`, `workflow_drain_set`, [WORKFLOWS.md](WORKFLOWS.md)
+§5.11), the HTTP connections workflows call (`http_connection_create`, `_update`, `_delete`), and
+where notifications go (`notify_targets_*`, `notify_rules_*`).
 
 ⚠ **The admin tier is not a server administrator.** The owner of a personal fleet holds the
-admin tier in it. The switches and the notification routes are a server administrator's in
-REST, so here they also need the token's person to be one (`ADMIN_REQUIRED`, 403). Reading
-the switches is not: any signed-in person reads them on the capabilities route. HTTP
-connections belong to the fleet, so the admin tier is enough, as on the page.
+admin tier in it. The switches, the drain and the notification routes are a server administrator's in
+REST, so here they also need the token's person to be one (`ADMIN_REQUIRED`, 403). So does reading
+the drain: it counts the runs of every organization. Reading the switches is not: any signed-in
+person reads them on the capabilities route. HTTP connections belong to the fleet, so the admin tier is enough, as on the page.
 
 A connection's `kind` is `http`, `github` or `jira` ([WORKFLOWS.md](WORKFLOWS.md) §3.4). A Jira
 connection also takes `deployment` (`cloud` or `datacenter`) and, behind Atlassian's gateway, a

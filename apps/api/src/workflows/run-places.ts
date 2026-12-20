@@ -2,6 +2,7 @@ import type { EntityManager, Repository } from "typeorm";
 import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
 import { AppException } from "../common/app-exception";
+import { DRAIN_LOCK } from "./drain-switch";
 import { mayStart } from "./workflow-pause";
 import type { WorkflowRun, WorkflowRunStatus } from "./workflow.entity";
 
@@ -23,7 +24,7 @@ const HOLDERS_NAMED = 10;
  * statuses when its host says the job is gone, or when that could not be confirmed (`AgentRunJobs.close`), so nobody waits for ever.
  * ⚠ NOT TIED TO THE OUTER ROW: the database reads it once, not once for every run a workflow ever had.
  */
-const WITH_JOB = `SELECT "j"."runId" FROM "workflow_steps" "j" WHERE "j"."status" IN ('queued', 'running', 'waiting') AND "j"."nodeType" = 'agent.run' AND "j"."dispatchId" IS NOT NULL`;
+export const WITH_JOB = `SELECT "j"."runId" FROM "workflow_steps" "j" WHERE "j"."status" IN ('queued', 'running', 'waiting') AND "j"."nodeType" = 'agent.run' AND "j"."dispatchId" IS NOT NULL`;
 
 /**
  * True of a row that has a place. A run in clean-up has one too: it is undoing what it did on the same host. So has an ended one whose
@@ -53,12 +54,14 @@ export function startLockKey(organizationId: string): string {
  * reads what the previous holder committed. One lock for the organization, so there is no order to take two in.
  * ⚠ `work` uses only the manager it is given: a query through another connection would wait on the pool while
  * this one holds the lock. SQLite has one connection, and there the statement alone is atomic.
+ * ⚠ THE DRAIN'S LOCK IS TAKEN SHARED IN THE SAME STATEMENT (`drain-switch.ts`): starts do not wait for each other by it,
+ * only for the moment in which somebody turns the drain, which takes no other lock.
  */
 export async function oneStartAtATime<T>(runs: Repository<WorkflowRun>, organizationId: string, work: (manager: EntityManager) => Promise<T>): Promise<T> {
   const { manager } = runs;
   if (manager.connection.options.type !== "postgres") return work(manager);
   return manager.transaction("READ COMMITTED", async (transaction) => {
-    await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [startLockKey(organizationId)]);
+    await transaction.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0)), pg_advisory_xact_lock_shared(hashtextextended($2, 0))", [startLockKey(organizationId), DRAIN_LOCK]);
     return work(transaction);
   });
 }
@@ -68,6 +71,8 @@ export interface StartLimits {
   maxRuns: number | null;
   /** Its group's condition (`groupFree`). */
   group?: { sql: string; parameters: Record<string, unknown> } | null;
+  /** The server's own condition, true while it starts runs (`NOT_DRAINING`); absent where nothing drains it. */
+  server?: string | null;
 }
 
 interface From {
@@ -86,6 +91,7 @@ export async function changeOne(
   // ⚠ IN THE STATEMENT, like the count: a workflow that switches itself off does it in the write that ends its run,
   // and that is the write that frees the place this run takes. A run that opens again is a person's own choice.
   if (from.status === "queued") builder.andWhere(mayStart("workflow_runs"));
+  if (limits.server) builder.andWhere(limits.server);
   if (limits.maxRuns !== null) {
     builder.andWhere(
       `(SELECT COUNT(*) FROM "workflow_runs" "other" WHERE "other"."workflowId" = :workflow AND "other"."id" <> :id AND ${hasPlace("other")}) < :maxRuns`,

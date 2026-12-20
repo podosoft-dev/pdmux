@@ -19,6 +19,7 @@ export function queueReasonSentence(reason: QueueReasonView | null | undefined, 
       if (reason.limit === undefined || reason.open === undefined) return copy.queueReason.workflowLimitShared;
       return fmt(copy.queueReason.workflowLimit, { limit: reason.limit, open: reason.open });
     case "WORKFLOWS_OFF": return copy.queueReason.workflowsOff;
+    case "DRAINING": return copy.queueReason.draining;
     default: return null;
   }
 }

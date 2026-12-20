@@ -10,6 +10,7 @@ const reasons: QueueReasonView[] = [
   { code: "OWNER_LIMIT", limit: 5, open: 5 },
   { code: "WORKFLOW_LIMIT", limit: 2, open: 2 },
   { code: "WORKFLOWS_OFF" },
+  { code: "DRAINING" },
 ];
 
 describe("[TC-PDAUTO-278] why a queued run waits, in words", () => {
@@ -17,11 +18,11 @@ describe("[TC-PDAUTO-278] why a queued run waits, in words", () => {
     const sentences = reasons.map((reason) => queueReasonSentence(reason, catalog.workflows as never));
     for (const sentence of sentences) {
       expect(sentence).toBeTruthy();
-      expect(sentence).not.toMatch(/[{}]|OWNER_LIMIT|WORKFLOW_LIMIT|WORKFLOWS_OFF/);
+      expect(sentence).not.toMatch(/[{}]|OWNER_LIMIT|WORKFLOW_LIMIT|WORKFLOWS_OFF|DRAINING/);
     }
     expect(sentences[0]).toContain("5");
     expect(sentences[1]).toContain("2");
-    expect(new Set(sentences).size).toBe(3);
+    expect(new Set(sentences).size).toBe(4);
   });
 
   it("[TC-PDAUTO-278] says nothing for no reason, and nothing for a code it does not know", () => {
