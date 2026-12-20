@@ -320,7 +320,7 @@ views, a dispatch's answer and through MCP; an API key at `read` gets a run's st
 neither. The path is withheld below `operate` because it names a file on the host. Withholding it
 is not what keeps the conversation private: a member who can open the session's terminal can read
 the conversation there. What was said leaves the host only when a person who may open the host's files presses "Show conversation" on a
-run's page: the last 1 MiB of the file then goes through the server to that browser and is kept nowhere
+run's page: at most 1 MiB of the file, its end or the part before what was read, then goes through the server to that browser and is kept nowhere
 ([WORKFLOWS.md](WORKFLOWS.md) §3.20). The server stores it inside the organization's own
 rows only: the host's last heartbeat (replaced by the next), the dispatch's `activity` and the
 workflow step's output. pdmux never writes it to a log line, an audit row or a notice; a notify

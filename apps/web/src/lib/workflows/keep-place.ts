@@ -38,6 +38,27 @@ export function readBox(within: Element | null): Element | null {
   return [...(within?.querySelectorAll("pre, [data-scroll-box]") ?? [])].find((box) => box.scrollHeight - box.scrollTop - box.clientHeight >= 2) ?? null;
 }
 
+/** The lines of a box that are in sight, each with how far below the box's top it is. */
+export function linesInSight(box: HTMLElement | null): Array<readonly [line: Element, below: number]> {
+  if (!box) return [];
+  const view = box.getBoundingClientRect();
+  return [...box.querySelectorAll("li")].flatMap((line) => {
+    const { top, bottom } = line.getBoundingClientRect();
+    return bottom > view.top && top < view.bottom ? [[line, top - view.top] as const] : [];
+  });
+}
+
+/**
+ * Scrolls a box by what moved the lines that were in sight, so that what is read stays where it is. The first that is still there
+ * counts: a line can become one with another. ⚠ THE BOX IS TOUCHED ONLY WHEN THEY MOVED: a scroll that is set stops a finger's own.
+ */
+export function holdLines(box: HTMLElement | null, seen: ReturnType<typeof linesInSight>): void {
+  const held = seen.find(([line]) => line.isConnected);
+  if (!box || !held) return;
+  const moved = held[0].getBoundingClientRect().top - box.getBoundingClientRect().top - held[1];
+  if (moved !== 0) box.scrollTop += moved;
+}
+
 function seenIn(scroller: HTMLElement, element: Element): boolean {
   const view = scroller.getBoundingClientRect();
   const box = element.getBoundingClientRect();

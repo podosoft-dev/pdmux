@@ -50,9 +50,9 @@ export const workflowsApi = {
   /** What a step's command has printed so far; a text that is still the one `since` names is not sent again. */
   stepOutput: async (runId: string, stepId: string, since: string | null): Promise<LiveStepView> =>
     (await api.get<{ output: LiveStepView }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/output${since ? `?since=${encodeURIComponent(since)}` : ""}`)).output,
-  /** The conversation a step's AI had, read from the host now: an earlier attempt's by its number. One that is still the one `since` names is not sent again. */
-  stepConversation: async (runId: string, stepId: string, attempt: number | null, since: string | null): Promise<StepConversationView> => {
-    const asked = new URLSearchParams({ ...(attempt === null ? {} : { attempt: String(attempt) }), ...(since === null ? {} : { since }) }).toString();
+  /** The conversation a step's AI had, read from the host now: an earlier attempt's by its number. One that is still the one `since` names is not sent again. `before` asks for the part that ends at that byte, where one read before began. */
+  stepConversation: async (runId: string, stepId: string, attempt: number | null, since: string | null, before?: number): Promise<StepConversationView> => {
+    const asked = new URLSearchParams({ ...(attempt === null ? {} : { attempt: String(attempt) }), ...(since === null ? {} : { since }), ...(before === undefined ? {} : { before: String(before) }) }).toString();
     return (await api.get<{ conversation: StepConversationView }>(`${runPath(runId)}/steps/${encodeURIComponent(stepId)}/conversation${asked ? `?${asked}` : ""}`)).conversation;
   },
   getRun: async (runId: string): Promise<WorkflowRunDetail> => (await api.get<{ run: WorkflowRunDetail }>(`/workflows/runs/${encodeURIComponent(runId)}`)).run,

@@ -2484,18 +2484,20 @@ another conversation has a button of its own.
 
 - **When.** Only while a person has it open. Nothing is read before the button is pressed. It is asked for again every five seconds
   while the step, or the run around a session's step, is under way and the tab is visible; a file that did not change is not read again.
-- **What.** The last 1 MiB of the file goes from the host to the server. The server picks the prompts, the answers, and the tools with
-  their input and result out of it, and sends those to the one browser that asked: at most the newest 400, with at most 8,000
-  characters of a text, 4,000 of a result and 1,000 of an input, 400,000 in all. The AI's thinking, the system prompt, the CLI's own notes
+- **What.** One part of the file, at most 1 MiB, goes from the host to the server: its end at first, and the part before it each time the
+  person presses **Show earlier**. The server picks the prompts, the answers, and the tools with
+  their input and result out of it, and sends those to the one browser that asked: at most 400 in one answer, with at most 8,000
+  characters of a text, 4,000 of a result and 1,000 of an input, 400,000 in all. What an answer has no room for is in the part before it. The AI's thinking, the system prompt, the CLI's own notes
   and pictures are not sent. A file can hold secrets a tool printed: what is in it is shown.
 - **To whom.** Whoever may open that host's files in the file explorer: the same check for the same person and host. Being given
   the run is not enough, and a read-tier key is refused. ⚠ That check is the boundary: such a person can open the file there as well.
 - **What stays.** Nothing of it: no row, no log line, no live event. The audit log records who read it, the run and the step
   (`workflow.run.conversation`), without a word of it and without the path. One reading of one attempt is one record: the questions that
-  follow within ten minutes of the last one belong to it, also when the person closed the conversation and opened it again.
+  follow within ten minutes of the last one belong to it, also when the person closed the conversation and opened it again. Each earlier part
+  is a record of its own, with the place where it ends (`before`).
 
 **The request never names a file.** `GET /workflows/runs/:runId/steps/:stepId/conversation` takes the number of an earlier attempt and the
-`version` of the last answer (`since`); any other parameter is refused. The place comes from the step's own output. A command printed
+`version` of the last answer (`since`), or the place where an earlier part ends (`before`, a number and nothing else); any other parameter is refused. The place comes from the step's own output. A command printed
 it, so it is held to what such a file is. These are refused, each with its reason:
 
 | refused | by |
@@ -2510,12 +2512,29 @@ it, so it is held to what such a file is. These are refused, each with its reaso
 What limits it then: nothing outside the home is opened, only lines shaped like a conversation are shown, and the reader may open
 every file of that home anyway. A hard link is not told from a file.
 
+**The earlier parts.** Every answer says where its part begins in the file: `from`, a number of bytes. `before=<from>` asks for the part
+that ends there, and so on until `from` is 0, the first entry. Nothing is missing between two parts and nothing is in both. An entry's `id` is
+the same in every answer and no other entry's. Two things look different in parts:
+
+- A tool whose call is in one part and whose result is in the next is two entries: the call without a result, and a result with `name` null.
+  Both have the same `call`. The page joins them when it has both parts.
+- A line of the file that is longer than 1 MiB cannot be read. It is left out, and a `gap` with `longLine: true` is in its place. One line that holds more than
+  400 entries keeps its newest 400, after a `gap`.
+
+The page puts an earlier part above what is there without moving what is read, and keeps it while the newest part goes on. When the file grew by more than
+one part while the tab was hidden, the page asks for what is in between by itself.
+
+⚠ **A file that is another one now.** Where the file is shorter than `before`, or no line of it ends there, the answer is `CONVERSATION_CHANGED` (409): the
+page says so and reads the file from its end again. A CLI only adds to its transcript, so this is a file that something else wrote anew, or deleted lines from.
+A new file that happens to have a line ending at that byte is not noticed by the server; the page notices it when the entries no longer fit together.
+
 **How often.** One question of a person about one step at a time, and at least two seconds between two (`CONVERSATION_SOON`, 429), so a
-page left open does not keep a host reading. The look at the file is the agent's file transfer, which makes its own empty folder
+page left open does not keep a host reading. The questions for the newest part and those for earlier parts are counted apart, so turning back
+is not held up by a page that asks for what is new. The page waits and asks again by itself. The look at the file is the agent's file transfer, which makes its own empty folder
 (`.pdmux-file-transfers`) in the home if it is not there. An agent without file transfers is refused and the page says to update it.
 
-**Reading it.** Both shapes the CLI writes are read: its transcript file and its `stream-json` output (2.1.352). The start of a longer
-file is said to be missing. Lines that are no JSON and kinds of lines that are not known are skipped and counted on the page. What an
+**Reading it.** Both shapes the CLI writes are read: its transcript file and its `stream-json` output (2.1.352). As long as the start of a longer
+file was not read, the page says that only its last part is shown. Lines that are no JSON and kinds of lines that are not known are skipped and counted on the page. What an
 agent the AI started said is marked as a subagent's; what a program put in the place of a prompt (a finished task, a summary) is marked so
 too. ⚠ **All of it is text**: no markup and no markdown is drawn, no address is a link, and a control or direction character is shown
 as its code (`[U+202E]`).
@@ -3811,7 +3830,7 @@ audit row with `refused`. A person signed in is not asked.
 | `POST /workflows/:workflowId/runs` `{ inputs, dryRun?, dryRunFiles?, subject?, subjectUrl? }` | start a run (202); `dryRun: true` starts a dry run, and `dryRunFiles: true` with it lets it save its issue files to a temporary folder (§5.6); `subject` is the issue it is about (§3.10), and the two may be given together. A person signed in can start one while the workflow is turned off, to try it; a request made with a personal API key is refused with `WORKFLOW_DISABLED`, as an MCP key is, and a schedule or a webhook still starts nothing until it is turned on |
 | `GET /workflows/runs?workflowId=&status=&subject=&includeDry=&limit=&checkOnly=show` · `GET /workflows/runs/:runId` | runs, `subject` being one issue's exact key (dry runs only with `includeDry=true`); one run with its steps. `status` is one status, or `open`: every run that has not ended, and every run whose clean-up still runs; the answer then has `total`, how many there are in all, also when `limit` cuts the list. The answer is `{ runs, quietHidden }`: runs that only checked (§3.15) are left out unless `checkOnly=show`, and `quietHidden` counts those left out under the same filters. A run's view carries `subject` (`{ key, url }` or `null`), and `GET /workflows` carries `outcomes7d` (§3.10) and `lastCheckedAt` (§3.15) |
 | `GET /workflows/runs/:runId/steps/:stepId/output?since=` | what a running `host.exec` step has printed so far (§3.19): `state` (`live`, `unsupported`, `ended`), `connected`, `version`, and each stream in pieces, `missing` where text before a piece is not there. Not for a read-tier key |
-| `GET /workflows/runs/:runId/steps/:stepId/conversation?attempt=&since=` | the conversation the step's AI had, read from the host now (§3.20): `entries` (`prompt`, `answer`, `tool`, `gap`), `startMissing`, `broken`, `unknown` and `version`. `attempt` is the number of an earlier attempt; any other parameter is refused. Needs the host's files (`operate` on the host), not only the run; not for a read-tier key |
+| `GET /workflows/runs/:runId/steps/:stepId/conversation?attempt=&since=&before=` | the conversation the step's AI had, read from the host now (§3.20), at most 1 MiB of its file at a time: `entries` (`prompt`, `answer`, `tool`, `gap`), `startMissing`, `broken`, `unknown`, `version` and `from`, the byte of the file where this part begins. `attempt` is the number of an earlier attempt. `before=<from>` gives the part before that one, and `CONVERSATION_CHANGED` (409) where the file is another one now; it goes without `since`. Any other parameter is refused. Needs the host's files (`operate` on the host), not only the run; not for a read-tier key |
 | `POST /workflows/runs/:runId/cancel` `{ revision?, interrupt? }` | cancel; with a revision, only that one; `interrupt` overrides `onCancel` for this cancel (§5.1) |
 | `POST /workflows/runs/:runId/edits` `{ revision, action, nodeId, position?, node? }` | `update`, `delete` or `insert` (`before`·`after`) a step the run has not started (§5.1); a step in a repeat group stays in it, a step put next to one joins its group, and `group` in the body is refused |
 | `POST /workflows/runs/:runId/pause` · `…/resume` `{ revision }` | pause; resume |

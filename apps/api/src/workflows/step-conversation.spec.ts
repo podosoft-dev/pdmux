@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, setDefaultTimeout, setSystemTime } fro
 import { appendFileSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { Host } from "../hosts/host.entity";
 import { ResourceShare } from "../fleet/resource-share.entity";
 import { cleanConversationHosts, conversationHost, type ConversationHost } from "./conversation-host.fixture";
+import { answer, later, line, opened, PLACE, SAID, words } from "./conversation-step.fixture";
 import { HOST } from "./engine.fixture";
-import { CONVERSATION_BYTES, CONVERSATION_FLOOR_MS, insideHome, StepConversations, type ConversationQuestion, type StepConversation } from "./step-conversation";
-import { cleanTeamFixtures, OWNER_SCOPE, plainFlow, teamFixture, type TeamFixture } from "./team-workflow.fixture";
+import { CONVERSATION_BYTES, CONVERSATION_FLOOR_MS, insideHome, StepConversations, type ConversationQuestion } from "./step-conversation";
+import { cleanTeamFixtures, OWNER_SCOPE } from "./team-workflow.fixture";
 import { WorkflowRun, WorkflowStep } from "./workflow.entity";
 
 /** A step's conversation, from the route that is asked for it to the file on the host. */
@@ -18,51 +18,6 @@ afterEach(async () => {
   await cleanTeamFixtures();
   await cleanConversationHosts();
 });
-
-const SAID = "S3CRET-WORDS";
-const PLACE = ".claude/projects/app/1f0c.jsonl";
-const line = (value: unknown): string => `${JSON.stringify(value)}\n`;
-const answer = (text: string): string => line({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
-const prompt = (text: string): string => line({ type: "user", message: { role: "user", content: text } });
-/** The floor between two questions of a reader has passed. */
-const later = (): void => void setSystemTime(new Date(Date.now() + CONVERSATION_FLOOR_MS));
-const words = (conversation: StepConversation | undefined): string[] => (conversation?.entries ?? []).map((entry) => ("text" in entry ? entry.text : entry.kind));
-
-interface Open {
-  f: TeamFixture;
-  host: ConversationHost;
-  workflowId: string;
-  runId: string;
-  stepId: string;
-  path: string;
-  ask(path?: string): Promise<{ status: number; code?: string; body: string; conversation?: StepConversation }>;
-}
-
-/** A run of the owner's whose one step ended and said where its conversation is kept; `place` is made absolute unless it is. */
-async function opened(output: (home: string) => Record<string, unknown> = (home) => ({ exitCode: 0, transcriptPath: join(home, PLACE) }), over: Partial<WorkflowStep> = {}): Promise<Open> {
-  const host = await conversationHost();
-  await host.put(PLACE, prompt("What is in it?") + answer(SAID));
-  const f = await teamFixture({ agentFiles: host.files });
-  const workflowId = await f.save(plainFlow());
-  f.as("owner");
-  const { run } = (await (await f.start(workflowId)).json()) as { run: { id: string } };
-  const stepId = crypto.randomUUID();
-  await f.db.getRepository(Host).insert({ id: HOST, organizationId: OWNER_SCOPE, label: "build-1" });
-  await f.db.getRepository(WorkflowStep).insert({
-    id: stepId, runId: run.id, organizationId: OWNER_SCOPE, nodeId: "build", nodeType: "host.exec", status: "succeeded", attempt: 0, wakes: 0, branch: null, output: output(host.home), code: null, message: null,
-    hostId: HOST, wakeKind: null, wakeKey: null, deadlineAt: null, wakeAt: null, dispatchId: null, decision: null, carriedFromRunId: null, cleanup: false, pass: 0, startedAt: new Date(), finishedAt: new Date(), ...over,
-  } as never);
-  const path = `/workflows/runs/${run.id}/steps/${stepId}/conversation`;
-  return {
-    f, host, workflowId, runId: run.id, stepId, path,
-    async ask(asked = path) {
-      const response = await f.request("GET", asked);
-      const body = await response.text();
-      const read = JSON.parse(body) as { conversation?: StepConversation; error?: { code: string } };
-      return { status: response.status, body, ...(read.error ? { code: read.error.code } : {}), ...(read.conversation ? { conversation: read.conversation } : {}) };
-    },
-  };
-}
 
 describe("[TC-PDAUTO-376] a request names a run and a step, never a file", () => {
   it("[TC-PDAUTO-376] the step's own place is read", async () => {
@@ -277,7 +232,7 @@ describe("[TC-PDAUTO-379] who reads a step's conversation", () => {
     const host = await conversationHost();
     const place = await host.put(PLACE, answer(SAID));
     const reads = new StepConversations(host.files);
-    const asked = { reader: "owner", step: { id: "s", nodeType: "agent.start", status: "succeeded", output: { transcriptPath: place } }, attempt: null, host: { scope: OWNER_SCOPE, id: HOST }, since: undefined } as const;
+    const asked = { reader: "owner", step: { id: "s", nodeType: "agent.start", status: "succeeded", output: { transcriptPath: place } }, attempt: null, host: { scope: OWNER_SCOPE, id: HOST }, since: undefined, before: null } as const;
     await expect(reads.read(asked, () => Promise.reject(new Error("no database")))).rejects.toThrow("no database");
   });
 });
@@ -333,7 +288,7 @@ describe("[TC-PDAUTO-380] a conversation that goes on, and one that cannot be re
     const reads = new StepConversations(host.files, () => now);
     let audits = 0;
     const ask = (over: Partial<ConversationQuestion> = {}, id = "s") =>
-      reads.read({ reader: "owner", step: { id, nodeType: "agent.start", status: "succeeded", output: { transcriptPath: place } }, attempt: null, host: { scope: OWNER_SCOPE, id: HOST }, since: undefined, ...over }, async () => void audits++);
+      reads.read({ reader: "owner", step: { id, nodeType: "agent.start", status: "succeeded", output: { transcriptPath: place } }, attempt: null, host: { scope: OWNER_SCOPE, id: HOST }, since: undefined, before: null, ...over }, async () => void audits++);
     const first = ask();
     await expect(ask()).rejects.toMatchObject({ code: "CONVERSATION_SOON", statusCode: 429 });
     // A host that is slow to answer is not asked a second time meanwhile, however long it takes.

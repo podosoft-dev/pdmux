@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { readConversation, type Conversation } from "@pdmux/core";
+import { readConversation, readConversationPart, type Conversation } from "@pdmux/core";
 import { ApiError } from "@podosoft/podokit-api-client";
 import { render } from "svelte/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +9,7 @@ import english from "../src/lib/i18n/catalogs/app/en.json";
 import korean from "../src/lib/i18n/catalogs/app/ko.json";
 import ConversationEntries from "../src/lib/workflows/components/conversation-entries.svelte";
 import RunStepDetail from "../src/lib/workflows/components/run-step-detail.svelte";
-import { CONVERSATION_EVERY_MS, CONVERSATION_SOON_MS, conversationsOf, entriesToShow, followConversation, mayPass, NOT_READ, problemText, type ConversationShown, type StepConversationView } from "../src/lib/workflows/conversation";
+import { CONVERSATION_EVERY_MS, CONVERSATION_SOON_MS, conversationsOf, earlierPart, earlierText, entriesToShow, followConversation, mayPass, NOT_READ, problemText, type ConversationShown, type StepConversationView } from "../src/lib/workflows/conversation";
 import type { WorkflowStepView } from "../src/lib/workflows/types";
 
 const page = vi.hoisted(() => ({ data: { locale: "en", messages: {} as unknown } }));
@@ -180,5 +180,48 @@ describe("[TC-PDAUTO-380] a conversation goes on while the step does", () => {
     expect(entriesToShow(one, slid, false)).toBe(one);
     expect(entriesToShow(one, slid, true)).toBe(slid);
     expect(entriesToShow(null, slid, false)).toBe(slid);
+  });
+});
+
+describe("[TC-PDAUTO-511] an earlier part of the conversation", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+  const part = { version: "a", ...readConversationPart(new TextEncoder().encode(says("one")), { at: 7 }) };
+
+  it("[TC-PDAUTO-511] where it begins comes with the newest part; an answer without it begins at the start", async () => {
+    const s = following(true);
+    s.answers.push(part, view("b", "two"));
+    await vi.advanceTimersByTimeAsync(CONVERSATION_EVERY_MS);
+    expect(s.shown.map((one) => one.conversation?.from)).toEqual([7, 0]);
+    s.stop();
+  });
+
+  it("[TC-PDAUTO-511] one that came too soon is asked for again by itself, and nobody hears of it", async () => {
+    const ask = vi.fn<() => Promise<StepConversationView>>().mockRejectedValueOnce(new ApiError("CONVERSATION_SOON", "soon", 429)).mockResolvedValueOnce(part);
+    const got = earlierPart(ask, () => false);
+    await vi.advanceTimersByTimeAsync(CONVERSATION_SOON_MS);
+    expect(await got).toMatchObject({ from: 7, entries: [{ text: "one" }] });
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it("[TC-PDAUTO-512] a refusal is given back in the server's word, and an answer for a closed conversation is thrown away", async () => {
+    expect(await earlierPart(() => Promise.reject(new ApiError("HOST_OFFLINE", "off", 409)), () => false)).toEqual({ problem: "HOST_OFFLINE" });
+    let closed = false;
+    expect(await earlierPart(async () => { closed = true; return part; }, () => closed)).toBeNull();
+    expect(await earlierPart(() => { closed = true; return Promise.reject(new ApiError("HOST_OFFLINE", "off", 409)); }, () => closed)).toBeNull();
+  });
+
+  it("[TC-PDAUTO-511] what came of it is said: how many entries, that there were none, that it was the first part, or why there is none", () => {
+    expect(earlierText(null, true, copy)).toBe("");
+    expect(earlierText({ added: 12 }, false, copy)).toBe("Entries added above: 12.");
+    expect(earlierText({ added: 0 }, false, copy)).toBe(copy.earlierNone);
+    expect(earlierText({ added: 3 }, true, copy)).toBe(`Entries added above: 3. ${copy.fromStart}`);
+    expect(earlierText({ problem: "CONVERSATION_CHANGED" }, false, copy)).toBe(copy.problems.CONVERSATION_CHANGED);
+  });
+
+  it("[TC-PDAUTO-511] a line that is too long is said to be left out, and is no other gap", () => {
+    const text = (entry: Conversation["entries"][number]): string => textOf(drawn({ entries: [entry], startMissing: false, broken: 0, unknown: 0 }));
+    expect(text({ kind: "gap", id: "a", longLine: true })).toBe(copy.longLine);
+    expect(text({ kind: "gap", id: "a" })).toBe(copy.gap);
   });
 });

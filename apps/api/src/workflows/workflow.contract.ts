@@ -90,11 +90,14 @@ export const WORKFLOW_LIVE_OUTPUT_BUDGET = {
   profile: { name: "workflow-live-output", limit: 300, ttlSeconds: 60 },
 } as const;
 
-/** An open conversation is asked for every five seconds while it goes on, and each question may make a host read a mebibyte: five pages at once. */
+/**
+ * An open conversation is asked for every five seconds while it goes on, and each question may make a host read a mebibyte: five pages
+ * at once, and a person who turns back through one of them as fast as the floor between two questions lets them.
+ */
 export const WORKFLOW_CONVERSATION_BUDGET = {
   method: "GET",
   pathPrefix: "/workflows/runs/:runId/steps/:stepId/conversation",
-  profile: { name: "workflow-conversation", limit: 60, ttlSeconds: 60 },
+  profile: { name: "workflow-conversation", limit: 90, ttlSeconds: 60 },
 } as const;
 
 export const WORKFLOW_DOCUMENTED_HTTP_ROUTES = WORKFLOW_HTTP_ROUTES.map((route) => route.replace(/:([A-Za-z][A-Za-z0-9_]*)/g, "{$1}"));

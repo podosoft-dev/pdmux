@@ -14,7 +14,7 @@ import { cutText, textLength } from './workflow-task.js';
 export const CONVERSATION_TEXT_MAX = 8_000;
 export const CONVERSATION_INPUT_MAX = 1_000;
 export const CONVERSATION_RESULT_MAX = 4_000;
-/** The most entries an answer holds, and the most characters in all of them together: the newest stay. */
+/** The most entries an answer holds, and the most characters in all of them together: the newest stay, and `from` says where they begin. */
 export const CONVERSATION_ENTRIES_MAX = 400;
 export const CONVERSATION_TOTAL_MAX = 400_000;
 const NAME_MAX = 120;
@@ -58,12 +58,16 @@ export interface ConversationTool extends EntryBase {
 	result: string | null;
 	resultCut: boolean;
 	failed: boolean;
+	/** The CLI's own id of the call, which its result names: where the two were read apart, this joins them. Null where it has none. */
+	call: string | null;
 }
 
 /** Text that is missing between what is before it and what is after it. */
 export interface ConversationGap {
 	kind: 'gap';
 	id: string;
+	/** What is missing is one line of the file that is longer than what is read of it at once. */
+	longLine?: true;
 }
 
 export type ConversationEntry = ConversationPrompt | ConversationAnswer | ConversationTool | ConversationGap;
@@ -77,6 +81,15 @@ export interface Conversation {
 	broken: number;
 	/** Lines of a kind that is not known here. */
 	unknown: number;
+}
+
+/** One part of a conversation's file. ⚠ PLACES IN THE FILE ARE BYTES, not characters: the host reads bytes, and most of this is UTF-8. */
+export interface ConversationPart extends Conversation {
+	/**
+	 * Where this part begins in the file: everything from this byte on was read, so the part before it ends here, and 0 is the start of
+	 * the conversation. The beginning of a line, or a place inside one that is too long to be read.
+	 */
+	from: number;
 }
 
 /** A piece of a text that came in pieces; `missing`: text before it is not here. */
@@ -145,17 +158,82 @@ function partsText(content: unknown): { text: string; others: number } {
 	return { text: texts.join('\n'), others };
 }
 
-/** The lines of each piece, and which of them may be only a part of a line. */
-function* linesOf(pieces: readonly ConversationPiece[], growing: boolean): Generator<{ line: string; part: boolean; gap: boolean }> {
-	for (const [index, piece] of pieces.entries()) {
-		const lines = piece.text.split('\n');
-		const last = lines.length - 1;
-		for (const [at, line] of lines.entries()) {
-			const partAtStart = at === 0 && piece.missing;
-			const partAtEnd = at === last && (index < pieces.length - 1 || growing);
-			yield { line, part: partAtStart || partAtEnd, gap: at === 0 && piece.missing && index > 0 };
-		}
+/** What one line says of a conversation, before it is known which lines an answer has room for. */
+type Said =
+	| { kind: 'entry'; own: unknown; block: number; entry: Omit<ConversationPrompt, 'id'> | Omit<ConversationAnswer, 'id'> | Omit<ConversationTool, 'id'> }
+	| { kind: 'result'; own: unknown; block: number; at: string | null; subagent: boolean; call: string; text: string; cut: boolean; others: number; failed: boolean };
+
+interface ReadLine {
+	/** Where it begins in the file, where that is known. */
+	at: number | null;
+	said: Said[];
+	skipped: 'broken' | 'unknown' | null;
+	/** Text is missing before it. */
+	gap: boolean;
+}
+
+/** The CLI's own id of a tool's call, as a call and its result name it; empty for none. */
+const callOf = (id: unknown): string => (typeof id === 'string' && /^[\w-]{1,80}$/.test(id) ? id : '');
+
+/** What a line of the CLI says; `part`: it may be only a part of a line, and then it is not broken. */
+function readLine(text: string, at: number | null, part: boolean, gap = false): ReadLine {
+	const read: ReadLine = { at, said: [], skipped: null, gap };
+	if (text.trim() === '') return read;
+	const line = parsed(text);
+	if (!line) return { ...read, skipped: part ? null : 'broken' };
+	const kind = textOf(line.type);
+	if (kind === 'user' || kind === 'assistant') return { ...read, said: saidIn(line) };
+	return { ...read, skipped: NOTES.has(kind) ? null : 'unknown' };
+}
+
+function saidIn(line: Json): Said[] {
+	const content = record(line.message)?.content;
+	const base = { at: timeOf(line), subagent: line.isSidechain === true || (typeof line.parent_tool_use_id === 'string' && line.parent_tool_use_id !== '') };
+	const blocks = Array.isArray(content) ? content.map(record).filter((block) => block !== null) : [];
+	const said: Said[] = [];
+	const result = (block: Json, index: number): void => {
+		const { text, others } = partsText(block.content);
+		said.push({ kind: 'result', own: line.uuid, block: index, ...base, call: callOf(block.tool_use_id), ...bounded(text, CONVERSATION_RESULT_MAX), others, failed: block.is_error === true });
+	};
+	if (line.type === 'user') {
+		for (const [index, block] of blocks.entries()) if (block.type === 'tool_result') result(block, index);
+		// The CLI's own words to the AI (a skill's text, a reminder), which its own screen does not show either.
+		if (line.isMeta === true) return said;
+		const { text, others } = partsText(Array.isArray(content) ? blocks.filter((block) => block.type !== 'tool_result') : content);
+		if (text.trim() === '' && others === 0) return said;
+		// Without a word on where it comes from it is what the CLI was given; the CLI names the rest itself.
+		const from = record(line.origin)?.kind ?? line.origin ?? 'human';
+		const program = from !== 'human' || line.isCompactSummary === true || base.subagent;
+		said.push({ kind: 'entry', own: line.uuid, block: 0, entry: { kind: 'prompt', ...base, others, program, ...bounded(text, CONVERSATION_TEXT_MAX) } });
+		return said;
 	}
+	if (typeof content === 'string') blocks.push({ type: 'text', text: content });
+	for (const [index, block] of blocks.entries()) {
+		const type = textOf(block.type);
+		if (THINKING.has(type)) continue;
+		if (type === 'text') {
+			const text = textOf(block.text);
+			if (text.trim() !== '') said.push({ kind: 'entry', own: line.uuid, block: index, entry: { kind: 'answer', ...base, others: 0, ...bounded(text, CONVERSATION_TEXT_MAX) } });
+		} else if (type.endsWith('tool_use')) {
+			const { text: input, cut: inputCut } = inputOf(block.input);
+			const name = cutText(textOf(block.name), NAME_MAX) || null;
+			said.push({ kind: 'entry', own: block.id, block: 0, entry: { kind: 'tool', ...base, others: 0, name, input, inputCut, result: null, resultCut: false, failed: false, call: callOf(block.id) || null } });
+		} else if (type.endsWith('tool_result')) result(block, index);
+		else said.push({ kind: 'entry', own: line.uuid, block: index, entry: { kind: 'answer', ...base, others: 1, text: '', cut: false } });
+	}
+	return said;
+}
+
+/** The lines of each piece; the first and the last of one may be only a part of a line. */
+function linesOf(pieces: readonly ConversationPiece[], growing: boolean): ReadLine[] {
+	return pieces.flatMap((piece, index) => {
+		const lines = piece.text.split('\n');
+		return lines.map((line, at) => {
+			const partAtStart = at === 0 && piece.missing;
+			const partAtEnd = at === lines.length - 1 && (index < pieces.length - 1 || growing);
+			return readLine(line, null, partAtStart || partAtEnd, at === 0 && piece.missing && index > 0);
+		});
+	});
 }
 
 /** An output with the agent's own cut in its middle, as the two pieces it is. */
@@ -165,18 +243,87 @@ function cutPieces(text: string, startCut: boolean): ConversationPiece[] {
 	return [{ text: text.slice(0, cut.index).replace(/\n$/, ''), missing: startCut }, { text: text.slice(cut.index + cut[0].length).replace(/^\n/, ''), missing: true }];
 }
 
-/** The newest entries that an answer may hold, and whether older ones were left out. */
-function newest(entries: ConversationEntry[]): { kept: ConversationEntry[]; dropped: boolean } {
+const sizeOf = (entry: { kind: string; text?: string; input?: string; result?: string | null }): number => (entry.text?.length ?? 0) + (entry.input?.length ?? 0) + (entry.result?.length ?? 0);
+
+/**
+ * The first of the newest lines that an answer has room for. ⚠ WHOLE LINES: what is left out is read with the part before this one,
+ * which ends at the beginning of a line. At least one line that says something stays.
+ */
+function firstWithRoom(lines: readonly ReadLine[]): number {
+	let entries = 0;
+	let total = 0;
+	/** Calls whose result is in: the two are one entry. */
+	const results = new Set<string>();
+	for (let index = lines.length - 1; index >= 0; index--) {
+		const { said, gap } = lines[index]!;
+		let [more, size] = [gap ? 1 : 0, 0];
+		for (const one of [...said].reverse()) {
+			size += one.kind === 'result' ? one.text.length : sizeOf(one.entry);
+			if (one.kind === 'entry' && one.entry.kind === 'tool' && one.entry.call !== null && results.delete(one.entry.call)) continue;
+			if (one.kind === 'result' && one.call !== '') results.add(one.call);
+			more += 1;
+		}
+		if (entries > 0 && (entries + more > CONVERSATION_ENTRIES_MAX || total + size > CONVERSATION_TOTAL_MAX)) return index + 1;
+		entries += more;
+		total += size;
+	}
+	return 0;
+}
+
+/** The entries of lines, oldest first. A line of a file gives its place to their ids, so that two parts of one file never share an id. */
+function entriesOf(lines: readonly ReadLine[]): ConversationEntry[] {
+	const entries: ConversationEntry[] = [];
+	const tools = new Map<string, ConversationTool>();
+	const ids = new Set<string>();
+	let count = 0;
+	const put = <T extends ConversationEntry>(entry: T): T => {
+		ids.add(entry.id);
+		entries.push(entry);
+		return entry;
+	};
+	for (const { at, said, gap } of lines) {
+		/** The CLI's own id of a line or a tool, if no other entry has it: a page draws each entry by its id, and two of one would stop it. */
+		const idOf = (given: unknown, block: number, index: number): string => {
+			count += 1;
+			const own = typeof given === 'string' && /^[\w-]{8,80}$/.test(given) ? given : '';
+			if (at !== null) return `${own}@${at}.${index}`;
+			return own !== '' && !ids.has(`${own}:${block}`) ? `${own}:${block}` : `n${count}`;
+		};
+		if (gap && entries.length > 0) put({ kind: 'gap', id: idOf(null, 0, -1) });
+		for (const [index, one] of said.entries()) {
+			if (one.kind === 'entry') {
+				const entry = put({ ...one.entry, id: idOf(one.own, one.block, index) } as ConversationEntry);
+				if (entry.kind === 'tool' && entry.call !== null) tools.set(entry.call, entry);
+				continue;
+			}
+			let tool = tools.get(one.call);
+			if (!tool || tool.result !== null) {
+				// The line with its name is before the part that was read.
+				tool = put({ kind: 'tool', id: idOf(one.own, one.block, index), at: one.at, subagent: one.subagent, others: 0, name: null, input: '', inputCut: false, result: null, resultCut: false, failed: false, call: one.call || null });
+			}
+			Object.assign(tool, { result: one.text, resultCut: one.cut, others: one.others, failed: one.failed });
+		}
+	}
+	return entries;
+}
+
+/** The newest entries there is room for where a single line holds more than that, with a gap for the rest of it. */
+function withinRoom(entries: ConversationEntry[]): ConversationEntry[] {
 	let first = entries.length;
 	let total = 0;
 	while (first > 0 && entries.length - first < CONVERSATION_ENTRIES_MAX) {
-		const entry = entries[first - 1]!;
-		if (entry.kind === 'tool') total += entry.input.length + (entry.result?.length ?? 0);
-		else if (entry.kind !== 'gap') total += entry.text.length;
+		total += sizeOf(entries[first - 1]!);
 		if (total > CONVERSATION_TOTAL_MAX && first < entries.length) break;
 		first -= 1;
 	}
-	return { kept: entries.slice(first), dropped: first > 0 };
+	return first === 0 ? entries : [{ kind: 'gap', id: `${entries[first]!.id}-rest` }, ...entries.slice(first)];
+}
+
+function conversationIn(lines: readonly ReadLine[]): { conversation: Omit<Conversation, 'startMissing'>; first: number } {
+	const first = firstWithRoom(lines);
+	const kept = lines.slice(first);
+	const skipped = (why: ReadLine['skipped']): number => kept.filter((line) => line.skipped === why).length;
+	return { conversation: { entries: withinRoom(entriesOf(kept)), broken: skipped('broken'), unknown: skipped('unknown') }, first };
 }
 
 /**
@@ -188,90 +335,41 @@ function newest(entries: ConversationEntry[]): { kept: ConversationEntry[]; drop
  */
 export function readConversation(source: string | readonly ConversationPiece[], options: { startCut?: boolean; growing?: boolean } = {}): Conversation {
 	const pieces = typeof source === 'string' ? cutPieces(source, options.startCut === true) : source;
-	const entries: ConversationEntry[] = [];
-	const tools = new Map<string, ConversationTool>();
-	const ids = new Set<string>();
-	let broken = 0;
-	let unknown = 0;
-	let count = 0;
+	const { conversation, first } = conversationIn(linesOf(pieces, options.growing === true));
+	return { ...conversation, startMissing: first > 0 || pieces[0]?.missing === true };
+}
 
-	/** The CLI's own id of a line or a tool, if no other entry has it: a page draws each entry by its id, and two of one would stop it. */
-	const idOf = (given: unknown, block = 0): string => {
-		count += 1;
-		const own = typeof given === 'string' && /^[\w-]{8,80}$/.test(given) ? `${given}:${block}` : '';
-		const id = own !== '' && !ids.has(own) ? own : `n${count}`;
-		ids.add(id);
-		return id;
-	};
+const NEWLINE = 0x0a;
 
-	const prompt = (line: Json, base: Omit<EntryBase, 'id' | 'others'>, content: unknown): void => {
-		const { text, others } = partsText(content);
-		if (text.trim() === '' && others === 0) return;
-		// Without a word on where it comes from it is what the CLI was given; the CLI names the rest itself.
-		const from = record(line.origin)?.kind ?? line.origin ?? 'human';
-		const program = from !== 'human' || line.isCompactSummary === true || base.subagent;
-		entries.push({ kind: 'prompt', id: idOf(line.uuid), ...base, others, program, ...bounded(text, CONVERSATION_TEXT_MAX) });
-	};
-
-	const result = (line: Json, base: Omit<EntryBase, 'id' | 'others'>, block: Json, index: number): void => {
-		const { text, others } = partsText(block.content);
-		const said = bounded(text, CONVERSATION_RESULT_MAX);
-		const key = textOf(block.tool_use_id);
-		let tool = tools.get(key);
-		if (!tool || tool.result !== null) {
-			// The line with its name is before the part that was read.
-			tool = { kind: 'tool', id: idOf(line.uuid, index), ...base, others: 0, name: null, input: '', inputCut: false, result: null, resultCut: false, failed: false };
-			entries.push(tool);
-		}
-		tool.result = said.text;
-		tool.resultCut = said.cut;
-		tool.others = others;
-		tool.failed = block.is_error === true;
-	};
-
-	const message = (line: Json): void => {
-		const said = record(line.message);
-		const content = said?.content;
-		const base = { at: timeOf(line), subagent: line.isSidechain === true || (typeof line.parent_tool_use_id === 'string' && line.parent_tool_use_id !== '') };
-		const blocks = Array.isArray(content) ? content.map(record).filter((block) => block !== null) : [];
-		if (line.type === 'user') {
-			for (const [index, block] of blocks.entries()) if (block.type === 'tool_result') result(line, base, block, index);
-			// The CLI's own words to the AI (a skill's text, a reminder), which its own screen does not show either.
-			if (line.isMeta === true) return;
-			prompt(line, base, Array.isArray(content) ? blocks.filter((block) => block.type !== 'tool_result') : content);
-			return;
-		}
-		if (typeof content === 'string') blocks.push({ type: 'text', text: content });
-		for (const [index, block] of blocks.entries()) {
-			const type = textOf(block.type);
-			if (THINKING.has(type)) continue;
-			if (type === 'text') {
-				const text = textOf(block.text);
-				if (text.trim() !== '') entries.push({ kind: 'answer', id: idOf(line.uuid, index), ...base, others: 0, ...bounded(text, CONVERSATION_TEXT_MAX) });
-			} else if (type.endsWith('tool_use')) {
-				const { text: input, cut: inputCut } = inputOf(block.input);
-				const tool: ConversationTool = { kind: 'tool', id: idOf(block.id), ...base, others: 0, name: cutText(textOf(block.name), NAME_MAX) || null, input, inputCut, result: null, resultCut: false, failed: false };
-				if (textOf(block.id) !== '') tools.set(textOf(block.id), tool);
-				entries.push(tool);
-			} else if (type.endsWith('tool_result')) result(line, base, block, index);
-			else entries.push({ kind: 'answer', id: idOf(line.uuid, index), ...base, others: 1, text: '', cut: false });
-		}
-	};
-
-	for (const { line, part, gap } of linesOf(pieces, options.growing === true)) {
-		if (gap && entries.length > 0) entries.push({ kind: 'gap', id: idOf(null) });
-		if (line.trim() === '') continue;
-		const value = parsed(line);
-		if (!value) {
-			if (!part) broken += 1;
-			continue;
-		}
-		const kind = textOf(value.type);
-		if (kind === 'user' || kind === 'assistant') message(value);
-		else if (!NOTES.has(kind)) unknown += 1;
+/**
+ * The part of a conversation in a piece of its file that begins at byte `at`. Asked for again with a piece that ends at `from`, it
+ * goes on where this one began: what did not fit here is in the next one, and nothing is in both.
+ *
+ * ⚠ THE BYTES ARE SPLIT, NOT THE TEXT: a piece may begin inside a character, and a text made of that has another length.
+ *
+ * `growing`: the last line may still be written. `earlier`: the piece ends where a part that was read before begins; if that is inside
+ * a line, the line was too long, and has been said to be left out there.
+ */
+export function readConversationPart(bytes: Uint8Array, { at, growing = false, earlier = false }: { at: number; growing?: boolean; earlier?: boolean }): ConversationPart {
+	const decoder = new TextDecoder();
+	const lines: ReadLine[] = [];
+	const ended = bytes.at(-1) === NEWLINE;
+	for (let start = 0; start < bytes.length; ) {
+		const newline = bytes.indexOf(NEWLINE, start);
+		const end = newline === -1 ? bytes.length : newline;
+		const text = decoder.decode(bytes.subarray(start, end));
+		// The end of a line is no whole object, and the whole line is in the part before this one.
+		if (start > 0 || at === 0 || parsed(text)) lines.push(readLine(text, at + start, newline === -1 && (growing || earlier)));
+		start = end + 1;
 	}
-	const { kept, dropped } = newest(entries);
-	return { entries: kept, startMissing: dropped || pieces[0]?.missing === true, broken, unknown };
+	if (lines.length === 0 && bytes.length > 0) {
+		// Not one line begins here: it is longer than the piece. It is said to be left out once, where it ends.
+		const left = ended || (!earlier && !growing);
+		return { entries: left ? [{ kind: 'gap', id: `line@${at + bytes.length}`, longLine: true }] : [], startMissing: true, broken: 0, unknown: 0, from: at };
+	}
+	const { conversation, first } = conversationIn(lines);
+	const from = lines[first]?.at ?? at;
+	return { ...conversation, startMissing: from > 0, from };
 }
 
 /** The steps whose output says where a conversation is kept: a command that reports it, Claude run without a screen, and those that work in an AI CLI's session. */

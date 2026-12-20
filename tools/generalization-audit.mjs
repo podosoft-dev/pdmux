@@ -263,6 +263,7 @@ const PATTERN_ALLOW = [
 	{ file: 'packages/core/test/fixtures/conversation-transcript.jsonl', ids: ['korean'] },
 	{ file: 'packages/core/test/fixtures/conversation-stream.jsonl', ids: ['korean'] },
 	{ file: 'packages/core/test/ai-conversation.test.ts', ids: ['korean'] },
+	{ file: 'packages/core/test/ai-conversation-pages.test.ts', ids: ['korean'] },
 	// Korean typed on a phone: the recordings of a real iPhone, what plays them back, and the specs
 	// that say which characters reach the terminal. The Hangul is what the tests measure.
 	{ file: 'packages/core/test/field-input.test.ts', ids: ['korean'] },

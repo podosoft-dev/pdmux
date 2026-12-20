@@ -834,7 +834,7 @@
     skippable={!run.onlyNodeId}
     {busy}
     askOutput={(stepId, since) => workflowsApi.stepOutput(run.id, stepId, since)}
-    askConversation={(stepId, attempt, since) => workflowsApi.stepConversation(run.id, stepId, attempt, since)}
+    askConversation={(...asked) => workflowsApi.stepConversation(run.id, ...asked)}
     runGoesOn={run.finishedAt === null}
     onAct={(what) => act(step.nodeId, what)}
   />

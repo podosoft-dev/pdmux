@@ -80,4 +80,5 @@ export * from './work-claims.js';
 export * from './session-notes.js';
 export * from './unsafe-text.js';
 export * from './ai-conversation.js';
+export * from './conversation-pages.js';
 export * from './seen-overlaps.js';

@@ -259,13 +259,13 @@ export const workflowHttpPlugin: AppPlugin = (context) => {
     .get("/workflows/runs/:runId/steps/:stepId/conversation", async ({ request, params, query }) => {
       const session = await fileSessionFor(pdmux, request);
       const reach = await reachRun(pdmux.access, service, session, params.runId, "GET /workflows/runs/:runId/steps/:stepId/conversation");
-      const { attempt, since } = conversationQuery(query);
+      const { attempt, since, before } = conversationQuery(query);
       const step = await service.stepOfRun(reach.scope, params.runId, params.stepId);
       if (step.hostId === null) throw new AppException("CONVERSATION_NONE", "This step does not say where a conversation is kept", 404);
       const { homeScope } = await hostAccess(pdmux, session, step.hostId, "GET /hosts/:hostId/files/content");
-      const conversation = await conversations.read({ reader: session.user.id, step, attempt, host: { scope: homeScope, id: step.hostId }, since },
-        // Who, which run and which step: never a word of it, nor where it is kept.
-        () => pdmux.audit.recordRequest("workflow.run.conversation", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: step.id } }));
+      const conversation = await conversations.read({ reader: session.user.id, step, attempt, host: { scope: homeScope, id: step.hostId }, since, before },
+        // Who, which run, which step and where an earlier part ends: never a word of it, nor where it is kept.
+        () => pdmux.audit.recordRequest("workflow.run.conversation", request, session, { type: "workflow-run", id: params.runId, metadata: { stepId: step.id, ...(before === null ? {} : { before }) } }));
       return { conversation };
     })
     .post("/workflows/runs/:runId/cancel", async ({ request, params, body }) => {
