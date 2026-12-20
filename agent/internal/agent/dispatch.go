@@ -471,15 +471,40 @@ func (d dispatcher) drafted(ctx context.Context, target dispatchTarget, text str
 	}
 }
 
+// afterEnter says of now, a look after the Enter pressed at seen, whether text still waits in
+// the input box (held), and whether the CLI took it (taken). Neither: the screen does not say.
+//
+// ⚠ A TEXT IN THE BOX IS NOT THIS TEXT. A person types on at an Enter the CLI dropped, or
+// types the next prompt once it took this one, and a second Enter would submit their half a
+// line. The box has to show what it showed before the Enter, or the text as it was sent.
+//
+// ⚠ WHERE ONLY THE END OF THE TEXT SHOWED, NOT SEEING IT ANY MORE PROVES NOTHING: a box
+// drawn otherwise still has the text in it. There the prompt is taken once the CLI shows that
+// no text waits (tookPrompt).
+func (d dispatcher) afterEnter(seen, now dispatchLook, text string) (held, taken bool) {
+	profile, _ := d.profile(now.profile())
+	shown := d.draftShown(now)
+	was, is := activity.DraftText(profile, seen.screen), activity.DraftText(profile, now.screen)
+	if activity.HiddenAbove(now.screen) {
+		held = activity.EndShown(now.screen, text)
+	} else {
+		held = shown && (is == was || activity.BoxHolds(profile, now.screen, text))
+	}
+	if held {
+		return true, false
+	}
+	if !shown && !activity.HiddenAbove(seen.screen) {
+		// Busy, asking something, or back at an empty prompt: the CLI read it.
+		return false, true
+	}
+	typedOn := shown && was != "" && strings.HasPrefix(is, was)
+	return false, d.tookPrompt(now) && !typedOn
+}
+
 // submit presses Enter and waits for the CLI to take the prompt. Enter is pressed
 // a second time only while the drafted text still shows: a CLI that is busy with
 // the prompt would read that Enter as an answer to whatever it asks next.
-//
-// ⚠ WHERE ONLY THE END OF THE TEXT SHOWED, NOT SEEING IT ANY MORE PROVES NOTHING: a box
-// drawn otherwise still has the text in it. There the prompt is taken once the CLI shows that no
-// text waits (tookPrompt).
 func (d dispatcher) submit(ctx context.Context, target dispatchTarget, seen dispatchLook, text string, launch *activity.Launch) (dispatchLook, error) {
-	partly := activity.EndShown(seen.screen, text)
 	if launch != nil && launch.EnterDelay > 0 {
 		if err := d.wait(ctx, launch.EnterDelay); err != nil {
 			return seen, err
@@ -498,9 +523,8 @@ func (d dispatcher) submit(ctx context.Context, target dispatchTarget, seen disp
 			if err != nil {
 				return now, err
 			}
-			held := d.pastedShown(now, text)
-			if !held && (!partly || d.tookPrompt(now)) {
-				// Busy, asking something, or back at an empty prompt: the CLI read it.
+			held, taken := d.afterEnter(seen, now, text)
+			if taken {
 				return now, nil
 			}
 			if time.Now().After(deadline) {

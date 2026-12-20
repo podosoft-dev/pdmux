@@ -106,10 +106,11 @@ still in a state where writing is safe, and writes nothing otherwise:
   mode, and multi-line text is refused when it did not. Control characters other than newline
   are refused. The limit is 4084 bytes, a terminal's unread-input buffer less the paste markers.
 - **Enter is confirmed.** After the paste shows in the input box the agent presses Enter, and
-  presses it once more only while the text is still visible (some CLIs drop an Enter that
-  arrives with a paste). `PASTE_UNCONFIRMED` and `SUBMIT_UNCONFIRMED` say which step did not
-  happen. Claude Code's input box shows at most half the window's rows less five (three at least) and
-  hides the beginning of a longer text. Then what it does show has to be the end of the text that was
+  presses it once more only while the box still holds that text (some CLIs drop an Enter that
+  arrives with a paste); another text there is a person's, and gets no Enter.
+  `PASTE_UNCONFIRMED` and `SUBMIT_UNCONFIRMED` say which step did not happen. Claude Code's
+  input box shows at most half the window's rows less five (three at least) and hides the
+  beginning of a longer text. Then what it does show has to be the end of the text that was
   sent, to the character, before Enter is pressed, and the prompt counts as taken only once the CLI
   works, asks, or shows its empty box.
 - **One at a time.** One dispatch per session and four per host; more get `SESSION_BUSY` or
