@@ -137,3 +137,46 @@ describe("the output of a command that is over when its step is", () => {
     expect(id).toBe(closed.id);
   });
 });
+
+describe("the audit of a wait that ends without an answer", () => {
+  const waiting = (): Json => engineFlow([command("suite", DETACHED, { retry: { attempts: 0, pending: { exitCodes: [75], everySec: 60, limitMinutes: 600 } } })], [["start", "suite"]]);
+  /** Three calls said "not finished yet", and a fourth is running. */
+  const called = async (h: RunHarness): Promise<string> => {
+    const { runId } = await h.start(waiting());
+    await h.hear();
+    for (let calls = 0; calls < 3; calls++) {
+      h.host.end(h.host.starts.at(-1)!.jobId, { exitCode: 75, stdout: "" });
+      await h.hear();
+      await h.later(2 * MINUTE);
+    }
+    expect(h.host.starts).toHaveLength(4);
+    expect(audited(h).map((row) => row.phase)).toEqual(["started", "ended"]);
+    return runId;
+  };
+
+  it("[TC-PDAUTO-585] has the last of its calls when the run is cancelled and the host is removed", async () => {
+    const h = await made();
+    const runId = await called(h);
+    await cancel(h, runId);
+    h.host.deaf = true;
+    await h.engine.agentRuns.removed(HOST);
+    await h.hear();
+    expect(await stepOf(h, runId)).toMatchObject({ status: "cancelled", code: "EXEC_STOP_UNCONFIRMED" });
+    expect(audited(h).slice(2)).toEqual([expect.objectContaining({ phase: "ended", exitCode: 75, alikeBetween: 1, at: expect.any(String) })]);
+  });
+
+  it("[TC-PDAUTO-585] has it once when the command is seen to be gone, at once or later", async () => {
+    for (const stubborn of [false, true]) {
+      const h = await made();
+      const runId = await called(h);
+      h.host.stubborn = stubborn;
+      await cancel(h, runId);
+      await h.hear();
+      await h.later(MINUTE);
+      h.host.stubborn = false;
+      await h.later(MINUTE);
+      expect((await stepOf(h, runId)).status).toBe("cancelled");
+      expect(audited(h).slice(2).map((row) => [row.exitCode, row.alikeBetween]), String(stubborn)).toEqual([[75, 1], [143, undefined]]);
+    }
+  });
+});

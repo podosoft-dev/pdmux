@@ -1241,7 +1241,10 @@ export class WorkflowEngine {
       wake: (stepId, delayMs) => this.wake(stepId, delayMs),
       wakeWaiting: (key) => this.wakeWaiting("job", key),
       wakePlaces: (resources) => this.wakeSlotWaiters(resources),
-      closed: (step) => this.jobStepClosed(step),
+      closed: async (step) => {
+        await this.auditLastCall(step);
+        await this.jobStepClosed(step);
+      },
       answered: async (step, hostId, result) => {
         const run = await this.repos.runs.findOne({ where: { id: step.runId } });
         if (!run) return false;
