@@ -236,7 +236,8 @@ async function textPastPadding(page: Page): Promise<string[]> {
     const out: string[] = [];
     const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
     for (let text = walker.nextNode(); text; text = walker.nextNode()) {
-      if (!text.textContent?.trim()) continue;
+      // A range reports the full width even for a clipped screen reader description.
+      if (!text.textContent?.trim() || text.parentElement?.closest(".sr-only")) continue;
       const range = document.createRange();
       range.selectNodeContents(text);
       for (const rect of range.getClientRects()) {

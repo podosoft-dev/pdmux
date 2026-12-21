@@ -115,7 +115,7 @@
     <ul class="divide-border divide-y" data-testid="notice-kinds">
       {#each NOTICE_SETTING_KINDS as kind (kind)}
         <!-- The label says the whole condition: a line or a circled i in every row would be the list. -->
-        <li class="flex items-center gap-3 py-3" data-notice-kind={kind}>
+        <li class="flex items-center gap-3 py-3 pointer-coarse:min-h-12" data-notice-kind={kind}>
           <Label for={`notice-kind-${kind}`} class="text-ui min-w-0 flex-1">{copy.kinds[kind].label}</Label>
           <Switch
             class="tap-area"
@@ -127,7 +127,7 @@
           />
         </li>
         {#if kind === "program"}
-          <li class="flex items-center gap-3 py-3 ps-4" data-notice-kind="bell">
+          <li class="flex items-center gap-3 py-3 ps-4 pointer-coarse:min-h-12" data-notice-kind="bell">
             <div class="flex min-w-0 flex-1 items-center gap-1">
               <Label for="notice-bell" class="text-ui min-w-0">{copy.bell}</Label>
               <span class="-my-3 inline-flex"><InfoHint label={copy.bell} text={copy.bellHelp} descriptionId="notice-bell-help" /></span>
