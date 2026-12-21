@@ -1,0 +1,201 @@
+/**
+ * What a `session.pick` says of its choice on the run's page: the session it took and what that session's account had left,
+ * and the hosts and sessions it did not take, each with why (`skipped`, docs/WORKFLOWS.md §4).
+ *
+ * ⚠ SILENCE IS NOT "NOTHING WAS PASSED OVER". A run of an older server and a reader through a team share get no `skipped` at
+ * all, and then nothing is said. An empty list is an answer: no host is in the step's scope.
+ *
+ * ⚠ THE REASONS ARE AN OPEN LIST. A newer server may give one this page has no words for: it says so and goes on, and a
+ * value of another shape than the one read here is left to the plain rows of the output (`PickFacts.said`).
+ */
+import { describeActivity, gaugeCell, sessionPhase, USAGE_STALE_MS } from "@pdmux/core";
+import { fmt } from "#lib/i18n/index.js";
+import type { Messages } from "#lib/i18n/messages.js";
+import { rowStart } from "./run-rows";
+import { formatFlowClock, formatFlowDateTime, sameFlowDay } from "./time";
+import type { WorkflowStepView } from "./types";
+
+type Words = Pick<Messages, "dash" | "pdmux" | "workflows">;
+type PickStep = Pick<WorkflowStepView, "nodeType" | "status" | "code" | "output" | "firstStartedAt" | "startedAt" | "createdAt">;
+type Stored = Readonly<Record<string, unknown>>;
+
+const PICK_TYPE = "session.pick";
+
+/** One thing the step's detail says of the choice, beside its attempt and its exit code. */
+export interface PickFact {
+  key: "session" | "host" | "left";
+  label: string;
+  value: string;
+  /** As little left as the host card draws in its warning colour. */
+  low?: boolean;
+  /** What is said after the value, in the quieter colour. */
+  note?: string;
+}
+
+export interface PickFacts {
+  facts: PickFact[];
+  /** The output's keys that are said in words, here or in the list of hosts, and so are not listed again. */
+  said: ReadonlySet<string>;
+}
+
+export interface PickLine {
+  name: string;
+  why: string;
+}
+
+export interface PickHostLine extends PickLine {
+  sessions: PickLine[];
+  /** How many more sessions there were than are listed; null when there were none. */
+  more: string | null;
+}
+
+export interface PickHosts {
+  /** With how many hosts there are, the ones not listed too: it stays in sight while the list is closed. */
+  title: string;
+  hosts: PickHostLine[];
+  more: string | null;
+  /** The step ended with no session: the reasons are what a person opens it for. */
+  foundNone: boolean;
+}
+
+const record = (value: unknown): Stored | null => (typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Stored) : null);
+const text = (value: unknown): string | null => (typeof value === "string" && value.length > 0 ? value : null);
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : 0);
+/** The catalog's words for a code from the server; undefined for one it does not have (`constructor` is none either). */
+const wordsFor = (words: Readonly<Record<string, string>>, code: string): string | undefined => (Object.hasOwn(words, code) ? words[code] : undefined);
+
+/**
+ * What is left, as "50% of its 5h limit"; null when it is of another shape than this page reads.
+ * ⚠ THE LIMIT IS NAMED ONLY WHERE THERE IS A NAME: there is none when all have reset (`allReset`), and a newer server can send
+ * one this page does not know. The share is true without it.
+ */
+function shareOf(usage: Stored, words: Words): { text: string; low: boolean } | null {
+  const { pct, low } = gaugeCell(usage.remainingPct);
+  if (pct === null) return null;
+  const window = wordsFor(words.dash.usageWindow, text(usage.window) ?? "");
+  return { text: window === undefined ? `${pct}%` : fmt(words.workflows.runView.pick.share, { pct, window }), low };
+}
+
+/**
+ * Every limit of the account has reset since it was measured: `window` is null, and only then.
+ * ⚠ THIS IS NO OLD VALUE, though nearly always `stale`: what is left does not come from the measure but from the resets after
+ * it. When they were is not in the output, so the words are the host card's (`usageResetText`) without how long ago.
+ */
+const allReset = (usage: Stored): boolean => usage.window === null;
+
+/** When the taken session's account was measured: the time of day, with its date when that is another day than the step's. */
+function measuredText(usage: Stored, step: PickStep, words: Words, locale: string): string {
+  const copy = words.workflows.runView.pick;
+  const at = text(usage.measuredAt);
+  if (at === null || Number.isNaN(Date.parse(at))) return copy.measuredUnknown;
+  const time = sameFlowDay(at, rowStart(step), locale) ? formatFlowClock(at, locale) : formatFlowDateTime(at, locale);
+  return usage.stale === true ? fmt(copy.measuredOld, { time, hours: USAGE_STALE_MS / 3_600_000 }) : fmt(copy.measured, { time });
+}
+
+/** The session the step took, the host it is on and what its account had left, and which keys of the output that says. */
+export function pickFacts(step: PickStep, words: Words, locale: string): PickFacts {
+  const facts: PickFact[] = [];
+  const said = new Set<string>();
+  if (step.nodeType !== PICK_TYPE || !step.output) return { facts, said };
+  const { output } = step;
+  const copy = words.workflows.runView.pick;
+  const session = text(output.sessionName);
+  if (session) {
+    facts.push({ key: "session", label: copy.session, value: session });
+    said.add("sessionName");
+  }
+  const host = text(output.hostLabel);
+  if (host) {
+    facts.push({ key: "host", label: words.workflows.runView.rows.host, value: host });
+    said.add("hostLabel");
+  }
+  // ⚠ NULL IS "NOBODY MEASURED IT", never 0%. No key at all: the step did not go by what is left.
+  const usage = record(output.usage);
+  const share = usage && shareOf(usage, words);
+  if (output.usage === null) facts.push({ key: "left", label: copy.left, value: copy.notMeasured });
+  if (usage && share) {
+    facts.push({ key: "left", label: copy.left, value: share.text, low: share.low, note: allReset(usage) ? copy.limitsReset : measuredText(usage, step, words, locale) });
+    said.add("usage");
+  }
+  if (Array.isArray(output.skipped)) {
+    said.add("skipped");
+    said.add("skippedMore");
+  }
+  return { facts, said };
+}
+
+/**
+ * What a session was doing. An AI CLI's states have the one word the panes and the lists have for them (`sessionPhase`), which
+ * calls a shell and a program "idle": here the two are told apart, since one of them may be what the step looks for.
+ */
+function stateText(state: string | null, words: Words): string {
+  const copy = words.workflows.runView.pick.state;
+  if (state === null) return copy.unknown;
+  if (state === "shell") return copy.shell;
+  if (state === "program") return copy.program;
+  const activity = describeActivity({ state, profile: "cli" }, 0);
+  // A state of a newer agent's: it is another one than the step looks for, and that is all there is to say.
+  if (!activity || activity.tone === "ai") return copy.unnamed;
+  return fmt(copy.other, { state: words.pdmux.pane.phase[sessionPhase(activity)] });
+}
+
+function sessionLine(raw: unknown, words: Words): PickLine[] {
+  const session = record(raw);
+  const name = text(session?.name);
+  if (!session || !name) return [];
+  const copy = words.workflows.runView.pick;
+  const reason = text(session.reason) ?? "";
+  const why = reason === "state" ? stateText(text(session.state), words) : (wordsFor(copy.sessions, reason) ?? copy.unknownReason);
+  return [{ name, why }];
+}
+
+/** Why a host was not taken. One that was only behind says what was left there, where the step went by that. */
+function hostWhy(host: Stored, words: Words): string {
+  const copy = words.workflows.runView.pick;
+  const reason = text(host.reason) ?? "";
+  if (reason !== "behind") return wordsFor(copy.hosts, reason) ?? copy.unknownReason;
+  if (host.usage === null) return copy.behindNotMeasured;
+  const usage = record(host.usage);
+  const share = usage && shareOf(usage, words);
+  if (!usage || !share) return copy.hosts.behind;
+  if (allReset(usage)) return fmt(copy.behindReset, { share: share.text, reset: copy.limitsReset });
+  return fmt(usage.stale === true ? copy.behindOld : copy.behindLeft, { share: share.text });
+}
+
+function hostLine(raw: unknown, words: Words): PickHostLine[] {
+  const host = record(raw);
+  const name = text(host?.hostLabel) ?? text(host?.hostId);
+  if (!host || !name) return [];
+  const more = count(host.sessionsMore);
+  return [{
+    name,
+    why: hostWhy(host, words),
+    sessions: (Array.isArray(host.sessions) ? host.sessions : []).flatMap((session) => sessionLine(session, words)),
+    more: more > 0 ? fmt(words.workflows.runView.pick.sessionsMore, { count: more }) : null,
+  }];
+}
+
+/** The hosts the step did not take, as of its last look; null when there is none to name, or nothing is known of them. */
+export function pickHosts(step: PickStep, words: Words): PickHosts | null {
+  const listed = step.nodeType === PICK_TYPE ? step.output?.skipped : undefined;
+  if (!Array.isArray(listed)) return null;
+  const copy = words.workflows.runView.pick;
+  const hosts = listed.flatMap((host) => hostLine(host, words));
+  const more = count(step.output?.skippedMore);
+  if (hosts.length + more === 0) return null;
+  const took = text(step.output?.sessionName) !== null;
+  const title = took ? copy.title.taken : step.status === "waiting" ? copy.title.now : copy.title.last;
+  return {
+    title: fmt(title, { count: hosts.length + more }),
+    hosts,
+    more: more > 0 ? fmt(copy.hostsMore, { count: more }) : null,
+    foundNone: !took && step.code === "NO_SESSION",
+  };
+}
+
+/** No host is in the step's scope, in a sentence. ⚠ ONLY WHERE THE SERVER SAID SO, with an empty list and no session. */
+export function pickNoHost(step: PickStep, words: Words): string | null {
+  if (step.nodeType !== PICK_TYPE || !step.output || text(step.output.sessionName) !== null) return null;
+  const { skipped, skippedMore } = step.output;
+  return Array.isArray(skipped) && skipped.length === 0 && count(skippedMore) === 0 ? words.workflows.runView.pick.noHost : null;
+}

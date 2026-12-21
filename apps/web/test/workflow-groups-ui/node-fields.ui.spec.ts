@@ -95,6 +95,7 @@ const PLACES: Record<string, readonly [shape: string, words: string, field: stri
   "issues/CYCLE": null, // the graph
   "issues/TIME_LIMIT_WITH_TIMEOUT": ["approval", "typeFields/approval/timeLimitMinutes", "fields/timeoutMs", "below"],
   "sheet/languagesEmpty": ["approval", "sheet/languagesEmpty", "fields/message", "above"],
+  "sheet/orderNeedsProgram": ["session.pick", "typeFields/session.pick/order", "fields/program", "above"],
   "sheet/skipCountHint": ["issue.find", "sheet/skipCountHint", "sheet/skipCooldown", "below"],
   "typeFieldHints/notify/key": ["notify", "typeFields/notify/key", "typeFields/notify/minIntervalMinutes", "below"],
   "typeFieldRules/agent.task/outcomes": null, // the list's own order

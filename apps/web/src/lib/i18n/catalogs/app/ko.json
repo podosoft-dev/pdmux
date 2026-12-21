@@ -2233,6 +2233,7 @@
       "defaultReject": "거부",
       "languagesEmpty": "칸을 비워 두면 위의 글이 그대로 보입니다.",
       "triggerType": "시작 방식",
+      "orderNeedsProgram": "이 순서에는 프로그램이 필요합니다. 위에서 고르세요.",
       "anyHost": "범위 안의 모든 호스트",
       "unset": "지정 안 함",
       "constraintNumber": "{min}~{max} 사이의 정수",
@@ -3811,6 +3812,54 @@
         "approvalInside": "“{approval}” 단계는 사람이 답해야 합니다. 그래서 아래 갈래는 여기서 고를 수 없습니다.",
         "approvalOnly": "이 반복 안의 “{approval}” 단계는 사람이 답해야 합니다. 그래서 반복을 건너뛸 수 없습니다. 반복 안에서 멈춘 단계를 다시 시도하거나 건너뛰세요."
       },
+      "pick": {
+        "session": "잡은 세션",
+        "left": "남은 사용량",
+        "share": "{window} 한도의 {pct}%",
+        "measured": "{time}에 잰 값",
+        "measuredOld": "{time}에 잰 값, 고를 때 이미 {hours}시간이 넘게 지남",
+        "measuredUnknown": "언제 쟀는지 호스트가 알리지 않음",
+        "limitsReset": "한도가 모두 초기화됨",
+        "notMeasured": "재지 않음",
+        "noHost": "이 단계의 범위 안에 호스트가 없습니다. 워크플로와 단계에 정한 호스트와 태그를 확인하세요.",
+        "title": {
+          "taken": "고르지 않은 호스트 {count}대",
+          "now": "지금 살피는 호스트 {count}대",
+          "last": "마지막으로 살핀 호스트 {count}대"
+        },
+        "hostsMore": "외 {count}대",
+        "sessionsMore": "외 {count}개",
+        "hosts": {
+          "offline": "연결되어 있지 않음",
+          "disabled": "비활성",
+          "program-missing": "이 단계의 AI CLI가 설치되지 않음",
+          "no-session": "빈 세션 없음",
+          "keep-free": "빈 세션이 비워 둘 수보다 많지 않음",
+          "account-busy": "다른 실행이 이 계정을 쓰는 중",
+          "behind": "다른 호스트를 먼저 고름"
+        },
+        "behindLeft": "다른 호스트를 먼저 고름, 남은 사용량 {share}",
+        "behindOld": "다른 호스트를 먼저 고름, 남은 사용량 {share}(오래된 값)",
+        "behindReset": "다른 호스트를 먼저 고름, 남은 사용량 {share}({reset})",
+        "behindNotMeasured": "다른 호스트를 먼저 고름, 남은 사용량은 재지 않음",
+        "sessions": {
+          "automation-off": "자동 입력 꺼짐",
+          "held": "다른 실행이나 도구가 잡고 있음",
+          "taken": "고르기 직전에 다른 곳에서 잡음",
+          "pending": "자동 입력 대기 중",
+          "background": "하위 에이전트가 아직 작업 중",
+          "other-program": "다른 AI CLI가 실행 중",
+          "not-offered": "워크플로에 내주지 않은 세션이거나 호스트의 에이전트가 오래됨"
+        },
+        "state": {
+          "other": "다른 상태: {state}",
+          "shell": "빈 셸",
+          "program": "다른 프로그램이 실행 중",
+          "unnamed": "다른 상태",
+          "unknown": "상태를 알 수 없음"
+        },
+        "unknownReason": "이 화면이 모르는 이유"
+      },
       "pending": {
         "none": "아직 확인하지 않음",
         "once": "1번 확인함",
@@ -4234,7 +4283,7 @@
     },
     "typeFieldHints": {
       "session.pick": {
-        "order": "고를 수 있는 세션이 여러 호스트에 있을 때 어느 호스트부터 고를지만 정합니다. 「오래 안 쓴 호스트」는 이 워크플로가 지난 30일 동안 세션을 잡은 기록으로 정하고, 쓴 적이 없는 호스트를 가장 먼저 고릅니다."
+        "order": "고를 수 있는 세션이 여러 호스트에 있을 때 어느 호스트부터 고를지만 정합니다. 「오래 안 쓴 호스트」는 이 워크플로가 지난 30일 동안 세션을 잡은 기록으로 정하고, 쓴 적이 없는 호스트를 가장 먼저 고릅니다. 「사용량이 많이 남은 호스트」는 프로그램의 계정에 남은 사용량으로 정하며, 여러 호스트에서 쓰는 한 계정은 한 번만 세고 오래된 값도 그대로 씁니다."
       },
       "agent.judge": {
         "votes": "두 번 이상이면 차례로 물어 가장 많이 나온 답을 고르고, 남은 답이 결과를 바꿀 수 없으면 멈춥니다."

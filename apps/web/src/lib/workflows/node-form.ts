@@ -623,6 +623,8 @@ export function fieldMessages(issues: readonly Pick<WorkflowIssue, "code" | "pat
   const badKey = own.map((issue) => badKeyOf(issue, keys)).find((key) => key !== undefined);
   if (badKey !== undefined) say(fmt(copy.sheet.keyNotAllowed, { key: badKey }));
   for (const issue of own) if (badKeyOf(issue, keys) === undefined) say(issueText(issue, copy, field));
+  // Said where it was caused too: the program's own line stands three fields above the order somebody has just chosen.
+  if (node.type === "session.pick" && name === "order" && issues.some((issue) => issue.code === "PICK_PROGRAM_REQUIRED")) say(copy.sheet.orderNeedsProgram);
   return messages;
 }
 

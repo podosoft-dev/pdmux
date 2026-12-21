@@ -2233,6 +2233,7 @@
       "defaultReject": "Reject",
       "languagesEmpty": "Leave a box empty to show the words above.",
       "triggerType": "Trigger type",
+      "orderNeedsProgram": "This order needs a program. Choose one above.",
       "anyHost": "Any host in scope",
       "unset": "Not set",
       "constraintNumber": "A whole number from {min} to {max}",
@@ -3811,6 +3812,54 @@
         "approvalInside": "A person has to answer “{approval}”, so these ways cannot be chosen here:",
         "approvalOnly": "“{approval}” in this repeat needs a person’s answer, so the repeat cannot be skipped. Try again or skip the step in it that stopped."
       },
+      "pick": {
+        "session": "Session taken",
+        "left": "Usage left",
+        "share": "{pct}% of its {window} limit",
+        "measured": "measured {time}",
+        "measuredOld": "measured {time}, more than {hours} hours before the pick",
+        "measuredUnknown": "the host did not say when it was measured",
+        "limitsReset": "all limits reset",
+        "notMeasured": "Not measured",
+        "noHost": "No host is in scope for this step. Check the hosts and tags set for the workflow and for the step.",
+        "title": {
+          "taken": "Hosts not taken: {count}",
+          "now": "Hosts it looks at now: {count}",
+          "last": "Hosts at its last look: {count}"
+        },
+        "hostsMore": "and {count} more",
+        "sessionsMore": "and {count} more",
+        "hosts": {
+          "offline": "Not connected",
+          "disabled": "Disabled",
+          "program-missing": "The AI CLI of this step is not installed",
+          "no-session": "No free session",
+          "keep-free": "No more free sessions than the step keeps free",
+          "account-busy": "Another run uses its account",
+          "behind": "Another host came first"
+        },
+        "behindLeft": "Another host came first; this one had {share} left",
+        "behindOld": "Another host came first; this one had {share} left, an old value",
+        "behindReset": "Another host came first; this one had {share} left, {reset}",
+        "behindNotMeasured": "Another host came first; what this one had left was not measured",
+        "sessions": {
+          "automation-off": "Automated input is off",
+          "held": "Held by another run or tool",
+          "taken": "Taken by somebody else a moment earlier",
+          "pending": "Automated input is waiting to go in",
+          "background": "Its subagents are still at work",
+          "other-program": "Another AI CLI runs in it",
+          "not-offered": "Not offered to workflows, or the host's agent is too old"
+        },
+        "state": {
+          "other": "In another state: {state}",
+          "shell": "An empty shell",
+          "program": "Another program runs in it",
+          "unnamed": "In another state",
+          "unknown": "Its state is not known"
+        },
+        "unknownReason": "For a reason this page has no words for"
+      },
       "pending": {
         "none": "Not looked yet",
         "once": "Looked once",
@@ -4234,7 +4283,7 @@
     },
     "typeFieldHints": {
       "session.pick": {
-        "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first."
+        "order": "Only decides which host comes first when several have a session this step may pick. “Longest unused” goes by this workflow's own picks in the last 30 days; a host it has not used comes first. “Most usage left” goes by what the program's account has left: one account on several hosts counts once, and an old value still counts."
       },
       "agent.judge": {
         "votes": "Two or more: asks one after another, takes the most frequent answer, and stops when the rest cannot change it."

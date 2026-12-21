@@ -524,6 +524,7 @@
     "workflows.runView.noticeSentAfterHeld": "state",
     "workflows.runView.pausedNotice": "state",
     "workflows.runView.pending.away": "state",
+    "workflows.runView.pick.noHost": "empty",
     "workflows.runView.retryFailedWarning": "danger",
     "workflows.runView.retryWarning": "danger",
     "workflows.runView.rows.printedNothing": "state",
@@ -783,7 +784,8 @@
     "workflows.templates.scheduledCheck.description": "nothing",
     "workflows.trace.premise": "nothing",
     "workflows.typeFieldHints.agent.judge.votes": "workflows.typeFieldRules.agent.judge.votes",
-    "workflows.typeFieldHints.agent.stop.interrupt": "workflows.typeFieldRules.agent.stop.interrupt"
+    "workflows.typeFieldHints.agent.stop.interrupt": "workflows.typeFieldRules.agent.stop.interrupt",
+    "workflows.typeFieldHints.session.pick.order": "nothing"
   },
   "counted": {
     "apps/web/src/lib/workflows/components/node-panel.svelte": "test/workflow-groups-ui/node-hints.ui.spec.ts"

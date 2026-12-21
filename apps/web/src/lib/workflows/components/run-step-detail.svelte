@@ -34,12 +34,14 @@
   import { hookNoteView } from "../hook-note";
   import { backgroundWaitText } from "../background-wait";
   import { pendingAway, pendingParts, waitsToLookAgain } from "../step-pending";
+  import { pickFacts, pickHosts, pickNoHost } from "../pick-view";
   import { stepAnswer, stepIntervention } from "#lib/human-input.js";
   import AgentRunLive from "./agent-run-live.svelte";
   import AgentRunResult from "./agent-run-result.svelte";
   import ApprovalFacts from "./approval-facts.svelte";
   import ExecAttempts from "./exec-attempts.svelte";
   import JudgeAttempts from "./judge-attempts.svelte";
+  import PickHosts from "./pick-hosts.svelte";
   import RunStepActions from "./run-step-actions.svelte";
   import StepConversation from "./step-conversation.svelte";
   import StepStreams from "./step-streams.svelte";
@@ -107,9 +109,14 @@
   /** "Open the step to read its output", said in the open step above that output: only what went wrong is left. */
   const failureText = $derived(step?.code === "EXIT_NONZERO" ? shortReason(failure.text) : failure.text);
   const last = $derived(step ? lastAttempt(step, now, run?.finishedAt ?? null) : null);
-  const stepFacts = $derived.by((): { key: string; label: string; value: string }[] => {
+  /** What a pick took and what its account had left; the hosts it did not take, or that none is in its scope. */
+  const picked = $derived(step ? pickFacts(step, i18n.t, i18n.locale) : null);
+  const notTaken = $derived(step ? pickHosts(step, i18n.t) : null);
+  const noHost = $derived(step ? pickNoHost(step, i18n.t) : null);
+  type StepFact = { key: string; label: string; value: string; low?: boolean; note?: string };
+  const stepFacts = $derived.by((): StepFact[] => {
     const words = copy.runView.rows;
-    const shown: { key: string; label: string; value: string }[] = [];
+    const shown: StepFact[] = [];
     if (last) {
       const time = formatFlowClock(last.at, i18n.locale);
       shown.push({ key: "attempt", label: words.lastAttempt, value: last.elapsedMs === null ? fmt(words.startedAt, { time }) : fmt(words.lastAttemptTook, { time, took: formatElapsed(last.elapsedMs, copy.elapsed) }) });
@@ -118,9 +125,10 @@
       const code = result.timedOut && result.exitCode < 0 ? [] : [String(result.exitCode)];
       shown.push({ key: "exit", label: step !== null && waitsToLookAgain(step) ? words.lastExitCode : words.exitCode, value: [...code, ...(result.timedOut ? [words.overTime] : [])].join(", ") });
     }
-    // A step with its session's buttons names the host there.
-    if (host && !session) shown.push({ key: "host", label: words.host, value: host });
-    return shown;
+    const taken = picked?.facts ?? [];
+    // A step with its session's buttons names the host there; a pick names the one it took.
+    if (host && !session && !taken.some((fact) => fact.key === "host")) shown.push({ key: "host", label: words.host, value: host });
+    return [...shown, ...taken];
   });
 
   /** What a notify step sent, kept whole in the output: shown folded, as plain text, below the rows. */
@@ -134,7 +142,7 @@
     const hidden = hiddenOutputKeys(nodeType);
     const said = saidKeys(nodeType);
     const elsewhere = saidElsewhere(nodeType, step?.output ?? null);
-    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || elsewhere.has(key) || SAID.has(key) || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
+    return (key) => engineOutputKey(nodeType, key) || hidden.includes(key) || said.has(key) || elsewhere.has(key) || SAID.has(key) || picked?.said.has(key) === true || (nodeType === "notify" && sentBody !== null && (key === "message" || key === "truncated"));
   }
 
   // A step a dry run held back shows what it would have sent in its own rows, not as raw output.
@@ -206,6 +214,7 @@
         {#if away}<p class="text-foreground break-words" data-testid="workflow-step-pending-away">{away}</p>{/if}
         {#if pending}<p class="text-foreground break-words tabular-nums" data-testid="workflow-step-pending">{pending}</p>{/if}
         {#if background}<p class="break-words" data-testid="workflow-step-background">{background}</p>{:else if waitingFor && !waitingSaidAbove && claude.length === 0 && !waitsToLookAgain(step)}<p data-testid="workflow-step-waiting">{waitingWords[waitingFor] ?? waitingFor}</p>{/if}
+        {#if noHost}<p class="text-foreground break-words" data-testid="workflow-step-no-host">{noHost}</p>{/if}
         {#if taskOutcome}<p class="text-foreground break-words" data-testid="workflow-step-task-outcome">{taskOutcome}</p>{/if}
         {#if heldWords}<p class="text-foreground break-words" data-testid="workflow-step-held">{heldWords}</p>{/if}
         {#if holdWords}<p class="text-foreground break-words" data-testid="workflow-step-notice-hold">{holdWords}</p>{/if}
@@ -237,7 +246,7 @@
       {#if stepFacts.length > 0}
         <dl class="flex min-w-0 flex-wrap gap-x-4 gap-y-0.5 tabular-nums" data-testid="workflow-step-result">
           {#each stepFacts as fact (fact.key)}
-            <div class="flex min-w-0 gap-1.5" data-key={fact.key}><dt class="text-muted-foreground shrink-0">{fact.label}</dt><dd class="min-w-0 wrap-anywhere">{fact.value}</dd></div>
+            <div class="flex min-w-0 gap-1.5" data-key={fact.key}><dt class="text-muted-foreground shrink-0">{fact.label}</dt><dd class="min-w-0 wrap-anywhere"><bdi class={[fact.low && "text-status-danger"]}>{fact.value}</bdi>{#if fact.note}<span class="text-muted-foreground">, {fact.note}</span>{/if}</dd></div>
           {/each}
         </dl>
       {/if}
@@ -258,6 +267,7 @@
         </ul>
       {/if}
       <RunStepActions {offer} {session} {run} {skippable} {busy} {onAct} />
+      {#if notTaken}<PickHosts view={notTaken} stepId={step.id} />{/if}
       {#if step.nodeType === "agent.judge"}<JudgeAttempts {step} config={node?.config} />{/if}
       {#if step.nodeType === "agent.run"}
         <AgentRunResult {step} />

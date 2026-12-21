@@ -100,8 +100,7 @@ export interface Served {
   changed: (next: Raw) => Promise<void>;
 }
 
-export async function openRun(page: Page, query: string, run: Raw): Promise<Served> {
-  const flow = definition();
+export async function openRun(page: Page, query: string, run: Raw, flow = definition()): Promise<Served> {
   const served: Served = {
     run, sent: [],
     changed: async (next) => {
