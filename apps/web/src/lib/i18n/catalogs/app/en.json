@@ -3269,7 +3269,7 @@
       },
       "subject": "Issue",
       "searchLabel": "Find runs about an issue",
-      "searchPlaceholder": "Issue key, such as OPS-12",
+      "searchPlaceholder": "Issue key (OPS-12)",
       "searchEmpty": "No run is about that issue.",
       "quietShow": "Show runs that only checked",
       "quietCount": "{count} hidden",

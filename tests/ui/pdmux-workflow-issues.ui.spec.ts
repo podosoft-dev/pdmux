@@ -332,6 +332,17 @@ test.describe("the issues tab", { tag: "@exclusive" }, () => {
         expect(tabs.at(-1)!.right, `${language}: the same room right of them as left`).toBeLessThanOrEqual(320 - tabs[0]!.left);
         for (const [n, tab] of tabs.entries()) if (n > 0) expect(tab.left).toBeGreaterThanOrEqual(tabs[n - 1]!.right);
         expect(await past(page), language).toBeLessThanOrEqual(0);
+        // A search field can fit its row while clipping the example inside it.
+        const overflow = await page.getByTestId("workflow-issues-search").evaluate(async (input: HTMLInputElement) => {
+          await document.fonts.ready;
+          const hint = getComputedStyle(input, "::placeholder");
+          const field = getComputedStyle(input);
+          const context = document.createElement("canvas").getContext("2d")!;
+          context.font = `${hint.fontWeight} ${hint.fontSize} ${hint.fontFamily}`;
+          const space = input.clientWidth - parseFloat(field.paddingLeft) - parseFloat(field.paddingRight);
+          return context.measureText(input.placeholder).width - space;
+        });
+        expect(overflow, `${language}: the whole issue key example fits`).toBeLessThanOrEqual(0);
         await shoot(page, `phone-list-${language}`);
         await opener(page, "OPS-40").click();
         await expect(page.getByTestId("workflow-issues-list")).toBeHidden();
