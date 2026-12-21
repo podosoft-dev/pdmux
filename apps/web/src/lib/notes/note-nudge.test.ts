@@ -149,3 +149,15 @@ describe("[TC-PDCOORD-190] what came of it is said as it is", () => {
     }
   });
 });
+
+describe("[TC-PDWEB-547] a session that became another one under its number", () => {
+  it("[TC-PDWEB-547] says that nothing was sent and why, and not that nobody can tell", () => {
+    expect(nudgeOutcome(dispatch("refused", "SESSION_MAY_BE_ANOTHER"))).toEqual({ kind: "refused", said: "another" });
+    // The server's own word for it, before anything went out.
+    expect(nudgeOutcome(dispatch("refused", "SESSION_GONE", null))).toEqual({ kind: "refused", said: "gone" });
+    // Text may have gone in by then.
+    expect(nudgeOutcome(dispatch("failed", "SESSION_NOT_FOUND"))).toMatchObject({ kind: "unsure" });
+    expect(en.notes.nudge.said.another).toContain("Nothing was sent");
+    expect(ko.notes.nudge.said.another).not.toBe(ko.notes.nudge.said.unsure);
+  });
+});

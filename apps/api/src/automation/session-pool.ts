@@ -36,30 +36,42 @@ export function clearsTypedLine(view: Pick<HostView, "terminal">): boolean {
   return view.terminal?.startClearsLine === true;
 }
 
+/** Why a session is not one to choose, in the order the rule asks. `state`: it is in another state, or in none the agent could judge. */
+export type SessionRefusal = "automation-off" | "held" | "pending" | "state" | "background" | "other-program" | "not-offered";
+
 /**
- * The sessions of one host that are free to be chosen.
+ * Why a session of `view` may not be chosen; null when it is free.
  *
  * ⚠ FREE MEANS ALL FIVE: automated input is on for it, nobody holds it, nothing waits for it, the agent judged it to be
  * in the state asked for, and it is offered. Offered is a session that was switched on by itself, by a person or by a key
  * that named it (a key that may switch a session on may as well send into it); one that is on only by the
  * default is offered where its host clears a shell's line (`clearsTypedLine`) and it is left alone (`leftAlone`).
  * A session the agent could not judge is never free.
+ *
+ * ⚠ THE ONE RULE. `freeSessions` is the sessions this has nothing against, and what a run says of those it did not take
+ * (`pick-look.ts`) is its answer: with a second copy the page would go on giving a reason that no longer holds.
  */
+export function whyNotFree(view: Pick<HostView, "reportedAt" | "terminal">, session: HostSession, ask: PoolAsk): SessionRefusal | null {
+  const { automation, activity } = session;
+  if (!automation?.enabled) return "automation-off";
+  if (automation.lease && !ask.held) return "held";
+  if (automation.pending) return "pending";
+  if (activity?.state !== ask.want) return "state";
+  // Its subagents still work: the CLI goes on by itself with what they bring back.
+  if (backgroundLeft(activity, "agents") > 0) return "background";
+  if (ask.profile && activity.profile !== ask.profile) return "other-program";
+  const offered = automation.enabledFrom === "session" || (clearsTypedLine(view) && leftAlone(session, activity, view.reportedAt));
+  return offered ? null : "not-offered";
+}
+
+/** The sessions of one host that are free to be chosen (`whyNotFree`). */
 export function freeSessions(view: Pick<HostView, "sessions" | "reportedAt" | "terminal">, ask: PoolAsk): FreeHostSession[] {
-  return view.sessions.filter((session): session is FreeHostSession => {
-    const { automation, activity } = session;
-    if (!automation?.enabled || (automation.lease && !ask.held) || automation.pending || !activity) return false;
-    if (activity.state !== ask.want) return false;
-    // Its subagents still work: the CLI goes on by itself with what they bring back.
-    if (backgroundLeft(activity, "agents") > 0) return false;
-    if (ask.profile && activity.profile !== ask.profile) return false;
-    return automation.enabledFrom === "session" || (clearsTypedLine(view) && leftAlone(session, activity, view.reportedAt));
-  });
+  return view.sessions.filter((session): session is FreeHostSession => whyNotFree(view, session, ask) === null);
 }
 
 /** For a sort: a session that was switched on by itself comes before one that is on by the default. */
-export function chosenFirst(a: { session: FreeHostSession }, b: { session: FreeHostSession }): number {
-  return Number(b.session.automation.enabledFrom === "session") - Number(a.session.automation.enabledFrom === "session");
+export function chosenFirst(a: { session: HostSession }, b: { session: HostSession }): number {
+  return Number(b.session.automation?.enabledFrom === "session") - Number(a.session.automation?.enabledFrom === "session");
 }
 
 /**

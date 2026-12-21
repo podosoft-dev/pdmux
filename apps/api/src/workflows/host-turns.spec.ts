@@ -1,108 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it } from "bun:test";
 
-import { AppException } from "../common/app-exception";
-import type { HostView } from "../hosts/host-view";
-import type { HostSession } from "../terminal/session-renames";
-import { cleanEngineRuns, engineRun, flow, ORG, OWNER, type EngineRun, type Json } from "./engine-run.fixture";
+import { cleanEngineRuns, ORG, type Json } from "./engine-run.fixture";
 import { hostLast, HostTurns, PICKS_READ } from "./host-turns";
-import type { EngineDependencies } from "./workflow-engine";
-import { WorkflowRun, WorkflowStep } from "./workflow.entity";
+import { fleet, MINUTE } from "./pick-fleet.fixture";
+import { WorkflowStep } from "./workflow.entity";
 
 /** Which host a `session.pick` takes a session on when more than one has one. */
 
 afterEach(cleanEngineRuns);
 
-const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-
-interface Fleet {
-  f: EngineRun;
-  /** Saves a workflow that picks one session and ends, which gives the session back. */
-  workflow(config?: Json): Promise<string>;
-  /** Starts it, runs it to its end a minute later than the last, and says what it took: `h1/w1`. */
-  go(workflowId: string, options?: { dryRun?: boolean }): Promise<string>;
-  /** Writes down an ended run whose pick took `hostId` at `at`. */
-  took(workflowId: string, hostId: string, at: number, step?: Partial<WorkflowStep>): Promise<void>;
-  /** Sessions somebody else holds, as `h1/w1`: a lease on one is refused, and no view says so yet. */
-  refused: Set<string>;
-  /** Sessions that are no longer free by the time the step holds them. */
-  busy: Set<string>;
-  /** Called while a step looks again at the session it holds, once. */
-  during: { look: (() => Promise<void>) | null };
-  views: Record<string, Partial<HostView>>;
-}
-
-/** Hosts in the order of the host list, each with empty shells somebody switched automated input on for. */
-async function fleet(hosts: Record<string, string[]>): Promise<Fleet> {
-  const held = new Map<string, string>();
-  const refused = new Set<string>();
-  const busy = new Set<string>();
-  const during: Fleet["during"] = { look: null };
-  const views: Fleet["views"] = {};
-  const view = (id: string, looking = false): HostView => ({
-    id, label: id, online: true, enabled: true, tags: [], ...views[id],
-    sessions: hosts[id]!.map((name): HostSession => ({
-      name, backend: "tmux", tmuxId: `$${name.slice(1)}`, attached: 0, windows: 1,
-      activity: { state: looking && busy.has(`${id}/${name}`) ? "busy" : "shell", source: "process" },
-      automation: {
-        enabled: true, enabledFrom: "session", wakeOnNotes: true, wakeOnNotesFrom: "organization", pending: null,
-        lease: [...held.values()].includes(`${id}/${name}`) ? { leaseId: "x", expiresAt: "", intervenedAt: null, intervenedBy: null } : null,
-      },
-    })),
-  }) as unknown as HostView;
-  const f = await engineRun({
-    hosts: {
-      list: async () => Object.keys(hosts).map((id) => view(id)),
-      getView: async (_organizationId: string, id: string) => {
-        const look = during.look;
-        during.look = null;
-        await look?.();
-        return view(id, true);
-      },
-      getById: async () => ({ organizationId: ORG }),
-      heartbeatReceivedAt: () => null,
-    } as unknown as EngineDependencies["hosts"],
-    dispatch: {
-      lease: async (_organizationId: string, hostId: string, target: { sessionKey: string }) => {
-        const name = `${hostId}/w${target.sessionKey.slice(1)}`;
-        if (refused.has(name) || [...held.values()].includes(name)) throw new AppException("SESSION_LEASED", "Another workflow or tool holds this session", 409);
-        const leaseId = randomUUID();
-        held.set(leaseId, name);
-        return { leaseId, expiresAt: new Date(Date.now() + MINUTE).toISOString() };
-      },
-      releaseLease: async (_organizationId: string, leaseId: string) => ({ released: held.delete(leaseId) }),
-      leasesOfRun: async () => [],
-      renewLease: async () => undefined,
-      setRunTags: async () => false,
-    } as unknown as EngineDependencies["dispatch"],
-  });
-  const go: Fleet["go"] = async (workflowId, options = {}) => {
-    f.clock.now += MINUTE;
-    const { id } = await f.service.runManual(ORG, workflowId, OWNER, {}, options);
-    await f.settle();
-    const pick = (await f.steps(id)).get("pick");
-    return pick?.status === "succeeded" ? `${String(pick.output?.hostId)}/${String(pick.output?.sessionName)}` : String(pick?.status);
-  };
-  return {
-    f, refused, busy, during, views, go,
-    async workflow(config = { order: "leastRecent" }) {
-      return (await f.service.create(ORG, OWNER, flow([{ id: "pick", type: "session.pick", config: { want: "shell", ...config } }], [["start", "pick"]]))).id;
-    },
-    async took(workflowId, hostId, at, step = {}) {
-      const [runs, steps] = [f.db.getRepository(WorkflowRun), f.db.getRepository(WorkflowStep)];
-      // Copied from a dry run, whose own pick counts for nothing.
-      const dry = { workflowId, dryRun: true };
-      if (!(await runs.existsBy(dry))) await go(workflowId, { dryRun: true });
-      const ended = await runs.findOneByOrFail(dry);
-      const pick = await steps.findOneByOrFail({ runId: ended.id, nodeId: "pick" });
-      const runId = randomUUID();
-      await runs.insert({ ...ended, id: runId, dryRun: false } as never);
-      await steps.insert({ ...pick, id: randomUUID(), runId, output: { hostId }, finishedAt: new Date(at), ...step } as never);
-    },
-  };
-}
-
 const ONE_EACH = { h1: ["w1"], h2: ["w1"], h3: ["w1"] };
 
 /** The hosts of `line` in the order the workflow's next pick tries them, with the number each stood at. */
@@ -215,7 +123,7 @@ describe("[TC-PDAUTO-504] leastRecent takes the host the workflow took longest a
     expect(await at.go(workflow)).toBe("h1/w1");
 
     // The same where another run drives the account its CLI would use there.
-    at.f.engine.setPorts({ accountOf: (hostId) => (hostId === "h1" ? "claude/work" : null) });
+    at.f.engine.setPorts({ accountOf: (hostId) => (hostId === "h1" ? "work" : null) });
     const account = { resource: "account:claude/work", organizationId: ORG, hostId: "h1", kind: "flow" as const, holderId: randomUUID(), expiresAt: new Date(at.f.clock.now + DAY) };
     expect(await at.f.slots.claim([account])).toBe(true);
     const withProgram = await at.workflow({ order: "leastRecent", program: "claude" });

@@ -66,7 +66,7 @@ describe("[TC-PDWEB-282] the run lists leave out runs that only checked, say how
   });
 });
 
-describe("[TC-PDWEB-283] the setting for runs that only checked says what it removes and that the newest check is kept", () => {
+describe("[TC-PDWEB-283] the setting for runs that only checked says what it removes and how long the newest check is kept", () => {
   it("sits with the stored history, runs from a day to a month, and reads an API from before it as the default of one day", () => {
     expect(FLEET_FIELD_GROUPS.find((group) => group.id === "history")?.keys).toContain("workflowQuietRunRetentionDays");
     expect(FLEET_NUMBER_BOUNDS.workflowQuietRunRetentionDays).toEqual({ min: 1, max: 30 });
@@ -77,14 +77,18 @@ describe("[TC-PDWEB-283] the setting for runs that only checked says what it rem
     expect(draftFrom({ ...older, workflowQuietRunRetentionDays: 14 }).workflowQuietRunRetentionDays).toBe("14");
   });
 
-  it("explains in both languages what is removed, what is kept, and that the newest check of each workflow stays", () => {
+  it("[TC-PDWEB-546] explains in both languages what is removed, what is kept, and that the newest check of each workflow stays longer, for 30 days at most", () => {
     const en = english.dash.fleet.field.workflowQuietRunRetentionDays;
     expect(en.why).toContain("only checked");
     expect(en.why).toContain("30 days");
-    expect(en.why).toContain("newest check of each workflow is always kept");
+    expect(en.why).toContain("newest check of each workflow outlives this setting, for 30 days at most");
     const ko = korean.dash.fleet.field.workflowQuietRunRetentionDays;
     // The same three facts as the English: the 30 days, and that the newest check is kept (a sentence of its own, as long as the English).
-    expect(ko.why).toContain("30");
+    expect(ko.why.match(/30/g)).toHaveLength(2);
+    // The list's own explanation says the same, and nothing says "always" of a run the 30 days end.
+    expect(english.workflows.runs.quietHint).toContain("for 30 days at most");
+    expect(korean.workflows.runs.quietHint).toContain("30");
+    for (const text of [en.why, english.workflows.runs.quietHint]) expect(text).not.toContain("always");
     expect(ko.why).not.toBe(en.why);
     expect(ko.why.split(/[.。]/).length).toBeGreaterThanOrEqual(en.why.split(".").length - 1);
   });

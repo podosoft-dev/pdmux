@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { approvalOpening } from "./approval-named";
 import { In, IsNull, LessThan, LessThanOrEqual, MoreThan, Not, type EntityManager, type FindOptionsWhere, type QueryDeepPartialEntity, type Repository, type UpdateResult } from "typeorm";
 import { personAnswerOutput } from "./person-answer";
@@ -123,11 +124,11 @@ import {
 import type { DispatchKey, ExecContext, ExecResult, FsDir, FsFile, MuxActivity, SessionCheckResult } from "@pdmux/protocol";
 
 import type { AuditEntry } from "../audit/audit-events";
-import type { AutomationSlots } from "../automation/automation-slots";
+import { accountResource, type AutomationSlots } from "../automation/automation-slots";
 import type { DispatchAction, DispatchBackend, DispatchTarget, PauseHold, SessionDispatchService } from "../automation/session-dispatch.service";
 import { FLEET_PAUSED, isFinal, keptByPause, RUN_PAUSED, sessionKeyOf } from "../automation/session-dispatch.service";
 import { MAY_BE_ANOTHER, SESSION_NOT_FOUND, creationTime, sameSession } from "../automation/same-session";
-import { chosenFirst, freeSessions, type FreeHostSession, type PoolAsk } from "../automation/session-pool";
+import { whyNotFree } from "../automation/session-pool";
 import { interventionBasis } from "../automation/intervention";
 import type { DispatchRequest, SessionDispatch } from "../automation/session-dispatch.entity";
 import { shownPath } from "../common/text-cut";
@@ -168,6 +169,8 @@ import { SAVE_TIMEOUT_MESSAGE, transferWriter, type FileWriter, type SaveTransfe
 import { AGENT_TOO_OLD, agentAtLeast, agentFloorRelease, agentTooOldMessage, dispatchFloor } from "./agent-floor";
 import { dryClaims, dryFileWriter, dryNotifier, dryJob, drySender, dryTags, dryTracker, NotSent, type AgentRunNotSent, type DryRunOptions, type RunClaims, type RunTags } from "./dry-run";
 import { hostLast, HostTurns } from "./host-turns";
+import { AccountUsage } from "./host-usage";
+import { hostsInReach, orderCandidates, PickLook, poolAsk, type PickCandidate, type SeenSession } from "./pick-look";
 import { peekAt } from "./issue-peek";
 import { absoluteFolder, type HostFileRemover } from "../issue-trackers/issue-save-remove";
 import { dryRunFolder, removeDryRunFolder, stillWriting, temporarySave, temporaryStep, temporaryWriter } from "./dry-run-files";
@@ -709,16 +712,6 @@ function heldTarget(output: Record<string, unknown>): HeldTarget | null {
   };
 }
 
-export interface PickCandidate {
-  hostId: string;
-  hostLabel: string;
-  backend: DispatchBackend;
-  sessionKey: string;
-  name: string;
-  /** When it was created (`same-session.ts`). Kept with the pick, for a retry or a continue to compare. */
-  createdAt: number | null;
-}
-
 /** A step's columns to write. Its `output` is free-form JSON, which TypeORM's update type cannot follow. */
 function stepPatch(patch: Partial<WorkflowStep>): QueryDeepPartialEntity<WorkflowStep> {
   return patch as QueryDeepPartialEntity<WorkflowStep>;
@@ -1020,6 +1013,11 @@ function startApproval(definition: Pick<WorkflowDefinition, "requireStartApprova
   return definition.requireStartApproval ?? trigger === "webhook";
 }
 
+/** The AI CLI a `session.pick` names; null when it names none, and it holds no account then. */
+function programOfPick(node: WorkflowNode | undefined): string | null {
+  return typeof node?.config.program === "string" ? node.config.program : null;
+}
+
 /** How many of the workflow's runs may be open for this one to start; null is no limit, as for a run of one node, which takes no place. */
 function maxRunsFor(run: Pick<WorkflowRun, "onlyNodeId">, definition: Pick<WorkflowDefinition, "concurrency">): number | null {
   return run.onlyNodeId ? null : (definition.concurrency?.maxRuns ?? null);
@@ -1122,43 +1120,6 @@ function mayBeAnother(name: string, details: Record<string, unknown>): AppExcept
 function mayBeAnotherWords(name: string): string {
   return `Nothing shows that ${name} is still the session this run held: after a restart of the computer or of tmux, a new session can have its place. ` +
     "If it is the same one, switch automated input off and on again in its pane menu and try again. Otherwise start a new run.";
-}
-
-/** What a `session.pick` asks of a session; the program is the one that runs in it, so an empty shell has none. */
-function poolAsk(config: Record<string, unknown>): PoolAsk {
-  const want = config.want === "idle" ? "idle" : "shell";
-  return { want, profile: want === "idle" && typeof config.program === "string" ? config.program : null };
-}
-
-/** The sessions a `session.pick` may take, best first: the free ones (`session-pool.ts`) on the hosts it looks at. */
-export function pickCandidates(
-  views: readonly HostView[],
-  scope: WorkflowDefinition["hostScope"],
-  config: Record<string, unknown>,
-  programsOf: (hostId: string) => string[] | null,
-): PickCandidate[] {
-  const ask = poolAsk(config);
-  const program = typeof config.program === "string" ? config.program : null;
-  const keepFree = typeof config.keepFree === "number" ? config.keepFree : 0;
-  const found: { view: HostView; session: FreeHostSession }[] = [];
-  for (const view of views) {
-    if (!view.online || !view.enabled) continue;
-    if (!hostInWorkflowScope(view, scope, config)) continue;
-    // ⚠ UNKNOWN IS NOT "NOT INSTALLED". An agent that does not report its CLIs yet keeps
-    // its hosts in play; only a list that leaves the program out excludes one.
-    if (ask.want === "shell" && program) {
-      const programs = programsOf(view.id);
-      if (programs !== null && !programs.includes(program)) continue;
-    }
-    const free = freeSessions(view, ask);
-    // Leave the person `keepFree` sessions of the kind asked for.
-    if (free.length > keepFree) found.push(...free.map((session) => ({ view, session })));
-  }
-  return found.sort(chosenFirst).flatMap(({ view, session }) => {
-    const backend: DispatchBackend = session.backend ?? "tmux";
-    const sessionKey = sessionKeyOf(session, backend);
-    return sessionKey ? [{ hostId: view.id, hostLabel: view.label, backend, sessionKey, name: session.name, createdAt: creationTime(session) }] : [];
-  });
 }
 
 /** An answer that came after the approval's time limit: the run went on, or will, without one. */
@@ -1604,7 +1565,7 @@ export class WorkflowEngine {
     }
     const id = randomUUID();
     const read = await this.expectRead(from, steps, input.seen ?? [], kept);
-    const leases = await this.leaseCarried(from, kept, id);
+    const leases = await this.leaseCarried(from, definition, kept, id);
     const row: Partial<WorkflowRun> = {
       id,
       organizationId: from.organizationId,
@@ -1765,7 +1726,7 @@ export class WorkflowEngine {
    * whole: a session gone, held by somebody else, or not known to be the one it was
    * (`sameAsHeld`). Typing in one was asked about before (`expectRead`). An account slot the pick held goes with its session again.
    */
-  private async leaseCarried(from: WorkflowRun, steps: WorkflowStep[], runId: string): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
+  private async leaseCarried(from: WorkflowRun, definition: WorkflowDefinition, steps: WorkflowStep[], runId: string): Promise<Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }>> {
     const released = releasedLeases(steps);
     const taken: Array<{ stepId: string; leaseId: string; output: Record<string, unknown> }> = [];
     try {
@@ -1791,8 +1752,10 @@ export class WorkflowEngine {
         const same = await this.sameAsHeld(from.organizationId, output.hostId, { backend, sessionKey: output.sessionKey }, output);
         if (!same) throw mayBeAnother(name, { nodeId: pick.nodeId });
         Object.assign(lease.output, same);
-        if (typeof output.account === "string") {
-          const claimed = await this.deps.slots.claim([{ resource: `account:${output.account}`, organizationId: from.organizationId, hostId: output.hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
+        // The output says the account's name alone, and the node whose it is: a node that has started can no longer change.
+        const program = programOfPick(definition.nodes.find((node) => node.id === pick.nodeId));
+        if (program && typeof output.account === "string") {
+          const claimed = await this.deps.slots.claim([{ resource: accountResource(program, output.account), organizationId: from.organizationId, hostId: output.hostId, kind: "flow", holderId: leaseId, expiresAt: new Date(expiresAt) }]);
           if (!claimed) throw new AppException("SESSION_TAKEN", `The account the session ${name} works with is busy`, 409, { nodeId: pick.nodeId, reason: "ACCOUNT_BUSY" });
         }
       }
@@ -1855,7 +1818,7 @@ export class WorkflowEngine {
     try {
       const typed = await this.typedSinceTaken(run, steps, lost);
       if (typed.length > 0) throw typedInto(run, typed);
-      taken = await this.leaseCarried(run, lost, run.id);
+      taken = await this.leaseCarried(run, (await this.runDefinition(run)).definition, lost, run.id);
     } catch (error: unknown) {
       if (!(error instanceof AppException)) throw error;
       await this.finishRun(run, "failed", error.code, error.message, run.revision);
@@ -3506,11 +3469,14 @@ export class WorkflowEngine {
     const deadline = this.deadline(step, node, PICK_TIMEOUT_MS);
     if (deadline.getTime() <= this.now()) return fail("NO_SESSION", NO_SESSION_MESSAGE);
     const views = await this.deps.hosts.list(run.organizationId);
-    const program = typeof node.config.program === "string" ? node.config.program : null;
+    const program = programOfPick(node);
     const ttl = (typeof node.config.leaseTtlSec === "number" ? node.config.leaseTtlSec : LEASE_TTL_MS / 1000) * 1000;
-    const candidates = pickCandidates(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId));
+    const look = new PickLook(hostsInReach(views, definition.hostScope, node.config, (hostId) => this.ports.programsOf(hostId)));
+    const accounts = new AccountUsage(views, program, this.now());
+    const candidates = await orderCandidates(look.candidates, node.config.order, { workflowId: run.workflowId, turns: this.hostTurns, usage: accounts });
     const turns = node.config.order === "leastRecent" ? this.hostTurns : null;
-    await turns?.sort(run.workflowId, candidates);
+    // Said only where it decided something.
+    const usage = node.config.order === "mostRemaining" ? accounts : null;
     for (const candidate of candidates) {
       const target: DispatchTarget = { backend: candidate.backend, sessionKey: candidate.sessionKey };
       let leaseId: string;
@@ -3520,22 +3486,25 @@ export class WorkflowEngine {
       } catch (error: unknown) {
         // Taken a moment ago, or the host went away: the next candidate.
         if (!(error instanceof AppException)) throw error;
+        look.refused(candidate, error.code);
         if (turns) hostLast(candidates, candidate);
         continue;
       }
       if (!run.dryRun) turns?.took(leaseId, run.workflowId, candidate.hostId);
       // ⚠ LOOKED AT AGAIN, NOW THAT IT IS HELD: the lease asks only whether input is on and nobody holds it, and a person
       // may have opened the session, or typed there, since the list was read.
-      if (!(await this.stillFree(run, node, candidate))) {
+      const again = await this.leasedNow(run, node, candidate);
+      if (again?.reason !== null) {
+        look.changed(candidate, again);
         turns?.gaveBack(leaseId);
         await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
         continue;
       }
       const account = program ? this.ports.accountOf(candidate.hostId, program) : null;
-      if (account) {
+      if (program && account) {
         // An account's slot belongs to the lease: releasing the lease gives both back.
         const taken = await this.deps.slots.claim([{
-          resource: `account:${account}`,
+          resource: accountResource(program, account),
           organizationId: run.organizationId,
           hostId: candidate.hostId,
           kind: "flow",
@@ -3543,6 +3512,7 @@ export class WorkflowEngine {
           expiresAt: new Date(expiresAt),
         }]);
         if (!taken) {
+          look.accountBusy(candidate);
           turns?.gaveBack(leaseId);
           await this.deps.dispatch.releaseLease(run.organizationId, leaseId);
           continue;
@@ -3558,22 +3528,28 @@ export class WorkflowEngine {
           ...(candidate.createdAt !== null ? { sessionCreatedAt: candidate.createdAt } : {}),
           leaseId,
           ...(account ? { account } : {}),
+          ...(usage ? { usage: usage.leftOn(candidate.hostId) } : {}),
+          ...look.skippedOutput(candidate.hostId, usage),
         },
       });
     }
-    return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline };
+    // ⚠ WRITTEN ONLY WHEN IT SAYS SOMETHING NEW: a waiting pick looks again with every heartbeat of its organization. Compared as
+    // values and not as text, since `jsonb` gives an object's keys back in an order of its own.
+    const output = look.skippedOutput(null, usage);
+    return { kind: "wait", wakeKind: "pick", wakeKey: run.organizationId, deadlineAt: deadline, ...(isDeepStrictEqual(step.output, output) ? {} : { output }) };
   }
 
   /**
-   * Whether the session this step has just leased is still one it may choose, and the very one: by now the number can be a newer
-   * session's. One that cannot be looked at (its host is gone, the read failed) is not.
+   * The session this step has just leased as it is now, and why it is no longer one to choose (`reason`, null while it still is).
+   * Null when the very one is not there: by now the number can be a newer session's, its host is gone, or the read failed.
    */
-  private async stillFree(run: WorkflowRun, node: WorkflowNode, { hostId, backend, sessionKey, createdAt }: PickCandidate): Promise<boolean> {
+  private async leasedNow(run: WorkflowRun, node: WorkflowNode, { hostId, backend, sessionKey, createdAt }: PickCandidate): Promise<SeenSession | null> {
     try {
       const view = await this.deps.hosts.getView(run.organizationId, hostId);
-      return freeSessions(view, { ...poolAsk(node.config), held: true }).some((session) => sessionKeyOf(session, backend) === sessionKey && creationTime(session) === createdAt);
+      const session = view.sessions.find((one) => sessionKeyOf(one, backend) === sessionKey && creationTime(one) === createdAt);
+      return session ? { session, reason: whyNotFree(view, session, { ...poolAsk(node.config), held: true }) } : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -6223,7 +6199,8 @@ export class WorkflowEngine {
         if (due && result.wakeAt) await this.wake(step.id, Math.max(1_000, result.wakeAt.getTime() - this.now()), false);
         // An `agent.run` that goes from one wait to another, or from its wait to its job: the open pages say which.
         const host = step.nodeType === "agent.run" && step.output?.heldFor !== result.output?.heldFor;
-        const shown = host || result.output && (backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)));
+        // A pick hands its output over only when what it did not take, or why, is not what it was.
+        const shown = host || result.output && (result.wakeKind === "pick" || backgroundShownChanged(step.output, result.output) || (resendOf(result.output) && !resendOf(step.output)));
         if (result.wakeKind === "approval" && first) this.event((events) => events.approval(run, { ...step, deadlineAt: result.deadlineAt ?? step.deadlineAt }, result.output ?? null));
         // ⚠ `begun` IS TOLD HERE, NOT WHEN THE STEP IS CLAIMED: one that finds no free place is claimed at every
         // look and goes back in line as it was, and one that waits is looked at again and again.

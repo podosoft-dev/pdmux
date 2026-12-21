@@ -44,7 +44,7 @@ export class AutomationSlot {
 
   /**
    * `session:<hostId>/<backend>/<key>`, `lease:…`, `host:<hostId>:ai-start`, or a
-   * workflow step's `host:<hostId>:exec#<n>` and `account:<provider>/<label>`.
+   * workflow step's `host:<hostId>:exec#<n>` and `account:<provider>/<label>`, the label in lower case (`accountResource`).
    */
   @Column({ type: "varchar", length: 160 })
   resource!: string;

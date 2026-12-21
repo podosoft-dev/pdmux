@@ -77,6 +77,9 @@ const REFUSED: Readonly<Record<string, keyof Copy["said"]>> = {
   NOT_READY: "changed",
   NUDGE_NOT_SENT: "notInTime",
   NOTE_SESSION_NOT_FOUND: "gone",
+  SESSION_GONE: "gone",
+  // The agent compares before it types: the session that has the number now is another one.
+  SESSION_MAY_BE_ANOTHER: "another",
   HOST_NOT_FOUND: "gone",
   FORBIDDEN: "notAllowed",
   SHARE_LEVEL_TOO_LOW: "notAllowed",

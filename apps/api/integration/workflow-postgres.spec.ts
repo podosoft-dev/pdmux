@@ -1605,6 +1605,46 @@ describe("[TC-PDAUTO-504] a pick that goes round the hosts, on PostgreSQL", () =
   });
 });
 
+describe("[TC-PDAUTO-606] a pick that waits, on PostgreSQL", () => {
+  it("[TC-PDAUTO-606] writes what it did not take again only when that changed, though jsonb gives its keys back in another order", async () => {
+    const host = randomUUID();
+    const state = { now: "busy" };
+    const view = () => ({
+      id: host, label: "build-1", online: true, enabled: true, tags: [], reportedAt: null,
+      // What PostgreSQL refuses and what a cut could split, in the name a host reports.
+      sessions: [{ name: `a\u0000${"x".repeat(62)}🚀yz\ud83d`, backend: "tmux", tmuxId: "$1", attached: 0, windows: 1, activity: { state: state.now, source: "process" }, automation: { enabled: true, enabledFrom: "session", lease: null, pending: null } }],
+    });
+    const h = await harness(async () => answer("{}"), {
+      hosts: { list: async () => [view()], getView: async () => view(), getById: async () => ({ organizationId: ORG }), heartbeatReceivedAt: () => null } as unknown as EngineDependencies["hosts"],
+    });
+    const workflow = await h.service.create(ORG, OWNER, definition([{ id: "pick", type: "session.pick", config: { want: "shell" } }], [["start", "pick"]]));
+    const { id } = await h.service.runManual(ORG, workflow.id, OWNER, {});
+    await h.settle();
+    const pick = async (): Promise<WorkflowStep> => (await h.steps(id)).get("pick")!;
+    const first = await pick();
+    const session = { name: `a${"x".repeat(62)}🚀…`, reason: "state", state: "busy" };
+    expect([first.status, first.output]).toEqual(["waiting", { skipped: [{ hostId: host, hostLabel: "build-1", reason: "no-session", sessions: [session] }] }]);
+
+    let written = 0;
+    const steps = h.db.getRepository(WorkflowStep);
+    const update = steps.update.bind(steps);
+    steps.update = async (criteria, patch) => {
+      if ("output" in patch) written += 1;
+      return update(criteria, patch);
+    };
+    const beat = async (): Promise<void> => {
+      await h.engine.noteHostEvent({ type: "host.heartbeat", hostId: host });
+      await h.settle();
+    };
+    for (let beats = 0; beats < 3; beats += 1) await beat();
+    expect([(await pick()).wakes > first.wakes, written]).toEqual([true, 0]);
+    state.now = "idle";
+    await beat();
+    await beat();
+    expect([written, (await pick()).output]).toEqual([1, { skipped: [{ hostId: host, hostLabel: "build-1", reason: "no-session", sessions: [{ ...session, state: "idle" }] }] }]);
+  });
+});
+
 describe("[TC-PDAUTO-424] an agent.run's place on its host, on PostgreSQL", () => {
   const JOB_HOST = "11111111-1111-4111-8111-111111111111";
   const flow = (): Json => definition([{ id: "work", type: "agent.run", config: { hostId: JOB_HOST, prompt: "Fix it", timeLimitMinutes: 60 } }], [["start", "work"]]);

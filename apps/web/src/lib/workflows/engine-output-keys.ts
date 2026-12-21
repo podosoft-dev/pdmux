@@ -74,8 +74,8 @@ export const OUTPUT_KEYS: Readonly<Record<string, OutputKeyDecision>> = {
   kept: "shown", key: "shown", lastSentAt: "shown", lines: "shown", lostAnswers: "shown", max: "shown", message: "shown", model: "shown", nodeId: "shown", nudges: "shown",
   options: "shown", outcome: "shown", overlapCount: "shown", overlaps: "shown", pass: "shown", passed: "shown", path: "shown", paths: "shown", previousAttempts: "shown",
   program: "shown", reason: "shown", released: "shown", reminders: "shown", removed: "shown", repo: "shown", saved: "shown", sent: "shown", sessionName: "shown",
-  since: "shown", skipped: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
-  text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown",
+  since: "shown", skipped: "shown", skippedMore: "shown", stage: "shown", start: "shown", state: "shown", status: "shown", stderr: "shown", stdout: "shown", tags: "shown",
+  text: "shown", textBytes: "shown", timedOut: "shown", title: "shown", trigger: "shown", truncated: "shown", unanswered: "shown", unconnected: "shown", url: "shown", usage: "shown",
   value: "shown", values: "shown", verdicts: "shown", votes: "shown", waitedMs: "shown", wouldSend: "shown",
   // What `agent.run` ends with.
   answer: "shown", goneAt: "shown", turns: "shown",

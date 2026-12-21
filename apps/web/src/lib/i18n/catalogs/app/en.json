@@ -414,7 +414,7 @@
         "release": "Release the hold",
         "failed": "Could not change automated input",
         "unread": "You can change this once the host has reported this session.",
-        "byDefault": "On by the organization's default. A workflow that picks a session by itself takes this one only after you turn it off and on again here.",
+        "byDefault": "On by the organization's default. A workflow that picks a session by itself takes this one only after you turn it off and on again here, or when it is an empty shell that nobody has open and nobody used for ten minutes.",
         "held": {
           "serverOff": "Automated input is turned off on this server, so nothing is typed into this session.",
           "paused": "Automated input is paused for the whole organization, so nothing is typed into this session now."
@@ -917,7 +917,7 @@
         },
         "workflowQuietRunRetentionDays": {
           "label": "Workflow runs that only checked, kept (days)",
-          "why": "Removes workflow runs that only checked: they succeeded and sent, changed and asked nothing. Runs that did something are kept 30 days, and a check never longer; the newest check of each workflow is always kept. Lists and counts leave these runs out."
+          "why": "Removes workflow runs that only checked: they succeeded and sent, changed and asked nothing. Runs that did something are kept 30 days, and a check never longer; the newest check of each workflow outlives this setting, for 30 days at most. Lists and counts leave these runs out."
         },
         "sessionNoteRetentionDays": {
           "label": "Session notes kept (days)",
@@ -1919,7 +1919,7 @@
       "AGENT_STILL_WAITING": "The CLI is still asking something. Answer it in the terminal first, then try again.",
       "SESSION_NOT_READY": "The session is neither the CLI ready for a prompt nor a plain shell. Look at the terminal first.",
       "SESSION_TAKEN": "The session this run used is no longer free.",
-      "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After one ends, tmux gives its number to a new one. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
+      "SESSION_MAY_BE_ANOTHER": "Nothing shows that this is still the terminal session the run used. After the computer or tmux restarts, a new session can have its place. If it is the same session, switch automated input off and on again in its pane menu, then try again. Otherwise start a new run.",
       "RUN_LIMIT_REACHED": "This workflow already has as many open runs as it may have. Try again once one of them has ended.",
       "GROUP_BUSY": "Another run holds this run's lock group, or is waiting for it. Try again once that run has ended.",
       "SERVER_DRAINING": "New runs are being held back on this server, for example before an upgrade. Once an administrator lets runs go again, a waiting run starts by itself, and an ended one can be tried again.",
@@ -2362,7 +2362,7 @@
     },
     "fieldHints": {
       "waitBackground": "When a subagent ends, the CLI goes on with its result, so the step waits for subagents unless you say otherwise. Where the host does not say what is left (a coding CLI other than Claude Code, or an older agent), the step does not wait for it.",
-      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them only where automated input was switched on for that session itself: in its pane menu, with an API key or over MCP.",
+      "keepFree": "Counts only the free sessions this step may pick. A host is skipped unless it has more than this many of them, so with 1 a host that has one such session is never picked. A session is one of them where automated input was switched on for that session itself (in its pane menu, with an API key or over MCP), or where it is an empty shell nobody used for ten minutes.",
       "retryLost": "When the host's agent restarts or the connection drops while the command runs, its answer is lost and nobody knows whether it finished. On: the command is sent again as the step's retry settings say (three times when none are set), and a person is asked only when no attempt is left. Off: the run waits for a person.",
       "assignee": "On GitHub, @none takes off every assignee. The step fails if the tracker does not do it.",
       "fromMembers": "The repository's owner counts as a member. Issues of people from outside are left out, also of those who were given access to the repository.",
@@ -2527,7 +2527,8 @@
         "oldest": "Oldest first",
         "newest": "Newest first",
         "listed": "First in the host list (default)",
-        "leastRecent": "Longest unused by this workflow"
+        "leastRecent": "Longest unused by this workflow",
+        "mostRemaining": "Most usage left on its account"
       },
       "stage": {
         "plan": "Planning",
@@ -2639,7 +2640,7 @@
       "agent.judge": "Each run costs model usage.",
       "agent.run": "Each run costs model usage.",
       "handoff": "The run's clean-up steps do not run.",
-      "session.pick": "Takes only sessions whose own automated input was switched on: in the pane menu, with an API key or over MCP."
+      "session.pick": "Takes a session whose own automated input was switched on (in the pane menu, with an API key or over MCP), or an empty shell that nobody has open and nobody used for ten minutes. An older agent offers no such shell."
     },
     "nodeTypes": {
       "trigger.manual": {
@@ -2821,6 +2822,7 @@
       "TIME_LIMIT_WITH_TIMEOUT": "Set the time limit here or the step timeout below, not both.",
       "REMIND_INCOMPLETE": "Say when the first reminder goes out, and how many minutes apart they are when there is more than one.",
       "REMIND_AFTER_LIMIT": "The first reminder would go out after the approval stops waiting.",
+      "PICK_PROGRAM_REQUIRED": "Choose the AI CLI whose account is compared.",
       "JUDGE_UNDECIDED_REQUIRED": "Choose the answer to take when the answers decide nothing.",
       "JUDGE_UNDECIDED_INVALID": "Choose an answer that is in the list and does not need every answer.",
       "TIMEOUT_OPTION_ID": "With a time limit, “timeout” is the branch the approval takes when time runs out. Give this answer another ID.",
@@ -2993,7 +2995,7 @@
       "searchEmpty": "No run is about that issue.",
       "quietShow": "Show runs that only checked",
       "quietCount": "{count} hidden",
-      "quietHint": "A run only checked when nobody started it by hand, it succeeded, and it sent, changed and asked nothing. They are kept for a day by default; the newest one of each workflow is always kept.",
+      "quietHint": "A run only checked when nobody started it by hand, it succeeded, and it sent, changed and asked nothing. They are kept for a day by default; the newest one of each workflow stays longer, for 30 days at most.",
       "emptyQuiet": "No runs are shown. {count} that only checked are hidden.",
       "searchEmptyQuiet": "No run about that issue is shown. {count} that only checked are hidden.",
       "quietWord": "Only checked",
@@ -3334,9 +3336,9 @@
         "NOT_AI_CLI": "The session is not showing the AI program this step works with, so nothing was sent. Look at the session.",
         "NOT_JUDGED": "The agent could not tell what the session is showing, so nothing was sent. Look at the session.",
         "NOT_READY": "The AI program was not waiting for a prompt, so nothing was sent. Look at the session, then try the step again.",
-        "NOT_SHELL": "The session is not an empty shell, so the program was not started. Use a free session.",
+        "NOT_SHELL": "The session is not an empty shell, or nothing showed that its command line was empty, so the program was not started. Use a free session.",
         "NOT_WAITING": "The AI program this step answers is not asking anything now, so the keys were not sent. Look at the session.",
-        "NO_SESSION": "No session was free to pick before the step's time ran out. A step picks only a session somebody switched automated input on for; that it is on for the whole organization is not enough. To offer a session, switch automated input off and on again in its pane menu, then try the step again.",
+        "NO_SESSION": "No session was free to pick before the step's time ran out. A step picks only a session somebody switched automated input on for, or an empty shell that nobody has open and nobody used for ten minutes; an older agent offers no such shell. To offer another session, switch automated input off and on again in its pane menu, then try the step again.",
         "PASTE_UNCONFIRMED": "The text was pasted, but it did not show in the AI program's input box, so Enter was not pressed. Look at the session before you try again.",
         "PROGRAM_NOT_STARTABLE": "The agent has no command line to start this AI program. Pick another program.",
         "QUEUE_EXPIRED": "The server did not get to send this to the session in time, so nothing was sent. Try the step again.",
@@ -3355,6 +3357,7 @@
         "SESSION_AUTOMATION_OFF": "Automated input is off for this session. Turn it on in the pane menu, or for every session in the fleet settings.",
         "SESSION_BUSY": "Another automated input was going into this session, so nothing was sent. Try the step again.",
         "SESSION_ENGINE_UPDATE_REQUIRED": "This session runs in an older session engine that takes no automated input. Use another session, or open its terminal and do it there.",
+        "SESSION_MAY_BE_ANOTHER": "Nothing was typed: the session the run used is gone, and another one may have its place. This happens when the computer or tmux restarts. Start a new run.",
         "SESSION_GONE": "The session is no longer on the host. Start the run again.",
         "SESSION_INPUT_BUSY": "The session is taking another input, so nothing was sent. Try the step again.",
         "SESSION_INPUT_LIMIT": "The input was larger than the session takes at once, so nothing was sent. Send less at a time.",
@@ -3377,7 +3380,7 @@
         "STOP_PROMPT_RETURNED": "The stop key reached the AI program before it answered, and the program put this run's prompt back in its input box. Nothing was typed and the program still runs. Clear or send the text in the terminal, then try the step again.",
         "STOP_QUESTION_REFUSED": "The AI program opened a question just as the stop key went in, and the key refused it. The exit command was not sent and the program still runs. Look at the session, then try the step again.",
         "STOP_UNCONFIRMED": "The session was not seen back at its shell in time, so this step does not say the program ended. Look at the session.",
-        "SUBMIT_UNCONFIRMED": "Enter was pressed twice, but the text is still in the AI program's input box. Look at the session before you try again.",
+        "SUBMIT_UNCONFIRMED": "The text was put into the AI program's input box, but nothing shows that it was sent. Somebody may have been typing there at that moment. Look at the session before you try again.",
         "TEMPLATE_SYNTAX": "A value of the step is not written correctly, so the step stopped. Check the double braces and the names in it.",
         "TEXT_TOO_LONG": "The text, once filled in, is too long to send. Shorten it or send less.",
         "TIER_INSUFFICIENT": "The workflow's owner may not run this step on this account. Ask an administrator to change the owner or the owner's access.",
@@ -3524,7 +3527,7 @@
       },
       "waitingFor": {
         "session": "Waiting for the CLI",
-        "pick": "Waiting for a free session somebody switched automated input on for",
+        "pick": "Waiting for a free session somebody switched automated input on for, or an empty shell left alone for ten minutes",
         "slot": "Waiting for its turn",
         "dispatch": "Waiting for the agent",
         "exec": "Waiting for the command",
@@ -5185,6 +5188,7 @@
       "read": "The session read its notes.",
       "said": {
         "reading": "The session started to read its notes.",
+        "another": "Nothing was sent: the session ended, and another one may have its place now.",
         "unsure": "Nobody can tell whether it arrived. Look at the terminal before you ask again.",
         "refused": "Nothing was sent: the request was refused.",
         "noneUnread": "Nothing was sent: no unread note waits any more.",

@@ -154,7 +154,7 @@ function withoutOwnerFields(value: unknown): unknown {
  * `definitionForSharedReader` gives it, and no field of the owner's places (`OWNER_FIELD`) in any part of a step
  * (its host, its hook note, its output: an issue's saved folder and paths, a task's file) or of a session a person
  * typed into (`stopped`, `typedSinceEnd`). Nor is the place in the line a command reported its conversation with
- * (`withoutTranscripts`). What the steps did and said, their states and the session's name stay,
+ * (`withoutTranscripts`), nor what a pick did not take (`withoutSkipped`). What the steps did and said, their states and the session's name stay,
  * to draw the run and say that somebody typed. A queued run's reason keeps its code alone (`queueReasonForSharedReader`),
  * and its lock group how many are ahead (`groupForSharedReader`).
  * An answer that holds a run (`{ run }`) is given with its run so.
@@ -168,13 +168,25 @@ export function runForSharedReader<T extends RunDetail | { run: RunDetail }>(val
   return {
     ...value,
     definition: definitionForSharedReader(value.definition),
-    steps: value.steps.map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
+    steps: value.steps.map(withoutSkipped).map((step) => withoutPeople({ ...(withoutOwnerFields({ ...step, output: step.output && withoutTranscripts(step.output, step.nodeType) }) as StepView), hostId: null })),
     stopped: value.stopped.map(withoutOwnerFields),
     typedSinceEnd: value.typedSinceEnd.map(withoutOwnerFields),
     changes: value.changes.map(({ byId: _byId, ...change }) => change),
     ...(value.queueReason ? { queueReason: queueReasonForSharedReader(value.queueReason) } : {}),
     ...(value.group ? { group: groupForSharedReader(value.group) } : {}),
   } as T;
+}
+
+/**
+ * A `session.pick` without the hosts and sessions it did not take (`skippedOutput`): they have no part in the run that is shared, and
+ * their names are what other people called their own work. ⚠ THE WHOLE LIST, and the number left off it. Without its hosts
+ * it would still say how many the owner has and what their sessions are doing. Only a pick's: an `issue.find` says
+ * under the same name which issues it passed over.
+ */
+function withoutSkipped(step: StepView): StepView {
+  if (step.nodeType !== "session.pick" || !step.output) return step;
+  const { skipped: _hosts, skippedMore: _more, ...output } = step.output;
+  return { ...step, output };
 }
 
 /** A step without the ids of the people it names: the approvers its approval opened with, and who decided it with which key. */

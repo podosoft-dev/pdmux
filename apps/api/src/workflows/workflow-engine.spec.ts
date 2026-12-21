@@ -1641,7 +1641,7 @@ describe("[TC-PDFLOW-007] session.pick chooses within scope and waits when nothi
   it("holds an account with the session, so a second run waits for the first to let go", async () => {
     const h = await harness();
     h.hosts[0]?.sessions.push({ name: "w2", tmuxId: "$2", state: "shell" });
-    h.engine.setPorts({ accountOf: () => "claude/work" });
+    h.engine.setPorts({ accountOf: () => "work" });
     const raw = definition(
       [{ id: "pick", type: "session.pick", config: { want: "shell", program: "claude" } }, { id: "ask", type: "approval", config: { title: "Hold", options: [{ id: "ok", label: "OK" }] } }],
       [["start", "pick"], ["pick", "ask"]],
@@ -1650,7 +1650,7 @@ describe("[TC-PDFLOW-007] session.pick chooses within scope and waits when nothi
     const first = await h.service.runManual(ORG, workflow.id, OWNER, {});
     const second = await h.service.runManual(ORG, workflow.id, OWNER, {});
     await h.drain();
-    expect((await h.steps(first.id)).get("pick")?.output).toMatchObject({ account: "claude/work" });
+    expect((await h.steps(first.id)).get("pick")?.output).toMatchObject({ account: "work" });
     expect((await h.steps(second.id)).get("pick")?.status).toBe("waiting");
     expect(h.dispatch.leases.size).toBe(1);
 

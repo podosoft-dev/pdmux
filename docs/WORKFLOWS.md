@@ -22,11 +22,11 @@ arrived — exists because of that.
 | `automationEnabled` application flag | server administrator | off | session steps fail with `AUTOMATION_DISABLED` |
 | Pause automation (fleet settings) | fleet administrator | not paused | no new step starts; steps already waiting keep waiting |
 | Hold new runs back (§5.11) | server administrator | off | a new run waits in the queue; runs under way go on to their end |
-| Allow automated input, per session | a member (pane menu); where nobody chose, the organization's default (fleet settings) | **on** | off: `session.pick` never chooses the session, and a step into it is refused (`SESSION_AUTOMATION_OFF`). On by the default alone, it is not chosen either (§4) |
+| Allow automated input, per session | a member (pane menu); where nobody chose, the organization's default (fleet settings) | **on** | off: `session.pick` never chooses the session, and a step into it is refused (`SESSION_AUTOMATION_OFF`). On by the default alone, only an empty shell that was left alone is chosen (§4) |
 
 ⚠ **On is not the same as offered.** Input is on for every session by default, but a workflow does not choose a person's
-conversation with an AI CLI, or a shell of theirs, by itself: `session.pick` takes a session only where somebody switched
-automated input on for that very session (§4). Give a workflow a `hostScope`,
+conversation with an AI CLI, or a shell they use, by itself: `session.pick` takes a session only where somebody switched
+automated input on for that very session, or an empty shell nobody has open and nobody used for ten minutes (§4). Give a workflow a `hostScope`,
 or `hostIds`/`tags` on its `session.pick`, where it should stay on hosts of its own.
 
 An unreadable `workflowsEnabled` reads as **off**. Turning either switch back on resumes runs
@@ -267,7 +267,7 @@ What a script can write, with no position anywhere (checked by the parser in `wo
 | `trigger.schedule` | `cron` (5 or 6 fields) in `timezone`; one run per minute of the schedule (§3.1) | `{ type }` |
 | `trigger.webhook` | a token URL, optional HMAC signature (§6) | `{ type }`; the body is `trigger.body` |
 | `trigger.event` | something pdmux noticed: `event` with optional `program` and `minSeverity` (§3.2) | `{ type }`; the event is `trigger.event` |
-| `session.pick` | a free session (§4) and a lease on it; waits in line when none fits; `order` says which host it tries first (§4) | `hostId`, `sessionKey`, `sessionName`, `leaseId` |
+| `session.pick` | a free session (§4) and a lease on it; waits in line when none fits; `order` says which host it tries first (§4) | `hostId`, `sessionKey`, `sessionName`, `leaseId`; `skipped`, also while it waits; `usage` with `order: "mostRemaining"` |
 | `agent.start` | starts `program` (a built-in or an organization's program, [AUTOMATION.md](AUTOMATION.md) §2.1) with `model`, `effort`, `permissionMode`, `cwd` in the picked shell; an empty model or effort sends no flag, so the CLI uses its own default, and an empty permission is `default`. `permissionMode` is `default` (Ask first: the CLI's flag for its mode that asks, where it has one), `cli` (Follow CLI settings: no permission flag, so the CLI's own settings and the account's decide; a host whose agent is older than 0.1.52 is sent `default`, which it starts with no flag too), `acceptEdits`, `plan` (the CLI writes a plan and asks before changing anything), `bypass`, `planBypass` (plan first, with bypass on offer: in this mode choice 1 of the plan dialog approves the plan and switches the session to bypass, so the CLI asks before nothing from then on; choice 2 approves it and keeps asking before each edit), or `auto` (the CLI's own auto mode, where its classifier judges each action: §3.8; it needs no `allowBypass` and agent 0.1.49); a program without arguments for the mode is refused when the workflow is saved, and `plan` fails the step at once with `AGENT_TOO_OLD` on a host whose agent is older than 0.1.47, `planBypass` on one older than 0.1.48. In `bypass` or `planBypass`, the step accepts the CLI's own first-time warning about the mode on a host that never accepted it, and its question about trusting the `cwd` folder when the CLI has never worked there and the folder has nothing for it to load (§3.8). Done when the CLI is ready for a prompt | `program`, `state`, `sentAt`; `folderTrustAccepted: true` with `trustedFolder` and `bypassWarningAccepted: true` when the step accepted those; `folderTrustDeclares` when it left the folder's question to a person; `startConsentFloor`, the agent release a start needs, when the server sent no consent because the host's agent was older; `permissionModeShown`, the mode the CLI's footer showed once ready (`auto`), and `autoModeOff: true` when the step asked for `auto` and the CLI came up in another mode (the run page says so and the run goes on); `conversationId` and `transcriptPath` (below) |
 | `agent.prompt` | pastes `text` (a template, at most 4084 bytes once filled in) and submits it; a CLI that went back to work right after this run waited for it gets it once it is idle again (3.6.3) | `textBytes`, `sentAt` |
 | `agent.answer` | answers what the CLI asks on the session (a question with choices, a plan to approve, a permission) under the run's lease, as `agent.prompt` sends a prompt (recipes below). `choice` n (1 to 8) presses Down n−1 times and Enter; with `text`, the text is typed on that option's row and Enter follows it instead. A list of up to 4 numbers answers one question each and then presses Enter once more on the dialog's submit row; it takes no `text`, and the definition is refused (`ANSWER_TOO_MANY_KEYS`) when it would press more than 32 keys (`[8, 8, 8, 8]` is 33). `keys` presses up to 32 named keys in order (`enter`, `escape`, `tab`, `backtab`, the arrows, `space`, `backspace`, `ctrl-c`, the digits, `y`, `n`), then types `text` if the CLI still asks the same thing. A choice and keys together are refused. `submit` presses Enter after the text and is on when there is text. The agent answers `NOT_WAITING` when the CLI is not asking anything and `KEYS_NO_EFFECT` when the keys changed nothing; both fail the step. `NOT_WAITING` pressed nothing and follows the node's `retry`; `KEYS_NO_EFFECT` pressed the keys and is never retried, whatever `retry` says, nor is `KEYS_TEXT_UNWRITTEN` (the keys answered the question before the text could be typed: the keys stay pressed, the text was not written; send it in a following `agent.prompt`), and an answer that does not come back in time makes the step `needs-attention` (§5, Retries). Needs agent 0.1.47 or newer (`AGENT_TOO_OLD`). `timeoutSec` bounds the agent's wait for the CLI to move (60 s by default) | `state` (what the CLI did next), `sentAt` |
@@ -2159,8 +2159,8 @@ What it changes:
 - **They are kept for less.** `workflowQuietRunRetentionDays` (an organization setting beside the stored
   history, 1 to 30, **1 by default**) removes check-only runs after that many days; every other run keeps
   its 30 days, and a check-only run never outlives a run that acted. The sweep goes one organization at a time with
-  that organization's own cutoff, so one organization's long setting cannot hold back another's. **The newest check-only run of each workflow is always kept**, so a workflow's row can still
-  say when it **last checked** (`lastCheckedAt` on `GET /workflows`). (After thirty days without a run, the ordinary thirty-day sweep takes that one too.)
+  that organization's own cutoff, so one organization's long setting cannot hold back another's. **The newest check-only run of each workflow outlives that cutoff**, so a workflow's row can still
+  say when it **last checked** (`lastCheckedAt` on `GET /workflows`). It is kept for thirty days at most: the ordinary thirty-day sweep takes it too.
 - **After an upgrade.** Migration `1792900000000` adds the column, false for every run that exists,
   and **backfills nothing**: the judgement needs each run's steps and the definition it ran, and a guess
   would hide runs that did something. Older runs stay visible as ordinary runs and keep 30 days; only runs that end
@@ -2748,11 +2748,16 @@ and it is **offered**. An idle CLI whose subagents still work is not free (§3.6
   it never adds a host or a session to those, and `keepFree` counts the same without it.
   - `listed` (the default, also when it is left out): what the table above takes before the others, on whichever host,
     and then the order of the host list. So a workflow whose runs do not overlap takes the same host every time.
+  - *The order of the host list* is the one on the Hosts page (`sortOrder`, and the name between two hosts with the same).
+    *Move up* and *Move down* in a host's menu there change it, for everybody and for every workflow; a new host goes to the
+    end. **The order in which `hostIds` names hosts is not used**: `hostIds` and `tags` only say which hosts count.
   - `leastRecent`: the host **this workflow** took a session on longest ago, so that its runs go round the hosts. A
     host it never took comes before all others, and hosts with the same turn keep the order of `listed`. The turn
     decides between hosts, and the order of `listed` within one: what the table takes first is taken first on the host
     whose turn it is, and does not bring another host forward.
-  - *What counts as taking a host*: a pick of any run of this workflow that succeeded in the last 30 days, whatever
+  - `mostRemaining`: the host whose account has the most usage left, for the AI CLI in `program`, which it needs: without
+    one the workflow is not saved (`PICK_PROGRAM_REQUIRED`). See *What the accounts have left* below.
+  - *What counts as taking a host* (`leastRecent`): a pick of any run of this workflow that succeeded in the last 30 days, whatever
     became of the run. Not counted: other workflows, people, MCP, a dry run (§5.6), and a pick that a continued run
     carried over (§5.2). Of very many picks the last 500 are read, and a host last taken before them comes first.
   - Two runs that pick at the same moment never both hold a session. The one that is refused goes on with the next
@@ -2766,9 +2771,59 @@ and it is **offered**. An idle CLI whose subagents still work is not free (§3.6
   not "not installed".
 - **Accounts.** Where the host reports which account a CLI uses, the pick also holds the slot
   `account:<provider>/<label>`, released with the lease, so two runs do not drive one account at
-  once.
+  once. The provider is the step's `program` and the label is in lower case: a Claude and a Codex account that are both
+  called `work` do not block each other, and `Work` on one host is `work` on another. `account` in the output is the
+  label as the host gives it. A run continued from a step (§5.2) holds the same slot again.
 - **Nothing fits**: the step waits. Heartbeats and automation changes in its organization wake
   it; it does not poll. It fails with `NO_SESSION` at its timeout (30 minutes unless set).
+
+**What the accounts have left** (`order: "mostRemaining"`). Hosts are compared by the tightest limit of the account `program`
+uses there: an account with 90% of its session and 20% of its week left counts as 20.
+
+- **One account on several hosts is judged once**, by its latest measure. It is one account where the provider and the label
+  are the same, the label being the one the usage report names or the one a person gave the host. The measure may come from a host
+  the step may not use; that host is not named. Times are compared on the server's clock. Hosts whose account nobody named go by
+  their own measure, each.
+- **An old measure counts as it is** and says so (`stale`, after 2 hours, when the host card dims it too). A CLI's
+  numbers are only taken anew while it works. Put behind the others for its age, an account that rested, often the one with the
+  most left, would never be taken and would stay old.
+- A limit whose reset has passed counts as whole again.
+- **A host nobody has a measure for** comes after every account with something left and before one that is used up. That is also
+  a host whose report names no limit: the agent sends the same when the CLI runs and its numbers cannot be read.
+- It only sorts. An account at 0% is still taken when nothing else is free, and hosts with as much left keep the order of `listed`.
+- The output has `usage: { remainingPct, window, measuredAt, stale }` of the host it took: what was left, of which
+  limit, and when that was measured (null when the host did not say). `usage: null`: nobody measured it.
+
+**What it did not take.** `skipped` in the step's output lists the hosts in its reach it did not take, in the order of the host list:
+`{ hostId, hostLabel, reason, sessions: [{ name, reason, state }] }`. A step that waits has it too, written again only when
+it changed, and one that failed with `NO_SESSION` keeps what it saw last. A host outside the `hostScope` or the step's `hostIds`
+and `tags` is not listed, so an empty list without a session means that no host is in reach.
+
+| Host `reason` | Meaning |
+|---|---|
+| `offline`, `disabled` | it does not report, or somebody switched it off |
+| `program-missing` | it reports its AI CLIs, and `program` is not among them |
+| `no-session` | none of its sessions is free; `sessions` says why |
+| `keep-free` | no more are free than `keepFree` leaves to people |
+| `account-busy` | another run drives the account `program` uses there |
+| `behind` | it had a session, and another host came first; with `mostRemaining` its `usage` says what it had left |
+
+| Session `reason` | Meaning |
+|---|---|
+| `automation-off` | automated input is off for it, its host, the fleet or the server |
+| `held` | another run or tool holds it |
+| `taken` | somebody took it at the very moment the step was about to |
+| `pending` | something waits to be sent to it |
+| `state` | it is not in the state asked for; `state` says which it is in, null when the agent cannot tell |
+| `background` | its CLI is idle and its subagents still work |
+| `other-program` | another AI CLI runs in it |
+| `not-offered` | it is on only by the default and not offered (the table above), or its host's agent is too old to take input |
+
+- `sessions` lists those that could not be taken, so a host that was `behind` may have none. It is empty for a host that was not
+  looked into (`offline`, `disabled`, `program-missing`).
+- At most 20 hosts and 10 sessions of each are listed. `skippedMore` and `sessionsMore` say how many more there
+  were, and are left out when there were none. A session's name is cut at 64 characters.
+- Who reads the run through a team share gets no `skipped`, and no number of it: those hosts and sessions have no part in the run.
 
 The lease is renewed while the run holds it — running, paused by a person, or waiting for one
 after `needs-attention`, so the session is still the run's when it is tried again — and released

@@ -476,7 +476,7 @@ export const WORKFLOW_NODE_TYPES: Readonly<Record<string, WorkflowNodeSpec>> = {
 			hostIds: { kind: 'strings', maxLength: 64, pattern: UUID_PATTERN },
 			tags: { kind: 'strings', maxLength: 32, pattern: TAG_PATTERN },
 			/** Which of those hosts comes first; `listed` when left out. It never adds a host or a session to what may be picked. */
-			order: { kind: 'enum', values: ['listed', 'leastRecent'] },
+			order: { kind: 'enum', values: ['listed', 'leastRecent', 'mostRemaining'] },
 			keepFree: { kind: 'number', min: 0, max: 16 },
 			leaseTtlSec: { kind: 'number', min: 60, max: 14_400 },
 		},
@@ -2246,6 +2246,10 @@ function checkReferences(definition: WorkflowDefinition, issues: Issues): void {
 		if (node.type === 'agent.answer') answerIssues(node.config, path, at, issues);
 		if (node.type === TASK_TYPE) taskIssues(node.config, path, at, issues);
 		if (node.type === 'agent.judge') judgeVoteIssues(node.config, path, at, issues);
+		// An account is one AI CLI's: without its name there is nothing to compare on the hosts.
+		if (node.type === 'session.pick' && node.config.order === 'mostRemaining' && node.config.program === undefined) {
+			issues.add(`${path}.program`, 'PICK_PROGRAM_REQUIRED', 'order mostRemaining goes by what the account of an AI CLI has left: name the CLI (program)', at);
+		}
 		if (node.type === 'approval') approvalTimingIssues(node, path, at, issues);
 		if (node.type === 'notify') notifyHoldIssues(node.config, path, at, issues);
 		if (node.type === 'session.check') {

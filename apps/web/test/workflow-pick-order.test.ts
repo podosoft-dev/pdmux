@@ -1,4 +1,4 @@
-/** Which host a "pick a session" step tries first, in the editor: a choice of two, told by its own words. */
+/** Which host a "pick a session" step tries first, in the editor: one choice, told by its own words. */
 import { parseWorkflow, WORKFLOW_SCHEMA } from "@pdmux/core";
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
@@ -26,16 +26,16 @@ function drawn(type: string, config: Record<string, unknown>): string {
   return body.slice(body.indexOf('data-field="order"')).split('data-testid="workflow-field"')[0]!;
 }
 
-describe("[TC-PDAUTO-504] the editor offers the two orders of hosts", () => {
-  it("[TC-PDAUTO-504] as one choice of two, beside the hosts it orders", () => {
+describe("[TC-PDAUTO-504] the editor offers the orders of hosts", () => {
+  it("[TC-PDAUTO-504] as one choice, beside the hosts it orders", () => {
     const names = nodeFields("session.pick").map((spec) => spec.name);
     expect(names.slice(names.indexOf("hostIds"), names.indexOf("keepFree"))).toEqual(["hostIds", "tags", "order"]);
-    expect([orderOf("session.pick").widget, orderOf("session.pick").field.values]).toEqual(["select", ["listed", "leastRecent"]]);
+    expect([orderOf("session.pick").widget, orderOf("session.pick").field.values]).toEqual(["select", ["listed", "leastRecent", "mostRemaining"]]);
     for (const catalog of [english, korean]) {
       const label = fieldLabel("session.pick", "order", catalog.workflows as never);
       expect(label).not.toBe(catalog.workflows.fields.order);
-      const { listed, leastRecent } = catalog.workflows.values.order;
-      expect(new Set([label, listed, leastRecent]).size).toBe(3);
+      const { listed, leastRecent, mostRemaining } = catalog.workflows.values.order;
+      expect(new Set([label, listed, leastRecent, mostRemaining]).size).toBe(4);
     }
   });
 

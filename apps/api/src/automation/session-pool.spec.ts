@@ -8,7 +8,8 @@ import { HOST_A, ORG, callsHarness, closeCalls, doing, person, targetOf, writer,
 import { ref } from "../notes/testing/notes-harness";
 import type { HostSession } from "../terminal/session-renames";
 import { cleanEngineRuns, engineRun, flow, type EngineRun } from "../workflows/engine-run.fixture";
-import { pickCandidates, type EngineDependencies } from "../workflows/workflow-engine";
+import { hostsInReach, PickLook } from "../workflows/pick-look";
+import type { EngineDependencies } from "../workflows/workflow-engine";
 import type { DispatchCaller, DispatchTarget } from "./session-dispatch.service";
 import { SHELL_LEFT_ALONE_SEC, chosenFirst, clearsTypedLine, freeSessions } from "./session-pool";
 
@@ -38,7 +39,7 @@ const clearing = (view: HostView, startClearsLine?: boolean): HostView => ({ ...
 /** As `free`, on a host whose agent says that it clears a shell's line before it starts something there. */
 const freeWhereCleared = (want: "idle" | "shell", sessions: HostSession[], reportedAt: number | null = AT): string[] =>
   freeSessions(clearing(host("h1", sessions, reportedAt), true), { want }).map((found) => found.name);
-const picked = (views: HostView[], config: Record<string, unknown>): string[] => pickCandidates(views, undefined, config, () => null).map((found) => `${found.hostId}/${found.name}`);
+const picked = (views: HostView[], config: Record<string, unknown>): string[] => new PickLook(hostsInReach(views, undefined, config, () => null)).candidates.map((found) => `${found.hostId}/${found.name}`);
 
 describe("[TC-PDAUTO-484] an AI conversation is chosen only where a person switched the session on", () => {
   const sessions = [session("w1", "idle"), session("w2", "idle", { from: "session" }), session("w3", "idle", { from: "session", attached: 2, activity: { since: AT } })];

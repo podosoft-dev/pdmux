@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
+
 import { afterEach, describe, expect, it, setDefaultTimeout } from "bun:test";
 
+import { hostAiFacts } from "../hosts/host-ai-facts";
 import { DrainSwitch } from "./drain-switch";
 import { cleanEngineRuns, flow, HOST, ORG } from "./engine-run.fixture";
 import { heldSession, SESSION, stopHeldSessions, type HeldSession, type TmuxMade } from "./held-session.fixture";
@@ -141,6 +144,21 @@ describe("[TC-PDAUTO-577] a continued run holds no session while the server drai
       await h.settleAll();
       expect(await h.run(next.id)).toMatchObject({ status: "failed", code });
       expect([code, h.prompts().length, await h.leaseCount(next.id)]).toEqual([code, before, 0]);
+    }
+  });
+
+  it("[TC-PDAUTO-616] it takes the slot of its AI CLI's account back too, and ends when another run drives that account by then", async () => {
+    for (const [other, status, code] of [["account:claude/work", "failed", "SESSION_TAKEN"], ["account:codex/work", "succeeded", null]] as const) {
+      hostAiFacts.noteLabels(HOST, { claude: "Work" });
+      const { h, run } = await failed();
+      hostAiFacts.forget(HOST);
+      await h.turn(true);
+      const next = await goOn(h, run);
+      await h.settleAll();
+      expect(await h.slots.claim([{ resource: other, organizationId: ORG, hostId: HOST, kind: "flow", holderId: randomUUID(), expiresAt: new Date(h.clock.now + 3_600_000) }])).toBe(true);
+      await h.turn(false);
+      await h.settleAll();
+      expect([other, (await h.run(next.id)).status, (await h.run(next.id)).code, await h.leaseCount(next.id)]).toEqual([other, status, code, 0]);
     }
   });
 

@@ -1,3 +1,4 @@
+import { accountKey } from "@pdmux/core";
 import { In, IsNull, LessThan, MoreThan, MoreThanOrEqual, Not, type DataSource, type EntityManager, type Repository } from "typeorm";
 
 import type { AuditEntry } from "../audit/audit-events";
@@ -47,6 +48,19 @@ export function leaseResource(hostId: string, backend: string, sessionKey: strin
 
 export function aiStartResource(hostId: string): string {
   return `host:${hostId}:ai-start`;
+}
+
+/**
+ * The account an AI CLI bills to: `provider` is the CLI's id and `label` its account's name as a host gives it. One name for
+ * what `accountKey` calls one account, so a Claude and a Codex account of one name are two slots, and `Work` and `work` of
+ * one CLI are the same one. Its NUL becomes a slash, which no provider has in it: PostgreSQL takes no NUL in a text.
+ *
+ * ⚠ THE VERSION BEFORE NAMED IT BY THE LABEL ALONE (`account:work`). A slot it still holds during an upgrade meets none of
+ * these, so until its lease ends another run can take the same account beside it. It goes with that lease, as it
+ * always did (`release`, `expire`); no migration renames it.
+ */
+export function accountResource(provider: string, label: string): string {
+  return `account:${accountKey(provider, label).replace("\u0000", "/")}`;
 }
 
 export interface SlotClaim {
