@@ -1,3 +1,4 @@
+import type { UsageReset } from "@pdmux/core";
 import type { HostView } from "#lib/dashboard/types.js";
 import { offersUpdate } from "#lib/dashboard/agent-update.js";
 import { hostAddress } from "#lib/dashboard/map.js";
@@ -96,12 +97,16 @@ export function removalNote(lastSeenAt: string | null, retentionDays: number, no
   return { kind: "soon", days: Math.max(1, Math.ceil(left)) };
 }
 
-/** The heaviest AI usage window a host reports, for the table's one usage cell. */
+/**
+ * The heaviest AI usage window a host reports, for the table's one usage cell. An account whose limits have all reset
+ * has used nothing: it is named, with its `reset`, where no window is heavier.
+ */
 export function topUsage(
-  agents: readonly { provider: string; windows: readonly { usedPct: number }[] }[],
-): { provider: string; usedPct: number } | null {
-  let top: { provider: string; usedPct: number } | null = null;
+  agents: readonly { provider: string; windows: readonly { usedPct: number }[]; reset?: UsageReset | null }[],
+): { provider: string; usedPct: number; reset?: UsageReset } | null {
+  let top: { provider: string; usedPct: number; reset?: UsageReset } | null = null;
   for (const agent of agents) {
+    if (agent.reset && !top) top = { provider: agent.provider, usedPct: 0, reset: agent.reset };
     for (const window of agent.windows) {
       if (!Number.isFinite(window.usedPct)) continue;
       if (!top || window.usedPct > top.usedPct) top = { provider: agent.provider, usedPct: window.usedPct };

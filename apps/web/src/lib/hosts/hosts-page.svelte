@@ -30,6 +30,7 @@
   import SquareTerminalIcon from "@lucide/svelte/icons/square-terminal";
   import Trash2Icon from "@lucide/svelte/icons/trash-2";
   import { providerLabel } from "@pdmux/core";
+  import { usageResetText } from "@pdmux/ui";
   import { toast } from "svelte-sonner";
   import DataTable, { type DataTableColumn, type SortState } from "#lib/components/data-table.svelte";
   import PageHeader from "#lib/components/page-header.svelte";
@@ -51,6 +52,7 @@
   import { useHostRows } from "#lib/dashboard/host-rows.svelte.js";
   import { hostAddress, hostState } from "#lib/dashboard/map.js";
   import { useShellState } from "#lib/dashboard/shell-state.svelte.ts";
+  import { uiTranslate } from "#lib/dashboard/ui-i18n.js";
   import { causeMessage, codeMessage, agentUpdateMessage } from "#lib/dashboard/wording.js";
   import type { HostView } from "#lib/dashboard/types.js";
   import type { SettingsShellData } from "#lib/settings/types.js";
@@ -476,6 +478,8 @@
       {#if !docked}
         <Table.Cell class="{NARROW_HIDDEN} {marked}">
           {#if usage}<StatusChip kind={loadKind(usage.usedPct)}>{providerLabel(usage.provider)} {Math.round(usage.usedPct)}%</StatusChip>{/if}
+          <!-- Under the chip, not in it: in one line the table no longer fitted beside the shell's columns at 1200px. -->
+          {#if usage?.reset}<span class="text-muted-foreground text-2xs block" data-testid={`host-usage-reset-${host.label}`}>{usageResetText(usage.reset, uiTranslate(i18n.t))}</span>{/if}
         </Table.Cell>
         <Table.Cell class="text-right tabular-nums {NARROW_HIDDEN} {marked}">{where === "connected" ? (host.sessions?.length ?? 0) : ""}</Table.Cell>
       {/if}

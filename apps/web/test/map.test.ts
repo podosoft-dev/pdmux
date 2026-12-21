@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { freshMetrics } from "@pdmux/core";
 import {
   agentRowsFor,
+  usageByHost,
   paneIndexesByHost,
   formatBytes,
   gridHosts,
@@ -218,13 +219,60 @@ describe("[TC-PDUI-104] resources", () => {
   it("[TC-PDUI-249] a host that is not live shows no agent budget instead of its last report", () => {
     const usage = [{ provider: "claude", processes: 2, ts: 1_000, windows: [{ key: "week", remainingPct: 21, usedPct: 79 }] }];
     const stale = host({ online: false, usage } as Partial<HostView>);
-    const rows = agentRowsFor(stale, ["claude", "codex"], 2_000);
+    const rows = agentRowsFor(stale, stale.usage, ["claude", "codex"], 2_000);
     expect(rows.map((r) => r.provider)).toEqual(["claude", "codex"]);
     expect(rows.every((r) => r.windows.length === 0 && r.processes === 0)).toBe(true);
     const online = { ...stale, online: true };
-    expect(agentRowsFor(online, ["claude"], 2_000)[0].windows[0].usedPct).toBe(79);
+    expect(agentRowsFor(online, online.usage, ["claude"], 2_000)[0].windows[0].usedPct).toBe(79);
     // Online, but this screen lost the server: the caller says it is not live.
-    expect(agentRowsFor(online, ["claude"], 2_000, false)[0].windows).toEqual([]);
+    expect(agentRowsFor(online, online.usage, ["claude"], 2_000, false)[0].windows).toEqual([]);
+  });
+
+  describe("[TC-PDWEB-551] every limit of an account has reset", () => {
+    const NOW = Date.parse("2026-12-16T09:00:00Z");
+    const SEC = NOW / 1000;
+    const reset = (hoursAgo: number, over: object = {}) => ({ provider: "codex", account: "work", processes: 0, ts: SEC - hoursAgo * 3600, windows: [], resetAt: SEC - 1800, ...over });
+    const spent = (hoursAgo: number, over: object = {}) => ({ provider: "codex", account: "Work", processes: 1, ts: SEC - hoursAgo * 3600, windows: [{ key: "weekly", remainingPct: 40, usedPct: 60, resetsAt: SEC + 3600 }], ...over });
+    const on = (id: string, usage: object, over: object = {}) => host({ id, online: true, usage: [usage], ...over } as unknown as Partial<HostView>);
+    /** What each host's card says of the account: the percent left, `reset`, or `?`. */
+    const cards = (...hosts: HostView[]): string[] => {
+      const usage = usageByHost(hosts, NOW);
+      return hosts.map((one) => {
+        const row = agentRowsFor(one, usage.get(one.id), ["codex"], NOW)[0]!;
+        return row.reset ? "reset" : String(row.windows[0]?.remainingPct ?? "?");
+      });
+    };
+
+    it("[TC-PDWEB-551] is drawn until another host measured the account later, and then that is, on both", () => {
+      expect(cards(on("h1", reset(5)), on("h2", spent(1)))).toEqual(["40", "40"]);
+      expect(cards(on("h1", reset(1)), on("h2", spent(5)))).toEqual(["reset", "reset"]);
+      expect(cards(on("h1", reset(5)), on("h2", spent(1, { account: "home" })))).toEqual(["reset", "40"]);
+      // The programs that run stay each host's own, and so do two measurements.
+      const usage = usageByHost([on("h1", reset(5)), on("h2", spent(1))], NOW);
+      expect([usage.get("h1")?.[0]?.processes, usage.get("h2")?.[0]?.processes]).toEqual([0, 1]);
+      expect(cards(on("h1", spent(5)), on("h2", spent(1, { windows: [{ key: "weekly", remainingPct: 30, usedPct: 70 }] })))).toEqual(["40", "30"]);
+    });
+
+    it("[TC-PDWEB-551] is not said of a host that is away, of one that could not read the limits, or before it happened", () => {
+      const unread = { provider: "codex", account: "work", processes: 1, ts: SEC, windows: [] };
+      expect(cards(on("h1", reset(1), { online: false }), on("h2", unread), on("h3", reset(1)))).toEqual(["?", "?", "reset"]);
+      expect(cards(on("h1", reset(5)), on("h2", spent(1), { online: false }))).toEqual(["reset", "?"]);
+      expect(cards(on("h1", reset(1, { resetAt: SEC + 60 })))).toEqual(["?"]);
+      expect(cards(on("h1", reset(1, { resetAt: SEC + 60 })), on("h2", spent(5)))).toEqual(["?", "40"]);
+    });
+
+    it("[TC-PDWEB-551] compares the measurements by one clock, and takes one without a time for the oldest", () => {
+      // An hour ahead, h1 says it measured half an hour ago; it was an hour and a half.
+      expect(cards(on("h1", reset(0.5), { clockBehindMs: -3_600_000 }), on("h2", spent(1)))).toEqual(["40", "40"]);
+      expect(cards(on("h1", reset(1.5), { clockBehindMs: 3_600_000 }), on("h2", spent(1)))).toEqual(["reset", "reset"]);
+      expect(cards(on("h1", reset(0, { ts: null })), on("h2", spent(9)))).toEqual(["40", "40"]);
+      expect(cards(on("h1", reset(0, { ts: null })))).toEqual(["reset"]);
+    });
+
+    it("[TC-PDWEB-551] does not take a team's account for one of mine with the same name", () => {
+      const team = { sharing: { origin: "team", share: { teamId: "t1", teamName: "Platform", level: "view" } } };
+      expect(cards(on("h1", reset(5)), on("h2", spent(1), team), on("h3", reset(5), team))).toEqual(["reset", "40", "reset"]);
+    });
   });
 
   it("hints 0B/0B for a swapless host, which is what separates it from an empty one", () => {

@@ -59,4 +59,14 @@ describe("hosts page filters", () => {
     expect(topUsage([])).toBeNull();
     expect([loadKind(92), loadKind(80), loadKind(10)]).toEqual(["danger", "warning", "idle"]);
   });
+
+  it("[TC-PDWEB-551] names an account whose limits have all reset only where no window is heavier, and as nothing used", () => {
+    const reset = { provider: "codex", windows: [], reset: { at: 1, age: { known: true, ageMs: 1, unit: "now" as const, value: 0, stale: false } } };
+    const used = { provider: "claude", windows: [{ usedPct: 7 }], reset: null };
+    for (const agents of [[reset, used], [used, reset]]) expect(topUsage(agents)).toEqual({ provider: "claude", usedPct: 7 });
+    const unread = { provider: "gemini", windows: [], reset: null };
+    expect(topUsage([unread, reset])).toEqual({ provider: "codex", usedPct: 0, reset: reset.reset });
+    expect(topUsage([unread])).toBeNull();
+    expect(loadKind(0)).toBe("idle");
+  });
 });

@@ -58,7 +58,7 @@ func TestLastRateLimitsInTail(t *testing.T) {
 			event(9, 10080, future),
 		}, "\n")
 
-		limits, ok := LastRateLimitsInTail(tail)
+		limits, _, ok := LastRateLimitsInTail(tail)
 		if !ok {
 			t.Fatal("no rate limits found")
 		}
@@ -73,7 +73,7 @@ func TestLastRateLimitsInTail(t *testing.T) {
 		// to parse is the dangerous case: it would report a truncated record's
 		// numbers as if they were whole.
 		tail := event(4, 10080, future) + "\n" + `{"type":"other"}`
-		if _, ok := LastRateLimitsInTail(tail); ok {
+		if _, _, ok := LastRateLimitsInTail(tail); ok {
 			t.Fatal("read the leading fragment as a whole record")
 		}
 	})
@@ -87,7 +87,7 @@ func TestLastRateLimitsInTail(t *testing.T) {
 			`{"type":"event_msg","payload":{"rate_limits":{"primary":{"used_pe`,
 		}, "\n")
 
-		limits, ok := LastRateLimitsInTail(tail)
+		limits, _, ok := LastRateLimitsInTail(tail)
 		if !ok {
 			t.Fatal("one truncated line lost the whole answer")
 		}
@@ -99,7 +99,7 @@ func TestLastRateLimitsInTail(t *testing.T) {
 
 	t.Run("[TC-PDAGENT-108] says nothing when the tail holds no event", func(t *testing.T) {
 		tail := "{\"pad\":1}\n{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\"}}"
-		if _, ok := LastRateLimitsInTail(tail); ok {
+		if _, _, ok := LastRateLimitsInTail(tail); ok {
 			t.Fatal("invented an answer")
 		}
 	})

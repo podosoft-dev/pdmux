@@ -349,6 +349,10 @@ type AgentUsage struct {
 	// Ts is when the numbers were taken — a stale snapshot is dimmed, not hidden.
 	Ts      *int64        `json:"ts"`
 	Windows []UsageWindow `json:"windows"`
+	// ResetAt is when the last of the windows the source reported has reset, sent
+	// with no windows once every one of them has. nil omits the key, which says only
+	// that no budget was read. Ts is never after it.
+	ResetAt *int64 `json:"resetAt,omitempty"`
 }
 
 // ServiceProbe is the result of probing one registered service port on the host.

@@ -14,6 +14,7 @@ package usage
 
 import (
 	"context"
+	"sync"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
@@ -22,6 +23,9 @@ import (
 type FirstAnswering struct {
 	id        string
 	providers []Provider
+
+	mu    sync.Mutex
+	asked Provider
 }
 
 // NewFirstAnswering composes providers, cheapest first.
@@ -46,11 +50,46 @@ func (p *FirstAnswering) ProcessCount(ctx context.Context) int {
 // Windows returns the first non-empty answer.
 func (p *FirstAnswering) Windows(ctx context.Context) []protocol.UsageWindow {
 	for _, provider := range p.providers {
+		p.setAsked(provider)
 		if windows := provider.Windows(ctx); len(windows) > 0 {
 			return windows
 		}
 	}
 	return []protocol.UsageWindow{}
+}
+
+func (p *FirstAnswering) setAsked(provider Provider) {
+	p.mu.Lock()
+	p.asked = provider
+	p.mu.Unlock()
+}
+
+// lastAsked is the provider that speaks for the chain: the one whose windows went out, or,
+// when nobody had any, the last and best placed to know.
+func (p *FirstAnswering) lastAsked() Provider {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.asked
+}
+
+// MeasuredAt is when the numbers of the last answer were taken.
+func (p *FirstAnswering) MeasuredAt() int64 {
+	if measurer, ok := p.lastAsked().(Measurer); ok {
+		return measurer.MeasuredAt()
+	}
+	return 0
+}
+
+// ResetAt is the last answer's, never an earlier member's.
+//
+// ⚠ A CLI THAT WAS ASKED AND DID NOT SAY LEAVES THE LIMITS UNKNOWN. The transcript before
+// it may hold a week that is over, but the question was put because of that, and the
+// account has been free to spend since.
+func (p *FirstAnswering) ResetAt() int64 {
+	if resetter, ok := p.lastAsked().(Resetter); ok {
+		return resetter.ResetAt()
+	}
+	return 0
 }
 
 // Paths reports where every member looks, so the "running but silent" log line

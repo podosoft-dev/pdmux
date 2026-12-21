@@ -125,7 +125,7 @@ The scrolling column of host cards. Still exported and still supported for insta
 
 | Component | Key props | Rules |
 |---|---|---|
-| `UsageGaugeRow` | `row: AgentRow`, `windowLabels` | an unreported window is **not drawn**. ≤20% uses the danger colour; a snapshot older than two hours is dimmed |
+| `UsageGaugeRow` | `row: AgentRow`, `windowLabels` | an unreported window is **not drawn**. ≤20% uses the danger colour; a snapshot older than two hours is dimmed. Limits that have all reset (`row.reset`) are said in words, with when (`usageResetText()`), not drawn as a gauge |
 | `ResourceRow` | `label`, `pct`, `samples`, `hint` | unmeasured is `—` (not red); ≥80% is red |
 | `MetricSparkline` | `samples`, `now`, `windowSec` | x = timestamp (right = now), `null` breaks the line, and with no data **nothing is drawn at all** |
 

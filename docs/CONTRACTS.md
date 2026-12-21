@@ -199,6 +199,22 @@ the tooltip shows the same number the provider's own UI does.
 - An unsupported window **produces no row** (an empty gauge promises data that is not coming).
 - A window whose `resetsAt` has passed is **discarded** — its numbers describe a window that
   already reset.
+- `ts` is **when the numbers were taken**, not when the heartbeat left. A reading of three days
+  ago says three days ago.
+- **`resetAt` says that nothing is left to discard**: every window the source last reported has
+  reset, the last of them then. It comes with `windows: []` and the `ts` of that measurement, also
+  when no process runs. Without it `windows: []` says only that no budget was read.
+  - It is absent while a window is open, when the numbers could not be read, when the CLI never
+    ran, from an older agent, and when the source reported only a short window (half a day or
+    less), because it may have left the weekly one out. It also ends 30 days after that reset: a
+    source silent for that long no longer speaks for the account.
+  - ⚠ **It is as old as `ts`.** Another host may have spent from the account since, so a row of the
+    same account with a later `ts` wins. `ts` is never after `resetAt`; it is `null` when the
+    source did not say when it measured.
+  - ⚠ **It is the provider's time.** An agent whose clock runs ahead sends it early, so hold it
+    against the reader's own clock: a time still ahead means "not yet".
+  - An older server strips the field and reads the row as one with no budget, so nothing is
+    negotiated.
 - Process counts use **exact process-name matching** (grepping the command line over-counted
   8 versus 4 in measurement).
 

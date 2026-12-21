@@ -322,6 +322,23 @@ export const agentUsageSchema = z.object({
 	/** When the numbers were taken — a stale snapshot is dimmed, not hidden. */
 	ts: epochSeconds.nullable().default(null),
 	windows: z.array(usageWindowSchema).max(8).default([]),
+	/**
+	 * When the last of the windows the source reported has reset: sent with `windows: []` once
+	 * every one of them has. It tells an account whose limits started again from one nobody
+	 * measured; without it `windows: []` says only that no budget was read.
+	 *
+	 * ⚠ IT IS AS OLD AS `ts`. The account may have been used from another host since, so a row of
+	 * the same account with a later `ts` wins. `ts` is never after `resetAt`, and is null when
+	 * the source did not say when it measured.
+	 *
+	 * ⚠ THE PROVIDER'S TIME, NOT THE HOST'S. A host whose clock runs ahead sends it early, so a
+	 * reader holds it against its own clock: a time still ahead means "not yet".
+	 *
+	 * Absent while a window is open, when the numbers could not be read, when the CLI never ran,
+	 * when all the source reported is a short window (half a day or less: it may have left a
+	 * longer one out), from 30 days after that reset, and from an older agent.
+	 */
+	resetAt: epochSeconds.optional(),
 });
 export type AgentUsage = z.infer<typeof agentUsageSchema>;
 

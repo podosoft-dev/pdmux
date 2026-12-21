@@ -132,6 +132,36 @@ func NormalizeWindows(raws []RawWindow, nowSec int64) []protocol.UsageWindow {
 	return out
 }
 
+// resetReportSec is how long after a reset it is still reported. A source silent for
+// longer no longer speaks for the account: the CLI may be signed out by now, or used in a
+// way that source does not see.
+const resetReportSec = 30 * 24 * 3600
+
+// lastReset is when the last of raws reset, in epoch seconds, once every one of them has;
+// 0 while one is open, and whenever that cannot be told.
+//
+// ⚠ A SHORT WINDOW ALONE IS NOT ALL THERE IS. Sources leave a window out when they did not
+// hear of it as well as when there is none (statusline.go writes null for both), so five
+// hours that are over say nothing about the week they belong to.
+func lastReset(raws []RawWindow, nowSec int64) int64 {
+	latest, long := int64(0), false
+	for _, raw := range raws {
+		if raw.ResetsAt == nil || !finite(*raw.ResetsAt) || *raw.ResetsAt < 1 {
+			return 0
+		}
+		seconds := int64(math.Floor(*raw.ResetsAt))
+		if seconds > nowSec {
+			return 0
+		}
+		latest = max(latest, seconds)
+		long = long || raw.Key == WindowWeekly
+	}
+	if !long || nowSec-latest > resetReportSec {
+		return 0
+	}
+	return latest
+}
+
 func clampPct(value float64) float64 {
 	return math.Max(0, math.Min(100, value))
 }

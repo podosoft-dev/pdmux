@@ -2787,12 +2787,15 @@ uses there: an account with 90% of its session and 20% of its week left counts a
 - **An old measure counts as it is** and says so (`stale`, after 2 hours, when the host card dims it too). A CLI's
   numbers are only taken anew while it works. Put behind the others for its age, an account that rested, often the one with the
   most left, would never be taken and would stay old.
-- A limit whose reset has passed counts as whole again.
+- A limit whose reset has passed counts as whole again. An account whose limits have all reset counts as 100, also after
+  its CLI stopped: its host then sends when the last of them reset ([`CONTRACTS.md`](CONTRACTS.md), "Usage windows"). That is as old as
+  its measure, so a later one from another host wins, and a reset that is still to come by the server's clock does not count yet.
 - **A host nobody has a measure for** comes after every account with something left and before one that is used up. That is also
-  a host whose report names no limit: the agent sends the same when the CLI runs and its numbers cannot be read.
+  a host whose report names no limit and no such reset: the agent sends the same when the CLI runs and its numbers cannot be read.
 - It only sorts. An account at 0% is still taken when nothing else is free, and hosts with as much left keep the order of `listed`.
 - The output has `usage: { remainingPct, window, measuredAt, stale }` of the host it took: what was left, of which
-  limit, and when that was measured (null when the host did not say). `usage: null`: nobody measured it.
+  limit, and when that was measured (null when the host did not say). `window: null`, always with 100: every limit has reset, so
+  none is left to name. `usage: null`: nobody measured it.
 
 **What it did not take.** `skipped` in the step's output lists the hosts in its reach it did not take, in the order of the host list:
 `{ hostId, hostLabel, reason, sessions: [{ name, reason, state }] }`. A step that waits has it too, written again only when

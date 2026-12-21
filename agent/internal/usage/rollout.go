@@ -34,6 +34,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/podosoft-dev/pdmux/agent/internal/protocol"
 )
@@ -70,6 +72,9 @@ type RolloutFileProvider struct {
 	findNewest  func(root string) (string, bool)
 	now         func() int64
 	procDir     string
+
+	mu       sync.Mutex
+	measured int64
 }
 
 // NewRolloutFileProvider builds a provider, filling in the host defaults.
@@ -109,9 +114,27 @@ func (p *RolloutFileProvider) ProcessCount(ctx context.Context) int {
 // Paths reports where this provider looks, for the "running but silent" log line.
 func (p *RolloutFileProvider) Paths() []string { return []string{p.root} }
 
+// MeasuredAt is when the last read event was written, in epoch seconds; 0 when that is
+// not known.
+func (p *RolloutFileProvider) MeasuredAt() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.measured
+}
+
+func (p *RolloutFileProvider) setMeasured(at int64) {
+	p.mu.Lock()
+	p.measured = at
+	p.mu.Unlock()
+}
+
 // Windows returns the newest rate-limit snapshot in the newest transcript.
+//
+// ⚠ THE NUMBERS ARE AS OLD AS THEIR LINE. The newest transcript is the last time the CLI
+// ran here, which may be days ago, and a weekly window is still open then.
 func (p *RolloutFileProvider) Windows(ctx context.Context) []protocol.UsageWindow {
 	empty := []protocol.UsageWindow{}
+	p.setMeasured(0)
 	if p.root == "" {
 		return empty
 	}
@@ -124,16 +147,22 @@ func (p *RolloutFileProvider) Windows(ctx context.Context) []protocol.UsageWindo
 	if !ok {
 		return empty
 	}
-	limits, ok := LastRateLimitsInTail(tail)
+	limits, at, ok := LastRateLimitsInTail(tail)
 	if !ok {
 		return empty
 	}
+	if at == 0 {
+		// Never earlier than the line: the file may have been written to since.
+		at = modTime(path)
+	}
+	p.setMeasured(at)
 	// Wrapped in the key the RPC result used, so the two paths share one mapper
 	// and cannot drift on which slot means which window.
 	return NormalizeWindows(WindowsFromRPCResult(map[string]any{"rateLimits": limits}), p.now())
 }
 
-// LastRateLimitsInTail finds the newest `rate_limits` object in a transcript tail.
+// LastRateLimitsInTail finds the newest `rate_limits` object in a transcript tail, and
+// when its line was written in epoch seconds (0 when the line does not say).
 //
 // Scanned BACKWARDS and stopped at the first hit: the newest event is the answer
 // and a transcript holds thousands of them, so parsing forwards would decode the
@@ -142,7 +171,7 @@ func (p *RolloutFileProvider) Windows(ctx context.Context) []protocol.UsageWindo
 // ⚠ THE FIRST LINE IS SKIPPED. A tail starts mid-file, so its first line is
 // almost always a fragment — and a fragment that happens to parse is worse than
 // one that does not.
-func LastRateLimitsInTail(tail string) (map[string]any, bool) {
+func LastRateLimitsInTail(tail string) (map[string]any, int64, bool) {
 	lines := strings.Split(tail, "\n")
 	for i := len(lines) - 1; i >= 1; i-- {
 		line := strings.TrimSpace(lines[i])
@@ -156,10 +185,32 @@ func LastRateLimitsInTail(tail string) (map[string]any, bool) {
 			continue
 		}
 		if limits, ok := findRateLimits(document); ok {
-			return limits, true
+			return limits, lineTime(document), true
 		}
 	}
-	return nil, false
+	return nil, 0, false
+}
+
+// lineTime is the `timestamp` a transcript line carries, in epoch seconds; 0 when it has
+// none this can read. An ISO 8601 string in every line of the transcripts looked at on
+// 2026-12-20.
+func lineTime(document any) int64 {
+	record, _ := document.(map[string]any)
+	text, _ := record["timestamp"].(string)
+	at, err := time.Parse(time.RFC3339Nano, text)
+	if err != nil || at.Unix() <= 0 {
+		return 0
+	}
+	return at.Unix()
+}
+
+// modTime is when a file was last written to, in epoch seconds; 0 when that is not known.
+func modTime(path string) int64 {
+	info, err := os.Stat(path)
+	if err != nil {
+		return 0
+	}
+	return info.ModTime().Unix()
 }
 
 // findRateLimits walks a decoded record for the first `rate_limits` object.

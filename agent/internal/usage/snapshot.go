@@ -115,6 +115,7 @@ type SnapshotFileProvider struct {
 	mu       sync.Mutex
 	account  string
 	measured int64
+	resetAt  int64
 }
 
 // maxAccount is the contract's cap on a usage row's account.
@@ -148,6 +149,14 @@ func (p *SnapshotFileProvider) MeasuredAt() int64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.measured
+}
+
+// ResetAt is when the last window of the last snapshot read reset, in epoch seconds, once
+// all of them have; 0 otherwise.
+func (p *SnapshotFileProvider) ResetAt() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.resetAt
 }
 
 // SnapshotTime is a snapshot's `ts` in epoch seconds, or 0 when it has none. A value
@@ -230,25 +239,27 @@ func (p *SnapshotFileProvider) Windows(ctx context.Context) []protocol.UsageWind
 	// No file anywhere = the CLI is not installed, never ran, or has no wrapper. No
 	// rows, no zeros.
 	if !ok {
-		p.setRead("", 0)
+		p.setRead("", 0, 0)
 		return empty
 	}
 	var document any
 	if err := json.Unmarshal([]byte(text), &document); err != nil {
 		// A half-written file: the wrapper rewrites this snapshot while we read it,
 		// so a truncated document is an ordinary race and the next pass gets it.
-		p.setRead("", 0)
+		p.setRead("", 0, 0)
 		return empty
 	}
 	now := p.now()
-	p.setRead(SnapshotAccount(document), SnapshotTime(document, now))
-	return NormalizeWindows(ParseSnapshotWindows(document), now)
+	raws := ParseSnapshotWindows(document)
+	p.setRead(SnapshotAccount(document), SnapshotTime(document, now), lastReset(raws, now))
+	return NormalizeWindows(raws, now)
 }
 
-func (p *SnapshotFileProvider) setRead(account string, measured int64) {
+func (p *SnapshotFileProvider) setRead(account string, measured, resetAt int64) {
 	p.mu.Lock()
 	p.account = account
 	p.measured = measured
+	p.resetAt = resetAt
 	p.mu.Unlock()
 }
 

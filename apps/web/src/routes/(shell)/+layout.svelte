@@ -49,6 +49,7 @@
   import FileViewer from "#lib/dashboard/components/file-viewer.svelte";
   import {
     agentRowsFor,
+    usageByHost,
     hostResources,
     hostSummary,
     metricsFeed,
@@ -253,13 +254,14 @@
   const serverLost = $derived(!shell.feed.connection.online);
   /** Terminal cells per host, numbered as the pane headers number them (`#N` = index + 1). */
   const panesByHost = $derived(paneIndexesByHost(layout.slots));
+  const usage = $derived(usageByHost(shell.feed.hosts, shell.feed.now));
   const cards = $derived(
     shell.orderedHosts.map((host): ShellHostRow => ({
       view: host,
       host: serverLost
         ? { ...hostSummary(host, updateMark(host), powerMark(host)), state: "unknown" as const }
         : hostSummary(host, updateMark(host), powerMark(host)),
-      agents: agentRowsFor(host, shell.providers, shell.feed.now, !serverLost && host.online),
+      agents: agentRowsFor(host, usage.get(host.id), shell.providers, shell.feed.now, !serverLost && host.online),
       resources: hostResources(host, serverLost ? undefined : freshById.get(host.id), !serverLost && host.online),
       history: shell.feed.history[host.id] ?? null,
       services: serviceOptionsFor(host),

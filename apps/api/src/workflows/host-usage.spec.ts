@@ -215,3 +215,72 @@ describe("[TC-PDAUTO-604] old measures, limits that were reset and hosts nobody 
     expect([output?.hostId, output?.usage]).toEqual(["h2", null]);
   });
 });
+
+/** What a host sends of an account whose limits have all reset, the last of them `since` ms before `now`. */
+const allReset = (since: number, given: Given = {}, now = NOW): AgentUsage => ({ ...reported(now, {}, given), processes: 0, resetAt: Math.floor((now - since) / 1000) });
+const leftOn = (id: string, ...views: HostView[]) => new AccountUsage(views, "claude", NOW).leftOn(id);
+
+describe("[TC-PDAUTO-617] an account whose limits have all reset has everything left", () => {
+  it("[TC-PDAUTO-617] counts as 100, names no limit, and is as old as its measure", () => {
+    expect(leftOn("h1", view("h1", [allReset(2 * HOUR, { ago: 30 * HOUR })]))).toEqual({ remainingPct: 100, window: null, measuredAt: "2026-12-15T03:00:00.000Z", stale: true });
+    expect(leftOn("h1", view("h1", [allReset(MINUTE, { ago: HOUR })]))).toEqual({ remainingPct: 100, window: null, measuredAt: "2026-12-16T08:00:00.000Z", stale: false });
+  });
+
+  it("[TC-PDAUTO-617] is tried first, and one whose limits nobody could read is not taken for it", () => {
+    const views = [
+      view("some", [reported(NOW, { weekly: 99 })]),
+      // A CLI that runs and whose numbers the agent cannot read, and what an agent from before the field sends of a reset account.
+      view("unread", [reported(NOW, {})]),
+      view("reset", [allReset(HOUR, { ago: 5 * HOUR })]),
+      view("used", [reported(NOW, { weekly: 0 })]),
+    ];
+    expect(tried(views)).toEqual(["reset:100", "some:99", "unread:?", "used:0"]);
+    expect(leftOn("unread", ...views)).toBeNull();
+  });
+
+  it("[TC-PDAUTO-617] a limit that is open says more than a reset beside it", () => {
+    expect(leftOn("h1", view("h1", [{ ...reported(NOW, { weekly: 40 }), resetAt: NOW / 1000 - 60 }]))).toMatchObject({ remainingPct: 40, window: "weekly" });
+  });
+
+  it("[TC-PDAUTO-617] a pick takes its host and says so", async () => {
+    const at = await three({ h1: { weekly: 60 } });
+    const next = at.f.clock.now + MINUTE;
+    at.views.h2 = { usage: [reported(next, {})] };
+    at.views.h3 = { usage: [allReset(HOUR, { ago: 3 * HOUR }, next)] };
+    const { output } = await at.pick(await at.start(await at.workflow(MOST)));
+    expect([output?.hostId, output?.usage]).toEqual(["h3", { remainingPct: 100, window: null, measuredAt: "2026-12-15T21:01:00.000Z", stale: true }]);
+    expect((output?.skipped as Json[]).map(({ hostId, usage }) => [hostId, usage && (usage as Json).remainingPct])).toEqual([["h1", 60], ["h2", null]]);
+  });
+
+  it("[TC-PDAUTO-617] another host's later measure of the account wins, and so does a later reset", () => {
+    const both = (first: AgentUsage, second: AgentUsage) => [tried([view("h1", [first]), view("h2", [second])]), tried([view("h1", [second]), view("h2", [first])])];
+    const spent = (ago: number) => reported(NOW, { weekly: 40 }, { account: "work", ago });
+    const reset = (ago: number) => allReset(HOUR, { account: "Work", ago });
+    expect(both(reset(5 * HOUR), spent(MINUTE))).toEqual([["h1:40", "h2:40"], ["h1:40", "h2:40"]]);
+    expect(both(spent(5 * HOUR), reset(2 * HOUR))).toEqual([["h1:100", "h2:100"], ["h1:100", "h2:100"]]);
+  });
+
+  it("[TC-PDAUTO-617] one that does not say when it was measured counts as the oldest, and still counts", () => {
+    const untimed = view("h1", [{ ...allReset(HOUR, { account: "work" }), ts: null }]);
+    expect(leftOn("h1", untimed)).toEqual({ remainingPct: 100, window: null, measuredAt: null, stale: false });
+    expect(leftOn("h1", untimed, view("h2", [reported(NOW, { weekly: 40 }, { account: "work", ago: 9 * HOUR })]))).toMatchObject({ remainingPct: 40, window: "weekly" });
+  });
+
+  it("[TC-PDAUTO-617] a reset still to come does not count yet, and neither hides a measure", () => {
+    expect(leftOn("h1", view("h1", [allReset(-1_000)]))).toBeNull();
+    expect(leftOn("h1", view("h1", [allReset(0)]))).toMatchObject({ remainingPct: 100 });
+    const measured = view("h2", [reported(NOW, { weekly: 40 }, { account: "work", ago: HOUR })]);
+    expect(tried([view("h1", [allReset(-HOUR, { account: "work" })]), measured])).toEqual(["h1:40", "h2:40"]);
+  });
+
+  it("[TC-PDAUTO-617] reads the reset by the server's clock and the measure by the host's, when that is an hour off", () => {
+    const off = (id: string, by: number, usage: AgentUsage): HostView => view(id, [usage], { clockBehindMs: by });
+    const behind = off("h1", HOUR, allReset(MINUTE, { account: "work", ago: 2 * HOUR, behind: HOUR }));
+    expect(leftOn("h1", behind)).toMatchObject({ remainingPct: 100, measuredAt: "2026-12-16T07:00:00.000Z" });
+    // Its own clock is past the reset, the server's is not.
+    expect(leftOn("h1", off("h1", -HOUR, allReset(-HOUR / 2, { ago: 2 * HOUR, behind: -HOUR })))).toBeNull();
+    // By its own clock, an hour ahead, the reset was measured after h2; by the server's it was before.
+    const ahead = off("h1", -HOUR, allReset(MINUTE, { account: "work", ago: 2 * HOUR, behind: -HOUR }));
+    expect(tried([ahead, view("h2", [reported(NOW, { weekly: 40 }, { account: "work", ago: 1.5 * HOUR })])])).toEqual(["h1:40", "h2:40"]);
+  });
+});

@@ -882,6 +882,33 @@
 					]
 				}
 			}
+		},
+		{
+			"id": "heartbeat-usage-all-reset",
+			"direction": "upstream",
+			"expect": "accept",
+			"why": "An account whose windows have all reset travels without windows and with the last reset; a program that runs and reported no budget has no windows either, and nothing beside them.",
+			"frame": {
+				"type": "heartbeat",
+				"heartbeat": {
+					"ts": 1797218400,
+					"usage": [
+						{
+							"provider": "codex",
+							"processes": 0,
+							"ts": 1796900000,
+							"windows": [],
+							"resetAt": 1797200000
+						},
+						{
+							"provider": "claude",
+							"processes": 1,
+							"ts": 1797218400,
+							"windows": []
+						}
+					]
+				}
+			}
 		}
 	]
 }

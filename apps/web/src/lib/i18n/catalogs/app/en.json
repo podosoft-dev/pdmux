@@ -491,6 +491,9 @@
       "age": "snapshot age",
       "left": "left",
       "none": "no budget reported",
+      "resetAgo": "all limits reset {age} ago",
+      "resetNow": "all limits reset just now",
+      "days": "{n}d",
       "used": "used"
     },
     "keys": {

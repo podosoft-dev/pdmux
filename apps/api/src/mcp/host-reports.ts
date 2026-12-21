@@ -24,7 +24,7 @@ import type { MetricSeries } from "../metrics/metric-series";
  * which did not:
  *  - a host that is not live reports nothing. Its sessions and budgets are the last
  *    heartbeat, kept after the agent went away (`liveUsage` in core is the one rule).
- *  - a budget window whose reset has passed is left out (`agentRow` in core).
+ *  - a budget window whose reset has passed is left out, and a budget with every one of them reset says so (`agentRow` in core).
  *  - metrics are a summary with units, not the sparkline's aligned arrays: a day of
  *    those was 2,881 points per metric, about 150 KB of JSON for one question.
  */
@@ -86,6 +86,7 @@ export function usageReport(row: HostRow | undefined, now: number): HostUsageRep
   const agents: AgentBudget[] = liveUsage(row?.usage, online).map((input) => {
     const shaped = agentRow(input, now);
     const resets = new Map((input.windows ?? []).map((window) => [window.key, window.resetsAt]));
+    const allResetAt = iso(shaped.reset?.at);
     return {
       provider: shaped.provider,
       processes: shaped.processes,
@@ -97,6 +98,7 @@ export function usageReport(row: HostRow | undefined, now: number): HostUsageRep
         remainingPct: window.remainingPct,
         resetsAt: iso(resets.get(window.key)),
       })),
+      ...(allResetAt ? { allResetAt } : {}),
     };
   });
   return online ? { online, lastSeenAt, agents } : { online, lastSeenAt, agents, note: offlineNote(row, "coding CLIs and budgets") };

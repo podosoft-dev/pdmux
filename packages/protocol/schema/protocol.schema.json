@@ -1825,6 +1825,9 @@
           "minLength": 1,
           "type": "string"
         },
+        "resetAt": {
+          "$ref": "#/$defs/epochSeconds"
+        },
         "ts": {
           "anyOf": [
             {

@@ -162,6 +162,23 @@ func ExtractRPCResult(stdout string) (any, bool) {
 	return nil, false
 }
 
+// rateLimitSlots are the places a limits object has for a window.
+var rateLimitSlots = []string{"primary", "secondary"}
+
+// windowsReported counts the windows in an answer, also one WindowsFromRPCResult leaves out
+// because it does not say how long it lasts.
+func windowsReported(result any) int {
+	object, _ := result.(map[string]any)
+	limits, _ := object["rateLimits"].(map[string]any)
+	count := 0
+	for _, slot := range rateLimitSlots {
+		if _, ok := limits[slot].(map[string]any); ok {
+			count++
+		}
+	}
+	return count
+}
+
 // WindowsFromRPCResult turns an `account/rateLimits/read` result into raw
 // windows, keyed BY DURATION.
 //
@@ -177,7 +194,7 @@ func WindowsFromRPCResult(result any) []RawWindow {
 	if !ok {
 		return out
 	}
-	for _, slot := range []string{"primary", "secondary"} {
+	for _, slot := range rateLimitSlots {
 		entry, ok := limits[slot].(map[string]any)
 		if !ok {
 			continue
@@ -231,13 +248,16 @@ type RPCCLIProvider struct {
 
 	// The ask throttle (see the constants above). nextTrySec is when the CLI may
 	// next be spawned — set by an empty answer (backing off) and by a full one
-	// (refresh interval). cached carries the last full answer, raw so expiry is
-	// re-applied at serve time. Guarded because the collector may be retuned
-	// while a pass is in flight.
+	// (refresh interval). cached carries the last answer, raw so expiry is
+	// re-applied at serve time, answeredAt when it came, and whole whether cached is
+	// every window it named. Guarded because the collector may be retuned while a pass
+	// is in flight.
 	mu         sync.Mutex
 	nextTrySec int64
 	backoffSec int64
 	cached     []RawWindow
+	answeredAt int64
+	whole      bool
 }
 
 // NewRPCCLIProvider builds a provider, filling in the defaults for anything
@@ -277,6 +297,25 @@ func (p *RPCCLIProvider) ProcessCount(ctx context.Context) int {
 	return CountProcesses(ctx, p.processName, ProcessCountOptions{ProcDir: p.procDir})
 }
 
+// MeasuredAt is when the CLI gave the answer being served, in epoch seconds — not when it
+// was served; 0 when there is none.
+func (p *RPCCLIProvider) MeasuredAt() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.answeredAt
+}
+
+// ResetAt is when the last window of the CLI's answer reset, once all of them have. A CLI
+// that did not answer, or answered with no window or an error, has said nothing of the kind.
+func (p *RPCCLIProvider) ResetAt() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.whole {
+		return 0
+	}
+	return lastReset(p.cached, p.now())
+}
+
 // Windows answers from the last spawn while its refresh interval holds, and
 // asks the CLI again only past it.
 //
@@ -313,20 +352,25 @@ func (p *RPCCLIProvider) Windows(ctx context.Context) []protocol.UsageWindow {
 		return empty
 	}
 	raw := WindowsFromRPCResult(result)
-	windows := NormalizeWindows(raw, p.now())
+	answeredAt := p.now()
+	windows := NormalizeWindows(raw, answeredAt)
 	if len(windows) == 0 {
 		// ⚠ AN ANSWERED "NOTHING TO REPORT" BACKS OFF TOO. It is the authoritative
 		// form of the same fact — this account has no windows to show right now —
 		// and re-asking it every minute is the exact spend the hold-off exists to
 		// stop. It clears the moment an answer carries a window.
 		p.holdOff()
-		return empty
 	}
 	p.mu.Lock()
-	p.nextTrySec = p.now() + rpcRefreshSec
-	p.backoffSec = 0
+	defer p.mu.Unlock()
+	if len(windows) > 0 {
+		p.nextTrySec = answeredAt + rpcRefreshSec
+		p.backoffSec = 0
+	}
+	// Kept without an open window too: that they have all reset is an answer (ResetAt).
 	p.cached = raw
-	p.mu.Unlock()
+	p.answeredAt = answeredAt
+	p.whole = len(raw) == windowsReported(result)
 	return windows
 }
 
@@ -346,6 +390,8 @@ func (p *RPCCLIProvider) holdOff() {
 	}
 	p.nextTrySec = p.now() + p.backoffSec
 	p.cached = nil
+	p.answeredAt = 0
+	p.whole = false
 }
 
 // spawnAndRead writes the request, then reads until OUR answer arrives and kills

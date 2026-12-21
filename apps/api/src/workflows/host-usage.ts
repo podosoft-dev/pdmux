@@ -1,6 +1,5 @@
-import { accountKey, gaugeCell, liveUsage, resolveAccount, usageAge, type AgentUsageInput } from "@pdmux/core";
+import { accountKey, gaugeCell, latestMeasures, limitsResetAt, liveUsage, resolveAccount, usageAge, usageMeasure, type AgentUsageInput } from "@pdmux/core";
 
-import { viewClock } from "../hosts/host-clock";
 import type { HostView } from "../hosts/host-view";
 
 /**
@@ -20,8 +19,8 @@ import type { HostView } from "../hosts/host-view";
 export interface UsageLeft {
   /** Of its tightest limit, 0 to 100, as the host card draws it. */
   remainingPct: number;
-  /** Which limit that is: the key its source gave it (`session`, `weekly`). */
-  window: string;
+  /** Which limit that is: the key its source gave it (`session`, `weekly`); null when every one has reset, so that none is left to name. */
+  window: string | null;
   /** When it was measured, by the server's clock; null when the host did not say. */
   measuredAt: string | null;
   /** Measured longer ago than the host card shows as current (`USAGE_STALE_MS`). */
@@ -43,10 +42,11 @@ const NOT_MEASURED = 0.5;
 /**
  * The tightest of the limits a host reports, or null when it reports none.
  *
- * A limit whose reset has passed is whole again. ⚠ A REPORT WITHOUT A LIMIT IS NO MEASURE, not an account with everything
- * left: the agent sends the same row, with the present time on it, for a CLI that runs and whose numbers it cannot read.
+ * A limit whose reset has passed is whole again, and so is the account when they all have. ⚠ A REPORT WITHOUT A LIMIT IS NO
+ * MEASURE unless it says that (`usageMeasure`), not an account with everything left.
  */
 function tightest(usage: AgentUsageInput, now: number): Measure["left"] | null {
+  if (limitsResetAt(usage, now) !== null) return { remainingPct: 100, window: null };
   let least: Measure["left"] | null = null;
   for (const { key, remainingPct, resetsAt } of usage.windows ?? []) {
     const { pct } = gaugeCell(remainingPct);
@@ -80,23 +80,15 @@ export class AccountUsage {
    */
   constructor(views: readonly HostView[], program: string | null, private readonly now: number) {
     if (program === null) return;
-    const latest = new Map<string, Measure>();
+    const latest = latestMeasures(views, now);
     for (const view of views) {
       const label = resolveAccount(program, view.usage, view.accountLabels);
-      if (label) this.accounts.set(view.id, { key: accountKey(program, label), label });
-      const usage = liveUsage(view.usage, view.online).find((row) => row.provider === program);
-      const left = usage ? tightest(usage, now) : null;
-      if (!usage || !left) continue;
-      // ⚠ EACH HOST SAYS WHEN BY ITS OWN CLOCK: two of them are compared on the server's.
-      const measure = { left, at: typeof usage.ts === "number" ? viewClock(view).toServer(usage.ts * 1000) : -Infinity };
-      this.byHost.set(view.id, measure);
-      const account = this.accounts.get(view.id)?.key;
-      const before = account && latest.get(account);
-      if (account && (!before || measure.at > before.at)) latest.set(account, measure);
-    }
-    for (const [hostId, { key }] of this.accounts) {
-      const measure = latest.get(key);
-      if (measure) this.byHost.set(hostId, measure);
+      const account = label ? { key: accountKey(program, label), label } : null;
+      if (account) this.accounts.set(view.id, account);
+      const own = liveUsage(view.usage, view.online).find((row) => row.provider === program);
+      const measure = account ? latest.get(account.key) : own && usageMeasure(own, view, now);
+      const left = measure ? tightest(measure.usage, now) : null;
+      if (measure && left) this.byHost.set(view.id, { left, at: measure.at });
     }
   }
 

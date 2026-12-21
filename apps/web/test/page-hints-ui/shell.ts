@@ -20,6 +20,18 @@ const vm: HostVmView = {
   available: { start: query.get("vm") === "hibernated", hibernate: query.get("vm") !== "hibernated", shutdown: true, reboot: true, stop: true, reset: true, delete: true, enroll: true },
 };
 
+/**
+ * `?usage`: what the hosts report of their AI CLIs. One has an account whose limits have all reset two days ago, one that was
+ * measured and one whose limits nobody could read; the others have one of each.
+ */
+const SEC = NOW / 1000;
+const HOUR = 3600;
+const told = query.has("usage");
+const reset = { provider: "codex", processes: 0, ts: SEC - 80 * HOUR, windows: [], resetAt: SEC - 50 * HOUR };
+const measured = { provider: "gemini", processes: 2, ts: SEC - 60, windows: [{ key: "session", usedPct: 12, remainingPct: 88, resetsAt: SEC + HOUR }, { key: "weekly", usedPct: 60, remainingPct: 40, resetsAt: SEC + 90 * HOUR }] };
+const unread = { provider: "claude", processes: 1, ts: SEC, windows: [] };
+export const PROVIDERS = told ? ["claude", "codex", "gemini"] : [];
+
 /** What `GET /hosts` answers for one connected host with sessions, ports and a machine behind it. */
 export const host = {
   id: HOST,
@@ -45,7 +57,7 @@ export const host = {
     { name: "checkout-api", backend: "tmux", tmuxId: "$3", attached: 1 },
     { name: "fix-42-coupon", backend: "tmux", tmuxId: "$5", attached: 0 },
   ],
-  usage: [],
+  usage: told ? [unread, reset, measured] : [],
   diagnostics: [{ code: "git.root_missing", message: "Configured git root is missing or not a checkout: /srv/old/very/long/path/that/no/longer/exists" }],
   services: [],
   gitRootCount: 2,
@@ -58,9 +70,12 @@ export const host = {
   vm,
 } as unknown as HostView & { vm: HostVmView };
 
+const beside = (label: string, usage: object[]): HostView => ({ ...host, id: label, label, vm: null, usage }) as unknown as HostView;
+export const hosts: HostView[] = told ? [host, beside("laptop-lee", [reset]), beside("lab-02", [unread])] : [host];
+
 /** The shell these pages read, with no server behind it. */
 const shell = {
-  feed: { now: NOW, hosts: [host], error: null, refresh: async (): Promise<void> => undefined },
+  feed: { now: NOW, hosts, error: null, refresh: async (): Promise<void> => undefined },
   layout: { sidebarOpen: true, mode: "single", slots: [] },
   listFloating: false,
   notes: { of: () => undefined },

@@ -13,8 +13,10 @@
   import VmProvidersCard from "../../src/lib/vm/vm-providers-card.svelte";
   import { provideVmPower, VmPowerController } from "../../src/lib/vm/power-controller.svelte";
   import HostDetail from "../../src/lib/hosts/host-detail.svelte";
+  import HostsPage from "../../src/lib/hosts/hosts-page.svelte";
   import HostEditPanel from "../../src/lib/hosts/host-edit-panel.svelte";
   import { provideHostRows, type ShellHostRow } from "../../src/lib/dashboard/host-rows.svelte";
+  import { agentRowsFor, usageByHost } from "../../src/lib/dashboard/map";
   import { provideHostEditor } from "../../src/lib/hosts/host-editor.svelte";
   import TeamShares from "../../src/lib/team-shares/team-shares.svelte";
   import HomeSeen from "../../src/lib/claims/components/home-seen.svelte";
@@ -31,7 +33,7 @@
   import { getI18n } from "../../src/lib/i18n/index.js";
   import type { HostSettingsData } from "../../src/lib/settings/types";
   import { page } from "./page";
-  import { host, HOST, NOW } from "./shell";
+  import { host, HOST, hosts, NOW, PROVIDERS } from "./shell";
 
   const query = new URLSearchParams(location.search);
   const part = query.get("part") ?? "settings";
@@ -44,7 +46,8 @@
   const shellData = { fleet: FLEET_SETTING_FALLBACK, fleetOk: true, canManage: true, desktopStatus: { local: query.has("desktop"), connected: false } };
 
   const power = provideVmPower(new VmPowerController({ refresh: async () => undefined, messages: () => i18n.t, canManage: () => true }));
-  provideHostRows(() => [{ view: host, host: { id: HOST, name: host.label }, agents: [], resources: { cpuPct: 22, memPct: 41, diskPct: 63, load1: 1.2, cores: 8, uptimeSec: 86400 }, history: null, services: [], prefs: {}, collapsed: false, panes: [], activity: null } as unknown as ShellHostRow]);
+  const usage = usageByHost(hosts, NOW);
+  provideHostRows(() => hosts.map((view) => ({ view, host: { id: view.id, name: view.label }, agents: agentRowsFor(view, usage.get(view.id), PROVIDERS, NOW), resources: { cpuPct: 22, memPct: 41, diskPct: 63, load1: 1.2, cores: 8, uptimeSec: 86400 }, history: null, services: [], prefs: {}, collapsed: false, panes: [], activity: null }) as unknown as ShellHostRow));
   const editor = provideHostEditor();
   if (part === "edit") editor.edit(HOST);
 
@@ -96,6 +99,8 @@
       <div class="p-4"><VmProvidersCard canManage /></div>
     {:else if part === "host"}
       <HostDetail {data} />
+    {:else if part === "hosts"}
+      <HostsPage data={shellData as never} />
     {:else if part === "edit"}
       <HostEditPanel {editor} />
     {:else if part === "shares"}

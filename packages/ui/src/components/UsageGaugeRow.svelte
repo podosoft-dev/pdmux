@@ -6,10 +6,14 @@
 	 * exposes a weekly limit and no session one, so an empty session gauge on its row
 	 * promised data that would never arrive. When nothing at all is reported the row
 	 * says so instead of drawing an empty promise.
+	 *
+	 * ⚠ LIMITS THAT HAVE ALL RESET ARE SAID IN WORDS, NOT DRAWN AS A FULL GAUGE: no limit is open that the
+	 * gauge could be of. The words must not read like those for numbers nobody could read.
 	 */
 	import type { Snippet } from 'svelte';
 	import { type AgentRow, GAUGE, providerLabel } from '@pdmux/core';
 	import { type Translate, translator } from '../i18n.js';
+	import { usageResetText } from '../usage-reset.js';
 
 	interface Props {
 		row: AgentRow;
@@ -88,6 +92,13 @@
 				<b class="pdmux-metric-value" class:pdmux-low={w.low}>{w.pct}%</b>
 			</span>
 		{/each}
+		</span>
+	{:else if row.reset}
+		<!-- The words before the number, as a window's label is: a bold 100% right after the process count
+		     read as one number with it. -->
+		<span class="pdmux-usage-reset" data-pdmux-usage-reset={row.reset.at}>
+			<span class="pdmux-meta">{usageResetText(row.reset, t)}</span>
+			<b>100% {tr('pdmux.usage.left', 'left')}</b>
 		</span>
 	{:else}
 		<span class="pdmux-meta" data-pdmux-empty="usage" title={tr('pdmux.usage.none', 'no budget reported')}

@@ -140,7 +140,8 @@ documentation, 2026-12-10).
 **The row is as old as the snapshot.** The agent reports the snapshot's `ts` as the row's `ts`, so
 when Claude Code has not drawn its status line for two hours the row is dimmed. Until then it is
 read as current. The agent finds the directory from its own environment. An agent that does not
-share the CLI's `CLAUDE_CONFIG_DIR` looks in `~/.claude`.
+share the CLI's `CLAUDE_CONFIG_DIR` looks in `~/.claude`. The same holds for the other two sources:
+[How old a row is](#how-old-a-row-is).
 
 ⚠ **`~/.claude.json`'s `cachedUsageUtilization` is not read.** It looks like a free fallback, but:
 
@@ -150,6 +151,37 @@ share the CLI's `CLAUDE_CONFIG_DIR` looks in `~/.claude`.
   worst it shows a weekly number from days ago.
 - **It holds more than the numbers.** The file keeps the account's id and other account metadata
   beside them.
+
+### How old a row is
+
+`usage[].ts` is when the numbers were taken, whatever the source:
+
+| Source | `ts` |
+|---|---|
+| Session transcript | the `timestamp` of the line the limits were read from; where that cannot be read, when the file was last written to |
+| Snapshot file | the snapshot's own `ts` |
+| Running the CLI | when the CLI answered. One answer is served for fifteen minutes and keeps that time |
+
+⚠ **A transcript is as old as the last session.** A weekly window is still open days after the CLI
+last ran, so its numbers go out with the time of days ago, and the screens dim them. They used to
+go out as taken now.
+
+### When every window has reset
+
+A window whose reset has passed is dropped. When every window a source reported is gone that way,
+the row says so in `resetAt`, the time of the last reset, also when nothing runs
+([`CONTRACTS.md`](CONTRACTS.md) C3). The agent sends it only when it knows:
+
+- **A short window alone is not enough.** The status line wrapper writes `null` for a window the
+  payload did not mention, whether the account has none or Claude Code had not heard of it. Five
+  hours that are over then say nothing about the week.
+- **A CLI that was asked has the last word.** A transcript with no open window sends the question to
+  the CLI. When that gives no answer, an error or no window, what is left is not known, and the old
+  transcript does not speak for it.
+- **`ts` is never after the reset.** An idle Claude Code session redraws its status line with the
+  limits it last saw, and the snapshot is dated by the redraw.
+- **30 days after the reset it stops.** The CLI may be signed out by then, or used in a way that
+  source does not see.
 
 ### Which account the numbers belong to
 

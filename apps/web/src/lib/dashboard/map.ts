@@ -12,6 +12,7 @@
  */
 import type {
   AgentRow,
+  AgentUsageInput,
   CardPrefs,
   GridHost,
   HistoryFeed,
@@ -30,9 +31,11 @@ import {
   liveUsage,
   sanitizeCardPrefs,
   serviceOptions,
+  settleResets,
   uncommittedSummary,
 } from "@pdmux/core";
 import type { HostDetail, HostPowerMark, HostResources, HostState, HostSummary, HostUpdateMark, PickerHost, RepoHead } from "@pdmux/ui";
+import { sharingOf } from "#lib/team-shares/list-origin.js";
 import { vmReachable } from "#lib/vm/power.js";
 import { updateInFlight } from "./agent-update";
 import type {
@@ -349,9 +352,27 @@ export function serviceOptionsFor(host: HostView): ServiceOption[] {
  * A host that is not live gets the "nothing reported" rows, like its resources get
  * "—": the stored gauges were the last report, and an offline Desktop host kept
  * showing them as if they were current (2026-10-26, Mac 9B5E at 79% and 98%).
+ *
+ * `usage`: the host's entry of `usageByHost`.
  */
-export function agentRowsFor(host: HostView, providers: readonly string[], nowMs: number, live = host.online): AgentRow[] {
-  return agentRows(liveUsage(host.usage, live), providers, nowMs);
+export function agentRowsFor(host: HostView, usage: readonly AgentUsageInput[] | undefined, providers: readonly string[], nowMs: number, live = host.online): AgentRow[] {
+  return agentRows(liveUsage(usage, live), providers, nowMs);
+}
+
+/**
+ * Each host's usage, by its id, with "every limit has reset" held against the other hosts of the account (`settleResets`).
+ *
+ * ⚠ AN ACCOUNT'S LABEL IS A NAME AMONG THE HOSTS OF ONE OWNER. `work` on a team's host is not my `work`, and whose it is
+ * the list does not say: a host shared through a team stands alone.
+ */
+export function usageByHost(hosts: readonly HostView[], nowMs: number): Map<string, AgentUsageInput[]> {
+  const owners = new Map<string, HostView[]>();
+  for (const host of hosts) {
+    const origin = sharingOf(host)?.origin;
+    const owner = origin === "team" ? `team:${host.id}` : (origin ?? "");
+    owners.set(owner, [...(owners.get(owner) ?? []), host]);
+  }
+  return new Map([...owners.values()].flatMap((own) => [...settleResets(own, nowMs)]));
 }
 
 /** Reference data for the card's settings popover. Empty values are dropped. */

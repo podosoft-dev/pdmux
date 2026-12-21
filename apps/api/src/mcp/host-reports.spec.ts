@@ -100,6 +100,15 @@ describe("[TC-PDMCP-073] sessions and usage", () => {
       },
     ]);
   });
+
+  it("[TC-PDAUTO-617] say when every window of a budget has reset, and nothing of one nobody could read or that is still to reset", () => {
+    const row = (extra: object) => agentUsageSchema.parse({ provider: "codex", processes: 0, ts: nowSec - 90_000, windows: [], ...extra });
+    const report = (extra: object) => usageReport({ online: true, lastSeenAt: null, sessions: [], usage: [row(extra)] }, NOW).agents;
+    const unread = { provider: "codex", processes: 0, reportedAt: new Date((nowSec - 90_000) * 1000).toISOString(), windows: [] };
+    expect(report({ resetAt: nowSec - 3_600 })).toEqual([{ ...unread, allResetAt: new Date((nowSec - 3_600) * 1000).toISOString() }]);
+    for (const extra of [{}, { resetAt: nowSec + 60 }]) expect(report(extra)).toEqual([unread]);
+    expect(usageReport({ online: false, lastSeenAt: null, sessions: [], usage: [row({ resetAt: nowSec - 3_600 })] }, NOW).agents).toEqual([]);
+  });
 });
 
 function point(minutesAgo: number, cpu: number | null): MetricPoint {

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentHello, AiPrograms, Heartbeat } from "@pdmux/protocol";
+import { agentUpstreamSchema, type AgentHello, type AiPrograms, type Heartbeat } from "@pdmux/protocol";
 import { accountKey, groupAccounts } from "@pdmux/core";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
@@ -14,6 +14,7 @@ import { FleetSettingsService } from "../fleet/fleet-settings.service";
 import { fakeAgentReleases } from "../testing/fake-agent-releases";
 import { fakeDataSource } from "../testing/fake-data-source";
 import { FakeRepository } from "../testing/fake-repository";
+import { AccountUsage } from "../workflows/host-usage";
 import { UpdateHostDto } from "./dto/update-host.dto";
 import { HostAiFacts } from "./host-ai-facts";
 import { HostGitRoot } from "./host-git-root.entity";
@@ -190,6 +191,22 @@ describe("[TC-PDAUTO-019] each host keeps a label per provider for the account i
     expect(ctx.facts.accountOf(host.id, "codex")).toBe("team");
     const usage = (await ctx.service.getView(ORG, host.id)).usage;
     expect(usage.map((row) => [row.provider, row.account])).toEqual([["claude", "work"], ["codex", "team"]]);
+  });
+
+  it("[TC-PDAUTO-617] keeps when an account's last limit reset, from the agent's frame to the view a pick reads", async () => {
+    const ctx = build();
+    const now = Date.now();
+    const sec = Math.floor(now / 1000);
+    const [a, b] = [await ctx.service.create(ORG, { label: "a" }), await ctx.service.create(ORG, { label: "b" })];
+    for (const { id } of [a, b]) await ctx.service.update(ORG, id, { accountLabels: { codex: "work" } });
+    const sent = { type: "heartbeat", heartbeat: { ts: sec, usage: [{ provider: "codex", processes: 0, ts: sec - 600, windows: [], resetAt: sec - 60 }] } };
+    const frame = agentUpstreamSchema.parse(JSON.parse(JSON.stringify(sent)));
+    if (frame.type !== "heartbeat") throw new Error("not a heartbeat");
+    await ctx.service.applyHeartbeat(a.id, frame.heartbeat);
+    const views = await ctx.service.list(ORG);
+    expect(views.find(({ id }) => id === a.id)?.usage).toEqual([{ provider: "codex", account: "work", processes: 0, ts: sec - 600, windows: [], resetAt: sec - 60 }]);
+    const left = new AccountUsage(views, "codex", now);
+    for (const { id } of [a, b]) expect(left.leftOn(id)).toMatchObject({ remainingPct: 100, window: null });
   });
 
   it("[TC-PDAUTO-019] makes the same provider and label on two hosts one account", async () => {

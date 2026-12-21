@@ -70,6 +70,14 @@ type Measurer interface {
 	MeasuredAt() int64
 }
 
+// Resetter is a provider that can tell limits which have all started again from limits
+// nobody read. Both come without windows.
+type Resetter interface {
+	// ResetAt is when the last window the source reported reset, in epoch seconds, once
+	// every one of them has; 0 otherwise. It is read after Windows.
+	ResetAt() int64
+}
+
 // Collect asks every provider what it has. A provider contributes a row only
 // when it has something to say.
 func Collect(ctx context.Context, providers []Provider, now func() int64) []protocol.AgentUsage {
@@ -91,8 +99,8 @@ func collectRows(ctx context.Context, providers []Provider, now func() int64, lo
 		if id == "" {
 			continue
 		}
-		processes, windows := readProvider(ctx, provider, id, logger)
-		if processes == 0 && len(windows) == 0 {
+		processes, windows, resetAt := readProvider(ctx, provider, id, logger)
+		if processes == 0 && len(windows) == 0 && resetAt == 0 {
 			continue
 		}
 		if len(windows) > maxWindows {
@@ -102,12 +110,25 @@ func collectRows(ctx context.Context, providers []Provider, now func() int64, lo
 		row.Provider = id
 		row.Processes = processes
 		timestamp := now()
-		if measurer, ok := provider.(Measurer); ok && len(windows) > 0 {
-			if measured := measurer.MeasuredAt(); measured > 0 && measured <= timestamp {
-				timestamp = measured
-			}
+		measured := int64(0)
+		if measurer, ok := provider.(Measurer); ok {
+			measured = measurer.MeasuredAt()
 		}
 		row.Ts = &timestamp
+		switch {
+		case resetAt > 0:
+			row.ResetAt = &resetAt
+			// ⚠ NEVER LATER THAN THE RESET. No source gives numbers for a window that is
+			// over, so a later time is when they were copied: an idle Claude Code session
+			// redraws its status line with the limits it last saw. Dated now, such a row
+			// would outrank what another host on the account measured since.
+			timestamp = min(measured, resetAt)
+			if measured <= 0 {
+				row.Ts = nil
+			}
+		case len(windows) > 0 && measured > 0 && measured <= timestamp:
+			timestamp = measured
+		}
 		row.Windows = windows
 		if accounter, ok := provider.(Accounter); ok {
 			if account := accounter.Account(); account != "" {
@@ -127,9 +148,13 @@ func collectRows(ctx context.Context, providers []Provider, now func() int64, lo
 // panic escaping this package is already survivable (the heartbeat recovers its
 // collectors), so this exists for a narrower reason: one broken adapter must cost
 // its own row and not the rows of every provider after it in the list.
-func readProvider(ctx context.Context, provider Provider, id string, logger *log.Logger) (int, []protocol.UsageWindow) {
+//
+// The last result is the provider's ResetAt. It is read behind the same recover, so a read
+// that panicked cannot leave the previous pass's answer standing.
+func readProvider(ctx context.Context, provider Provider, id string, logger *log.Logger) (int, []protocol.UsageWindow, int64) {
 	processes := 0
 	windows := []protocol.UsageWindow{}
+	resetAt := int64(0)
 
 	var wg sync.WaitGroup
 	run := func(what string, fn func()) {
@@ -147,6 +172,9 @@ func readProvider(ctx context.Context, provider Provider, id string, logger *log
 		if reported := provider.Windows(ctx); reported != nil {
 			windows = reported
 		}
+		if resetter, ok := provider.(Resetter); ok && len(windows) == 0 {
+			resetAt = resetter.ResetAt()
+		}
 	})
 	wg.Wait()
 
@@ -163,8 +191,9 @@ func readProvider(ctx context.Context, provider Provider, id string, logger *log
 	// that a wrapper was writing the snapshot under the previous tool's name. Processes
 	// running with no windows is the one combination that cannot be innocent, so it is
 	// the one worth a line in the log — with the paths that were actually tried, which
-	// is the fact that ends the search.
-	if processes > 0 && len(windows) == 0 && logger != nil {
+	// is the fact that ends the search. Limits that have all reset were read, and are
+	// not it.
+	if processes > 0 && len(windows) == 0 && resetAt == 0 && logger != nil {
 		fields := []log.Field{log.F("provider", id), log.F("processes", processes)}
 		if snapshot, ok := provider.(*SnapshotFileProvider); ok {
 			// The paths actually tried are the fact that ends the search.
@@ -172,7 +201,7 @@ func readProvider(ctx context.Context, provider Provider, id string, logger *log
 		}
 		logger.Warn("Usage provider is running but reported no budget", fields...)
 	}
-	return processes, windows
+	return processes, windows, resetAt
 }
 
 func recoverRead(logger *log.Logger, id, what string) {
@@ -309,8 +338,8 @@ func (c *CachedCollector) Collect(ctx context.Context) []protocol.AgentUsage {
 		// windows were empty because the snapshot file was somewhere else entirely. The
 		// card said "no budget reported" and nothing on the host or the wire disagreed.
 		// A provider that is running but tells us nothing about its budget is exactly
-		// the case the diagnostic exists for.
-		if len(row.Windows) > 0 {
+		// the case the diagnostic exists for. Limits that have all reset are an answer.
+		if len(row.Windows) > 0 || row.ResetAt != nil {
 			reporting[row.Provider] = true
 		}
 	}

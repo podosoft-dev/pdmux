@@ -234,6 +234,11 @@ export interface AgentBudget {
   /** When the agent read these numbers, ISO 8601. */
   reportedAt: string | null;
   windows: AgentBudgetWindow[];
+  /**
+   * When the last of its windows reset, ISO 8601: every one has, so all of it was left then. Absent while one is open
+   * and when nobody read them.
+   */
+  allResetAt?: string;
 }
 
 export interface HostUsageReport {

@@ -1420,6 +1420,17 @@ button.pdmux-card-pane:focus-visible {
 	white-space: nowrap;
 }
 
+/* When the limits of an account have all reset, then what is left of it. Nothing is cut: the two
+   wrap between them, and drop under the name on a narrow column, as the windows do. */
+.pdmux-usage-reset {
+	flex: 1 1 0;
+	min-width: min(100%, 6rem);
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 2px 5px;
+}
+
 /* The consumer's "how to turn this on" control, after the sentence it explains. Its box is one
    line tall whatever the consumer draws in it, and the control is centred on that line and
    overflows it: a pointer button is 24px and a touch target 44px, both taller than the line.

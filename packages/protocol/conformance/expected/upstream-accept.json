@@ -993,6 +993,49 @@
 				"usage": []
 			},
 			"type": "heartbeat"
+		},
+		"heartbeat-usage-all-reset": {
+			"heartbeat": {
+				"cloudflared": {
+					"errorCode": null,
+					"state": "off",
+					"version": null
+				},
+				"diagnostics": [],
+				"resource": {
+					"cpuPct": null,
+					"diskPct": null,
+					"diskTotalBytes": null,
+					"diskUsedBytes": null,
+					"load1": null,
+					"memPct": null,
+					"memTotalBytes": null,
+					"memUsedBytes": null,
+					"swapPct": null,
+					"swapTotalBytes": null,
+					"swapUsedBytes": null,
+					"uptimeSec": null
+				},
+				"services": [],
+				"sessions": [],
+				"ts": 1797218400,
+				"usage": [
+					{
+						"processes": 0,
+						"provider": "codex",
+						"resetAt": 1797200000,
+						"ts": 1796900000,
+						"windows": []
+					},
+					{
+						"processes": 1,
+						"provider": "claude",
+						"ts": 1797218400,
+						"windows": []
+					}
+				]
+			},
+			"type": "heartbeat"
 		}
 	},
 	"rejected": {}

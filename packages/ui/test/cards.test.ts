@@ -383,6 +383,40 @@ describe('[TC-PDUI-002] a gauge row draws remaining budget and omits unreported 
 	});
 });
 
+describe('[TC-PDWEB-551] an account whose limits have all reset is said to be full, and since when', () => {
+	const drawn = (usage: object, props: object = {}) =>
+		render(UsageGaugeRow, { props: { row: agentRows([{ provider: 'codex', processes: 0, windows: [], ts: NOW / 1000 - 90 * 3600, ...usage }], ['codex'], NOW)[0]!, ...props } }).container;
+	const words = (container: HTMLElement) => container.querySelector('[data-pdmux-usage-reset]')?.textContent?.replace(/\s+/g, ' ').trim();
+	const ago = (seconds: number) => words(drawn({ resetAt: NOW / 1000 - seconds }));
+
+	it('[TC-PDWEB-551] in words, with no gauge, no colour to act on and no hint to turn reporting on', () => {
+		const hint = createRawSnippet(() => ({ render: () => '<i>hint</i>' }));
+		const row = drawn({ processes: 1, resetAt: NOW / 1000 - 50 * 3600 }, { emptyHint: hint });
+		expect(words(row)).toBe('all limits reset 2d ago 100% left');
+		for (const not of ['.pdmux-gauge', '.pdmux-low', '[data-pdmux-empty]', '[data-pdmux-usage-hint]']) expect(row.querySelector(not)).toBeNull();
+	});
+
+	it('[TC-PDWEB-551] says when in minutes, hours or days', () => {
+		expect([10, 300, 3600, 47 * 3600, 48 * 3600, 29 * 86_400].map(ago)).toEqual([
+			'all limits reset just now 100% left',
+			...['5m', '1h', '47h', '2d', '29d'].map((age) => `all limits reset ${age} ago 100% left`),
+		]);
+	});
+
+	it('[TC-PDWEB-551] speaks the language of the app around it', () => {
+		const theirs: Record<string, string> = { 'pdmux.usage.left': 'LEFT', 'pdmux.usage.resetAgo': 'SINCE {age} ALL RESET', 'pdmux.usage.days': '{n} DAYS' };
+		expect(words(drawn({ resetAt: NOW / 1000 - 50 * 3600 }, { t: (key: string, fallback: string) => theirs[key] ?? fallback }))).toBe('SINCE 2 DAYS ALL RESET 100% LEFT');
+	});
+
+	it('[TC-PDWEB-551] and says what it said before where nobody read the limits or the reset is still to come', () => {
+		for (const usage of [{}, { resetAt: NOW / 1000 + 60 }]) {
+			const row = drawn(usage);
+			expect(words(row)).toBeUndefined();
+			expect(row.querySelector('[data-pdmux-empty="usage"]')?.textContent).toBe('no budget reported');
+		}
+	});
+});
+
 describe('[TC-PDAUTO-028] a running program that reported no budget gets the consumer\'s hint', () => {
 	const hint = createRawSnippet((row: () => { provider: string }) => ({
 		render: () => `<button type="button" data-testid="usage-hint">${row().provider}</button>`,

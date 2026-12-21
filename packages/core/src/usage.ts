@@ -105,6 +105,21 @@ export interface AgentUsageInput {
 	processes?: number | null;
 	ts?: number | null;
 	windows?: UsageWindowInput[] | null;
+	/** Epoch seconds, sent without windows: every limit last measured has reset, the last of them then. */
+	resetAt?: number | null;
+}
+
+/**
+ * When the last of an account's limits reset, in epoch seconds: all of it is left since. Null while a
+ * limit is open, and when the report names no limit and no reset, which says only that nobody read them.
+ *
+ * ⚠ `now` IS THE READER'S CLOCK, NEVER THE HOST'S. The time is the provider's, and a host whose clock runs
+ * ahead sends it early: one that is still to come does not hold yet.
+ */
+export function limitsResetAt(usage: Partial<AgentUsageInput>, now: number): number | null {
+	const { resetAt, windows } = usage;
+	if (typeof resetAt !== 'number' || !Number.isFinite(resetAt) || resetAt * 1000 > now) return null;
+	return Array.isArray(windows) && windows.length > 0 ? null : resetAt;
 }
 
 export interface AgentWindowRow extends GaugeCell {
@@ -126,6 +141,15 @@ export interface AgentRow {
 	age: RelativeAge;
 	/** Only windows the provider actually reported and that have not reset. */
 	windows: AgentWindowRow[];
+	/** Every limit has reset, so all of it is left; null when one is open and when nobody read them. */
+	reset: UsageReset | null;
+}
+
+/** When the last of an account's limits reset, and how long ago that was. */
+export interface UsageReset {
+	/** Epoch seconds. */
+	at: number;
+	age: RelativeAge;
 }
 
 /**
@@ -159,12 +183,14 @@ export function agentRow(usage: unknown, now: number): AgentRow {
 			remainingPct: cell.pct,
 		});
 	}
+	const resetAt = limitsResetAt(input, now);
 	return {
 		provider: typeof input.provider === 'string' ? input.provider : '',
 		processes,
 		ts,
 		age: usageAge(ts, now),
 		windows,
+		reset: resetAt === null ? null : { at: resetAt, age: usageAge(resetAt, now) },
 	};
 }
 
